@@ -658,51 +658,6 @@ export const companionEdits = {
         + '        ) : null}\n'],
     ['import { cn } from "~/lib/utils";\n', 'import { RubatoCompanionHeaderFace } from "./RubatoCompanionFace";\n'],
   ],
-  // The thread list every sidebar section is laid out from.
-  'apps/web/src/components/Sidebar.tsx': [
-    ['  const threads = useQuietThreadShells(isSearchingThreads);\n',
-      '  // Companion rooms and, by default, the work they start stay out of the sidebar.\n'
-        + '  const threads = useSidebarCompanionWork(useQuietThreadShells(isSearchingThreads));\n',
-      'replace'],
-    ['import { environmentPresentations } from "../state/presentation";\n',
-      'import { isCompanionThread } from "../state/rubatoCompanion";\n'
-        + 'import { buildExternalCompanionFollowMenuItems, handleExternalCompanionFollowAction, EXTERNAL_FOLLOW_MENU_PREFIX } from "../state/rubatoExternalCompanion";\n'
-        + 'import { buildCompanionMoveMenuItems, getCompanionWorkThreadInfo, moveThreadToCompanion, useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";\n'],
-    ['  buildSidebarThreadMenuItems,\n',
-      '  buildSidebarThreadMenuItems as _rubatoBaseBuildSidebarThreadMenuItems,\n',
-      'replace'],
-    ['        activeDraftThread: newThreadContext.activeDraftThread,\n'
-        + '        activeThread: newThreadContext.activeThread ?? undefined,\n',
-      '        activeDraftThread: newThreadContext.activeDraftThread,\n'
-        + '        activeThread:\n'
-        + '          newThreadContext.activeThread && !isCompanionThread(newThreadContext.activeThread.id)\n'
-        + '            ? newThreadContext.activeThread\n'
-        + '            : undefined,\n',
-      'replace'],
-    ['        const isSettled = settledThreadKeysRef.current.has(threadKey);\n',
-      '        const buildSidebarThreadMenuItems = (state: Parameters<typeof _rubatoBaseBuildSidebarThreadMenuItems>[0]) =>\n'
-        + '          _rubatoBaseBuildSidebarThreadMenuItems(state).concat(\n'
-        + '            buildCompanionMoveMenuItems(thread.environmentId, thread.id) as never,\n'
-        + '            buildExternalCompanionFollowMenuItems(thread.id, thread.environmentId) as never,\n'
-        + '          );\n',
-      'before'],
-    ['        if (clicked.value?.startsWith("snooze:")) {\n',
-      '        if (clicked.value?.startsWith(EXTERNAL_FOLLOW_MENU_PREFIX)) {\n'
-        + '          void handleExternalCompanionFollowAction(thread.environmentId, thread.id, clicked.value).catch(() => {\n'
-        + '            toastManager.add({ type: "error", title: gt`Could not update companion alerts` });\n'
-        + '          });\n'
-        + '          return;\n'
-        + '        }\n'
-        + '        if (clicked.value?.startsWith("rubato-move-companion:")) {\n'
-        + '          const info = getCompanionWorkThreadInfo(thread.environmentId, thread.id);\n'
-        + '          const targetId = clicked.value.slice("rubato-move-companion:".length);\n'
-        + '          if (info.sessionId && targetId) {\n'
-        + '            void moveThreadToCompanion(thread.environmentId, info.sessionId, targetId);\n'
-        + '          }\n'
-        + '          return;\n'
-        + '        }\n',
-      'before'],
-  ],
   // When a finished run's completedAt is later than thread.updatedAt (e.g. provider-sourced
   // companion turns), visiting the thread must still advance the watermark to completedAt so
   // hasUnseenCompletion clears and stays cleared after leaving or restarting.

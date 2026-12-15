@@ -7,6 +7,8 @@
 // to part of the sidebar and scrolls inside.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import type { SidebarListItem } from "../Sidebar.logic";
+import { blockAfterSidebarItem, type RubatoSidebarBlock } from "./rubatoSidebarBlocks";
 import { cn } from "../../lib/utils";
 
 export function RubatoWorkingDock(props: {
@@ -50,7 +52,7 @@ export function RubatoWorkingDock(props: {
           role="presentation"
           className={cn("flex shrink-0 flex-col", hasDocked && "grow")}
         >
-          <ul role="presentation" className={cn("flex flex-col gap-px", hasDocked && "grow")}>
+          <ul data-rubato-row-list="" role="presentation" className={cn("flex flex-col gap-px", hasDocked && "grow")}>
             {props.before}
           </ul>
         </li>
@@ -63,11 +65,43 @@ export function RubatoWorkingDock(props: {
           className={cn("sticky bottom-0 z-[2] list-none", props.spacer && "mt-auto")}
         >
           {/* The bottom padding clears the list's scroll fade, so the last row is not faded under it. */}
-          <ul role="presentation" className="flex max-h-[45vh] flex-col gap-px overflow-y-auto overscroll-contain pb-3">
+          <ul data-rubato-row-list="" role="presentation" className="flex max-h-[45vh] flex-col gap-px overflow-y-auto overscroll-contain pb-3">
             {props.children}
           </ul>
         </li>
       )}
     </>
   );
+}
+
+// One list item may emit zero, one or several React nodes. Track boundaries at
+// the time each item is rendered, not by indexing the finished React array.
+export function createWorkingDock(order: readonly RubatoSidebarBlock[]) {
+  const working = order.indexOf("working");
+  let block: RubatoSidebarBlock | null = null;
+  let start: number | undefined;
+  let end: number | undefined;
+  let after: number | undefined;
+  return {
+    visit(item: SidebarListItem, index: number) {
+      block = blockAfterSidebarItem(block, item);
+      if (block === "working") {
+        start ??= index;
+      } else {
+        if (start !== undefined) end ??= index;
+        if (block !== null && working >= 0 && order.indexOf(block) > working) after ??= index;
+      }
+    },
+    render(items: ReactNode[], spacer: boolean) {
+      // Keep the same wrapper around preceding rows when Working empties (#80).
+      const from = start ?? after ?? items.length;
+      const to = start === undefined ? from : end ?? items.length;
+      return [
+        <RubatoWorkingDock key="rubato-working-dock" before={items.slice(0, from)} spacer={spacer}>
+          {items.slice(from, to)}
+        </RubatoWorkingDock>,
+        ...items.slice(to),
+      ];
+    },
+  };
 }

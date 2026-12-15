@@ -65,7 +65,7 @@ const BOARD: StatusBoard = {
     members: [
       member("st_verifier", { name: "verifier", role: "verifier", narration: "Comparing upload screenshots" }),
       member("st_owner", { name: "owner", role: "owner", model: "openai-codex/gpt-6.2-sol", narration: "Fixing the retry loop" }),
-      member("st_done", { name: "reviewer", turnOpen: false, narration: "Reviewed" }),
+      member("st_done", { name: "reviewer", lifecycle: "ended", turnOpen: false, narration: "Reviewed" }),
     ],
     board: null,
     log: [],
@@ -107,7 +107,7 @@ const segnoLead = (): EnvironmentThreadShell => {
   };
 };
 
-async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}) {
+async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}, companionOnly = false) {
   const previous = getClientSettings();
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, rubatoWorkingAgents: workingAgents, ...settings });
   localStorage.setItem("t3code:sidebar:working-expanded", "true");
@@ -129,7 +129,7 @@ async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DE
   });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
   vi.mocked(useProjects).mockReturnValue([project]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"), segnoLead(), otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand")]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(companionOnly ? [segnoLead()] : [thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"), segnoLead(), otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand")]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("other")) });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
@@ -170,7 +170,7 @@ describe("agents under Working threads", () => {
       expect(toggle.textContent).toContain("Team imgbox");
       // The click unfolded the agents and did not open the thread.
       expect(screen.router!.state.location.pathname).toBe(before);
-      // Only the agents whose turn is open, each with its name and what it last said; silence is not judged.
+      // Live members only, each with its name and what it last said; silence is not judged.
       const lines = card.querySelector("[data-rubato-thread-agents]")!;
       expect([...lines.querySelectorAll("[data-rubato-thread-agent]")].map((line) => line.getAttribute("data-rubato-thread-agent"))).toEqual([
         "st_verifier",
@@ -181,6 +181,20 @@ describe("agents under Working threads", () => {
 
       await userEvent.click(lines.querySelector('[data-rubato-thread-agent="st_owner"]')!);
       await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(`/${ENV}/lead-thread`));
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      restore();
+    }
+  });
+
+  it("keeps Working visible when the only work is a companion lead", async () => {
+    const { screen, restore } = await renderSidebar(true, {}, true);
+    try {
+      await vi.waitFor(() => {
+        const dock = screen.container.querySelector("[data-rubato-working-dock]");
+        expect(dock?.textContent).toContain("N:1 member migration");
+        expect(screen.container.textContent).not.toContain("No threads yet");
+      });
     } finally {
       await screen[Symbol.asyncDispose]();
       restore();

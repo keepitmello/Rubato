@@ -16,24 +16,6 @@ export const threadForkOverlays = [
   'apps/web/src/components/sidebar/rubatoThreadFork.test.ts',
 ];
 
-const forkHandler = (indent) => [
-  'const progress = toastManager.add({ type: "loading", title: "Forking thread…" });',
-  'try {',
-  '  await navigateToThread(await forkThread(threadRef));',
-  '  toastManager.close(progress);',
-  '} catch (error) {',
-  '  toastManager.update(',
-  '    progress,',
-  '    stackedThreadToast({',
-  '      type: "error",',
-  '      title: "Failed to fork thread",',
-  '      description: error instanceof Error ? error.message : "An error occurred.",',
-  '    }),',
-  '  );',
-  '}',
-  'return;',
-].map((line) => indent + line);
-
 export const threadForkEdits = {
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";',
@@ -41,6 +23,10 @@ export const threadForkEdits = {
     ['    DeviceHubProxy.layer,\n', '    rubatoThreadForkRouteLayer,\n'],
   ],
   'apps/web/src/components/threadActionMenu.logic.ts': [
+    // The sidebar also passes companion actions with dynamic ids. Like other
+    // non-navigation actions, these require operate permission by default.
+    ['export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {',
+      'export function threadActionRequiresOperate(action: string): boolean {', 'replace'],
     // The desktop shows this menu natively, out of the page translation's reach.
     ['import { m, type MessageResolver } from "../i18n/messages";\n',
       'import { uiText } from "../rubatoI18n";\n'],
@@ -48,16 +34,10 @@ export const threadForkEdits = {
     ['    readonly titleRegeneration: boolean;\n  };\n',
       '    readonly titleRegeneration: boolean;\n    /** The thread runs on Rubato, which can copy its conversation (rubatoThreadFork.ts). */\n    readonly fork?: boolean;\n  };\n',
       'replace'],
+    // T3 has distinct sidebar and header menu builders. Keep the sidebar text-only.
+    ['      ...submenuOrSingle(\n        {\n          id: "organize",\n',
+      '      ...(state.supports.fork ? [{ id: "fork" as const, label: uiText("Fork thread") }] : []),\n'],
     ['    ...(state.hasCompletedRun && !state.isRunning\n      ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]\n      : []),\n',
       '    ...(state.supports.fork\n      ? [{ id: "fork" as const, label: uiText("Fork thread"), icon: "git-branch" }]\n      : []),\n'],
-  ],
-  'apps/web/src/components/Sidebar.tsx': [
-    ['import {\n  buildDraftActionMenuItems,\n  buildGroupMenuItems,\n  buildSidebarThreadMenuItems,\n',
-      'import { forkThread, threadCanFork } from "./sidebar/rubatoThreadFork";\n'],
-    ['                titleRegeneration: configLoaded,\n',
-      '                titleRegeneration: configLoaded,\n                fork: threadCanFork(thread),\n',
-      'replace'],
-    ['          case "rename":\n            startThreadRename(threadRef, thread.title);\n',
-      ['          case "fork": {', ...forkHandler('            '), '          }', ''].join('\n')],
   ],
 };

@@ -35,7 +35,10 @@ function measureBlocks(list: HTMLElement) {
   const heads: Array<{ block: RubatoSidebarBlock; element: Element }> = [];
   const byTestId = new Map(SIDEBAR_BLOCK_HEAD_TEST_IDS);
   for (const element of list.querySelectorAll("[data-testid]")) {
-    if (element.parentElement !== list) continue;
+    // Working and the rows above it live in presentation lists. Ignore nested
+    // agent lists and controls, but measure the same sortable rows as CSS.
+    const parent = element.parentElement;
+    if (parent !== list && !parent?.hasAttribute("data-rubato-row-list")) continue;
     const block = byTestId.get(element.getAttribute("data-testid") ?? "");
     if (block !== undefined && !heads.some((head) => head.block === block)) heads.push({ block, element });
   }
@@ -69,6 +72,7 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
       const startPointerId = event.pointerId;
       let started = false;
       let target: RubatoSidebarBlock | null | undefined;
+      cleanupRef.current?.();
       const previousUserSelect = document.body.style.userSelect;
 
       const move = (moveEvent: globalThis.PointerEvent) => {
@@ -131,7 +135,6 @@ export function useRubatoSidebarBlocks(listRef: RefObject<HTMLElement | null>) {
           cleanup();
         }
       };
-      cleanupRef.current?.();
       cleanupRef.current = cleanup;
       window.addEventListener("pointermove", move, true);
       window.addEventListener("pointerup", up, true);
