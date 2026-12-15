@@ -107,3 +107,28 @@ test('thread composer uses Rubato live words and dictation strip without upstrea
   assert.ok(edited.includes('<RubatoDictationStrip\n'), 'Rubato dictation strip renders in place of the toolbar');
   assert.ok(edited.includes('onSend={handleDictationSend}'), 'dictation strip trailing send submits dictated message');
 });
+
+test('mobile splash screen centres the rounded glass icon on Ocean light/dark canvas without legacy full-screen stretch', async () => {
+  const config = mobileEdits['apps/mobile/app.config.ts'].map(([, addition]) => addition).join('\n');
+  assert.ok(config.includes('backgroundColor: "#F5F7F8"'), 'light splash uses Ocean light canvas');
+  assert.ok(config.includes('backgroundColor: "#17212B"'), 'dark splash uses Ocean dark canvas');
+  assert.ok(config.includes('image: RUBATO_SPLASH_ICON,\n          imageWidth: 120,'), 'iOS splash uses centred rounded icon');
+  assert.ok(!config.includes('enableFullScreenImage_legacy'), 'legacy full-screen stretch is removed');
+  assert.ok(config.includes('image: RUBATO_ANDROID_SPLASH_ICON,\n                imageWidth: 288,'), 'Android splash uses safe-zone icon under RUBATO_ANDROID');
+  const genIcon = await readFile(new URL('../mobile/generate-icon.sh', import.meta.url), 'utf8');
+  for (const asset of ['icon.png', 'android-icon.png', 'splash-icon.png', 'android-splash-icon.png', 'android-notification-icon.png']) {
+    assert.ok(genIcon.includes(`assets/mobile/${asset}`), `generate-icon.sh copies ${asset}`);
+    const bytes = await readFile(new URL(`../assets/mobile/${asset}`, import.meta.url));
+    // PNG signature check
+    assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${asset} is a PNG`);
+  }
+  if (process.env.T3_SOURCE) {
+    const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+    const edited = mobileEdits['apps/mobile/app.config.ts'].reduce(
+      (text, [anchor, addition, mode]) => mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor),
+      execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:apps/mobile/app.config.ts`], {encoding: 'utf8'}),
+    );
+    assert.ok(!edited.includes('enableFullScreenImage_legacy'), 'edited app.config.ts removes legacy full-screen splash');
+    assert.ok(!edited.includes('welcome-light.png') && !edited.includes('welcome-dark.png'), 'upstream welcome splash PNGs removed');
+  }
+});

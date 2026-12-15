@@ -57,6 +57,8 @@ export const shellOverlays = [
 
 const RUBATO_ICON = './assets/rubato/icon.png';
 const RUBATO_ANDROID_ICON = './assets/rubato/android-icon.png';
+const RUBATO_SPLASH_ICON = './assets/rubato/splash-icon.png';
+const RUBATO_ANDROID_SPLASH_ICON = './assets/rubato/android-splash-icon.png';
 
 export const shellEdits = {
   'apps/mobile/app.config.ts': [
@@ -77,6 +79,7 @@ export const shellEdits = {
       + '// Rubato: the icon shrunk into the middle two thirds, where Android\'s icon and splash masks cut\n'
       + '// (generate-icon.sh). It is opaque, so no variant\'s adaptive background shows through.\n'
       + `const RUBATO_ANDROID_ICON = "${RUBATO_ANDROID_ICON}";\n`
+      + `const RUBATO_ANDROID_SPLASH_ICON = "${RUBATO_ANDROID_SPLASH_ICON}";\n`
       + 'const androidAdaptiveForeground = RUBATO_ANDROID\n'
       + '  ? RUBATO_ANDROID_ICON\n'
       + '  : "./assets/android-icon-foreground.png";', 'replace'],
@@ -97,6 +100,7 @@ export const shellEdits = {
     ['const dmSansFonts = {',
       '// Rubato: the icon and splash build-ios.sh writes from harness/t3-integration/assets/Rubato.png.\n'
       + `const RUBATO_ICON = "${RUBATO_ICON}";\n`
+      + `const RUBATO_SPLASH_ICON = "${RUBATO_SPLASH_ICON}";\n`
       + '// Rubato: the notification service extension and the entitlements it needs (Communication\n'
       + '// Notifications, App Group). Off until the Apple account enables both capabilities on the\n'
       + '// app ids; a native build may explicitly opt out for local debugging.\n'
@@ -145,8 +149,58 @@ export const shellEdits = {
       '        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.\n        microphonePermission:\n          "Rubato uses the microphone for calls with your companions and for dictation.",', 'replace'],
     ['        cameraPermission:\n          "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",',
       '        cameraPermission:\n          "Allow Rubato to use your camera to scan the pairing QR code from your Mac, take photos to attach, and take a companion\'s picture.",', 'replace'],
-    ['          image: "./assets/splash/welcome-light.png",\n          resizeMode: "contain",', '          image: RUBATO_ICON,\n          resizeMode: "contain",', 'replace'],
-    ['            image: "./assets/splash/welcome-dark.png",\n            backgroundColor: "#000000",', '            image: RUBATO_ICON,\n            backgroundColor: "#000000",', 'replace'],
+    [
+      '      "expo-splash-screen",\n'
+      + '      {\n'
+      + '        backgroundColor: "#ffffff",\n'
+      + '        dark: {\n'
+      + '          backgroundColor: "#0a0a0a",\n'
+      + '        },\n'
+      + '        // The welcome animation starts from this exact frame (WelcomeIntro). The legacy\n'
+      + '        // full-screen mode is the only way to fit it to the screen width.\n'
+      + '        ios: {\n'
+      + '          image: "./assets/splash/welcome-light.png",\n'
+      + '          resizeMode: "contain",\n'
+      + '          enableFullScreenImage_legacy: true,\n'
+      + '          dark: {\n'
+      + '            image: "./assets/splash/welcome-dark.png",\n'
+      + '            backgroundColor: "#000000",\n'
+      + '          },\n'
+      + '        },\n'
+      + '      },',
+      '      "expo-splash-screen",\n'
+      + '      {\n'
+      + '        // Rubato: Ocean light/dark canvas (same SPLASH_CANVAS as the desktop updater and\n'
+      + '        // installers) with the rounded glass app icon centred at a native launch size.\n'
+      + '        backgroundColor: "#F5F7F8",\n'
+      + '        dark: {\n'
+      + '          backgroundColor: "#17212B",\n'
+      + '        },\n'
+      + '        ios: {\n'
+      + '          image: RUBATO_SPLASH_ICON,\n'
+      + '          imageWidth: 120,\n'
+      + '          resizeMode: "contain",\n'
+      + '          dark: {\n'
+      + '            image: RUBATO_SPLASH_ICON,\n'
+      + '            backgroundColor: "#17212B",\n'
+      + '          },\n'
+      + '        },\n'
+      + '        ...(RUBATO_ANDROID\n'
+      + '          ? {\n'
+      + '              android: {\n'
+      + '                image: RUBATO_ANDROID_SPLASH_ICON,\n'
+      + '                imageWidth: 288,\n'
+      + '                resizeMode: "contain",\n'
+      + '                dark: {\n'
+      + '                  image: RUBATO_ANDROID_SPLASH_ICON,\n'
+      + '                  backgroundColor: "#17212B",\n'
+      + '                },\n'
+      + '              },\n'
+      + '            }\n'
+      + '          : {}),\n'
+      + '      },',
+      'replace',
+    ],
     // Builds the targets/ folder's extensions (the notification service).
     ['    "./plugins/withAndroidGradleHeap.cjs",',
       '    ...(RUBATO_NOTIFICATION_EXTENSION ? ["@bacons/apple-targets"] : []),\n    "./plugins/withAndroidGradleHeap.cjs",', 'replace'],
