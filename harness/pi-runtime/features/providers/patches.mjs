@@ -435,6 +435,7 @@ const rubatoSources = Object.freeze([
   "context-notes/protocol.mjs",
   "context-notes/request-budget.mjs",
   "credential-import.mjs",
+  "custom-models.mjs",
   "cursor-grok-fast.mjs",
   "cursor-picker.mjs",
   "cursor-route.mjs",

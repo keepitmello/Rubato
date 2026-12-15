@@ -1,5 +1,5 @@
 import type { AgyAccount } from "@t3tools/shared/rubatoAgyAccounts";
-import type { ProviderAccount, ProviderStatus } from "../../state/rubatoAuth";
+import type { CustomModelEntry, ProviderAccount, ProviderStatus } from "../../state/rubatoAuth";
 import { ANTIGRAVITY_ACP_NAV_ID, displayRank } from "./rubatoProviderNames";
 
 export type ProviderNavItem =
@@ -71,4 +71,49 @@ export function shouldShowAccountTag(displayName: string, tag: string | null | u
   if (cleanName.toLowerCase() === cleanTag.toLowerCase()) return false;
   if (cleanName.toLowerCase().includes(`[${cleanTag.toLowerCase()}]`)) return false;
   return true;
+}
+
+const UNSUPPORTED_CUSTOM_MODEL_PROVIDERS = new Set(["agy", "b-ai"]);
+const ACCOUNT_LANE_SUFFIX = /-(?:sub|sub2)$/;
+
+export function canAddCustomModel(providerId: string): boolean {
+  return providerId.length > 0 && !UNSUPPORTED_CUSTOM_MODEL_PROVIDERS.has(providerId);
+}
+
+export function modelIdFromSlug(providerId: string, slug: string): string {
+  const prefix = `${providerId}/`;
+  return slug.startsWith(prefix) ? slug.slice(prefix.length) : slug;
+}
+
+export interface BaseModelCandidate {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** Pick official, non-account-lane models from this provider as base templates for cloning. */
+export function baseModelCandidates(
+  providerId: string,
+  models: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+  customEntries: ReadonlyArray<CustomModelEntry>,
+): ReadonlyArray<BaseModelCandidate> {
+  const customIds = new Set(customEntries.map((entry) => entry.id));
+  const seen = new Set<string>();
+  const out: BaseModelCandidate[] = [];
+  for (const model of models) {
+    const id = modelIdFromSlug(providerId, model.slug);
+    if (!id || seen.has(id) || ACCOUNT_LANE_SUFFIX.test(id) || customIds.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: model.name });
+  }
+  return out;
+}
+
+/** Custom entries not yet present in the live catalogue snapshot (e.g. before refresh or on an older engine). */
+export function pendingCustomModelEntries(
+  providerId: string,
+  models: ReadonlyArray<{ readonly slug: string }>,
+  customEntries: ReadonlyArray<CustomModelEntry>,
+): ReadonlyArray<CustomModelEntry> {
+  const liveIds = new Set(models.map((model) => modelIdFromSlug(providerId, model.slug)));
+  return customEntries.filter((entry) => !liveIds.has(entry.id));
 }

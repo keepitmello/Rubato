@@ -77,6 +77,16 @@ export type EffortChange =
   | { readonly defaultLevel: EffortLevel }
   | { readonly model: string; readonly level: EffortLevel | null };
 
+export interface CustomModelEntry {
+  readonly id: string;
+  readonly baseId: string;
+  readonly name?: string;
+}
+
+export interface CustomModelsResponse {
+  readonly providers: Readonly<Record<string, readonly CustomModelEntry[]>>;
+}
+
 function call<T>(environmentId: EnvironmentId | null, action: string, body: Record<string, unknown> = {}): Promise<T> {
   return postRubato<T>(environmentId, AUTH_ROUTE, action, body, "provider accounts");
 }
@@ -98,6 +108,13 @@ export const rubatoAuth = {
   effort: (env: EnvironmentId | null) => call<EffortSettings>(env, "effort"),
   setEffort: (env: EnvironmentId | null, change: EffortChange) =>
     call<EffortSettings>(env, "set-effort", change as Record<string, unknown>),
+  customModels: (env: EnvironmentId | null) => call<CustomModelsResponse>(env, "custom-models"),
+  addCustomModel: (
+    env: EnvironmentId | null,
+    input: { readonly provider: string; readonly id: string; readonly baseId: string; readonly name?: string },
+  ) => call<CustomModelsResponse>(env, "add-custom-model", input as Record<string, unknown>),
+  removeCustomModel: (env: EnvironmentId | null, provider: string, id: string) =>
+    call<CustomModelsResponse>(env, "remove-custom-model", { provider, id }),
   login: (env: EnvironmentId | null, provider: string, method: LoginMethod) =>
     call<LoginJob>(env, "login", { provider, method }),
   loginState: (env: EnvironmentId | null, job: string) => call<LoginJob>(env, "login-state", { job }),

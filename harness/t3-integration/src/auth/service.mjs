@@ -20,6 +20,7 @@ import {
   installLeadSkills,
 } from '../../agy-lead.mjs';
 import { createEffortSettings, EffortRequestError } from './effort.mjs';
+import { createCustomModelStore, CustomModelRequestError } from './custom-models.mjs';
 import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -28,6 +29,7 @@ const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const PROVIDER = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const METHODS = new Set(['oauth', 'api_key', 'setup-token']);
+const READ_ONLY_ACTIONS = new Set(['status', 'effort', 'usage', 'login-state', 'custom-models']);
 const FINISHED_JOB_TTL_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 3_000;
 
@@ -58,6 +60,7 @@ export function createAuthService(options = {}) {
   const usesDefaultAuth = !options.auth;
   const auth = options.auth ?? [process.execPath, path.join(repoRoot, 'harness', 'scripts', 'rubato-auth.mjs')];
   const effort = options.effort ?? createEffortSettings({ env });
+  const customModels = options.customModels ?? createCustomModelStore({ env });
   // The app is often launched from the Dock/Start menu with a minimal PATH.
   // Running rubato-auth.mjs directly on process.execPath avoids /bin/sh (missing on Windows)
   // and works inside packaged Electron apps via ELECTRON_RUN_AS_NODE=1.
@@ -188,6 +191,9 @@ export function createAuthService(options = {}) {
     if (action === 'status') return runJson(['status']);
     if (action === 'effort') return effort.read();
     if (action === 'set-effort') return effort.write(input);
+    if (action === 'custom-models') return customModels.list();
+    if (action === 'add-custom-model') return customModels.add(input);
+    if (action === 'remove-custom-model') return customModels.remove(input);
     // The Usage page's Rubato rows (overlay/apps/server/src/usage/RubatoUsageLimits.ts).
     if (action === 'usage') return runJson(['usage']);
     if (action === 'check') {
@@ -255,6 +261,9 @@ export async function handleAuthRequest(service, request) {
   if (request.method === 'POST') {
     try { input = await request.json(); } catch { return Response.json({ error: { code: 'bad-request', message: 'Request body must be JSON.' } }, { status: 400 }); }
   } else if (request.method === 'GET') {
+    if (!READ_ONLY_ACTIONS.has(action)) {
+      return Response.json({ error: { code: 'method', message: 'Use POST for this action.' } }, { status: 405 });
+    }
     input = Object.fromEntries(new URL(request.url).searchParams);
   } else {
     return Response.json({ error: { code: 'method', message: 'Use GET or POST.' } }, { status: 405 });
@@ -262,7 +271,10 @@ export async function handleAuthRequest(service, request) {
   try {
     return Response.json(await service.handle(action, input));
   } catch (error) {
-    const known = error instanceof AuthRequestError || error instanceof EffortRequestError;
+    const known =
+      error instanceof AuthRequestError ||
+      error instanceof EffortRequestError ||
+      error instanceof CustomModelRequestError;
     const status = known ? error.status : 500;
     const code = known ? error.code : 'failed';
     return Response.json({ error: { code, message: error instanceof Error ? error.message : String(error) } }, { status });

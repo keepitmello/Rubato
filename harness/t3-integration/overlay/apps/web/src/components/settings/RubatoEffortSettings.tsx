@@ -150,6 +150,25 @@ export function ModelEffortControl({
   const disabled = effort.settings === null || effort.saving;
   return (
     <div className="flex items-center gap-1">
+      {own ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={disabled}
+                className="text-muted-foreground hover:text-foreground"
+                aria-label={`Back to the default for ${name}`}
+                onClick={() => effort.change({ model: slug, level: null })}
+              />
+            }
+          >
+            <Undo2Icon className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup>Back to the default</TooltipPopup>
+        </Tooltip>
+      ) : null}
       <Select
         value={own ?? FOLLOW}
         disabled={disabled}
@@ -159,11 +178,14 @@ export function ModelEffortControl({
         }}
       >
         <SelectTrigger
-          size="sm"
+          size="compact"
+          variant="ghost"
           aria-label={`${name} thinking effort`}
           className={cn(
-            "w-44 gap-2",
-            own ? "border-primary/50 bg-primary/10 text-foreground" : "text-muted-foreground",
+            "px-2.5 font-normal",
+            own
+              ? "border-primary/35 bg-primary/10 font-medium text-primary hover:bg-primary/15 hover:text-primary"
+              : "text-muted-foreground",
           )}
         >
           <SelectValue>
@@ -184,26 +206,6 @@ export function ModelEffortControl({
           ))}
         </SelectPopup>
       </Select>
-      {own ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                disabled={disabled}
-                aria-label={`Back to the default for ${name}`}
-                onClick={() => effort.change({ model: slug, level: null })}
-              />
-            }
-          >
-            <Undo2Icon className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipPopup>Back to the default</TooltipPopup>
-        </Tooltip>
-      ) : (
-        <span className="size-6" aria-hidden />
-      )}
     </div>
   );
 }

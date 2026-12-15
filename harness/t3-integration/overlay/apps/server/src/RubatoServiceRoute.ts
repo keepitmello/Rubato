@@ -2,6 +2,8 @@ import { pathToFileURL } from "node:url";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -65,6 +67,30 @@ function serviceRouteLayer(spec: ServiceSpec) {
   );
 }
 
+const AUTH_READ_ACTIONS = new Set(["status", "effort", "usage", "login-state", "custom-models"]);
+
+function requiredScopesForService(spec: ServiceSpec, action: string | undefined): ReadonlyArray<AuthEnvironmentScope> {
+  if (spec.route === "/rubato/app") {
+    if (action === "restart-app" || action === "update-app" || action === "tailscale-install" || action === "tailscale-open") {
+      return [AuthEnvironmentMaintainScope];
+    }
+    if (action === "restart-status" || action === "update-status" || action === "restart-now") {
+      return [AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope];
+    }
+    return [AuthOrchestrationOperateScope];
+  }
+  if (spec.route === "/rubato/auth") {
+    if (action && AUTH_READ_ACTIONS.has(action)) {
+      return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
+    }
+    if (action === "set-effort") {
+      return [AuthSettingsWriteScope, AuthProvidersManageScope];
+    }
+    return [AuthProvidersManageScope];
+  }
+  return [AuthOrchestrationOperateScope];
+}
+
 function handle(
   spec: ServiceSpec,
   auth: EnvironmentAuth["Service"],
@@ -73,14 +99,8 @@ function handle(
 ) {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const action = spec.route === "/rubato/app"
-      ? Option.getOrUndefined(HttpServerRequest.toURL(request))?.pathname.split("/").filter(Boolean).at(-1)
-      : undefined;
-    const scopes = action === "restart-app" || action === "update-app" || action === "tailscale-install" || action === "tailscale-open"
-      ? [AuthEnvironmentMaintainScope]
-      : action === "restart-status" || action === "update-status" || action === "restart-now"
-        ? [AuthEnvironmentMaintainScope, AuthOrchestrationOperateScope]
-        : [AuthOrchestrationOperateScope];
+    const action = Option.getOrUndefined(HttpServerRequest.toURL(request))?.pathname.split("/").filter(Boolean).at(-1);
+    const scopes = requiredScopesForService(spec, action);
     if (!(yield* authorized(auth, request, scopes))) return HttpServerResponse.empty({ status: 401 });
     return yield* answerFromService(spec, serverSettings, path, request);
   });
