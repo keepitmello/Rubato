@@ -203,3 +203,9 @@ export function parseAsideStderrToProgress(stderrText) {
 	}
 	return steps;
 }
+
+export function uncertainDesktopResult(checkpoint) {
+	return { ok: false, backend: "cua", blocked: true, uncertain: true, delivery_uncertain: true, retryAllowed: false,
+		lastVerified: checkpoint?.lastVerified?.id, pendingAction: checkpoint?.pending?.id,
+		error: "Uncertain desktop effect. Do not repeat or re-delegate this action. Reconcile read-only first." };
+}

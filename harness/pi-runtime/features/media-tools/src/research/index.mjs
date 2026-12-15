@@ -107,7 +107,8 @@ function completion(job, result) {
 			: cuaMeta
 				? `\nComputer-use worker: ${cuaMeta}`
 				: "";
-	const canContinue = (result.backend === "ego" || result.backend === "cua") && Boolean(job?.id);
+	if (result.backend === "cua" && (result.uncertain || result.delivery_uncertain)) return "computer_use blocked: delivery_uncertain; do not retry or re-delegate this write. Reconcile by read-only inspection.";
+	const canContinue = (result.backend === "ego" || result.backend === "cua" && result.ok) && Boolean(job?.id);
 	const workerIdLine = canContinue
 		? `\nWorker ID: ${job.id} (pass as continue_id for follow-up steps in the same session)`
 		: "";

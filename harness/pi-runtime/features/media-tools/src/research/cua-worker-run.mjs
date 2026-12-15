@@ -5,6 +5,7 @@
 // Output is a single JSON object on stdout for jobs.mjs to consume.
 import { spawn } from "node:child_process";
 import { resolveWorkerNode } from "./browser-agent-config.mjs";
+import { createExecution } from "./cua-v2/execution.mjs";
 import { CUA_TOOL_NAMES } from "./cua-v2/extension.mjs";
 import { acquireDesktopLease, createController, recoverCheckpoint } from "./cua-v2/controller.mjs";
 import { createCuaDriver } from "./cua-v2/driver.mjs";
@@ -18,7 +19,7 @@ import {
 	readComputerUseSettings,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel } from "./ego-browser-run.mjs";
-import { saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
+import { uncertainDesktopResult, saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
 import {
 	isAgyModel, isZeroTurnFailoverError,
 	parseWorkerCandidateSpec,
@@ -37,7 +38,8 @@ export function desktopEffort(model, effort) {
 	return normalizeThinkingLevel(effort, DEFAULT_COMPUTER_USE_THINKING);
 }
 
-export async function runRestrictedPi({ model, effort, task, controller, signal, env = process.env, runtimeRoot = resolve(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "../../../..") }) {
+export async function runRestrictedPi({ model, effort, task, controller, signal, execution = createExecution(),
+	adaptive = model === "opengateway/deepseek/deepseek-v4.1-flash-eco" && !task?.effortExplicit && ["low", "medium"].includes(effort), env = process.env, runtimeRoot = resolve(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "../../../..") }) {
 	if (!model || isAgyModel(model) || !/^[\w.-]+\/[^\s,]+$/.test(model)) throw new Error("Restricted Pi provider required");
 	const overlay = resolveRubatoProviderOverlayPath();
 	if (!overlay) throw new Error("Rubato provider overlay is unavailable");
@@ -55,7 +57,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		"--system-prompt", STATIC_PROMPT, "--model", model, "--thinking", desktopEffort(model, effort), "--mode", "json", "--print"];
 	signal.throwIfAborted();
 	const child = spawn(worker.command, args, { cwd, env: clean, stdio: ["pipe", "pipe", "pipe", "ipc"], serialization: "json" });
-	let ready, active, lastId = 0, turns = 0, failure, killTimer;
+	let epoch, visualHistory = false, ready, active, lastId = 0, turns = 0, failure, killTimer;
 	let line = "", stderr = Buffer.alloc(0);
 	const usage = {};
 	function stop(reason) {
@@ -69,7 +71,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 	const timer = setTimeout(() => stop("Desktop handshake timed out"), 15_000);
 	signal.addEventListener("abort", abort, { once: true });
 	child.on("message", (msg) => {
-		if (failure) return;
+		if (failure || epoch) return;
 		if (msg?.v !== 1 || JSON.stringify(msg).length > 65_536) return stop("Invalid desktop message");
 		if (!ready && msg.kind === "ready" && msg.model === model && Array.isArray(msg.tools) && msg.tools.length === 4 && CUA_TOOL_NAMES.every((name) => msg.tools.includes(name))) {
 			ready = msg;
@@ -80,11 +82,22 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		if (!ready || active || msg.kind !== "request" || msg.id !== lastId + 1 || !CUA_TOOL_NAMES.includes(msg.tool)) return stop("Invalid desktop request");
 		lastId = msg.id;
 		active = Promise.resolve().then(() => controller.handleRequest(msg)).then((content) => {
-			if (content.visual && !readComputerUseSettings({ env }).allowVisualCrops) return stop("Visual crops disabled");
-			if (!failure && child.connected) child.send({ v: 1, kind: "response", id: msg.id, ok: true, content }, (error) => { if (error) abort(); });
+			visualHistory ||= !!content.visual;
+			if (visualHistory && !readComputerUseSettings({ env }).allowVisualCrops) return stop("Visual crops disabled");
+			const verified = controller.checkpoint;
+			if (msg.tool === "act" && execution.resetAtCheckpoint({ verified, unresolved: controller.unresolved })) {
+				epoch = verified;
+				child.kill();
+				killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+				return;
+			}
+			const route = msg.tool === "inspect" ? (msg.args.zoom ? "zoom" : msg.args.regions ? "regions" : "ax") : undefined;
+			const next = execution.step({ progress: lastId === 1 || msg.tool === "finish" || msg.tool === "act" && !!verified && !content.signal,
+				route, difficult: !!content.image || ["surface_sparse", "interrupted_by_overlay", "expected_effect_not_observed"].includes(content.signal) });
+			if (!failure && child.connected) child.send({ v: 1, kind: "response", id: msg.id, ok: true, content, effort: adaptive ? next : undefined }, (error) => { if (error) abort(); });
 		}).catch(() => stop("Desktop request blocked")).finally(() => { active = undefined; });
 	});
-	child.on("disconnect", () => { if (active) stop("Pi disconnected"); });
+	child.on("disconnect", () => { if (active && !epoch) stop("Pi disconnected"); });
 	child.on("error", () => stop("Pi startup failed"));
 	child.stdin.on("error", () => stop("Pi input closed"));
 	child.stderr.on("data", (chunk) => { stderr = Buffer.concat([stderr, chunk]).subarray(-32768); });
@@ -98,6 +111,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 			try { event = JSON.parse(row); } catch { continue; }
 			if (event.type !== "turn_end") continue;
 			turns++;
+			try { execution.turn(event.message?.usage); } catch { return stop("Desktop inference budget exceeded"); }
 			if (["aborted", "error"].includes(event.message?.stopReason)) failure = isZeroTurnFailoverError(event.message.errorMessage, lastId) ? "model_unavailable" : "Pi request failed";
 			for (const [key, n] of Object.entries(event.message?.usage ?? {})) if (Number.isFinite(n)) usage[key] = (usage[key] ?? 0) + n;
 		}
@@ -108,7 +122,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 	clearTimeout(killTimer);
 	signal.removeEventListener("abort", abort);
 	await active;
-	return { ok: code === 0 && !!ready && !failure, turns, usage, toolCalls: lastId, effortSetting: ready?.effort,
+	return { epoch, ok: code === 0 && !!ready && !failure, turns, usage, toolCalls: lastId, effortSetting: ready?.effort,
 		error: failure || (code || !ready ? "Pi worker failed" : undefined) };
 }
 
@@ -180,7 +194,9 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	const candidates = [opts.model, ...(opts.fallbackModels || "").split(",")]
 		.filter(Boolean).map((spec) => parseWorkerCandidateSpec(spec, opts.effort));
 	if (!candidates.length || candidates.some((entry) => !entry || isAgyModel(entry.model))) throw new Error("Eligible Pi worker required; Agy is not supported");
-	if (!task.app || recoverCheckpoint(readCuaCheckpoint(dir)) !== "Fresh") throw new Error("New target and clean checkpoint required");
+	const previous = readCuaCheckpoint(dir);
+	if (recoverCheckpoint(previous) === "Uncertain") return uncertainDesktopResult(previous);
+	if (!task.app || recoverCheckpoint(previous) !== "Fresh") throw new Error("New target and clean checkpoint required");
 	const stop = new AbortController();
 	const { signal } = stop;
 	const cancel = () => stop.abort();
@@ -205,13 +221,23 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		await driver.connect();
 		const target = await driver.discoverTarget(task);
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
+		const execution = createExecution();
 		const grant = { navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt: Date.now() + opts.timeoutMs };
 		controller = createController({ driver, grant, target, source, lease, signal, stopRequested, emitProgress,
 			allowVisualCrops: () => readComputerUseSettings().allowVisualCrops,
 			checkpoint: (state) => saveCuaCheckpoint(dir, state) });
 		result = await runWorkerWithFailover({ candidates, dir, runCandidate: async (model, _index, entry) => {
 			emitProgress("planning");
-			const attempt = await launch({ model, effort: entry.effort, task, controller, signal });
+			let attempt, checkpoint, turns = 0, toolCalls = 0;
+			const usage = {};
+			do {
+				attempt = await launch({ model, effort: entry.effort, task: checkpoint ? { ...task, checkpoint } : task, controller, signal, execution });
+				turns += attempt.turns ?? 0;
+				toolCalls += attempt.toolCalls ?? 0;
+				for (const [key, value] of Object.entries(attempt.usage ?? {})) usage[key] = (usage[key] ?? 0) + value;
+				checkpoint = attempt.epoch;
+			} while (checkpoint && controller.checkpoint === checkpoint && !signal.aborted);
+			attempt = { ...attempt, turns, toolCalls, usage };
 			const answer = attempt.ok && controller.finish();
 			return answer ? { ...attempt, answer } : { ...attempt, ok: false, error: controller.error || attempt.error || "No verified desktop result" };
 		} });
@@ -228,9 +254,10 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		}
 	}
 	const stopped = signal.aborted || stopRequested();
-	if (recoverCheckpoint(readCuaCheckpoint(dir)) === "Uncertain") return { ok: false, uncertain: true, stopped, error: "Uncertain desktop effect; inspect before retrying" };
+	const saved = readCuaCheckpoint(dir);
+	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
 	if (stopped) return { ok: false, stopped, error: "Computer-use worker stopped" };
-	return result;
+	return result.ok ? result : { ...result, blocked: true, lastVerified: saved?.lastVerified?.id };
 }
 
 function findDriver() {
@@ -248,7 +275,10 @@ async function main() {
 	const dir = dirname(resolve(opts.promptFile));
 	let outcome;
 	try { outcome = await executeDesktopJob(opts); }
-	catch { outcome = { ok: false, error: "Desktop task startup or cleanup failed" }; }
+	catch {
+		const saved = readCuaCheckpoint(dir);
+		outcome = recoverCheckpoint(saved) === "Uncertain" ? uncertainDesktopResult(saved) : { ok: false, blocked: true, error: "Desktop task startup or cleanup failed" };
+	}
 	const result = { backend: "cua", tier: opts.tier, session: opts.session, ...outcome };
 	rmSync(opts.promptFile, { force: true });
 	saveWorkerResult(dir, result);

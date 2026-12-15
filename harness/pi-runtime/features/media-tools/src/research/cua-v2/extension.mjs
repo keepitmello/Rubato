@@ -27,11 +27,12 @@ const tools = [
 ];
 export const CUA_TOOL_NAMES = tools.map(([name]) => name);
 
-export function createControllerClient(channel) {
+export function createControllerClient(channel, setEffort = () => {}) {
 	let seq = 0;
 	let pending;
 	function onMessage(message) {
 		if (message?.v !== 1 || !pending || pending.id !== message.id || message.kind !== "response") return;
+		if (message.ok && ["low", "high"].includes(message.effort)) setEffort(message.effort);
 		pending.finish(message.ok ? null : new Error(message.code), message.content);
 	}
 	channel.on("message", onMessage);
@@ -69,7 +70,7 @@ export function createControllerClient(channel) {
 
 export default function cuaExtension(pi) {
 	if (!process.connected || !process.send) throw new Error("CUA controller required");
-	const request = createControllerClient(process);
+	const request = createControllerClient(process, level => pi.setThinkingLevel(level));
 	for (const [name, description, parameters] of tools) {
 		pi.registerTool({ name, label: name, description, parameters,
 			execute: (_id, args, signal) => request(name, args, signal),

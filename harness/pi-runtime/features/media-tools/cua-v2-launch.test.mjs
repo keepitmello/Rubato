@@ -29,8 +29,8 @@ test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no sessio
 		for await (const chunk of req) raw += chunk;
 		const body = JSON.parse(raw);
 		requests.push(body);
-		const initial = requests.length % 2;
-		const delta = initial ? { tool_calls: [{ index: 0, id: "call_a", type: "function", function: { name: "observe", arguments: "{}" } }] } : { content: "ok" };
+		const initial = requests.length > 4 ? requests.length < 7 : requests.length % 2;
+		const delta = initial ? { tool_calls: [{ index: 0, id: "call_" + requests.length, type: "function", function: { name: "observe", arguments: "{}" } }] } : { content: "ok" };
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		for (const choice of [{ delta: { role: "assistant", ...delta } }, { delta: {}, finish_reason: initial ? "tool_calls" : "stop" }]) {
 			res.write("data: " + JSON.stringify({ id: "chatcmpl-a", model: body.model, choices: [{ index: 0, ...choice }] }) + "\n\n");
@@ -43,7 +43,7 @@ test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no sessio
 	writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { fixture: {
 		baseUrl: "http://127.0.0.1:" + server.address().port + "/v1", api: "openai-completions", apiKey: "dummy",
 		models: [{ id: "eco", name: "eco", reasoning: true, input: ["text"], contextWindow: 64000, maxTokens: 2048,
-			thinkingLevelMap: { low: "low", high: "high", medium: null }, compat: { thinkingFormat: "deepseek", supportsReasoningEffort: true } }],
+			thinkingLevelMap: { low: "low", high: "high", medium: null }, compat: { thinkingFormat: "deepseek", requiresReasoningContentOnAssistantMessages: true, supportsReasoningEffort: true } }],
 	} } }));
 	for (const effort of ["low", "high"]) {
 		const task = "@file --help /command " + effort;
@@ -57,6 +57,13 @@ test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no sessio
 		assert.match(JSON.stringify(requests.at(-1).messages), /observed/);
 	}
 	assert.equal(requests.length, 4);
+	let count = 0;
+	const adaptive = await runRestrictedPi({ runtimeRoot, model: "fixture/eco", effort: "low", adaptive: true, task: "adapt", signal: AbortSignal.timeout(12000),
+		env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: home },
+		controller: { handleRequest: () => ++count === 1 ? { signal: "surface_sparse" } : { marker: "resolved" }, cancel() {} } });
+	assert.equal(adaptive.ok, true, JSON.stringify(adaptive));
+	assert.deepEqual(requests.slice(4).map(r => r.reasoning_effort), ["low", "high", "low"]);
+	for (const i of [1, 3, 5, 6]) assert.deepEqual(requests[i].messages.slice(0, requests[i-1].messages.length), requests[i-1].messages);
 	for (const { tools, messages } of requests) {
 		assert.deepEqual(tools.map((tool) => tool.function.name), ["observe", "act", "inspect", "finish"]);
 		assert.equal(JSON.stringify([messages[0], tools]), JSON.stringify([requests[0].messages[0], requests[0].tools]));

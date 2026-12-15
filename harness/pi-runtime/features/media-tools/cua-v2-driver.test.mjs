@@ -30,6 +30,10 @@ if (process.argv[2] === "fake") {
 			assert.equal(args.include_screenshot, false);
 			assert.ok(args.window_id === 8 || args.window_id === 9);
 			data = { snapshot_id: "s" + ++count, elements: [] };
+			if (args.since) {
+				assert.equal(args.since, "s" + (count - 1));
+				data.since_status = "no_change";
+			} else data.elements.push({role:"AXTextArea", value:"draft", element_token:data.snapshot_id+":0"});
 		}
 		if (name === "click") {
 			assert.equal(args.delivery_mode, "background");
@@ -52,6 +56,10 @@ if (process.argv[2] === "fake") {
 		assert.equal(localized.displayApp, "텍스트 편집기");
 		assert.equal(localized.bundleId, "com.apple.TextEdit");
 		assert.equal((await driver.observe(localized)).snapshot_id, "s3");
+		const unchanged = await driver.observe(localized, { incremental: true });
+		assert.equal(unchanged.since_status, "no_change");
+		assert.equal(projectObservation(unchanged).coverage.content, "semantic");
+		assert.equal(projectObservation(unchanged).controls[0].token, null);
 		await driver.endSession();
 	});
 	test("peeking or changing focus is harmless; stale tokens, edits and modals are not", () => {

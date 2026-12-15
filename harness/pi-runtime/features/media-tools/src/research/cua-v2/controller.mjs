@@ -29,7 +29,7 @@ export function recoverCheckpoint(state) {
 }
 
 export function createController({ grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
-	stopRequested = () => false, clock = Date.now, allowVisualCrops = () => false, reusePost = true, delay = sleep }) {
+	stopRequested = () => false, clock = Date.now, allowVisualCrops = () => false, incremental = true, reusePost = true, delay = sleep }) {
 	const scope = Object.freeze({ ...grant });
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
@@ -47,10 +47,10 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		checkpoint({ version: 1, grantId: scope.id, expiresAt: scope.expiresAt, lastVerified, pending: action, unresolved: !!action });
 		pending = action;
 	}
-	async function read(requestSignal, wait = false, query) {
+	async function read(requestSignal, wait = false, query, passive = wait) {
 		visual.invalidate();
 		check();
-		return projectObservation(await driver.observe(target, { query, wait, signal: requestSignal }), state, { panels: scope.navigate });
+		return projectObservation(await driver.observe(target, { incremental: incremental && passive, query, wait, signal: requestSignal }), state, { panels: scope.navigate });
 	}
 	async function verifyFinal() {
 		const fresh = await read(cancelled);
@@ -110,13 +110,13 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			emitProgress("verifying", index + 1, steps.length);
 			state = fresh;
 			const settlement = AbortSignal.any([planSignal, AbortSignal.timeout(5000)]);
-			let verified = false;
+			let verified = false, updated;
 			for (const ms of [0, 150, 400, 900, 1600]) {
 				if (ms) await delay(ms, undefined, { signal: settlement });
 				check(deadline);
-				const post = await read(settlement);
+				const post = await read(settlement, false, undefined, ms > 0);
 				const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
-				const updated = dismissed ? null : rematch(post, guard, true);
+				updated = dismissed ? null : rematch(post, guard, true);
 				verified = expected !== undefined ? updated?.value === expected :
 					["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
 					evaluatePostcondition(post, step.expect) === "satisfied";
@@ -130,7 +130,7 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			}
 			if (!verified) throw new Error("Unverified delivery");
 			guards.set(step.ref, finalGuard);
-			reusable = response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
+			reusable = !!updated?.token && response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
 			lastVerified = action;
 			record(null);
 		}
@@ -139,6 +139,7 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		return redactObservation(state);
 	}
 	return {
+		get checkpoint() { return !pending && !blocker && !busy && !answer ? lastVerified?.id : undefined; },
 		get error() { return blocker; },
 		get unresolved() { return !!pending; },
 		cancel(reason) { local.abort(new Error(reason)); },
@@ -152,7 +153,9 @@ export function createController({ grant, driver, target, source, lease, checkpo
 					if (args.role === "source" && !source) throw new Error("Unbound source");
 					target = args.role === "source" ? source : destination;
 					state = await read(cancelled);
-					return redactObservation(state);
+					const result = redactObservation(state);
+					if (state.coverage.content === "sparse") result.signal ??= "surface_sparse";
+					return result;
 				}
 				if (!state || args.observation !== state.id) throw new Error("Stale observation");
 				if (tool === "act") return await act(args);

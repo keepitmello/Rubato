@@ -76,7 +76,7 @@ import {
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { isAgyModel, formatWorkerCandidateSpec } from "./worker-models.mjs";
-import { readCuaCheckpoint, requestWorkerStop, parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
+import { uncertainDesktopResult, readCuaCheckpoint, requestWorkerStop, parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
@@ -244,13 +244,13 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		const previous = resumed && json(workerFiles(resumed.prevDir).result);
 		if (isAgyModel(resumed?.model) || resumed?.agySessionId) throw new Error("Agy desktop continuations are unsupported; start a new Pi task");
 		const prior = resumed && readCuaCheckpoint(resumed.prevDir);
-		if (resumed && (previous.backend !== "cua" || !previous.ok || previous.uncertain || prior?.pending || prior?.unresolved)) {
+		if (resumed && (previous?.backend !== "cua" || !previous.ok || previous.uncertain || previous.delivery_uncertain || prior?.pending || prior?.unresolved)) {
 			throw new Error("Cannot continue an unverified desktop task; inspect the previous outcome first");
 		}
 		const app = params.app?.trim();
 		if (!app || app.length > 128 || /[\r\n]/.test(app)) throw new Error("Specify the exact target app name in app");
 		const promptFile = join(run, "prompt.md");
-		writeFileSync(promptFile, JSON.stringify({ prompt, app, sourceApp: params.source_app, navigate: params.navigate === true, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
+		writeFileSync(promptFile, JSON.stringify({ prompt, app, effortExplicit: !!params.effort, sourceApp: params.source_app, navigate: params.navigate === true, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
@@ -437,6 +437,7 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 
 function cuaWorkerResult(path, acceptAnswer = () => true) {
 	const result = json(path);
+	if (result?.delivery_uncertain || result?.uncertain) return uncertainDesktopResult(result);
 	if (result?.ok === true && typeof result.answer === "string" && result.answer.trim() && acceptAnswer()) {
 		return {
 			ok: true,
@@ -559,10 +560,10 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		if (job.name === COMPUTER_USE || job.backend === "cua") {
 			const checkpoint = readCuaCheckpoint(job.dir);
 			const files = workerFiles(job.dir);
-			if (checkpoint?.pending || checkpoint?.unresolved) return { ok: false, backend: "cua", uncertain: true,
-				error: "Uncertain desktop effect; inspect before retrying" };
+			if (checkpoint?.pending || checkpoint?.unresolved) return uncertainDesktopResult(checkpoint);
 			if (existsSync(files.stop)) return { ok: false, backend: "cua", stopped: true, error: "Desktop task stopped" };
 			const result = cuaWorkerResult(existsSync(files.result) ? files.result : stdout(job), () => ended?.code === 0 || !ended);
+			if (result.delivery_uncertain) return result;
 			if (result.ok) {
 				const response = at(job, "response.md");
 				writeFileSync(response, result.answer, { mode: 0o600 });
@@ -581,7 +582,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			return {
 				ok: false,
-				backend: "cua",
+				backend: "cua", blocked: true, lastVerified: checkpoint?.lastVerified?.id,
 				tier: result.tier ?? job.tier,
 				session: result.session ?? job.session,
 				model: result.model ?? job.model,

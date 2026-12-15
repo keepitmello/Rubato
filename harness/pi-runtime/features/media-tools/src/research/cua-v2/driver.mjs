@@ -17,8 +17,10 @@ export function normalizeDriverResult(result) {
 export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], session, signal }) {
 	const client = new Client({ name: "rubato-computer-use", version: "2" });
 	const transport = new StdioClientTransport({ command: executable, args, stderr: "ignore" });
-	let connected = false;
+	let connected = false, calls = 0;
+	let baseline;
 	async function call(name, params, options = {}) {
+		if (name !== "end_session" && ++calls > 160) throw new Error("Driver budget exceeded");
 		const result = await client.callTool({ name, arguments: { ...params, session } }, undefined,
 			{ timeout: 4500, signal, ...options });
 		const normalized = normalizeDriverResult(result);
@@ -76,13 +78,27 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			const { image } = await call("zoom", { pid, window_id, x1, y1, x2, y2 });
 			return image;
 		},
-		async observe(target, { wait = false, query, expanded, signal: requestSignal = signal } = {}) {
+		async observe(target, { wait = false, query, expanded, incremental = false, signal: requestSignal = signal } = {}) {
 			const { pid, window_id } = target;
 			const [max_elements, max_depth, timeout_ms] = query ? [24, 30, 400] : expanded ? [500, 35, 1500] : wait ? [80, 12, 200] : [250, 25, 800];
-			const { data } = await call("get_window_state", { pid, window_id, include_screenshot: false, tree_format: "elements",
-				query, max_elements, max_depth, timeout_ms }, { signal: requestSignal });
-			if (!data?.snapshot_id || !Array.isArray(data.elements) || data.degraded_reason || data.modal ||
-				(data.pid != null && data.pid !== pid) || (data.window_id != null && data.window_id !== window_id)) throw new Error("Invalid target snapshot");
+			const profile = { pid, window_id, include_screenshot: false, tree_format: "elements", query, max_elements, max_depth, timeout_ms };
+			const key = JSON.stringify(profile);
+			const previous = incremental && baseline?.key === key ? baseline.data : undefined;
+			async function fetch(since) {
+				const { data } = await call("get_window_state", { ...profile, since }, { signal: requestSignal });
+				if (!data?.snapshot_id || !Array.isArray(data.elements) || data.degraded_reason || data.modal ||
+					(data.pid != null && data.pid !== pid) || (data.window_id != null && data.window_id !== window_id)) throw new Error("Invalid target snapshot");
+				return data;
+			}
+			let data = await fetch(previous?.snapshot_id);
+			if (previous && data.since_status === "no_change" && data.elements.length === 0 && !/reindexed:/.test(data.tree_diff)) {
+				// Passive polling only. Never invent current element tokens from previous row numbers.
+				data = { ...previous, ...data, elements: previous.elements.map(e => ({ ...e, element_token: undefined })) };
+			} else if (["diff", "no_change"].includes(data.since_status)) {
+				// Changed rows do not establish deletion/reindex coverage. Reground before evaluating the target.
+				data = await fetch();
+			}
+			baseline = { key, data };
 			return { ...data, pid, window_id, query };
 		},
 		perform({ pid, window_id }, action, requestSignal = signal) {
