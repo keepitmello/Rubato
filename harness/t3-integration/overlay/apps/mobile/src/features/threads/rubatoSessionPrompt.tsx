@@ -1,6 +1,6 @@
-// A new conversation's system prompt on the phone (mobile/session-prompt-edits.mjs): a section at the
-// top of a new task's thread settings sheet names the prompt the conversation opens with, and its
-// choice page lists Rubato's own prompt and the files registered on the Mac. Registering a file is
+// A new conversation's system prompt on the phone (mobile/session-prompt-edits.mjs): a compact menu
+// trigger on the Options header row of a new task's thread settings sheet names the prompt the
+// conversation opens with, listing Rubato's own prompt and the files registered on the Mac. Registering a file is
 // the Mac's: the phone cannot browse the Mac's disk. Every new task starts on Rubato's own prompt.
 // The Mac's /rubato/session-prompts route (RubatoSessionPrompt.ts) lists the files and, just before
 // the first message is queued, takes the choice for the thread the message will open.
@@ -9,13 +9,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { Menu } from "../../components/ui/Menu";
 import * as Haptics from "expo-haptics";
 import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
-import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { postRubato } from "../companions/rubatoHttp";
@@ -68,10 +66,11 @@ export function RubatoSessionPromptDraft(props: { readonly draftKey: string | nu
   return <DraftContext value={props.draftKey}>{props.children}</DraftContext>;
 }
 
-/** The sheet's section: the prompt the new conversation opens with. Nothing for an existing thread. */
+/** Compact menu trigger for a new conversation's system prompt. Nothing for an existing thread. */
 export function RubatoSessionPromptSection(props: {
   readonly environmentId: EnvironmentId | null;
   readonly instanceId: string | null | undefined;
+  readonly standalone?: boolean;
 }) {
   const draftKey = use(DraftContext);
   useAtomValue(environmentServerConfigsAtom);
@@ -82,47 +81,51 @@ export function RubatoSessionPromptSection(props: {
     if (available && props.environmentId) void loadLibrary(props.environmentId).catch(() => {});
   }, [available, props.environmentId]);
   if (!available || !rows) return null;
-  return (
-    <View className="mb-3">
-      <Text className="mb-1.5 pl-1.5 text-xs font-t3-semibold text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
+  const label = choice ? `프롬프트 · ${choice.label}` : "프롬프트 · 기본";
+  const trigger = (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${RUBATO_SESSION_PROMPT_TITLE}: ${choice?.label ?? "Rubato 기본"}`}
+      actions={rows.map((item) => ({
+        id: item.id,
+        title: item.label,
+        ...(item.description ? { subtitle: item.description } : {}),
+        state: item.selected ? "on" : "off",
+        attributes: { disabled: !!item.disabled },
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const row = rows.find((item) => item.id === nativeEvent.event);
+        if (row && !row.disabled) row.onPress();
+      }}
+    >
       <View
-        className="overflow-hidden bg-grouped-card"
-        style={{ borderRadius: Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios }}
+        className={
+          choice
+            ? "max-w-[180px] flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1"
+            : "max-w-[180px] flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1"
+        }
       >
-        <Menu
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={`${RUBATO_SESSION_PROMPT_TITLE}: ${choice?.label ?? "Rubato 기본"}`}
-          actions={rows.map((item) => ({
-            id: item.id,
-            title: item.label,
-            ...(item.description ? { subtitle: item.description } : {}),
-            state: item.selected ? "on" : "off",
-            attributes: { disabled: !!item.disabled },
-          }))}
-          onPressAction={({ nativeEvent }) => {
-            const row = rows.find((item) => item.id === nativeEvent.event);
-            if (row && !row.disabled) row.onPress();
-          }}
+        <Text
+          className={choice ? "shrink text-xs font-t3-medium text-primary" : "shrink text-xs font-t3-medium text-foreground-muted"}
+          numberOfLines={1}
         >
-          <View
-            className="flex-row items-center gap-2 bg-grouped-card px-4 py-2"
-            style={{ minHeight: ROW_MIN_HEIGHT.item }}
-          >
-            <Text className="text-sm font-t3-medium text-foreground">새 대화</Text>
-            <View className="flex-1" />
-            <Text className={choice ? "text-sm text-primary" : "text-sm text-foreground-muted"} numberOfLines={1}>
-              {choice?.label ?? "Rubato 기본"}
-            </Text>
-            <SymbolView
-              name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
-              size={12}
-              tintColorClassName="accent-icon-subtle"
-              type="monochrome"
-            />
-          </View>
-        </Menu>
+          {label}
+        </Text>
+        <SymbolView
+          name={{ ios: "chevron.up.chevron.down", android: "keyboard_arrow_down" }}
+          size={10}
+          tintColorClassName={choice ? "accent-primary" : "accent-icon-subtle"}
+          type="monochrome"
+        />
       </View>
+    </Menu>
+  );
+  if (!props.standalone) return trigger;
+  return (
+    <View className="mb-1 flex-row items-center justify-between pl-1.5">
+      <Text className="text-xs font-t3-semibold text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
+      {trigger}
     </View>
   );
 }

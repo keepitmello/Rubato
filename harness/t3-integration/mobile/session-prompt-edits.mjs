@@ -1,6 +1,6 @@
-// A new conversation's system prompt on the phone (rubatoSessionPrompt.tsx): a section at the top of
-// a new task's thread settings sheet, its choice page, and the hand-over to the Mac just before the
-// first message is queued. The Mac half is session-prompt-edits.mjs.
+// A new conversation's system prompt on the phone (rubatoSessionPrompt.tsx): a compact menu trigger
+// on the Options header row of a new task's thread settings sheet, and the hand-over to the Mac
+// just before the first message is queued. The Mac half is session-prompt-edits.mjs.
 export const mobileSessionPromptOverlays = [
   'apps/mobile/src/features/threads/rubatoSessionPrompt.tsx',
 ];
@@ -11,11 +11,34 @@ export const mobileSessionPromptEdits = {
       'import {\n  RubatoSessionPromptDraft,\n  RubatoSessionPromptSection,\n} from "./rubatoSessionPrompt";\n'],
     ['      <ChatGptSharingStatus provider={selectedProvider} />\n', [
       '      <ChatGptSharingStatus provider={selectedProvider} />',
-      '      <RubatoSessionPromptSection',
-      '        environmentId={session.environmentId}',
-      '        instanceId={session.providerInstanceId}',
-      '      />',
+      '      {session.displayedDescriptors.length === 0 ? (',
+      '        <RubatoSessionPromptSection',
+      '          environmentId={session.environmentId}',
+      '          instanceId={session.providerInstanceId}',
+      '          standalone',
+      '        />',
+      '      ) : null}',
       '',
+    ].join('\n'), 'replace'],
+    [[
+      '        {props.showModel && session.currentModelLabel ? (',
+      '          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>',
+      '            {`· ${session.currentModelLabel}`}',
+      '          </Text>',
+      '        ) : null}',
+      '      </View>',
+    ].join('\n'), [
+      '        {props.showModel && session.currentModelLabel ? (',
+      '          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>',
+      '            {`· ${session.currentModelLabel}`}',
+      '          </Text>',
+      '        ) : null}',
+      '        <View className="flex-1" />',
+      '        <RubatoSessionPromptSection',
+      '          environmentId={session.environmentId}',
+      '          instanceId={session.providerInstanceId}',
+      '        />',
+      '      </View>',
     ].join('\n'), 'replace'],
     ['  return (\n    <ThreadSettingsPickerScreen\n      environmentId={flow.selectedEnvironmentId}\n', [
       '  return (',
