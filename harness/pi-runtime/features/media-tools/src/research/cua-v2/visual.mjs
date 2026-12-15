@@ -104,7 +104,7 @@ export function createVisualSurface({ driver, allowed, clock, remote, check }) {
 		const after = await geometry(target);
 		authorize();
 		if (after.key !== key || after.title !== title) throw new Error("Window changed during zoom");
-		mapping = { id: state.id, key, title, box, capture: projectObservation(frame) };
+		mapping = { id: state.id, key, title, box, image: image.data, at: clock(), capture: projectObservation(frame) };
 		return { visual: true, space: "zoom", image: { type: "image", mimeType: image.mimeType, data: image.data } };
 	}
 	return {
@@ -120,6 +120,11 @@ export function createVisualSurface({ driver, allowed, clock, remote, check }) {
 			return { token: surface.element_token, revision: cache.frame.ui_tree_revision,
 				found: result.regions.some(r => r.kind === "text" && r.text === expected) };
 		},
+		binding() {
+			if (!mapping) throw new Error("Stale zoom");
+			const { key, title, box, image } = mapping;
+			return { key, title, box, image };
+		},
 		invalidate() { mapping = cache = undefined; },
 		async consume(target, state, point, control) {
 			authorize();
@@ -127,7 +132,7 @@ export function createVisualSurface({ driver, allowed, clock, remote, check }) {
 			mapping = undefined;
 			const { key, title } = await geometry(target);
 			authorize();
-			if (last?.id !== state.id || key !== last.key || title !== last.title || point.space !== "zoom" ||
+			if (last?.id !== state.id || clock() - last.at > 5000 || key !== last.key || title !== last.title || point.space !== "zoom" ||
 				![point.x, point.y].every(n => Number.isInteger(n) && n >= 0 && n < 500)) throw new Error("Stale zoom");
 			// No coordinate arithmetic against a desktop frame, and no unrestricted click in an opaque surface.
 			if (control) {

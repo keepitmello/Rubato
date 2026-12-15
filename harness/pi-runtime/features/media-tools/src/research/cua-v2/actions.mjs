@@ -35,11 +35,20 @@ export function classifyAction(grant, control, step) {
 		return grant.navigate && step.op === "scroll" && control.name === grant.remote.landmark &&
 			/^(AX)?(ScrollArea|Image|Group)$/.test(control.role) && step.expect?.role === "visualText" && step.expect.name.trim() ? "allow" : "approve";
 	}
-	if (control.web || control.terminal) return "approve";
-	const draft = grant.editDraft && /^(AX)?TextArea$/.test(control.role);
+	const label = control.name ?? "";
+	const route = step.op === "menu" ? step.path.join(" > ") : label;
+	if (/password|passcode|securityagent|keychain|credential|authentication|touch id|비밀번호|암호|인증|접근성 권한/i.test(route)) return "deny";
+	if (control.web || control.terminal || /terminal|iterm|powershell|console|remote desktop|anydesk/i.test(grant.app) ||
+		/send|delete|submit|buy|pay|publish|overwrite|save|settings|account|purchase|전송|삭제|저장|설정|결제|게시|계정/i.test(route)) return "approve";
+	const search = grant.navigate && (/^(AX)?SearchField$/.test(control.role) ||
+		/^(AX)?TextField$/.test(control.role) && /^(search|filter|검색|필터)$/i.test(label));
+	const navigation = /^(back|forward|home|library|search|filter|play|pause|next track|previous track|show sidebar|hide sidebar|reveal|show in finder|뒤로|앞으로|홈|검색|재생|일시 정지|사이드바 보기|사이드바 가리기)$/i;
+	if (grant.navigate && step.op === "menu" && step.path.length === 2 && /^(view|go|playback|보기|이동|재생)$/i.test(step.path[0]) && navigation.test(step.path[1])) return "allow";
+	if (grant.navigate && step.op === "click" && /^(AX)?(Button|MenuItem|Row|Cell|ListItem)$/.test(control.role) && navigation.test(label)) return "allow";
+	const draft = search || grant.editDraft && /^(AX)?(TextArea|TextField)$/.test(control.role);
 	if (step.op === "fill" || step.op === "type") return draft ? "allow" : "approve";
 	if (!grant.navigate && !draft) return "approve";
-	if (step.op === "click" && /^(AX)?(Tab|RadioButton)$/.test(control.role)) return "allow";
+	if (step.op === "click" && /^(AX)?Tab$/.test(control.role)) return "allow";
 	if (step.op === "scroll" && /^(AX)?(ScrollArea|Table|List)$/.test(control.role)) return "allow";
 	if (draft && step.op === "press" && /^(left|right|up|down)$/.test(step.key)) return "allow";
 	if (draft && step.op === "hotkey" && step.keys.length === 2 && ["cmd", "ctrl"].includes(step.keys[0]) && step.keys[1] === "a") return "allow";
@@ -71,11 +80,11 @@ export function expectedValue(control, step) {
 		if (!result.isWellFormed()) throw new Error("Invalid selection boundary");
 		return result;
 	}
-	if (step.op === "click" && /^(AX)?(Tab|RadioButton)$/.test(control.role)) return "1";
+	if (step.op === "click" && /^(AX)?Tab$/.test(control.role)) return "1";
 }
 
-export function actionRequest({ pid, window_id }, action) {
-	const base = { pid, window_id, delivery_mode: "background" };
+export function actionRequest({ pid, window_id }, action, foreground = false) {
+	const base = { pid, window_id, delivery_mode: foreground ? "foreground" : "background" };
 	if (action.op === "menu") return ["invoke_menu", { ...base, path: action.path }];
 	const params = { ...base, element_token: action.token, ui_tree_revision: action.revision };
 	switch (action.op) {

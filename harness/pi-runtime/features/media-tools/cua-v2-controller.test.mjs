@@ -168,3 +168,38 @@ if (process.argv[2] === "owner") {
 		await assert.rejects(badCtrl.handleRequest({ tool: "act", args: { observation: b0.observation, steps: [{ op: "fill", ref: "e0", text: "x" }] } }), /Unverified/);
 	});
 }
+
+test("scope foreground separately, approve logical type once, reapprove Send after prefix", async () => {
+	const log = [];
+	let value = "", sent = false;
+	const target = { app: "Chat", pid: 1, window_id: 2, title: "Room" };
+	const driver = {
+		observe: () => ({ snapshot_id: "s", elements: [
+			{ role: "AXSearchField", element_token: "s:0", value: log.length ? "abc" : "" },
+			{ role: "AXTextArea", element_token: "s:1", value, selected_text_range: { location: value.length, length: 0 } },
+			{ role: sent ? "AXStaticText" : "AXButton", label: sent ? "Sent" : "Send", element_token: "s:2" },
+		] }),
+		perform(_, step, signal, fg) {
+			log.push(step.op);
+			if (step.op === "type" && !fg) return { effect: "refused", data: { code: "background_unavailable" } };
+			if (step.op === "type") value += step.text;
+			if (step.op === "click") sent = true;
+			return { effect: "confirmed" };
+		},
+	};
+	const lease = { held: true };
+	const controller = createController({ driver, target, lease, signal: new AbortController().signal,
+		grant: { navigate: true, budget: 10, expiresAt: Infinity }, checkpoint() {},
+		park(approval) {
+			log.push("approve:" + approval.kind);
+			return { driver, target, lease, approval: { ...approval, expiresAt: Infinity } };
+		},
+	});
+	const { observation } = await controller.handleRequest({ tool: "observe", args: {} });
+	await controller.handleRequest({ tool: "act", args: { observation, steps: [
+		{ ...fill, text: "abc" }, { op: "type", ref: "e1", text: "a".repeat(150) },
+		{ op: "click", ref: "e2", expect: { role: "AXStaticText", name: "Sent" } },
+	] } });
+	assert.deepEqual(log, ["fill", "approve:type", "type", "approve:foreground", "approve:type", "type", "type", "approve:click", "click"]);
+	assert.equal(value.length, 150);
+});

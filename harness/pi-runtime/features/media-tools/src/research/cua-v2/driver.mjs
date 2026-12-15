@@ -74,6 +74,8 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 		const result = await client.callTool({ name, arguments: { ...params, session } }, undefined,
 			{ timeout: 4500, signal, ...options });
 		const normalized = normalizeDriverResult(result);
+		if (normalized.failed && !normalized.requiresReadback && !normalized.data?.effect &&
+			(normalized.data?.error?.code ?? normalized.data?.code) === "background_unavailable") normalized.effect = "refused";
 		if (normalized.failed && !normalized.requiresReadback && normalized.effect !== "refused") throw new Error("Driver request failed: " + name);
 		return normalized;
 	}
@@ -174,8 +176,8 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			baseline = { key, data };
 			return { ...data, pid, window_id, query };
 		},
-		perform({ pid, window_id }, action, requestSignal = signal) {
-			const [name, params] = actionRequest({ pid, window_id }, action);
+		perform({ pid, window_id }, action, requestSignal = signal, foreground = false) {
+			const [name, params] = actionRequest({ pid, window_id }, action, foreground);
 			return call(name, params, { signal: requestSignal });
 		},
 		verify({ pid, window_id }, expect) {

@@ -1,3 +1,4 @@
+import { safeLabel } from "./driver.mjs";
 import { createVisualSurface } from "./visual.mjs";
 import { chunks, classifyAction, expectedValue, text, validatePlan } from "./actions.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -32,18 +33,16 @@ export function recoverCheckpoint(state) {
 
 export const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function intent(target, state, control, step) {
+function intent(target, state, control, step, foreground, region) {
 	const { app, bundleId, pid, window_id, title } = target;
 	const targetDigest = fingerprint([app, bundleId, pid, window_id, title, actionGuard(state, control.ref),
 		state.controls.map(c => [c.identity, c.value, c.selection])]);
-	const route = step.op === "fill" ? "set_value" : "background";
+	const route = step.op === "fill" ? "set_value" : foreground ? "foreground" : "background";
 	const destination = /^[\p{L}\p{N} ._-]{1,48}$/u.test(app ?? "") ? app : "Desktop";
-	const effect = /^(send|post|publish|delete|submit|save|pay|전송|게시|삭제|제출|저장|결제)$/i.test(control.name) ? ` · ${control.name}` : "";
-	const actionDigest = fingerprint([targetDigest, route, step]);
-	const role = /^(AX)?(TextArea|TextField)$/.test(control.role) ? "text field" :
-		/^(AX)?(Button|Tab|RadioButton|List)$/.test(control.role) ? "control" : "item";
+	const effect = safeLabel(step.path?.join(" › ") || step.keys?.join("+") || step.key || (/Text/.test(control.role) ? "텍스트 입력" : control.name || "항목"));
+	const actionDigest = fingerprint([targetDigest, route, step, region]);
 	return { targetDigest, actionDigest, kind: step.op,
-		redactedSummary: `${destination} · ${step.op} · ${role}${effect} · ${route}${step.text ? ` · ${step.text.length} characters` : ""}` };
+		redactedSummary: [destination, safeLabel(title), step.op, effect, route, step.text && `${step.text.length}자`].filter(Boolean).join(" · ") };
 }
 
 export function createController({ park, wall = Date.now, grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
@@ -51,7 +50,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	const scope = Object.freeze(structuredClone(grant));
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
-	let destination = target;
+	let destination = target, foreground = false;
 	const surface = () => createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
 	let visual = surface();
 	let finalGuard, state, answer, pending, lastVerified, blocker;
@@ -80,34 +79,26 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	}
 	async function act(plan, phase) {
 		validatePlan(plan);
-		let approved;
+		let approved, authorizedStep;
 		const initial = state;
-		const steps = plan.steps.flatMap(step => step.op === "type" ? [...chunks(step.text)].map(text => ({ ...step, text })) : [step]);
+		const steps = plan.steps.flatMap(step => step.op === "type" ? [...chunks(step.text)].map(text => ({ logical: step, step: { ...step, text } })) : [{ logical: step, step }]);
 		if (steps.length > remaining) throw new Error("Action budget exceeded");
 		const guards = new Map();
 		let reusable = false;
-		for (const step of steps) {
+		for (const step of plan.steps) {
 			if (!step.ref) continue;
 			guards.set(step.ref, actionGuard(initial, step.ref));
 			const control = resolveReference(initial, plan.observation, step.ref);
 			const policy = classifyAction(scope, control, step);
 			if ((initial.modalDepth && !scope.panel) || (source && target === source) || policy === "deny")
 				throw new Error("Action requires authorization or is outside the draft scope");
-			if (policy !== "allow") {
-				if (!park || steps.length !== 1 || step.point || scope.remote || pending || initial.protectedContent)
-					throw new Error("Action requires authorization or is outside the draft scope");
-				const proposal = intent(target, initial, control, step);
-				visual.invalidate();
-				const wake = await park(proposal, approval => record(null, approval), phase, cancelled);
-				({ driver, lease, target, source } = wake);
-				destination = target;
-				visual = surface();
-				approved = wake.approval;
-			}
 		}
 		const deadline = clock() + 10_000;
-		const planSignal = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)]);
-		for (const [index, step] of steps.entries()) {
+		const activeSignal = () => AbortSignal.any([cancelled, AbortSignal.timeout(Math.max(0, deadline - clock()))]);
+		let planSignal = activeSignal();
+		for (let index = 0; index < steps.length; index++) {
+			const { step, logical } = steps[index];
+			if (logical !== authorizedStep) approved = undefined;
 			check(deadline);
 			if (--remaining < 0) throw new Error("Action budget exceeded");
 			emitProgress("acting", index + 1, steps.length);
@@ -125,16 +116,39 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				continue;
 			}
 			const guard = guards.get(step.ref);
-			const pixel = step.point ? await visual.consume(target, state, step.point, rematch(state, guard)) : undefined;
-			const reuse = reusable && reusePost && step.op === "fill" && guards.get(step.ref)?.identity === finalGuard?.identity;
-			const fresh = (pixel || reuse) ? state : await read(planSignal);
-			const control = rematch(fresh, guard);
-			if (pixel && (!scope.navigate || !/^(AX)?Tab$/.test(control.role) || !allowVisualCrops()))
-				throw new Error("Visual target requires authorization");
-			if (approved) {
-				if (fresh.protectedContent || classifyAction(scope, control, step) !== "approve" ||
-					intent(target, fresh, control, step).actionDigest !== approved.actionDigest) throw new Error("Approval target changed");
-			} else if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
+			const region = step.point ? visual.binding() : undefined;
+			const reuse = reusable && reusePost && step.op === "fill" && guard?.identity === finalGuard?.identity;
+			let fresh = (region || reuse) ? state : await read(planSignal);
+			let control = rematch(fresh, guard);
+			const policy = classifyAction(scope, control, step);
+			if (policy === "deny" || (region && (!scope.navigate || !allowVisualCrops()))) throw new Error("Unauthorized target");
+			async function requestPermission(routeOnly) {
+				if (!park || scope.remote || pending || fresh.protectedContent) throw new Error("Action requires authorization or is outside the draft scope");
+				const proposal = intent(target, fresh, control, logical, foreground, region);
+				if (routeOnly) {
+					proposal.kind = "foreground";
+					proposal.redactedSummary = `${safeLabel(target.app)} · 이 작업 동안 앞에서 제어 허용 (동작 승인은 별도)`;
+				}
+				visual.invalidate();
+				const wake = await park(proposal, approval => record(null, approval), phase, cancelled);
+				({ driver, lease, target, source } = wake);
+				destination = target;
+				visual = surface();
+				planSignal = activeSignal();
+				fresh = await read(planSignal);
+				control = rematch(fresh, guard);
+				if (region) await visual.inspect(target, fresh, region.box);
+				if (fresh.protectedContent || classifyAction(scope, control, step) !== policy ||
+					intent(target, fresh, control, logical, foreground, region && visual.binding()).actionDigest !== wake.approval.actionDigest)
+					throw new Error("Approval target changed");
+				state = fresh;
+				return wake.approval;
+			}
+			if (policy === "approve" && !approved) {
+				approved = await requestPermission(false);
+				authorizedStep = logical;
+			}
+			const pixel = region ? await visual.consume(target, fresh, step.point, control) : undefined;
 			const remote = scope.remote && step.op === "scroll";
 			const before = remote ? await visual.remoteRead(target, fresh, step.expect.name) : undefined;
 			if (remote) state = fresh;
@@ -144,7 +158,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
 			const action = { id: randomUUID(), kind: step.op, startedAt: wall(), generation: approved?.generation ?? completed.length + 1,
-				redactedSummary: target ? intent(target, fresh, control, step).redactedSummary : step.op };
+				redactedSummary: target ? intent(target, fresh, control, logical, foreground).redactedSummary : step.op };
 			if (expected !== undefined && expected !== control.value && Number.isInteger(target?.pid)) {
 				action.readback = { pid: target.pid, window: target.window_id,
 					context: fingerprint([target.app, target.bundleId, target.title, fresh.context]),
@@ -157,10 +171,19 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				if (approved && wall() >= approved.expiresAt) throw new Error("Approval expired");
 			} catch (error) { record(null); throw error; }
 			const dispatch = AbortSignal.any([planSignal, AbortSignal.timeout(4500)]);
-			const response = await driver.perform(target, { ...step, pixel, token: before?.token ?? control.token, revision: before?.revision ?? fresh.revision }, dispatch);
+			const response = await driver.perform(target, { ...step, pixel, token: before?.token ?? control.token, revision: before?.revision ?? fresh.revision }, dispatch, foreground);
 			if (response.effect === "refused") {
 				// Only contractually pre-dispatch errors release the pending intent.
 				const reason = response.data?.error?.code ?? response.data?.code;
+				if (reason === "background_unavailable" && !response.requiresReadback && step.op !== "fill" && !foreground) {
+					record(null);
+					await requestPermission(true);
+					foreground = true;
+					emitProgress("foreground_active");
+					approved = authorizedStep = undefined;
+					index--;
+					continue;
+				}
 				if (["stale_revision", "target_focus_unconfirmed"].includes(reason)) {
 					record(null);
 					state = await read(planSignal);
@@ -177,7 +200,9 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				check(deadline);
 				const post = await read(settlement, false, undefined, ms > 0);
 				const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
-				updated = dismissed ? null : rematch(post, guard, true);
+				const detached = step.op === "click" && expected === undefined && step.expect && !post.truncated &&
+					fresh.context === post.context && !post.protectedContent && !post.controls.some(c => c.identity === guard.identity);
+				updated = dismissed || detached ? null : rematch(post, guard, true);
 				verified = remote ? !!(await visual.remoteRead(target, post, step.expect.name))?.found :
 					expected !== undefined ? updated?.value === expected :
 					["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
