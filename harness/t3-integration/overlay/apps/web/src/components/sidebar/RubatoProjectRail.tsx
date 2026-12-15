@@ -304,7 +304,7 @@ export function RubatoProjectRail() {
         "after:pointer-events-none after:absolute after:top-[var(--workspace-topbar-height)] after:right-0 after:bottom-0 after:w-px after:bg-sidebar-border",
       )}
     >
-      <div className="flex flex-1 flex-col items-center gap-1 px-2 pt-1">
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-2 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <RailButton
           label="All projects"
           active={!scopedToProjects && scopedThreadGroup === null && !onRailPage}

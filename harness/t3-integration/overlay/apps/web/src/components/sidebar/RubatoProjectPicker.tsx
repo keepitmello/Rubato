@@ -19,7 +19,7 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { LayersIcon, ListTreeIcon, MinusIcon, PencilIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -185,6 +185,7 @@ function ProjectRow(props: {
 export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
+  const listboxRef = useRef<HTMLDivElement>(null);
   const visible = useMemo(() => filterProjectList(props.list, query), [props.list, query]);
   const searching = query.trim().length > 0;
   const visibleGroups = useMemo(() => {
@@ -204,6 +205,13 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
     [searching, visible, visibleGroups],
   );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const activeHighlight =
+    rows.length === 0 ? 0 : Math.min(Math.max(0, highlight), rows.length - 1);
+
+  useEffect(() => {
+    const item = listboxRef.current?.querySelector<HTMLElement>("[data-highlighted]");
+    item?.scrollIntoView({ block: "nearest" });
+  }, [activeHighlight, rows.length]);
 
   const choose = (row: Row | undefined) => {
     if (!row) return;
@@ -222,13 +230,13 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setHighlight((index) => Math.min(rows.length - 1, index + 1));
+      setHighlight(Math.min(Math.max(0, rows.length - 1), activeHighlight + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setHighlight((index) => Math.max(0, index - 1));
+      setHighlight(Math.max(0, activeHighlight - 1));
     } else if (event.key === "Enter") {
       event.preventDefault();
-      choose(rows[highlight]);
+      choose(rows[activeHighlight]);
     }
   };
   const onDragEnd = (event: DragEndEvent) => {
@@ -283,7 +291,7 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
       group={group}
       listed={listed}
       selected={props.scopeKey === group.projectKey}
-      highlighted={highlight === rowIndex(group.projectKey)}
+      highlighted={activeHighlight === rowIndex(group.projectKey)}
       sortable={listed && !searching}
       signal={urgentSignal(props.signals.get(group.projectKey))}
       activity={activityLabel(props.lastActivity.get(group.projectKey))}
@@ -312,18 +320,19 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
           className="min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground"
         />
       </label>
-      <div role="listbox" aria-label="Projects" className="max-h-[min(28rem,70vh)] overflow-y-auto overscroll-contain">
+      <div ref={listboxRef} role="listbox" aria-label="Projects" className="max-h-[min(28rem,70vh)] overflow-y-auto overscroll-contain">
         {searching ? null : (
           <div
             role="option"
             aria-selected={props.scopeKey === null && props.groupScopeId === null}
+            data-highlighted={activeHighlight === 0 ? "" : undefined}
             onClick={() => props.onChoose(null)}
             className={cn(
               "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-sm text-foreground/90",
               props.scopeKey === null && props.groupScopeId === null
                 ? "bg-accent text-foreground"
                 : "hover:bg-accent/60",
-              highlight === 0 && (props.scopeKey !== null || props.groupScopeId !== null) && "bg-accent/60",
+              activeHighlight === 0 && (props.scopeKey !== null || props.groupScopeId !== null) && "bg-accent/60",
             )}
           >
             <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -341,7 +350,7 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
                 item={item}
                 shortcut={!searching && index < 9 ? index + 1 : null}
                 selected={props.groupScopeId === item.group.id}
-                highlighted={highlight === groupRowIndex(item.group.id)}
+                highlighted={activeHighlight === groupRowIndex(item.group.id)}
                 onChoose={() => props.onChooseGroup(item.group.id)}
                 onContextMenu={(event) => void showGroupMenu(event, item)}
               />
