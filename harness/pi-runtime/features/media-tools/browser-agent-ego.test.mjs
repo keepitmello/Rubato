@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
 	BrowserAgentSettingsError,
+	inactiveBrowserCommand,
 	readBrowserAgentSettings,
 	writeBrowserAgentSettings,
 } from "./src/research/browser-agent-config.mjs";
@@ -33,6 +34,16 @@ test("browser-agent config defaults to aside on both macOS and Windows", (t) => 
 	const win = readBrowserAgentSettings({ configPath, platform: "win32" });
 	assert.equal(win.effectiveBackend, "aside");
 	assert.equal(win.asideSupported, true);
+});
+
+test("inactiveBrowserCommand allows ego-browser inside an active ego worker even when aside is selected", (t) => {
+	const dir = makeTmpDir(t);
+	const configPath = join(dir, "browser-agent.json");
+	writeBrowserAgentSettings({ backend: "aside" }, { configPath, platform: "darwin" });
+	const envAside = { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: configPath };
+	assert.equal(inactiveBrowserCommand("ego-browser", envAside), true);
+	assert.equal(inactiveBrowserCommand("ego-browser", { ...envAside, RUBATO_BROWSER_WORKER: "ego" }), false);
+	assert.equal(inactiveBrowserCommand("aside", { ...envAside, RUBATO_BROWSER_WORKER: "ego" }), false);
 });
 
 test("browser-agent config allows selecting aside or ego on Windows", (t) => {

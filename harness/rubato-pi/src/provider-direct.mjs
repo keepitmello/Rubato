@@ -417,7 +417,7 @@ export function daybreakModels(nativeModels) {
   return [base, fast];
 }
 
-const GPT6_CODEX_IDS = Object.freeze(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"]);
+const GPT6_CODEX_IDS = Object.freeze(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"]);
 
 /**
  * Codex 레인의 기본 창은 272K 이고, 그보다 넓게 여는 모델만 여기에 적는다. 값은 Codex 백엔드
@@ -595,6 +595,20 @@ const GPT6_CODEX_ROWS = Object.freeze([
     input: ["text", "image"],
     cost: GPT61_SOL_COST,
     contextWindow: CODEX_CONTEXT_WINDOWS["gpt-6.1-sol"],
+    maxTokens: 128_000,
+    thinkingLevelMap: GPT6_CODEX_THINKING_LEVEL_MAP,
+    compat: GPT6_CODEX_COMPAT,
+  },
+  {
+    id: "gpt-6.1-terra",
+    name: "GPT-6.1 Terra",
+    api: "openai-codex-responses",
+    provider: "openai-codex",
+    baseUrl: "https://chatgpt.com/backend-api",
+    reasoning: true,
+    input: ["text", "image"],
+    cost: GPT61_SOL_COST,
+    contextWindow: CODEX_DEFAULT_CONTEXT_WINDOW,
     maxTokens: 128_000,
     thinkingLevelMap: GPT6_CODEX_THINKING_LEVEL_MAP,
     compat: GPT6_CODEX_COMPAT,
