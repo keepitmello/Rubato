@@ -201,10 +201,14 @@ function useReadyEnvironmentId(): EnvironmentId {
   return Option.isSome(prepared) ? environmentId : null;
 }
 
+function isAgyConfig(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function agyBinaryPathOf(entries: AgyEntries): string {
   for (const [, instance] of entries) {
-    const config = instance?.config as { readonly binaryPath?: unknown } | undefined;
-    if (typeof config?.binaryPath === "string" && config.binaryPath.trim()) {
+    const config = instance.config;
+    if (isAgyConfig(config) && typeof config.binaryPath === "string" && config.binaryPath.trim()) {
       return config.binaryPath.trim();
     }
   }
@@ -2031,8 +2035,8 @@ function AntigravityConnectDialog({
     async (binaryOverride: string, options?: { readonly clearBinary?: boolean }): Promise<string | null> => {
       if (instanceId) {
         const existingConfig = entries.find(([id]) => id === instanceId)?.[1];
-        const currentBinary =
-          typeof existingConfig?.config?.binaryPath === "string" ? existingConfig.config.binaryPath : "";
+        const config = isAgyConfig(existingConfig?.config) ? existingConfig.config : {};
+        const currentBinary = typeof config.binaryPath === "string" ? config.binaryPath : "";
         const shouldUpdateBinary =
           options?.clearBinary === true ? currentBinary !== "" : Boolean(binaryOverride) && binaryOverride !== currentBinary;
         if (!shouldUpdateBinary) return instanceId;
@@ -2042,7 +2046,7 @@ function AntigravityConnectDialog({
           const updated: ProviderInstanceConfig = existingConfig
             ? {
                 ...existingConfig,
-                config: { ...existingConfig.config, binaryPath: binaryOverride },
+                config: { ...config, binaryPath: binaryOverride },
               }
             : {
                 driver: ProviderDriverKind.make(ANTIGRAVITY_DRIVER),

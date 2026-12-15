@@ -346,7 +346,7 @@ async function night(t, { tokens = 600_000, entries = [], start, sleepCheckMs = 
   const clock = { at: start };
   const notices = [];
   const errors = [];
-  const tower = startControlTower({ connect: engine.connect, env, pollMs: 60_000, now: () => clock.at, sleepCheckMs,
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => clock.at, sleepCheckMs,
     onError: (error) => errors.push(error), notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
   t.after(() => tower.close());
   await tower.ready;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { readSettings as readCompanionSettings } from '../../companion.mjs';
+import { readSettings as readCompanionSettings, writeSettings as writeCompanionSettings } from '../../companion.mjs';
 import { buildSessionMessage, parseDelivery } from '../../../pi-runtime/features/session-link/message.mjs';
 import { messengerPaths } from '../store.mjs';
 import { GROUP_CHAT, USER_CHAT, paired, settle } from './helpers.mjs';
@@ -188,6 +188,7 @@ test("/heartbeat off and on switch Segno's heartbeat setting and answer directly
 
 test('in another chat the commands are ordinary words and change nothing', async (t) => {
   const box = await paired(t);
+  writeCompanionSettings({ heartbeat: { enabled: true } }, box.env);
   box.fake.message({ chatId: GROUP_CHAT, chatType: 'supergroup', title: '버그', text: '/heartbeat off', from: 'Gildong' });
   await settle(box.service);
   assert.equal(readCompanionSettings(box.env).heartbeat.enabled, true);
