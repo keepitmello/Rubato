@@ -1,7 +1,7 @@
 import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -282,8 +282,8 @@ async function pruneStaleAgyAppDataSlots(sessionsDir, keepSlotName, maxAgeMs = S
 }
 
 async function syncSharedEntry(src, dest, isAuthToken) {
-  const srcStat = src ? await lstat(src).catch(() => null) : null;
-  const destStat = await lstat(dest).catch(() => null);
+  const srcStat = src ? await lstat(src, { bigint: true }).catch(() => null) : null;
+  const destStat = await lstat(dest, { bigint: true }).catch(() => null);
   if (!srcStat) {
     // Respect sign-out: remove stale slot auth token files or broken symlinks when canonical token is gone.
     if (isAuthToken && destStat && (destStat.isFile() || destStat.isSymbolicLink())) {
@@ -291,30 +291,39 @@ async function syncSharedEntry(src, dest, isAuthToken) {
     }
     return;
   }
-  if (!destStat) {
-    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
-    return;
-  }
-  if (destStat.isSymbolicLink()) {
+  // Windows file symlinks require Developer Mode or elevation. Slot and
+  // canonical paths are on the same volume; hard links and junctions don't.
+  const useHardLink = process.platform === 'win32' && srcStat.isFile();
+  if (destStat?.isSymbolicLink()) {
     const target = await readlink(dest).catch(() => null);
-    if (target === src) return;
-    await unlink(dest).catch(() => {});
-    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
-    return;
+    if (target && path.resolve(path.dirname(dest), target) === path.resolve(src)) return;
+  } else if (destStat) {
+    // An atomic replacement of a canonical file leaves existing hard links
+    // pointing at the old file. Reattach on slot open; never publish slot auth
+    // back to the canonical account.
+    if (!destStat.isFile() || (!isAuthToken && !useHardLink)) return;
+    if (useHardLink && destStat.dev === srcStat.dev && destStat.ino === srcStat.ino) return;
   }
-  // If agy replaced an auth token symlink with a regular file, never overwrite the canonical
-  // shared account token (which may belong to a newer re-login); always re-link to canonical.
-  if (isAuthToken && destStat.isFile()) {
-    await unlink(dest).catch(() => {});
-    await symlink(src, dest).catch(error => { if (error.code !== 'EEXIST') throw error; });
+  if (destStat) {
+    await unlink(dest).catch(async (error) => {
+      if (error.code === 'ENOENT') return;
+      if (process.platform === 'win32' && destStat.isSymbolicLink()) {
+        await rmdir(dest).catch((rmErr) => { if (rmErr.code !== 'ENOENT') throw rmErr; });
+        return;
+      }
+      throw error;
+    });
   }
+  const createLink = useHardLink ? link(src, dest)
+    : symlink(src, dest, process.platform === 'win32' && srcStat.isDirectory() ? 'junction' : undefined);
+  await createLink.catch(error => { if (error.code !== 'EEXIST') throw error; });
 }
 
 /**
  * Isolates each Pi-backed AGY session into its own `--app-data-dir` slot beneath `geminiDir`
  * so concurrent `agy acp` processes never scan and cancel each other's interrupted runs (#43675).
- * Shared auth/credential/runtime files stay symlinked to the canonical account app-data dir so
- * OAuth refreshes stay synchronized in place without copying or touching internal AGY databases.
+ * Shared entries link to canonical account app-data without copying or touching
+ * internal AGY databases. Windows hard links are checked on each slot open.
  */
 export async function prepareAgyAppDataSlot({
   account,

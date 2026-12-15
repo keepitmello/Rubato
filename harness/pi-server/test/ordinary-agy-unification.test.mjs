@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { encodeBootstrap, initialWindow } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { BYTE_NUDGE_TEXT, NUDGE_TEXT, REMINDER_TEXT, reminderMessage } from '../../rubato-pi/src/context-notes/reminder.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
@@ -469,9 +470,57 @@ test('CLI hardening: 401 expiry restart+resume, 60m proactive recycle, follow-up
   routeFresh404.close();
 });
 
-test('concurrent sessions get isolated app-data slots, symlink shared auth, migrate legacy DB, record Speed Index, and never touch ~/.gemini/config/agents', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-slot-'));
+async function assertSharedFile(slotFile, canonicalFile) {
+  const slot = await lstat(slotFile, { bigint: true });
+  if (process.platform !== 'win32') {
+    assert.equal(slot.isSymbolicLink(), true);
+    assert.equal(await readlink(slotFile), canonicalFile);
+    return;
+  }
+  const canonical = await stat(canonicalFile, { bigint: true });
+  assert.equal(slot.isFile(), true, 'Windows must not require a file symlink');
+  assert.deepEqual([slot.dev, slot.ino], [canonical.dev, canonical.ino]);
+  assert.ok(slot.nlink > 1n);
+}
+
+test('Windows fresh AGY slots share files and directories without file symlinks', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-win-links-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = path.join(root, '.gemini');
+  const canonical = path.join(profile, 'antigravity-cli');
+  const token = path.join(canonical, 'antigravity-oauth-token');
+  const installationId = path.join(canonical, 'installation_id');
+  await mkdir(path.join(canonical, 'builtin'), { recursive: true });
+  await writeFile(token, 'initial');
+  await writeFile(installationId, 'installed');
+  const options = { account: { profile, isolated: false }, geminiDir: path.join(profile, 'companion-gemini'), slotId: 'first' };
+  const { slotDir } = await prepareAgyAppDataSlot(options);
+  const slotToken = path.join(slotDir, 'antigravity-oauth-token');
+  await assertSharedFile(path.join(slotDir, 'installation_id'), installationId);
+  await assertSharedFile(slotToken, token);
+  await writeFile(path.join(canonical, 'builtin', 'fresh.json'), '{}');
+  assert.equal(await readFile(path.join(slotDir, 'builtin', 'fresh.json'), 'utf8'), '{}');
+
+  const replacement = path.join(canonical, 'new-token');
+  await writeFile(replacement, 're-login');
+  await rename(replacement, token);
+  await prepareAgyAppDataSlot(options);
+  await assertSharedFile(slotToken, token);
+  assert.equal(await readFile(slotToken, 'utf8'), 're-login');
+  await rm(token);
+  await prepareAgyAppDataSlot(options);
+  await assert.rejects(lstat(slotToken), { code: 'ENOENT' });
+});
+
+test('concurrent sessions get isolated app-data slots, link shared auth, migrate legacy DB, record Speed Index, and never touch ~/.gemini/config/agents', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-agy-slot-'));
+  let conn;
+  let peerClosed;
+  t.after(async () => {
+    conn?.close();
+    await peerClosed;
+    await rm(root, { recursive: true, force: true });
+  });
   const profile = path.join(root, 'profile');
   const canonical = path.join(profile, 'antigravity-acp');
   await mkdir(path.join(canonical, 'conversations'), { recursive: true });
@@ -482,8 +531,8 @@ test('concurrent sessions get isolated app-data slots, symlink shared auth, migr
   const slotA = await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-A', sessionId: 'legacy-sid' });
   const slotB = await prepareAgyAppDataSlot({ account: { profile, isolated: true }, geminiDir, slotId: 'thread-B' });
   assert.notEqual(slotA.relSlot, slotB.relSlot);
-  assert.equal((await lstat(path.join(slotA.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
-  assert.equal((await lstat(path.join(slotB.slotDir, 'antigravity-oauth-token'))).isSymbolicLink(), true);
+  await assertSharedFile(path.join(slotA.slotDir, 'antigravity-oauth-token'), path.join(canonical, 'antigravity-oauth-token'));
+  await assertSharedFile(path.join(slotB.slotDir, 'antigravity-oauth-token'), path.join(canonical, 'antigravity-oauth-token'));
   assert.equal(await lstat(path.join(slotA.slotDir, 'conversations', 'legacy-sid.db')).then(() => true, () => false), false, 'never copies internal AGY SQLite databases');
 
   // Speed Index + isolated /system-prompt verification against fake ACP peer
@@ -512,7 +561,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     setActiveIdentity() {},
     getCachedScore: () => ({ status: 'ready', score: 92 }),
   };
-  const conn = await openCompanionAgy({
+  conn = await openCompanionAgy({
     account: { home: root, profile, isolated: true, command: '/official/agy', model: 'gemini-4-neon' },
     ordinary: true,
     effort: 'high',
@@ -522,9 +571,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     slotId: 'thread-speed',
     speedStore,
     speedStateDir: path.join(root, 'speed-state'),
-    spawnProcess: (_cmd, _args, opts) => spawn(process.execPath, [peer], opts),
+    spawnProcess: (_cmd, _args, opts) => {
+      const child = spawn(process.execPath, [peer], opts);
+      peerClosed = once(child, 'close');
+      return child;
+    },
   });
-  t.after(() => conn.close());
   // Turn 1 (cold cache skipped by agy-speed) + Turn 2 (warm cache recorded!)
   await conn.prompt({ prompt: [{ type: 'text', text: 'turn 1' }], onUpdate() {} });
   await conn.prompt({ prompt: [{ type: 'text', text: 'turn 2' }], onUpdate() {} });
@@ -1104,7 +1156,7 @@ test('M1/L4/L3/M2-mid-turn: pre-isolation non-isolated DB + brain/annotations/su
   );
 
   // L4: if agy replaces the auth token symlink with a regular file, prepareAgyAppDataSlot never
-  // overwrites the canonical shared token (which may belong to a re-login) and restores the symlink.
+  // overwrites the canonical shared token (which may belong to a re-login) and restores the link.
   const slotTokenPath = path.join(slot.slotDir, 'antigravity-oauth-token');
   await rm(slotTokenPath);
   await writeFile(slotTokenPath, 'stale-slot-account-A-token');
@@ -1116,9 +1168,7 @@ test('M1/L4/L3/M2-mid-turn: pre-isolation non-isolated DB + brain/annotations/su
     slotId: 'segno-noniso',
     sessionId: 'legacy-noniso',
   });
-  const tokenStat = await lstat(slotTokenPath);
-  assert.equal(tokenStat.isSymbolicLink(), true, 'auth token restored as symlink');
-  assert.equal(await readlink(slotTokenPath), path.join(canonicalCli, 'antigravity-oauth-token'));
+  await assertSharedFile(slotTokenPath, path.join(canonicalCli, 'antigravity-oauth-token'));
   assert.equal(
     await readFile(path.join(canonicalCli, 'antigravity-oauth-token'), 'utf8'),
     'canonical-token-v1',
