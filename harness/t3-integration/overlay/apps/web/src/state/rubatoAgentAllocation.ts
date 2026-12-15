@@ -62,6 +62,8 @@ export interface AgentAllocationStatus {
   /** In force: unset lead seats filled from `defaults`. */
   readonly allocation: Allocation;
   readonly defaults: Allocation;
+  /** Per-seat recommended entries (subscription + API) for dropdown badges and effort defaults. */
+  readonly recommendedModels?: Readonly<Record<SeatId, readonly AllocationEntry[]>>;
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;
   readonly hasCustomSeats?: boolean;

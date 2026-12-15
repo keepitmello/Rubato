@@ -51,6 +51,7 @@ import {
   SEAT_FOLLOWS,
   SEAT_FULL_NAME,
   seatLists,
+  seatRecommendedEntries,
   seatSelectionMode,
   seatsMatch,
   seatUpstreamDefault,
@@ -255,13 +256,13 @@ function EffortSelect({
 function AddModelSelect({
   models,
   taken,
-  recommendedSeat = null,
+  recommendedEntries = [],
   label = "Add model",
   onAdd,
 }: {
   readonly models: readonly AllocationModel[];
   readonly taken: readonly string[];
-  readonly recommendedSeat?: AllocationSeat | null;
+  readonly recommendedEntries?: readonly AllocationEntry[];
   readonly label?: string;
   readonly onAdd: (slug: string) => void;
 }) {
@@ -282,7 +283,7 @@ function AddModelSelect({
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         {addable.map((model) => {
-          const rec = recommendedEntryForModel(recommendedSeat, model.slug);
+          const rec = recommendedEntryForModel(recommendedEntries, model.slug);
           const recEffort = rec?.effort ? (EFFORT_LABEL[rec.effort] ?? rec.effort) : null;
           return (
             <SelectItem key={model.slug} value={model.slug}>
@@ -319,7 +320,7 @@ function ModelList({
   entries,
   models,
   taken,
-  recommendedSeat = null,
+  recommendedEntries = [],
   showRankNumbers = false,
   reorderHint,
   onAdd,
@@ -332,7 +333,7 @@ function ModelList({
   readonly entries: readonly AllocationEntry[];
   readonly models: readonly AllocationModel[];
   readonly taken: readonly string[];
-  readonly recommendedSeat?: AllocationSeat | null;
+  readonly recommendedEntries?: readonly AllocationEntry[];
   readonly showRankNumbers?: boolean;
   readonly reorderHint?: string;
   readonly onAdd: (slug: string) => void;
@@ -355,7 +356,7 @@ function ModelList({
       <ul className="mt-1 divide-y divide-border/40">
         {entries.map((entry, index) => {
           const name = resolveAllocationModelName(entry.model, models);
-          const rec = recommendedEntryForModel(recommendedSeat, entry.model);
+          const rec = recommendedEntryForModel(recommendedEntries, entry.model);
           const isDragging = dragIndex === index;
           const isDropTarget = overIndex === index && dragIndex !== null && dragIndex !== index;
           return (
@@ -440,7 +441,7 @@ function ModelList({
         })}
       </ul>
       <div className="mt-1 flex min-h-8 items-center justify-between gap-2">
-        <AddModelSelect models={models} taken={taken} recommendedSeat={recommendedSeat} onAdd={onAdd} />
+        <AddModelSelect models={models} taken={taken} recommendedEntries={recommendedEntries} onAdd={onAdd} />
         {canReorder && reorderHint ? (
           <span className="text-[11px] text-muted-foreground/75">{reorderHint}</span>
         ) : null}
@@ -467,12 +468,14 @@ function SeatEditor({
   seatId,
   stored,
   defaults,
+  recommendedModels = null,
   models,
   onSave,
 }: {
   readonly seatId: SeatId;
   readonly stored: Allocation;
   readonly defaults: Allocation;
+  readonly recommendedModels?: Readonly<Record<SeatId, readonly AllocationEntry[]>> | null;
   readonly models: readonly AllocationModel[];
   readonly onSave: (next: Allocation) => void;
 }) {
@@ -481,6 +484,7 @@ function SeatEditor({
   const seat = seatLists(stored, defaults, seatId);
   const editable = own ?? (follows === null ? seat : null);
   const recommended = seatUpstreamDefault(defaults, seatId);
+  const recommendedEntries = seatRecommendedEntries(defaults, recommendedModels, seatId);
   const hasRecommended = recommended.models.length > 0;
   const matchesRecommended = hasRecommended && seatsMatch(seat, recommended);
   const save = (next: AllocationSeat) => onSave(withSeat(stored, seatId, next));
@@ -506,7 +510,7 @@ function SeatEditor({
 
   const addModel = (slug: string) => {
     if (!editable) return;
-    const rec = recommendedEntryForModel(recommended, slug);
+    const rec = recommendedEntryForModel(recommendedEntries, slug);
     save(addSeatModel(editable, { model: slug, effort: rec?.effort ?? null }));
   };
 
@@ -557,7 +561,7 @@ function SeatEditor({
             entries={editable.models}
             models={models}
             taken={taken}
-            recommendedSeat={recommended}
+            recommendedEntries={recommendedEntries}
             showRankNumbers={showRankNumbers}
             reorderHint={reorderHint}
             onAdd={addModel}
@@ -1017,6 +1021,7 @@ function SeatValueSummary({
 export function AgentAllocationView({
   stored,
   defaults,
+  recommendedModels = null,
   models,
   onSave,
   defaultsUpdate,
@@ -1029,6 +1034,7 @@ export function AgentAllocationView({
 }: {
   readonly stored: Allocation;
   readonly defaults: Allocation;
+  readonly recommendedModels?: Readonly<Record<SeatId, readonly AllocationEntry[]>> | null;
   readonly models: readonly AllocationModel[];
   readonly onSave: (next: Allocation) => void;
   readonly defaultsUpdate?: DefaultsUpdateInfo | null;
@@ -1096,7 +1102,14 @@ export function AgentAllocationView({
                 }
                 defaultOpen={initiallyOpen.includes(seatId)}
               >
-                <SeatEditor seatId={seatId} stored={stored} defaults={defaults} models={models} onSave={onSave} />
+                <SeatEditor
+                  seatId={seatId}
+                  stored={stored}
+                  defaults={defaults}
+                  recommendedModels={recommendedModels}
+                  models={models}
+                  onSave={onSave}
+                />
               </DisclosureRow>
             );
           })}
@@ -1294,6 +1307,7 @@ export function RubatoAgentAllocationSection({
           <AgentAllocationView
             stored={stored}
             defaults={status.defaults ?? { ...EMPTY_ALLOCATION, seats: { ...EMPTY_ALLOCATION.seats, leadMain: EMPTY_SEAT } }}
+            recommendedModels={status.recommendedModels ?? null}
             models={models}
             onSave={(next) => void save(next)}
             defaultsUpdate={status.defaultsUpdate ?? null}

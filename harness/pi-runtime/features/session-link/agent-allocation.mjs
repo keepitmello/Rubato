@@ -127,7 +127,7 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   {
     provider: "openai-codex",
     model: "openai-codex/gpt-6.2-sol",
-    effort: "high",
+    effort: "medium",
     singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
   },
 ]);
@@ -157,8 +157,8 @@ const DEFAULT_API_MAIN = Object.freeze([
   {
     provider: "opengateway",
     model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast",
-    effort: null,
-    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+    effort: "high",
+    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "medium", singleReserve: null },
@@ -169,8 +169,20 @@ const DEFAULT_API_LIGHT = Object.freeze([
   {
     provider: "opengateway",
     model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast",
-    effort: null,
-    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null },
+    effort: "high",
+    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
+  },
+  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
+  { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
+]);
+const DEFAULT_API_WORKER_LIGHT = Object.freeze([
+  { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
+  {
+    provider: "opengateway",
+    model: "opengateway/deepseek/deepseek-v4.1-flash-eco",
+    effort: "low",
+    singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -355,8 +367,40 @@ export function defaultAllocation(connected = new Set()) {
   seats.leadMain = defaultSeat(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected);
   seats.leadLight = defaultSeat(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected);
   seats.workerMain = defaultSeat(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN, connected);
-  seats.workerLight = defaultSeat(DEFAULT_WORKER_LIGHT, DEFAULT_API_LIGHT, connected);
+  seats.workerLight = defaultSeat(DEFAULT_WORKER_LIGHT, DEFAULT_API_WORKER_LIGHT, connected);
   return { seats, rules: [] };
+}
+
+/**
+ * Per-seat recommended `(model, effort)` entries for UI pickers (Add model & Effort dropdowns).
+ * Unlike `defaultAllocation` (which keeps subscription-only defaults when a subscription is
+ * connected so API providers are never auto-billed), this includes both subscription and API
+ * recommendations so DeepSeek/Grok/etc. still show "Recommended" badges when a user picks them.
+ */
+export function recommendedModelsBySeat() {
+  const combine = (primary, api) => {
+    const out = [];
+    const seen = new Set();
+    for (const candidate of [...primary, ...api]) {
+      if (seen.has(candidate.model)) continue;
+      seen.add(candidate.model);
+      out.push({ model: candidate.model, effort: candidate.effort ?? null });
+    }
+    return out;
+  };
+  const standalone = {
+    leadMain: combine(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN),
+    leadLight: combine(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT),
+    workerMain: combine(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN),
+    workerLight: combine(DEFAULT_WORKER_LIGHT, DEFAULT_API_WORKER_LIGHT),
+  };
+  const bySeat = {};
+  for (const id of SEAT_IDS) {
+    let source = id;
+    while (SEAT_FOLLOWS[source]) source = SEAT_FOLLOWS[source];
+    bySeat[id] = standalone[source] ?? [];
+  }
+  return bySeat;
 }
 
 function readStored(configPath) {
@@ -415,7 +459,16 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
     acknowledgedVersion,
     summary: DEFAULTS_UPDATE_SUMMARY,
   };
-  return { stored, allocation, defaults: fallback, configPath: path, configError, hasCustomSeats: custom, defaultsUpdate };
+  return {
+    stored,
+    allocation,
+    defaults: fallback,
+    recommendedModels: recommendedModelsBySeat(),
+    configPath: path,
+    configError,
+    hasCustomSeats: custom,
+    defaultsUpdate,
+  };
 }
 
 /**
