@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { dreamLadder } from "./ladder"
+import { dreamLadder, resolveDefaultDreamModels } from "./ladder"
 
 const dirs: string[] = []
 afterEach(() => {
@@ -285,5 +285,37 @@ describe("rubato dream and the shared user store", () => {
     const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, RUBATO_MEMORY_HOME: join(home, "memory"), RUBATO_PI_CODING_AGENT_DIR: join(home, "agent") }
     const out = execFileSync(process.execPath, [join(import.meta.dir, "cli.ts"), "--due", "--json"], { cwd: home, env, encoding: "utf8" })
     expect(JSON.parse(out)).toEqual({ runs: [] })
+  })
+})
+
+describe("resolveDefaultDreamModels and connected-only dream defaults", () => {
+  test("#given connected providers with b-ai disabled and no anthropic #when dream status is read #then only enabled connected models appear", () => {
+    const status = dreamStatus(
+      JSON.stringify({ providers: { disabled: ["b-ai"] } }),
+      [],
+      (home) => {
+        mkdirSync(join(home, ".rubato-pi", "agent"), { recursive: true })
+        writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+          "b-ai": { type: "api_key", key: "bk" },
+          xai: { type: "oauth", access: "xa", refresh: "xr" },
+          "openai-codex": { type: "oauth", access: "oa", refresh: "or" },
+        }))
+      },
+    ) as { models: { model: string; thinking?: string }[] }
+    expect(status.models).toEqual([
+      { model: "xai/grok-4.7", thinking: "medium" },
+      { model: "openai-codex/gpt-6.2-sol", thinking: "medium" },
+    ])
+    expect(status.models.some((m) => m.model.startsWith("b-ai/"))).toBe(false)
+    expect(status.models.some((m) => m.model.startsWith("anthropic/"))).toBe(false)
+  })
+
+  test("#given cursor alongside codex vs solo #when resolving defaults #then cursor stays standaloneOnly", () => {
+    expect(resolveDefaultDreamModels({ connected: new Set(["openai-codex", "cursor"]) })).toEqual([
+      { model: "openai-codex/gpt-6.2-sol", thinking: "medium" },
+    ])
+    expect(resolveDefaultDreamModels({ connected: new Set(["cursor"]) })).toEqual([
+      { model: "cursor/grok-4.7", thinking: "low" },
+    ])
   })
 })

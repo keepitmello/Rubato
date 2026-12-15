@@ -486,42 +486,100 @@ function classifyCredentialAuth(credential) {
   return { subscription, api };
 }
 
+function stripJsonc(text) {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i += 1;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
+/** Provider ids explicitly turned off in `~/.rubato/rubato.jsonc` (`providers.disabled`). */
+export function readDisabledProviders(env = process.env) {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const jsonc = join(home, ".rubato", "rubato.jsonc");
+  const json = join(home, ".rubato", "rubato.json");
+  const file = !existsSync(jsonc) && existsSync(json) ? json : jsonc;
+  try {
+    const parsed = JSON.parse(stripJsonc(readFileSync(file, "utf8")));
+    const list = parsed?.providers?.disabled;
+    if (!Array.isArray(list)) return new Set();
+    return new Set(
+      list
+        .filter((item) => typeof item === "string" && item.trim() !== "")
+        .map((item) => item.trim().toLowerCase()),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * Detect connected providers split by actual credential kind (`subscription` = OAuth / setup-token /
  * Antigravity vs `api` = API key), so subscription providers like xAI OAuth and Cursor OAuth are
  * treated as subscriptions while API-key-only logins stay in the API fallback tier.
+ * Providers disabled in `~/.rubato/rubato.jsonc` (`providers.disabled`) are excluded.
  */
 export function detectConnectedAuth(env = process.env) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const disabled = readDisabledProviders(env);
   const subscription = new Set();
   const api = new Set();
   try {
     const auth = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "auth.json"), "utf8"));
     for (const [provider, credential] of Object.entries(auth ?? {})) {
       const id = provider.toLowerCase();
+      if (disabled.has(id)) continue;
       const kind = classifyCredentialAuth(credential);
       if (kind.subscription) subscription.add(id);
       if (kind.api) api.add(id);
     }
   } catch { /* no auth file yet */ }
-  if (env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic");
+  if (!disabled.has("anthropic") && env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic");
   const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default";
-  if (existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) {
+  if (!disabled.has("anthropic") && existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) {
     subscription.add("anthropic");
   }
-  if (env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic");
-  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) api.add("b-ai");
-  if (env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway");
-  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) api.add("google");
-  if (env.XAI_API_KEY?.trim()) api.add("xai");
-  if (env.NANOGPT_API_KEY?.trim()) api.add("nanogpt");
-  if (env.KIRO_API_KEY?.trim()) api.add("kiro");
-  if (env.OPENCODE_API_KEY?.trim()) api.add("opencode");
+  if (!disabled.has("anthropic") && env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic");
+  if (!disabled.has("b-ai") && (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim())) api.add("b-ai");
+  if (!disabled.has("opengateway") && env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway");
+  if (!disabled.has("google") && (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim())) api.add("google");
+  if (!disabled.has("xai") && env.XAI_API_KEY?.trim()) api.add("xai");
+  if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) api.add("nanogpt");
+  if (!disabled.has("kiro") && env.KIRO_API_KEY?.trim()) api.add("kiro");
+  if (!disabled.has("opencode") && env.OPENCODE_API_KEY?.trim()) api.add("opencode");
   const state = env.RUBATO_T3_STATE_DIR?.trim()
     || join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
   try {
     const settings = JSON.parse(readFileSync(join(state, "settings.json"), "utf8"));
-    if (Object.values(settings?.providerInstances ?? {}).some((instance) => instance?.driver === "antigravity" && instance.enabled !== false)) {
+    if (!disabled.has("agy") && Object.values(settings?.providerInstances ?? {}).some((instance) => instance?.driver === "antigravity" && instance.enabled !== false)) {
       subscription.add("agy");
     }
   } catch { /* no app settings */ }

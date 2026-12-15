@@ -45,8 +45,28 @@ const PREFERRED_GUIDE_MODELS = [
 	{ provider: "anthropic", model: "anthropic/claude-sonnet-5-5" },
 ];
 
+function readDisabledGuideProviders(home) {
+	const jsonc = join(home, ".rubato", "rubato.jsonc");
+	const json = join(home, ".rubato", "rubato.json");
+	const file = !existsSync(jsonc) && existsSync(json) ? json : jsonc;
+	try {
+		const raw = readFileSync(file, "utf8")
+			.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("\"") ? m : ""))
+			.replace(/,\s*([}\]])/g, "$1");
+		const parsed = JSON.parse(raw);
+		const list = parsed?.providers?.disabled;
+		if (!Array.isArray(list)) return new Set();
+		return new Set(
+			list.filter((item) => typeof item === "string" && item.trim() !== "").map((item) => item.trim().toLowerCase()),
+		);
+	} catch {
+		return new Set();
+	}
+}
+
 export function resolveDefaultGuideModel(env = process.env) {
 	const home = env.HOME ?? env.USERPROFILE ?? homedir();
+	const disabled = readDisabledGuideProviders(home);
 	const agentDir = env.RUBATO_PI_CODING_AGENT_DIR?.trim()
 		|| env.PI_CODING_AGENT_DIR?.trim()
 		|| join(home, ".rubato-pi", "agent");
@@ -57,8 +77,9 @@ export function resolveDefaultGuideModel(env = process.env) {
 		try {
 			const auth = JSON.parse(readFileSync(authPath, "utf8"));
 			for (const [provider, cred] of Object.entries(auth || {})) {
-				if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
-					connected.add(provider);
+				const id = provider.toLowerCase();
+				if (!disabled.has(id) && cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
+					connected.add(id);
 				}
 			}
 		} catch { /* ignore */ }
@@ -68,7 +89,7 @@ export function resolveDefaultGuideModel(env = process.env) {
 	const t3SettingsPath = join(stateDir, "settings.json");
 	if (existsSync(t3SettingsPath)) {
 		try {
-			if (primaryAgyInstance(parseAgySettings(readFileSync(t3SettingsPath, "utf8")))) {
+			if (!disabled.has("agy") && primaryAgyInstance(parseAgySettings(readFileSync(t3SettingsPath, "utf8")))) {
 				connected.add("agy");
 			}
 		} catch { /* ignore */ }

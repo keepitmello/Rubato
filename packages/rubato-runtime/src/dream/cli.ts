@@ -39,7 +39,7 @@ import { migrateUserConfigDreamModels, RubatoMemorySettingsSchema } from "@rubat
 import { buildIdentityPaths, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
 
 import { loadSenpiRubatoConfig } from "../components/config-resolution"
-import { dreamLadder } from "./ladder"
+import { detectConnectedDreamProviders, dreamLadder, resolveDefaultDreamModels } from "./ladder"
 import {
   dreamDir,
   dreamWindowOpen,
@@ -126,10 +126,24 @@ async function main(argv: readonly string[]): Promise<number> {
     } catch {}
   }
 
-  const userConfig = loadSenpiRubatoConfig({ cwd: homedir(), env }).config
+  const loadedConfig = loadSenpiRubatoConfig({ cwd: homedir(), env })
+  const userConfig = loadedConfig.config
   const memory = userConfig.memory ?? RubatoMemorySettingsSchema.parse({})
   const dream = memory.dream
-  const models = dreamLadder(dream.models)
+  const disabledProviders = userConfig.providers?.disabled
+  const connectedProviders = detectConnectedDreamProviders({ env, disabledProviders })
+  const hasExplicitDreamModels = loadedConfig.layers.some((layer) => {
+    const raw = (layer.config as { memory?: { dream?: { models?: unknown } } })?.memory?.dream?.models
+    return Array.isArray(raw) && raw.length > 0
+  })
+  const connectedDefaults = hasExplicitDreamModels
+    ? []
+    : resolveDefaultDreamModels({ env, connected: connectedProviders, disabledProviders })
+  const models = hasExplicitDreamModels
+    ? dreamLadder(dream.models)
+    : connectedDefaults.length > 0
+      ? connectedDefaults
+      : dreamLadder(dream.models)
   const memoryRoot = resolveMemoryRoot(env, homedir())
   const pathsOf = (store: string) => buildIdentityPaths(memoryRoot, store)
 
@@ -257,8 +271,15 @@ async function main(argv: readonly string[]): Promise<number> {
     ? undefined
     : { prompts: { extract: readFileSync(join(here, "capture-extract.md"), "utf8"), integrate: readFileSync(join(here, "capture-integrate.md"), "utf8") } }
   const pickedModel = optionValue(argv, "--model")
-  // Jobs run on the small model the cleanup and capture trials chose, then fall to the configured ladder.
-  const jobLadder = [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)]
+  // Prepend DEFAULT_JOB_MODEL (Haiku) only when Anthropic is actually connected & enabled
+  // (or explicitly placed in the ladder), so disconnected models never enter as #1.
+  const defaultJobProvider = DEFAULT_JOB_MODEL.model.split("/")[0]?.toLowerCase() ?? ""
+  const includeDefaultJobModel =
+    connectedProviders.has(defaultJobProvider)
+    || models.some((rung) => rung.model === DEFAULT_JOB_MODEL.model)
+  const jobLadder = includeDefaultJobModel
+    ? [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)]
+    : models
   const ladderFor = pickedModel !== undefined
     ? [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
     : jobs === undefined ? models : jobLadder
@@ -326,7 +347,7 @@ async function main(argv: readonly string[]): Promise<number> {
         stores: statuses,
       }, null, 2)}\n`)
     }
-    else printStatuses(statuses, [DEFAULT_JOB_MODEL, ...models.filter((rung) => rung.model !== DEFAULT_JOB_MODEL.model)])
+    else printStatuses(statuses, jobLadder)
     return 0
   }
 

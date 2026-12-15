@@ -4,6 +4,8 @@ import {
   addNote,
   addSeatModel,
   EMPTY_ALLOCATION,
+  filterDefaultsToCatalogue,
+  filterRecommendedToCatalogue,
   findAllocationModel,
   recommendedEntryForModel,
   removeSeatModel,
@@ -194,5 +196,51 @@ describe("unified Browser & Computer use seats", () => {
       "Built-in browser (ego lite)",
     );
     expect(resolveWorkerGroupCaption({ browserBackend: "aside", computerUseSupported: false })).toBeNull();
+  });
+
+  it("filters auto-defaults and recommendations strictly to models in the live catalogue", () => {
+    const liveCatalogue = [
+      { slug: "agy/gemini-4-neon" },
+      { slug: "openai-codex/gpt-6.3-astra" },
+      { slug: "xai/grok-4.7" },
+    ];
+    const rawDefaults = {
+      ...EMPTY_ALLOCATION,
+      seats: {
+        ...EMPTY_ALLOCATION.seats,
+        leadMain: {
+          models: [
+            { model: "anthropic/claude-opus-5-5", effort: "high" as const },
+            { model: "agy/main/gemini-4-neon", effort: "high" as const },
+            { model: "openai-codex/gpt-6.3-astra", effort: "high" as const },
+          ],
+        },
+        workerMain: {
+          models: [
+            { model: "anthropic/claude-sonnet-5-5", effort: "high" as const },
+            { model: "openai-codex/gpt-6.1-terra", effort: "high" as const },
+          ],
+        },
+      },
+    };
+    const filtered = filterDefaultsToCatalogue(rawDefaults, liveCatalogue);
+    expect(filtered.seats.leadMain?.models).toEqual([
+      { model: "agy/gemini-4-neon", effort: "high" },
+      { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+    ]);
+    // When every default for a seat is absent from the catalogue, fall back to a real catalogue model.
+    expect(filtered.seats.workerMain?.models).toEqual([{ model: "agy/gemini-4-neon", effort: null }]);
+
+    const filteredRecs = filterRecommendedToCatalogue(
+      {
+        ...Object.fromEntries(Object.keys(SEAT_FOLLOWS).map((k) => [k, []])),
+        leadMain: [
+          { model: "anthropic/claude-opus-5-5", effort: "high" },
+          { model: "agy/main/gemini-4-neon", effort: "high" },
+        ],
+      } as never,
+      liveCatalogue,
+    );
+    expect(filteredRecs?.leadMain).toEqual([{ model: "agy/gemini-4-neon", effort: "high" }]);
   });
 });

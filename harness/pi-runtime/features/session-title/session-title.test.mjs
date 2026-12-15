@@ -10,6 +10,7 @@ import {
   languageName,
   loadLanguage,
   loadTitleModels,
+  resolveDefaultTitleModels,
   titleConfigPath,
   titleLadder,
   parseTitle,
@@ -757,4 +758,19 @@ test("refreshSessionTitle routes agy/* title models through AGY ACP before falli
   assert.equal(agySeen.model, "agy/main/gemini-4-neon");
   assert.equal(agySeen.tools, false);
   assert.equal(named.at(-1), "AGY 자동 제목");
+});
+
+test("resolveDefaultTitleModels returns only connected, non-disabled providers", () => {
+  const xaiCodex = resolveDefaultTitleModels({ connected: new Set(["xai", "openai-codex"]) });
+  assert.deepEqual(
+    xaiCodex.map((r) => `${r.provider}/${r.id}`),
+    ["xai/grok-4.7", "openai-codex/gpt-6-luna"],
+  );
+  assert.equal(xaiCodex.some((r) => r.provider === "anthropic"), false);
+  assert.equal(xaiCodex.some((r) => r.provider === "opengateway"), false);
+
+  const withCursor = resolveDefaultTitleModels({ connected: new Set(["xai", "cursor"]) });
+  assert.deepEqual(withCursor.map((r) => `${r.provider}/${r.id}`), ["xai/grok-4.7"]);
+  const cursorSolo = resolveDefaultTitleModels({ connected: new Set(["cursor"]) });
+  assert.deepEqual(cursorSolo.map((r) => `${r.provider}/${r.id}`), ["cursor/grok-4.7"]);
 });

@@ -150,6 +150,7 @@ export interface DreamModel {
 
 export interface MemoryStatus {
   readonly models: readonly DreamModel[];
+  readonly customModels?: boolean;
   readonly skillTriageModels?: readonly DreamModel[] | null;
   readonly skillDraftModels?: readonly DreamModel[] | null;
   readonly stores: readonly MemoryStoreStatus[];

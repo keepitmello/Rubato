@@ -13,6 +13,125 @@ export const TITLE_MODELS = Object.freeze([
 ]);
 
 /**
+ * Per-provider lightweight title/summary candidates in priority order.
+ * `resolveDefaultTitleModels` filters this strictly to providers the user actually has
+ * connected and enabled (`providers.disabled` respected) so unavailable models never auto-enter.
+ */
+export const DEFAULT_TITLE_CANDIDATES = Object.freeze([
+  Object.freeze({ provider: "opengateway", id: "deepseek/deepseek-v4.1-flash-eco" }),
+  Object.freeze({ provider: "b-ai", id: "deepseek-v4.1-flash" }),
+  Object.freeze({ provider: "anthropic", id: "claude-haiku-5-5", reasoning: "off" }),
+  Object.freeze({ provider: "xai", id: "grok-4.7", reasoning: "low" }),
+  Object.freeze({ provider: "agy", id: "main/gemini-4-hydrogen", reasoning: "low" }),
+  Object.freeze({ provider: "openai-codex", id: "gpt-6-luna", reasoning: "low" }),
+  Object.freeze({ provider: "google", id: "gemini-4-hydrogen", reasoning: "low" }),
+  Object.freeze({ provider: "google-vertex", id: "gemini-4-argon", reasoning: "low" }),
+  Object.freeze({ provider: "cursor", id: "grok-4.7", reasoning: "low", standaloneOnly: true }),
+  Object.freeze({ provider: "opencode", id: "muse-spark-1.3-contributor-free" }),
+  Object.freeze({ provider: "nanogpt", id: "z-ai/glm-5.3-flash-uncensored", reasoning: "low" }),
+]);
+
+function credentialHasSecret(credential) {
+  if (!credential || typeof credential !== "object") return false;
+  const inspect = (slot) =>
+    Boolean(slot && typeof slot === "object" && (slot.access || slot.key || slot.token || slot.refresh));
+  if (inspect(credential)) return true;
+  return Array.isArray(credential.accounts) && credential.accounts.some(inspect);
+}
+
+function readDisabledProvidersForTitle(home, readFile = readFileSync) {
+  try {
+    const config = parseJsonc(readFile(titleConfigPath(home), "utf8"), [], { allowTrailingComma: true });
+    const list = config?.providers?.disabled;
+    if (!Array.isArray(list)) return new Set();
+    return new Set(
+      list.filter((item) => typeof item === "string" && item.trim() !== "").map((item) => item.trim().toLowerCase()),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/** Detect connected, non-disabled providers for title/summary defaults. */
+export function detectConnectedTitleProviders({
+  home = process.env.HOME || homedir(),
+  env = process.env,
+  disabledProviders,
+  readFile = readFileSync,
+} = {}) {
+  const disabled = disabledProviders
+    ? new Set([...disabledProviders].map((p) => String(p).trim().toLowerCase()))
+    : readDisabledProvidersForTitle(home, readFile);
+  const connected = new Set();
+  const rawAgentDir = env.PI_CODING_AGENT_DIR?.trim();
+  const agentDir = rawAgentDir && (rawAgentDir.startsWith(home) || !env.HOME)
+    ? rawAgentDir
+    : join(home, ".rubato-pi", "agent");
+  try {
+    const auth = JSON.parse(readFile(join(agentDir, "auth.json"), "utf8"));
+    for (const [provider, cred] of Object.entries(auth ?? {})) {
+      const id = provider.toLowerCase();
+      if (!disabled.has(id) && credentialHasSecret(cred)) connected.add(id);
+    }
+  } catch { /* no auth.json */ }
+  const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default";
+  if (
+    !disabled.has("anthropic")
+    && (env.ANTHROPIC_OAUTH_TOKEN?.trim()
+      || env.ANTHROPIC_API_KEY?.trim()
+      || existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`)))
+  ) {
+    connected.add("anthropic");
+  }
+  if (!disabled.has("b-ai") && (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim())) connected.add("b-ai");
+  if (!disabled.has("opengateway") && env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway");
+  if (!disabled.has("google") && (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim())) connected.add("google");
+  if (!disabled.has("xai") && env.XAI_API_KEY?.trim()) connected.add("xai");
+  if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt");
+  if (!disabled.has("opencode") && env.OPENCODE_API_KEY?.trim()) connected.add("opencode");
+  const rawState = env.RUBATO_T3_STATE_DIR?.trim();
+  const rawT3Home = env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim();
+  const state = rawState && (rawState.startsWith(home) || !env.HOME)
+    ? rawState
+    : join(
+        rawT3Home && (rawT3Home.startsWith(home) || !env.HOME)
+          ? rawT3Home
+          : join(home, ".rubato", "t3-home"),
+        "userdata",
+      );
+  try {
+    const settings = JSON.parse(readFile(join(state, "settings.json"), "utf8"));
+    if (
+      !disabled.has("agy")
+      && Object.values(settings?.providerInstances ?? {}).some((inst) => inst?.driver === "antigravity" && inst.enabled !== false)
+    ) {
+      connected.add("agy");
+    }
+  } catch { /* no settings.json */ }
+  return connected;
+}
+
+/** Resolve default title/summary models using only connected, non-disabled providers. */
+export function resolveDefaultTitleModels({
+  home = process.env.HOME || homedir(),
+  env = process.env,
+  connected,
+  disabledProviders,
+  readFile = readFileSync,
+} = {}) {
+  const active = connected
+    ? new Set([...connected].map((p) => String(p).trim().toLowerCase()))
+    : detectConnectedTitleProviders({ home, env, disabledProviders, readFile });
+  const matched = DEFAULT_TITLE_CANDIDATES.filter((c) => active.has(c.provider));
+  if (matched.length === 0) return Object.freeze([]);
+  const primary = matched.filter((c) => !c.standaloneOnly);
+  const chosen = primary.length > 0 ? primary : matched;
+  return Object.freeze(
+    chosen.map(({ provider, id, reasoning }) =>
+      Object.freeze(reasoning ? { provider, id, reasoning } : { provider, id })),
+  );
+}
+/**
  * `titles.models` 의 rung("<provider>/<id>" 또는 {model, reasoning}) → {provider, id, reasoning?}.
  * 프로바이더는 첫 슬래시에서만 가른다 (opengateway 의 id 는 슬래시를 품는다). 잘못된 rung 과 중복은 버린다.
  */
@@ -38,16 +157,21 @@ export function titleConfigPath(home = homedir()) {
   return !existsSync(jsonc) && existsSync(json) ? json : jsonc;
 }
 
-/** 지금 쓰는 사슬: 사용자의 titles.models, 없거나 비었거나 못 읽으면 TITLE_MODELS. */
-export function loadTitleModels({ home = process.env.HOME || homedir(), readFile = readFileSync } = {}) {
+/** 지금 쓰는 사슬: 사용자의 titles.models, 없거나 비었거나 못 읽으면 연결·활성 프로바이더 기준 기본 사슬. */
+export function loadTitleModels({ home = process.env.HOME || homedir(), env = process.env, connected, readFile = readFileSync } = {}) {
+  let disabledProviders;
   try {
     const config = parseJsonc(readFile(titleConfigPath(home), "utf8"), [], { allowTrailingComma: true });
     const ladder = titleLadder(config?.titles?.models);
     if (ladder.length > 0) return ladder;
+    if (Array.isArray(config?.providers?.disabled)) {
+      disabledProviders = config.providers.disabled;
+    }
   } catch {
     // 파일이 없거나 깨졌으면 기본 사슬로 간다. 제목 하나 때문에 세션을 막지 않는다.
   }
-  return TITLE_MODELS;
+  const resolved = resolveDefaultTitleModels({ home, env, connected, disabledProviders, readFile });
+  return resolved.length > 0 ? resolved : TITLE_MODELS;
 }
 
 const LANGUAGE_CODE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]+)*$/;

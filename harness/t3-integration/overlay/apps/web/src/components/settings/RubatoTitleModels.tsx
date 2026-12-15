@@ -12,6 +12,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { filterDefaultLadderToCatalogue, resolveDreamCatalogueSlug } from "./RubatoMemorySettings.logic";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsRow } from "./settingsLayout";
 
@@ -79,7 +80,15 @@ export function RubatoTitleModelsSection() {
 
   const language = ladder?.language ?? AUTO_LANGUAGE;
   const catalogue = useAtomValue(primaryServerProvidersAtom).find((provider) => provider.driver === "rubato-pi")?.models ?? [];
-  const nameOf = (slug: string) => catalogue.find((model) => model.slug === slug)?.name ?? slug;
+  const effectiveModels = ladder
+    ? ladder.custom
+      ? ladder.models
+      : filterDefaultLadderToCatalogue(ladder.models, catalogue)
+    : [];
+  const nameOf = (slug: string) => {
+    const resolved = resolveDreamCatalogueSlug(slug, catalogue);
+    return (resolved ? catalogue.find((model) => model.slug === resolved)?.name : undefined) ?? slug;
+  };
   // A value written in the file that the list does not offer ("pt-BR") shows as written.
   const languages = TITLE_LANGUAGES.some((entry) => entry.value === language)
     ? TITLE_LANGUAGES
@@ -91,7 +100,7 @@ export function RubatoTitleModelsSection() {
       title="Titles and summaries"
       summary={
         ladder
-          ? `${languages.find((entry) => entry.value === language)?.label ?? language} · ${ladder.models.map((entry) => nameOf(entry.model)).join(" → ")}`
+          ? `${languages.find((entry) => entry.value === language)?.label ?? language} · ${effectiveModels.map((entry) => nameOf(entry.model)).join(" → ")}`
           : null
       }
       control={
@@ -127,7 +136,7 @@ export function RubatoTitleModelsSection() {
             }
           />
         <DreamModelsEditor
-          models={ladder.models}
+          models={effectiveModels}
           onChange={(next) => void save(next)}
           title="Models"
           subject="titles"
