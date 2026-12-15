@@ -411,6 +411,9 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       openConnection: (input) => openRubatoConnection(bridge, { threadId: input.threadId, cwd: input.cwd }),
       // The engine names sessions by id: get_state's sessionFile is that id, kept as the native id.
       nativeSessionId: rubatoSessionId,
+      // No `pi` opens an engine session file and the engine does not load T3's Pi extension, so
+      // prompt suggestions and background compaction stay off (pi-adapter-edits.mjs sessionCopies).
+      sessionCopies: false,
       injectHistory: (input) => Effect.sync(() => alreadyNative(bridge, input)),
       // The picker's reasoning effort and Fast (bridge rpc-connection.mjs applySelection).
       selectionRecord: (selection) => (selection.options?.length ? { type: "rubato_selection", model: selection.model, options: selection.options } : null),
