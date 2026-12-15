@@ -152,6 +152,8 @@ async function main(argv: readonly string[]): Promise<number> {
       : `dream: ${revertStore} ${runId} reverted\n`)
     return 0
   }
+  let cachedLaunch: Promise<Awaited<ReturnType<typeof resolveLaunch>>> | undefined
+  const lazyLaunch = () => (cachedLaunch ??= resolveLaunch(env))
   const forgetStore = optionValue(argv, "--forget")
   if (forgetStore !== undefined) {
     if (!states.has(forgetStore)) {
@@ -164,7 +166,7 @@ async function main(argv: readonly string[]): Promise<number> {
       store: forgetStore,
       paths: pathsOf(forgetStore),
       ladder: picked === undefined ? models : [{ model: picked.split(":")[0]!, ...(picked.includes(":") ? { thinking: picked.split(":")[1]! } : {}) }],
-      launch: await resolveLaunch(env),
+      launch: lazyLaunch,
       systemPrompt: readFileSync(join(here, "tidy.md"), "utf8"),
       env: childEnv(env),
       trial,
@@ -210,7 +212,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const landed = await landCleanup({
         store: cleanupStore, paths: pathsOf(cleanupStore), runId: landRun, env: childEnv(env),
         ...(keep === undefined ? {} : { keepAsIs: keep.split(",") }),
-        meaning: { launch: await resolveLaunch(env), ladder: [DEFAULT_CLEANUP_MODEL], prompt: readFileSync(join(here, "meaning-check.md"), "utf8") },
+        meaning: { launch: lazyLaunch, ladder: [DEFAULT_CLEANUP_MODEL], prompt: readFileSync(join(here, "meaning-check.md"), "utf8") },
       })
       process.stdout.write(json
         ? `${JSON.stringify({ runs: [landed] }, null, 2)}\n`
@@ -224,7 +226,7 @@ async function main(argv: readonly string[]): Promise<number> {
       store: cleanupStore,
       paths: pathsOf(cleanupStore),
       ladder: [pickedModel === undefined ? DEFAULT_CLEANUP_MODEL : { model: pickedModel, ...(pickedThinking === undefined ? {} : { thinking: pickedThinking }) }],
-      launch: await resolveLaunch(env),
+      launch: lazyLaunch,
       systemPrompt: readFileSync(join(here, "standard-cleanup.md"), "utf8"),
       meaningPrompt: readFileSync(join(here, "meaning-check.md"), "utf8"),
       env: childEnv(env),
@@ -352,7 +354,7 @@ async function main(argv: readonly string[]): Promise<number> {
     if (json) process.stdout.write(`${JSON.stringify({ runs: [] }, null, 2)}\n`)
     return 0
   }
-  const launch = await resolveLaunch(env)
+  const launch = lazyLaunch
   const systemPrompt = [
     readFileSync(join(here, "dream-persona.md"), "utf8"),
     readFileSync(join(repoRoot, "harness", "skills", "memory-discipline", "SKILL.md"), "utf8"),

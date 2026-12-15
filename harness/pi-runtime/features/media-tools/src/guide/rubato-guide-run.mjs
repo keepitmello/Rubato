@@ -134,7 +134,7 @@ export function runRubatoGuide(question, {
 				cwd: home,
 				env: workerEnv,
 				addDirs: [home, ...(harnessRoot ? [harnessRoot] : []), HERE],
-				tools: true,
+				tools: "read-only",
 				timeoutMs,
 				signal,
 				clientName: "rubato-guide",

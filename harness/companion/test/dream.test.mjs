@@ -1161,8 +1161,11 @@ test('resolveModels keeps AGY models and runCompanionDream routes AGY rungs thro
   let stockCalls = 0;
   const record = await runCompanionDream({
     env,
-    launch,
-    models: [{ model: 'agy/agy-rubato-lead-sub/gemini-4-neon', thinking: 'low' }],
+    launch: async () => { throw new Error('standalone Node missing'); },
+    models: [
+      { model: 'openai-codex/gpt-6-luna', thinking: 'low' },
+      { model: 'agy/agy-rubato-lead-sub/gemini-4-neon', thinking: 'low' },
+    ],
     spawnChild: async () => { stockCalls += 1; return { code: 1 }; },
     runAgyChild: async (opts) => {
       agyCall = opts;
@@ -1177,8 +1180,12 @@ test('resolveModels keeps AGY models and runCompanionDream routes AGY rungs thro
     sessionFiles: () => [],
   });
   assert.equal(record.status, 'done');
-  assert.equal(stockCalls, 0, 'AGY rung must never invoke stock Pi spawnChild');
+  assert.equal(stockCalls, 0, 'lazy stock launch failure falls through to AGY without invoking stock spawnChild');
   assert.equal(agyCall.model, 'agy/agy-rubato-lead-sub/gemini-4-neon');
   assert.equal(agyCall.tools, true);
   assert.ok(agyCall.addDirs.includes(agyCall.extraEnv.DREAM_OUT_DIR));
+
+  const { residentGuardPlan } = await import('../dream/dream.mjs');
+  const guardPlan = residentGuardPlan('짧은 글', 100, 'memory/MEMORY.md', { nodeBin: '/opt/homebrew/bin/node' });
+  assert.match(guardPlan.countCommand, /^"\/opt\/homebrew\/bin\/node"/);
 });

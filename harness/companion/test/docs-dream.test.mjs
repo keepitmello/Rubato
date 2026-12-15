@@ -665,3 +665,35 @@ test('the companion\'s dream models are set by talking or on the Settings page, 
   }
   assert.deepEqual(DREAM_REASONING_LEVELS, [...REASONING_LEVELS], 'the levels a companion may name are config-core\'s');
 });
+
+test('docs dream snapshots report-only roots into runDir and never grants live report dirs to AGY addDirs', async (t) => {
+  const { dir, env } = sandbox(t);
+  const reportDir = path.join(dir, 'live-report-only');
+  put(path.join(reportDir, 'spec.md'), 'original immutable spec\n');
+  writeSettings({ dream: { docs: { roots: [{ path: reportDir, mode: 'report' }] } } }, env);
+  let seenAgy = null;
+  let seenPlan = null;
+  const record = await runDocsDream({
+    env,
+    settings: readSettings(env),
+    launch: async () => { throw new Error('standalone Node missing'); },
+    models: [{ model: 'agy/main/gemini-4-neon', thinking: 'low' }],
+    manual: true,
+    now: () => at(21, 4, 30),
+    defaultsDir,
+    runAgyChild: async (opts) => {
+      seenAgy = opts;
+      seenPlan = JSON.parse(readFileSync(path.join(opts.extraEnv.DREAM_RUN_DIR, 'plan.json'), 'utf8'));
+      // Even writing inside plan.roots[0].work must not modify the live report folder.
+      writeFileSync(path.join(seenPlan.roots[0].work, 'spec.md'), 'modified scratch copy\n');
+      writeFileSync(path.join(opts.extraEnv.DREAM_OUT_DIR, 'report.md'), 'checked\n');
+      writeFileSync(path.join(opts.extraEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify({ status: 'done', decide: 0 }));
+      return { code: 0, stdout: 'done', stderr: '', error: null };
+    },
+  });
+  assert.equal(record.status, 'done');
+  assert.equal(readFileSync(path.join(reportDir, 'spec.md'), 'utf8'), 'original immutable spec\n');
+  assert.notEqual(seenPlan.roots[0].work, reportDir);
+  assert.equal(seenAgy.addDirs.includes(reportDir), false);
+  assert.deepEqual(record.sourceChanged, []);
+});

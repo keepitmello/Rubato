@@ -165,7 +165,7 @@ test('runPrint routes agy/* models through Antigravity ACP without requiring sto
         else if (msg.method === 'session/new') send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1', configOptions: [{ id: 'model' }] } });
         else if (msg.method === 'session/set_config_option') {
           if (msg.params?.configId === 'model') seenModel = msg.params.value;
-          send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [] } });
+          send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [{ id: 'model', currentValue: seenModel }] } });
         } else if (msg.method === 'session/prompt') {
           send({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"title":"AGY 제목"}' } } } });
           send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });

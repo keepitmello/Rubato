@@ -21,9 +21,12 @@ import {
   dreamLockPath,
   failureLine,
   removeWorktree,
+  resolveChildLaunch,
   spawnLogged,
+  stagePromptingStandard,
   underWriterLock,
   type ChildLaunch,
+  type ChildLaunchInput,
   type DreamAttempt,
   type DreamRung,
   type DreamRunRecord,
@@ -45,7 +48,7 @@ const CHILD_TIMEOUT_MS = 45 * 60_000
 export interface RunUserDreamOptions {
   readonly memoryRoot: string
   readonly ladder: readonly DreamRung[]
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   readonly systemPrompt: string
   readonly env: NodeJS.ProcessEnv
   /** Run even with nothing new (manual runs), and without waiting out a recent failure. */
@@ -54,6 +57,7 @@ export interface RunUserDreamOptions {
   readonly retryGapMs?: number
   readonly now?: () => number
   readonly spawnChild?: SpawnChild
+  readonly runAgyChild?: typeof runAgyAcpTurn
   readonly childTimeoutMs?: number
 }
 
@@ -152,6 +156,7 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
   const attempts: DreamAttempt[] = []
   let usedModel: string | undefined
   let childOk = false
+  const stagedStandard = await stagePromptingStandard(options.env, runDir)
   for (const [index, rung] of options.ladder.entries()) {
     if (index > 0) {
       await rm(outDir, { recursive: true, force: true })
@@ -171,9 +176,11 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
       TODAY: startedAt.slice(0, 10),
       DREAM_STORE: store.id,
       REVIEW_SCOPE: options.force ? "all" : "sample",
+      ...(stagedStandard === undefined ? {} : { PROMPTING_STANDARD: stagedStandard }),
     }
-    const result = isAgyModelId(rung.model) && options.spawnChild === undefined
-      ? await runAgyAcpTurn({
+    let result: { readonly code: number | null; readonly error?: string | null }
+    if (isAgyModelId(rung.model)) {
+      result = await (options.runAgyChild ?? runAgyAcpTurn)({
         model: rung.model,
         ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
         systemPrompt: options.systemPrompt,
@@ -187,20 +194,29 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
         clientName: "rubato-user-dream",
       })
-      : await spawnChild({
-        command: options.launch.command,
-        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Run the user dream now."),
+    } else {
+      let resolvedLaunch: ChildLaunch
+      try {
+        resolvedLaunch = await resolveChildLaunch(options.launch)
+      } catch (error) {
+        attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      result = await spawnChild({
+        command: resolvedLaunch.command,
+        args: childArgs(resolvedLaunch, promptPath, join(runDir, "session"), rung, "Run the user dream now."),
         cwd: worktree,
-        env: { ...options.env, ...options.launch.env, ...extraEnv },
+        env: { ...options.env, ...resolvedLaunch.env, ...extraEnv },
         logPath,
         timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
       })
+    }
     if (result.code === 0) {
       attempts.push({ model: rung.model, ok: true })
       childOk = true
       break
     }
-    attempts.push({ model: rung.model, ok: false, error: await failureLine(logPath, result.code) })
+    attempts.push({ model: rung.model, ok: false, error: result.error || await failureLine(logPath, result.code) })
   }
   const modelField = usedModel === undefined ? { attempts } : { model: usedModel, attempts }
   if (!childOk) {

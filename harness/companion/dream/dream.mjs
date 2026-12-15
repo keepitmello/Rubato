@@ -29,6 +29,7 @@ import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, op
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
+import { resolveStandaloneNodeForChild } from '../../rubato-pi/src/select-node.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1079,7 +1080,8 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       [key, path.relative(home, segnoPaths(env)[key]).split(path.sep).join('/')]));
     plan.dated = hasDatedItems(home, env);
     plan.recall = recallCandidates(env, at);
-    plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), readDreamState(env).memoryGuard?.baselineChars, resident);
+    const countNodeBin = await resolveStandaloneNodeForChild(env).catch(() => null);
+    plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), readDreamState(env).memoryGuard?.baselineChars, resident, { nodeBin: countNodeBin });
     // Roo dreams every night. Segno's skips a night only when there is nothing to do at all: no new
     // record or talk, no Sunday, no sweep due, nothing dated that may have passed, no mail or calendar.
     const nothingToDo = !manual && plan.raw.daily.length === 0 && plan.raw.diary.length === 0 && !plan.transcript && !plan.sunday
@@ -1112,9 +1114,9 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     let ok = false;
     for (const [index, rung] of models.entries()) {
       const logPath = path.join(runDir, `child-${index + 1}.log`);
-      const useAgy = isAgyModelId(rung.model) && (runAgyChild !== undefined || spawnChild === spawnLogged);
-      const exit = useAgy
-        ? await (runAgyChild ?? runAgyAcpTurn)({
+      let exit;
+      if (isAgyModelId(rung.model)) {
+        exit = await (runAgyChild ?? runAgyAcpTurn)({
           model: rung.model,
           thinking: rung.thinking,
           systemPrompt: readFileSync(promptPath, 'utf8'),
@@ -1127,17 +1129,29 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
           logPath,
           timeoutMs,
           clientName: 'rubato-companion-dream',
-        })
-        : await spawnChild({
-          command: launch.command,
-          args: childArgs(launch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
+        });
+      } else {
+        let resolvedLaunch;
+        try {
+          resolvedLaunch = typeof launch === 'function' ? await launch() : launch;
+        } catch (error) {
+          attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) });
+          continue;
+        }
+        exit = await spawnChild({
+          command: resolvedLaunch.command,
+          args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
           cwd: workHome,
-          env: workEnv(childEnv(env), { ...launch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
+          env: workEnv(childEnv(env), { ...resolvedLaunch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
           logPath, timeoutMs,
         });
+      }
       const reported = readJson(path.join(outDir, 'result.json'));
       if (exit.code === 0 && reported) { attempts.push({ model: rung.model, ok: true }); ok = true; break; }
-      attempts.push({ model: rung.model, ok: false, error: lastLine(logPath, exit.code, reported) });
+      const errorText = exit.code === 0 && !reported
+        ? 'child exited 0 without writing out/result.json'
+        : (exit.error || lastLine(logPath, exit.code, reported));
+      attempts.push({ model: rung.model, ok: false, error: errorText });
       // A rung that died part way may have written files; the next rung starts from them, as a
       // second Roo dream would. Only result.json is cleared, so a stale one is not read as this rung's.
       rmSync(path.join(outDir, 'result.json'), { force: true });
@@ -1236,12 +1250,15 @@ export function dreamWritable(env = process.env) {
 }
 
 /** What the guard will hold MEMORY.md to tonight, for the dream to see before it writes (plan.memoryGuard). */
-export function residentGuardPlan(beforeText, baselineChars, resident = RESIDENT) {
+export function residentGuardPlan(beforeText, baselineChars, resident = RESIDENT, { nodeBin } = {}) {
   const currentChars = [...beforeText].length;
   const baseline = Math.min(Number.isFinite(baselineChars) ? baselineChars : currentChars, currentChars);
+  const execBin = nodeBin || process.execPath;
+  const needsNodeMode = !nodeBin && Boolean(process.versions?.electron) && process.platform !== 'win32';
+  const countCommand = `${needsNodeMode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}"${execBin}" "${COUNT_CHARS}" ${resident}`;
   return { currentChars, baselineChars: baseline, allowedMaxChars: baseline + MEMORY_GUARD.toleranceChars,
     targetChars: MEMORY_GUARD.targetChars, overTarget: currentChars > MEMORY_GUARD.targetChars,
-    countCommand: `"${process.execPath}" "${COUNT_CHARS}" ${resident}`,
+    countCommand,
     protectedQuotes: [...protectedQuotes(beforeText).keys()] };
 }
 
