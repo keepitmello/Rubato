@@ -66,7 +66,7 @@ function preparePatchedPackage() {
 preparePatchedPackage();
 
 test("manifest is stock-locked, additive, drift-strict, and syntactically valid", () => {
-  assert.equal(patches.length, 5);
+  assert.equal(patches.length, 6);
   assert.deepEqual(files.map((file) => file.path), [
     "dist/rubato-features/abort-provenance/state.mjs",
   ]);
@@ -237,7 +237,7 @@ test("actual SDK emits one abort terminal across user/provider runs and retry/co
   };
   const systemPrompt = session.prompt("active-system-abort");
   await systemStreamStarted;
-  await session.abort("system");
+  session.extensionRunner.createContext().abort("system");
   await systemPrompt;
   assert.equal(extensionSessionAborts.length, 0);
   assert.equal(extensionAgentEnds.length, 2);

@@ -962,6 +962,59 @@ test('AGY ACP exposes report_broken_environment directly for teammates/unattende
   assert.equal(agyMemberAlwaysLoadTools(makeSession(interactiveTool)).includes(REPORT_BROKEN_ENV_TOOL), true);
 });
 
+test('AGY pins a detached job to the starting run; Stop retires late exits even without a T3 destination', async () => {
+  for (const mailbox of [false, true]) {
+    const events = new Map(), delivered = [];
+    let runId = 'old';
+    const session = { async abort() {}, resourceLoader: { eventBus: { on(name, fn) { events.set(name, fn); } } } };
+    installAgyBackgroundNotifier({
+      session,
+      getOrigin: async () => mailbox ? null : { threadId: 't', runId },
+      notify: async notice => delivered.push(notice.runId),
+      onUnrouted: mailbox ? async message => delivered.push(message.content) : undefined,
+    });
+    const start = key => events.get('rubato.background.started')({ key });
+    const finish = key => session.sendCustomMessage({ customType: 'senpi-codemode:detached-eval',
+      content: key, details: { backgroundNoticeKey: key } }, { triggerTurn: true });
+    start('eval:a');
+    runId = 'next';
+    start('eval:a');
+    await session.abort('system');
+    await finish('eval:a');
+    start('eval:b');
+    await session.abort();
+    runId = 'fresh';
+    await finish('eval:b');
+    start('eval:c');
+    await finish('eval:c');
+    assert.deepEqual(delivered, mailbox ? ['eval:a', 'eval:c'] : ['old', 'fresh']);
+  }
+});
+
+test('AGY does not acknowledge unrouted task completions and retracts implicit report keys', async () => {
+  const events = new Map(), sent = [], cancelled = [], recorded = [];
+  let origin = null;
+  const session = { resourceLoader: { eventBus: { on(name, fn) { events.set(name, fn); } } },
+    sessionManager: { appendCustomMessageEntry(type) { recorded.push(type); } } };
+  installAgyBackgroundNotifier({
+    session, getOrigin: async () => origin, notify: async notice => sent.push(notice.id),
+    cancelNotice: async notice => cancelled.push(notice.id),
+  });
+  const task = { customType: 'rubato-runtime:wake', content: 'done',
+    details: [{ customType: 'rubato.task.completion', details: [{ agentId: 'a', runEpoch: 2 }] }] };
+  const send = message => session.sendCustomMessage(message, { triggerTurn: true });
+  await send(task);
+  assert.deepEqual(recorded, []);
+  origin = { threadId: 't', runId: 'r' };
+  await send(task);
+  await send(task);
+  await send({ customType: 'rubato:research-completion', content: 'done', details: { id: 'b' } });
+  await send({ customType: 'rubato.team.message', content: 'hi', details: { messageId: 'c' } });
+  for (const key of ['task:a@2', 'research:b', 'mail:c']) events.get('rubato.background.consumed')({ key });
+  assert.equal(sent.length, 3);
+  assert.deepEqual(cancelled, sent);
+});
+
 test('AGY validates after destination lookup, deduplicates outstanding sends and retracts during acknowledgement', async () => {
   const destination = Promise.withResolvers();
   const started = Promise.withResolvers();
@@ -974,7 +1027,7 @@ test('AGY validates after destination lookup, deduplicates outstanding sends and
     session,
     getOrigin: () => { started.resolve(); return destination.promise; },
     notify: notice => { deliveries.push(notice); sent.resolve(); return accepted.promise; },
-    cancelNotice: async notice => { cancelled.push(notice.id); },
+    cancelNotice: async notice => { await new Promise(resolve => setImmediate(resolve)); cancelled.push(notice.id); },
   });
   const submit = key => session.sendCustomMessage({ customType: 'senpi-terminal:notification', content: key,
     details: { backgroundNoticeKey: key } }, { triggerTurn: true });

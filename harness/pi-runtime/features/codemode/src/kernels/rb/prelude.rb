@@ -132,7 +132,9 @@ def __senpi_bridge_request(path, payload)
   request.body = JSON.generate(payload)
   __senpi_emit_status("timeout-pause", force: true)
   begin
-    response = Net::HTTP.start(uri.hostname, uri.port, open_timeout: 10, read_timeout: 60) { |http| http.request(request) }
+    # The cell and tool own their deadlines. Disconnecting cancels the tool.
+    read_timeout = path == "/call" ? nil : 60
+    response = Net::HTTP.start(uri.hostname, uri.port, open_timeout: 10, read_timeout: read_timeout) { |http| http.request(request) }
   ensure
     __senpi_emit_status("timeout-resume", force: true)
   end

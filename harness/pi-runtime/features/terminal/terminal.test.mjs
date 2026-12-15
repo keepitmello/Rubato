@@ -8,8 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { stagePiRuntime } from "../../stage-runtime.mjs";
-import { toolExecutionFeature } from "../tool-execution/index.mjs";
-import { feature, files } from "./patches.mjs";
+import { loadPiFeatures } from "../../feature-catalog.mjs";
+import { files } from "./patches.mjs";
 import { TERMINAL_AWAITED_WAKES_REQUEST, UNBOUNDED_BACKGROUND_HOLD_MS } from "./src/pending-work.ts";
 import { INTERMEDIATE_WAKE_LIMIT } from "./src/wake-budget.ts";
 
@@ -114,7 +114,7 @@ test("staged stock SDK binds terminal tools and preserves a native PTY session a
 	const staged = await stagePiRuntime({
 		sourceRoot: runtimeRoot,
 		outputRoot,
-		features: [toolExecutionFeature, feature],
+		features: await loadPiFeatures(["terminal"]),
 	});
 	const terminalFiles = staged.receipt.addedFiles.filter((entry) => entry.feature === "terminal");
 	assert.equal(terminalFiles.length, files.length);
@@ -200,6 +200,42 @@ test("staged stock SDK binds terminal tools and preserves a native PTY session a
 		await session.abort();
 		await Promise.all([report("old"), report("new")]);
 		assert.deepEqual(prompts, [["b", "c"], ["new"]]);
+		// Hold the actual SDK's input handler across the idle microtask. A
+		// handled input must release the gate even without starting a model.
+		const input = Promise.withResolvers();
+		const originalInput = session._runInputHandlers;
+		session._runInputHandlers = () => input.promise;
+		const wake = report("during-input");
+		const human = session.prompt("human");
+		await Promise.resolve();
+		assert.equal(prompts.length, 2);
+		input.resolve(undefined);
+		await Promise.all([human, wake]);
+		session._runInputHandlers = originalInput;
+		assert.deepEqual(prompts.at(-1), ["during-input"]);
+
+		const notice = key => ({ customType: "senpi-terminal:notification", content: key, details: { backgroundNoticeKey: key } });
+		const consumed = key => extensionApi.events.emit("rubato.background.consumed", { key });
+		session._isAgentRunActive = true;
+		for (const key of ["read", "stop"]) {
+			await session.sendCustomMessage(notice(key), { triggerTurn: false });
+			await session.sendCustomMessage(notice(key), { deliverAs: "nextTurn" });
+		}
+		consumed("read");
+		await session.sendCustomMessage(notice("read"), { deliverAs: "nextTurn" });
+		await session.sendCustomMessage(notice("read"));
+		assert.equal(session.agent.hasQueuedMessages(), false);
+		for (const list of [session._pendingCustomMessages, session._pendingNextTurnMessages]) {
+			assert.deepEqual(list.map(m => m.content), ["stop"]);
+		}
+		await session.sendCustomMessage(notice("retry"));
+		session._isAgentRunActive = false;
+		await session.abort();
+		assert.deepEqual(session._pendingCustomMessages, []);
+		assert.deepEqual(session._pendingNextTurnMessages, []);
+		assert.equal(session.agent.hasQueuedMessages(), false);
+		await report("retry");
+		assert.deepEqual(prompts.at(-1), ["retry"]);
 	} finally {
 		session._runAgentPrompt = originalPrompt;
 	}

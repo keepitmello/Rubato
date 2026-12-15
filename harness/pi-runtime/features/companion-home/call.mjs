@@ -237,7 +237,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     return { settled, finishWait };
   }
   function triggerAbortNow(wait) {
-    return Promise.resolve().then(() => ctx.abort()).then(() => {
+    return Promise.resolve().then(() => ctx.abort("system")).then(() => {
       if (ctx?.isIdle?.() !== false) {
         settleWaiters = settleWaiters.filter(fn => fn !== wait.finishWait);
         wait.finishWait();

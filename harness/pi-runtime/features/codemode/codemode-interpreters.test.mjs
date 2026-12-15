@@ -138,6 +138,10 @@ async function runInterpreterContract(t, contract) {
 	bridge = await startBridgeServer({
 		onCall: async (request) => {
 			calls.push({ name: request.toolName, args: request.args });
+			if (request.toolName === "bash") {
+				await delay(120, undefined, { signal: request.signal });
+				return { text: "shell finished" };
+			}
 			return { echoed: request.args.value };
 		},
 		onEmit: async () => undefined,
@@ -162,6 +166,15 @@ async function runInterpreterContract(t, contract) {
 	assert.equal(toolResult.ok, true, toolResult.ok ? undefined : toolResult.error.message);
 	assert.match(toolResult.valueRepr ?? "", /41/);
 	assert.deepEqual(calls, [{ name: "echo", args: { value: 41 } }]);
+
+	if (contract.shellCall) {
+		// Scale finite client read deadlines down below the HTTP response
+		// delay. Detachment must not disconnect a still-running shell.
+		const result = await kernel.run({ cellId: "foreground-shell", code: contract.shellCall });
+		assert.equal(result.ok, true, result.ok ? undefined : result.error.message);
+		assert.match(result.valueRepr, /shell finished/);
+		assert.equal(calls.at(-1).name, "bash");
+	}
 
 	const interruptedRun = kernel.run({ cellId: "interrupt", code: contract.interruptCode });
 	await waitUntil(
@@ -201,6 +214,16 @@ test(
 			persistFirst: "saved = 41\nsaved",
 			persistSecond: "saved + 1",
 			toolCall: 'tool.echo(value=saved)["echoed"]',
+			shellCall: `import urllib.request
+from unittest.mock import patch
+open_request = urllib.request.urlopen
+def scaled_open(req, **options):
+    if options.get("timeout") is not None:
+        options["timeout"] = 0.02
+    return open_request(req, **options)
+with patch.object(urllib.request, "urlopen", scaled_open):
+    shell_result = tool.bash(command="test")
+shell_result["text"]`,
 			interruptCode: 'tool.ready(value="python-interrupt-ready")\nwhile True:\n    pass',
 			interruptMarker: "python-interrupt-ready",
 			interruptRetainsState: true,
@@ -228,6 +251,13 @@ test(
 			persistFirst: "saved = 41\nsaved",
 			persistSecond: "saved + 1",
 			toolCall: 'tool.echo(value: saved)["echoed"]',
+			shellCall: `Net::HTTP.prepend(Module.new do
+  def request(req, *args, &block)
+    self.read_timeout = 0.02 if req.path == "/call" && read_timeout
+    super
+  end
+end)
+tool.bash(command: "test")["text"]`,
 			interruptCode: 'tool.ready(value: "ruby-interrupt-ready")\nloop { sleep 0.01 }',
 			interruptMarker: "ruby-interrupt-ready",
 			interruptRetainsState: false,

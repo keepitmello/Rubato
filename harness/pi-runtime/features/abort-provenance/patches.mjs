@@ -295,7 +295,32 @@ function patchAgentSessionRuntime(source) {
         this._compactionAbortController = new AbortController();`,
     "manual-compact-source",
   );
+  next = replaceOnce(
+    next,
+    `            abort: () => {
+                if (this._extensionAbortHandler) {`,
+    `            abort: (source) => {
+                if (source === "system") {
+                    void this.abort("system");
+                    return;
+                }
+                if (this._extensionAbortHandler) {`,
+    "extension-abort-source",
+  );
   return next;
+}
+
+function patchExtensionRunner(source) {
+  return replaceOnce(
+    source,
+    `            abort: () => {
+                runner.assertActive();
+                runner.abortFn();`,
+    `            abort: (source) => {
+                runner.assertActive();
+                runner.abortFn(source);`,
+    "runner-abort-source",
+  );
 }
 
 function patchAgentSessionTypes(source) {
@@ -344,7 +369,7 @@ function patchAgentSessionTypes(source) {
     /**
      * Abort current operation and wait for agent to become idle.
      */
-    abort(): Promise<void>;`,
+    abort(source?: "user" | "system"): Promise<void>;`,
     "session-abort-method",
   );
   return next;
@@ -406,6 +431,8 @@ export interface SessionAbortEvent {
 `,
     "types-api-overload",
   );
+  next = replaceOnce(next, "    abort(): void;", '    abort(source?: "user" | "system"): void;', "context-abort");
+  next = replaceOnce(next, "    abort: () => void;", '    abort: (source?: "user" | "system") => void;', "action-abort");
   return next;
 }
 
@@ -440,6 +467,7 @@ export const files = Object.freeze([
 
 export const patches = Object.freeze([
   patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
+  patch("dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchExtensionRunner),
   patch("dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionTypes),
   patch("dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchExtensionTypes),
   patch("dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionIndexTypes),

@@ -290,7 +290,9 @@ def bridge_post(path: str, payload: dict[str, Any]) -> Any:
     emit_status(TIMEOUT_PAUSE_OP, force=True)
     try:
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            # A tool outlives foreground detachment. The cell and tool own
+            # their deadlines; closing this socket would cancel the tool.
+            with urllib.request.urlopen(request, timeout=None if path == "/call" else 60) as response:
                 response_data = response.read()
         except urllib.error.HTTPError as exc:
             response_data = exc.read()

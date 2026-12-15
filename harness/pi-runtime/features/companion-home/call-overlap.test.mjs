@@ -8,13 +8,17 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
-import { resolvePiRuntime } from "../../resolve-runtime.mjs";
+import { loadPiFeatures } from "../../feature-catalog.mjs";
+import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { CALL_PASS_TOOL, CALL_SAY_TOOL, createCompanionCall } from "./call.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
-const packageDir = resolvePiRuntime({ root: resolve(featureDir, "../..") }).codingAgentDir;
 const scratch = mkdtempSync(join(tmpdir(), "rubato-call-overlap-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
+const { runtime: { codingAgentDir: packageDir } } = await stagePiRuntime({
+  sourceRoot: resolve(featureDir, "../.."), outputRoot: join(scratch, "engine"),
+  features: await loadPiFeatures(["request-run", "terminal", "session-prompt"]),
+});
 const wait = (ms = 10) => new Promise((done) => setTimeout(done, ms));
 const eventsOf = async (response) => (await response.text()).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
 
@@ -112,6 +116,24 @@ async function liveCall(t, name) {
   return { session, bridge, looks, requests, step, turn, watch, setScript: (steps) => { script = steps; } };
 }
 
+test("a simultaneous report follows the human prompt and only a persisted report survives Stop as delivered", async (t) => {
+  const { session, requests } = await liveCall(t, "report-race");
+  const report = () => session.sendCustomMessage({
+    customType: "rubato.team.message", content: "team-result", details: { messageId: "one" },
+  }, { triggerTurn: true });
+  await Promise.all([report(), session.prompt("human-input")]);
+  const entries = session.sessionManager.getBranch();
+  const user = entries.findIndex(entry => entry.type === "message" && entry.message.role === "user");
+  const notice = entries.findIndex(entry => entry.type === "custom_message" && entry.content === "team-result");
+  assert.ok(user >= 0 && notice > user);
+  assert.match(JSON.stringify(requests[0]), /human-input/);
+  assert.match(JSON.stringify(requests.at(-1)), /team-result/);
+  const count = requests.length;
+  await session.abort();
+  await report();
+  assert.equal(requests.length, count);
+});
+
 test("the companion says it will look, looks, and speaks the result without being asked again", async (t) => {
   // The 2026-11-22 call: Roo read the room in 11 seconds and its words were refused because the
   // turn had closed with its first call_say; it stayed silent until the person asked again.
@@ -196,12 +218,14 @@ test("a pure unspoken ghost turn cancelled by the client is aborted immediately 
   const client = new AbortController();
   const first = await call.turn("어 통화 되네, 신기하다. 아니 이제 앱도 만들었거든.", "first", client.signal);
   while (call.requests.length < 1) await wait();
+  call.session.resourceLoader.eventBus.emit("rubato.background.started", { key: "terminal:call-test" });
   client.abort();
   await first.body?.cancel().catch(() => {});
   const second = call.turn("모바일 앱.", "second");
 
   const rows = await eventsOf(await second);
   assert.equal(firstAborted, true, "pure unspoken ghost generation is aborted instead of running to completion");
+  assert.equal(call.session._rubatoGate().consumed("terminal:call-test"), false, "speech correction is not a user Stop");
   assert.equal(rows.filter((row) => row.t === "delta").map((row) => row.text).join(""), "모바일 앱! 이제 폰만 있으면 어디서든 나 부를 수 있네.");
   assert.doesNotMatch(JSON.stringify(rows), /폰이야, 맥이야/, "words that answered only the older line stay unspoken");
   const seen = call.requests[1];
