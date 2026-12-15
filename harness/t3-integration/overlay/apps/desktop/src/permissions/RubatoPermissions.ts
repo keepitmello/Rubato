@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off -- A plain Electron IPC module beside RubatoUpdates, outside the Effect runtime.
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -456,6 +456,24 @@ export function attachRubatoPermissions(
   window.once("closed", () => windows.delete(windowId));
   if (registered) return;
   registered = true;
+  // One content-free fence per change, including while a worker has released its lease to park.
+  void electron.app.whenReady().then(async () => {
+    const { screen, powerMonitor } = await import("electron");
+    let serial = 0;
+    const interrupt = () => {
+      const dir = path.join(homedir(), ".rubato");
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(path.join(dir, "desktop-interruption"), `${Date.now()}:${++serial}`, { mode: 0o600 });
+      } catch { /* The driver independently checks locked state and window geometry. */ }
+    };
+    powerMonitor.on("suspend", interrupt);
+    powerMonitor.on("resume", interrupt);
+    powerMonitor.on("lock-screen", interrupt);
+    powerMonitor.on("user-did-resign-active", interrupt);
+    screen.on("display-removed", interrupt);
+    screen.on("display-metrics-changed", interrupt);
+  });
   // Agents reach the computer-use daemon only while it runs; bring it up with the app.
   void (async () => {
     if (!(await cuaText(["--version"])).includes("cua-driver")) return;

@@ -13,6 +13,10 @@ if (process.argv[2] === "fake") {
 	server.setRequestHandler(CallToolRequestSchema, ({ params: { name, arguments: args } }) => {
 		assert.equal(args.session, "fake");
 		let data = {};
+		if (name === "start_session") {
+			assert.equal(args.cursor_badge.show_session_label, false);
+			assert.equal(args.cursor_motion.idle_hide_ms, 3000);
+		}
 		if (name === "list_apps") {
 			data.apps = [
 				{ pid: started ? 44 : 0, name: "Cold", bundle_id: "org.example.cold", running: started },
@@ -56,7 +60,10 @@ if (process.argv[2] === "fake") {
 		const driver = createCuaDriver({ platform: "darwin", executable: process.execPath, args: [import.meta.filename, "fake"], session: "fake" });
 		t.after(() => driver.close());
 		await driver.connect();
+		await driver.startSession();
 		const target = await driver.discoverTarget({ app: "Notes" });
+		await driver.checkBoundary(target, false);
+		await assert.rejects(driver.checkBoundary(target, true), { desktopCode: "target_changed" });
 		assert.equal((await driver.observe(target)).snapshot_id, "s1");
 		assert.equal((await driver.observe(target, { wait: true })).snapshot_id, "s2");
 		assert.equal((await driver.perform(target, { op: "click", token: "s2:1" })).effect, "refused");

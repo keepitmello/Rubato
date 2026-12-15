@@ -11,6 +11,7 @@ import { createExecution } from "./cua-v2/execution.mjs";
 import { CUA_TOOL_NAMES } from "./cua-v2/extension.mjs";
 import { acquireDesktopLease, createController, fingerprint, recoverCheckpoint } from "./cua-v2/controller.mjs";
 import { projectObservation } from "./cua-v2/observation.mjs";
+import { desktopSessions, interruptionGuard } from "./cua-v2/lifecycle.mjs";
 import { macDriver } from "./cua-v2/health.mjs";
 import { createCuaDriver, desktopFailure } from "./cua-v2/driver.mjs";
 import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
@@ -279,20 +280,25 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	process.once("SIGTERM", cancel);
 	process.once("SIGINT", cancel);
 	let displayApp = task.app.slice(0, 64);
-	let lease, driver, controller, result, seq = 0;
+	let lease, driver, controller, result, sessions, seq = 0;
 	const emitProgress = (phase, step, planSize) => {
 		const event = { event: "desktop", seq: ++seq, phase, app: displayApp, step, planSize, since: Date.now() };
 		appendFileSync(files.progress, JSON.stringify(event) + "\n", { mode: 0o600 });
 	};
 	const root = join(home, ".rubato");
+	const interrupted = interruptionGuard(root);
 	async function release() {
-		try { await driver?.endSession(); }
+		try {
+			await driver?.endSession();
+			sessions?.ended();
+		}
 		finally {
 			try { await driver?.close(); }
-			finally { lease?.release(); lease = driver = undefined; }
+			finally { lease?.release(); lease = driver = sessions = undefined; }
 		}
 	}
 	function check() {
+		if (interrupted()) throw desktopFailure("target_changed");
 		if (stopRequested()) cancel();
 		signal.throwIfAborted();
 	}
@@ -302,8 +308,12 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		check();
 		if ((generation || task.editDraft || task.navigate) && unresolvedSibling(dir)) throw new Error("Unresolved earlier operation");
 		emitProgress("observing");
-		driver = driverFactory({ executable: findDriver(), session: opts.session, signal });
+		if (interrupted()) throw desktopFailure("target_changed");
+		sessions = desktopSessions(root);
+		driver = driverFactory({ executable: findDriver(), session: sessions.session, signal });
 		await driver.connect();
+		if (driver.startSession) await sessions.start(driver, generation);
+		check();
 		const target = await driver.discoverTarget({ ...task, launchIfClosed: !generation && task.launchIfClosed === true });
 		displayApp = target.app || displayApp;
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
@@ -356,7 +366,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		const execution = createExecution();
 		const grant = { remote: task.remote ? { peer: task.title, landmark: task.remote.landmark } : undefined,
 			navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt };
-		controller = createController({ park, clock, wall, driver, grant, target, source, lease, signal, stopRequested, emitProgress,
+		controller = createController({ park, clock, wall, driver, grant, target, source, lease, signal, stopRequested: () => stopRequested() || interrupted(), emitProgress,
 			allowVisualCrops: () => readComputerUseSettings().allowVisualCrops,
 			checkpoint: (state) => saveCuaCheckpoint(dir, state) });
 		result = await runWorkerWithFailover({ candidates, dir, runCandidate: async (model, _index, entry) => {

@@ -50,7 +50,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	const scope = Object.freeze(structuredClone(grant));
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
-	let destination = target, foreground = false;
+	let destination = target, foreground = false, foregroundUsed = false;
 	const surface = () => createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
 	let visual = surface();
 	let finalGuard, state, answer, pending, lastVerified, blocker, visualRefusal;
@@ -179,6 +179,8 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 					context: fingerprint([target.app, target.bundleId, target.title, fresh.context]),
 					identity: fingerprint(control.identity), expected: fingerprint(expected) };
 			}
+			await driver.checkBoundary?.(target, foregroundUsed);
+			check(deadline);
 			record(action);
 			try {
 				check(deadline);
@@ -206,6 +208,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				}
 				throw new Error("Delivery uncertain; no foreground fallback");
 			}
+			if (foreground) foregroundUsed = true;
 			emitProgress("verifying", index + 1, steps.length);
 			state = fresh;
 			const settlement = AbortSignal.any([planSignal, AbortSignal.timeout(5000)]);
@@ -214,6 +217,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				if (ms) await delay(ms, undefined, { signal: settlement });
 				check(deadline);
 				const post = await read(settlement, false, undefined, ms > 0);
+				if (!ms) await driver.checkBoundary?.(target, foregroundUsed);
 				const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
 				const detached = step.op === "click" && expected === undefined && step.expect && !post.truncated &&
 					fresh.context === post.context && !post.protectedContent && !post.controls.some(c => c.identity === guard.identity);

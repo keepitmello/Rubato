@@ -56,3 +56,25 @@ test("missing node:sqlite fails closed without creating a timestamp fallback", a
 	}
 	assert.deepEqual(readdirSync(dir), []);
 });
+
+test("resume uses a new session and retains unconfirmed orphan cleanup across restarts", async t => {
+	const { desktopSessions, interruptionGuard } = await import("./src/research/cua-v2/lifecycle.mjs");
+	const dir = scratch(t);
+	const first = desktopSessions(dir);
+	const driver = { startSession() {}, reconcileSession: () => false };
+	await first.start(driver, 0);
+	const next = desktopSessions(dir);
+	assert.notEqual(first.session, next.session);
+	await next.start(driver, 1);
+	next.ended();
+	const final = desktopSessions(dir);
+	const removed = [];
+	await final.start({ ...driver, reconcileSession: id => removed.push(id) }, 2);
+	assert.deepEqual(removed, [first.session]);
+	final.ended();
+	assert.deepEqual(readdirSync(dir), []);
+	const interrupted = interruptionGuard(dir);
+	assert.equal(interrupted(), false);
+	writeFileSync(`${dir}/desktop-interruption`, "suspend");
+	assert.equal(interrupted(), true);
+});

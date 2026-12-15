@@ -86,7 +86,7 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 	let baseline;
 	async function call(name, params, options = {}) {
 		if (name !== "end_session" && ++calls > 160) throw new Error("Driver budget exceeded");
-		const result = await client.callTool({ name, arguments: { ...params, session } }, undefined,
+		const result = await client.callTool({ name, arguments: { ...params, session: params.session ?? session } }, undefined,
 			{ timeout: 4500, signal, ...options });
 		const normalized = normalizeDriverResult(result);
 		if (params.include_screenshot) {
@@ -124,6 +124,35 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			catch (error) { throw desktopFailure(error.code === "ENOENT" ? "driver_missing" : "daemon_unavailable"); }
 			connected = true;
 		},
+		async startSession() {
+			// Preserve the installed theme and its reduced-motion preference (auto by default).
+			const result = await call("start_session", platform === "darwin" ? {
+				cursor_badge: { show_session_label: false }, cursor_motion: { idle_hide_ms: 3000 },
+			} : {});
+			if (result.failed || result.effect === "refused") throw desktopFailure("daemon_unavailable");
+			if (platform === "darwin") {
+				try { await call("set_agent_cursor_enabled", { enabled: true }); }
+				catch { signal?.throwIfAborted(); } // Cursor overlay is optional; AX is independent.
+			}
+		},
+		async reconcileSession(previous) {
+			try {
+				const result = await call("end_session", { session: previous }, { timeout: 1500 });
+				return !result.failed && result.effect !== "refused";
+			} catch { return false; }
+		},
+		async checkBoundary(target, foreground) {
+			const current = (await windows({ pid: target.pid })).find(w => w.pid === target.pid && w.window_id === target.window_id);
+			if (!current || current.on_current_space === false || current.is_on_screen === false ||
+				(target.current_space_id != null && target.current_space_id !== current.current_space_id) ||
+				JSON.stringify(target.space_ids) !== JSON.stringify(current.space_ids) ||
+				JSON.stringify(target.bounds) !== JSON.stringify(current.bounds)) throw desktopFailure("target_changed");
+			if (foreground) {
+				const { data } = await call("list_apps", {});
+				const active = (Array.isArray(data) ? data : data.apps)?.find(app => app.active === true);
+				if (active?.pid !== target.pid) throw desktopFailure("target_changed");
+			}
+		},
 		async discoverTarget({ app, title, launchIfClosed = false }) {
 			if (!app || protectedApp.test(app)) throw desktopFailure("target_changed");
 			let matchedApp = await resolveApp(app);
@@ -154,7 +183,7 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			const narrowed = pool.length === 1 ? pool : titled.length === 1 ? titled : pool;
 			const [w] = narrowed;
 			if (narrowed.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw desktopFailure("target_ambiguous", "Unique target window required", narrowed.slice(0, 5).map(w => ({ title: safeLabel(w.title), windowId: w.window_id })));
-			return { bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
+			return { current_space_id: w.current_space_id, bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
 		},
 		async capture({ pid, window_id }) {
 			if (!visualAllowed) throw desktopFailure("screen_recording_required");
@@ -205,7 +234,9 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			return call("verify_state", { pid, window_id, expect, include_screenshot: false });
 		},
 		async endSession() {
-			if (connected) await call("end_session", {}, { timeout: 2000, signal: undefined });
+			if (!connected) return;
+			const result = await call("end_session", {}, { timeout: 2000, signal: undefined });
+			if (result.failed || result.effect === "refused") throw desktopFailure("daemon_unavailable");
 		},
 		async close() { connected = false; baseline = undefined; await closeDriverTransport(client, transport, { platform }); },
 	};
