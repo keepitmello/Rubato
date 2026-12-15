@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readState, writeSettings, writeState } from '../companion.mjs';
-import { GREETINGS, RECALL_DELAY_MS, greetingText, heartbeatText, inboxWakeText, moodText, recallText, resumeText, sessionAge, startControlTower,
+import { GREETINGS, RECALL_DELAY_MS, greetingText, heartbeatText, inboxWakeText, moodText, recallText, sessionAge, startControlTower,
   wakeSeedText } from '../control-tower.mjs';
 import { HELD_TEMPLATE, MOOD_FRESH_MS, SEGNO_SEARCH, commitOwned, searchSegnoMemory, segnoSearchEnv, ensureHomeRepo, ensureSegnoHome, leaveMood, oldMemorySeed, readMood,
   record, segnoPaths, seedText, sentMessages, sentText, setWakeWish, readWakeWish } from '../home.mjs';
@@ -597,38 +597,36 @@ test('wake: a compaction while the fresh recall waits does not cancel it (roo-ru
   assert.equal(k.of('recall').length, 1, 'the recall still comes, once');
 });
 
-test('wake: a conversation loaded again for the same window gets Roo\'s resume line only (session-start-hook.sh MODE=resume)', async (t) => {
+test('wake: reloading the same window after an engine restart does not start a new turn', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env, { existing: 'stored' });
   const k = await towerFor(t, env, engine, at(21, 9, 30), { heartbeat: { enabled: false } });
-  assert.deepEqual(k.of('wake').map((notice) => notice.text), [resumeText(at(21, 9, 30))]);
-  assert.equal(resumeText(at(21, 9, 30)), `[세션 재시작 — resume] 2026-10-21 09:30 ${zone(at(21, 9, 30))}. 직전 대화의 연속이야. 깨어나는 절차 없이 그대로 이어가면 돼.`);
+  assert.equal(k.of('wake').length, 0, 'no resume turn on restart');
   await k.poke(at(21, 9, 31));
   await k.poke(at(21, 9, 40));
-  assert.equal(k.of('recall').length, 0, 'no recall after a resume');
-  assert.equal(k.of('wake').length, 1);
+  assert.equal(k.of('recall').length, 0, 'no recall after a reload');
+  assert.equal(k.of('wake').length, 0);
 });
 
-test('wake: a restart before the fresh recall went resumes and forgets the recall, as a Roo process restart does', async (t) => {
+test('wake: a restart before a pending fresh recall still delivers the recall without a resume turn', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env, { existing: 'stored' });
   writeState({ woke: { boundary: null, pending: 'recall', at: at(21, 9, 29) } }, env);
   const k = await towerFor(t, env, engine, at(21, 9, 30), { heartbeat: { enabled: false }, greetings: { enabled: false } });
   await k.poke(at(21, 9, 40));
-  assert.deepEqual(k.notices.map((notice) => notice.what), ['wake']);
+  assert.deepEqual(k.notices.map((notice) => notice.what), ['recall']);
   assert.equal(readState(env).woke.pending, undefined);
 });
 
-test('wake: a restart where something else loaded the conversation first still gets the resume line; a control tower restart alone does not', async (t) => {
+test('wake: a restart where another client loaded the conversation into a new runtime does not start a turn', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   // The app opened it first after an engine restart: loaded, but in a runtime the control tower has not seen.
   engine.sessions.get('segno-1').runtimeId = 'r-new';
   const k = await towerFor(t, env, engine, at(21, 11), { heartbeat: { enabled: false }, greetings: { enabled: false } });
-  assert.deepEqual(k.of('wake').map((notice) => notice.text), [resumeText(at(21, 11))]);
-  assert.equal(readState(env).runtimeId, 'r-new');
+  assert.equal(k.of('wake').length, 0, 'no resume turn when another client loaded the new runtime');
   const again = await towerFor(t, env, engine, at(21, 11, 5), { heartbeat: { enabled: false }, greetings: { enabled: false } });
-  assert.equal(again.of('wake').length, 0, 'same runtime: the control tower only restarted');
+  assert.equal(again.of('wake').length, 0, 'still no wake on control tower restart');
 });
 
 test('wake: the seed says when the heartbeat is off (session-start-hook.sh heartbeat_pause_note)', () => {
@@ -824,7 +822,6 @@ test('every time Segno reads is on this machine\'s zone, not Seoul\'s (user item
     assert.equal(heartbeatText({ tick: 4, at: moment, wish: { effectiveAt: moment, clamped: false, reason: 'r' } }).split('\n')[1],
       'WAKE_WISH at=2026-10-20T18:30:00-04:00 clamped=0 reason=r');
     assert.match(sessionAge(moment, moment - 60_000), /^현재: 2026-10-20 18:30 UTC-04:00 \(화\)/);
-    assert.equal(resumeText(moment), '[세션 재시작 — resume] 2026-10-20 18:30 UTC-04:00. 직전 대화의 연속이야. 깨어나는 절차 없이 그대로 이어가면 돼.');
     assert.match(moodText({ note: 'n', at: moment - 2 * HOUR }, moment), /^2시간 전\(10-20 16:30\)/);
   } finally {
     if (before === undefined) delete process.env.TZ; else process.env.TZ = before;

@@ -500,8 +500,6 @@ export function readState(env = process.env) {
     // The last heartbeat tick and when it went (control-tower.mjs, Roo's heartbeat.json tickCount).
     ...(state?.heartbeat && Number.isFinite(state.heartbeat.at) ? { heartbeat: { tick: state.heartbeat.tick, at: state.heartbeat.at } } : {}),
     ...(woke ? { woke } : {}),
-    // The runtime the control tower last found the conversation loaded in; a new one means it was loaded again.
-    ...(typeof state?.runtimeId === 'string' && state.runtimeId ? { runtimeId: state.runtimeId } : {}),
     // How far the control tower has read the listener's wake lines (inbox.mjs inboxWakePath), in bytes.
     ...(Number.isInteger(state?.inboxWake?.offset) && state.inboxWake.offset >= 0 ? { inboxWake: { offset: state.inboxWake.offset } } : {}),
     // The last docs report the control tower put under a tick (dream/docs.mjs docsReportLine), by run id.

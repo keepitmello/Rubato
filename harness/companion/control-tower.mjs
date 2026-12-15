@@ -452,12 +452,6 @@ export function firstMeetingSeed({ now, profile }) {
     '\n\n사용자한테 첫 마디를 `reply`로 건네. 이어지는 만남이면 처음부터 다시 묻지 말고 남은 것부터.';
 }
 
-/** Roo's resume seed (session-start-hook.sh MODE=resume): the time, and that this is the same conversation. */
-export function resumeText(now) {
-  const part = localParts(now);
-  return `[세션 재시작 — resume] ${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${zoneLabel(now)}. 직전 대화의 연속이야. 깨어나는 절차 없이 그대로 이어가면 돼.`;
-}
-
 /** The recall turn: recall.pi.md as written. */
 export function recallText(defaultsDir, env = process.env) {
   const personal = auxiliaryPrompt(env, 'recall');
@@ -672,7 +666,6 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   let lastSleepCheck;
   let lastBusyAt;
   let sessionFileOf;
-  let resumeOwed = false;
   let reviewChecked = false;
   const readBoundary = boundaryReader();
   const companionId = env.RUBATO_COMPANION_ID;
@@ -786,15 +779,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
         if (inactive()) { await release(); return; }
         await client.attach(sessionId);
         attachedTo = sessionId;
-        // A runtime this control tower has not seen before loaded the conversation from its file — after an
-        // engine restart, whoever opened it first: that is Roo's resume. The id is kept across starts.
-        const loaded = (await client.list()).find((item) => item.sessionId === sessionId)?.runtimeId ?? null;
         if (inactive()) { await release(); return; }
-        const known = readState(env).runtimeId;
-        if (loaded !== null && loaded !== known) {
-          if (row) resumeOwed = true;
-          saveState({ runtimeId: loaded });
-        }
       }
       await keepRhythm(client, sessionId, row && BUSY.has(row.status), rows);
       if (inactive()) { await release(); return; }
@@ -964,16 +949,6 @@ export function startControlTower({ connect, notify, env = process.env, onError 
         mood: readMood({ now: at, env }), heartbeatOff: !settings.heartbeat.enabled, defaultsDir, env }), 'wake');
       saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } });
       lastBusyAt = at;
-      resumeOwed = false;
-      return true;
-    }
-    // The runtime was loaded again for the same window (an engine restart): Roo's resume line, no
-    // wake text and no recall — it is the same conversation going on.
-    if (resumeOwed) {
-      resumeOwed = false;
-      await notify(sessionId, resumeText(at), 'wake');
-      // Roo's pendingFreshRecall lives in the process: a restart that resumes forgets it.
-      if (pending === 'recall') saveState({ woke: { boundary: woke.boundary ?? null } });
       return true;
     }
     if (pending === 'recall' && at - Math.max(lastBusyAt ?? 0, woke.at ?? 0) >= RECALL_DELAY_MS) {
