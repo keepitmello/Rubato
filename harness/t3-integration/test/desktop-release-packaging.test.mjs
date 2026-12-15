@@ -14,6 +14,7 @@ import {
   dedupeSubNodeModules,
   findStrippedImportTargets,
   parseTarget,
+  pruneStagedNodeModules,
   shouldStripPath,
   stageRubatoBundle,
 } from "../packaging/stage-rubato-bundle.mjs";
@@ -849,9 +850,37 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
   assert.ok(yml.includes("~/AppData/Local/electron-builder/Cache"));
 });
 
+test("Windows server keeps WSL natives without widening the desktop or shipping other CPUs", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rubato-wsl-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const windows = "node-pty/prebuilds/win32-x64/pty.node";
+  const linux = [
+    "node-pty/prebuilds/linux-x64/pty.node",
+    "@yuuang/ffi-rs-linux-x64-gnu/ffi-rs.linux-x64-gnu.node",
+    "@ff-labs/fff-bin-linux-x64-gnu/libfff_c.so",
+    "@koromix/koffi-linux-x64/linux_x64/koffi.node",
+  ];
+  const excluded = [
+    "node-pty/prebuilds/linux-arm64/pty.node",
+    "node-pty/prebuilds/darwin-x64/pty.node",
+    "lib/native.dylib",
+    "lib/test.js.map",
+  ];
+  for (const includeWsl of [false, true]) {
+    const nm = path.join(root, includeWsl ? "server" : "desktop", "node_modules");
+    for (const file of [windows, ...linux, ...excluded]) {
+      await mkdir(path.dirname(path.join(nm, file)), { recursive: true });
+      await writeFile(path.join(nm, file), "fixture");
+    }
+    await pruneStagedNodeModules(nm, { targetPlatform: "win32", targetArch: "x64", includeWsl });
+    assert.ok(existsSync(path.join(nm, windows)));
+    for (const file of linux) assert.equal(existsSync(path.join(nm, file)), includeWsl, file);
+    for (const file of excluded) assert.ok(!existsSync(path.join(nm, file)), file);
+  }
+});
+
 test("bundle trimming: selectT3RuntimeExternalDeps drops bundled SDKs and pruneStagedNodeModules strips .ts & wrong-platform files", async () => {
   const { selectT3RuntimeExternalDeps } = await import("../packaging/build-desktop-release.mjs");
-  const { pruneStagedNodeModules } = await import("../packaging/stage-rubato-bundle.mjs");
 
   assert.equal(shouldStripPath("node_modules/openai/src/index.ts", "darwin", "arm64"), true);
   assert.equal(shouldStripPath("packages/rubato-runtime/src/dream/child-env.ts", "darwin", "arm64"), false);
