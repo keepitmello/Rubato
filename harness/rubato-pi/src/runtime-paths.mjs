@@ -138,19 +138,21 @@ export function resolveRuntimePaths({ env = process.env, resourcesPath = process
   exists = existsSync, read } = {}) {
   const home = stateHome(env);
   const stateDir = join(home, ".rubato-pi");
+  const pinnedAgentDir = env.RUBATO_PI_CODING_AGENT_DIR || env.PI_CODING_AGENT_DIR;
+  const agentDir = nonEmpty(pinnedAgentDir) ? resolve(pinnedAgentDir.trim()) : join(stateDir, "agent");
   const bundleDir = findBundleDir({ env, resourcesPath, exists });
   if (bundleDir) {
     const manifest = readBundleManifest(bundleDir, read ? { read } : undefined);
     const synced = join(stateDir, SYNCED_BUNDLE_DIRNAME, "current");
     return {
-      mode: "packaged", bundleDir, manifest, home, stateDir, ...layout(bundleDir),
+      mode: "packaged", bundleDir, manifest, home, stateDir, agentDir, ...layout(bundleDir),
       engine: { piRoot: join(bundleDir, "engine", "pi"), pluginDir: join(bundleDir, "engine", "plugin") },
       synced: { root: synced, promptsDir: join(synced, "prompts"), skillsDir: join(synced, "skills") },
     };
   }
   const pinnedPi = env.RUBATO_PI_ENGINE_DIR || env.RUBATO_STOCK_ENGINE_DIR;
   return {
-    mode: "dev", bundleDir: null, manifest: null, home, stateDir, ...layout(sourceRoot),
+    mode: "dev", bundleDir: null, manifest: null, home, stateDir, agentDir, ...layout(sourceRoot),
     engine: {
       piRoot: nonEmpty(pinnedPi) ? pinnedPi : join(stateDir, "pi"),
       pluginDir: nonEmpty(env.RUBATO_ENGINE_DIR) ? env.RUBATO_ENGINE_DIR : join(stateDir, "engine", "plugin"),
@@ -166,6 +168,9 @@ export function resolveRuntimePaths({ env = process.env, resourcesPath = process
  */
 export function packagedRuntimeEnv(paths) {
   if (paths.mode !== "packaged") return {};
+  const agentDir = nonEmpty(paths.agentDir)
+    ? paths.agentDir
+    : (nonEmpty(paths.stateDir) ? join(paths.stateDir, "agent") : undefined);
   return {
     [BUNDLE_DIR_ENV]: paths.bundleDir,
     RUBATO_PI_ENGINE_DIR: paths.engine.piRoot,
@@ -175,6 +180,7 @@ export function packagedRuntimeEnv(paths) {
     [ENGINE_OWNER_ENV]: "app",
     // The app owns the engine; a launchd job would be a second one (pi-server launchd.mjs).
     RUBATO_NO_ENGINE_LAUNCHD: "1",
+    ...(agentDir ? { PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir } : {}),
   };
 }
 

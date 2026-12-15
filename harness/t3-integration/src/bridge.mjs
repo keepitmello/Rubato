@@ -2021,7 +2021,10 @@ export async function handleCacheWarmingRequest(request) {
 }
 
 function piAgentSettingsPath() {
-  const dir = process.env.RUBATO_PI_AGENT_DIR || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.rubato-pi', 'agent');
+  const dir = process.env.RUBATO_PI_CODING_AGENT_DIR?.trim()
+    || process.env.PI_CODING_AGENT_DIR?.trim()
+    || process.env.RUBATO_PI_AGENT_DIR?.trim()
+    || path.join(os.homedir(), '.rubato-pi', 'agent');
   return path.join(dir, 'settings.json');
 }
 

@@ -1136,3 +1136,23 @@ test('dream worker-child never writes secret env vars to disk and cleans up work
   };
   walk(runsDir);
 });
+
+test('resolveModels drops AGY-only models that stock Pi cannot run and falls back to the next ladder', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'rb-dream-agy-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const compDir = path.join(home, '.rubato', 'companion');
+  mkdirSync(compDir, { recursive: true });
+  writeFileSync(path.join(compDir, 'settings.json'), JSON.stringify({
+    enabled: true,
+    dream: { models: [{ model: 'agy/agy-rubato-lead-sub/gemini-4-neon', reasoning: 'low' }] },
+  }));
+  writeFileSync(path.join(home, '.rubato', 'rubato.jsonc'), JSON.stringify({
+    memory: { dream: { models: [{ model: 'openai-codex/gpt-6-luna', reasoning: 'low' }] } },
+  }));
+
+  const { resolveModels } = await import('../dream/service.mjs');
+  const rungs = await resolveModels({ HOME: home });
+  assert.ok(rungs.length > 0);
+  assert.equal(rungs.some((r) => r.model.startsWith('agy/')), false);
+  assert.equal(rungs[0].model, 'openai-codex/gpt-6-luna');
+});
