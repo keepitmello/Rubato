@@ -161,7 +161,12 @@ export function readWorkerProgressSteps(dir, limit = 12) {
 		if (!line.trim()) continue;
 		let entry;
 		try { entry = JSON.parse(line); } catch { continue; }
-		if (entry.event === "tool_execution_start" || entry.event === "aside_step") {
+		if (entry.event === "desktop" && Number.isFinite(entry.since) && typeof entry.app === "string") {
+			const { phase, step, planSize, since, seq } = entry;
+			const app = entry.app.slice(0, 128);
+			const summary = [app, step ? step + "/" + planSize : "", phase].filter(Boolean).join(" · ");
+			steps.push({ tool: "desktop", time: new Date(since).toISOString(), summary, phase, step, planSize, since, seq, app });
+		} else if (entry.event === "tool_execution_start" || entry.event === "aside_step") {
 			const summary = summarizeWorkerAction(entry);
 			if (summary) {
 				steps.push({

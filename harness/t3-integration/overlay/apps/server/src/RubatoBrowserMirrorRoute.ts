@@ -17,6 +17,7 @@ interface BrowserMirrorServiceLike {
   readonly sessionStart: (input?: Record<string, unknown>) => unknown;
   readonly sessionStop: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly getStatus: () => unknown;
+  readonly stopDesktopWorker?: (input: Record<string, unknown>) => unknown;
   readonly getWorkerProgress?: (input?: Record<string, unknown>) => unknown;
   readonly captureFrame: (input?: Record<string, unknown>) => Promise<unknown>;
   readonly sendInput: (input?: Record<string, unknown>) => Promise<unknown>;
@@ -83,6 +84,8 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
           switch (action) {
             case "status":
               return service.getStatus();
+            case "worker-stop":
+              return service.stopDesktopWorker?.({ jobId: body.jobId, token: body.token }) ?? { ok: false };
             case "worker-progress":
               return service.getWorkerProgress ? service.getWorkerProgress(body) : { ok: false, steps: [], done: false };
             case "frame":

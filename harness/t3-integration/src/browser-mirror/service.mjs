@@ -11,7 +11,7 @@ import {
   asideCliSearchDirs,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { requestWorkerStop, readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const execFileDefault = promisify(execFileCb);
@@ -322,6 +322,7 @@ export function createBrowserMirrorService({
   readSettings = readBrowserAgentSettings,
   recordingsDir,
   stopWorkerFn = stopWorker,
+  workerHome = os.homedir(),
 } = {}) {
   const sessions = new Map();
   let activeSessionId = null;
@@ -554,6 +555,46 @@ export function createBrowserMirrorService({
     };
   }
 
+  // Only issue a short-lived control handle for a canonical, active desktop job.
+  // Never resolve a caller-provided path in the write endpoint.
+  const desktopControls = new Map();
+  function activeDesktop(dir) {
+    try {
+      const root = realpathSync(path.join(workerHome, ".rubato-pi", "agent", "sessions"));
+      const jobFile = path.join(dir, "job.json");
+      if (!dir.startsWith(root + path.sep) || realpathSync(dir) !== dir ||
+          path.basename(path.dirname(dir)) !== "research" || !path.basename(path.dirname(path.dirname(dir))).endsWith("-artifacts") ||
+          lstatSync(jobFile).isSymbolicLink() || existsSync(workerFiles(dir).result) || existsSync(path.join(dir, "final.json"))) return null;
+      const job = JSON.parse(readFileSync(jobFile, "utf8"));
+      if (job.name !== "computer_use" || job.backend !== "cua" || job.id !== path.basename(dir) ||
+          !/^[a-f0-9-]{36}$/i.test(job.id) || realpathSync(job.dir) !== dir || !isPidAlive(job.pid)) return null;
+      return job;
+    } catch { return null; }
+  }
+
+  function desktopControl(dir) {
+    const job = activeDesktop(dir);
+    if (!job) return null;
+    for (const [token, owner] of desktopControls) {
+      if (owner.until <= now()) desktopControls.delete(token);
+      else if (owner.dir === dir && owner.pid === job.pid && owner.started === job.started) {
+        owner.until = now() + 60_000;
+        return { jobId: job.id, token };
+      }
+    }
+    if (desktopControls.size >= 64) desktopControls.delete(desktopControls.keys().next().value);
+    const token = randomUUID();
+    desktopControls.set(token, { dir, pid: job.pid, started: job.started, until: now() + 60_000 });
+    return { jobId: job.id, token };
+  }
+
+  function stopDesktopWorker({ token, jobId } = {}) {
+    const owner = desktopControls.get(token);
+    const job = owner && owner.until > now() && activeDesktop(owner.dir);
+    if (!job || job.id !== jobId || job.started !== owner.started || job.pid !== owner.pid) return { ok: false };
+    return { ok: requestWorkerStop(owner.dir) };
+  }
+
   function getWorkerProgress(input = {}) {
     const rawPath = typeof input.progressPath === "string" ? input.progressPath.trim() : "";
     if (!rawPath || !path.isAbsolute(rawPath) || path.basename(rawPath) !== "progress.jsonl") {
@@ -572,7 +613,7 @@ export function createBrowserMirrorService({
       return { ok: false, steps: [], done: false, error: "Unreadable progress path." };
     }
     const resolvedDir = path.dirname(canonicalFile);
-    const home = os.homedir();
+    const home = workerHome;
     const registeredDirs = new Set(
       [...sessions.values()]
         .map((s) => s.workerDir)
@@ -606,6 +647,9 @@ export function createBrowserMirrorService({
       ok: true,
       steps,
       done: Boolean(result),
+      stopped: result?.stopped === true,
+      uncertain: result?.uncertain === true,
+      control: result ? null : desktopControl(resolvedDir),
       succeeded: result ? result.ok === true : null,
       model: typeof result?.model === "string" ? result.model : null,
       error: typeof result?.error === "string" ? result.error : null,
@@ -922,6 +966,7 @@ export function createBrowserMirrorService({
     sessionStop,
     getStatus,
     getWorkerProgress,
+    stopDesktopWorker,
     captureFrame,
     sendInput,
     startRecording,

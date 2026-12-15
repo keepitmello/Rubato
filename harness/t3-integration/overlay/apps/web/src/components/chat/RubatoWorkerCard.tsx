@@ -27,7 +27,10 @@ function normalizeWorkerToolName(toolName: string | null | undefined): string | 
 
 interface WorkerProgressResponse {
   readonly ok: boolean;
-  readonly steps: ReadonlyArray<BrowserMirrorStep>;
+  readonly steps: ReadonlyArray<BrowserMirrorStep & { readonly since?: number }>;
+  readonly control?: { jobId: string; token: string } | null;
+  readonly stopped?: boolean;
+  readonly uncertain?: boolean;
   readonly done: boolean;
   readonly succeeded: boolean | null;
   readonly model: string | null;
@@ -102,11 +105,15 @@ export function RubatoTimelineWorkerCard({
   const [expanded, setExpanded] = useState(false);
   const [progress, setProgress] = useState<WorkerProgressResponse | null>(null);
 
+  const [stopState, setStopState] = useState<"idle" | "pending" | "failed">("idle");
+  const [now, setNow] = useState(Date.now);
   const callFailed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
   const isDone = callFailed || progress?.done === true;
   const succeeded = callFailed ? false : progress?.succeeded ?? null;
 
   useEffect(() => {
+    setProgress(null);
+    setStopState("idle");
     if (!environmentId || !progressPath) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -134,13 +141,33 @@ export function RubatoTimelineWorkerCard({
   }, [environmentId, progressPath]);
 
   const steps = progress?.steps ?? [];
+  const since = steps.at(-1)?.since;
+  useEffect(() => {
+    if (isDone || !since) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isDone, since]);
+  async function stopDesktop() {
+    if (!progress?.control || stopState === "pending" || !environmentId) return;
+    setStopState("pending");
+    try {
+      const result = await postBrowserMirror<{ ok: boolean }>(environmentId, "worker-stop", progress.control);
+      if (!result.ok) setStopState("failed");
+    } catch {
+      setStopState("failed");
+    }
+  }
   const latestStep = steps.at(-1)?.summary ?? "";
+  const elapsed = since && !isDone ? Math.max(0, Math.floor((now - since) / 1000)) : null;
   const firstTimeMs = steps[0]?.time ? Date.parse(steps[0].time) : null;
   const modelLabel = workCardModelLabel(progress?.model ?? null);
   const metaParts = [
     modelLabel,
     !modelLabel && inputTier ? inputTier : null,
-    isDone ? (succeeded === false ? "실패" : "완료") : "진행 중",
+    isDone
+      ? progress?.uncertain ? "결과 확인 필요" : progress?.stopped ? "중단됨" : succeeded === false ? "실패" : "완료"
+      : stopState === "pending" ? "중단 중" : "진행 중",
+    elapsed === null ? null : elapsed + "초",
   ].filter(Boolean);
 
   return (
@@ -198,6 +225,17 @@ export function RubatoTimelineWorkerCard({
           className="flex shrink-0 items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {!isBrowser && progress?.control && !isDone ? (
+            <button
+              type="button"
+              disabled={stopState === "pending"}
+              onKeyDown={(event) => event.stopPropagation()}
+              onClick={() => void stopDesktop()}
+              className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-60"
+            >
+              {stopState === "failed" ? "중단 재시도" : "중단"}
+            </button>
+          ) : null}
           {isBrowser && !isDone ? (
             <button
               type="button"
