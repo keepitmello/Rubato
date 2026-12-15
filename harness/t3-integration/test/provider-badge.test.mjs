@@ -53,3 +53,25 @@ test('mobile ProviderInstanceIcon shows plain displayName text and hides thread-
   const listItems = applyFile('apps/mobile/src/features/threads/thread-list-items.tsx');
   assert.ok(listItems.includes('showBadge={false}'), 'mobile thread list cards hide account badge');
 });
+
+test('web and mobile context handoff endpoints forward the model to draw maker logos', { skip: !source }, () => {
+  const webLifecycle = applyFile('apps/web/src/components/chat/V2LifecycleRow.tsx');
+  const webHandoff = webLifecycle.slice(webLifecycle.indexOf('function HandoffEndpoint('));
+  assert.ok(
+    webHandoff.includes('const ModelIcon = model ? threadModelIcon(entry?.driverKind ?? null, model) : null;'),
+    'web HandoffEndpoint resolves the model maker icon',
+  );
+  assert.ok(
+    webHandoff.includes('{ModelIcon ? (\n            <ModelIcon'),
+    'web HandoffEndpoint renders ModelIcon ahead of ProviderInstanceIcon fallback',
+  );
+
+  const mobileHandoff = applyFile('apps/mobile/src/features/threads/thread-handoff-row.tsx');
+  const mobEndpoint = mobileHandoff.slice(mobileHandoff.indexOf('function HandoffEndpoint('));
+  const modelMatches = mobEndpoint.match(/model=\{props\.model\}/g) ?? [];
+  assert.equal(
+    modelMatches.length,
+    2,
+    'mobile HandoffEndpoint passes model={props.model} to both ProviderInstanceIcon and ProviderIcon',
+  );
+});

@@ -81,6 +81,41 @@ export const sidebarModelIconEdits = {
       '      showBadge={ModelIcon ? false : showBadge}\n      anyInstanceBadge={anyInstanceBadge}\n      modelIcon={ModelIcon}\n', 'replace'],
     ['        remote={remote}\n        plain\n',
       '        remote={remote}\n        plain\n        model={agent?.model ?? agent?.modelSelection?.model}\n', 'replace'],
+    [
+      '  const labelColor = providerTextColor(\n    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),\n  );\n',
+      '  const labelColor = providerTextColor(\n    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),\n  );\n'
+        + '  const ModelIcon = model ? threadModelIcon(entry?.driverKind ?? null, model) : null;\n',
+      'replace',
+    ],
+    [
+      '          <ProviderInstanceIcon\n'
+        + '            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n'
+        + '            displayName={entry?.displayName ?? props.instanceId}\n'
+        + '            accentColor={entry?.accentColor}\n'
+        + '            acpRegistryAgentId={entry?.acpRegistryAgentId}\n'
+        + '            acpRegistryIconUrl={entry?.acpRegistryIconUrl}\n'
+        + '            showBadge={showBadge}\n'
+        + '            size="compact"\n'
+        + '            iconClassName={cn(showBadge && "opacity-60")}\n'
+        + '            indicatorBackground="var(--background)"\n'
+        + '          />\n',
+      '          {ModelIcon ? (\n'
+        + '            <ModelIcon className={cn("size-3.5 shrink-0", showBadge && "opacity-60")} aria-hidden />\n'
+        + '          ) : (\n'
+        + '            <ProviderInstanceIcon\n'
+        + '              driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n'
+        + '              displayName={entry?.displayName ?? props.instanceId}\n'
+        + '              accentColor={entry?.accentColor}\n'
+        + '              acpRegistryAgentId={entry?.acpRegistryAgentId}\n'
+        + '              acpRegistryIconUrl={entry?.acpRegistryIconUrl}\n'
+        + '              showBadge={showBadge}\n'
+        + '              size="compact"\n'
+        + '              iconClassName={cn(showBadge && "opacity-60")}\n'
+        + '              indicatorBackground="var(--background)"\n'
+        + '            />\n'
+        + '          )}\n',
+      'replace',
+    ],
   ],
   // A subagent's hover card names its model's company beside that company's logo.
   'apps/web/src/components/chat/SubagentTooltipContent.tsx': [
