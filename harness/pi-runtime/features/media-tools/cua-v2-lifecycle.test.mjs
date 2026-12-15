@@ -78,3 +78,15 @@ test("resume uses a new session and retains unconfirmed orphan cleanup across re
 	writeFileSync(`${dir}/desktop-interruption`, "suspend");
 	assert.equal(interrupted(), true);
 });
+
+test("a crash during start preserves the orphan for the next owner", async t => {
+	const { desktopSessions } = await import("./src/research/cua-v2/lifecycle.mjs");
+	const home = scratch(t);
+	const first = desktopSessions(home);
+	await assert.rejects(first.start({ startSession() { throw new Error("disconnect"); } }, 0));
+	const recovered = desktopSessions(home);
+	let orphan;
+	await recovered.start({ reconcileSession(id) { orphan = id; return true; }, startSession() {} }, 1);
+	assert.equal(orphan, first.session);
+	recovered.ended();
+});

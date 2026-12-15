@@ -134,3 +134,17 @@ test("packaged readback executes staged entry without checkout modules", async t
   assert.equal(await reconcileInEngine({ readback }, { engine: { piRoot } }), true);
   assert.equal(await reconcileInEngine({}, { engine: { piRoot } }), false);
 });
+
+test("Korean desktop dictation reaches the ordinary composer without authorizing an action", async () => {
+  const { voiceEdits } = await import("../voice-edits.mjs");
+  const wiring = voiceEdits["apps/web/src/components/chat/ChatComposer.tsx"].find(([, code]) => code.includes("commitDraft:"))[1];
+  const body = wiring.split("commitDraft: (text, cursor) => {")[1].split("\n    },")[0];
+  const commit = Function("text", "cursor", "promptRef", "setPrompt", "setComposerCursor", "setComposerTrigger", "window",
+    "collapseExpandedComposerCursor", body);
+  const prompt = "계산기에서 최근 계산 결과를 읽어 줘";
+  const ref = {};
+  let draft;
+  commit(prompt, prompt.length, ref, value => { draft = value; }, () => {}, () => {}, { requestAnimationFrame() {} }, (_, index) => index);
+  assert.equal(ref.current, prompt);
+  assert.equal(draft, prompt);
+});

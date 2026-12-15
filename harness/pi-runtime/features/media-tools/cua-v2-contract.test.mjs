@@ -22,3 +22,24 @@ for (const file of readdirSync(dir)) test(`anonymous contract: ${file}`, () => {
 	if (/modal|overlay/.test(file)) return assert.throws(() => projectObservation(raw), /modal/);
 	assert.equal(projectObservation(raw).controls.length, raw.elements.length);
 });
+
+test("0.73.7 stripped macOS capability and observation contract", async () => {
+	const { driverHealth } = await import("./src/research/cua-v2/health.mjs");
+	const snapshot = { driver_version: "0.73.7", checks: [
+		{ name: "ax_capability", status: "pass" }, { name: "tcc_screen_recording", status: "pass" },
+		{ name: "screen_capture_capability", status: "skip" }, { name: "bundle_identity", status: "fail" },
+	] };
+	assert.equal(driverHealth(snapshot).captureVerified, false);
+	const observations = [{ role: "AXStaticText", label: "최근 표현식", value: "7 × 8" },
+		{ role: "AXStaticText", label: "필드 편집", value: "56" }];
+	const state = projectObservation({ elements: [], observations });
+	assert.deepEqual(state.observations, observations);
+	assert.equal(state.coverage.content, "semantic");
+});
+
+test("desktop tool declarations and static prompt are byte frozen", async () => {
+	const { createHash } = await import("node:crypto");
+	const source = file => readFileSync(new URL(`./src/research/${file}`, import.meta.url), "utf8");
+	const prompt = source("cua-worker-run.mjs").split("\n").find(line => line.startsWith("const STATIC_PROMPT"));
+	assert.equal(createHash("sha256").update(source("cua-v2/extension.mjs") + prompt).digest("hex"), "de1e4231a9bf3da91aaa065cbd6102a7ae364b8aee75c3be20487b58261b9f75");
+});

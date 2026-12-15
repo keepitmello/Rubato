@@ -14,8 +14,11 @@ if (process.argv[2] === "fake") {
 		assert.equal(args.session, "fake");
 		let data = {};
 		if (name === "start_session") {
+			if (process.argv[3] === "windows") assert.deepEqual(args, { session: "fake" });
+			else {
 			assert.equal(args.cursor_badge.show_session_label, false);
 			assert.equal(args.cursor_motion.idle_hide_ms, 3000);
+			}
 		}
 		if (name === "list_apps") {
 			data.apps = [
@@ -56,6 +59,14 @@ if (process.argv[2] === "fake") {
 	});
 	await server.connect(new StdioServerTransport());
 } else {
+	test("Windows session does not require macOS cursor or TCC", async () => {
+		const driver = createCuaDriver({ platform: "win32", executable: process.execPath, args: [import.meta.filename, "fake", "windows"], session: "fake" });
+		try {
+			await driver.connect();
+			await driver.startSession();
+			await driver.endSession();
+		} finally { await driver.close(); }
+	});
 	test("persistent stdio MCP uses one named AX session and never escalates", async (t) => {
 		const driver = createCuaDriver({ platform: "darwin", executable: process.execPath, args: [import.meta.filename, "fake"], session: "fake" });
 		t.after(() => driver.close());
