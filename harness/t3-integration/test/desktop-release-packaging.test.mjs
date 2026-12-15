@@ -779,7 +779,7 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
   assert.match(yml, /\bforce_all_platforms:/);
 
   // Parallel jobs & runners
-  assert.match(yml, /\bbuild-macos:\n[\s\S]*?runs-on:\s*macos-15/);
+  assert.match(yml, /\bbuild-macos:\n[\s\S]*?runs-on:\s*macos-26\s*\n/);
   assert.match(yml, /\bbuild-windows:\n[\s\S]*?runs-on:\s*windows-latest/);
   assert.match(yml, /\bbuild-android:\n[\s\S]*?runs-on:\s*ubuntu-latest/);
   // Both desktop jobs must install root Bun workspace links before stage-rubato-bundle bundles dream/user-memory CLIs.
