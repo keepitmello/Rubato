@@ -71,7 +71,7 @@ import { scrollToEndEdits } from './scroll-to-end-edits.mjs';
 import { draftThreadIdEdits, draftThreadIdOverlays } from './draft-thread-id-edits.mjs';
 import { timelineRailEdits, timelineRailOverlays } from './timeline-rail-edits.mjs';
 import { mobileEdits, mobileOverlays } from './mobile/index.mjs';
-import { threadFoldersEdits, threadFoldersOverlays } from './thread-folders-edits.mjs';
+import { threadGroupsEdits, threadGroupsOverlays } from './thread-groups-edits.mjs';
 import { accountPrefsEdits, accountPrefsOverlays } from './account-prefs-edits.mjs';
 import { tailscaleEdits, tailscaleOverlays } from './tailscale-edits.mjs';
 import { localAgyEdits, localAgyOverlays } from './local-agy-edits.mjs';
@@ -1182,10 +1182,10 @@ overlays.push(...mobileOverlays);
 for (const [relative, changes] of Object.entries(mobileEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
-// Thread folders on the Mac and the phone; last, since it anchors on lines project-rail-edits and
-// sidebar-blocks-edits add to the sidebar (thread-folders-edits.mjs).
-overlays.push(...threadFoldersOverlays);
-for (const [relative, changes] of Object.entries(threadFoldersEdits)) {
+// T3 native thread groups UX (default on, quick row button, single-entry focus from rail & home);
+// registered after project-rail-edits and sidebar-blocks-edits (thread-groups-edits.mjs).
+overlays.push(...threadGroupsOverlays);
+for (const [relative, changes] of Object.entries(threadGroupsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 overlays.push(...accountPrefsOverlays);

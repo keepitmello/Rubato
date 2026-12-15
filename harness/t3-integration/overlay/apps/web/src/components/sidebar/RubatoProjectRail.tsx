@@ -21,8 +21,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { cn } from "../../lib/utils";
-import { usePrimaryEnvironmentId, usePullRequestsSupported } from "../../state/environments";
-import { readLocalApi } from "../../localApi";
+import { usePullRequestsSupported } from "../../state/environments";
 import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
 import { selectExternalCompanion, useRubatoExternalCompanions } from "../../state/rubatoExternalCompanion";
 import { useRubatoOnboarding, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
@@ -35,14 +34,14 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { openThreadGroupDialog } from "../ThreadGroupDialog";
 import { RubatoProjectPicker } from "./RubatoProjectPicker";
 import {
-  RubatoFolderNameDialogHost,
-  setRubatoFolderScope,
-  useRubatoFolderActions,
-  useRubatoFolderScope,
-  useRubatoThreadFolders,
-} from "./rubatoThreadFolders";
+  setRubatoGroupScope,
+  useRubatoGroupScope,
+  useRubatoThreadGroups,
+  type RubatoThreadGroupItem,
+} from "./rubatoThreadGroupScope";
 import { useRubatoRemoveProject } from "./rubatoRemoveProject";
 import { useOpenRubatoProjectList } from "../settings/RubatoProjectListSettings";
 import { useSkillProposalSummary } from "../settings/RubatoSkillProposals";
@@ -225,11 +224,9 @@ export function RubatoProjectRail() {
   const onboardingPending = !onboardingDismissed && onboardingStatus !== null && !onboardingStatus.allDone;
   const skillSummary = useSkillProposalSummary(environmentId);
   const pendingSkills = skillSummary?.pendingCount ?? 0;
-  // Thread folders sit above the projects in the same window (rubatoThreadFolders.tsx).
-  const threadFolders = useRubatoThreadFolders();
-  const folderActions = useRubatoFolderActions(threadFolders);
-  const folderScopeId = useRubatoFolderScope();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // T3 thread groups sit above the projects in the same window (rubatoThreadGroupScope.tsx).
+  const threadGroups = useRubatoThreadGroups();
+  const groupScopeId = useRubatoGroupScope();
 
   useEffect(() => {
     if (isMobile) return;
@@ -247,12 +244,12 @@ export function RubatoProjectRail() {
       ? null
       : ([...list.listed, ...list.quiet].find((group) => group.projectKey === scopeKey) ?? null);
   const projectsSignal = projectsRailSignal(signals);
-  const scopedFolder =
-    !scopedToProjects && folderScopeId !== null ? (threadFolders.byId.get(folderScopeId) ?? null) : null;
+  const scopedThreadGroup =
+    !scopedToProjects && groupScopeId !== null ? (threadGroups.byId.get(groupScopeId) ?? null) : null;
   const projectsLabel = scopedGroup
     ? `Projects: ${scopedGroup.displayName} (⌘G)`
-    : scopedFolder
-      ? `Folder: ${scopedFolder.name} (⌘G)`
+    : scopedThreadGroup
+      ? `Group: ${scopedThreadGroup.group.name} (⌘G)`
       : "Projects (⌘G)";
   const onPage = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
   // The router's pathname is percent-encoded, and Segno's thread id (an inventory import) has ':'.
@@ -262,7 +259,7 @@ export function RubatoProjectRail() {
   // leaves it for home (user 412eb407), as the rail's other buttons do.
   const openListAfterSegno = useOpenListAfterSegno(onSegno);
   const choose = (key: string | null) => {
-    setRubatoFolderScope(null);
+    setRubatoGroupScope(null);
     setScopeKey(key);
     setPickerOpen(false);
     if (onSegno) {
@@ -272,10 +269,10 @@ export function RubatoProjectRail() {
     }
     if (key !== null && !open) void setOpen(true);
   };
-  // A folder narrows the list as a project does, and replaces it.
-  const chooseFolder = (folderId: string) => {
+  // Single-entry focus on one T3 thread group: replaces any project scope and closes the picker.
+  const chooseThreadGroup = (groupId: string) => {
     setScopeKey(null);
-    setRubatoFolderScope(folderId);
+    setRubatoGroupScope(groupId);
     setPickerOpen(false);
     if (onSegno) {
       openListAfterSegno();
@@ -284,16 +281,9 @@ export function RubatoProjectRail() {
     }
     if (!open) void setOpen(true);
   };
-  const deleteFolder = async (folder: NonNullable<typeof scopedFolder>) => {
-    const confirmed =
-      (await readLocalApi()?.dialogs.confirm(
-        `Delete the folder "${folder.name}"? Its threads stay where they are.`,
-        { variant: "destructive" },
-      )) ?? false;
-    if (!confirmed) return;
-    if (await folderActions.remove(folder)) {
-      if (folderScopeId === folder.id) setRubatoFolderScope(null);
-    }
+  const editThreadGroup = (item: RubatoThreadGroupItem, kind: "rename" | "dissolve") => {
+    setPickerOpen(false);
+    openThreadGroupDialog({ kind, group: item.group, threads: item.members });
   };
   const onRailPage =
     onSegno ||
@@ -317,9 +307,9 @@ export function RubatoProjectRail() {
       <div className="flex flex-1 flex-col items-center gap-1 px-2 pt-1">
         <RailButton
           label="All projects"
-          active={!scopedToProjects && scopedFolder === null && !onRailPage}
+          active={!scopedToProjects && scopedThreadGroup === null && !onRailPage}
           onClick={() => {
-            setRubatoFolderScope(null);
+            setRubatoGroupScope(null);
             setScopeKey(null);
             void navigate({ to: "/" });
           }}
@@ -337,7 +327,7 @@ export function RubatoProjectRail() {
                       aria-label={projectsLabel}
                       data-rubato-rail-item=""
                       data-rubato-projects-button=""
-                      className={cn(RAIL_BUTTON_CLASS, (pickerOpen || scopedGroup || scopedFolder) && RAIL_ACTIVE_CLASS)}
+                      className={cn(RAIL_BUTTON_CLASS, (pickerOpen || scopedGroup || scopedThreadGroup) && RAIL_ACTIVE_CLASS)}
                     >
                       {/* Always the folder: the list's title names the chosen project. */}
                       <FoldersIcon />
@@ -378,15 +368,11 @@ export function RubatoProjectRail() {
                 void navigate({ to: "/projects/$projectKey", params: { projectKey: group.projectKey } });
               }}
               onRemoveProject={(group) => void removeProject(group)}
-              folders={threadFolders.folders}
-              folderScopeId={scopedFolder?.id ?? null}
-              onChooseFolder={chooseFolder}
-              onCreateFolder={(name) => {
-                const target = primaryEnvironmentId ?? threadFolders.folders[0]?.environmentId ?? null;
-                if (target !== null) void folderActions.create(target, name);
-              }}
-              onRenameFolder={(folder, name) => void folderActions.rename(folder, name)}
-              onDeleteFolder={(folder) => void deleteFolder(folder)}
+              threadGroups={threadGroups.groups}
+              threadGroupsEnabled={threadGroups.anyEnabled}
+              groupScopeId={scopedThreadGroup?.group.id ?? null}
+              onChooseGroup={chooseThreadGroup}
+              onEditGroup={editThreadGroup}
             />
           </PopoverPopup>
         </Popover>
@@ -492,7 +478,6 @@ export function RubatoProjectRail() {
           <SettingsIcon className={onboardingPending ? "text-primary" : undefined} />
         </RailButton>
       </div>
-      <RubatoFolderNameDialogHost />
     </nav>
   );
 }

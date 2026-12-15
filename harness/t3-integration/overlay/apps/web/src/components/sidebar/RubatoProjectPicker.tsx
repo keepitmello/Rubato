@@ -4,10 +4,9 @@
 // edits the shared list (rubatoProjectList.ts): rows reorder by drag, − moves a
 // project to the others, + brings one back, and the context menu removes one
 // from Rubato (rubatoRemoveProject.ts). Edit projects opens Settings > Projects,
-// where every row shows its handle and its trash. Above the projects, the user's folders
-// (rubatoThreadFolders.tsx): choosing one narrows the list to the threads filed there, + New
-// folder names one in place, ⌘1-9 choose the first nine, and the context menu renames or
-// deletes one.
+// where every row shows its handle and its trash. Above the projects, T3's native thread groups
+// (rubatoThreadGroupScope.tsx): choosing one narrows the list to that group's threads in a
+// single click, ⌘1-9 choose the first nine, and the context menu opens T3's edit/ungroup dialog.
 import {
   DndContext,
   PointerSensor,
@@ -19,16 +18,15 @@ import {
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { FolderIcon, FolderPlusIcon, LayersIcon, MinusIcon, PencilIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { LayersIcon, ListTreeIcon, MinusIcon, PencilIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import { ProjectFavicon } from "../ProjectFavicon";
-import { RUBATO_FOLDER_NAME_MAX, normalizeFolderName } from "@t3tools/shared/rubatoThreadFolders";
-import type { RubatoFolder } from "./rubatoThreadFolders";
+import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
+import type { RubatoThreadGroupItem } from "./rubatoThreadGroupScope";
 import {
   RUBATO_SIGNAL_DOT,
   RUBATO_SIGNAL_LABEL,
@@ -59,73 +57,33 @@ export interface RubatoProjectPickerProps {
   onEditProjects: () => void;
   onProjectSettings: (group: SidebarProjectSnapshot) => void;
   onRemoveProject: (group: SidebarProjectSnapshot) => void;
-  folders: ReadonlyArray<RubatoFolder>;
-  folderScopeId: string | null;
-  onChooseFolder: (folderId: string) => void;
-  onCreateFolder: (name: string) => void;
-  onRenameFolder: (folder: RubatoFolder, name: string) => void;
-  onDeleteFolder: (folder: RubatoFolder) => void;
+  threadGroups: ReadonlyArray<RubatoThreadGroupItem>;
+  threadGroupsEnabled: boolean;
+  groupScopeId: string | null;
+  onChooseGroup: (groupId: string) => void;
+  onEditGroup: (item: RubatoThreadGroupItem, kind: "rename" | "dissolve") => void;
 }
 
 type Row =
   | { kind: "all" }
-  | { kind: "folder"; folder: RubatoFolder }
+  | { kind: "group"; item: RubatoThreadGroupItem }
   | { kind: "project"; group: SidebarProjectSnapshot; listed: boolean };
 
-/** Naming a folder in place: a new one, or one being renamed. */
-function FolderNameField(props: {
-  initial: string;
-  onDone: (name: string | null) => void;
-}) {
-  const [name, setName] = useState(props.initial);
-  const done = useRef(false);
-  const finish = (value: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    props.onDone(value === null ? null : normalizeFolderName(value));
-  };
-  return (
-    <div className="flex h-8 items-center gap-2.5 rounded-md bg-accent/60 px-2.5 text-sm ring-1 ring-ring/60">
-      <FolderIcon aria-hidden className="size-4 shrink-0 fill-current/15 text-muted-foreground" />
-      <input
-        autoFocus
-        value={name}
-        maxLength={RUBATO_FOLDER_NAME_MAX}
-        placeholder="Folder name"
-        aria-label="Folder name"
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") {
-            event.preventDefault();
-            finish(name);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            finish(null);
-          }
-        }}
-        onBlur={() => finish(name)}
-        className="min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground"
-      />
-    </div>
-  );
-}
-
-function FolderRow(props: {
-  folder: RubatoFolder;
+function GroupRow(props: {
+  item: RubatoThreadGroupItem;
   shortcut: number | null;
   selected: boolean;
   highlighted: boolean;
   onChoose: () => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
 }) {
+  const { group, activeCount, totalCount } = props.item;
   return (
     <div
       role="option"
       aria-selected={props.selected}
       data-highlighted={props.highlighted ? "" : undefined}
-      data-rubato-folder-row=""
+      data-rubato-group-row=""
       onClick={props.onChoose}
       onContextMenu={props.onContextMenu}
       className={cn(
@@ -135,10 +93,14 @@ function FolderRow(props: {
         !props.selected && "hover:bg-accent/60",
       )}
     >
-      <FolderIcon aria-hidden className="size-4 shrink-0 fill-current/15 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">{props.folder.name}</span>
+      {group.icon ? (
+        <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" />
+      ) : (
+        <ListTreeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 flex-1 truncate">{group.name}</span>
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80">
-        {props.folder.threadCount}
+        {activeCount > 0 ? activeCount : totalCount}
       </span>
       {props.shortcut !== null ? (
         <kbd className="shrink-0 font-sans text-[10px] text-muted-foreground/60">⌘{props.shortcut}</kbd>
@@ -223,38 +185,38 @@ function ProjectRow(props: {
 export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
-  const [naming, setNaming] = useState<{ folderId: string | null } | null>(null);
   const visible = useMemo(() => filterProjectList(props.list, query), [props.list, query]);
   const searching = query.trim().length > 0;
-  const visibleFolders = useMemo(() => {
+  const visibleGroups = useMemo(() => {
+    if (!props.threadGroupsEnabled) return [];
     const needle = query.trim().toLocaleLowerCase();
     return needle.length === 0
-      ? props.folders
-      : props.folders.filter((folder) => folder.name.toLocaleLowerCase().includes(needle));
-  }, [props.folders, query]);
+      ? props.threadGroups
+      : props.threadGroups.filter((item) => item.group.name.toLocaleLowerCase().includes(needle));
+  }, [props.threadGroups, props.threadGroupsEnabled, query]);
   const rows = useMemo<Row[]>(
     () => [
       ...(searching ? [] : [{ kind: "all" } as const]),
-      ...visibleFolders.map((folder) => ({ kind: "folder", folder }) as const),
+      ...visibleGroups.map((item) => ({ kind: "group", item }) as const),
       ...visible.listed.map((group) => ({ kind: "project", group, listed: true }) as const),
       ...visible.quiet.map((group) => ({ kind: "project", group, listed: false }) as const),
     ],
-    [searching, visible, visibleFolders],
+    [searching, visible, visibleGroups],
   );
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const choose = (row: Row | undefined) => {
     if (!row) return;
-    if (row.kind === "folder") props.onChooseFolder(row.folder.id);
+    if (row.kind === "group") props.onChooseGroup(row.item.group.id);
     else props.onChoose(row.kind === "all" ? null : row.group.projectKey);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
-      const folder = props.folders[Number(event.key) - 1];
-      if (folder) {
+      const item = props.threadGroupsEnabled ? props.threadGroups[Number(event.key) - 1] : undefined;
+      if (item) {
         event.preventDefault();
-        props.onChooseFolder(folder.id);
+        props.onChooseGroup(item.group.id);
       }
       return;
     }
@@ -298,35 +260,23 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
     else if (clicked === "remove") props.onRemoveProject(group);
   };
 
-  const showFolderMenu = async (event: MouseEvent<HTMLDivElement>, folder: RubatoFolder) => {
+  const showGroupMenu = async (event: MouseEvent<HTMLDivElement>, item: RubatoThreadGroupItem) => {
     event.preventDefault();
     const api = readLocalApi();
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
-        { id: "rename", label: "Rename folder" },
-        { id: "delete", label: "Delete folder…", destructive: true },
+        { id: "rename", label: "Edit group" },
+        { id: "dissolve", label: "Ungroup threads", destructive: true },
       ],
       { x: event.clientX, y: event.clientY },
     );
-    if (clicked === "rename") setNaming({ folderId: folder.id });
-    else if (clicked === "delete") props.onDeleteFolder(folder);
-  };
-  const finishNaming = (name: string | null) => {
-    const current = naming;
-    setNaming(null);
-    if (current === null || name === null) return;
-    if (current.folderId === null) {
-      props.onCreateFolder(name);
-      return;
-    }
-    const folder = props.folders.find((candidate) => candidate.id === current.folderId);
-    if (folder) props.onRenameFolder(folder, name);
+    if (clicked === "rename" || clicked === "dissolve") props.onEditGroup(item, clicked);
   };
   const rowIndex = (key: string) =>
     rows.findIndex((row) => row.kind === "project" && row.group.projectKey === key);
-  const folderRowIndex = (folderId: string) =>
-    rows.findIndex((row) => row.kind === "folder" && row.folder.id === folderId);
+  const groupRowIndex = (groupId: string) =>
+    rows.findIndex((row) => row.kind === "group" && row.item.group.id === groupId);
   const renderRow = (group: SidebarProjectSnapshot, listed: boolean) => (
     <ProjectRow
       key={group.projectKey}
@@ -357,8 +307,8 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
             setHighlight(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Find a folder or project"
-          aria-label="Find a folder or project"
+          placeholder="Find a group or project"
+          aria-label="Find a group or project"
           className="min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground"
         />
       </label>
@@ -366,56 +316,39 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
         {searching ? null : (
           <div
             role="option"
-            aria-selected={props.scopeKey === null && props.folderScopeId === null}
+            aria-selected={props.scopeKey === null && props.groupScopeId === null}
             onClick={() => props.onChoose(null)}
             className={cn(
               "flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-sm text-foreground/90",
-              props.scopeKey === null && props.folderScopeId === null
+              props.scopeKey === null && props.groupScopeId === null
                 ? "bg-accent text-foreground"
                 : "hover:bg-accent/60",
-              highlight === 0 && (props.scopeKey !== null || props.folderScopeId !== null) && "bg-accent/60",
+              highlight === 0 && (props.scopeKey !== null || props.groupScopeId !== null) && "bg-accent/60",
             )}
           >
             <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="flex-1">All projects</span>
           </div>
         )}
-        {!searching || visibleFolders.length > 0 ? (
+        {props.threadGroupsEnabled && (!searching || visibleGroups.length > 0) ? (
           <>
-            <div className="flex items-center justify-between pt-2.5 pr-1 pb-1 pl-2.5 text-xs font-medium text-muted-foreground">
-              Folders
-              {searching ? null : (
-                <button
-                  type="button"
-                  aria-label="New folder"
-                  title="New folder"
-                  onClick={() => setNaming({ folderId: null })}
-                  className="flex h-5 items-center gap-1 rounded-md px-1.5 text-xs font-normal text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground"
-                >
-                  <FolderPlusIcon className="size-3.5" />
-                  New
-                </button>
-              )}
+            <div className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-muted-foreground">
+              Thread groups
             </div>
-            {visibleFolders.map((folder, index) =>
-              naming?.folderId === folder.id ? (
-                <FolderNameField key={folder.id} initial={folder.name} onDone={finishNaming} />
-              ) : (
-                <FolderRow
-                  key={folder.id}
-                  folder={folder}
-                  shortcut={!searching && index < 9 ? index + 1 : null}
-                  selected={props.folderScopeId === folder.id}
-                  highlighted={highlight === folderRowIndex(folder.id)}
-                  onChoose={() => props.onChooseFolder(folder.id)}
-                  onContextMenu={(event) => void showFolderMenu(event, folder)}
-                />
-              ),
-            )}
-            {naming?.folderId === null ? <FolderNameField initial="" onDone={finishNaming} /> : null}
-            {!searching && props.folders.length === 0 && naming === null ? (
+            {visibleGroups.map((item, index) => (
+              <GroupRow
+                key={item.group.id}
+                item={item}
+                shortcut={!searching && index < 9 ? index + 1 : null}
+                selected={props.groupScopeId === item.group.id}
+                highlighted={highlight === groupRowIndex(item.group.id)}
+                onChoose={() => props.onChooseGroup(item.group.id)}
+                onContextMenu={(event) => void showGroupMenu(event, item)}
+              />
+            ))}
+            {!searching && props.threadGroups.length === 0 ? (
               <p className="px-2.5 py-1 text-xs text-muted-foreground/70">
-                Group threads from any project. Right-click a thread to file it.
+                Group threads from any project using a thread’s group button.
               </p>
             ) : null}
           </>
@@ -449,7 +382,7 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
           </>
         ) : null}
         {searching && rows.length === 0 ? (
-          <p className="px-2.5 py-3 text-sm text-muted-foreground">No matching projects.</p>
+          <p className="px-2.5 py-3 text-sm text-muted-foreground">No matching groups or projects.</p>
         ) : null}
       </div>
       <div aria-hidden="true" className="mx-1 my-1 h-px bg-border" />
