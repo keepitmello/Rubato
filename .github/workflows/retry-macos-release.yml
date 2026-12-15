@@ -1,0 +1,48 @@
+name: Recover unassigned macOS release job
+
+on:
+  workflow_run:
+    workflows: ['Rubato 4-Platform Release (macOS, Windows, Android, iOS)']
+    types: [completed]
+
+# No checkout or artifact execution: only inspect GitHub's run metadata and retry
+# the existing job (and its dependent publisher) at the original commit.
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            if (!/^v\d+\.\d+\.\d+$/.test(run.head_branch)) return;
+            const repo = context.repo;
+            const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+              ...repo, run_id: run.id
+            });
+            const mac = jobs.find(job => job.name === 'Build macOS (arm64)');
+            if (mac?.conclusion !== 'cancelled' || mac.runner_id || mac.steps?.length) return;
+            if (jobs.some(job => job !== mac && !['success', 'skipped'].includes(job.conclusion))) return;
+            const { data: annotations } = await github.rest.checks.listAnnotations({
+              ...repo, check_run_id: mac.id
+            });
+            if (!annotations.some(a => a.message.includes('not acquired by Runner of type hosted'))) return;
+
+            // Don't revive an older tag or race a manual rerun.
+            const { data: { workflow_runs: [latest] } } = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: run.workflow_id, event: 'push', per_page: 1
+            });
+            if (latest?.id !== run.id || latest.run_attempt !== 1 || latest.status !== 'completed') return;
+            await github.request('POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', {
+              ...repo, job_id: mac.id
+            });

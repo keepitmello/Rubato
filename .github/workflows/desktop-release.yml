@@ -168,7 +168,7 @@ jobs:
     name: Build macOS (arm64)
     needs: [preflight]
     if: ${{ needs.preflight.outputs.run_macos == 'true' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout Rubato
