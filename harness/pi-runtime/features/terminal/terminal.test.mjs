@@ -786,6 +786,49 @@ test("an idle agent's awaited wakes name only the waits that end on their own", 
 	assert.deepEqual(terminalAwaitedWakes({ ...input, delivers: false }), [], "nothing wakes an agent that hears nothing");
 });
 
+test("eval owns the only detach window: parallel shell calls return final results, never extra wakes", async (t) => {
+	const { createExecuteTool } = await import("../codemode/src/extension/runtime-factory.ts");
+	const { marshalToolResult } = await import("../codemode/src/tool/image.ts");
+	const previous = process.env.PI_BASH_FOREGROUND_SECONDS;
+	process.env.PI_BASH_FOREGROUND_SECONDS = "0.05";
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_BASH_FOREGROUND_SECONDS;
+		else process.env.PI_BASH_FOREGROUND_SECONDS = previous;
+	});
+	const { tools, sent, awaited, waitForSent } = await startTerminal(t, { notify: "wake" });
+	let id = 0;
+	const execute = createExecuteTool({
+		getAllTools: () => [...tools.values()],
+		executeTool: (name, args, options) => tools.get(name).execute(`nested-${++id}`, args, options.signal),
+	});
+	const run = async (params, signal) => marshalToolResult(await execute("bash", params, { signal }));
+	const stop = new AbortController();
+	const interrupted = run({ command: "exec sleep 30", timeout: 3 }, stop.signal);
+	const timer = setTimeout(() => stop.abort(), 200);
+	t.after(() => clearTimeout(timer));
+	const [passed, failed, timedOut, cancelled] = await Promise.all([
+		run({ command: "sleep 0.25; echo passed" }),
+		run({ command: "sleep 0.25; echo failed; exit 7", wait_for_exit: false }),
+		run({ command: "exec sleep 30", timeout: 0.25 }),
+		interrupted,
+	]);
+	assert.equal(passed.hasError, false);
+	assert.match(passed.text, /passed/);
+	assert.equal(failed.hasError, true);
+	assert.match(failed.text, /failed[\s\S]*exited with code 7/);
+	assert.equal(timedOut.hasError, true);
+	assert.match(timedOut.text, /timed out/);
+	assert.equal(cancelled.hasError, true);
+	assert.match(cancelled.text, /aborted/);
+	assert.deepEqual(awaited().items, []);
+	assert.deepEqual(sent, []);
+	const background = await run({ command: "sleep 0.6; exit 8", run_in_background: true });
+	assert.equal(background.details.status, "running");
+	await waitForSent(1);
+	assert.equal(sent[0].message.details.terminalSessionId, background.details.bash_id);
+	assert.match(sent[0].message.content, /exit code 8/);
+});
+
 test("a command that outgrew the foreground window is awaited; a server left in the background is not", async (t) => {
 	const previous = process.env.PI_BASH_FOREGROUND_SECONDS;
 	process.env.PI_BASH_FOREGROUND_SECONDS = "0.2";

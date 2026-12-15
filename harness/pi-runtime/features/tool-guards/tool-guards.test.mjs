@@ -683,6 +683,8 @@ test("a loop-guard notice is appended after the latest tool result and never rew
   const hasNotice = (messages) => messages.some((message) => JSON.stringify(message).includes("LOOP GUARD - IDENTICAL TOOL CALLS"));
   assert.equal(hasNotice(requests[2]), false);
   assert.equal(hasNotice(requests[3]), true, "the notice reaches the model in the run that triggered it");
+  assert.equal(session.messages.find((message) => message.customType === "loop-guard:notice")?.display, false,
+    "the same notice stays out of the chat");
   const last = requests[3].at(-1);
   assert.equal(last.role, "user", "the notice follows the tool result it was raised on");
   assert.match(JSON.stringify(last), /LOOP GUARD/);

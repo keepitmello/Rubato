@@ -32,6 +32,11 @@ export const ptyBashSchema = Type.Object({
 		}),
 	),
 	description: Type.Optional(Type.String({ description: "Short human-readable label for this command." })),
+	wait_for_exit: Type.Optional(
+		Type.Boolean({
+			description: "Keep a foreground call attached until exit or its kill deadline. Automatic inside eval, where the cell itself can detach.",
+		}),
+	),
 	run_in_background: Type.Optional(
 		Type.Boolean({
 			description:
@@ -191,7 +196,7 @@ function resolveAutoDetachDelayMs(
 	input: PtyBashInput,
 	sleepWait: SleepWaitClassification | undefined,
 ): number | undefined {
-	if (ctx.timeoutAction === "kill") return undefined;
+	if (input.wait_for_exit || ctx.timeoutAction === "kill") return undefined;
 	const windowSeconds = sleepWait
 		? Math.min(SLEEP_WAIT_WINDOW_SECONDS, resolveForegroundWindowSeconds(process.env))
 		: resolveForegroundWindowSeconds(process.env);
@@ -364,8 +369,9 @@ async function runForeground(
 		return errorResult(`${output ? `${output}\n\n` : ""}Command timed out after ${input.timeout} seconds`);
 	}
 	const status = describeExit(runtime);
-	if (exit && exit.exitCode !== 0 && exit.exitCode !== null) {
-		return errorResult(`${output ? `${output}\n\n` : ""}Command exited with code ${exit.exitCode}`);
+	if (status !== "completed") {
+		const reason = status?.startsWith("exited_") ? `exited with code ${exit?.exitCode}` : `ended (${status ?? "unknown status"})`;
+		return errorResult(`${output ? `${output}\n\n` : ""}Command ${reason}`);
 	}
 	return textResult(output || "(no output)", {
 		details: {
@@ -413,9 +419,7 @@ async function runBackground(
 		const exit = runtime.exitResult;
 		const codeText =
 			exit?.exitCode === null || exit?.exitCode === undefined ? "" : ` (exit code ${exit.exitCode})`;
-		const isError =
-			exit !== null &&
-			((exit.exitCode !== 0 && exit.exitCode !== null) || exit.signal !== null || exit.timedOut === true);
+		const isError = status !== "completed";
 		const header = `Command finished immediately (${status}${codeText}, id: ${id})`;
 		return textResult(`${header}${backendNote}${earlyBlock}`, {
 			details: {
@@ -435,7 +439,7 @@ async function runBackground(
 	if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
 
 	const header = `Command running in background with ID: ${id}`;
-	return textResult(`${header}${backendNote}${earlyBlock}`, { details: { bash_id: id, background: true } });
+	return textResult(`${header}${backendNote}${earlyBlock}`, { details: { bash_id: id, background: true, status: "running" } });
 }
 
 /** Build the PTY-backed `bash` tool definition. */

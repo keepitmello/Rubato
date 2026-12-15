@@ -66,8 +66,8 @@ export function describeExit(runtime: TerminalRuntimeSession): string | null {
 	if (!exit) return null;
 	if (exit.timedOut) return "timed_out";
 	if (exit.cancelled) return "killed";
+	if (exit.signal) return `signal_${exit.signal}`;
 	if (exit.exitCode === 0) return "completed";
 	if (exit.exitCode !== null) return `exited_${exit.exitCode}`;
-	if (exit.signal) return `signal_${exit.signal}`;
 	return "exited";
 }

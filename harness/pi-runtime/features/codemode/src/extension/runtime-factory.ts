@@ -95,11 +95,32 @@ export async function createRuntime(
 	};
 }
 
+function supportsExitWait(pi: CodemodeRuntimeAPI): boolean {
+	// A session may use stock bash instead of the PTY extension.
+	const schema = pi.getAllTools().find((tool) => tool.name === "bash")?.parameters;
+	return !!schema && typeof schema === "object" && "properties" in schema && !!schema.properties &&
+		typeof schema.properties === "object" && "wait_for_exit" in schema.properties;
+}
+
 export function createExecuteTool(pi: CodemodeRuntimeAPI, activeTools?: ReadonlySet<string>): AgentExecuteTool {
 	// A cell names tools directly and cannot run tool_search first, so eval opts in to
 	// lazy activation. Eligibility still belongs to the extension that registered the tool.
-	const executeTool: AgentExecuteTool = (toolName, params, executeOptions) =>
-		pi.executeTool(toolName, params, { ...executeOptions, activateInactiveTool: true });
+	const executeTool: AgentExecuteTool = async (toolName, params, executeOptions) => {
+		// Only the outer cell may auto-detach. A foreground shell promise must resolve
+		// to the exit result, not a successful launch followed by a second wake.
+		const foreground = toolName === "bash" && params !== null && typeof params === "object" &&
+			!Array.isArray(params) && !("run_in_background" in params && params.run_in_background === true);
+		const args = foreground && supportsExitWait(pi) ? { ...params, wait_for_exit: true } : params;
+		const result = await pi.executeTool(toolName, args, { ...executeOptions, activateInactiveTool: true });
+		// Fail closed if a different terminal implementation still handed back a handle.
+		const details = result.details;
+		if (foreground && details && typeof details === "object" &&
+			(("auto_detached" in details && details.auto_detached === true) ||
+				("status" in details && details.status === "running"))) {
+			return { ...result, isError: true };
+		}
+		return result;
+	};
 	return Object.assign(executeTool, {
 		isToolAvailable: (name: string): boolean => activeTools?.has(name) ?? pi.getActiveTools().includes(name),
 	});
