@@ -1,6 +1,6 @@
 import { createVisualSurface } from "./visual.mjs";
 import { chunks, classifyAction, expectedValue, text, validatePlan } from "./actions.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { actionGuard, rematch, evaluatePostcondition, projectObservation, redactObservation, resolveReference } from "./observation.mjs";
 
@@ -28,13 +28,27 @@ export function recoverCheckpoint(state) {
 	return state?.pending || state?.unresolved ? "Uncertain" : state?.lastVerified ? "Verified" : "Fresh";
 }
 
-export function createController({ grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
+export const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+function intent(target, state, control, step) {
+	const { app, bundleId, pid, window_id, title } = target;
+	const targetDigest = fingerprint([app, bundleId, pid, window_id, title, actionGuard(state, control.ref),
+		state.controls.map(c => [c.identity, c.value, c.selection])]);
+	const route = step.op === "fill" ? "set_value" : "background";
+	const actionDigest = fingerprint([targetDigest, route, step]);
+	const role = /^(AX)?(Button|TextArea|TextField|Tab|RadioButton|List)$/.test(control.role) ? control.role : "control";
+	return { targetDigest, actionDigest, kind: step.op,
+		redactedSummary: `${step.op} · ${role} · ${route}${step.text ? ` · ${step.text.length} characters` : ""}` };
+}
+
+export function createController({ park, wall = Date.now, grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
 	stopRequested = () => false, clock = Date.now, allowVisualCrops = () => false, incremental = true, reusePost = true, delay = sleep }) {
 	const scope = Object.freeze(structuredClone(grant));
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
-	const destination = target;
-	const visual = createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
+	let destination = target;
+	const surface = () => createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
+	let visual = surface();
 	let finalGuard, state, answer, pending, lastVerified, blocker;
 	const completed = [];
 	let remaining = scope.budget;
@@ -44,8 +58,8 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		if (!lease.held || stopRequested()) throw new Error("Desktop worker stopped");
 		if (clock() >= deadline || clock() >= scope.expiresAt) throw new Error("Desktop deadline exceeded");
 	}
-	function record(action) {
-		checkpoint({ version: 1, grantId: scope.id, expiresAt: scope.expiresAt, lastVerified, pending: action, unresolved: !!action });
+	function record(action, approval) {
+		checkpoint({ version: 1, grantId: scope.id, expiresAt: scope.expiresAt, lastVerified, approval, pending: action, unresolved: !!action });
 		pending = action;
 	}
 	async function read(requestSignal, wait = false, query, passive = wait) {
@@ -59,10 +73,9 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		if (finalGuard) rematch(fresh, finalGuard);
 		return fresh.context === state.context;
 	}
-	async function act(plan) {
+	async function act(plan, phase) {
 		validatePlan(plan);
-		const deadline = clock() + 10_000;
-		const planSignal = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)]);
+		let approved;
 		const initial = state;
 		const steps = plan.steps.flatMap(step => step.op === "type" ? [...chunks(step.text)].map(text => ({ ...step, text })) : [step]);
 		if (steps.length > remaining) throw new Error("Action budget exceeded");
@@ -72,9 +85,23 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			if (!step.ref) continue;
 			guards.set(step.ref, actionGuard(initial, step.ref));
 			const control = resolveReference(initial, plan.observation, step.ref);
-			if ((initial.modalDepth && !scope.panel) || (source && target === source) || classifyAction(scope, control, step) !== "allow")
+			const policy = classifyAction(scope, control, step);
+			if ((initial.modalDepth && !scope.panel) || (source && target === source) || policy === "deny")
 				throw new Error("Action requires authorization or is outside the draft scope");
+			if (policy !== "allow") {
+				if (!park || steps.length !== 1 || step.point || scope.remote || pending || initial.protectedContent)
+					throw new Error("Action requires authorization or is outside the draft scope");
+				const proposal = intent(target, initial, control, step);
+				visual.invalidate();
+				const wake = await park(proposal, approval => record(null, approval), phase, cancelled);
+				({ driver, lease, target, source } = wake);
+				destination = target;
+				visual = surface();
+				approved = wake.approval;
+			}
 		}
+		const deadline = clock() + 10_000;
+		const planSignal = AbortSignal.any([cancelled, AbortSignal.timeout(10_000)]);
 		for (const [index, step] of steps.entries()) {
 			check(deadline);
 			if (--remaining < 0) throw new Error("Action budget exceeded");
@@ -99,7 +126,10 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			const control = rematch(fresh, guard);
 			if (pixel && (!scope.navigate || !/^(AX)?Tab$/.test(control.role) || !allowVisualCrops()))
 				throw new Error("Visual target requires authorization");
-			if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
+			if (approved) {
+				if (fresh.protectedContent || classifyAction(scope, control, step) !== "approve" ||
+					intent(target, fresh, control, step).actionDigest !== approved.actionDigest) throw new Error("Approval target changed");
+			} else if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
 			const remote = scope.remote && step.op === "scroll";
 			const before = remote ? await visual.remoteRead(target, fresh, step.expect.name) : undefined;
 			if (remote) state = fresh;
@@ -110,7 +140,11 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
 			const action = { id: randomUUID(), kind: step.op, startedAt: clock() };
 			record(action);
-			try { check(deadline); planSignal.throwIfAborted(); } catch (error) { record(null); throw error; }
+			try {
+				check(deadline);
+				planSignal.throwIfAborted();
+				if (approved && wall() >= approved.expiresAt) throw new Error("Approval expired");
+			} catch (error) { record(null); throw error; }
 			const dispatch = AbortSignal.any([planSignal, AbortSignal.timeout(4500)]);
 			const response = await driver.perform(target, { ...step, pixel, token: before?.token ?? control.token, revision: before?.revision ?? fresh.revision }, dispatch);
 			if (response.effect === "refused") {
@@ -166,7 +200,7 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		get error() { return blocker; },
 		get unresolved() { return !!pending; },
 		cancel(reason) { local.abort(new Error(reason)); },
-		async handleRequest({ tool, args }) {
+		async handleRequest({ tool, args }, phase = () => {}) {
 			check();
 			if (busy || answer || pending || blocker) throw new Error("Desktop busy or closed");
 			busy = true;
@@ -181,7 +215,7 @@ export function createController({ grant, driver, target, source, lease, checkpo
 					return result;
 				}
 				if (!state || args.observation !== state.id) throw new Error("Stale observation");
-				if (tool === "act") return await act(args);
+				if (tool === "act") return await act(args, phase);
 				if (tool === "inspect") {
 					const modes = [Boolean(args.ref), Boolean(text(args.query) && args.query.trim()), Boolean(args.regions), Boolean(args.zoom)].filter(Boolean).length;
 					if (modes !== 1) throw new Error("Inspect requires exactly one mode");

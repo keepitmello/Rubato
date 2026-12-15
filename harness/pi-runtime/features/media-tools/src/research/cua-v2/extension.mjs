@@ -36,7 +36,9 @@ export function createControllerClient(channel, setEffort = () => {}) {
 	let pending;
 	let tail = Promise.resolve();
 	function onMessage(message) {
-		if (message?.v !== 1 || !pending || pending.id !== message.id || message.kind !== "response") return;
+		if (message?.v !== 1 || !pending || pending.id !== message.id) return;
+		if (message.kind === "parked" || message.kind === "resumed") return pending.phase(message.kind);
+		if (message.kind !== "response") return;
 		if (message.ok && ["low", "high"].includes(message.effort)) setEffort(message.effort);
 		pending.finish(message.ok ? null : new Error(message.code), message.content);
 	}
@@ -64,8 +66,12 @@ export function createControllerClient(channel, setEffort = () => {}) {
 				if (channel.connected) channel.send({ v: 1, kind: "cancel", id }, () => {});
 				finish(new Error("Desktop request cancelled"));
 			}
-			const timer = setTimeout(abort, tool === "act" ? 12_000 : 5_000);
-			pending = { id, finish };
+			const arm = () => setTimeout(abort, tool === "act" ? 12_000 : 5_000);
+			let timer = arm();
+			pending = { id, finish, phase(kind) {
+				if (kind === "parked") { clearTimeout(timer); timer = undefined; }
+				else if (!timer) timer = arm();
+			} };
 			channel.channel?.ref();
 			signal?.addEventListener("abort", abort, { once: true });
 			channel.send({ v: 1, kind: "request", id, tool, args }, (error) => { if (error) finish(error); });

@@ -3,6 +3,8 @@
 // Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
 // so native GUI loops stay isolated from the parent conversation's context window.
 // Output is a single JSON object on stdout for jobs.mjs to consume.
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { resolveWorkerNode } from "./browser-agent-config.mjs";
 import { createExecution } from "./cua-v2/execution.mjs";
@@ -11,7 +13,7 @@ import { acquireDesktopLease, createController, recoverCheckpoint } from "./cua-
 import { createCuaDriver } from "./cua-v2/driver.mjs";
 import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	DEFAULT_COMPUTER_USE_THINKING,
@@ -57,6 +59,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		"--system-prompt", STATIC_PROMPT, "--model", model, "--thinking", desktopEffort(model, effort), "--mode", "json", "--print"];
 	signal.throwIfAborted();
 	const child = spawn(worker.command, args, { cwd, env: clean, stdio: ["pipe", "pipe", "pipe", "ipc"], serialization: "json" });
+	let cold = false;
 	let lastCheckpoint = controller.checkpoint, epoch, visualHistory = false, ready, active, lastId = 0, turns = 0, failure, killTimer;
 	const seenInspects = new Set();
 	let line = "", stderr = Buffer.alloc(0);
@@ -72,7 +75,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 	const timer = setTimeout(() => stop("Desktop handshake timed out"), 15_000);
 	signal.addEventListener("abort", abort, { once: true });
 	child.on("message", (msg) => {
-		if (failure || epoch) return;
+		if (cold || failure || epoch) return;
 		if (msg?.v !== 1 || JSON.stringify(msg).length > 65_536) return stop("Invalid desktop message");
 		if (!ready && msg.kind === "ready" && msg.model === model && Array.isArray(msg.tools) && msg.tools.length === 4 && CUA_TOOL_NAMES.every((name) => msg.tools.includes(name))) {
 			ready = msg;
@@ -83,7 +86,14 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		if (visualHistory && !readComputerUseSettings({ env }).allowVisualCrops) return stop("Visual crops disabled");
 		if (!ready || active || msg.kind !== "request" || msg.id !== lastId + 1 || !CUA_TOOL_NAMES.includes(msg.tool)) return stop("Invalid desktop request");
 		lastId = msg.id;
-		active = Promise.resolve().then(() => controller.handleRequest(msg)).then((content) => {
+		active = Promise.resolve().then(() => controller.handleRequest(msg, kind => {
+			if (kind === "cold") {
+				cold = true;
+				child.kill();
+				killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+			} else if (!cold && child.connected) child.send({ v: 1, kind, id: msg.id }, error => { if (error && !cold) abort(); });
+		})).then((content) => {
+			if (cold) { epoch = controller.resumeData; return; }
 			visualHistory ||= !!content.visual;
 			if (visualHistory && !readComputerUseSettings({ env }).allowVisualCrops) return stop("Visual crops disabled");
 			const verified = controller.checkpoint;
@@ -103,7 +113,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 			if (!failure && child.connected) child.send({ v: 1, kind: "response", id: msg.id, ok: true, content, effort: adaptive ? next : undefined }, (error) => { if (error) abort(); });
 		}).catch(() => stop("Desktop request blocked")).finally(() => { active = undefined; });
 	});
-	child.on("disconnect", () => { if (active && !epoch) stop("Pi disconnected"); });
+	child.on("disconnect", () => { if (active && !cold && !epoch) stop("Pi disconnected"); });
 	child.on("error", () => stop("Pi startup failed"));
 	child.stdin.on("error", () => stop("Pi input closed"));
 	child.stderr.on("data", (chunk) => { stderr = Buffer.concat([stderr, chunk]).subarray(-32768); });
@@ -128,6 +138,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 	clearTimeout(killTimer);
 	signal.removeEventListener("abort", abort);
 	await active;
+	if (cold) return { epoch, ok: false, turns, usage, toolCalls: lastId, error: epoch ? undefined : "Approval interrupted" };
 	return { epoch, ok: code === 0 && !!ready && !failure, turns, usage, toolCalls: lastId, effortSetting: ready?.effort,
 		error: failure || (code || !ready ? "Pi worker failed" : undefined) };
 }
@@ -193,7 +204,23 @@ export function buildWorkerEnv(baseEnv = process.env, platform = process.platfor
 	return env;
 }
 
-export async function executeDesktopJob(opts, { driverFactory = createCuaDriver, launch = runRestrictedPi, home = homedir() } = {}) {
+// Only the GUI server holds decisions. A worker-writable file is never authority.
+async function waitForDecision(approval, signal, home) {
+	const { url, token } = JSON.parse(readFileSync(join(home, ".rubato/t3-local-bridge.json"), "utf8"));
+	const endpoint = new URL("/rubato/browser-mirror/worker-decision", url);
+	if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) throw new Error("Local bridge required");
+	for (;;) {
+		const response = await fetch(endpoint, { method: "POST", redirect: "error", signal,
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(approval) });
+		if (!response.ok) throw new Error("Decision unavailable");
+		const result = await response.json();
+		if (result.decision) return result.decision;
+		await sleep(500, undefined, { signal });
+	}
+}
+
+export async function executeDesktopJob(opts, { driverFactory = createCuaDriver, launch = runRestrictedPi, home = homedir(),
+	wall = Date.now, timers = globalThis, decide = waitForDecision, approvalMs = 30 * 60_000 } = {}) {
 	const dir = dirname(resolve(opts.promptFile));
 	const files = workerFiles(dir);
 	const task = JSON.parse(readFileSync(opts.promptFile, "utf8"));
@@ -202,13 +229,16 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	if (!candidates.length || candidates.some((entry) => !entry || isAgyModel(entry.model))) throw new Error("Eligible Pi worker required; Agy is not supported");
 	const previous = readCuaCheckpoint(dir);
 	if (recoverCheckpoint(previous) === "Uncertain") return uncertainDesktopResult(previous);
-	if (!task.app || recoverCheckpoint(previous) !== "Fresh") throw new Error("New target and clean checkpoint required");
+	if (!task.app || previous?.approval || recoverCheckpoint(previous) !== "Fresh") throw new Error("New target and clean checkpoint required");
 	const stop = new AbortController();
 	const { signal } = stop;
 	const cancel = () => stop.abort();
 	const stopRequested = () => existsSync(files.stop);
 	const unwatch = watchWorkerStop(dir, cancel);
-	const timer = setTimeout(cancel, opts.timeoutMs);
+	let timer = timers.setTimeout(cancel, opts.timeoutMs);
+	let paused = 0, generation = 0;
+	const clock = () => wall() - paused;
+	const expiresAt = clock() + opts.timeoutMs;
 	process.once("SIGTERM", cancel);
 	process.once("SIGINT", cancel);
 	let lease, driver, controller, result, seq = 0;
@@ -216,22 +246,71 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		const event = { event: "desktop", seq: ++seq, phase, app: "Desktop", step, planSize, since: Date.now() };
 		appendFileSync(files.progress, JSON.stringify(event) + "\n", { mode: 0o600 });
 	};
-	try {
+	const root = join(home, ".rubato");
+	async function release() {
+		try { await driver?.endSession(); }
+		finally {
+			try { await driver?.close(); }
+			finally { lease?.release(); lease = driver = undefined; }
+		}
+	}
+	function check() {
 		if (stopRequested()) cancel();
-		const root = join(home, ".rubato");
-		mkdirSync(root, { recursive: true, mode: 0o700 });
-		lease = await acquireDesktopLease({ lockPath: join(root, "desktop.sqlite"), signal, onWaiting: () => emitProgress("waiting") });
 		signal.throwIfAborted();
-		if ((task.editDraft || task.navigate) && unresolvedSibling(dir)) return uncertainDesktopResult();
+	}
+	async function open(wakeSignal = signal) {
+		check();
+		lease = await acquireDesktopLease({ lockPath: join(root, "desktop.sqlite"), signal: wakeSignal, onWaiting: () => emitProgress("waiting") });
+		check();
+		if ((generation || task.editDraft || task.navigate) && unresolvedSibling(dir)) throw new Error("Unresolved earlier operation");
 		emitProgress("observing");
 		driver = driverFactory({ executable: findDriver(), session: opts.session, signal });
 		await driver.connect();
 		const target = await driver.discoverTarget(task);
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
+		check();
+		return { driver, lease, target, source };
+	}
+	async function park(proposal, persist, phase, cancelled) {
+		check();
+		const start = wall();
+		if (clock() >= expiresAt) throw new Error("Active deadline exceeded");
+		const approval = { jobId: basename(dir), generation: ++generation, approvalId: randomUUID(), ...proposal, expiresAt: start + approvalMs };
+		timers.clearTimeout(timer);
+		phase("parked");
+		const grace = timers.setTimeout(() => phase("cold"), 90_000);
+		const expiry = new AbortController();
+		const alarm = timers.setTimeout(() => expiry.abort(), approvalMs);
+		const waiting = AbortSignal.any([cancelled, expiry.signal]);
+		try {
+			persist(approval);
+			await release();
+			check();
+			emitProgress("awaiting_approval");
+			const decision = await decide(approval, waiting, home);
+			check();
+			waiting.throwIfAborted();
+			if (decision !== "approve" || wall() >= approval.expiresAt) throw new Error("Approval declined or expired");
+			persist(undefined);
+			const binding = await open(waiting);
+			waiting.throwIfAborted();
+			if (wall() >= approval.expiresAt) throw new Error("Approval expired");
+			paused += wall() - start;
+			timer = timers.setTimeout(cancel, expiresAt - clock());
+			phase("resumed");
+			return { ...binding, approval };
+		} finally {
+			timers.clearTimeout(grace);
+			timers.clearTimeout(alarm);
+		}
+	}
+	try {
+		mkdirSync(root, { recursive: true, mode: 0o700 });
+		const { target, source } = await open();
 		const execution = createExecution();
 		const grant = { remote: task.remote ? { peer: task.title, landmark: task.remote.landmark } : undefined,
-			navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt: Date.now() + opts.timeoutMs };
-		controller = createController({ driver, grant, target, source, lease, signal, stopRequested, emitProgress,
+			navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt };
+		controller = createController({ park, clock, wall, driver, grant, target, source, lease, signal, stopRequested, emitProgress,
 			allowVisualCrops: () => readComputerUseSettings().allowVisualCrops,
 			checkpoint: (state) => saveCuaCheckpoint(dir, state) });
 		result = await runWorkerWithFailover({ candidates, dir, runCandidate: async (model, _index, entry) => {
@@ -252,11 +331,10 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	} catch {
 		result = { ok: false, error: controller?.error || "Desktop unavailable, ambiguous target or permission missing" };
 	} finally {
-		try { await driver?.endSession(); } catch { result = { ok: false, error: "Could not confirm desktop session cleanup" }; }
-		try { await driver?.close(); } finally {
-			lease?.release();
+		try { await release(); } catch { result = { ok: false, error: "Could not confirm desktop session cleanup" }; }
+		finally {
 			unwatch();
-			clearTimeout(timer);
+			timers.clearTimeout(timer);
 			process.off("SIGTERM", cancel);
 			process.off("SIGINT", cancel);
 		}
