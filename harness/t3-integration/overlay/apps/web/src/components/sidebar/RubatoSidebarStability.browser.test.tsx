@@ -19,9 +19,9 @@ vi.mock(import("../../state/server"), async (original) => {
 vi.mock(import("../Sidebar"), () => ({
   default: (() => (
     <div data-testid="mock-sidebar-body" className="flex h-full w-full flex-col gap-2 p-2">
-      <div className="h-8 rounded-md bg-sidebar-accent/40 px-2 py-1 text-xs">Search</div>
-      <div className="h-14 rounded-md bg-sidebar-accent/60 px-2 py-1 text-xs">Thread A</div>
-      <div className="h-14 rounded-md bg-sidebar-accent/30 px-2 py-1 text-xs">Thread B</div>
+      <div className="h-8 rounded-md bg-sidebar-row-hover px-2 py-1 text-xs">Search</div>
+      <div className="h-14 rounded-md bg-sidebar-row-selected px-2 py-1 text-xs">Thread A</div>
+      <div className="h-14 rounded-md bg-sidebar-row-hover px-2 py-1 text-xs">Thread B</div>
     </div>
   )) as never,
 }));
