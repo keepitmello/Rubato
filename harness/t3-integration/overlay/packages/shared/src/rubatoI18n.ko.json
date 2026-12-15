@@ -4917,6 +4917,13 @@
     "Account name (optional)": "계정 이름 (선택 사항)",
     "Add account": "계정 추가",
     "Add Google account": "Google 계정 추가하기",
+    "Copy settings from": "기준 모델",
+    "Display name (optional)": "표시 이름 (선택 사항)",
+    "Defaults to model ID": "비워 두면 모델 ID 그대로 표시",
+    "Inherits context limit, thinking levels, and pricing from the base model. Replaced automatically if added upstream.": "기준 모델의 컨텍스트 한도·사고 강도·단가를 그대로 물려받습니다. 나중에 정식 지원되면 자동으로 대체됩니다.",
+    "Could not add custom model": "모델을 추가하지 못했습니다",
+    "Could not remove custom model": "모델을 삭제하지 못했습니다",
+    "Pending refresh": "새로고침 대기 중",
     "Signs in another Google account through your official agy CLI. It runs the Rubato lead system prompt with your skills and MCP tools.": "공식 agy CLI로 다른 Google 계정에 로그인합니다. 이 계정은 Rubato 리드 시스템 프롬프트를 스킬·MCP 도구와 함께 실행합니다.",
     "No Antigravity account yet": "아직 Antigravity 계정이 없습니다",
     "Could not update Antigravity": "Antigravity 설정을 바꿀 수 없습니다",
@@ -9331,6 +9338,18 @@
     [
       "Back to the default for {0}",
       "{0} 기본값으로 되돌리기"
+    ],
+    [
+      "Added custom model {0}",
+      "{0} 모델을 추가했습니다"
+    ],
+    [
+      "Removed custom model {0}",
+      "{0} 모델을 삭제했습니다"
+    ],
+    [
+      "Based on {0}",
+      "{0} 설정 기반"
     ],
     [
       "Turn {0} on",

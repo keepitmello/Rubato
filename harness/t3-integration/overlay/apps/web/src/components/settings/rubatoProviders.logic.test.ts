@@ -6,9 +6,13 @@ import { ANTIGRAVITY_ACP_NAV_ID } from "./rubatoProviderNames";
 import {
   accountRemoveConfirmMessage,
   agyBinaryPlaceholder,
+  baseModelCandidates,
+  canAddCustomModel,
   isAgyProviderActive,
   isRubatoProviderActive,
+  modelIdFromSlug,
   partitionProviderItems,
+  pendingCustomModelEntries,
   resolveAgyWizardStep,
   resolveSelectedProviderId,
   shouldShowAccountTag,
@@ -91,5 +95,36 @@ describe("rubatoProviders.logic", () => {
     expect(shouldShowAccountTag("Sub account", "sub")).toBe(true);
     expect(shouldShowAccountTag("Work", "sub2")).toBe(true);
     expect(shouldShowAccountTag("Antigravity", null)).toBe(false);
+  });
+
+  it("allows custom models on rubato providers except agy and b-ai", () => {
+    expect(canAddCustomModel("openai-codex")).toBe(true);
+    expect(canAddCustomModel("anthropic")).toBe(true);
+    expect(canAddCustomModel("opengateway")).toBe(true);
+    expect(canAddCustomModel("agy")).toBe(false);
+    expect(canAddCustomModel("b-ai")).toBe(false);
+  });
+
+  it("extracts model IDs including nested vendor slashes and filters base candidates", () => {
+    expect(modelIdFromSlug("openai-codex", "openai-codex/gpt-6.2-sol")).toBe("gpt-6.2-sol");
+    expect(modelIdFromSlug("opengateway", "opengateway/deepseek/deepseek-v4.1-flash-eco")).toBe(
+      "deepseek/deepseek-v4.1-flash-eco",
+    );
+
+    const live = [
+      { slug: "openai-codex/gpt-6.2-sol", name: "Sol 6.2" },
+      { slug: "openai-codex/gpt-6.2-sol-sub", name: "Sol 6.2 [sub]" },
+      { slug: "openai-codex/gpt-6.3-sol", name: "Sol 6.3" },
+    ];
+    const custom = [
+      { id: "gpt-6.3-sol", baseId: "gpt-6.2-sol", name: "Sol 6.3" },
+      { id: "gpt-6.4-sol", baseId: "gpt-6.2-sol", name: "Sol 6.4" },
+    ];
+    expect(baseModelCandidates("openai-codex", live, custom)).toEqual([
+      { id: "gpt-6.2-sol", name: "Sol 6.2" },
+    ]);
+    expect(pendingCustomModelEntries("openai-codex", live, custom)).toEqual([
+      { id: "gpt-6.4-sol", baseId: "gpt-6.2-sol", name: "Sol 6.4" },
+    ]);
   });
 });

@@ -52,6 +52,7 @@ import {
   rubatoAuth,
   type AuthStatus,
   type ConnectionState,
+  type CustomModelEntry,
   type LoginJob,
   type LoginMethod,
   type ProviderAccount,
@@ -66,9 +67,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { ModelEffortControl, useEffortSettings, type EffortState } from "./RubatoEffortSettings";
 import { RubatoStatusTag, type RubatoStatusTone } from "./RubatoSettingsPatterns";
@@ -77,9 +80,13 @@ import { ANTIGRAVITY_ACP_NAV_ID, DISPLAY_NAME } from "./rubatoProviderNames";
 import {
   accountRemoveConfirmMessage,
   agyBinaryPlaceholder,
+  baseModelCandidates,
+  canAddCustomModel,
   isAgyProviderActive,
   isRubatoProviderActive,
+  modelIdFromSlug,
   partitionProviderItems,
+  pendingCustomModelEntries,
   resolveAgyWizardStep,
   resolveSelectedProviderId,
   shouldShowAccountTag,
@@ -237,11 +244,13 @@ export function RubatoProvidersSettingsPanel() {
   }, [environmentId, refreshServerProviders]);
 
   const effort = useEffortSettings(environmentId, refreshModels);
+  const customModels = useCustomModels(environmentId, refreshModels);
 
   const onProviderChanged = useCallback(() => {
     void loadStatus();
+    customModels.reload();
     refreshModels();
-  }, [loadStatus, refreshModels]);
+  }, [loadStatus, customModels.reload, refreshModels]);
 
   useEffect(() => {
     void loadStatus();
@@ -415,6 +424,7 @@ export function RubatoProvidersSettingsPanel() {
                     environmentId={environmentId}
                     provider={selectedItem.provider}
                     effort={effort}
+                    customModels={customModels}
                     onChanged={onProviderChanged}
                     onOpenConnect={() => setConnectModal({ kind: "rubato", providerId: selectedItem.provider.id })}
                   />
@@ -585,12 +595,14 @@ function RubatoProviderDetailPane({
   environmentId,
   provider,
   effort,
+  customModels,
   onChanged,
   onOpenConnect,
 }: {
   environmentId: ReadyEnvironmentId;
   provider: ProviderStatus;
   effort: EffortState;
+  customModels: CustomModelsState;
   onChanged: () => void;
   onOpenConnect: () => void;
 }) {
@@ -684,7 +696,13 @@ function RubatoProviderDetailPane({
             </SettingsGroup>
           ) : null}
 
-          <ProviderModelsSection environmentId={environmentId} providerId={provider.id} effort={effort} />
+          <ProviderModelsSection
+            key={provider.id}
+            environmentId={environmentId}
+            providerId={provider.id}
+            effort={effort}
+            customModels={customModels}
+          />
         </>
       )}
     </div>
@@ -1223,74 +1241,441 @@ function ConnectRubatoDialog({
 }
 
 /** Direct per-provider model list; saves visibility to server model preferences so toggles persist. */
+interface CustomModelsState {
+  readonly byProvider: Readonly<Record<string, readonly CustomModelEntry[]>>;
+  readonly busy: boolean;
+  readonly reload: () => void;
+  readonly add: (
+    provider: string,
+    input: { readonly id: string; readonly baseId: string; readonly name?: string },
+  ) => Promise<boolean>;
+  readonly remove: (provider: string, id: string) => Promise<boolean>;
+}
+
+function useCustomModels(environmentId: EnvironmentId, onChanged: () => void): CustomModelsState {
+  const [byProvider, setByProvider] = useState<Readonly<Record<string, readonly CustomModelEntry[]>>>({});
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(() => {
+    if (environmentId === null) return;
+    rubatoAuth
+      .customModels(environmentId)
+      .then((res) => setByProvider(res.providers ?? {}))
+      .catch(() => undefined);
+  }, [environmentId]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const add = useCallback(
+    async (
+      provider: string,
+      input: { readonly id: string; readonly baseId: string; readonly name?: string },
+    ): Promise<boolean> => {
+      if (environmentId === null) return false;
+      setBusy(true);
+      try {
+        const res = await rubatoAuth.addCustomModel(environmentId, { provider, ...input });
+        setByProvider(res.providers ?? {});
+        toastManager.add({ type: "success", title: `Added custom model ${input.name?.trim() || input.id}` });
+        onChanged();
+        return true;
+      } catch (error) {
+        reportError("Could not add custom model", error);
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [environmentId, onChanged],
+  );
+
+  const remove = useCallback(
+    async (provider: string, id: string): Promise<boolean> => {
+      if (environmentId === null) return false;
+      setBusy(true);
+      try {
+        const res = await rubatoAuth.removeCustomModel(environmentId, provider, id);
+        setByProvider(res.providers ?? {});
+        toastManager.add({ type: "success", title: `Removed custom model ${id}` });
+        onChanged();
+        return true;
+      } catch (error) {
+        reportError("Could not remove custom model", error);
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [environmentId, onChanged],
+  );
+
+  return { byProvider, busy, reload, add, remove };
+}
+
 function ProviderModelsSection({
   environmentId,
   providerId,
   effort,
+  customModels,
 }: {
   environmentId: ReadyEnvironmentId;
   providerId: string;
   effort: EffortState;
+  customModels?: CustomModelsState;
 }) {
   const serverProviders = useAtomValue(primaryServerProvidersAtom);
   const settings = usePrimarySettings();
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const [savingSlug, setSavingSlug] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [optimisticHidden, setOptimisticHidden] = useState<ReadonlySet<string> | null>(null);
+  const pendingHiddenRef = useRef<Set<string> | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const latestSettingsRef = useRef(settings);
+  latestSettingsRef.current = settings;
   const rubato = serverProviders.find((provider) => provider.driver === RUBATO_DRIVER);
   const models = (rubato?.models ?? []).filter((model: ServerProviderModel) => model.slug.startsWith(`${providerId}/`));
-  if (!rubato || models.length === 0) return null;
+  const providerCustom = customModels?.byProvider[providerId] ?? [];
+  const pendingCustom = pendingCustomModelEntries(providerId, models, providerCustom);
+  const baseCandidates = baseModelCandidates(providerId, models, providerCustom);
+  if (!rubato || (models.length === 0 && pendingCustom.length === 0)) return null;
+
+  const customById = new Map(providerCustom.map((entry) => [entry.id, entry]));
+  const baseLabelById = new Map(baseCandidates.map((candidate) => [candidate.id, candidate.name]));
+  const allowCustom = Boolean(customModels) && canAddCustomModel(providerId) && baseCandidates.length > 0;
 
   const instanceId = rubato.instanceId as ProviderInstanceId;
   const preferences = settings.providerModelPreferences?.[instanceId] ?? { hiddenModels: [], modelOrder: [] };
-  const hidden = new Set(preferences.hiddenModels);
+  const hidden = optimisticHidden ?? new Set(preferences.hiddenModels);
 
-  const setShown = async (slug: string, shown: boolean) => {
-    const next = new Set(hidden);
+  const setShown = (slug: string, shown: boolean) => {
+    const base = pendingHiddenRef.current ?? new Set(latestSettingsRef.current.providerModelPreferences?.[instanceId]?.hiddenModels ?? []);
+    const next = new Set(base);
     if (shown) next.delete(slug);
     else next.add(slug);
+    pendingHiddenRef.current = next;
+    setOptimisticHidden(new Set(next));
+    pendingSavesRef.current += 1;
     setSavingSlug(slug);
-    try {
-      await updateModelPreferences({
-        providerModelPreferences: {
-          ...settings.providerModelPreferences,
-          [instanceId]: {
-            ...preferences,
-            hiddenModels: [...next],
-            modelOrder: [...preferences.modelOrder],
+    const hiddenSnapshot = [...next];
+    saveQueueRef.current = saveQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        const currentSettings = latestSettingsRef.current;
+        const currentPrefs = currentSettings.providerModelPreferences?.[instanceId] ?? {
+          hiddenModels: [],
+          modelOrder: [],
+        };
+        await updateModelPreferences({
+          providerModelPreferences: {
+            ...currentSettings.providerModelPreferences,
+            [instanceId]: {
+              ...currentPrefs,
+              hiddenModels: hiddenSnapshot,
+              modelOrder: [...currentPrefs.modelOrder],
+            },
           },
-        },
+        });
+      })
+      .finally(() => {
+        pendingSavesRef.current -= 1;
+        if (pendingSavesRef.current <= 0) {
+          pendingSavesRef.current = 0;
+          pendingHiddenRef.current = null;
+          setOptimisticHidden(null);
+          setSavingSlug(null);
+        }
       });
+  };
+
+  const handleRemove = async (id: string) => {
+    if (!customModels) return;
+    setRemovingId(id);
+    try {
+      await customModels.remove(providerId, id);
     } finally {
-      setSavingSlug(null);
+      setRemovingId(null);
     }
   };
+
+  const totalCount = models.length + pendingCustom.length;
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between px-1">
         <h4 className="text-xs font-semibold text-muted-foreground">Models</h4>
-        <span className="text-xs text-muted-foreground tabular-nums">{models.length}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{totalCount}</span>
       </div>
       <SettingsGroup>
-        {models.map((model: ServerProviderModel) => (
-          <SettingsRow
-            key={model.slug}
-            title={model.name}
-            control={
-              <div className="flex items-center gap-3">
-                <ModelEffortControl slug={model.slug} name={model.name} capabilities={model.capabilities} effort={effort} />
-                <Switch
-                  checked={!hidden.has(model.slug)}
-                  disabled={savingSlug === model.slug}
-                  onCheckedChange={(checked) => void setShown(model.slug, Boolean(checked))}
-                  aria-label={`Show ${model.name}`}
-                />
-              </div>
-            }
-          />
-        ))}
+        {models.map((model: ServerProviderModel) => {
+          const modelId = modelIdFromSlug(providerId, model.slug);
+          const customEntry = customById.get(modelId);
+          const isHidden = hidden.has(model.slug);
+          const baseLabel = customEntry ? (baseLabelById.get(customEntry.baseId) ?? customEntry.baseId) : null;
+          const showInlineId = !customEntry && modelId !== model.name;
+          return (
+            <SettingsRow
+              key={model.slug}
+              title={
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                  <span translate="no" className={cn("truncate", isHidden && "text-muted-foreground")}>
+                    {model.name}
+                  </span>
+                  {showInlineId ? (
+                    <span
+                      translate="no"
+                      className="hidden truncate font-mono text-[11px] font-normal text-muted-foreground/65 sm:inline"
+                    >
+                      {modelId}
+                    </span>
+                  ) : null}
+                  {customEntry ? <RubatoStatusTag tone="outline">Custom</RubatoStatusTag> : null}
+                </span>
+              }
+              description={
+                customEntry ? (
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                    <span translate="no" className="font-mono text-[11px]">
+                      {modelId}
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span>{`Based on ${baseLabel}`}</span>
+                  </span>
+                ) : undefined
+              }
+              control={
+                <div className="flex items-center gap-2">
+                  {customEntry ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            disabled={removingId === modelId || customModels?.busy}
+                            className="text-muted-foreground hover:text-destructive"
+                            aria-label="Remove custom model"
+                            onClick={() => void handleRemove(modelId)}
+                          />
+                        }
+                      >
+                        {removingId === modelId ? <Spinner className="size-3.5" /> : <Trash2Icon className="size-3.5" />}
+                      </TooltipTrigger>
+                      <TooltipPopup>Remove custom model</TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+                  <ModelEffortControl slug={model.slug} name={model.name} capabilities={model.capabilities} effort={effort} />
+                  <Switch
+                    checked={!isHidden}
+                    disabled={savingSlug === model.slug}
+                    onCheckedChange={(checked) => void setShown(model.slug, Boolean(checked))}
+                    aria-label={`Show ${model.name}`}
+                  />
+                </div>
+              }
+            />
+          );
+        })}
+
+        {pendingCustom.map((entry) => {
+          const baseLabel = baseLabelById.get(entry.baseId) ?? entry.baseId;
+          return (
+            <SettingsRow
+              key={`custom-pending:${entry.id}`}
+              title={
+                <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+                  <span translate="no" className="truncate">
+                    {entry.name || entry.id}
+                  </span>
+                  <RubatoStatusTag tone="outline">Custom</RubatoStatusTag>
+                </span>
+              }
+              description={
+                <span className="inline-flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                  <span translate="no" className="font-mono text-[11px]">
+                    {entry.id}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>{`Based on ${baseLabel}`}</span>
+                  <span aria-hidden>·</span>
+                  <span>Pending refresh</span>
+                </span>
+              }
+              control={
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        disabled={removingId === entry.id || customModels?.busy}
+                        className="text-muted-foreground hover:text-destructive"
+                        aria-label="Remove custom model"
+                        onClick={() => void handleRemove(entry.id)}
+                      />
+                    }
+                  >
+                    {removingId === entry.id ? <Spinner className="size-3.5" /> : <Trash2Icon className="size-3.5" />}
+                  </TooltipTrigger>
+                  <TooltipPopup>Remove custom model</TooltipPopup>
+                </Tooltip>
+              }
+            />
+          );
+        })}
+
+        {allowCustom ? (
+          <button
+            type="button"
+            data-rubato-list-row=""
+            onClick={() => setAdding(true)}
+            className={ADD_ROW_CLASS}
+          >
+            <span className="inline-flex items-center gap-2">
+              <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+              <span>Add model</span>
+            </span>
+          </button>
+        ) : null}
       </SettingsGroup>
+
+      {adding && customModels ? (
+        <AddCustomModelDialog
+          providerId={providerId}
+          baseCandidates={baseCandidates}
+          busy={customModels.busy}
+          onClose={() => setAdding(false)}
+          onSubmit={async (input) => {
+            const ok = await customModels.add(providerId, input);
+            if (ok) setAdding(false);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function AddCustomModelDialog({
+  providerId,
+  baseCandidates,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  providerId: string;
+  baseCandidates: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (input: { readonly id: string; readonly baseId: string; readonly name?: string }) => Promise<void>;
+}) {
+  const [newId, setNewId] = useState("");
+  const [selectedBaseId, setSelectedBaseId] = useState(baseCandidates[0]?.id ?? "");
+  const [displayName, setDisplayName] = useState("");
+  const baseLabelById = new Map(baseCandidates.map((candidate) => [candidate.id, candidate.name]));
+  const effectiveBaseId =
+    selectedBaseId && baseCandidates.some((candidate) => candidate.id === selectedBaseId)
+      ? selectedBaseId
+      : (baseCandidates[0]?.id ?? "");
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmedId = newId.trim();
+    if (!trimmedId || !effectiveBaseId) return;
+    const trimmedName = displayName.trim();
+    await onSubmit({
+      id: trimmedId,
+      baseId: effectiveBaseId,
+      ...(trimmedName ? { name: trimmedName } : {}),
+    });
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Add model</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={(event) => void handleSubmit(event)}>
+          <DialogPanel className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground" htmlFor={`custom-model-id-${providerId}`}>
+                Model ID
+              </label>
+              <Input
+                id={`custom-model-id-${providerId}`}
+                size="sm"
+                autoFocus
+                spellCheck={false}
+                value={newId}
+                onChange={(event) => setNewId(event.target.value)}
+                placeholder={effectiveBaseId}
+                className="font-mono text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">Copy settings from</label>
+              <Select value={effectiveBaseId} onValueChange={(next) => next && setSelectedBaseId(next)}>
+                <SelectTrigger size="sm" aria-label="Copy settings from" className="w-full text-xs">
+                  <SelectValue>
+                    <span className="flex w-full items-center justify-between gap-2">
+                      <span translate="no" className="truncate">
+                        {baseLabelById.get(effectiveBaseId) ?? effectiveBaseId}
+                      </span>
+                      <span translate="no" className="truncate font-mono text-[11px] text-muted-foreground">
+                        {effectiveBaseId}
+                      </span>
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  {baseCandidates.map((candidate) => (
+                    <SelectItem key={candidate.id} value={candidate.id}>
+                      <span className="flex w-full items-center justify-between gap-3">
+                        <span translate="no">{candidate.name}</span>
+                        <span translate="no" className="font-mono text-[11px] text-muted-foreground">
+                          {candidate.id}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground" htmlFor={`custom-model-name-${providerId}`}>
+                Display name (optional)
+              </label>
+              <Input
+                id={`custom-model-name-${providerId}`}
+                size="sm"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                placeholder="Defaults to model ID"
+              />
+            </div>
+
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Inherits context limit, thinking levels, and pricing from the base model. Replaced automatically if added upstream.
+            </p>
+          </DialogPanel>
+          <DialogFooter>
+            <Button size="sm" variant="ghost" type="button" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button size="sm" type="submit" disabled={busy || !newId.trim() || !effectiveBaseId}>
+              {busy ? <Spinner className="size-3.5" /> : null}
+              Add model
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
@@ -1586,6 +1971,8 @@ function AntigravityConnectDialog({
   const [creating, setCreating] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const completedRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const autoCreateAttemptedRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -1613,7 +2000,49 @@ function AntigravityConnectDialog({
 
   const ensureInstance = useCallback(
     async (binaryOverride: string): Promise<string | null> => {
-      if (instanceId) return instanceId;
+      if (instanceId) {
+        const existingConfig = entries.find(([id]) => id === instanceId)?.[1];
+        const currentBinary =
+          typeof existingConfig?.config?.binaryPath === "string" ? existingConfig.config.binaryPath : "";
+        if (!binaryOverride || binaryOverride === currentBinary) return instanceId;
+        setCreating(true);
+        setInstallError(null);
+        try {
+          const updated: ProviderInstanceConfig = existingConfig
+            ? {
+                ...existingConfig,
+                config: { ...existingConfig.config, binaryPath: binaryOverride },
+              }
+            : {
+                driver: ProviderDriverKind.make(ANTIGRAVITY_DRIVER),
+                displayName: label.trim() || nextSlot.defaultLabel,
+                enabled: true,
+                environment: [
+                  { name: LOCAL_AGY_AGENT_ENV, value: "rubato-lead", sensitive: false },
+                  { name: LOCAL_AGY_ISOLATED_ENV, value: "1", sensitive: false },
+                ],
+                config: {
+                  authMethod: "oauth-personal",
+                  binaryPath: binaryOverride,
+                },
+              };
+          const result = await persistInstance({
+            operation: "upsert",
+            instanceId: ProviderInstanceId.make(instanceId),
+            instance: updated,
+          });
+          if (result._tag !== "Success") {
+            setInstallError("Could not update the Antigravity binary path.");
+            return null;
+          }
+          return instanceId;
+        } catch (error) {
+          setInstallError(error instanceof Error ? error.message : String(error));
+          return null;
+        } finally {
+          setCreating(false);
+        }
+      }
       const displayNameText = label.trim() || nextSlot.defaultLabel;
       setCreating(true);
       setInstallError(null);
@@ -1640,6 +2069,13 @@ function AntigravityConnectDialog({
           setInstallError("Could not create the Antigravity slot.");
           return null;
         }
+        if (cancelledRef.current) {
+          void persistInstance({
+            operation: "remove",
+            instanceId: ProviderInstanceId.make(nextSlot.id),
+          }).catch(() => {});
+          return null;
+        }
         setInstanceId(nextSlot.id);
         setCreatedInstanceId(nextSlot.id);
         return nextSlot.id;
@@ -1650,12 +2086,13 @@ function AntigravityConnectDialog({
         setCreating(false);
       }
     },
-    [instanceId, label, nextSlot.defaultLabel, nextSlot.id, persistInstance],
+    [entries, instanceId, label, nextSlot.defaultLabel, nextSlot.id, persistInstance],
   );
 
   useEffect(() => {
-    if (probing || existingInstanceId || instanceId || creating) return;
+    if (probing || existingInstanceId || instanceId || creating || autoCreateAttemptedRef.current) return;
     if (!detectedBinary && !existingInstalled) return;
+    autoCreateAttemptedRef.current = true;
     void ensureInstance(detectedBinary);
   }, [probing, existingInstanceId, instanceId, creating, detectedBinary, existingInstalled, ensureInstance]);
 
@@ -1682,6 +2119,7 @@ function AntigravityConnectDialog({
   }, [createdInstanceId, entries, isAuthenticated, label, onConnected, persistInstance, saveName]);
 
   const handleClose = useCallback(() => {
+    cancelledRef.current = true;
     if (createdInstanceId && !completedRef.current && !isAuthenticated) {
       void persistInstance({
         operation: "remove",

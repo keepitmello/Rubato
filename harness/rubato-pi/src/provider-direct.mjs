@@ -24,6 +24,7 @@ import {
   withPickerIds,
   withSubAccountCopies,
 } from "./picker-catalog.mjs";
+import { withCustomModels } from "./custom-models.mjs";
 import { withOpenCodeKeychain } from "./opencode-keychain.mjs";
 import { withVertexKeychain } from "./vertex-keychain.mjs";
 import { wrapProviderStreams } from "./rubato-stream.mjs";
@@ -808,7 +809,10 @@ export async function directProviders({
   const hasSetupToken = setupTokenPresence ?? setupTokenPresenceReader({ ...setupOptions, found: foundSetupToken });
   store?.startProbes?.();
   const wrap = (provider) => wrapProviderStreams(
-    withSubAccountCopies(provider, { readStoredCredential, hasSetupToken: provider.id === "anthropic" && hasSetupToken }),
+    withCustomModels(
+      withSubAccountCopies(provider, { readStoredCredential, hasSetupToken: provider.id === "anthropic" && hasSetupToken }),
+      { env },
+    ),
     { speedIndexStore: store },
   );
 
