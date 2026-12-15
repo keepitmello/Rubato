@@ -124,6 +124,23 @@ describe("Rubato sidebar UI stability", () => {
     }
   });
 
+  it("opens the picker from the rail and dismisses it by keyboard or home selection", async () => {
+    await page.viewport(960, 480);
+    await using screen = await render(<AppSidebarLayout><main>Main</main></AppSidebarLayout>);
+    const projects = screen.container.querySelector<HTMLButtonElement>("[data-rubato-projects-button]")!;
+    await userEvent.click(projects);
+    const picker = () => document.querySelector<HTMLElement>("[data-rubato-project-picker]");
+    await vi.waitFor(() => expect(picker()?.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(picker()).toBeNull());
+    await userEvent.click(projects);
+    await vi.waitFor(() => expect(picker()).not.toBeNull());
+    await userEvent.click(picker()!.querySelector('[role="option"]')!);
+    await vi.waitFor(() => expect(picker()).toBeNull());
+    await userEvent.click(screen.container.querySelector('[aria-label="All projects"]')!);
+    expect(picker()).toBeNull();
+  });
+
   it("reserves rail width when clamping max sidebar width on drag and stored width restore", async () => {
     localStorage.setItem("chat_thread_sidebar_width", "500");
     await page.viewport(960, 800);
@@ -171,7 +188,7 @@ describe("Rubato sidebar UI stability", () => {
 
       const widths = [600, 767, 768, 920, 1280, 1440];
       const heights = [480, 640, 800];
-      const scales = ["0.9", "1", "1.2", "1.3"];
+      const scales = ["0.8", "0.9", "1", "1.2", "1.3", "1.5"];
 
       for (let step = 0; step < 40; step++) {
         const action = Math.floor(rand() * 6);
@@ -268,6 +285,7 @@ describe("Rubato sidebar UI stability", () => {
   it("keeps RubatoProjectPicker keyboard highlight valid on empty results and scrolled into view", async () => {
     await page.viewport(1280, 800);
     const chosen: Array<string | null> = [];
+    const moved = vi.fn();
     const projects = Array.from({ length: 25 }, (_, i) => ({
       projectKey: `env-1:proj-${i}`,
       displayName: `Project ${i}`,
@@ -291,7 +309,7 @@ describe("Rubato sidebar UI stability", () => {
             onChoose={(k) => chosen.push(k)}
             onRemove={() => {}}
             onAdd={() => {}}
-            onMove={() => {}}
+            onMove={moved}
             onAddProject={() => {}}
             onEditProjects={() => {}}
             onProjectSettings={() => {}}
@@ -312,6 +330,24 @@ describe("Rubato sidebar UI stability", () => {
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.click(screen.getByRole("button", { name: "load" }));
     await userEvent.click(input);
+    await userEvent.keyboard("{Enter}");
+    expect(chosen).toEqual(["env-1:proj-0"]);
+    chosen.length = 0;
+    await userEvent.clear(input);
+    const projectButtons = screen.container.querySelectorAll<HTMLElement>('[role="option"] > button:first-child');
+    const first = projectButtons[0]!;
+    const start = first.getBoundingClientRect();
+    const finish = projectButtons[2]!.getBoundingClientRect();
+    const point = { clientX: start.left + 20, clientY: start.top + 8, isPrimary: true };
+    dispatchPointer(first, "pointerdown", point);
+    dispatchPointer(document.documentElement, "pointermove", { ...point, clientY: point.clientY + 8 });
+    await nextFrames();
+    dispatchPointer(document.documentElement, "pointermove", { ...point, clientY: finish.top + 8 });
+    await nextFrames();
+    dispatchPointer(document.documentElement, "pointerup", { ...point, clientY: finish.top + 8 });
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledWith(projects[0].projectKey, projects[2].projectKey));
+    expect(chosen).toEqual([]);
+    await userEvent.type(input, "Project");
     await userEvent.keyboard("{Enter}");
     expect(chosen).toEqual(["env-1:proj-0"]);
 

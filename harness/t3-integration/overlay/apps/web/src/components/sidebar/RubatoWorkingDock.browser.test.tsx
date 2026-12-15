@@ -6,13 +6,20 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
+import "~/rubatoSectionScale.css";
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
-import { useProjects, useQuietThreadShells } from "../../state/entities";
+import { readLocalApi } from "../../localApi";
+import { useThreadActions } from "../../hooks/useThreadActions";
+import { readEnvironmentScope } from "../../state/session";
+import { threadTriagePermitted } from "../../state/use-orchestration-command";
+import { forkThread, threadCanFork } from "./rubatoThreadFork";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import { useStatusBoard } from "../../state/rubatoStatusBoard";
@@ -22,6 +29,11 @@ import { SidebarProvider } from "../ui/sidebar";
 import { __resetSidebarFoldsForTests } from "./rubatoSidebarFold";
 
 vi.mock("../../state/entities", { spy: true });
+vi.mock("../../localApi", { spy: true });
+vi.mock("../../hooks/useThreadActions", { spy: true });
+vi.mock("../../state/session", { spy: true });
+vi.mock("../../state/use-orchestration-command", { spy: true });
+vi.mock("./rubatoThreadFork", { spy: true });
 vi.mock("../../state/environments", { spy: true });
 vi.mock("../../hooks/useHandleNewThread", { spy: true });
 vi.mock("../../hooks/useThreadRouteTarget", { spy: true });
@@ -49,7 +61,7 @@ const running = (): EnvironmentThreadShell =>
     runtime: { status: "running", activeRunId: "run-1", activityStartedAt: new Date().toISOString() } as never,
   });
 
-async function renderSidebar() {
+async function renderSidebar(pinFirst = false) {
   const previous = getClientSettings();
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS });
   localStorage.setItem("t3code:sidebar:working-expanded", "true");
@@ -57,7 +69,9 @@ async function renderSidebar() {
   vi.mocked(useRubatoCompanion).mockReturnValue({ status: null, threadId: null, selectedId: null, companions: [] } as never);
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
   vi.mocked(useProjects).mockReturnValue([project]);
-  vi.mocked(useQuietThreadShells).mockReturnValue([running(), ...Array.from({ length: 40 }, (_, index) => idle(index))]);
+  const notes = Array.from({ length: 40 }, (_, index) => idle(index));
+  if (pinFirst) notes[0] = { ...notes[0]!, pinnedAt: new Date().toISOString() };
+  vi.mocked(useQuietThreadShells).mockReturnValue([running(), ...notes]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("idle-0")) });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
@@ -115,6 +129,126 @@ describe("Working docked at the bottom of the sidebar", () => {
         expect(dock.getBoundingClientRect().bottom).toBeLessThanOrEqual(settled!.getBoundingClientRect().top + 1);
       });
     } finally {
+      await screen[Symbol.asyncDispose]();
+      restore();
+    }
+  });
+
+  it("dispatches Pin, Archive and Fork from the hovered sidebar row", async () => {
+    const pinThread = vi.fn().mockResolvedValue({ _tag: "Success" });
+    const archiveThread = vi.fn().mockResolvedValue({ _tag: "Success" });
+    const copy = scopeThreadRef(ENV, ThreadId.make("forked"));
+    const source = scopeThreadRef(ENV, ThreadId.make("idle-0"));
+    vi.mocked(useThreadActions).mockReturnValue({ pinThread, archiveThread } as never);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(threadTriagePermitted).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[ENV, {
+      environment: { capabilities: {} }, settings: {}, providers: [],
+    } as never]]));
+    vi.mocked(threadCanFork).mockReturnValue(true);
+    vi.mocked(forkThread).mockResolvedValue(copy);
+    let choice = "pin";
+    const show = vi.fn(async (items: readonly { id: string; disabled?: boolean }[]) =>
+      items.find((item) => item.id === choice && !item.disabled)?.id ?? null,
+    );
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show }, dialogs: { confirm: async () => true } } as never);
+    const { screen, restore } = await renderSidebar();
+    try {
+      const row = screen.container.querySelector<HTMLElement>('[data-sidebar-row*="idle-0"]')!;
+      await userEvent.hover(row);
+      await userEvent.click(row, { button: "right" });
+      await vi.waitFor(() => expect(pinThread).toHaveBeenCalledWith(source));
+      choice = "archive";
+      await userEvent.click(row, { button: "right" });
+      await vi.waitFor(() => expect(archiveThread).toHaveBeenCalledWith(source, expect.any(Object)));
+      choice = "fork";
+      await userEvent.click(row, { button: "right" });
+      await vi.waitFor(() => expect(forkThread).toHaveBeenCalledWith(source));
+      await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(`/${ENV}/${copy.threadId}`));
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      restore();
+      for (const mock of [readLocalApi, threadCanFork, forkThread, useThreadActions, readEnvironmentScope, threadTriagePermitted, useServerConfigs]) {
+        vi.mocked(mock).mockRestore();
+      }
+    }
+  });
+
+  it("hides and restores home rows without filtering out pinned threads", async () => {
+    await page.viewport(1280, 800);
+    const { screen, restore } = await renderSidebar(true);
+    const hiddenKey = "rubato:home-hidden-projects:v1";
+    const previous = localStorage.getItem(hiddenKey);
+    try {
+      const rows = () => screen.container.querySelectorAll("[data-thread-item]");
+      const [first] = rows();
+      expect(first).toBeTruthy();
+      await userEvent.hover(first!);
+      const trigger = screen.container.querySelector('[aria-label="Projects in the list"]')!;
+      await userEvent.click(trigger);
+      const option = () => document.querySelector('[role="menuitemcheckbox"]')!;
+      await vi.waitFor(() => expect(option()?.textContent).toContain(project.title));
+      await userEvent.click(option());
+      await vi.waitFor(() => expect(rows().length).toBe(1));
+      expect(rows()[0]!.textContent).toContain("Notes 0");
+      await userEvent.click(option());
+      await vi.waitFor(() => expect(rows().length).toBe(41));
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      if (previous === null) localStorage.removeItem(hiddenKey);
+      else localStorage.setItem(hiddenKey, previous);
+      restore();
+    }
+  });
+
+  it("measures Working and the inbox through the dock wrappers during a real list drag", async () => {
+    const { screen, restore } = await renderSidebar();
+    const pointer = (target: EventTarget, type: string, clientY: number) => {
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 4, pointerType: "mouse", clientX: 80, clientY,
+      }));
+    };
+    try {
+      const working = screen.container.querySelector<HTMLElement>('[data-rubato-block-handle="working"]')!;
+      const pins = screen.container.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]')!;
+      const top = pins.getBoundingClientRect().top;
+      pointer(working, "pointerdown", working.getBoundingClientRect().top);
+      pointer(window, "pointermove", top);
+      await vi.waitFor(() => {
+        const line = document.querySelector<HTMLElement>(".cursor-grabbing.fixed > .bg-primary")!;
+        expect(line).not.toBeNull();
+        expect(Math.abs(line.getBoundingClientRect().top - top)).toBeLessThan(2);
+      });
+    } finally {
+      pointer(window, "pointercancel", 0);
+      await screen[Symbol.asyncDispose]();
+      restore();
+    }
+  });
+
+  it("scales row contents, never the drag targets or the dock viewport", async () => {
+    const { screen, restore } = await renderSidebar();
+    const root = document.documentElement;
+    const originalSize = root.style.fontSize;
+    try {
+      const dock = screen.container.querySelector<HTMLElement>("[data-rubato-working-dock]")!;
+      const row = dock.querySelector<HTMLElement>('[data-sidebar-parent="shelf:working"]')!;
+      const idle = screen.container.querySelector<HTMLElement>('[data-sidebar-row*="idle-0"]')!;
+      for (const font of [13, 18]) {
+        root.style.fontSize = `${font}px`;
+        for (const scale of [0.8, 1, 1.5]) {
+          root.style.setProperty("--rubato-scale-cards", String(scale));
+          await new Promise(requestAnimationFrame);
+          for (const item of [row, idle]) {
+            expect(item.closest("li")!.currentCSSZoom).toBeCloseTo(1);
+            expect(item.currentCSSZoom).toBeCloseTo(scale);
+          }
+          expect(dock.firstElementChild!.currentCSSZoom).toBeCloseTo(1);
+        }
+      }
+    } finally {
+      root.style.fontSize = originalSize;
+      root.style.removeProperty("--rubato-scale-cards");
       await screen[Symbol.asyncDispose]();
       restore();
     }

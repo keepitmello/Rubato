@@ -36,20 +36,6 @@ export const sectionScaleEdits = {
       '        {/* Rubato: per-part sizes and their hover shortcut (section-scale-edits.mjs). */}\n        <RubatoSectionScaleHost />\n        <BackgroundThreadAnnouncer />\n',
       'replace'],
   ],
-  // The thread list and the search results: each <li> is a row whose content
-  // zooms, so dnd-kit's translate on the <li> stays in window pixels.
-  'apps/web/src/components/Sidebar.tsx': [
-    ['import { attachSidebarTree } from "../lib/sidebarTree";\n',
-      'import { readSectionScales } from "./sidebar/rubatoSectionScale.logic";\n'],
-    ['                  id="sidebar-thread-search-results"\n',
-      '                  data-rubato-section="cards"\n'],
-    ['                  role="presentation"\n                  className={cn(\n                    "relative flex flex-col gap-px",\n',
-      '                  data-rubato-section="cards"\n'],
-    // The pinned label zooms with the cards; the drag stop under it follows.
-    ['(draggedGroup ? 0 : labelHeight * scale);',
-      '(draggedGroup ? 0 : labelHeight * scale * (readSectionScales(window.localStorage).cards / 100));',
-      'replace'],
-  ],
   'apps/web/src/components/chat/MessagesTimeline.tsx': [
     ['            data-assistant-citation-viewport="true"\n',
       '            data-rubato-section="messages"\n'],

@@ -25,23 +25,18 @@
 }
 
 /* The narrowed project's title and the Recent box above the thread list. */
-[data-rubato-scope-label] {
+[data-rubato-scope-label],
+[data-rubato-group-scope-label] {
   zoom: var(--rubato-scale-title, 1);
 }
 [data-rubato-recent] {
   zoom: var(--rubato-scale-recent, 1);
 }
 
-/* The sidebar's thread cards and section headers; each <li> is a sortable item. */
-[data-rubato-section="cards"] > li > * {
+/* The sidebar's thread cards and section headers. The dock's two presentation lists are
+ * layout containers, not cards. Zoom only inside the actual sortable rows. */
+:is([data-rubato-section="cards"], [data-rubato-row-list]) > li > :not([data-rubato-row-list], [data-rubato-scope-label], [data-rubato-group-scope-label], [data-rubato-recent]) {
   zoom: var(--rubato-scale-cards, 1);
-}
-/* The title and Recent are list items too (sidebar-blocks-edits.mjs) and keep their own parts. */
-[data-rubato-section="cards"] > li > [data-rubato-scope-label] {
-  zoom: var(--rubato-scale-title, 1);
-}
-[data-rubato-section="cards"] > li > [data-rubato-recent] {
-  zoom: var(--rubato-scale-recent, 1);
 }
 
 /* The home screen's project tabs (ProjectTab divides its drag offset back) and threads. */

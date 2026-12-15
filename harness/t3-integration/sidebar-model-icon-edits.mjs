@@ -14,28 +14,6 @@ export const sidebarModelIconOverlays = [
 // 원본 해시는 upstream.json targets 에 있다.
 
 export const sidebarModelIconEdits = {
-  'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
-    ['import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";\n',
-      'import { threadModelIcon } from "./rubatoThreadModelIcon";\n'],
-    [
-      '  const current = (\n    <ProviderInstanceIcon\n      driverKind={currentEntry.driverKind}',
-      '  const ModelIcon = threadModelIcon(currentEntry.driverKind, props.thread.modelSelection.model);\n  const current = ModelIcon ? (\n    <ModelIcon className="size-3.5 shrink-0 opacity-60" aria-hidden />\n  ) : (\n    <ProviderInstanceIcon\n      driverKind={currentEntry.driverKind}',
-      'replace',
-    ],
-    ['  const driverKind = providerEntry?.driverKind ?? null;\n',
-      '  const driverKind = providerEntry?.driverKind ?? null;\n  const TooltipModelIcon = threadModelIcon(driverKind, thread.modelSelection.model);\n',
-      'replace'],
-    [
-      '            <ProviderInstanceIcon\n              driverKind={driverKind}\n',
-      '            {TooltipModelIcon ? (\n              <TooltipModelIcon className="size-3 shrink-0 opacity-60" aria-hidden />\n            ) : (\n            <ProviderInstanceIcon\n              driverKind={driverKind}\n',
-      'replace',
-    ],
-    [
-      '              iconClassName="size-3 shrink-0 opacity-60"\n            />\n            <div className="min-w-0 truncate text-foreground/75">\n              {showInstanceBadge && providerEntry',
-      '              iconClassName="size-3 shrink-0 opacity-60"\n            />\n            )}\n            <div className="min-w-0 truncate text-foreground/75">\n              {showInstanceBadge && providerEntry',
-      'replace',
-    ],
-  ],
   'apps/web/src/components/ThreadCommandSubtitle.tsx': [
     ['import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";\n',
       'import { threadModelIcon } from "./sidebar/rubatoThreadModelIcon";\n'],
