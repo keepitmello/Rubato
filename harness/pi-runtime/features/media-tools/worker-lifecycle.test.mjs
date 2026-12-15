@@ -61,7 +61,8 @@ test("only the final completed assistant message is an answer", () => {
 	assert.equal(recovered.error, undefined);
 });
 
-for (const runner of [EGO_BROWSER_RUNNER, CUA_WORKER_RUNNER]) {
+// CUA now requires a controller handshake; its lifecycle is exercised in cua-v2-jobs.test.mjs.
+for (const runner of [EGO_BROWSER_RUNNER]) {
 	const skip = runner === CUA_WORKER_RUNNER && process.platform !== "darwin";
 	test(`${runner.split("/").at(-1)} rejects failure even when Pi exits zero`, { skip }, async (t) => {
 		const events = encode(end(final("Old commentary"), { role: "assistant", content: [], stopReason: "error", errorMessage: "fixture failure" }));
@@ -103,6 +104,15 @@ for (const runner of [EGO_BROWSER_RUNNER, CUA_WORKER_RUNNER]) {
 		assert.doesNotMatch(result.stderr, /must not execute/);
 	});
 }
+
+test("CUA never starts a pre-cancelled task or invokes the legacy Pi binary", async (t) => {
+	const f = fixture(t, 'throw new Error("must not execute");');
+	writeFileSync(f.prompt, JSON.stringify({ app: "TextEdit", prompt: "read" }));
+	writeFileSync(workerFiles(f.dir).stop, "");
+	const result = await run(t, CUA_WORKER_RUNNER, f);
+	assert.equal(result.result.stopped, true);
+	assert.doesNotMatch(result.stderr, /must not execute/);
+});
 
 test("stop also terminates a detached tool process before acknowledging", { skip: process.platform === "win32" }, async (t) => {
 	const f = fixture(t, `

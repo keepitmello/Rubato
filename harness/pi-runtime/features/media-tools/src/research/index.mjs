@@ -30,6 +30,9 @@ const webParameters = Type.Object({
 }, { additionalProperties: false });
 
 const computerUseParameters = Type.Object({
+	app: Type.String({ minLength: 1, maxLength: 128, description: "Exact name of the running target application." }),
+	window_title: optionalString("Exact window title when multiple windows are open."),
+	edit_draft: Type.Optional(Type.Boolean({ description: "Request only user-authorized reversible local draft editing. Otherwise read-only." })),
 	prompt: Type.String({
 		minLength: 1, maxLength: 32_000,
 		description: "Complete native desktop app task (macOS or Windows): target app/window, desired end state, allowed mutations, and what verified state or data to return. Never authorize irreversible actions (purchases, deletions, sending messages) unless the user asked.",
@@ -39,7 +42,7 @@ const computerUseParameters = Type.Object({
 		"main", "light",
 	)),
 	model: optionalString("Explicit provider/model ID override. Leave unset unless the user named a specific model; use 'tier' instead."),
-	continue_id: optionalString("Job ID of a previous computer_use run in this conversation to continue in the same worker session and CUA window context."),
+	continue_id: optionalString("Job ID of a previous computer_use run in this conversation to continue from its verified milestone, with fresh window binding."),
 	effort: Type.Optional(choiceDesc(
 		"Explicit thinking/effort override. Leave unset to follow the chosen tier and Settings > Models.",
 		"off", "minimal", "low", "medium", "high", "xhigh", "max",
@@ -176,7 +179,7 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`
 						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.`
-							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions. To stop before taking over the UI directly via CLI, call ${WORKER_STOP} with this id. After it finishes, pass this id as continue_id for follow-up steps in the same worker session.` : "") }],
+							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions. Call ${WORKER_STOP} with this id to stop. After verified completion use continue_id for follow-up steps.` : "") }],
 					details: { ...job, status: "running" },
 				};
 			} catch (error) {
@@ -201,7 +204,7 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		"Run a web research or browser automation task asynchronously on the configured browser backend (Aside or built-in ego lite worker). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native desktop apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. Choose 'tier' ('main' default, or 'light' for quick checks) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a tiny follow-up tweak or stuck page after stopping a worker, you may also take over directly via CLI.",
 		webParameters));
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
-		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' ('main' default, or 'light' for a quick read or toggle) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
+		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' ('main' default, or 'light' for a quick read or toggle) instead of guessing raw model IDs. Pass continue_id from a prior run for a fresh observation after verified completion. External actions and foreground takeover are not supported.",
 		computerUseParameters));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",

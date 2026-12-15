@@ -17,9 +17,7 @@ import {
 	resolveComputerUseCandidates,
 } from "./src/research/computer-use-config.mjs";
 import {
-	buildCuaWorkerSystemPrompt,
 	buildWorkerEnv,
-	resolveCuaCanonicalSkill,
 } from "./src/research/cua-worker-run.mjs";
 import {
 	BROWSER_AGENT,
@@ -154,10 +152,6 @@ test("computer-use status service and parallel job session isolation work end-to
 		const readBack = readComputerUseSettings({ configPath, platform: "darwin" });
 		assert.equal(readBack.supported, true);
 
-		// Prompt embeds unique session label
-		const sysPrompt = buildCuaWorkerSystemPrompt("cua-alpha");
-		assert.match(sysPrompt, /"session":"cua-alpha"/);
-
 		if (process.platform === "darwin") {
 			const allocPath = join(dir, "agent-allocation.json");
 			writeFileSync(allocPath, JSON.stringify({
@@ -198,8 +192,8 @@ test("computer-use status service and parallel job session isolation work end-to
 
 				// Run two computer_use tasks in parallel -> distinct session labels
 				const [r1, r2] = await Promise.all([
-					jobs.run(COMPUTER_USE, { prompt: "Check Notes", tier: "main" }, dir),
-					jobs.run(COMPUTER_USE, { prompt: "Check Calendar", tier: "light" }, dir),
+					jobs.run(COMPUTER_USE, { app: "Notes", prompt: "Check Notes", tier: "main" }, dir),
+					jobs.run(COMPUTER_USE, { app: "Notes", prompt: "Check Calendar", tier: "light" }, dir),
 				]);
 				assert.equal(launched.length, 2);
 				assert.equal(launched[0].args[0], CUA_WORKER_RUNNER);
@@ -305,7 +299,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 			assert.ok(egoSpread.args.includes("--fallback-models=anthropic/claude-sonnet-5-5@high,openai-codex/gpt-6.2-sol@high"));
 
 			if (computerUseSupportedOnPlatform()) {
-				const cuaSpread = await prepareResearch(COMPUTER_USE, { prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
+				const cuaSpread = await prepareResearch(COMPUTER_USE, { app: "Notes", prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
 				assert.ok(cuaSpread.args.includes("--model=anthropic/claude-sonnet-5-5"));
 				assert.ok(!cuaSpread.args.some((arg) => arg.includes("agy/")));
 			}
@@ -390,40 +384,3 @@ test("computerUseSupportedOnPlatform enables macOS and Windows and buildWorkerEn
 	assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
 	assert.equal(winEnv.PATH, undefined);
 });
-
-test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps Rubato behavioral contract", () =>
-	withTempDir((dir) => {
-		const skillFile = join(dir, "SKILL.md");
-		writeFileSync(
-			skillFile,
-			"---\nname: cua-driver\ndescription: test\n---\n\n# Canonical Cua Skill\nUse run_steps with observe:{}.\n",
-			"utf8",
-		);
-		const resolved = resolveCuaCanonicalSkill({ env: { CUA_DRIVER_SKILL_PATH: skillFile }, platform: "darwin" });
-		assert.ok(resolved);
-		assert.equal(resolved.path, skillFile);
-		assert.doesNotMatch(resolved.content, /^---/);
-		assert.match(resolved.content, /# Canonical Cua Skill/);
-
-		const macPrompt = buildCuaWorkerSystemPrompt("cua-test-1", new Date(), {
-			platform: "darwin",
-			env: { CUA_DRIVER_SKILL_PATH: skillFile },
-		});
-		assert.doesNotMatch(macPrompt, /cua-driver call <tool> --json/);
-		assert.match(macPrompt, /"session":"cua-test-1"/);
-		assert.match(macPrompt, /# Canonical Cua Skill/);
-		assert.match(macPrompt, /Use run_steps with observe/);
-		assert.match(macPrompt, /SecurityAgent/);
-		assert.match(macPrompt, /window_id/);
-		assert.match(macPrompt, /CuaDriver\.app/);
-
-		// Windows prompt uses Windows daemon instructions and cleanly falls back when SKILL.md is absent
-		const winPrompt = buildCuaWorkerSystemPrompt("cua-win-1", new Date(), {
-			platform: "win32",
-			cuaSkill: null,
-		});
-		assert.match(winPrompt, /Windows computer-use worker/);
-		assert.match(winPrompt, /cua-driver\.exe/);
-		assert.match(winPrompt, /get_guide/);
-		assert.doesNotMatch(winPrompt, /CuaDriver\.app/);
-	}));

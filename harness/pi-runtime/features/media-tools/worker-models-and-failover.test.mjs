@@ -238,13 +238,13 @@ test("prepareResearch carries continue_id worker session context and parseAsideS
 		}));
 
 		if (process.platform === "darwin") {
+			await assert.rejects(prepareResearch(COMPUTER_USE, { app: "Notes", prompt: "Read", continue_id: prevId }, root, nextDir), /Agy/);
+			writeFileSync(workerFiles(prevDir).result, JSON.stringify({ backend: "cua", ok: true, session: "cua-prev" }));
 			const prepared = await prepareResearch(COMPUTER_USE, {
-				prompt: "Send one more message",
-				continue_id: prevId,
+				app: "Notes", model: "fixture/eco", prompt: "Read", continue_id: prevId,
 			}, root, nextDir);
-			assert.ok(prepared.args.includes("cua-prev"));
-			assert.ok(prepared.args.includes(`--agy-session-id=agy-sess-99`));
-			assert.ok(prepared.args.includes(`--model=agy/gemini-4-neon`));
+			assert.ok(!prepared.args.includes("cua-prev"));
+			assert.ok(!prepared.args.some((value) => /session-file|agy-session-id/.test(value)));
 		}
 
 		const steps = parseAsideStderrToProgress("Aside session: abc12345\n▸ navigate https://example.com\n• click Submit\n");

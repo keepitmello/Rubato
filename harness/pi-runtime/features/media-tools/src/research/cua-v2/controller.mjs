@@ -84,7 +84,7 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			emitProgress("acting", index + 1, plan.steps.length);
 			if (step.wait_for) {
 				const until = Math.min(deadline, clock() + (step.timeout_ms ?? 3000));
-				const waitSignal = AbortSignal.any([planSignal, AbortSignal.timeout(until - clock())]);
+				const waitSignal = AbortSignal.any([planSignal, AbortSignal.timeout(Math.max(0, until - clock()))]);
 				for (const ms of [150, 300, 600, 900]) {
 					if (evaluatePostcondition(state, step.wait_for) === "satisfied" || clock() + ms >= until) break;
 					await delay(ms, undefined, { signal: waitSignal });
@@ -146,7 +146,10 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			} catch (error) {
 				blocker = error.message;
 				throw error;
-			} finally { busy = false; }
+			} finally {
+				busy = false;
+				if (!answer && !blocker) emitProgress("planning");
+			}
 		},
 		finish() { check(); return !pending && !blocker ? answer : undefined; },
 	};

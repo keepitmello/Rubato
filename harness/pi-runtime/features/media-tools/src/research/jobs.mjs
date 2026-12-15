@@ -75,8 +75,8 @@ import {
 	normalizeComputerUseTier,
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
-import { formatWorkerCandidateSpec } from "./worker-models.mjs";
-import { parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
+import { isAgyModel, formatWorkerCandidateSpec } from "./worker-models.mjs";
+import { readCuaCheckpoint, requestWorkerStop, parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
@@ -241,8 +241,16 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		if (typeof params.continue_id === "string" && params.continue_id.trim() && !resumed) {
 			throw new Error(`Cannot continue computer_use worker "${params.continue_id.trim()}": finished computer_use worker session not found.`);
 		}
+		const previous = resumed && json(workerFiles(resumed.prevDir).result);
+		if (isAgyModel(resumed?.model) || resumed?.agySessionId) throw new Error("Agy desktop continuations are unsupported; start a new Pi task");
+		const prior = resumed && readCuaCheckpoint(resumed.prevDir);
+		if (resumed && (previous.backend !== "cua" || !previous.ok || previous.uncertain || prior?.pending || prior?.unresolved)) {
+			throw new Error("Cannot continue an unverified desktop task; inspect the previous outcome first");
+		}
+		const app = params.app?.trim();
+		if (!app || app.length > 128 || /[\r\n]/.test(app)) throw new Error("Specify the exact target app name in app");
 		const promptFile = join(run, "prompt.md");
-		writeFileSync(promptFile, prompt, { mode: 0o600 });
+		writeFileSync(promptFile, JSON.stringify({ prompt, app, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
@@ -253,18 +261,14 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 			explicitModel: explicitModel || undefined,
 			explicitEffort,
 		});
-		const candidates = !explicitModel && resumed?.model
-			? [
-				{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find((c) => c.model === resumed.model)?.effort ?? null },
-				...baseCandidates.filter((c) => c.model !== resumed.model),
-			]
-			: baseCandidates;
+		const candidates = baseCandidates;
+		if (!candidates.length) throw new Error("No eligible Pi desktop model. Agy does not support isolated desktop tools.");
 		const model = candidates[0]?.model || undefined;
 		const effort = candidates[0]?.effort || explicitEffort || DEFAULT_COMPUTER_USE_THINKING;
 		const fallbackModels = !explicitModel && candidates.length > 1
 			? candidates.slice(1).map(formatWorkerCandidateSpec).filter(Boolean).join(",")
 			: "";
-		const session = resumed?.cuaSession || `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
+		const session = `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
 		const workerNode = resolveWorkerNode();
 		return {
 			command: workerNode.command,
@@ -276,8 +280,6 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 				"--tier", tier,
 				...opt("model", model),
 				...opt("fallback-models", fallbackModels),
-				...opt("session-file", resumed?.sessionFile),
-				...opt("agy-session-id", resumed?.agySessionId),
 				...opt("effort", effort),
 			],
 			recovery: { backend: "cua", tier, session, model, effort },
@@ -555,7 +557,12 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			};
 		}
 		if (job.name === COMPUTER_USE || job.backend === "cua") {
-			const result = cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
+			const checkpoint = readCuaCheckpoint(job.dir);
+			const files = workerFiles(job.dir);
+			if (checkpoint?.pending || checkpoint?.unresolved) return { ok: false, backend: "cua", uncertain: true,
+				error: "Uncertain desktop effect; inspect before retrying" };
+			if (existsSync(files.stop)) return { ok: false, backend: "cua", stopped: true, error: "Desktop task stopped" };
+			const result = cuaWorkerResult(existsSync(files.result) ? files.result : stdout(job), () => ended?.code === 0 || !ended);
 			if (result.ok) {
 				const response = at(job, "response.md");
 				writeFileSync(response, result.answer, { mode: 0o600 });
@@ -775,12 +782,15 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					jobs.delete(id);
 					// A browser task nobody waits for should not keep running; an Outpost request
 					// may already be sent, so it finishes on its own receipt.
-					if ((name === BROWSER_AGENT || name === COMPUTER_USE) && job.pid) {
+					if (name === COMPUTER_USE) requestWorkerStop(dir);
+					else if (name === BROWSER_AGENT && job.pid) {
 						try { process.kill(process.platform === "win32" ? job.pid : -job.pid); } catch { /* already gone */ }
 					}
 					fail(signal.reason);
 				}, { once: true });
 			});
+			// Abort can settle the waiter while mirror startup is still awaiting I/O.
+			void outcome.catch(() => {});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
 				await notifyMirror("session-start", {
@@ -792,8 +802,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
 				});
 			}
-			jobs.set(id, job);
-			watch();
+			if (waiters.has(id)) { jobs.set(id, job); watch(); }
 			return outcome;
 		},
 	};
