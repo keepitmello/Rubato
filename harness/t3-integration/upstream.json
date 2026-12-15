@@ -263,6 +263,7 @@
     "apps/mobile/src/features/threads/thread-list-items.tsx": "1775792a06893b3833e10d613391a7d0a52d394178d9327a4acf8e28a863c01e",
     "apps/mobile/src/features/threads/ThreadSettingsRows.shared.tsx": "94162a8d87c5c9756a1834589ef91cb8781b36301a938b126bb8e7ae8d7abd05",
     "apps/mobile/src/features/threads/ComposerCommandPopover.tsx": "23ac20d2ca31725b696827cdbc38a607f12eb3fe3965f7432f476b488f55f67a",
+    "apps/mobile/src/features/threads/thread-handoff-row.tsx": "0e984cc6d585b1c6ac6a13c579a65369c438281f0e342071831f2fe32604409a",
     "apps/mobile/package.json": "412b701a8334b9ea972e162f38299b7007869c1e0b1afe249d541db0a20f621b",
     "third-party-licenses.config.json": "27d31fbb96d1a06a5dd6c49fc1907441c9f021d9b8624d557eb48a9af3f83224",
     "apps/mobile/src/features/agent-awareness/remoteRegistration.ts": "a7becfb77150202c764a76b189771359e08e70d99ece024312e6dee2b1cdab43",

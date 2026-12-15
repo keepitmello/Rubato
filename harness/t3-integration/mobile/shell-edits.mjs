@@ -670,5 +670,19 @@ export const shellEdits = {
       'replace',
     ],
   ],
+  // Context handoff endpoints pass the model slug so Rubato/Antigravity models draw their
+  // maker's logo instead of the generic harness mark.
+  'apps/mobile/src/features/threads/thread-handoff-row.tsx': [
+    [
+      '        <ProviderInstanceIcon\n          provider={provider.driver}\n          iconUrl={provider.iconUrl}\n',
+      '        <ProviderInstanceIcon\n          provider={provider.driver}\n          iconUrl={provider.iconUrl}\n          model={props.model}\n',
+      'replace',
+    ],
+    [
+      '        <ProviderIcon\n          provider={provider?.driver ?? props.instanceId}\n          iconUrl={provider?.iconUrl}\n',
+      '        <ProviderIcon\n          provider={provider?.driver ?? props.instanceId}\n          iconUrl={provider?.iconUrl}\n          model={props.model}\n',
+      'replace',
+    ],
+  ],
   // Rubato stays expanded by default in Thread settings, alongside the built-in harnesses.
 };
