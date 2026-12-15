@@ -1,3 +1,4 @@
+import { workerProcessCleanup } from "../worker-control.mjs";
 import { actionRequest } from "./actions.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -14,7 +15,18 @@ export function normalizeDriverResult(result) {
 	return { data, image, requiresReadback, effect: effects.has(effect) ? effect : "unknown", failed: !!result.isError || data?.ok === false };
 }
 
-export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], session, signal }) {
+// The SDK ends stdin first. On Windows a hard kill of just the parent at
+// the SDK's two-second deadline could orphan the MCP-owned runtime.
+export async function closeDriverTransport(client, transport, { platform = process.platform, timers = globalThis, cleanup = workerProcessCleanup } = {}) {
+	const pid = transport.pid;
+	if (platform !== "win32" || !pid) return client.close();
+	const terminateTree = cleanup({ pid }, { platform });
+	const watchdog = timers.setTimeout(terminateTree, 1750);
+	try { await client.close(); }
+	finally { timers.clearTimeout(watchdog); }
+}
+
+export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], session, signal, platform = process.platform }) {
 	const client = new Client({ name: "rubato-computer-use", version: "2" });
 	const transport = new StdioClientTransport({ command: executable, args, stderr: "ignore" });
 	let connected = false, calls = 0;
@@ -116,6 +128,6 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 		async endSession() {
 			if (connected) await call("end_session", {}, { timeout: 2000, signal: undefined });
 		},
-		async close() { connected = false; await client.close(); },
+		async close() { connected = false; baseline = undefined; await closeDriverTransport(client, transport, { platform }); },
 	};
 }

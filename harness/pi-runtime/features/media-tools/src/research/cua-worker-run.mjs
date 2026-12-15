@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lightweight ephemeral macOS computer-use worker backed by Cua Driver (`cua-driver`).
+// Lightweight ephemeral macOS and Windows computer-use worker backed by Cua Driver (`cua-driver`).
 // Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
 // so native GUI loops stay isolated from the parent conversation's context window.
 // Output is a single JSON object on stdout for jobs.mjs to consume.
@@ -22,7 +22,7 @@ import {
 	readComputerUseSettings,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel } from "./ego-browser-run.mjs";
-import { uncertainDesktopResult, unresolvedSibling, saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
+import { workerProcessCleanup, uncertainDesktopResult, unresolvedSibling, saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
 import {
 	isAgyModel, isZeroTurnFailoverError,
 	parseWorkerCandidateSpec,
@@ -60,17 +60,18 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		"--system-prompt", STATIC_PROMPT, "--model", model, "--thinking", desktopEffort(model, effort), "--mode", "json", "--print"];
 	signal.throwIfAborted();
 	const child = spawn(worker.command, args, { cwd, env: clean, stdio: ["pipe", "pipe", "pipe", "ipc"], serialization: "json" });
+	const terminate = process.platform === "win32" ? workerProcessCleanup(child) : signal => child.kill(signal);
 	let cold = false;
 	let lastCheckpoint = controller.checkpoint, epoch, visualHistory = false, ready, active, lastId = 0, turns = 0, failure, killTimer;
 	const seenInspects = new Set();
 	let line = "", stderr = Buffer.alloc(0);
 	const usage = {};
 	function stop(reason) {
-		if (killTimer) return;
+		if (killTimer || cold) return;
 		failure = reason;
 		controller.cancel(reason);
-		child.kill();
-		killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+		terminate();
+		killTimer = setTimeout(() => terminate("SIGKILL"), 3000);
 	}
 	const abort = () => stop("Worker stopped");
 	const timer = setTimeout(() => stop("Desktop handshake timed out"), 15_000);
@@ -90,8 +91,8 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		active = Promise.resolve().then(() => controller.handleRequest(msg, kind => {
 			if (kind === "cold") {
 				cold = true;
-				child.kill();
-				killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+				terminate();
+				killTimer = setTimeout(() => terminate("SIGKILL"), 3000);
 			} else if (!cold && child.connected) child.send({ v: 1, kind, id: msg.id }, error => { if (error && !cold) abort(); });
 		})).then((content) => {
 			if (cold) { epoch = controller.resumeData; return; }
@@ -100,8 +101,8 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 			const verified = controller.checkpoint;
 			if (msg.tool === "act" && verified !== lastCheckpoint && execution.resetAtCheckpoint({ verified, unresolved: controller.unresolved })) {
 				epoch = controller.resumeData;
-				child.kill();
-				killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
+				terminate();
+				killTimer = setTimeout(() => terminate("SIGKILL"), 3000);
 				return;
 			}
 			const route = msg.tool === "inspect" ? (msg.args.zoom ? "zoom" : msg.args.regions ? "regions" : "ax") : undefined;

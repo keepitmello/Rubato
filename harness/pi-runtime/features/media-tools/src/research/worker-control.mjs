@@ -70,15 +70,16 @@ export function watchWorkerStop(dir, stop) {
 
 // Pi's bash tools use detached process groups. Killing only Pi's group can leave
 // a tool running after a forced stop, so retain its descendants before it exits.
-export function workerProcessCleanup(child) {
+export function workerProcessCleanup(child, { platform = process.platform, exec = execFileSync } = {}) {
 	const descendants = new Set();
 	return (signal = "SIGTERM") => {
-		if (!child.pid) return;
-		if (process.platform === "win32") {
+		if (!Number.isInteger(child.pid) || child.pid <= 0) return;
+		if (platform === "win32") {
+			if (child.exitCode != null || child.signalCode != null) return;
 			try {
-				execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+				exec(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
 					["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5_000 });
-			} catch { /* already exited */ }
+			} catch { child.kill?.(signal); }
 			return;
 		}
 		if (signal === "SIGTERM") {

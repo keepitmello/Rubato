@@ -4,8 +4,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { actionGuard, rematch, evaluatePostcondition, projectObservation, redactObservation, resolveReference } from "./observation.mjs";
 
-export async function acquireDesktopLease({ lockPath, signal, onWaiting }) {
-	const { DatabaseSync } = await import("node:sqlite");
+export async function acquireDesktopLease({ lockPath, signal, onWaiting, loadSQLite = () => import("node:sqlite") }) {
+	const { DatabaseSync } = await loadSQLite();
+	if (typeof DatabaseSync !== "function") throw new Error("Desktop ownership requires node:sqlite");
 	const db = new DatabaseSync(lockPath);
 	try {
 		db.exec("PRAGMA busy_timeout = 0");
@@ -20,6 +21,7 @@ export async function acquireDesktopLease({ lockPath, signal, onWaiting }) {
 				await sleep(125, undefined, { signal });
 			}
 		}
+		if (!db.isOpen || !db.isTransaction) throw new Error("SQLite lease cannot be verified");
 		return { get held() { return db.isOpen && db.isTransaction; }, release() { if (db.isOpen) db.close(); } };
 	} catch (error) { db.close(); throw error; }
 }
@@ -38,7 +40,8 @@ function intent(target, state, control, step) {
 	const destination = /^[\p{L}\p{N} ._-]{1,48}$/u.test(app ?? "") ? app : "Desktop";
 	const effect = /^(send|post|publish|delete|submit|save|pay|전송|게시|삭제|제출|저장|결제)$/i.test(control.name) ? ` · ${control.name}` : "";
 	const actionDigest = fingerprint([targetDigest, route, step]);
-	const role = /^(AX)?(Button|TextArea|TextField|Tab|RadioButton|List)$/.test(control.role) ? control.role : "control";
+	const role = /^(AX)?(TextArea|TextField)$/.test(control.role) ? "text field" :
+		/^(AX)?(Button|Tab|RadioButton|List)$/.test(control.role) ? "control" : "item";
 	return { targetDigest, actionDigest, kind: step.op,
 		redactedSummary: `${destination} · ${step.op} · ${role}${effect} · ${route}${step.text ? ` · ${step.text.length} characters` : ""}` };
 }
@@ -141,8 +144,8 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
 			const action = { id: randomUUID(), kind: step.op, startedAt: wall(), generation: approved?.generation ?? completed.length + 1,
-				redactedSummary: intent(target, fresh, control, step).redactedSummary };
-			if (expected !== undefined && expected !== control.value && Number.isInteger(target.pid)) {
+				redactedSummary: target ? intent(target, fresh, control, step).redactedSummary : step.op };
+			if (expected !== undefined && expected !== control.value && Number.isInteger(target?.pid)) {
 				action.readback = { pid: target.pid, window: target.window_id,
 					context: fingerprint([target.app, target.bundleId, target.title, fresh.context]),
 					identity: fingerprint(control.identity), expected: fingerprint(expected) };
