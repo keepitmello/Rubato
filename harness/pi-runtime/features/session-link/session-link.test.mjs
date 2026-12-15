@@ -437,7 +437,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(high\)/);
   assert.match(injected.content[0].text, /- Light models: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(low\)/);
-  assert.match(injected.content[0].text, /- Browser & Desktop: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\)/);
+  assert.match(injected.content[0].text, /- Browser & Desktop: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(low\)/);
   assert.doesNotMatch(injected.content[0].text, /- Team owner:|- Subagent main:/);
 
   // 3. Agent & team_create now pass.
