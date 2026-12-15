@@ -4,8 +4,10 @@ import {
   addedContent,
   applyRecommendedSkillModel,
   chatPrompt,
+  filterDefaultLadderToCatalogue,
   projectForStore,
   recommendedSkillModels,
+  resolveDreamCatalogueSlug,
 } from "./RubatoMemorySettings.logic";
 
 describe("addedContent", () => {
@@ -112,6 +114,42 @@ describe("recommendedSkillModels", () => {
       { model: "openai-codex/gpt-6.1-sol", reasoning: "medium" },
       { model: "anthropic/claude-sonnet-5-5", reasoning: "high" },
     ]);
+  });
+});
+
+describe("filterDefaultLadderToCatalogue", () => {
+  const catalogue = [
+    { slug: "agy/gemini-4-neon" },
+    { slug: "xai/grok-4.7" },
+    { slug: "openai-codex/gpt-6.2-sol" },
+  ];
+
+  it("keeps only models in the live catalogue and maps canonical AGY aliases to the live slug", () => {
+    expect(resolveDreamCatalogueSlug("agy/main/gemini-4-neon", catalogue)).toBe("agy/gemini-4-neon");
+    expect(resolveDreamCatalogueSlug("anthropic/claude-haiku-5-5", catalogue)).toBeNull();
+    expect(
+      filterDefaultLadderToCatalogue(
+        [
+          { model: "b-ai/deepseek-v4.1-flash", reasoning: "medium" },
+          { model: "xai/grok-4.7", reasoning: "medium" },
+          { model: "agy/main/gemini-4-neon", reasoning: "low" },
+          { model: "anthropic/claude-haiku-5-5", reasoning: "off" },
+        ],
+        catalogue,
+      ),
+    ).toEqual([
+      { model: "xai/grok-4.7", reasoning: "medium" },
+      { model: "agy/gemini-4-neon", reasoning: "low" },
+    ]);
+  });
+
+  it("falls back to the first available catalogue model when no default matches", () => {
+    expect(
+      filterDefaultLadderToCatalogue(
+        [{ model: "anthropic/claude-haiku-5-5", reasoning: "off" }],
+        catalogue,
+      ),
+    ).toEqual([{ model: "agy/gemini-4-neon", reasoning: null }]);
   });
 });
 

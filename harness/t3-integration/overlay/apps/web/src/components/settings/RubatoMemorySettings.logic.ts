@@ -2,6 +2,70 @@ import type { DreamModel, DreamReasoning, DreamRunDetail, MemoryStoreSummary } f
 
 export type SkillModelStage = "find" | "draft";
 
+function normalizedLeaf(slug: string): string {
+  const trimmed = slug.trim();
+  const slash = trimmed.indexOf("/");
+  if (slash <= 0) return trimmed.toLowerCase();
+  const provider = trimmed.slice(0, slash).toLowerCase();
+  const rest = trimmed.slice(slash + 1);
+  if (provider === "agy") {
+    const inner = rest.lastIndexOf("/");
+    return (inner >= 0 ? rest.slice(inner + 1) : rest).toLowerCase();
+  }
+  return rest.toLowerCase();
+}
+
+function slugsMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  const pa = a.trim().split("/")[0]?.toLowerCase() ?? "";
+  const pb = b.trim().split("/")[0]?.toLowerCase() ?? "";
+  return pa === pb && normalizedLeaf(a) === normalizedLeaf(b);
+}
+
+/**
+ * Resolve a dream/title model slug against the live available model catalogue.
+ * Maps canonical aliases (such as `agy/main/gemini-4-neon`) to the live catalogue slug, or returns
+ * `null` when no matching model exists in the current catalogue.
+ */
+export function resolveDreamCatalogueSlug(
+  slug: string,
+  catalogue: ReadonlyArray<{ readonly slug: string }>,
+): string | null {
+  const exact = catalogue.find((item) => item.slug === slug);
+  if (exact) return exact.slug;
+  const matches = catalogue.filter((item) => slugsMatch(slug, item.slug));
+  if (matches.length === 0) return null;
+  const preferred =
+    matches.find((item) => !/-sub\d*$/i.test(item.slug) && !/\/sub\d*\//i.test(item.slug))
+    ?? matches[0];
+  return preferred?.slug ?? null;
+}
+
+/**
+ * Filter an auto-default title or dream ladder strictly to models present in the live catalogue so
+ * default rows never show models absent from the user's available list. When `catalogue` is empty
+ * (not loaded yet), returns `ladder` unchanged; if filtering removes every default while the
+ * catalogue has models, falls back to the first available model in `catalogue`.
+ */
+export function filterDefaultLadderToCatalogue(
+  ladder: readonly DreamModel[],
+  catalogue: ReadonlyArray<{ readonly slug: string }>,
+): readonly DreamModel[] {
+  if (catalogue.length === 0) return ladder;
+  const kept: DreamModel[] = [];
+  const seen = new Set<string>();
+  for (const entry of ladder) {
+    const resolved = resolveDreamCatalogueSlug(entry.model, catalogue);
+    if (!resolved || seen.has(resolved)) continue;
+    seen.add(resolved);
+    kept.push({ model: resolved, reasoning: entry.reasoning });
+  }
+  if (kept.length === 0 && catalogue[0]) {
+    kept.push({ model: catalogue[0].slug, reasoning: null });
+  }
+  return kept;
+}
+
 export interface RecommendedSkillModel {
   readonly providerLabel: string;
   readonly model: string;

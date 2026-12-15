@@ -7,7 +7,8 @@ import {
   Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle,
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
-import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { DreamModelsEditor, useReadyEnvironmentId, useRubatoModels } from "./RubatoMemorySettings";
+import { filterDefaultLadderToCatalogue } from "./RubatoMemorySettings.logic";
 import { RubatoSkillProposalNotice } from "./RubatoSkillProposals";
 
 // Once per device: the first time the app is open on a connected Mac, say what the dream is and let
@@ -20,12 +21,19 @@ export function RubatoMemoryIntro() {
   const navigate = useNavigate();
   const [seen, setSeen] = useState(() => window.localStorage.getItem(SEEN_KEY) === "1");
   const [models, setModels] = useState<readonly DreamModel[] | null>(null);
+  const [customModels, setCustomModels] = useState(false);
+  const catalogue = useRubatoModels();
 
   useEffect(() => {
     if (seen || environmentId === null) return;
     let cancelled = false;
     rubatoMemory.status(environmentId).then(
-      (status) => { if (!cancelled) setModels(status.models); },
+      (status) => {
+        if (!cancelled) {
+          setModels(status.models);
+          setCustomModels(Boolean(status.customModels));
+        }
+      },
       // No memory route on this connection (an older server, a remote browser): nothing to introduce.
       () => {},
     );
@@ -39,6 +47,7 @@ export function RubatoMemoryIntro() {
   const change = (next: readonly DreamModel[]) => {
     const previous = models;
     setModels(next);
+    setCustomModels(true);
     rubatoMemory
       .config(environmentId, { models: next.map((entry) => (entry.reasoning ? { model: entry.model, reasoning: entry.reasoning } : { model: entry.model })) })
       .catch((cause: unknown) => {
@@ -50,6 +59,7 @@ export function RubatoMemoryIntro() {
   // The first-run wizard owns the screen until it is done.
   if (pathname.startsWith("/welcome")) return null;
   if (seen || models === null) return <RubatoSkillProposalNotice />;
+  const effectiveModels = customModels ? models : filterDefaultLadderToCatalogue(models, catalogue);
   return (
     <>
       <RubatoSkillProposalNotice />
@@ -67,7 +77,7 @@ export function RubatoMemoryIntro() {
           <p className="mb-1 text-sm text-muted-foreground">
             Pick the models the dream may use. Keep one you have an account for at the top.
           </p>
-          <DreamModelsEditor models={models} onChange={change} />
+          <DreamModelsEditor models={effectiveModels} onChange={change} />
         </DialogPanel>
         <DialogFooter>
           <Button

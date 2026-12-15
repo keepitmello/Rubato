@@ -187,6 +187,77 @@ export function recommendedEntryForModel(
   return list.find((entry) => modelKeysMatch(entry.model, slug));
 }
 
+/**
+ * Resolve an allocation entry slug against the user's live available model catalogue.
+ * Returns the exact live slug (mapping canonical `agy/main/<id>` to the live AGY slug when present)
+ * or `null` when the model is not available in the current catalogue.
+ */
+export function resolveCatalogueSlug(
+  slug: string,
+  models: readonly { readonly slug: string }[],
+): string | null {
+  const exact = models.find((m) => m.slug === slug);
+  if (exact) return exact.slug;
+  const matches = models.filter((m) => modelKeysMatch(slug, m.slug));
+  if (matches.length === 0) return null;
+  const preferred =
+    matches.find((m) => !/-sub\d*$/i.test(m.slug) && !/\/sub\d*\//i.test(m.slug))
+    ?? matches[0];
+  return preferred?.slug ?? null;
+}
+
+/**
+ * Filter upstream default pools strictly to models present in the live catalogue so auto-defaults
+ * never show models missing from the user's current model list. When `models` is empty (catalogue
+ * not yet loaded), returns `defaults` unchanged.
+ */
+export function filterDefaultsToCatalogue(
+  defaults: Allocation,
+  models: readonly { readonly slug: string }[],
+): Allocation {
+  if (models.length === 0) return defaults;
+  const filterSeat = (seat: AllocationSeat | null): AllocationSeat | null => {
+    if (!seat) return null;
+    const kept: AllocationEntry[] = [];
+    const seen = new Set<string>();
+    for (const entry of seat.models) {
+      const resolved = resolveCatalogueSlug(entry.model, models);
+      if (!resolved || seen.has(resolved)) continue;
+      seen.add(resolved);
+      kept.push({ model: resolved, effort: entry.effort });
+    }
+    if (kept.length === 0 && seat.models.length > 0 && models[0]) {
+      kept.push({ model: models[0].slug, effort: null });
+    }
+    return { models: kept };
+  };
+  const seats = Object.fromEntries(
+    SEAT_IDS.map((seatId) => [seatId, filterSeat(defaults.seats[seatId])]),
+  ) as Record<SeatId, AllocationSeat | null>;
+  return { ...defaults, seats };
+}
+
+/** Filter per-seat recommended dropdown badges to models present in the live catalogue. */
+export function filterRecommendedToCatalogue(
+  recommendedModels: Readonly<Record<SeatId, readonly AllocationEntry[]>> | null | undefined,
+  models: readonly { readonly slug: string }[],
+): Readonly<Record<SeatId, readonly AllocationEntry[]>> | null {
+  if (!recommendedModels) return null;
+  if (models.length === 0) return recommendedModels;
+  const out = {} as Record<SeatId, readonly AllocationEntry[]>;
+  for (const seatId of SEAT_IDS) {
+    const kept: AllocationEntry[] = [];
+    const seen = new Set<string>();
+    for (const entry of recommendedModels[seatId] ?? []) {
+      const resolved = resolveCatalogueSlug(entry.model, models);
+      if (!resolved || seen.has(resolved)) continue;
+      seen.add(resolved);
+      kept.push({ model: resolved, effort: entry.effort });
+    }
+    out[seatId] = kept;
+  }
+  return out;
+}
 /** Add a model to a seat's pool if not already present. */
 export function addSeatModel(seat: AllocationSeat, entry: AllocationEntry): AllocationSeat {
   if (seat.models.some((item) => modelKeysMatch(item.model, entry.model))) return seat;

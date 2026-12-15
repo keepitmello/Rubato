@@ -26,7 +26,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { TITLE_MODELS, languageName, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
+import { languageName, resolveDefaultTitleModels, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
 import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
@@ -236,6 +236,7 @@ export function createMemoryService(options = {}) {
     })));
     return {
       models: ladderOf(cliStatus),
+      customModels: Boolean(Array.isArray(dream?.models) && dream.models.length > 0),
       skillTriageModels: optionalLadderOf(cliStatus.skillTriageModels),
       skillDraftModels: optionalLadderOf(cliStatus.skillDraftModels),
       stores,
@@ -550,7 +551,10 @@ export function createMemoryService(options = {}) {
     const config = parseConfig((await readConfigText()).text);
     const configured = titleLadder(config?.titles?.models);
     const language = languageName(config?.language) === undefined ? null : String(config.language).trim();
-    const ladder = configured.length > 0 ? configured : TITLE_MODELS;
+    const disabledProviders = Array.isArray(config?.providers?.disabled) ? config.providers.disabled : undefined;
+    const ladder = configured.length > 0
+      ? configured
+      : resolveDefaultTitleModels({ home, env, disabledProviders });
     return {
       models: ladder.map((rung) => ({ model: `${rung.provider}/${rung.id}`, reasoning: rung.reasoning ?? null })),
       custom: configured.length > 0,

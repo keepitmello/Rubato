@@ -20,7 +20,8 @@ import { toastManager } from "../ui/toast";
 import { listedStores } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
-import { DreamModelsEditor, ModelAttempts, RunView, SkillModelRecommendations, tildePath, useAskInChat } from "./RubatoMemorySettings";
+import { DreamModelsEditor, ModelAttempts, RunView, SkillModelRecommendations, tildePath, useAskInChat, useRubatoModels } from "./RubatoMemorySettings";
+import { filterDefaultLadderToCatalogue } from "./RubatoMemorySettings.logic";
 import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SkillProposalsSection } from "./RubatoSkillProposals";
 
@@ -180,6 +181,12 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
   };
   const on = stores?.filter((store) => store.enabled) ?? null;
   const off = stores?.filter((store) => !store.enabled) ?? [];
+  const catalogue = useRubatoModels();
+  const effectiveDreamModels = data.status
+    ? data.status.customModels
+      ? data.status.models
+      : filterDefaultLadderToCatalogue(data.status.models, catalogue)
+    : [];
 
   return (
     <>
@@ -199,7 +206,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
         ) : (
           <>
             <DreamModelsEditor
-              models={data.status.models}
+              models={effectiveDreamModels}
               onChange={(models) => void setModels(models)}
               title="Dream models"
               description="It uses the first one that answers (including Gemini via AGY). Memory asks, summaries, and skill suggestions default to this list."
@@ -216,7 +223,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 <SkillModelRecommendations
                   stage="find"
                   current={data.status.skillTriageModels}
-                  fallbackModels={data.status.models}
+                  fallbackModels={effectiveDreamModels}
                   onSelect={(next) => void setSkillModels("skillTriageModels", next)}
                 />
                 <div className="px-4 pb-3">
@@ -232,7 +239,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void setSkillModels("skillTriageModels", data.status!.models)}
+                      onClick={() => void setSkillModels("skillTriageModels", effectiveDreamModels)}
                     >
                       Choose models
                     </Button>
@@ -244,7 +251,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 <SkillModelRecommendations
                   stage="find"
                   current={null}
-                  fallbackModels={data.status.models}
+                  fallbackModels={effectiveDreamModels}
                   onSelect={(next) => void setSkillModels("skillTriageModels", next)}
                 />
               </div>
@@ -261,7 +268,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 <SkillModelRecommendations
                   stage="draft"
                   current={data.status.skillDraftModels}
-                  fallbackModels={data.status.models}
+                  fallbackModels={effectiveDreamModels}
                   onSelect={(next) => void setSkillModels("skillDraftModels", next)}
                 />
                 <div className="px-4 pb-3">
@@ -277,7 +284,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => void setSkillModels("skillDraftModels", data.status!.models)}
+                      onClick={() => void setSkillModels("skillDraftModels", effectiveDreamModels)}
                     >
                       Choose models
                     </Button>
@@ -289,7 +296,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 <SkillModelRecommendations
                   stage="draft"
                   current={null}
-                  fallbackModels={data.status.models}
+                  fallbackModels={effectiveDreamModels}
                   onSelect={(next) => void setSkillModels("skillDraftModels", next)}
                 />
               </div>

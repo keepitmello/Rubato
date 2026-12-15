@@ -53,7 +53,7 @@ const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
   { provider: "agy", model: "agy/main/gemini-4-neon", effort: "high", singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" } },
   { provider: "openai-codex", model: "openai-codex/gpt-6.3-astra", effort: "high", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" } },
-  { provider: "cursor", model: "cursor/claude-opus-5", effort: "high", singleReserve: { model: "cursor/gpt-5.6-sol", effort: "high" } },
+  { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
 ]
 
@@ -62,7 +62,7 @@ const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
   { provider: "agy", model: "agy/main/gemini-4-neon", effort: "low", singleReserve: null },
   { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", effort: "medium", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" } },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
-  { provider: "cursor", model: "cursor/gpt-5.6-sol", effort: "medium", singleReserve: null },
+  { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
 ]
 
 const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
@@ -71,7 +71,6 @@ const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
-  { provider: "kiro", model: "kiro/claude-opus-5", effort: "high", singleReserve: { model: "kiro/gpt-5.6-sol", effort: "high" } },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
@@ -83,7 +82,6 @@ const DEFAULT_API_LIGHT: readonly DefaultCandidate[] = [
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
-  { provider: "kiro", model: "kiro/gpt-5.6-sol", effort: "medium", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
@@ -288,35 +286,57 @@ function classifyCredentialAuth(cred: unknown): { subscription: boolean; api: bo
   return { subscription, api }
 }
 
+function readDisabledProviders(env: NodeJS.ProcessEnv): Set<string> {
+  const home = env.HOME ?? env.USERPROFILE ?? homedir()
+  const jsonc = join(home, ".rubato", "rubato.jsonc")
+  const json = join(home, ".rubato", "rubato.json")
+  const file = !existsSync(jsonc) && existsSync(json) ? json : jsonc
+  try {
+    const raw = readFileSync(file, "utf8")
+      .replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith("\"") ? m : ""))
+      .replace(/,\s*([}\]])/g, "$1")
+    const parsed = JSON.parse(raw) as { providers?: { disabled?: unknown } }
+    const list = parsed?.providers?.disabled
+    if (!Array.isArray(list)) return new Set()
+    return new Set(
+      list.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim().toLowerCase()),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
 function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): ConnectedAuth {
   const subscription = new Set<string>()
   const api = new Set<string>()
   const home = env.HOME ?? env.USERPROFILE ?? homedir()
+  const disabled = readDisabledProviders(env)
   try {
     const auth = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "auth.json"), "utf8")) as Record<string, unknown>
     for (const [provider, cred] of Object.entries(auth ?? {})) {
       const id = provider.toLowerCase()
+      if (disabled.has(id)) continue
       const kind = classifyCredentialAuth(cred)
       if (kind.subscription) subscription.add(id)
       if (kind.api) api.add(id)
     }
   } catch { /* no auth.json */ }
-  if (env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic")
+  if (!disabled.has("anthropic") && env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic")
   const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default"
-  if (existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) subscription.add("anthropic")
-  if (env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic")
-  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) api.add("b-ai")
-  if (env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway")
-  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) api.add("google")
-  if (env.XAI_API_KEY?.trim()) api.add("xai")
-  if (env.NANOGPT_API_KEY?.trim()) api.add("nanogpt")
-  if (env.KIRO_API_KEY?.trim()) api.add("kiro")
-  if (env.OPENCODE_API_KEY?.trim()) api.add("opencode")
+  if (!disabled.has("anthropic") && existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) subscription.add("anthropic")
+  if (!disabled.has("anthropic") && env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic")
+  if (!disabled.has("b-ai") && (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim())) api.add("b-ai")
+  if (!disabled.has("opengateway") && env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway")
+  if (!disabled.has("google") && (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim())) api.add("google")
+  if (!disabled.has("xai") && env.XAI_API_KEY?.trim()) api.add("xai")
+  if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) api.add("nanogpt")
+  if (!disabled.has("kiro") && env.KIRO_API_KEY?.trim()) api.add("kiro")
+  if (!disabled.has("opencode") && env.OPENCODE_API_KEY?.trim()) api.add("opencode")
   for (const model of availableModels) {
     const slash = model.indexOf("/")
     if (slash <= 0) continue
     const id = model.slice(0, slash).toLowerCase()
-    if (subscription.has(id) || api.has(id)) continue
+    if (disabled.has(id) || subscription.has(id) || api.has(id)) continue
     if (SUBSCRIPTION_CAPABLE_PROVIDERS.has(id)) subscription.add(id)
     else api.add(id)
   }

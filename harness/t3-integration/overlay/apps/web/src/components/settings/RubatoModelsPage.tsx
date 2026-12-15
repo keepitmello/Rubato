@@ -37,6 +37,7 @@ import { toastManager } from "../ui/toast";
 import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
 import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
 import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { filterDefaultLadderToCatalogue, resolveDreamCatalogueSlug } from "./RubatoMemorySettings.logic";
 import { RubatoGroupedCard } from "./RubatoSettingsPatterns";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
@@ -127,6 +128,7 @@ export function RubatoModelsPage() {
   const [computerUseStatus, setComputerUseStatus] = useState<ComputerUseSettingsStatus | null>(null);
   const [guideStatus, setGuideStatus] = useState<RubatoGuideModelStatus | null>(null);
   const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
+  const [dreamModelsCustom, setDreamModelsCustom] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
 
@@ -141,7 +143,10 @@ export function RubatoModelsPage() {
     if (b) setBrowserStatus(b);
     if (c) setComputerUseStatus(c);
     if (g) setGuideStatus(g);
-    if (m?.models) setDreamModels(m.models);
+    if (m?.models) {
+      setDreamModels(m.models);
+      setDreamModelsCustom(Boolean(m.customModels));
+    }
   }, [environmentId]);
 
   useEffect(() => {
@@ -162,7 +167,17 @@ export function RubatoModelsPage() {
     return items;
   }, [catalogue, guideStatus]);
 
-  const nameOf = (slug: string) => modelOptions.find((item) => item.slug === slug)?.name ?? slug;
+  const effectiveDreamModels = useMemo(() => {
+    if (!dreamModels) return null;
+    return dreamModelsCustom ? dreamModels : filterDefaultLadderToCatalogue(dreamModels, catalogue);
+  }, [dreamModels, dreamModelsCustom, catalogue]);
+
+  const nameOf = (slug: string) => {
+    const direct = modelOptions.find((item) => item.slug === slug)?.name;
+    if (direct) return direct;
+    const resolved = resolveDreamCatalogueSlug(slug, catalogue);
+    return (resolved ? catalogue.find((item) => item.slug === resolved)?.name : undefined) ?? slug;
+  };
 
   const updateGuideModel = async (next: string | null) => {
     setSaving(true);
@@ -177,6 +192,7 @@ export function RubatoModelsPage() {
 
   const updateDreamModels = async (models: readonly DreamModel[]) => {
     setDreamModels(models);
+    setDreamModelsCustom(true);
     try {
       await rubatoMemory.config(environmentId, {
         models: models.map((entry) => ({
@@ -316,11 +332,11 @@ export function RubatoModelsPage() {
       <FoldedSettingsSection
         id="rubato-dream-models"
         title="Memory dream"
-        summary={dreamModels ? dreamModels.map((entry) => nameOf(entry.model)).join(" → ") : null}
+        summary={effectiveDreamModels ? effectiveDreamModels.map((entry) => nameOf(entry.model)).join(" → ") : null}
       >
-        {dreamModels ? (
+        {effectiveDreamModels ? (
           <DreamModelsEditor
-            models={dreamModels}
+            models={effectiveDreamModels}
             onChange={(models) => void updateDreamModels(models)}
             title="Dream models"
             description="Rubato tries these in order and uses the first connected model that answers."

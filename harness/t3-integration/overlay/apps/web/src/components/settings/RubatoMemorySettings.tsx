@@ -45,6 +45,7 @@ import {
   chatPrompt,
   projectForStore,
   recommendedSkillModels,
+  resolveDreamCatalogueSlug,
   type SkillModelStage,
 } from "./RubatoMemorySettings.logic";
 import { Loading, ListRow, MemoryFold, MemoryList, MemorySection, Quiet } from "./RubatoMemoryParts";
@@ -547,8 +548,14 @@ export function DreamModelsEditor({
   subject?: string;
 }) {
   const catalogue = useRubatoModels();
-  const nameOf = (slug: string) => catalogue.find((model) => model.slug === slug)?.name ?? slug;
-  const addable = catalogue.filter((model) => !models.some((entry) => entry.model === model.slug));
+  const resolvedCatalogueMatch = (slug: string) => {
+    const resolved = resolveDreamCatalogueSlug(slug, catalogue);
+    return resolved ? catalogue.find((model) => model.slug === resolved) ?? null : null;
+  };
+  const nameOf = (slug: string) => resolvedCatalogueMatch(slug)?.name ?? slug;
+  const addable = catalogue.filter(
+    (model) => !models.some((entry) => resolveDreamCatalogueSlug(entry.model, catalogue) === model.slug || entry.model === model.slug),
+  );
   const move = (index: number, by: -1 | 1) => {
     const next = [...models];
     const [item] = next.splice(index, 1);
@@ -571,7 +578,7 @@ export function DreamModelsEditor({
             <ModelIcon slug={entry.model} />
             <span className="min-w-24 flex-1 basis-24">
               <span className="block truncate text-[13px]" translate="no">{nameOf(entry.model)}</span>
-              {!catalogue.some((model) => model.slug === entry.model) ? (
+              {catalogue.length > 0 && !resolvedCatalogueMatch(entry.model) ? (
                 <span className="block text-xs text-warning-foreground">Not in the current model list</span>
               ) : null}
             </span>

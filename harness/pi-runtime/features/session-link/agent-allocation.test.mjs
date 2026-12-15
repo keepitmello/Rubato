@@ -558,3 +558,25 @@ test("dropdown recommendations keep the effort of connected single-provider fall
     }
   }
 });
+
+test("detectConnectedAuth excludes providers disabled in rubato.jsonc", (t) => {
+  const home = tempHome(t);
+  mkdirSync(join(home, ".rubato-pi", "agent"), { recursive: true });
+  mkdirSync(join(home, ".rubato"), { recursive: true });
+  writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+    "b-ai": { type: "api_key", key: "bk" },
+    "openai-codex": { type: "oauth", access: "a", refresh: "r" },
+    xai: { type: "oauth", access: "xa", refresh: "xr" },
+  }));
+  writeFileSync(join(home, ".rubato", "rubato.jsonc"), `{
+    // comment
+    "providers": { "disabled": ["b-ai", "xai"], },
+  }`);
+  const auth = detectConnectedAuth({ HOME: home });
+  assert.equal(auth.all.has("openai-codex"), true);
+  assert.equal(auth.all.has("b-ai"), false);
+  assert.equal(auth.all.has("xai"), false);
+  const { allocation } = readAllocation({ env: { HOME: home } });
+  assert.equal(allocation.seats.workerMain.models.some((e) => e.model.startsWith("xai/")), false);
+  assert.equal(allocation.seats.workerMain.models.some((e) => e.model.startsWith("openai-codex/")), true);
+});

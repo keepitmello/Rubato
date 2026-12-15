@@ -5,7 +5,7 @@
 // harness/pi-runtime/features/session-link/agent-allocation.mjs.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -35,6 +35,8 @@ import {
   addSeatModel,
   EMPTY_ALLOCATION,
   EMPTY_SEAT,
+  filterDefaultsToCatalogue,
+  filterRecommendedToCatalogue,
   findAllocationModel,
   type NoteAllocationRule,
   POOL_SEAT_IDS,
@@ -824,6 +826,11 @@ export function AgentAllocationView({
   /** Seat ids, or `rule-<index>`, shown open on first render. */
   readonly initiallyOpen?: readonly string[];
 }) {
+  const availableDefaults = useMemo(() => filterDefaultsToCatalogue(defaults, models), [defaults, models]);
+  const availableRecommended = useMemo(
+    () => filterRecommendedToCatalogue(recommendedModels, models),
+    [recommendedModels, models],
+  );
   const nameOf = (slug: string) => resolveAllocationModelName(slug, models);
   const effortLabel = (effort: string) => EFFORT_LABEL[effort as AllocationEffort] ?? effort;
   const { notes, exceptionRules } = splitNotesAndRules(stored.rules);
@@ -877,7 +884,7 @@ export function AgentAllocationView({
       </RubatoSettingsGroupSection>
       <RubatoSettingsGroupSection title="Models">
         {visiblePools.map(({ seatId, title, description }) => {
-          const effectiveSeat = seatLists(stored, defaults, seatId);
+          const effectiveSeat = seatLists(stored, availableDefaults, seatId);
           return (
             <DisclosureRow
               key={seatId}
@@ -889,8 +896,8 @@ export function AgentAllocationView({
               <SeatEditor
                 seatId={seatId}
                 stored={stored}
-                defaults={defaults}
-                recommendedModels={recommendedModels}
+                defaults={availableDefaults}
+                recommendedModels={availableRecommended}
                 models={models}
                 onSave={onSave}
               />
