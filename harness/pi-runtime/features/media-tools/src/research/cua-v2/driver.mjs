@@ -189,6 +189,8 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			return { ...data, pid, window_id, query };
 		},
 		perform({ pid, window_id }, action, requestSignal = signal, foreground = false) {
+			// Never fall through to typing into the globally focused element.
+			if (["type", "fill"].includes(action.op) && !action.token) throw desktopFailure("target_changed");
 			const [name, params] = actionRequest({ pid, window_id }, action, foreground);
 			return call(name, params, { signal: requestSignal });
 		},

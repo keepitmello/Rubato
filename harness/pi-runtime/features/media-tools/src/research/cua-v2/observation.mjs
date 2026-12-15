@@ -72,7 +72,7 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 			value: e.value == null ? undefined : String(e.value), identity: JSON.stringify([e.role, e.identifier, e.label === e.value && /Text/.test(e.role) ? null : e.label, path]),
 			pixels: e.screenshot_frame, web: path.some(([role]) => role === "AXWebArea"), terminal: /terminal|console/i.test(e.subrole ?? ""),
 			chrome: path.length === 1 && /^(AX)?Window$/.test(path[0][0]),
-			composing: !!(e.marked_text || e.is_composing || e.marked_text_range?.length), range: e.selected_text_range,
+			disabled: e.enabled === false, composing: !!(e.marked_text || e.is_composing || e.marked_text_range?.length), range: e.selected_text_range,
 			selection: JSON.stringify(e.selected_text_range ?? e.selection),
 			token: typeof token === "string" && token.startsWith(raw.snapshot_id + ":") && (e.element_index == null || token === `${raw.snapshot_id}:${e.element_index}`) ? token : null });
 	}

@@ -24,7 +24,7 @@ export function validatePlan(plan) {
 }
 
 export function classifyAction(grant, control, step) {
-	if (!control.token || control.protected || control.composing || grant.source || !actions.has(step.op)) return "deny";
+	if (control.disabled || !control.token || control.protected || control.composing || grant.source || !actions.has(step.op)) return "deny";
 	if (step.op === "hotkey" && step.keys.some(k => /^(c|x|v|insert)$/i.test(k))) return "deny";
 	if (grant.panel) {
 		const { blocksTask, matchesTask, effect, identity } = grant.panel;
@@ -46,6 +46,7 @@ export function classifyAction(grant, control, step) {
 	if (grant.navigate && step.op === "menu" && step.path.length === 2 && /^(view|go|playback|보기|이동|재생)$/i.test(step.path[0]) && navigation.test(step.path[1])) return "allow";
 	if (grant.navigate && step.op === "click" && /^(AX)?(Button|MenuItem|Row|Cell|ListItem)$/.test(control.role) && navigation.test(label)) return "allow";
 	const draft = search || grant.editDraft && /^(AX)?(TextArea|TextField)$/.test(control.role);
+	if (draft && step.op === "click" && !step.point && !step.expect) return "focus";
 	if (step.op === "fill" || step.op === "type") return draft ? "allow" : "approve";
 	if (!grant.navigate && !draft) return "approve";
 	if (step.op === "click" && /^(AX)?Tab$/.test(control.role)) return "allow";
@@ -73,7 +74,7 @@ export function expectedValue(control, step) {
 	if (step.op === "type") {
 		const { location, length } = control.range ?? {};
 		const value = control.value ?? "";
-		if (value === "" && !control.range) return step.text;
+		if (control.value === "" && !control.range) return step.text;
 		if (![location, length].every(n => Number.isInteger(n) && n >= 0) || location + length > value.length)
 			throw new Error("Unknown text selection");
 		const result = value.slice(0, location) + step.text + value.slice(location + length);

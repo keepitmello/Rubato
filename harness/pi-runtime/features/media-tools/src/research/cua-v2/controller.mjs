@@ -123,6 +123,14 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			let fresh = (region || reuse) ? state : await read(planSignal);
 			let control = rematch(fresh, guard);
 			const policy = classifyAction(scope, control, step);
+			if (policy === "focus") {
+				// 0.73.7 omits native focus metadata. A physical click would move the caret.
+				state = fresh;
+				const next = steps[index + 1]?.step;
+				if (next?.ref === step.ref && ["fill", "type"].includes(next.op)) continue;
+				return { ...redactObservation(state), signal: "focus_unavailable", delivered: false,
+					next: "Use fill directly on the field for an authorized replacement. No click required." };
+			}
 			if (policy === "deny" || (region && (!scope.navigate || !allowVisualCrops()))) throw new Error("Unauthorized target");
 			async function requestPermission(routeOnly) {
 				if (!park || scope.remote || pending || fresh.protectedContent) throw new Error("Action requires authorization or is outside the draft scope");
@@ -156,6 +164,11 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			if (remote) state = fresh;
 			if (remote && !before) return { ...redactObservation(state), signal: "slow_or_loading" };
 			if (before?.found) return { ...redactObservation(fresh), visual: true, alreadyVisible: true };
+			if (step.op === "type" && !control.range && control.value !== "") {
+				state = fresh;
+				return { ...redactObservation(state), signal: "selection_unknown", delivered: false,
+					next: "Cannot establish insertion point. Use fill only if replacement is authorized." };
+			}
 			const expected = expectedValue(control, step);
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");

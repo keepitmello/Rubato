@@ -234,3 +234,27 @@ test("native observations survive direct-capture refusal; only fresh AX evidence
 		else assert.ok((await finish).verified);
 	}
 });
+
+test("native Korean draft preparation preserves the selection without clicking or parking", async () => {
+	for (const op of ["fill", "type", "unknown"]) {
+		let value = "가나";
+		const calls = [];
+		const driver = {
+			observe: () => ({ snapshot_id: "s", elements: [{ role: "AXTextArea", value, element_token: "s:0",
+				selected_text_range: op === "type" ? { location: 1, length: 0 } : undefined }] }),
+			perform(_, step) {
+				calls.push(step.op);
+				value = step.op === "type" ? `가${step.text}나` : step.text;
+				return { effect: "confirmed" };
+			},
+		};
+		const client = createController({ driver, signal: new AbortController().signal, lease: { held: true }, park: assert.fail,
+			grant: { editDraft: true, budget: 5, expiresAt: Infinity }, checkpoint() {} });
+		const { observation } = await client.handleRequest({ tool: "observe", args: {} });
+		const result = await client.handleRequest({ tool: "act", args: { observation, steps: [
+			{ op: "click", ref: "e0" }, { op: op === "unknown" ? "type" : op, text: "한글", ref: "e0" },
+		] } });
+		assert.deepEqual(calls, op === "unknown" ? [] : [op]);
+		if (op === "unknown") assert.equal(result.signal, "selection_unknown");
+	}
+});
