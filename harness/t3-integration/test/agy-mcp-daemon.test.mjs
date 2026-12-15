@@ -762,3 +762,17 @@ test("a client closed while it is still finding the daemon leaves no connection 
   }
 });
 
+test("normalizeSessionCwd rejects filesystem root and nonexistent directories", async (t) => {
+  const fakeHome = await mkdtemp(path.join(tmpdir(), "agy-cwd-home-"));
+  const validDir = await mkdtemp(path.join(tmpdir(), "agy-cwd-valid-"));
+  t.after(() => Promise.all([
+    rm(fakeHome, { recursive: true, force: true }),
+    rm(validDir, { recursive: true, force: true }),
+  ]));
+  const { normalizeSessionCwd } = await import("../agy-mcp-daemon.mjs");
+  const rootDir = path.parse(fakeHome).root;
+  assert.equal(normalizeSessionCwd(rootDir, { HOME: fakeHome }), fakeHome);
+  assert.equal(normalizeSessionCwd(path.join(fakeHome, "does-not-exist"), { HOME: fakeHome }), fakeHome);
+  assert.equal(normalizeSessionCwd(validDir, { HOME: fakeHome }), validDir);
+});
+

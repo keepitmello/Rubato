@@ -3,7 +3,8 @@
 // Loads the Pi runtime & extensions ONCE per (agentDir, runtimeRoot, codeStamp) and hosts
 // isolated per-thread sessions for thin stdio `agy-mcp-server.mjs` proxies.
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { createServer as createHttpServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -22,6 +23,31 @@ const DEFAULT_IDLE_SHUTDOWN_MS = 60_000;
 const AUTH_TIMEOUT_MS = 5_000;
 const MAX_LINE_BYTES = 64 * 1024 * 1024;
 const APPROVAL_FORM_URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/form$/;
+
+function isUsableSessionDir(dir) {
+  if (typeof dir !== "string" || !dir.trim()) return false;
+  const resolved = path.resolve(dir.trim());
+  if (resolved === path.parse(resolved).root) return false;
+  try {
+    return statSync(resolved).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reject filesystem root (e.g. "/") and removed directories so tools never attempt
+ * `mkdir '/.rubato/task/tasks'` or fail with `uv_cwd ENOENT`.
+ */
+export function normalizeSessionCwd(rawCwd, env = process.env) {
+  if (isUsableSessionDir(rawCwd)) return path.resolve(rawCwd.trim());
+  const fallbacks = [env?.HOME, env?.USERPROFILE, homedir()];
+  try { fallbacks.push(process.cwd()); } catch {}
+  for (const candidate of fallbacks) {
+    if (isUsableSessionDir(candidate)) return path.resolve(candidate.trim());
+  }
+  return homedir();
+}
 
 function parseIdleMs(env = process.env) {
   const raw = env?.RUBATO_AGY_DAEMON_IDLE_MS;
@@ -281,7 +307,8 @@ export async function startAgyMcpDaemon({
         const sessionEnv = frame.env && typeof frame.env === "object" && !Array.isArray(frame.env)
           ? frame.env
           : {};
-        const cwd = typeof frame.cwd === "string" && frame.cwd ? frame.cwd : process.cwd();
+        const rawCwd = typeof frame.cwd === "string" && frame.cwd ? frame.cwd : process.cwd();
+        const cwd = openSession === openAgyNativeTools ? normalizeSessionCwd(rawCwd, sessionEnv) : rawCwd;
         const approvalUrl = typeof sessionEnv.RUBATO_AGY_APPROVAL_URL === "string"
           ? sessionEnv.RUBATO_AGY_APPROVAL_URL
           : "";

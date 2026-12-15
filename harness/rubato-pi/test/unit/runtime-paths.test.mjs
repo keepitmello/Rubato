@@ -257,3 +257,21 @@ test("syncCliShims writes cross-platform ELECTRON_RUN_AS_NODE wrappers for onboa
   assert.match(macSh, /ELECTRON_RUN_AS_NODE=1 exec/);
   assert.match(macSh, /rubato-onboard\.mjs/);
 });
+
+test("packagedRuntimeEnv populates PI_CODING_AGENT_DIR and preserves explicit profile overrides", async (t) => {
+  const f = await bundle(t);
+  const defaultPaths = resolveRuntimePaths({ env: { HOME: f.home }, resourcesPath: f.resources });
+  const defaultEnv = packagedRuntimeEnv(defaultPaths);
+  const expectedDefault = join(f.home, ".rubato-pi", "agent");
+  assert.equal(defaultEnv.PI_CODING_AGENT_DIR, expectedDefault);
+  assert.equal(defaultEnv.RUBATO_PI_CODING_AGENT_DIR, expectedDefault);
+
+  const customDir = join(f.root, "custom-agent");
+  const customPaths = resolveRuntimePaths({
+    env: { HOME: f.home, RUBATO_PI_CODING_AGENT_DIR: customDir },
+    resourcesPath: f.resources,
+  });
+  const customEnv = packagedRuntimeEnv(customPaths);
+  assert.equal(customEnv.PI_CODING_AGENT_DIR, resolve(customDir));
+  assert.equal(customEnv.RUBATO_PI_CODING_AGENT_DIR, resolve(customDir));
+});

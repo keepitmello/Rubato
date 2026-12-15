@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -113,4 +114,21 @@ export function selectNodeForEngine(engine, {
   const bins = candidates ?? listNodeCandidates(undefined, [process.execPath]);
   const selected = pickNode(bins, { version, accepts });
   return selected ?? running ?? pickNode(bins, { version });
+}
+
+/**
+ * Pick a standalone Node.js binary for short-lived Pi print/dream children.
+ * Inside an Electron backend (even with ELECTRON_RUN_AS_NODE=1), process.execPath is still
+ * the app bundle binary; on macOS, Pi's native modules can register it with loginwindow so
+ * when the short-lived child exits, loginwindow terminates the real app's helpers too.
+ */
+export async function resolveStandaloneNodeForChild(env = process.env) {
+  if (!process.versions.electron) return process.execPath;
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  const remembered = await readFile(join(home, ".rubato-pi", "node-path"), "utf8").catch(() => "");
+  const node = pickNode(listNodeCandidates(home, [remembered.trim()].filter(Boolean)), {
+    accepts: (candidate) => nodeSatisfiesCandidate(candidate.text),
+  });
+  if (!node) throw new Error("Rubato child jobs need a standalone Node.js 24.15+ or 26+.");
+  return node.bin;
 }
