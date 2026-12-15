@@ -17,12 +17,17 @@ import {
   CLAUDE_SETUP_TOKEN_PREFIX,
   claudeAccount,
   claudeSetupTokenPath,
+  removeClaudeSetupToken,
 } from "../rubato-pi/src/anthropic-setup-token.mjs";
 import {
   getCredentialAccounts,
   pinCredentialAccount,
   removeCredentialAccount,
 } from "../pi-runtime/features/providers/auth-pool/accounts.mjs";
+import {
+  SETUP_TOKEN_LANE,
+  SETUP_TOKEN_SLOT_NAME,
+} from "../pi-runtime/features/providers/auth-pool/setup-token-slots.mjs";
 import {
   appendLoginSlot,
   findSlot,
@@ -750,6 +755,21 @@ async function runRemoveCommand(providerId, name, ctx) {
     (ctx.stdout ?? process.stdout).write(`Removed ${providerId} account '${name}'.\n`);
     return;
   }
+  if (providerId === "anthropic" && name === SETUP_TOKEN_SLOT_NAME) {
+    const remover = ctx.removeSetupToken ?? removeClaudeSetupToken;
+    const result = await remover({ env: ctx.env ?? {}, home: homeOf(ctx) });
+    if (!result?.removed) throw new Error(`Provider account not found: ${name}`);
+    const repo = repositoryOf(ctx);
+    await repo.mutateSlotState(providerId, SETUP_TOKEN_LANE, name, () => undefined);
+    const creds = credentialsOf(ctx);
+    const stored = await creds.read(providerId);
+    if (stored?.pinned === name) {
+      const { pinned: _pinned, ...unpinned } = stored;
+      await creds.modify(providerId, async () => unpinned);
+    }
+    (ctx.stdout ?? process.stdout).write(`Removed ${providerId} account '${name}'.\n`);
+    return;
+  }
   await removeCredentialAccount(credentialsOf(ctx), providerId, name, ctx.env ?? {}, repositoryOf(ctx));
   (ctx.stdout ?? process.stdout).write(`Removed ${providerId} account '${name}'.\n`);
 }
@@ -938,7 +958,7 @@ export async function statusJson(ctx) {
         type: account.source === "setup-token" ? "setup-token" : account.type ?? null,
         state: account.state,
         pinned: Boolean(account.pinned),
-        removable: account.source !== "env" && account.source !== "setup-token",
+        removable: account.source !== "env",
       })),
     })),
     setupToken: { path: claudeSetupTokenPath(ctx.env, ctx.home), account: claudeAccount(ctx.env) },
@@ -1314,7 +1334,7 @@ async function checkAccount(providerId, account, ctx) {
 
 async function accountScreen(providerId, account, ctx) {
   const spec = providerSpec(providerId);
-  const removable = account.source !== "env" && account.source !== "setup-token";
+  const removable = account.source !== "env";
   const items = [
     { label: "연결 확인", value: "check" },
     account.pinned

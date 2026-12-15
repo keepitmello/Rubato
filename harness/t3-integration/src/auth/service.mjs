@@ -12,6 +12,13 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  agyHome as resolveAgyHome,
+  findAgy,
+  installLeadAgent,
+  installLeadMcp,
+  installLeadSkills,
+} from '../../agy-lead.mjs';
 import { createEffortSettings, EffortRequestError } from './effort.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -242,6 +249,16 @@ export function createAuthService(options = {}) {
       const job = jobOf(input);
       cancelJob(job);
       return snapshot(job);
+    }
+    if (action === 'prepare-agy') {
+      const homeDir = resolveAgyHome(env);
+      if (homeDir && path.isAbsolute(homeDir)) {
+        await installLeadAgent(homeDir);
+        await installLeadSkills(homeDir);
+        await installLeadMcp(homeDir);
+      }
+      const detected = await findAgy(env);
+      return { ok: true, agyBinaryPath: detected ?? null };
     }
     throw new AuthRequestError(404, 'unknown-action', `Unknown action: ${action}`);
   }
