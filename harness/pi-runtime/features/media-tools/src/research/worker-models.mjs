@@ -8,6 +8,7 @@ import { readWorkerProgressSteps, workerProcessCleanup } from "./worker-control.
 import {
 	DEFAULT_WORKER_TIER,
 	EFFORTS,
+	detectConnectedAuth,
 	resolveWorkerCandidates,
 } from "../../../session-link/agent-allocation.mjs";
 
@@ -262,33 +263,12 @@ function hasClaudeSetupTokenFile(env = process.env, platform = process.platform)
 export function detectConnectedProviders(env = process.env, platform = process.platform, now = Date.now()) {
 	const home = resolveUserHome(env, platform);
 	const agentDir = env.PI_CODING_AGENT_DIR ?? path.join(home, ".rubato-pi", "agent");
-	const authPath = path.join(agentDir, "auth.json");
-	const connected = new Set();
-	if (existsSync(authPath)) {
-		try {
-			const auth = JSON.parse(readFileSync(authPath, "utf8"));
-			for (const [provider, cred] of Object.entries(auth || {})) {
-				if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
-					connected.add(provider.toLowerCase());
-				}
-			}
-		} catch {
-			// Ignore malformed auth.json.
-		}
-	}
-	if (hasClaudeSetupTokenFile(env, platform) || env.ANTHROPIC_OAUTH_TOKEN?.trim() || env.ANTHROPIC_API_KEY?.trim()) {
-		connected.add("anthropic");
-	}
-	if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai");
-	if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway");
-	if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google");
-	if (env.XAI_API_KEY?.trim()) connected.add("xai");
-	if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt");
-	if (isLocalAgyReady(env, platform)) {
-		connected.add(AGY_PROVIDER_ID);
-	}
+	const connectedAuth = detectConnectedAuth({ ...env, HOME: home }, {
+		claudeSetupToken: hasClaudeSetupTokenFile(env, platform),
+		agyReady: isLocalAgyReady(env, platform),
+	});
 	const blocked = readBlockedProviders(agentDir, now);
-	return { connected, blocked };
+	return { connected: connectedAuth.all, connectedAuth, blocked };
 }
 
 /**
@@ -308,13 +288,13 @@ export function resolveUnifiedWorkerCandidates({
 	explicitEffort,
 	now = Date.now(),
 } = {}) {
-	const detected = connected ? { connected, blocked: new Set() } : detectConnectedProviders(env, platform, now);
+	const detected = connected ? { connectedAuth: connected, blocked: new Set() } : detectConnectedProviders(env, platform, now);
 	const candidates = resolveWorkerCandidates({
 		tier,
 		allocation,
 		env,
 		configPath,
-		connected: detected.connected,
+		connected: detected.connectedAuth,
 		pools,
 		explicitModel,
 		explicitEffort,
