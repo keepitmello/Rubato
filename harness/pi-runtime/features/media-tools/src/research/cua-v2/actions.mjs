@@ -30,14 +30,19 @@ export function classifyAction(grant, control, step) {
 		const { blocksTask, matchesTask, effect, identity } = grant.panel;
 		return blocksTask && matchesTask && effect === "dismiss" && identity === control.identity && step.op === "click" ? "allow" : "deny";
 	}
-	if (grant.remote || control.web || control.terminal) return "approve";
+	if (grant.remote) {
+		// The only automatic remote input is a wheel event over the named viewport, never local chrome or keys.
+		return grant.navigate && step.op === "scroll" && control.name === grant.remote.landmark &&
+			/^(AX)?(ScrollArea|Image|Group)$/.test(control.role) && step.expect?.role === "visualText" && step.expect.name.trim() ? "allow" : "approve";
+	}
+	if (control.web || control.terminal) return "approve";
 	const draft = grant.editDraft && /^(AX)?TextArea$/.test(control.role);
 	if (step.op === "fill" || step.op === "type") return draft ? "allow" : "approve";
 	if (!grant.navigate && !draft) return "approve";
 	if (step.op === "click" && /^(AX)?(Tab|RadioButton)$/.test(control.role)) return "allow";
 	if (step.op === "scroll" && /^(AX)?(ScrollArea|Table|List)$/.test(control.role)) return "allow";
 	if (draft && step.op === "press" && /^(left|right|up|down)$/.test(step.key)) return "allow";
-	if (draft && step.op === "hotkey" && ["cmd+a", "ctrl+a"].includes(step.keys.join("+"))) return "allow";
+	if (draft && step.op === "hotkey" && step.keys.length === 2 && ["cmd", "ctrl"].includes(step.keys[0]) && step.keys[1] === "a") return "allow";
 	// A trusted embedding may bind an exact reversible route. No grant is accepted from the Pi tool channel.
 	if (grant.routes?.some(route => route.identity === control.identity && route.op === step.op &&
 		["menu", "click"].includes(step.op) && JSON.stringify(route.path) === JSON.stringify(step.path))) return "allow";

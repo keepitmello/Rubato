@@ -1,7 +1,7 @@
 // One-shot workers keep files, not resumable sessions. A stop request is acknowledged
 // only after the child exits; callers must not take over the UI before that receipt.
-import { openSync, fsyncSync, closeSync, appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, openSync, fsyncSync, closeSync, appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { StringDecoder } from "node:string_decoder";
 import { execFileSync } from "node:child_process";
@@ -208,4 +208,14 @@ export function uncertainDesktopResult(checkpoint) {
 	return { ok: false, backend: "cua", blocked: true, uncertain: true, delivery_uncertain: true, retryAllowed: false,
 		lastVerified: checkpoint?.lastVerified?.id, pendingAction: checkpoint?.pending?.id,
 		error: "Uncertain desktop effect. Do not repeat or re-delegate this action. Reconcile read-only first." };
+}
+
+// Recheck under the desktop lease: two jobs can have been queued before the first lost its reply.
+export function unresolvedSibling(dir) {
+	if (!/^[a-f0-9-]{36}$/i.test(basename(dir))) return false;
+	return readdirSync(dirname(dir), { withFileTypes: true }).some(entry => {
+		if (!entry.isDirectory() || entry.name === basename(dir) || !/^[a-f0-9-]{36}$/i.test(entry.name)) return false;
+		const state = readCuaCheckpoint(join(dirname(dir), entry.name));
+		return !!(state?.pending || state?.unresolved);
+	});
 }

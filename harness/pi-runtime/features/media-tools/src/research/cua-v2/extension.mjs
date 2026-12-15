@@ -17,7 +17,7 @@ const step = Type.Union([
 const box = object({ space: Type.Literal("screenshot"), x1: pixel, y1: pixel, x2: pixel, y2: pixel });
 const tools = [
 	["observe", "Read the bound window's accessibility state.", object({ role: Type.Optional(Type.String({ enum: ["source", "destination"] })) })],
-	["act", "Apply a short plan to the current observation. Stop on change.", object({
+	["act", "Apply a short plan to the current observation. Stop on change. Remote navigation: scroll only the named viewport, with expect.role visualText and expect.name the exact new visible text.", object({
 		observation, steps: Type.Array(step, { minItems: 1, maxItems: 8 }), expect: Type.Optional(predicate),
 	})],
 	["inspect", "Inspect a ref, query AX, request regions or zoom a screenshot pixel box.", Type.Union([

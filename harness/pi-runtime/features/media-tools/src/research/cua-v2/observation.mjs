@@ -6,7 +6,7 @@ function visible(control) {
 // Nested sheets are scoped by ancestry, not dialog text. Unknown owners never inherit the root grant.
 export function modalStack(raw) {
 	const stack = [];
-	const parents = new Map(raw.elements.map(e => [e.element_index, e]));
+	const parents = new Map(raw.elements.map((e, i) => [e.element_index ?? i, e]));
 	for (const e of raw.elements) {
 		if (!/^(AX)?(Sheet|Dialog|AlertDialog)$/.test(e.role)) continue;
 		if (e.protected || e.secure || /Alert|Security|Authentication/.test(e.role + e.subrole) || !e.element_token)
@@ -25,13 +25,14 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 	const generation = (previous?.generation ?? 0) + 1;
 	const controls = [];
 	const byIndex = new Map(raw.elements.map((e, i) => [e.element_index ?? i, e]));
-	let protectedContent = !!raw.protected;
+	let protectedContent = !!(raw.protected || raw.secure || raw.is_secure);
+	if (protectedContent) throw new Error("Protected desktop surface");
 	function ancestors(row) {
 		const seen = new Set([row]);
 		const path = [];
 		for (let p = byIndex.get(row.parent_index); p && !seen.has(p); p = byIndex.get(p.parent_index)) {
 			seen.add(p);
-			if (p.secure || p.protected || /secure|password/i.test(p.role)) return null;
+			if (p.secure || p.is_secure || p.protected || /secure|password|passcode/i.test([p.role, p.subrole, p.label].join(" "))) return null;
 			path.push([p.role, p.identifier, /^(AX)?Window$/.test(p.role) ? null : p.label]);
 		}
 		return path;
@@ -43,10 +44,10 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 		const token = e.element_token;
 		controls.push({ ref: "e" + controls.length, role: String(e.role), name: String(e.label ?? ""),
 			value: e.value == null ? undefined : String(e.value), identity: JSON.stringify([e.role, e.identifier, e.label === e.value && /Text/.test(e.role) ? null : e.label, path]),
-			web: path.some(([role]) => role === "AXWebArea"), terminal: /terminal|console/i.test(e.subrole ?? ""),
+			pixels: e.screenshot_frame, web: path.some(([role]) => role === "AXWebArea"), terminal: /terminal|console/i.test(e.subrole ?? ""),
 			composing: !!(e.marked_text || e.is_composing || e.marked_text_range?.length), range: e.selected_text_range,
 			selection: JSON.stringify(e.selected_text_range ?? e.selection),
-			token: token?.startsWith(raw.snapshot_id + ":") ? token : null });
+			token: typeof token === "string" && token.startsWith(raw.snapshot_id + ":") && (e.element_index == null || token === `${raw.snapshot_id}:${e.element_index}`) ? token : null });
 	}
 	const countsKnown = Number.isInteger(raw.total_element_count) && Number.isInteger(raw.returned_element_count);
 	const incomplete = raw.elements_complete === false && (!countsKnown || raw.returned_element_count < raw.total_element_count);
@@ -56,7 +57,7 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 		modelViewLimited: false,
 		content: raw.degraded_reason ? "unavailable" : controls.some(c => !/^(AX)?(Window|Group|WebArea)$/.test(c.role)) ? "semantic" : "sparse",
 	};
-	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
+	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id ?? raw.document_url ?? raw.elements.find(e => e.role === "AXWindow")?.document, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
 	const observations = protectedContent || !Array.isArray(raw.observations) ? [] : raw.observations.slice(0, 8)
 		.map(item => typeof item === "string" ? item.slice(0, 256) : { text: String(item?.text ?? "").slice(0, 256) });
 	return { observations, modalDepth: stack.length, generation, id: "o" + generation, controls, coverage, protectedContent, context,

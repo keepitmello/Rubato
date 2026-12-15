@@ -28,10 +28,10 @@ test("TextEdit: verify reversible background edit, peek and manual conflict", { 
 		assert.ok(control, "Prepare one unsaved TextEdit draft containing only RUBATO-CUA-DISPOSABLE");
 		return controller.handleRequest({ tool: "act", args: { observation: state.observation, steps: [{ op: "fill", ref: control.ref, text }] } });
 	};
-	state = await fill(sentinel, sentinel + "-edited");
+	state = await fill(sentinel, sentinel + "-한글 ABC 123 👩‍💻");
 	console.log("Bring TextEdit forward now without changing its content (5 seconds).");
 	await sleep(5000);
-	state = await fill(sentinel + "-edited", sentinel);
+	state = await fill(sentinel + "-한글 ABC 123 👩‍💻", sentinel);
 	console.log("Append a character to this disposable draft now (8 seconds).");
 	await sleep(8000);
 	await assert.rejects(fill(sentinel, sentinel), /changed/);

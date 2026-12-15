@@ -8,7 +8,10 @@ const dir = new URL("./test-fixtures/cua-driver/0.73.7/", import.meta.url);
 for (const file of readdirSync(dir)) test(`anonymous contract: ${file}`, () => {
 	const data = readFileSync(new URL(file, dir), "utf8");
 	assert.doesNotMatch(data, /@|https?:|[\\/]|\d{10}|"(?:title|url|path|description)"/i);
-	const raw = JSON.parse(data);
+	const raw = JSON.parse(data, (_, value) => {
+		if (typeof value === "string") assert.match(value, /^(?:s0000000[12](?::0)?|AX(?:TextArea|Group|WebArea|Table|Window|Sheet|Dialog)|Frame|Tip|Panel|View|안녕|표|ax_window_unresolved|no_change|no change)$/);
+		return value;
+	});
 	if (file === "spaces.json") return assert.ok(raw.pid === 1 && raw.bounds.x < 0 && !raw.on_current_space);
 	for (const e of raw.elements) {
 		assert.equal(e.element_token, `${raw.snapshot_id}:${e.element_index}`);

@@ -30,12 +30,13 @@ export function recoverCheckpoint(state) {
 
 export function createController({ grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
 	stopRequested = () => false, clock = Date.now, allowVisualCrops = () => false, incremental = true, reusePost = true, delay = sleep }) {
-	const scope = Object.freeze({ ...grant });
+	const scope = Object.freeze(structuredClone(grant));
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
 	const destination = target;
 	const visual = createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
 	let finalGuard, state, answer, pending, lastVerified, blocker;
+	const completed = [];
 	let remaining = scope.budget;
 	let busy = false;
 	function check(deadline = Infinity) {
@@ -70,7 +71,9 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		for (const step of steps) {
 			if (!step.ref) continue;
 			guards.set(step.ref, actionGuard(initial, step.ref));
-			if (initial.modalDepth && !scope.panel || source && target === source || classifyAction(scope, resolveReference(initial, plan.observation, step.ref), step) !== "allow") throw new Error("Action requires authorization or is outside the draft scope");
+			const control = resolveReference(initial, plan.observation, step.ref);
+			if ((initial.modalDepth && !scope.panel) || (source && target === source) || classifyAction(scope, control, step) !== "allow")
+				throw new Error("Action requires authorization or is outside the draft scope");
 		}
 		for (const [index, step] of steps.entries()) {
 			check(deadline);
@@ -89,13 +92,19 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				if (evaluatePostcondition(state, step.wait_for) !== "satisfied") throw new Error("Wait condition not verified");
 				continue;
 			}
-			const pixel = step.point ? await visual.consume(target, state, step.point) : undefined;
-			const fresh = pixel || reusable && reusePost && step.op === "fill" ? state : await read(planSignal);
 			const guard = guards.get(step.ref);
+			const pixel = step.point ? await visual.consume(target, state, step.point, rematch(state, guard)) : undefined;
+			const reuse = reusable && reusePost && step.op === "fill" && guards.get(step.ref)?.identity === finalGuard?.identity;
+			const fresh = (pixel || reuse) ? state : await read(planSignal);
 			const control = rematch(fresh, guard);
-			if (pixel && !scope.pixelRoute?.({ identity: control.identity, point: step.point, expect: step.expect }))
+			if (pixel && (!scope.navigate || !/^(AX)?Tab$/.test(control.role) || !allowVisualCrops()))
 				throw new Error("Visual target requires authorization");
 			if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
+			const remote = scope.remote && step.op === "scroll";
+			const before = remote ? await visual.remoteRead(target, fresh, step.expect.name) : undefined;
+			if (remote) state = fresh;
+			if (remote && !before) return { ...redactObservation(state), signal: "slow_or_loading" };
+			if (before?.found) return { ...redactObservation(fresh), visual: true, alreadyVisible: true };
 			const expected = expectedValue(control, step);
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
 				(!step.expect || evaluatePostcondition(fresh, step.expect) === "satisfied")) throw new Error("Distinct postcondition required");
@@ -103,9 +112,16 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			record(action);
 			try { check(deadline); planSignal.throwIfAborted(); } catch (error) { record(null); throw error; }
 			const dispatch = AbortSignal.any([planSignal, AbortSignal.timeout(4500)]);
-			const response = await driver.perform(target, { ...step, pixel, token: control.token, revision: fresh.revision }, dispatch);
+			const response = await driver.perform(target, { ...step, pixel, token: before?.token ?? control.token, revision: before?.revision ?? fresh.revision }, dispatch);
 			if (response.effect === "refused") {
-				throw new Error("Background input refused; foreground authorization required");
+				// Only contractually pre-dispatch errors release the pending intent.
+				const reason = response.data?.error?.code ?? response.data?.code;
+				if (["stale_revision", "target_focus_unconfirmed"].includes(reason)) {
+					record(null);
+					state = await read(planSignal);
+					return { ...redactObservation(state), signal: "route_refused", reason, delivered: false };
+				}
+				throw new Error("Delivery uncertain; no foreground fallback");
 			}
 			emitProgress("verifying", index + 1, steps.length);
 			state = fresh;
@@ -117,13 +133,16 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				const post = await read(settlement, false, undefined, ms > 0);
 				const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
 				updated = dismissed ? null : rematch(post, guard, true);
-				verified = expected !== undefined ? updated?.value === expected :
+				verified = remote ? !!(await visual.remoteRead(target, post, step.expect.name))?.found :
+					expected !== undefined ? updated?.value === expected :
 					["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
 					evaluatePostcondition(post, step.expect) === "satisfied";
 				if (response.effect === "partial" || ["unproven", "not_committed"].includes(response.data?.committed) ||
 					(response.effect === "unverifiable" && !response.requiresReadback)) throw new Error("Unverified delivery");
 				state = post;
 				if (verified) {
+					check(deadline);
+					settlement.throwIfAborted();
 					finalGuard = updated ? actionGuard(post, updated.ref) : undefined;
 					break;
 				}
@@ -132,13 +151,15 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			guards.set(step.ref, finalGuard);
 			reusable = !!updated?.token && response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
 			lastVerified = action;
+			completed.push({ kind: step.op, target: control.role, ordinal: completed.length + 1 });
 			record(null);
 		}
 		check(deadline);
 		if (plan.expect && evaluatePostcondition(state, plan.expect) !== "satisfied") throw new Error("Plan outcome not verified");
-		return redactObservation(state);
+		return { ...redactObservation(state), ...(scope.remote ? { visual: true } : {}) };
 	}
 	return {
+		get resumeData() { return this.checkpoint ? { id: this.checkpoint, completed: completed.slice(), remaining } : undefined; },
 		get checkpoint() { return !pending && !blocker && !busy && !answer ? lastVerified?.id : undefined; },
 		get error() { return blocker; },
 		get unresolved() { return !!pending; },
@@ -165,7 +186,10 @@ export function createController({ grant, driver, target, source, lease, checkpo
 						state = await read(cancelled, false, args.query);
 						return redactObservation(state);
 					}
-					if (args.regions || args.zoom) return { observation: state.id, ...await visual.inspect(target, state, args.zoom) };
+					if (args.regions || args.zoom) {
+						const result = await visual.inspect(target, state, args.zoom);
+						return { observation: state.id, ...result };
+					}
 				}
 				if (tool !== "finish" || !text(args.answer) || !args.answer.trim() || !state.controls.length ||
 					(scope.editDraft && !lastVerified) || !await verifyFinal()) throw new Error("Final outcome not verified");
@@ -173,7 +197,7 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				answer = args.answer.trim();
 				return { verified: true };
 			} catch (error) {
-				blocker = error.message;
+				blocker = pending ? "delivery_uncertain" : "Desktop blocked: target, permission or execution limit";
 				throw error;
 			} finally {
 				busy = false;

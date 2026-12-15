@@ -58,9 +58,11 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 					&& (!title || w.title === title) && (w.layer ?? 0) === 0)
 				: (await windows({ app })).filter((w) => w.app_name?.toLowerCase() === app.toLowerCase()
 					&& (!title || w.title === title) && (w.layer ?? 0) === 0);
+			if (matchedApp && /securityagent|keychain|consent\.exe|loginwindow/i.test(`${matchedApp.name} ${matchedApp.bundle_id}`))
+				throw new Error("Protected target");
 			const visible = found.filter(w => w.is_on_screen && w.on_current_space !== false);
 			const [w] = visible.length === 1 ? visible : found;
-			if (visible.length !== 1 && found.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
+			if ((visible.length !== 1 && found.length !== 1) || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
 			return { bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
 		},
 		async capture({ pid, window_id }) {
@@ -86,7 +88,7 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], ses
 			const previous = incremental && baseline?.key === key ? baseline.data : undefined;
 			async function fetch(since) {
 				const { data } = await call("get_window_state", { ...profile, since }, { signal: requestSignal });
-				if (!data?.snapshot_id || !Array.isArray(data.elements) || data.degraded_reason || data.modal ||
+				if (!data?.snapshot_id || !Array.isArray(data.elements) || data.degraded_reason || data.modal || data.screen_locked || data.locked ||
 					(data.pid != null && data.pid !== pid) || (data.window_id != null && data.window_id !== window_id)) throw new Error("Invalid target snapshot");
 				return data;
 			}
