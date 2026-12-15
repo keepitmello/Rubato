@@ -43,18 +43,19 @@ function overlay(file) {
   return execFileSync("bun", ["build", path, "--format=cjs", "--packages=external", "--external=../*", "--external=./*"], { encoding: "utf8" });
 }
 
-for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes ${mode} controls`, async (t) => {
+for (const mode of ["stop", "approval", "receipt", "destructive"]) test(`worker card executes ${mode} controls`, async (t) => {
   const code = overlay("web/src/components/chat/RubatoWorkerCard.tsx");
   const buttons = [];
   const calls = [];
-  const progress = mode === "receipt" ? await receiptThroughHttp(t) : {
+  const progress = mode !== "stop" ? await receiptThroughHttp(t, mode) : {
     control: { jobId: "test", token: "one" }, done: false, [mode]: { summary: "fill", expiresAt: 9000 }, steps: [{ summary: "Notes", since: 1000 }] };
   const { control } = progress;
   function jsx(type, props) {
+    if (type?.name === "ApprovalActions") return type(props);
     if (type === "button") buttons.push(props);
     return props.children;
   }
-  const state = [false, progress, "idle", 6000];
+  const state = [false, progress, "idle", 6000, null, false, false, false, Date.now()];
   const modules = { jsx, jsxDEV: jsx, jsxs: jsx, useEffect() {}, useState: () => [state.shift(), () => {}],
     useTurnItemDetail: () => ({}), turnItemNeedsDetailFetch: () => false, cn: () => "",
     toolOutputText: () => "Progress: /test/progress.jsonl", workCardModelLabel: () => "",
@@ -63,12 +64,28 @@ for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes $
   Function("module", "exports", "require", code)(mod, mod.exports, () => modules);
   const view = mod.exports.RubatoTimelineWorkerCard({ projectedItem: { item: { type: "dynamic_tool", toolName: "computer_use" } }, environmentId: "local" });
   if (mode !== "stop") {
+    if (mode === "destructive") {
+      assert.match(JSON.stringify(view), /삭제 확인/);
+      buttons.find(b => b.children === "요청 검토").onClick({ detail: 1 });
+      assert.equal(calls.length, 0);
+      return;
+    }
+    if (mode === "approval") {
+      const approve = buttons.find(b => b.children === "한 번 승인");
+      for (const key of ["Enter", " "]) {
+        let prevented = false;
+        approve.onKeyDown({ key, repeat: true, nativeEvent: {}, preventDefault() { prevented = true; } });
+        assert.ok(prevented);
+      }
+      approve.onClick({ detail: 2 });
+      assert.equal(calls.length, 0);
+    }
     const actions = mode === "receipt" ? [["다시 확인", "reconcile"], ["완료를 직접 확인했어요", "confirm-complete"], ["작업 종료", "end"]]
       : [["한 번 승인", "approve"], ["거절", "reject"]];
     assert.doesNotMatch(JSON.stringify(view), /Retry/);
     assert.match(JSON.stringify(view), mode === "receipt" ? /Chat · Send/ : /승인 대기/);
     for (const [label, action] of actions) {
-      buttons.find(b => b.children === label).onClick();
+      buttons.find(b => b.children === label).onClick({ detail: 1 });
       assert.deepEqual(calls.pop(), ["local", "worker-" + action, control]);
     }
     return;
@@ -79,18 +96,23 @@ for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes $
 });
 
 const readback = { pid: 1, window: 2, context: "a".repeat(64), identity: "b".repeat(64), expected: "c".repeat(64) };
-async function receiptThroughHttp(t) {
+async function receiptThroughHttp(t, mode) {
   const home = mkdtempSync(join(tmpdir(), "worker-http-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const id = randomUUID();
   const dir = join(home, ".rubato-pi/agent/sessions/thread-artifacts/research", id);
   mkdirSync(dir, { recursive: true });
   const save = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value));
-  save("job.json", { dir, id, pid: -1, name: "computer_use", backend: "cua", started: 1 });
+  save("job.json", { dir, id, pid: mode !== "receipt" ? process.pid : -1, name: "computer_use", backend: "cua", started: 1 });
   save("progress.jsonl", {});
   const state = { version: 1, unresolved: true, pending: { id: randomUUID(), readback, redactedSummary: "Chat · Send" } };
-  save("cua-state.json", state);
-  save("worker-result.json", uncertainDesktopResult(state));
+  if (mode !== "receipt") {
+    save("cua-state.json", { version: 1, unresolved: false, approval: { severity: mode === "destructive" ? "destructive" : "reversible", jobId: id, approvalId: randomUUID(), generation: 1,
+      redactedSummary: "Finder", expiresAt: Date.now() + 90000 } });
+  } else {
+    save("cua-state.json", state);
+    save("worker-result.json", uncertainDesktopResult(state));
+  }
   const service = createBrowserMirrorService({ workerHome: home });
   const modules = { readPreparedConnection: () => ({ httpBaseUrl: "http://localhost", httpAuthorization: { token: "user" } }),
     TaggedError: () => () => Error, is: () => () => false, optionalKey: () => null };
@@ -98,7 +120,7 @@ async function receiptThroughHttp(t) {
   const fetch = async (_, init) => Response.json(service.getWorkerProgress({ ...JSON.parse(init.body), interactive: true }));
   Function("module", "exports", "require", "fetch", overlay("web/src/state/rubatoHttp.ts"))(mod, mod.exports, () => modules, fetch);
   const result = await mod.exports.postRubato("local", "/rubato/browser-mirror", "worker-progress", { progressPath: join(dir, "progress.jsonl") }, "workers");
-  assert.ok(result.done && result.uncertain && result.workerError && result.receipt.canReconcile);
+  if (mode === "receipt") assert.ok(result.done && result.uncertain && result.workerError && result.receipt.canReconcile);
   return result;
 }
 

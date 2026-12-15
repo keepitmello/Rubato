@@ -16,6 +16,11 @@ import {
 } from "../../state/rubatoBrowserMirror";
 import { toolOutputText, workCardModelLabel } from "./rubatoWorkCardModel";
 
+const approvalLabels = {
+  reversible: "한 번 승인", send: "이 메시지 보내기", destructive: "삭제 확인", financial: "결제 내용 확인",
+  foreground: "이 작업 동안 앞에서 제어 허용", consequential: "직접 확인 필요",
+} as const;
+
 const WORKER_TOOL_NAMES = new Set(["computer_use", "browser_agent"]);
 const RUBATO_MCP_WORKER_RE = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
 const POLL_MS = 1_400;
@@ -31,7 +36,7 @@ function normalizeWorkerToolName(toolName: string | null | undefined): string | 
 interface WorkerProgressResponse {
   readonly ok: boolean;
   readonly steps: ReadonlyArray<BrowserMirrorStep & { readonly since?: number }>;
-  readonly approval?: { summary: string; expiresAt: number } | null;
+  readonly approval?: { severity: keyof typeof approvalLabels; summary: string; expiresAt: number } | null;
   readonly receipt?: { summary: string; before: string; after: string; reason: string; canReconcile: boolean } | null;
   readonly resolution?: string;
   readonly control?: { jobId: string; token: string; sessionKey: string; approvalId: string | null; generation: number } | null;
@@ -172,10 +177,7 @@ export function RubatoTimelineWorkerCard({
       setDecision(result.ok ? null : "failed");
     } catch { setDecision("failed"); }
   }
-  const seconds = Math.max(0, Math.ceil(((progress?.approval?.expiresAt ?? now) - now) / 1000));
-  const choices = progress?.receipt
-    ? [["worker-reconcile", "다시 확인"], ["worker-confirm-complete", "완료를 직접 확인했어요"], ["worker-end", "작업 종료"]] as const
-    : [["worker-approve", "한 번 승인"], ["worker-reject", "거절"]] as const;
+  const choices = [["worker-reconcile", "다시 확인"], ["worker-confirm-complete", "완료를 직접 확인했어요"], ["worker-end", "작업 종료"]] as const;
   const latestStep = steps.at(-1)?.summary ?? "";
   const elapsed = since && !isDone ? Math.max(0, Math.floor((now - since) / 1000)) : null;
   const firstTimeMs = steps[0]?.time ? Date.parse(steps[0].time) : null;
@@ -277,15 +279,17 @@ export function RubatoTimelineWorkerCard({
         </div>
       </div>
 
-      {!isBrowser && progress?.control && (progress.approval || progress.receipt) ? (
+      {!isBrowser && environmentId && progress?.control && progress.approval ? (
+        <ApprovalActions key={reviewKey(progress)} job={progress} environmentId={environmentId} />
+      ) : null}
+      {!isBrowser && progress?.control && progress.receipt ? (
         <div className="space-y-2 border-t border-border px-3 py-2 text-xs">
-          <strong>{progress.receipt ? "결과 확인 필요" : "승인 대기"}</strong>
-          {progress.approval ? <p>기다리는 동안 컴퓨터를 사용해도 돼요. 승인 만료까지 {seconds}초</p> : null}
-          <p>{progress.receipt?.summary ?? progress.approval?.summary}</p>
+          <strong>결과 확인 필요</strong>
+          <p>{progress.receipt.summary}</p>
           {progress.receipt ? <p>{progress.receipt.before} → {progress.receipt.after}. {progress.receipt.reason}</p> : null}
           <div className="flex flex-wrap gap-2">
             {choices.filter(([action]) => action !== "worker-reconcile" || progress?.receipt?.canReconcile).map(([action, label]) => (
-              <button key={action} type="button" disabled={!!progress.approval && seconds === 0 || decision === "pending" || stopState === "pending"}
+              <button key={action} type="button" disabled={decision === "pending" || stopState === "pending"}
                 className="rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-60"
                 onClick={() => void decide(action)}>{label}</button>
             ))}
@@ -319,20 +323,73 @@ export function RubatoTimelineWorkerCard({
   );
 }
 
-type ActiveJob = Pick<WorkerProgressResponse, "approval" | "control"> & {
+function ApprovalActions({ job, environmentId }: { job: ActiveJob; environmentId: EnvironmentId }) {
+  const [review, setReview] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const { approval, control } = job;
+  if (!approval || !control) return null;
+  const severity = approval.severity ?? "consequential";
+  const label = approvalLabels[severity];
+  const highRisk = severity !== "reversible";
+  const seconds = Math.max(0, Math.ceil((approval.expiresAt - now) / 1000));
+  async function decide(action: string) {
+    if (!approval || !control || (action === "worker-approve" && (pending || Date.now() >= approval.expiresAt))) return;
+    setPending(true);
+    try {
+      const result = await postBrowserMirror<{ ok: boolean }>(environmentId, action, control);
+      if (result.ok) return;
+    } catch { /* the server still owns the decision */ }
+    setPending(false);
+    setFailed(true);
+  }
+  return <div className="space-y-2 border-t border-border px-3 py-2 text-sm">
+    <strong className={highRisk ? "text-destructive" : undefined}>{label} · 승인 대기</strong>
+    <p className="break-words">{approval.summary}</p>
+    <p>{severity === "foreground" ? "동작 승인은 별도로 요청합니다." : "이번 동작 한 번만 허용합니다."}</p>
+    <p>기다리는 동안 컴퓨터를 사용해도 돼요. 승인 만료까지 {seconds}초</p>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => void decide("worker-reject")}>거절</button>
+      <button type="button" onClick={() => void decide("worker-stop")}>중단</button>
+      <button key={review ? "confirm" : "review"} type="button" className="rounded border px-2 py-1"
+        disabled={!seconds || pending}
+        onKeyDown={event => {
+          if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) event.preventDefault();
+        }}
+        onClick={event => {
+          if (event.detail > 1 || Date.now() >= approval.expiresAt) return;
+          if (highRisk && !review) setReview(true);
+          else void decide("worker-approve");
+        }}>{highRisk && !review ? "요청 검토" : severity === "financial" ? "결제 승인" : label}</button>
+    </div>
+    {failed ? <p role="status">처리하지 못했어요. 현재 상태를 확인해 주세요.</p> : null}
+  </div>;
+}
+
+function reviewKey(job: ActiveJob) {
+  return JSON.stringify([job.control, job.approval]);
+}
+
+type ActiveJob = Pick<WorkerProgressResponse, "approval" | "control">;
+type ResidentJob = ActiveJob & {
   jobId: string; app: string; generation: number; phase: string; stopping: boolean;
 };
 
 // Root-owned: navigation, virtualized chat rows and a hidden window must not remove Stop.
 export function DesktopWorkerHost() {
   const environmentId = useReadyEnvironmentId();
-  const [pending, setPending] = useState<ActiveJob[]>([]);
+  const [pending, setPending] = useState<ResidentJob[]>([]);
   useEffect(() => {
     const bridge = window.desktopBridge?.desktopWorker;
     if (!environmentId || !bridge) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
-    let live: ActiveJob[] = [];
+    let live: ResidentJob[] = [];
     const notified = new Set<string>();
     const off = bridge.onStop((id, generation) => {
       const job = live.find(item => item.jobId === id && item.generation === generation);
@@ -340,7 +397,7 @@ export function DesktopWorkerHost() {
     });
     const poll = async () => {
       try {
-        const { jobs } = await postBrowserMirror<{ jobs: ActiveJob[] }>(environmentId, "worker-active", {}, AbortSignal.timeout(3500));
+        const { jobs } = await postBrowserMirror<{ jobs: ResidentJob[] }>(environmentId, "worker-active", {}, AbortSignal.timeout(3500));
         if (disposed) return;
         live = jobs;
         void bridge.status(jobs.map(({ jobId, generation, app, phase, stopping }) => ({ jobId, generation, app, phase, stopping }))).catch(() => {});
@@ -364,13 +421,6 @@ export function DesktopWorkerHost() {
   }, [environmentId]);
   if (!pending.length || !environmentId) return null;
   return <aside aria-label="컴퓨터 제어" className="fixed bottom-5 right-5 z-50 max-h-[70vh] w-80 overflow-auto rounded-xl border border-border bg-background p-4 shadow-lg">
-    {pending.map(job => <section key={job.control?.approvalId} className="space-y-2 text-sm">
-      <strong>{job.app} · 승인 대기</strong>
-      <p>{job.approval?.summary}</p>
-      <p>기다리는 동안 컴퓨터를 사용해도 돼요.</p>
-      {([['worker-approve', '한 번 승인'], ['worker-reject', '거절'], ['worker-stop', '중단']] as const).map(([action, label]) =>
-        <button type="button" className="mr-2 rounded border px-2 py-1" key={action}
-          onClick={() => void postBrowserMirror(environmentId, action, job.control ?? {}).catch(() => {})}>{label}</button>)}
-    </section>)}
+    {pending.map(job => <ApprovalActions key={reviewKey(job)} job={job} environmentId={environmentId} />)}
   </aside>;
 }

@@ -645,7 +645,7 @@ export function createBrowserMirrorService({
     desktopControls.set(token, { dir, key, until: now() + 60_000 });
     if (desktopControls.size > 128) desktopControls.delete(desktopControls.keys().next().value);
     return { control: { ...binding, token },
-      approval: approval && !decisions.has(approval.approvalId) ? { summary: approval.redactedSummary, expiresAt: approval.expiresAt } : null,
+      approval: approval && !decisions.has(approval.approvalId) ? { summary: approval.redactedSummary, severity: approval.severity ?? "consequential", expiresAt: approval.expiresAt } : null,
       receipt: receipt ? { summary: receipt.redactedSummary ?? receipt.kind, canReconcile: canReconcile(receipt), before: "대상 확인", after: "결과 미확인",
         reason: "이미 실행됐을 수 있어요. 같은 동작을 반복하지 마세요." } : null };
   }

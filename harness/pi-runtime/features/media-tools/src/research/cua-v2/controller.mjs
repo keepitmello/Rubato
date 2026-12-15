@@ -33,16 +33,27 @@ export function recoverCheckpoint(state) {
 
 export const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+export function effectSeverity(control, step) {
+	const label = step.op === "menu" ? step.path.join(" ") : control.name;
+	if (/purchase|buy|pay|transfer|checkout|결제|송금|구매/i.test(label)) return "financial";
+	if (/delete|remove|erase|trash|overwrite|삭제|휴지통|덮어쓰/i.test(label)) return "destructive";
+	if (/send|전송|보내기/i.test(label)) return "send";
+	if (!control.terminal && !control.web && /^(AX)?SearchField$/.test(control.role) && ["fill", "type"].includes(step.op)) return "reversible";
+	return "consequential";
+}
+
 function intent(target, state, control, step, foreground, region) {
 	const { app, bundleId, pid, window_id, title } = target;
 	const targetDigest = fingerprint([app, bundleId, pid, window_id, title, actionGuard(state, control.ref),
 		state.controls.map(c => [c.identity, c.value, c.selection])]);
-	const route = step.op === "fill" ? "set_value" : foreground ? "foreground" : "background";
+	const route = step.op === "fill" ? "값 입력" : foreground ? "앞에서 실행" : "백그라운드";
 	const destination = /^[\p{L}\p{N} ._-]{1,48}$/u.test(app ?? "") ? app : "Desktop";
 	const effect = safeLabel(step.path?.join(" › ") || step.keys?.join("+") || step.key || (/Text/.test(control.role) ? "텍스트 입력" : control.name || "항목"));
 	const actionDigest = fingerprint([targetDigest, route, step, region]);
-	return { targetDigest, actionDigest, kind: step.op,
-		redactedSummary: [destination, safeLabel(title), step.op, effect, route, step.text && `${step.text.length}자`].filter(Boolean).join(" · ") };
+	const severity = effectSeverity(control, step);
+	const verb = { click: "클릭", type: "입력", fill: "내용 교체", menu: "메뉴 선택", press: "키 입력", hotkey: "단축키", scroll: "스크롤" }[step.op];
+	return { targetDigest, actionDigest, kind: step.op, severity,
+		redactedSummary: [destination, safeLabel(title), verb, effect, route, step.text && `${step.text.length}자`].filter(Boolean).join(" · ") };
 }
 
 export function createController({ park, wall = Date.now, grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
@@ -136,7 +147,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 				if (!park || scope.remote || pending || fresh.protectedContent) throw new Error("Action requires authorization or is outside the draft scope");
 				const proposal = intent(target, fresh, control, logical, foreground, region);
 				if (routeOnly) {
-					proposal.kind = "foreground";
+					proposal.kind = proposal.severity = "foreground";
 					proposal.redactedSummary = `${safeLabel(target.app)} · 이 작업 동안 앞에서 제어 허용 (동작 승인은 별도)`;
 				}
 				visual.invalidate();
