@@ -2,10 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { integrationEdits } from '../apply.mjs';
+import { sidebarIntegrationEdits } from '../sidebar-integration-edits.mjs';
 
 // The sidebar looks as on T3 v0.1.0 (sidebar-look-edits.mjs), read from an applied tree.
 const applied = (relative) => readFile(path.join(process.env.T3_SOURCE, relative), 'utf8');
 const skip = { skip: !process.env.T3_SOURCE };
+
+test('sidebar seams target the pin, not the output of another feature edit', skip, async () => {
+  const { upstreamCommit } = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  for (const file of ['apps/web/src/components/Sidebar.tsx', 'apps/web/src/components/sidebar/SidebarThreadRow.tsx']) {
+    const original = execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${upstreamCommit}:${file}`], { encoding: 'utf8' });
+    assert.deepEqual(integrationEdits[file], sidebarIntegrationEdits[file], `${file}: keep a single edit owner`);
+    for (const [anchor] of sidebarIntegrationEdits[file]) {
+      assert.equal(original.split(anchor).length, 2, `${file}: ${anchor.slice(0, 80)}`);
+    }
+  }
+});
 
 test('a card keeps three lines with the pin beside the time', skip, async () => {
   const row = await applied('apps/web/src/components/sidebar/SidebarThreadRow.tsx');

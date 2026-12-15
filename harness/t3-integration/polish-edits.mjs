@@ -46,37 +46,6 @@ export const polishOverlays = [
 const lines = (...parts) => `${parts.join('\n')}\n`;
 
 export const polishEdits = {
-  // The thread row moved out of Sidebar.tsx into this component; its surface, its
-  // title tint and its third line are edited where they live now.
-  'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
-    [
-      'export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";\nexport const draftPenClassName = "size-3 shrink-0 text-warning-foreground";\n',
-      [
-        '// Rubato: an unsent draft is a state, not a warning (polish-edits.mjs).',
-        'export const draftSurfaceClassName = "bg-transparent hover:bg-sidebar-row-hover";',
-        'export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground";',
-        '',
-      ].join('\n'),
-      'replace',
-    ],
-    ['import { MiddleTruncate } from "../ui/middle-truncate";\n',
-      'import { isDefaultBranchName } from "./rubatoDefaultBranch";\n'],
-    [
-      '    shouldRecede &&\n      (status === "preparing" || status === "working") &&\n      "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",\n',
-      '    // Rubato: a working row keeps full opacity; its status says it runs (polish-edits.mjs).\n',
-      'replace',
-    ],
-    [
-      '      case "branch":\n        if (!checkoutThread.branch) return null;\n',
-      '      case "branch":\n        if (!checkoutThread.branch || isDefaultBranchName(checkoutThread.branch)) return null;\n',
-      'replace',
-    ],
-  ],
-  'apps/web/src/components/Sidebar.tsx': [
-    ['          <SidebarGroup className="z-[1]">\n            <SidebarThreadHeader\n',
-      '          <SidebarGroup className="z-[1]" data-rubato-thread-header>\n            <SidebarThreadHeader\n',
-      'replace'],
-  ],
   'apps/web/src/index.css': [
     ['@import "tailwindcss";\n', '@import "tailwindcss";\n@import "./rubatoPolish.css";\n', 'replace'],
   ],

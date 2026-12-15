@@ -32,18 +32,6 @@ export const providerBadgeEdits = {
       'replace',
     ],
   ],
-  'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
-    [
-      '  const showInstanceBadge = shouldShowInstanceBadge(\n    currentEntry,\n    props.providerEntryByInstanceId.values(),\n  );\n',
-      '',
-      'replace',
-    ],
-    [
-      '      showBadge={showInstanceBadge}\n      size="compact"\n      iconClassName="opacity-60"',
-      '      showBadge={false}\n      size="compact"\n      iconClassName="opacity-60"',
-      'replace',
-    ],
-  ],
   'apps/web/src/components/chat/ThreadRelationshipIcon.tsx': [
     [
       '  return (\n    <span className="relative inline-flex size-4 shrink-0 items-center justify-center">',
