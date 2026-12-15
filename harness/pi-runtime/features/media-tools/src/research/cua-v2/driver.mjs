@@ -40,6 +40,7 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--t
 		} catch { return null; }
 	}
 	return {
+		windows,
 		async connect() {
 			await client.connect(transport, { timeout: 5000, signal });
 			connected = true;

@@ -1,0 +1,5 @@
+[
+	{"case":"korean-ime","values":["한글", "한글 ABC 123", "한👩‍💻"]},
+	{"case":"remote-rtt","lag":1200,"values":["remote"]},
+	{"case":"duplicate-prevention","lag":6000,"values":["once"]}
+]

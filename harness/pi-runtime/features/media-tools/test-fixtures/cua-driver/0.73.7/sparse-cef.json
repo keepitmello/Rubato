@@ -1,0 +1,13 @@
+{
+	"snapshot_id": "s00000001",
+	"ui_tree_revision": 1,
+	"elements": [
+		{
+			"role": "AXWindow",
+			"label": "Frame",
+			"element_token": "s00000001:0",
+			"index": 0
+		}
+	],
+	"truncated": false
+}

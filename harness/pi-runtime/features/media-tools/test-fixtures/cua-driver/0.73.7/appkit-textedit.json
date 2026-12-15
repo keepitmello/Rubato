@@ -1,0 +1,17 @@
+{
+	"snapshot_id": "s00000001",
+	"ui_tree_revision": 1,
+	"elements": [
+		{
+			"role": "AXTextArea",
+			"label": "안녕",
+			"element_token": "s00000001:0",
+			"index": 0,
+			"value": "안녕"
+		}
+	],
+	"truncated": false,
+	"elements_complete": false,
+	"total_element_count": 1,
+	"returned_element_count": 1
+}
