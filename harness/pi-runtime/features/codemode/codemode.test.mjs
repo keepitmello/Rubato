@@ -221,14 +221,32 @@ test("stager installs the complete codemode feature in the runtime-owned depende
 	assert.match(hinted.content[0].text, /use eval/);
 });
 
+test("eval does not change stock bash arguments or confuse running handles with foreground success", async () => {
+	const execute = createExecuteTool({
+		getAllTools: () => [{ name: "bash", parameters: Type.Object({ command: Type.String() }) }],
+		async executeTool(name, params) {
+			assert.equal(Object.hasOwn(params, "wait_for_exit"), false);
+			return { content: [], details: { status: "running", bash_id: "bash_1" } };
+		},
+	});
+	assert.equal((await execute("bash", { command: "build" })).isError, true);
+	assert.equal((await execute("bash", { command: "server", run_in_background: true })).isError, undefined);
+});
+
 test("persistent JS eval composes generic tools, detach control, notifications, and shutdown", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "rubato-codemode-js-"));
 	const calls = [];
 	const notifications = [];
 	const host = {
-		getActiveTools: () => ["echo"],
+		getActiveTools: () => ["echo", "bash"],
+		getAllTools: () => listTools(),
 		async executeTool(name, params, options = {}) {
 			calls.push({ name, params, options });
+			if (name === "bash") {
+				if (!params.wait_for_exit) return { content: [], details: { auto_detached: true } };
+				await new Promise(resolve => setTimeout(resolve, 180));
+				return { content: [{ type: "text", text: params.command }], details: {}, isError: params.command === "fail" };
+			}
 			options.onUpdate?.({ content: [{ type: "text", text: "host update" }], details: { status: "running" } });
 			// The host executor flags a failed call on the result itself, as tool-execution does
 			// for a non-zero bash exit.
@@ -266,6 +284,7 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		jl: { enabled: false, detected: { ok: false } },
 	};
 	const listTools = () => [
+		{ name: "bash", parameters: Type.Object({ command: Type.String(), wait_for_exit: Type.Optional(Type.Boolean()) }) },
 		{
 			name: "echo",
 			description: "returns its input",
@@ -355,6 +374,30 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		assert.match(textOf(failed), /"flag": ?true/);
 		assert.match(textOf(failed), /exited with code 1/);
 		assert.equal(failed.details.toolCalls[0].ok, false);
+
+		const batch = await runEval(detachDefinition, "batch", {
+			language: "js", summary: "병렬 테스트 결과 집계",
+			code: `const runs = await parallel(["pass", "fail"].map(command => async () => {
+				const r = await tool.bash({ command });
+				return !r.hasError;
+			})); return runs;`,
+		}, context);
+		assert.match(textOf(batch), /detached and is still running/);
+		const settled = await cells.waitForTerminal("batch");
+		assert.match(textOf(settled.result), /\[true,\s*false\]/);
+		await cells.flushNotifications();
+		assert.deepEqual(notifications.splice(0).map(entry => entry.cellId), ["batch"]);
+
+		const { port, token } = manager.bridgeEndpoint();
+		const response = await fetch(`http://127.0.0.1:${port}/call`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+			body: JSON.stringify({ callId: "subprocess-shell", toolName: "bash", args: { command: "fail" } }),
+		});
+		const { value } = await response.json();
+		assert.equal(value.hasError, true);
+		assert.equal(value.isError, true);
+		assert.equal(value.content[0].text, "fail");
 
 		const detached = await runEval(
 			detachDefinition,

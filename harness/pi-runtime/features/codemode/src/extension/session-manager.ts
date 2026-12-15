@@ -11,7 +11,7 @@ import { JuliaKernel } from "../kernels/jl/kernel.ts";
 import { JavaScriptKernel } from "../kernels/js/context-manager.ts";
 import { PythonKernel } from "../kernels/py/kernel.ts";
 import { RubyKernel } from "../kernels/rb/kernel.ts";
-import { marshalToolResult } from "../tool/image.ts";
+import { marshalToolResult, toolResultIsError } from "../tool/image.ts";
 import type { EvalKernel, EvalKernelManager, EvalLanguage, ExecuteTool } from "../tool/types.ts";
 
 export interface CodemodeSessionManager extends EvalKernelManager {
@@ -97,7 +97,10 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	// Forwarding them to executeTool made agent() fail with "Unknown tool __agent__".
 	async #call(request: { toolName: string; args: unknown; callId: string; signal: AbortSignal }): Promise<unknown> {
 		if (!isReservedToolName(request.toolName)) {
-			return await this.#options.executeTool(request.toolName, request.args, { signal: request.signal });
+			const result = await this.#options.executeTool(request.toolName, request.args, { signal: request.signal });
+			// Preserve subprocess kernels' raw content/isError while honoring the same
+			// hasError contract as JS. A failed command must not look like a pass.
+			return { ...result, hasError: toolResultIsError(result) };
 		}
 		const taskTools = this.#options.settings.taskTools ?? defaultCodemodeSettings.taskTools;
 		return await runReservedTool(request.toolName, {

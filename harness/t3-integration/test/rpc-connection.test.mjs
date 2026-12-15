@@ -32,6 +32,24 @@ function connection(client, bridge = {}, options = {}) {
   return { conn, records, closed };
 }
 
+test('old visible loop reminders and new hidden ones stay out of both live chat and backfill', async () => {
+  const notices = [true, false].map(display => ({ role: 'custom', customType: 'loop-guard:notice', display }));
+  const shown = [{ role: 'user', content: 'start' }, { role: 'custom', customType: 'loop-guard:escalation' },
+    { role: 'custom', customType: 'senpi-terminal:notification' }];
+  const messages = [...notices, ...shown];
+  const { conn, records } = connection(fakeClient({ get_messages: { messages } }));
+  await conn.attach('s1');
+  for (const message of messages) {
+    for (const type of ['message_start', 'message_end']) conn.deliver({ type, message });
+  }
+  await conn.inbound;
+  assert.deepEqual(records.map(record => record.message), shown.flatMap(message => [message, message]));
+  assert.deepEqual((await conn.request({ type: 'get_messages' })).messages, shown);
+  conn.companion = true;
+  assert.deepEqual((await conn.request({ type: 'get_messages' })).messages, [shown[0]]);
+  await conn.close();
+});
+
 test('the app original rides the companion prompt separately from provider text', async () => {
   for (const companion of [true, false]) {
     const client = fakeClient();

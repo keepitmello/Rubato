@@ -12,6 +12,10 @@ import { channelItem, createSaidEcho, saidEchoes } from './said-echo.mjs';
 import { createCompanionStream } from './companion-thread.mjs';
 import { readChildTranscript, TASK_ID } from './agents/transcript.mjs';
 
+// Older sessions persisted routine loop checks with display:true. They steer
+// the model, not the thread. Keep actual escalations and completion notices.
+const isLoopReminder = (message) => message?.role === 'custom' && message.customType === 'loop-guard:notice';
+
 /**
  * One Pi RPC stream for upstream T3's Pi adapter (orchestrator V2), served by the shared
  * Rubato engine instead of a `pi --mode rpc` child. Each Rubato session already is a Pi
@@ -646,6 +650,7 @@ export class RubatoRpcConnection {
   }
   emit(event) { if (!this.closed) this.onRecord(event); }
   async process(event) {
+    if (isLoopReminder(event?.message)) return;
     // A turn that ends while the engine restarts (it finished, or Stop) closes its restart row first.
     if (event?.type === 'agent_settled' && this.restart?.shown && !this.restart.ended) this.endRestartRow(this.restart, this.restart.reattached ? 'continued' : 'finished');
     if (event?.type === 'agent_settled') {
@@ -994,7 +999,7 @@ export class RubatoRpcConnection {
         // appends (said-echo.mjs), under the same id, so a backfill after an engine restart brings it
         // back once and never twice.
         this.backfillSaidEchoes(reply.messages);
-        if (!this.companion) return reply;
+        if (!this.companion) return { ...reply, messages: reply.messages.filter((message) => !isLoopReminder(message)) };
         return { ...reply, messages: reply.messages.filter((message) => message?.role === 'user') };
       }
       case 'abort':

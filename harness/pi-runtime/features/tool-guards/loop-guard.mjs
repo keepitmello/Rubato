@@ -69,7 +69,7 @@ export function loopGuardExtension(pi) {
     pi.sendMessage({
       customType: LOOP_GUARD_NOTICE_CUSTOM_TYPE,
       content: buildLoopGuardReminder(detection),
-      display: true,
+      display: false,
       details: detection,
     }, { triggerTurn: false, deliverAs: "steer" });
   };
