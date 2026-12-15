@@ -11,6 +11,43 @@ function replaceOnce(source, before, after, label) {
 
 const BUILD_NEEDLE = `function buildRequestBody(model, context, options, cacheSessionId, grammarToolInputProperties = createGrammarToolInputProperties(getDeclaredTools(context.messages), model.compat?.supportsOpenAIGrammarTools ?? false)) {`;
 
+// Starting with GPT-6.2 (including GPT-6.2/6.3 Astra & Sol), Responses API appends
+// top-level `instructions` AFTER `input`, outside the cacheable prefix, billing
+// those tokens as uncached on every turn. Moving the leading system prompt into
+// `input[0]` (`role: "developer"`) restores prompt caching on 6.2+ while staying
+// cache-compatible on 6.0/6.1 and older Codex models.
+const SYSTEM_PROMPT_NEEDLE = `    const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
+        includeSystemPrompt: false,
+        grammarToolInputProperties,
+        supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,
+        supportsAdditionalTools,
+        supportsToolSearch,
+        toolOptions: { strict: null, supportsStrictMode, supportsOpenAIGrammarTools },
+    });
+    const initialSystemMessage = getInitialSystemMessage(context.messages);
+    const instructions = initialSystemMessage ? getSystemMessageText(initialSystemMessage) : "";
+    const body = {
+        model: model.id,
+        store: false,
+        stream: true,
+        instructions: instructions || "You are a helpful assistant.",`;
+
+const SYSTEM_PROMPT_REPLACEMENT = `    const messages = convertResponsesMessages(model, context, CODEX_TOOL_CALL_PROVIDERS, {
+        includeSystemPrompt: true,
+        grammarToolInputProperties,
+        supportsMidConvoSystemMessages: model.compat?.supportsMidConvoSystemMessages ?? false,
+        supportsAdditionalTools,
+        supportsToolSearch,
+        toolOptions: { strict: null, supportsStrictMode, supportsOpenAIGrammarTools },
+    });
+    // Rubato: keep reusable system prompt in leading developer message (inside input)
+    // so GPT-6.2+ models do not append top-level instructions after input uncached.
+    const body = {
+        model: model.id,
+        store: false,
+        stream: true,
+        instructions: "",`;
+
 const TEMP_NEEDLE = `    if (options?.temperature !== undefined) {
         body.temperature = options.temperature;
     }`;
@@ -50,6 +87,7 @@ const WS_REPLACEMENT = `            const responseItems = convertResponsesMessag
 
 export function patchOpenAiCodexResponsesAstra(source) {
 	let next = replaceOnce(source, BUILD_NEEDLE, `${ASTRA_CODEX_PRELUDE}${BUILD_NEEDLE}`, "helpers");
+	next = replaceOnce(next, SYSTEM_PROMPT_NEEDLE, SYSTEM_PROMPT_REPLACEMENT, "developer-system-prompt");
 	next = replaceOnce(next, TEMP_NEEDLE, TEMP_REPLACEMENT, "temperature");
 	next = replaceOnce(next, REASON_NEEDLE, REASON_REPLACEMENT, "configuration-update");
 	next = replaceOnce(next, WS_NEEDLE, WS_REPLACEMENT, "ws-thinking");
