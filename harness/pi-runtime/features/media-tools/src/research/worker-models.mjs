@@ -13,21 +13,11 @@ import {
 } from "../../../session-link/agent-allocation.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RUBATO_PROVIDER_OVERLAY_PATH = path.resolve(
-	HERE,
-	"..",
-	"..",
-	"..",
-	"..",
-	"..",
-	"rubato-pi",
-	"src",
-	"extensions",
-	"provider-overlay.mjs",
-);
-
-export function resolveRubatoProviderOverlayPath() {
-	return existsSync(RUBATO_PROVIDER_OVERLAY_PATH) ? RUBATO_PROVIDER_OVERLAY_PATH : null;
+export function resolveRubatoProviderOverlayPath(here = HERE) {
+	const root = path.resolve(here, "../../../../..");
+	const harness = path.basename(root) === "engine" ? path.resolve(root, "../harness") : root;
+	const overlay = path.join(harness, "rubato-pi/src/extensions/provider-overlay.mjs");
+	return existsSync(overlay) ? overlay : null;
 }
 
 export const AGY_PROVIDER_ID = "agy";

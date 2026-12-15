@@ -124,6 +124,19 @@ test("runAgyWorker executes agy/gemini-* via ACP JSON-RPC and supports session r
 	}
 });
 
+test("provider overlay resolves the packaged sibling harness, not workspace files", async (t) => {
+	const { resolveRubatoProviderOverlayPath } = await import("./src/research/worker-models.mjs");
+	const root = mkdtempSync(join(tmpdir(), "overlay-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const here = join(root, "engine/pi/rubato-features/media-tools/src/research");
+	assert.equal(resolveRubatoProviderOverlayPath(here), null);
+	const extensions = join(root, "harness/rubato-pi/src/extensions");
+	mkdirSync(extensions, { recursive: true });
+	const file = join(extensions, "provider-overlay.mjs");
+	writeFileSync(file, "");
+	assert.equal(resolveRubatoProviderOverlayPath(here), file);
+});
+
 test("runWorkerWithFailover fails over on 0-turn provider errors but never duplicates after turns > 0", async () => {
 	assert.equal(agyModelSlug("agy/main/gemini-4-neon"), "gemini-4-neon");
 	assert.equal(agyModelSlug("agy/gemini-4-neon"), "gemini-4-neon");

@@ -51,63 +51,21 @@ test("browser-agent-config stores only backend selection and ignores legacy 4-ti
 		assert.deepEqual([...VALID_COMPUTER_USE_TIERS], ["main", "light"]);
 	}));
 
-test("unified worker candidate resolution follows Dec 15 defaults across subscription and API-only combinations", () =>
+test("workers prefer subscriptions to API keys and light inherits the main seat", () =>
 	withTempDir((dir) => {
-		const authPath = join(dir, "auth.json");
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: dir, PATH: "" };
-
-		// Claude + Codex
-		writeFileSync(authPath, JSON.stringify({
-			anthropic: { key: "k1" },
-			"openai-codex": { access: "t1" },
-		}));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
-		]);
-
-		// Codex only
-		writeFileSync(authPath, JSON.stringify({ "openai-codex": { access: "t1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
-			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
-		]);
-
-		// Claude only
-		writeFileSync(authPath, JSON.stringify({ anthropic: { key: "k1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "anthropic/claude-opus-5-5", effort: "high" },
-		]);
-		assert.deepEqual(resolveEgoCandidates({ tier: "light", env }), [
-			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
-			{ model: "anthropic/claude-sonnet-5-5", effort: "medium" },
-		]);
-
-		// API-only: DeepSeek + Google + xAI
-		writeFileSync(authPath, JSON.stringify({ "b-ai": { key: "d1" }, google: { key: "g1" }, xai: { key: "x1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "high" },
-			{ model: "xai/grok-4.7", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "medium" },
-			{ model: "xai/grok-4.7", effort: "low" },
-		]);
-
-		// xAI only
-		writeFileSync(authPath, JSON.stringify({ xai: { key: "x1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [{ model: "xai/grok-4.7", effort: "medium" }]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [{ model: "xai/grok-4.7", effort: "low" }]);
+		function check(auth, providers) {
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(auth));
+			const main = resolveEgoCandidates({ tier: "main", env });
+			assert.deepEqual(main.map(({ model }) => model.split("/")[0]), providers);
+			assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), main);
+		}
+		const codex = { "openai-codex": { access: "fixture" } };
+		check({ ...codex, anthropic: { access: "fixture" } }, ["anthropic", "openai-codex"]);
+		check({ ...codex, anthropic: { key: "fixture" } }, ["openai-codex", "openai-codex"]);
+		check({ anthropic: { access: "fixture" } }, ["anthropic", "anthropic"]);
+		check({ "b-ai": { key: "d" }, google: { key: "g" }, xai: { key: "x" } }, ["b-ai", "google", "xai"]);
+		check({ xai: { key: "x" } }, ["xai"]);
 	}));
 
 test("prepareResearch routes browser_agent main/light tiers from agent-allocation for ego and aside", () =>
@@ -303,7 +261,7 @@ test("explicit effort override takes precedence over unified seat effort for bot
 		);
 	}));
 
-test("prepareResearch passes quota pools into browser_agent (ego) and computer_use for spreadQuota, priority order, and reserve fallback", () =>
+test("prepareResearch passes quota pools into browser_agent (ego) and computer_use for quota ordering and legacy reserve fallback", () =>
 	withTempDir(async (dir) => {
 		const { mkdirSync } = await import("node:fs");
 		const configPath = join(dir, "browser-agent.json");
@@ -361,7 +319,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 			assert.ok(egoReserve.args.includes("--model=openai-codex/gpt-6.2-sol"));
 			assert.ok(egoReserve.args.includes("--effort=high"));
 
-			// (c) spreadQuota: false -> listed priority (Sonnet first even when Neon has higher score)
+			// (c) legacy spreadQuota: false no longer overrides pool ranking
 			writeFileSync(allocPath, JSON.stringify({
 				version: 1,
 				seats: {
@@ -377,8 +335,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 				rules: [],
 			}));
 			const egoPriority = await prepareResearch(BROWSER_AGENT, { prompt: "Priority check", tier: "main" }, dir, runPriority, { readPools: spreadPools });
-			assert.ok(egoPriority.args.includes("--model=anthropic/claude-sonnet-5-5"));
-			assert.ok(egoPriority.args.includes("--effort=high"));
+			assert.deepEqual(egoPriority.args.filter((arg) => arg.startsWith("--model=")), egoSpread.args.filter((arg) => arg.startsWith("--model=")));
 		} finally {
 			if (prevCfg === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
 			else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevCfg;
