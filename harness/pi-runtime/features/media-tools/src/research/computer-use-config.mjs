@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	DEFAULT_WORKER_TIER,
 	EFFORTS,
@@ -76,10 +77,11 @@ export function readComputerUseSettings({
 } = {}) {
 	const resolvedPath = configPath ?? computerUseConfigPath(env);
 	const supported = computerUseSupportedOnPlatform(platform);
-	const { error } = readRaw(resolvedPath);
+	const { config, error } = readRaw(resolvedPath);
 
 	return {
 		supported,
+		allowVisualCrops: !error && (config?.allowVisualCrops === true || config?.allowVisualCrops === undefined),
 		configPath: resolvedPath,
 		configError: error,
 	};
@@ -92,4 +94,18 @@ export class ComputerUseSettingsError extends Error {
 		this.field = field;
 		this.status = status;
 	}
+}
+
+export function updateVisualCrops(value, options = {}) {
+	if (typeof value !== "boolean") throw new ComputerUseSettingsError("invalid", "Expected allowVisualCrops boolean");
+	const path = options.configPath ?? computerUseConfigPath(options.env);
+	const { config, error } = readRaw(path);
+	if (error) throw new ComputerUseSettingsError(error, "Cannot safely update computer-use settings");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	const temp = `${path}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(temp, JSON.stringify({ ...config, allowVisualCrops: value }) + "\n", { flag: "wx", mode: 0o600 });
+		renameSync(temp, path);
+	} finally { rmSync(temp, { force: true }); }
+	return readComputerUseSettings(options);
 }

@@ -1,3 +1,4 @@
+import { createVisualSurface } from "./visual.mjs";
 import { chunks, classifyAction, expectedValue, text, validatePlan } from "./actions.mjs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -28,11 +29,12 @@ export function recoverCheckpoint(state) {
 }
 
 export function createController({ grant, driver, target, source, lease, checkpoint, emitProgress = () => {}, signal,
-	stopRequested = () => false, clock = Date.now, reusePost = true, delay = sleep }) {
+	stopRequested = () => false, clock = Date.now, allowVisualCrops = () => false, reusePost = true, delay = sleep }) {
 	const scope = Object.freeze({ ...grant });
 	const local = new AbortController();
 	const cancelled = AbortSignal.any([signal, local.signal]);
 	const destination = target;
+	const visual = createVisualSurface({ driver, allowed: allowVisualCrops, clock, remote: scope.remote, check });
 	let finalGuard, state, answer, pending, lastVerified, blocker;
 	let remaining = scope.budget;
 	let busy = false;
@@ -45,9 +47,10 @@ export function createController({ grant, driver, target, source, lease, checkpo
 		checkpoint({ version: 1, grantId: scope.id, expiresAt: scope.expiresAt, lastVerified, pending: action, unresolved: !!action });
 		pending = action;
 	}
-	async function read(requestSignal, wait = false) {
+	async function read(requestSignal, wait = false, query) {
+		visual.invalidate();
 		check();
-		return projectObservation(await driver.observe(target, { wait, signal: requestSignal }), state, { panels: scope.navigate });
+		return projectObservation(await driver.observe(target, { query, wait, signal: requestSignal }), state, { panels: scope.navigate });
 	}
 	async function verifyFinal() {
 		const fresh = await read(cancelled);
@@ -86,9 +89,12 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				if (evaluatePostcondition(state, step.wait_for) !== "satisfied") throw new Error("Wait condition not verified");
 				continue;
 			}
-			const fresh = reusable && reusePost && step.op === "fill" ? state : await read(planSignal);
+			const pixel = step.point ? await visual.consume(target, state, step.point) : undefined;
+			const fresh = pixel || reusable && reusePost && step.op === "fill" ? state : await read(planSignal);
 			const guard = guards.get(step.ref);
 			const control = rematch(fresh, guard);
+			if (pixel && !scope.pixelRoute?.({ identity: control.identity, point: step.point, expect: step.expect }))
+				throw new Error("Visual target requires authorization");
 			if (classifyAction(scope, control, step) !== "allow") throw new Error("Target changed");
 			const expected = expectedValue(control, step);
 			if (expected === undefined && !["press", "hotkey"].includes(step.op) &&
@@ -96,23 +102,35 @@ export function createController({ grant, driver, target, source, lease, checkpo
 			const action = { id: randomUUID(), kind: step.op, startedAt: clock() };
 			record(action);
 			try { check(deadline); planSignal.throwIfAborted(); } catch (error) { record(null); throw error; }
-			const response = await driver.perform(target, { ...step, token: control.token, revision: fresh.revision }, planSignal);
+			const dispatch = AbortSignal.any([planSignal, AbortSignal.timeout(4500)]);
+			const response = await driver.perform(target, { ...step, pixel, token: control.token, revision: fresh.revision }, dispatch);
 			if (response.effect === "refused") {
 				throw new Error("Background input refused; foreground authorization required");
 			}
 			emitProgress("verifying", index + 1, steps.length);
 			state = fresh;
-			const post = await read(planSignal);
-			const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
-			const updated = dismissed ? null : rematch(post, guard, true);
-			const verified = expected !== undefined ? updated.value === expected :
-				["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
-				evaluatePostcondition(post, step.expect) === "satisfied";
-			if (response.effect === "partial" || response.data?.committed === "not_committed" || !verified) throw new Error("Unverified delivery");
-			finalGuard = updated ? actionGuard(post, updated.ref) : undefined;
+			const settlement = AbortSignal.any([planSignal, AbortSignal.timeout(5000)]);
+			let verified = false;
+			for (const ms of [0, 150, 400, 900, 1600]) {
+				if (ms) await delay(ms, undefined, { signal: settlement });
+				check(deadline);
+				const post = await read(settlement);
+				const dismissed = scope.panel && fresh.modalDepth && post.modalDepth === fresh.modalDepth - 1;
+				const updated = dismissed ? null : rematch(post, guard, true);
+				verified = expected !== undefined ? updated?.value === expected :
+					["press", "hotkey"].includes(step.op) ? updated.selection !== control.selection && !!updated.selection :
+					evaluatePostcondition(post, step.expect) === "satisfied";
+				if (response.effect === "partial" || ["unproven", "not_committed"].includes(response.data?.committed) ||
+					(response.effect === "unverifiable" && !response.requiresReadback)) throw new Error("Unverified delivery");
+				state = post;
+				if (verified) {
+					finalGuard = updated ? actionGuard(post, updated.ref) : undefined;
+					break;
+				}
+			}
+			if (!verified) throw new Error("Unverified delivery");
 			guards.set(step.ref, finalGuard);
 			reusable = response.effect === "confirmed" && step.op === "fill" && !response.requiresReadback;
-			state = post;
 			lastVerified = action;
 			record(null);
 		}
@@ -138,7 +156,14 @@ export function createController({ grant, driver, target, source, lease, checkpo
 				}
 				if (!state || args.observation !== state.id) throw new Error("Stale observation");
 				if (tool === "act") return await act(args);
-				if (tool === "inspect" && args.ref) return redactObservation(state, args.ref);
+				if (tool === "inspect") {
+					if (args.ref) return redactObservation(state, args.ref);
+					if (text(args.query) && args.query.trim()) {
+						state = await read(cancelled, false, args.query);
+						return redactObservation(state);
+					}
+					if (args.regions || args.zoom) return { observation: state.id, ...await visual.inspect(target, state, args.zoom) };
+				}
 				if (tool !== "finish" || !text(args.answer) || !args.answer.trim() || !state.controls.length ||
 					(scope.editDraft && !lastVerified) || !await verifyFinal()) throw new Error("Final outcome not verified");
 				check();

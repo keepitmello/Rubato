@@ -11,6 +11,7 @@ export type ComputerUseTierModels = Record<ComputerUseTier, string | null>;
 export type ComputerUseTierThinking = Record<ComputerUseTier, ComputerUseThinking | null>;
 
 export interface ComputerUseSettingsStatus {
+  readonly allowVisualCrops: boolean;
   readonly supported: boolean;
   readonly models?: ComputerUseTierModels;
   readonly defaultModels?: ComputerUseTierModels;
@@ -29,6 +30,7 @@ export interface ComputerUseSettingsStatus {
 }
 
 export interface ComputerUseSettingsPatch {
+  readonly allowVisualCrops?: boolean;
   readonly models?: Partial<ComputerUseTierModels>;
   readonly thinking?: ComputerUseThinking;
   readonly thinkingByTier?: Partial<ComputerUseTierThinking>;

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import {
 	DEFAULT_COMPUTER_USE_THINKING,
 	DEFAULT_COMPUTER_USE_TIER,
+	readComputerUseSettings,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel } from "./ego-browser-run.mjs";
 import { saveWorkerResult, watchWorkerStop, workerFiles, readCuaCheckpoint, saveCuaCheckpoint } from "./worker-control.mjs";
@@ -79,6 +80,7 @@ export async function runRestrictedPi({ model, effort, task, controller, signal,
 		if (!ready || active || msg.kind !== "request" || msg.id !== lastId + 1 || !CUA_TOOL_NAMES.includes(msg.tool)) return stop("Invalid desktop request");
 		lastId = msg.id;
 		active = Promise.resolve().then(() => controller.handleRequest(msg)).then((content) => {
+			if (content.visual && !readComputerUseSettings({ env }).allowVisualCrops) return stop("Visual crops disabled");
 			if (!failure && child.connected) child.send({ v: 1, kind: "response", id: msg.id, ok: true, content }, (error) => { if (error) abort(); });
 		}).catch(() => stop("Desktop request blocked")).finally(() => { active = undefined; });
 	});
@@ -205,6 +207,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
 		const grant = { navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt: Date.now() + opts.timeoutMs };
 		controller = createController({ driver, grant, target, source, lease, signal, stopRequested, emitProgress,
+			allowVisualCrops: () => readComputerUseSettings().allowVisualCrops,
 			checkpoint: (state) => saveCuaCheckpoint(dir, state) });
 		result = await runWorkerWithFailover({ candidates, dir, runCandidate: async (model, _index, entry) => {
 			emitProgress("planning");

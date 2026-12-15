@@ -57,7 +57,9 @@ export function projectObservation(raw, previous, { panels = false } = {}) {
 		content: raw.degraded_reason ? "unavailable" : controls.some(c => !/^(AX)?(Window|Group|WebArea)$/.test(c.role)) ? "semantic" : "sparse",
 	};
 	const context = JSON.stringify([raw.pid, raw.window_id, raw.document ?? raw.document_id, raw.modal_id, stack.map(e => [e.role, e.identifier, e.label])]);
-	return { modalDepth: stack.length, generation, id: "o" + generation, controls, coverage, protectedContent, context,
+	const observations = protectedContent || !Array.isArray(raw.observations) ? [] : raw.observations.slice(0, 8)
+		.map(item => typeof item === "string" ? item.slice(0, 256) : { text: String(item?.text ?? "").slice(0, 256) });
+	return { observations, modalDepth: stack.length, generation, id: "o" + generation, controls, coverage, protectedContent, context,
 		revision: raw.ui_tree_revision, snapshot: raw.snapshot_id, truncated: coverage.walk !== "complete" || coverage.projection !== "complete" };
 }
 
@@ -97,5 +99,5 @@ export function redactObservation(state, ref) {
 		rows.push(row);
 	}
 	const coverage = { ...state.coverage, modelViewLimited: rows.length < controls.length };
-	return { ...(state.modalDepth ? { signal: "interrupted_by_overlay", depth: state.modalDepth } : {}), observation: state.id, controls: rows, coverage, truncated: state.truncated || coverage.modelViewLimited };
+	return { observations: state.observations, ...(state.modalDepth ? { signal: "interrupted_by_overlay", depth: state.modalDepth } : {}), observation: state.id, controls: rows, coverage, truncated: state.truncated || coverage.modelViewLimited };
 }

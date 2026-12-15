@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   ComputerUseSettingsError,
   readComputerUseSettings,
+  updateVisualCrops,
 } from '../../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
 
 function hasExecutable(name, { platform = process.platform, env = process.env } = {}) {
@@ -47,7 +48,9 @@ export function createComputerUseService({
 
   return {
     async handle(action, input = {}) {
-      void input;
+      if (action === 'update' && Object.hasOwn(input ?? {}, 'allowVisualCrops')) {
+        return buildStatus(updateVisualCrops(input.allowVisualCrops, { configPath, platform, env }));
+      }
       if (action === 'status') {
         return buildStatus(readComputerUseSettings({ configPath, platform, env }));
       }

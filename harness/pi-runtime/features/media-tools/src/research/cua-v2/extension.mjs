@@ -6,18 +6,23 @@ const ref = Type.String({ pattern: "^e[0-9]+$" });
 const observation = Type.String({ pattern: "^o[0-9]+$" });
 const predicate = object({ role: text, name: text, value: Type.Optional(text) });
 const targeted = (op, args = {}) => object({ op: Type.Literal(op), ref, ...args, expect: Type.Optional(predicate) });
+const pixel = Type.Integer({ minimum: 0, maximum: 32768 });
 const step = Type.Union([
+	object({ op: Type.Literal("click"), ref, point: object({ space: Type.Literal("zoom"), x: pixel, y: pixel }), expect: predicate }),
 	targeted("fill", { text }), targeted("type", { text }), targeted("click"), targeted("press", { key: text }),
 	targeted("hotkey", { keys: Type.Array(text) }), targeted("menu", { path: Type.Array(text) }),
 	targeted("scroll", { direction: Type.String({ enum: ["up", "down", "left", "right"] }) }),
 	object({ wait_for: predicate, timeout_ms: Type.Optional(Type.Integer({ minimum: 1, maximum: 3000 })) }),
 ]);
+const box = object({ space: Type.Literal("screenshot"), x1: pixel, y1: pixel, x2: pixel, y2: pixel });
 const tools = [
 	["observe", "Read the bound window's accessibility state.", object({ role: Type.Optional(Type.String({ enum: ["source", "destination"] })) })],
 	["act", "Apply a short plan to the current observation. Stop on change.", object({
 		observation, steps: Type.Array(step, { minItems: 1, maxItems: 8 }), expect: Type.Optional(predicate),
 	})],
-	["inspect", "Inspect one accessible control.", object({ observation, ref })],
+	["inspect", "Inspect a ref, query AX, request regions or zoom a screenshot pixel box.", Type.Union([
+		object({ observation, ref }), object({ observation, query: text }), object({ observation, regions: Type.Literal(true) }), object({ observation, zoom: box }),
+	])],
 	["finish", "Report a result supported by the current observation.", object({ observation, answer: text })],
 ];
 export const CUA_TOOL_NAMES = tools.map(([name]) => name);
@@ -44,7 +49,10 @@ export function createControllerClient(channel) {
 				pending = undefined;
 				channel.channel?.unref();
 				if (error) reject(error);
-				else resolve({ content: [{ type: "text", text: JSON.stringify(content) }], details: {} });
+				else {
+					const { image, ...data } = content;
+					resolve({ content: [{ type: "text", text: JSON.stringify(data) }, ...(image ? [image] : [])], details: {} });
+				}
 			}
 			function abort() {
 				if (channel.connected) channel.send({ v: 1, kind: "cancel", id }, () => {});

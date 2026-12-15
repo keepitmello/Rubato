@@ -10,10 +10,11 @@ export function normalizeDriverResult(result) {
 	}
 	const effect = data?.effect;
 	const requiresReadback = /-2520[056]\b/.test(JSON.stringify([data?.error, data?.code, result.isError && result.content]));
-	return { data, requiresReadback, effect: effects.has(effect) ? effect : "unknown", failed: !!result.isError || data?.ok === false };
+	const image = result.content?.find(p => p.type === "image" && p.mimeType === "image/jpeg");
+	return { data, image, requiresReadback, effect: effects.has(effect) ? effect : "unknown", failed: !!result.isError || data?.ok === false };
 }
 
-export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--text-only"], session, signal }) {
+export function createCuaDriver({ executable = "cua-driver", args = ["mcp"], session, signal }) {
 	const client = new Client({ name: "rubato-computer-use", version: "2" });
 	const transport = new StdioClientTransport({ command: executable, args, stderr: "ignore" });
 	let connected = false;
@@ -59,6 +60,21 @@ export function createCuaDriver({ executable = "cua-driver", args = ["mcp", "--t
 			const [w] = visible.length === 1 ? visible : found;
 			if (visible.length !== 1 && found.length !== 1 || !Number.isInteger(w.pid) || !Number.isInteger(w.window_id)) throw new Error("Unique target window required");
 			return { bounds: w.bounds, space_ids: w.space_ids, on_current_space: w.on_current_space, pid: w.pid, window_id: w.window_id, title: w.title, app: matchedApp?.name || w.app_name, displayApp: w.app_name, bundleId: matchedApp?.bundle_id };
+		},
+		async capture({ pid, window_id }) {
+			const { data } = await call("get_window_state", { pid, window_id, tree_format: "elements", max_elements: 500,
+				max_depth: 35, timeout_ms: 1500, include_screenshot: true, display_only: false });
+			if (!data.capture_id || data.display_only || data.screenshot_error || data.screenshot_frame_valid === false ||
+				(data.pid != null && data.pid !== pid) || (data.window_id != null && data.window_id !== window_id)) throw new Error("Invalid capture");
+			return data;
+		},
+		async regions(capture_id) {
+			const { data } = await call("parse_visual_regions", { capture_id, options: { max_regions: 12 } });
+			return data.regions;
+		},
+		async zoom({ pid, window_id }, { x1, y1, x2, y2 }) {
+			const { image } = await call("zoom", { pid, window_id, x1, y1, x2, y2 });
+			return image;
 		},
 		async observe(target, { wait = false, query, expanded, signal: requestSignal = signal } = {}) {
 			const { pid, window_id } = target;

@@ -50,6 +50,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { Switch } from "../ui/switch";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import {
   useScopedSettings,
@@ -125,6 +126,7 @@ export function RubatoModelsPage() {
   );
 
   const [browserStatus, setBrowserStatus] = useState<BrowserAgentSettingsStatus | null>(null);
+  const [savingCrops, setSavingCrops] = useState(false);
   const [computerUseStatus, setComputerUseStatus] = useState<ComputerUseSettingsStatus | null>(null);
   const [guideStatus, setGuideStatus] = useState<RubatoGuideModelStatus | null>(null);
   const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
@@ -308,6 +310,29 @@ export function RubatoModelsPage() {
           description="Used for every model unless it has its own level in Providers. A level picked in a conversation stays in that conversation."
         />
       </SettingsSection>
+
+      {computerUseStatus?.supported && (
+        <SettingsSection id="rubato-computer-use" title="Computer use">
+          <SettingsRow
+            title="Allow visual crops"
+            description="Let the worker capture the target window and send cropped images or text read from them to the model. Turn off to use accessibility data only."
+            control={
+              <Switch
+                aria-label="Allow visual crops"
+                checked={computerUseStatus.allowVisualCrops}
+                disabled={savingCrops || !environmentId}
+                onCheckedChange={(allowVisualCrops) => {
+                  setSavingCrops(true);
+                  void rubatoComputerUseSettings.update(environmentId, { allowVisualCrops })
+                    .then(setComputerUseStatus)
+                    .catch((error) => reportError("Visual crop setting not saved", error))
+                    .finally(() => setSavingCrops(false));
+                }}
+              />
+            }
+          />
+        </SettingsSection>
+      )}
 
       <RubatoAgentAllocationSection
         environmentId={environmentId}

@@ -15,6 +15,9 @@ export function validatePlan(plan) {
 		if (keys(step, ["wait_for", "timeout_ms"]) && predicate(step.wait_for) && (step.timeout_ms === undefined ||
 			(Number.isInteger(step.timeout_ms) && step.timeout_ms > 0 && step.timeout_ms <= 3000))) continue;
 		const spec = actions.get(step?.op);
+		if (step?.op === "click" && step.point && keys(step, ["op", "point", "ref", "expect"]) && /^e\d+$/.test(step.ref) &&
+			keys(step.point, ["space", "x", "y"]) && step.point.space === "zoom" && [step.point.x, step.point.y].every(Number.isInteger) &&
+			plan.steps.length === 1 && predicate(step.expect)) continue;
 		if (!spec || !/^e\d+$/.test(step.ref) || !keys(step, ["ref", "op", "expect", ...spec.slice(0, 1)]) ||
 			(spec.length && !spec[1](step[spec[0]])) || (step.expect !== undefined && !predicate(step.expect))) throw new Error("Invalid desktop step");
 	}
@@ -73,7 +76,7 @@ export function actionRequest({ pid, window_id }, action) {
 	switch (action.op) {
 		case "fill": delete params.delivery_mode; return ["set_value", { ...params, value: action.text }];
 		case "type": return ["type_text", { ...params, text: action.text, literal: true }];
-		case "click": return ["click", params];
+		case "click": return ["click", action.pixel ? { ...base, from_zoom: true, x: action.pixel.x, y: action.pixel.y } : params];
 		case "scroll": return ["scroll", { ...params, direction: action.direction }];
 		case "hotkey": return ["hotkey", { ...params, keys: action.keys }];
 		case "press": return ["press_key", { ...params, key: action.key }];
