@@ -14,7 +14,7 @@ import { projectObservation } from "./cua-v2/observation.mjs";
 import { desktopSessions, interruptionGuard } from "./cua-v2/lifecycle.mjs";
 import { macDriver } from "./cua-v2/health.mjs";
 import { createCuaDriver, desktopFailure } from "./cua-v2/driver.mjs";
-import { rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
+import { writeFileSync, renameSync, rmSync, appendFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -280,6 +280,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	const expiresAt = clock() + opts.timeoutMs;
 	process.once("SIGTERM", cancel);
 	process.once("SIGINT", cancel);
+	const execution = createExecution();
 	let displayApp = task.app.slice(0, 64);
 	let lease, driver, controller, result, sessions, seq = 0;
 	const emitProgress = (phase, step, planSize) => {
@@ -364,7 +365,6 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	try {
 		mkdirSync(root, { recursive: true, mode: 0o700 });
 		const { target, source } = await open();
-		const execution = createExecution();
 		const grant = { remote: task.remote ? { peer: task.title, landmark: task.remote.landmark } : undefined,
 			navigate: task.navigate === true, id: opts.session, app: target.app, bundleId: target.bundleId, editDraft: task.editDraft === true, budget: 64, expiresAt };
 		controller = createController({ park, clock, wall, driver, grant, target, source, lease, signal, stopRequested: () => stopRequested() || interrupted(), emitProgress,
@@ -399,6 +399,11 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		}
 	}
 	const stopped = signal.aborted || stopRequested();
+	try {
+		const tmp = join(root, `desktop-usage-${randomUUID()}.tmp`);
+		writeFileSync(tmp, JSON.stringify({ ...execution.totals, elapsed: opts.timeoutMs - (expiresAt - clock()), code: controller?.error ?? result?.code }), { mode: 0o600 });
+		renameSync(tmp, join(root, "desktop-usage.json"));
+	} catch { /* Diagnostics must never change the task outcome. */ }
 	const saved = readCuaCheckpoint(dir);
 	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
 	if (stopped) return { ok: false, stopped, ...(timedOut ? { code: "execution_timeout" } : {}), error: timedOut ? "execution_timeout" : "Computer-use worker stopped" };

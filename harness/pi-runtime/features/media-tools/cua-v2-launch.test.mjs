@@ -109,7 +109,7 @@ test("only settled artifacts expire, checkpoints survive", async t => {
 		const { mkdirSync } = await import("node:fs");
 		mkdirSync(dir);
 		writeFileSync(join(dir, "worker-result.json"), JSON.stringify({ backend: "cua" }));
-		writeFileSync(join(dir, "cua-state.json"), JSON.stringify({ unresolved }));
+		writeFileSync(join(dir, "cua-state.json"), JSON.stringify({ version: 1, unresolved }));
 		writeFileSync(join(dir, "prompt.md"), "private");
 		sweepDesktopArtifacts(join(home, crypto.randomUUID()), Date.now() + 90000000);
 		assert.equal(readdirSync(dir).includes("prompt.md"), unresolved);

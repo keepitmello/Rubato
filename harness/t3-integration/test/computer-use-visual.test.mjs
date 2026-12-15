@@ -29,3 +29,13 @@ test('Agy-only seat warns and mixed seat lists only eligible Pi workers', async 
   assert.deepEqual(status.agyOnly, ['main']);
   assert.deepEqual(status.desktopModels, { main: [], light: ['fixture/pi'] });
 });
+
+test('anonymous diagnostics construct safe scalars even from hostile metadata', async () => {
+  const { anonymousDiagnostics } = await import('../src/computer-use/service.mjs');
+  const secret = '김민수 /Users/user token-abc jane@example.com';
+  const hostile = { version: secret, accessibility: secret, diagnostics: { duplicate: secret, error: { message: secret } },
+    code: secret, turns: secret, elapsed: secret, processed: 12400 };
+  const report = anonymousDiagnostics(hostile, hostile, secret);
+  assert.doesNotMatch(JSON.stringify(report), /김민수|Users|token-abc|example.com/);
+  assert.equal(report.thousandsOfTokens, 12);
+});

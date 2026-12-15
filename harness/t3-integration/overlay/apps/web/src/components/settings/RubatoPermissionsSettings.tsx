@@ -293,6 +293,22 @@ function CuaDriverSection({
     }).catch(() => {});
     return () => { active = false; };
   }, [environmentId]);
+  const [exportError, setExportError] = useState(false);
+  async function exportDiagnostics() {
+    if (!environmentId) return;
+    setExportError(false);
+    try {
+      const { version, accessibility, screenRecording, diagnostics } = cua;
+      const data = await rubatoComputerUseSettings.diagnostics(environmentId, { version, accessibility, screenRecording,
+        diagnostics: { duplicate: diagnostics?.duplicate, bundleMismatch: diagnostics?.bundleMismatch } });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rubato-desktop-diagnostics.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setExportError(true); }
+  }
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
   const granted = !isMac || (cua.accessibility === "granted" && cua.screenRecording === "granted");
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
@@ -362,6 +378,11 @@ function CuaDriverSection({
           ) : null}
         </>
       ) : null}
+      <SettingsRow
+        title="익명 진단 정보 내보내기"
+        description={exportError ? "저장하지 못했어요. 연결을 확인해 주세요." : "권한 상태와 최근 작업 통계만 저장합니다. 화면과 입력 내용은 포함하지 않습니다."}
+        control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>JSON 저장</Button>}
+      />
       <SettingsRow
         title="Task models & reasoning effort"
         description={summary ?? "Configure Browser & Computer use in Settings › Models. Desktop tasks require a Pi model."}

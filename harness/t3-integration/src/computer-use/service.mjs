@@ -4,7 +4,7 @@
 import { resolveUnifiedWorkerCandidates, isAgyModel } from '../../../pi-runtime/features/media-tools/src/research/worker-models.mjs';
 import { macDriver } from '../../../pi-runtime/features/media-tools/src/research/cua-v2/health.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
@@ -26,6 +26,21 @@ function hasExecutable(name, { platform = process.platform, env = process.env } 
   const checker = platform === 'win32' ? 'where' : 'which';
   const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
   return result.status === 0;
+}
+
+export function anonymousDiagnostics(input, usage, platform) {
+  const count = (n, unit, max) => Number.isFinite(n) && n >= 0 ? Math.min(max, Math.round(n / unit)) : null;
+  const grant = value => ['granted', 'denied'].includes(value) ? value : 'unknown';
+  const codes = ['app_not_running', 'driver_missing', 'daemon_unavailable', 'accessibility_required', 'screen_recording_required',
+    'target_ambiguous', 'approval_rejected', 'approval_expired', 'target_changed', 'execution_timeout', 'provider_unavailable', 'delivery_uncertain'];
+  return {
+    schema: 1, platform: ['darwin', 'win32'].includes(platform) ? platform : 'other', nodeMajor: Number(process.versions.node.split('.')[0]),
+    driver: typeof input?.version === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(input.version) ? input.version : null,
+    accessibility: grant(input?.accessibility), screenRecording: grant(input?.screenRecording),
+    duplicate: input?.diagnostics?.duplicate === true, bundleMismatch: input?.diagnostics?.bundleMismatch === true,
+    turns: count(usage?.turns, 1, 25), seconds: count(usage?.elapsed, 1000, 3600),
+    thousandsOfTokens: count(usage?.processed, 1000, 250), errorCode: codes.includes(usage?.code) ? usage.code : null,
+  };
 }
 
 export function createComputerUseService({
@@ -58,6 +73,12 @@ export function createComputerUseService({
     async handle(action, input = {}) {
       if (action === 'update' && Object.hasOwn(input ?? {}, 'allowVisualCrops')) {
         return buildStatus(updateVisualCrops(input.allowVisualCrops, { configPath, platform, env }));
+      }
+      if (action === 'diagnostics') {
+        let usage;
+        try { usage = JSON.parse(readFileSync(path.join(env.HOME ?? env.USERPROFILE ?? homedir(), '.rubato/desktop-usage.json'), 'utf8')); }
+        catch { /* No previous job. */ }
+        return anonymousDiagnostics(input, usage, platform);
       }
       if (action === 'status') {
         return buildStatus(readComputerUseSettings({ configPath, platform, env }));

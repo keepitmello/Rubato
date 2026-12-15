@@ -20,3 +20,18 @@ test("route and turn limits are independent", () => {
 	for(let i=0;i<24;i++) budget.turn();
 	assert.throws(() => budget.turn(),/budget/);
 });
+
+test("context rotation never resets cumulative costs or cached tokens", () => {
+	const job = createExecution();
+	for (let i = 0; i < 8; i++) {
+		job.turn({ cacheRead: 20000, input: 5000 });
+		job.resetAtCheckpoint({ verified: true, unresolved: false });
+	}
+	assert.equal(job.totals.processed, 200000);
+	assert.throws(() => job.turn({ output: 1 }), /budget/);
+	const cost = createExecution();
+	cost.turn({ totalTokens: 25000, cost: { total: 1.8 } });
+	cost.resetAtCheckpoint({ verified: true });
+	assert.throws(() => cost.turn({ cost: { total: .21 } }), /budget/);
+	assert.throws(() => createExecution().turn({ totalTokens: 32001 }), /budget/);
+});

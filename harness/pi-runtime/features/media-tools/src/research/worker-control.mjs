@@ -273,8 +273,13 @@ export function sweepDesktopArtifacts(dir, now = Date.now()) {
 				const result = JSON.parse(readFileSync(files.result, "utf8"));
 				if (result.backend !== "cua" || result.uncertain || result.delivery_uncertain) continue;
 				const state = JSON.parse(readFileSync(files.cuaState, "utf8"));
-				if (state.pending || state.unresolved || state.approval) continue;
+				if (state.version !== 1 || state.pending || state.unresolved !== false || state.approval) continue;
 				for (const file of [files.progress, files.session, join(run, "prompt.md"), join(run, "response.md")]) rmSync(file, { force: true });
+				// Keep the durable duplicate-prevention state. A settled summary never needs an answer or a driver trace.
+				if (now - stat.mtimeMs > 7 * 86400000 && !result.compact) {
+					saveWorkerResult(run, { backend: "cua", ok: result.ok === true, compact: true,
+						stopped: result.stopped === true, lastVerified: state.lastVerified?.id });
+				}
 			} catch { /* Incomplete, unreadable or concurrent job: leave it alone. */ }
 		}
 	} catch { /* Cleanup is never a prerequisite for delivery. */ }
