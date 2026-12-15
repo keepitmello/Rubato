@@ -1,6 +1,6 @@
 ---
 name: agent-taskforce
-description: "Read when long execution would crowd the user conversation, work needs continuing owners coordinating over time, an independent check could change acceptance, or the user asks for 클롱이 (a continuing companion reviewer). Chooses between direct work, subagents, an owner-only team, or a team with a verifier, and confirms one readable intent/roster proposal with the user."
+description: "Read when work splits into outcomes that can progress on their own, long execution would crowd the user conversation, an independent check could change acceptance, a second Agent is about to go toward the same goal, or the user asks for 클롱이 (a continuing companion reviewer). Chooses between direct work, subagents, an owner-only team, or a team with a verifier, and confirms one readable intent/roster proposal with the user."
 ---
 
 # Agent Taskforce
