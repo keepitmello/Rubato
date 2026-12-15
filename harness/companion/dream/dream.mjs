@@ -28,6 +28,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -996,7 +997,7 @@ async function runWorkerTask({ mode, req, runDir, env, spawnWorker, timeoutMs })
  */
 export async function runCompanionDream({ env = process.env, launch, spawnChild = spawnLogged, models = DREAM_MODELS,
   now = Date.now, manual = false, launchModel, childEnv = (value) => value, timeoutMs = CHILD_TIMEOUT_MS,
-  workerTimeoutMs = WORKER_CHILD_TIMEOUT_MS, spawnWorker = spawnWorkerChild, onPhase,
+  workerTimeoutMs = WORKER_CHILD_TIMEOUT_MS, spawnWorker = spawnWorkerChild, runAgyChild, onPhase,
   defaultsDir = companionDefaultsDir(env), sessionFiles = () => segnoSessionFiles(env), reindex, search } = {}) {
   const at = now();
   const paths = dreamPaths(env);
@@ -1111,13 +1112,29 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     let ok = false;
     for (const [index, rung] of models.entries()) {
       const logPath = path.join(runDir, `child-${index + 1}.log`);
-      const exit = await spawnChild({
-        command: launch.command,
-        args: childArgs(launch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
-        cwd: workHome,
-        env: workEnv(childEnv(env), { ...launch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
-        logPath, timeoutMs,
-      });
+      const useAgy = isAgyModelId(rung.model) && (runAgyChild !== undefined || spawnChild === spawnLogged);
+      const exit = useAgy
+        ? await (runAgyChild ?? runAgyAcpTurn)({
+          model: rung.model,
+          thinking: rung.thinking,
+          systemPrompt: readFileSync(promptPath, 'utf8'),
+          message: '꿈을 꿀 시간이야. 계획부터 열어.',
+          cwd: workHome,
+          env: childEnv(env),
+          extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },
+          addDirs: [workHome, runDir, outDir],
+          tools: true,
+          logPath,
+          timeoutMs,
+          clientName: 'rubato-companion-dream',
+        })
+        : await spawnChild({
+          command: launch.command,
+          args: childArgs(launch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
+          cwd: workHome,
+          env: workEnv(childEnv(env), { ...launch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
+          logPath, timeoutMs,
+        });
       const reported = readJson(path.join(outDir, 'result.json'));
       if (exit.code === 0 && reported) { attempts.push({ model: rung.model, ok: true }); ok = true; break; }
       attempts.push({ model: rung.model, ok: false, error: lastLine(logPath, exit.code, reported) });

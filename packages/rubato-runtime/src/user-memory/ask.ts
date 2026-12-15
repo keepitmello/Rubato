@@ -10,9 +10,10 @@
 import { randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { GitMemoryRepo, LockContentionError, createLockRecord, createNodeGitExec, withLock } from "@rubato/memory-core"
+import { isAgyModelId, runAgyAcpTurn } from "@rubato/model-core"
 
 import {
   AS_DREAM,
@@ -172,25 +173,39 @@ async function askLocked(options: RunUserAskOptions, store: UserStore, request: 
     await mkdir(outDir, { recursive: true })
     usedModel = rung.model
     const logPath = join(runDir, `child-${index + 1}.log`)
-    const result = await spawnChild({
-      command: options.launch.command,
-      args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Handle the user's request now."),
-      cwd: worktree,
-      env: {
-        ...options.env,
-        ...options.launch.env,
-        MEMORY_DIR: worktree,
-        REQUEST_PATH: join(askDir(store, request.id), "request.json"),
-        FORGOTTEN_PATH: store.ledger,
-        SUMMARY_IN: summaryIn,
-        OBSERVATIONS_DIR: store.observations,
-        OUT_DIR: outDir,
-        TODAY: startedAt.slice(0, 10),
-        DREAM_STORE: store.id,
-      },
-      logPath,
-      timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
-    })
+    const extraEnv = {
+      MEMORY_DIR: worktree,
+      REQUEST_PATH: join(askDir(store, request.id), "request.json"),
+      FORGOTTEN_PATH: store.ledger,
+      SUMMARY_IN: summaryIn,
+      OBSERVATIONS_DIR: store.observations,
+      OUT_DIR: outDir,
+      TODAY: startedAt.slice(0, 10),
+      DREAM_STORE: store.id,
+    }
+    const result = isAgyModelId(rung.model) && options.spawnChild === undefined
+      ? await runAgyAcpTurn({
+        model: rung.model,
+        ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
+        systemPrompt: options.systemPrompt,
+        message: "Handle the user's request now.",
+        cwd: worktree,
+        env: options.env,
+        extraEnv,
+        addDirs: [worktree, runDir, outDir, askDir(store, request.id), dirname(store.ledger), store.observations],
+        tools: true,
+        logPath,
+        timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+        clientName: "rubato-memory-ask",
+      })
+      : await spawnChild({
+        command: options.launch.command,
+        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Handle the user's request now."),
+        cwd: worktree,
+        env: { ...options.env, ...options.launch.env, ...extraEnv },
+        logPath,
+        timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+      })
     if (result.code !== 0) {
       attempts.push({ model: rung.model, ok: false, error: await failureLine(logPath, result.code) })
       continue

@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { androidReleaseSource, readAndroidBuild } from './android-release.mjs';
 import { getMobileApkInfo, getMobileSetupStatus, installTailscale, openTailscaleApp } from './mobile-setup.mjs';
-import { findBundleDir, readBundleManifest } from '../../../rubato-pi/src/runtime-paths.mjs';
+import { findBundleDir, readBundleManifest, withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -79,21 +79,7 @@ export function createAppService(options = {}) {
   // the restart replaces; anywhere else (a remote server) there is none.
   const appPid = options.appPid ?? (env.ELECTRON_RUN_AS_NODE === '1' ? process.ppid : 0);
   // The app is often launched from the Dock/Start menu with a minimal PATH.
-  const childEnv = { ...env };
-  if (process.platform === 'win32') {
-    const pathKey = Object.keys(childEnv).find((key) => key.toUpperCase() === 'PATH') ?? 'Path';
-    const parts = String(childEnv[pathKey] ?? '').split(path.delimiter).filter(Boolean);
-    const seen = new Set(parts.map((entry) => entry.toLowerCase()));
-    for (const dir of [path.join(home, '.bun', 'bin'), path.join(home, '.rubato', 'bin'), path.join(home, '.local', 'bin')]) {
-      if (!seen.has(dir.toLowerCase())) parts.push(dir);
-    }
-    childEnv[pathKey] = parts.join(path.delimiter);
-  } else {
-    childEnv.PATH = [
-      path.join(home, '.bun', 'bin'), path.join(home, '.local', 'share', 'vite-plus', 'bin'), path.join(home, '.local', 'bin'),
-      '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-    ].join(path.delimiter);
-  }
+  const childEnv = withStandardToolEnv(env, { home });
 
   function git(args, timeout = 5000) {
     return new Promise((resolve) => {

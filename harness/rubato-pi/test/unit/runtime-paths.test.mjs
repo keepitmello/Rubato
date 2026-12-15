@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   ARCHIVE_MANIFEST, BRIDGE_MODULE_ENV, BUNDLE_DIR_ENV, ENGINE_OWNER_ENV, READY_MARKER, appOwnsEngine, bundleFingerprint,
-  findBundleDir, findUnpackedArchiveDir, packagedRuntimeEnv, unpackedRuntimeBase, readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims,
+  buildToolSearchPath, findBundleDir, findUnpackedArchiveDir, packagedRuntimeEnv, resolveAgentDir, unpackedRuntimeBase,
+  readBundleManifest, resolveRuntimePaths, sourceRoot, syncBundledAssets, syncCliShims, withStandardToolEnv,
 } from "../../src/runtime-paths.mjs";
 
 const manifest = { version: "0.1.1", commit: "abc1234def", t3Commit: "59651c17", platform: "darwin", arch: "arm64", builtAt: "2026-12-01T00:00:00Z" };
@@ -274,4 +275,21 @@ test("packagedRuntimeEnv populates PI_CODING_AGENT_DIR and preserves explicit pr
   const customEnv = packagedRuntimeEnv(customPaths);
   assert.equal(customEnv.PI_CODING_AGENT_DIR, resolve(customDir));
   assert.equal(customEnv.RUBATO_PI_CODING_AGENT_DIR, resolve(customDir));
+  assert.ok(defaultEnv.PATH || defaultEnv.Path, "packagedRuntimeEnv must provide unified tool search PATH");
+  assert.equal(resolveAgentDir({ HOME: f.home, RUBATO_PI_AGENT_DIR: customDir }), resolve(customDir));
+
+  const winEnv = withStandardToolEnv(
+    { USERPROFILE: "C:\\Users\\wy", Path: "C:\\Windows\\System32" },
+    { platform: "win32", runAsNode: true, ensureAgentDir: true },
+  );
+  assert.equal(winEnv.ELECTRON_RUN_AS_NODE, "1");
+  assert.equal(winEnv.PATH, undefined);
+  assert.ok(winEnv.Path.includes("C:\\Users\\wy\\.bun\\bin"));
+  assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
+  assert.equal(winEnv.Path.includes("/opt/homebrew/bin"), false);
+
+  const posixPath = buildToolSearchPath({ HOME: "/home/u", PATH: "/usr/bin:/bin" }, { platform: "darwin" });
+  assert.equal(posixPath.pathKey, "PATH");
+  assert.ok(posixPath.value.startsWith("/home/u/.bun/bin:"));
+  assert.ok(posixPath.value.includes("/opt/homebrew/bin"));
 });

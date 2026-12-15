@@ -12,6 +12,7 @@ import {
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const execFileDefault = promisify(execFileCb);
 const MARKER = "RUBATO_MIRROR_JSON:";
@@ -39,25 +40,8 @@ export function parseMarkedJson(stdout) {
 }
 
 function withLocalBinEnv(baseEnv = process.env, platform = process.platform) {
-  const env = { ...baseEnv };
-  if (platform !== "win32") {
-    const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
-    const localBin = path.join(home, ".local", "bin");
-    const brewBin = "/opt/homebrew/bin";
-    const parts = (env.PATH ?? "").split(":").filter(Boolean);
-    for (const dir of [localBin, brewBin]) {
-      if (!parts.includes(dir)) parts.unshift(dir);
-    }
-    env.PATH = parts.join(":");
-  } else {
-    const pathKey = Object.keys(env).findLast((k) => k.toUpperCase() === "PATH") ?? "PATH";
-    const parts = String(env[pathKey] ?? "").split(";").filter(Boolean);
-    for (const dir of [...asideCliSearchDirs({ platform: "win32", env })].reverse()) {
-      if (!parts.some((p) => p.toLowerCase() === dir.toLowerCase())) parts.unshift(dir);
-    }
-    env[pathKey] = parts.join(";");
-  }
-  return env;
+  const extraPathDirs = platform === "win32" ? asideCliSearchDirs({ platform: "win32", env: baseEnv }) : [];
+  return withStandardToolEnv(baseEnv, { platform, extraPathDirs });
 }
 
 export function buildEgoCaptureScript({ targetId = null, spaceId = null } = {}) {

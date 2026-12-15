@@ -6,6 +6,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTitleModels } from '../../../pi-runtime/features/session-title/session-title.mjs';
+import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
+import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const FALLBACK_MODEL = 'anthropic/claude-haiku-5-5';
@@ -43,13 +45,11 @@ export function termModels(models = loadTitleModels()) {
  */
 export function createTermClassifier({ env = process.env, run, models = () => termModels() } = {}) {
   const home = env.HOME ?? homedir();
-  const agentDir = env.RUBATO_PI_CODING_AGENT_DIR?.trim() ? path.resolve(env.RUBATO_PI_CODING_AGENT_DIR) : path.join(home, '.rubato-pi', 'agent');
-  const childEnv = { ...env, PI_CODING_AGENT_DIR: agentDir, RUBATO_PI_CODING_AGENT_DIR: agentDir, PATH: [
-    path.join(home, '.bun', 'bin'), path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', env.PATH ?? '/usr/bin:/bin',
-  ].join(path.delimiter) };
+  const childEnv = withStandardToolEnv(env, { home, ensureAgentDir: true });
   const ask = run ?? (async (request) => {
     const { runPrint, stockEngineLaunch } = await import('../stats/stories.mjs');
-    return runPrint({ launch: await stockEngineLaunch(repoRoot, childEnv), env: childEnv, timeoutMs: 60_000, ...request });
+    const launch = isAgyModelId(request.model) ? undefined : await stockEngineLaunch(repoRoot, childEnv);
+    return runPrint({ launch, env: childEnv, timeoutMs: 60_000, ...request });
   });
   return async function classify({ from, to }) {
     const prompt = `FROM: ${from}\nTO: ${to}`;

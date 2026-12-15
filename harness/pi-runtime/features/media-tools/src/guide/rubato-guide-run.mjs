@@ -10,6 +10,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePiJsonOutput, resolvePiCliPath } from "../research/ego-browser-run.mjs";
 import { resolveRubatoProviderOverlayPath } from "../research/worker-models.mjs";
+import { parseAgySettings, primaryAgyInstance } from "../model-core/agy-accounts.mjs";
+import { isAgyModelId, runAgyAcpTurn } from "../model-core/agy-acp-run.mjs";
 import { readGuideSettings } from "./guide-config.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -45,7 +47,9 @@ const PREFERRED_GUIDE_MODELS = [
 
 export function resolveDefaultGuideModel(env = process.env) {
 	const home = env.HOME ?? env.USERPROFILE ?? homedir();
-	const agentDir = env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent");
+	const agentDir = env.RUBATO_PI_CODING_AGENT_DIR?.trim()
+		|| env.PI_CODING_AGENT_DIR?.trim()
+		|| join(home, ".rubato-pi", "agent");
 	const authPath = join(agentDir, "auth.json");
 	const connected = new Set();
 
@@ -56,6 +60,16 @@ export function resolveDefaultGuideModel(env = process.env) {
 				if (cred && typeof cred === "object" && (cred.access || cred.key || cred.token || cred.refresh)) {
 					connected.add(provider);
 				}
+			}
+		} catch { /* ignore */ }
+	}
+	const stateDir = env.RUBATO_T3_STATE_DIR?.trim()
+		|| join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
+	const t3SettingsPath = join(stateDir, "settings.json");
+	if (existsSync(t3SettingsPath)) {
+		try {
+			if (primaryAgyInstance(parseAgySettings(readFileSync(t3SettingsPath, "utf8")))) {
+				connected.add("agy");
 			}
 		} catch { /* ignore */ }
 	}
@@ -101,17 +115,54 @@ export function runRubatoGuide(question, {
 			resolvePromise({ ok: false, error: "A question about Rubato is required." });
 			return;
 		}
-		const piCli = resolvePiCliPath(env);
-		if (!piCli) {
-			resolvePromise({ ok: false, error: "Could not locate pi-coding-agent CLI for rubato_guide." });
-			return;
-		}
-
 		const chosenModel = model || readGuideSettings({ env }).model || resolveDefaultGuideModel(env);
 		const home = env.HOME ?? env.USERPROFILE ?? homedir();
 		const workerEnv = { ...env };
 		if (!workerEnv.PI_CODING_AGENT_DIR) {
-			workerEnv.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
+			workerEnv.PI_CODING_AGENT_DIR = workerEnv.RUBATO_PI_CODING_AGENT_DIR?.trim() || join(home, ".rubato-pi", "agent");
+		}
+		if (!workerEnv.RUBATO_PI_CODING_AGENT_DIR) {
+			workerEnv.RUBATO_PI_CODING_AGENT_DIR = workerEnv.PI_CODING_AGENT_DIR;
+		}
+		if (isAgyModelId(chosenModel)) {
+			const harnessRoot = resolveHarnessRoot();
+			void runAgyAcpTurn({
+				model: chosenModel,
+				thinking,
+				systemPrompt: buildGuideSystemPrompt({ home }),
+				message: trimmed,
+				cwd: home,
+				env: workerEnv,
+				addDirs: [home, ...(harnessRoot ? [harnessRoot] : []), HERE],
+				tools: true,
+				timeoutMs,
+				signal,
+				clientName: "rubato-guide",
+			}).then((res) => {
+				if (res.code === 0 && res.stdout.trim()) {
+					resolvePromise({ ok: true, answer: res.stdout.trim(), model: chosenModel });
+					return;
+				}
+				if (signal?.aborted) {
+					resolvePromise({ ok: false, model: chosenModel, error: "rubato_guide aborted." });
+					return;
+				}
+				if (res.code === 124) {
+					resolvePromise({ ok: false, model: chosenModel, error: `rubato_guide timed out after ${Math.round(timeoutMs / 1000)}s.` });
+					return;
+				}
+				resolvePromise({
+					ok: false,
+					model: chosenModel,
+					error: res.error || res.stderr.trim() || `rubato_guide exited with code ${res.code ?? "null"}.`,
+				});
+			});
+			return;
+		}
+		const piCli = resolvePiCliPath(env);
+		if (!piCli) {
+			resolvePromise({ ok: false, error: "Could not locate pi-coding-agent CLI for rubato_guide." });
+			return;
 		}
 		if (process.versions?.electron) {
 			workerEnv.ELECTRON_RUN_AS_NODE = "1";

@@ -1137,7 +1137,7 @@ test('dream worker-child never writes secret env vars to disk and cleans up work
   walk(runsDir);
 });
 
-test('resolveModels drops AGY-only models that stock Pi cannot run and falls back to the next ladder', async (t) => {
+test('resolveModels keeps AGY models and runCompanionDream routes AGY rungs through AGY ACP', async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), 'rb-dream-agy-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const compDir = path.join(home, '.rubato', 'companion');
@@ -1152,7 +1152,33 @@ test('resolveModels drops AGY-only models that stock Pi cannot run and falls bac
 
   const { resolveModels } = await import('../dream/service.mjs');
   const rungs = await resolveModels({ HOME: home });
-  assert.ok(rungs.length > 0);
-  assert.equal(rungs.some((r) => r.model.startsWith('agy/')), false);
-  assert.equal(rungs[0].model, 'openai-codex/gpt-6-luna');
+  assert.equal(rungs.length, 1);
+  assert.equal(rungs[0].model, 'agy/agy-rubato-lead-sub/gemini-4-neon');
+
+  const env = sandbox(t);
+  write(env, 'memory/2026-10-20.md', '## 10:05\nAGY 드림 확인', at(20, 10, 5));
+  let agyCall = null;
+  let stockCalls = 0;
+  const record = await runCompanionDream({
+    env,
+    launch,
+    models: [{ model: 'agy/agy-rubato-lead-sub/gemini-4-neon', thinking: 'low' }],
+    spawnChild: async () => { stockCalls += 1; return { code: 1 }; },
+    runAgyChild: async (opts) => {
+      agyCall = opts;
+      writeFileSync(path.join(opts.extraEnv.SEGNO_HOME, 'memory', 'MEMORY.md'), '# 기억\n\n## 잊으면 안 되는 말들\n\n## AGY\n- ACP로 실행됨\n');
+      writeFileSync(path.join(opts.extraEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify({
+        status: 'done', blocks: { distill: 'done' }, changed: ['memory/MEMORY.md'],
+      }));
+      return { code: 0, stdout: 'done', stderr: '', error: null };
+    },
+    now: () => at(21, 4, 7),
+    defaultsDir,
+    sessionFiles: () => [],
+  });
+  assert.equal(record.status, 'done');
+  assert.equal(stockCalls, 0, 'AGY rung must never invoke stock Pi spawnChild');
+  assert.equal(agyCall.model, 'agy/agy-rubato-lead-sub/gemini-4-neon');
+  assert.equal(agyCall.tools, true);
+  assert.ok(agyCall.addDirs.includes(agyCall.extraEnv.DREAM_OUT_DIR));
 });

@@ -13,7 +13,7 @@ import {
   withLock,
   type MemoryIdentityPaths,
 } from "@rubato/memory-core"
-import { launchProductModel } from "@rubato/model-core"
+import { isAgyModelId, launchProductModel, runAgyAcpTurn } from "@rubato/model-core"
 
 import { OBSERVATIONS_FILE, OBSERVATIONS_OUT, normalizeObservations } from "../user-memory/observations"
 import { condenseSession, type CondensedSession } from "./transcript"
@@ -320,25 +320,39 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     }
     const guide = await consolidationGuide({ git, worktree, paths: options.paths, store: options.store, seed: runId, runDir, env: options.env })
     usedModel = rung.model
-    const args = childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Run the dream now.")
-    const result = await spawnChild({
-      command: options.launch.command,
-      args,
-      cwd: worktree,
-      env: {
-        ...options.env,
-        ...options.launch.env,
-        MEMORY_DIR: worktree,
-        TRANSCRIPTS_DIR: transcriptsDir,
-        OUT_DIR: outDir,
-        CHANGES_PATH: changesPath,
-        CONSOLIDATION_PATH: guide,
-        PROJECT_DIRS: projectDirs.join(":"),
-        DREAM_STORE: options.store,
-      },
-      logPath: join(runDir, `child-${index + 1}.log`),
-      timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
-    })
+    const logPath = join(runDir, `child-${index + 1}.log`)
+    const dreamExtraEnv = {
+      MEMORY_DIR: worktree,
+      TRANSCRIPTS_DIR: transcriptsDir,
+      OUT_DIR: outDir,
+      CHANGES_PATH: changesPath,
+      CONSOLIDATION_PATH: guide,
+      PROJECT_DIRS: projectDirs.join(":"),
+      DREAM_STORE: options.store,
+    }
+    const result = isAgyModelId(rung.model) && options.spawnChild === undefined
+      ? await runAgyAcpTurn({
+        model: rung.model,
+        ...(rung.thinking === undefined ? {} : { thinking: rung.thinking }),
+        systemPrompt: options.systemPrompt,
+        message: "Run the dream now.",
+        cwd: worktree,
+        env: options.env,
+        extraEnv: dreamExtraEnv,
+        addDirs: [worktree, runDir, outDir, ...projectDirs],
+        tools: true,
+        logPath,
+        timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+        clientName: "rubato-dream",
+      })
+      : await spawnChild({
+        command: options.launch.command,
+        args: childArgs(options.launch, promptPath, join(runDir, "session"), rung, "Run the dream now."),
+        cwd: worktree,
+        env: { ...options.env, ...options.launch.env, ...dreamExtraEnv },
+        logPath,
+        timeoutMs: options.childTimeoutMs ?? CHILD_TIMEOUT_MS,
+      })
     if (result.code === 0) {
       attempts.push({ model: rung.model, ok: true })
       childOk = true
