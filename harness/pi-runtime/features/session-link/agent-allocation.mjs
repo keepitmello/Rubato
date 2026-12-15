@@ -103,9 +103,10 @@ const DEFAULT_LEAD_MAIN = Object.freeze([
   },
   {
     provider: "cursor",
-    model: "cursor/claude-opus-5",
-    effort: "high",
-    singleReserve: { model: "cursor/gpt-5.6-sol", effort: "high" },
+    model: "cursor/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+    standaloneOnly: true,
   },
   {
     provider: "xai",
@@ -142,9 +143,10 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
   },
   {
     provider: "cursor",
-    model: "cursor/gpt-5.6-sol",
-    effort: "medium",
+    model: "cursor/grok-4.7",
+    effort: "low",
     singleReserve: null,
+    standaloneOnly: true,
   },
 ]);
 const DEFAULT_WORKER_MAIN = Object.freeze([
@@ -174,9 +176,10 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   },
   {
     provider: "cursor",
-    model: "cursor/gpt-5.6-sol",
-    effort: "medium",
+    model: "cursor/grok-4.7",
+    effort: "low",
     singleReserve: null,
+    standaloneOnly: true,
   },
 ]);
 const DEFAULT_WORKER_LIGHT = Object.freeze([
@@ -222,7 +225,6 @@ const DEFAULT_API_MAIN = Object.freeze([
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
-  { provider: "kiro", model: "kiro/claude-opus-5", effort: "high", singleReserve: { model: "kiro/gpt-5.6-sol", effort: "high" } },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
@@ -243,7 +245,6 @@ const DEFAULT_API_LIGHT = Object.freeze([
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
-  { provider: "kiro", model: "kiro/gpt-5.6-sol", effort: "medium", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
