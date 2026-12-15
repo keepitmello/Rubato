@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -44,32 +44,47 @@ type DefaultCandidate = {
   readonly model: string
   readonly effort: string | null
   readonly singleReserve: SeatEntry | null
+  readonly standaloneOnly?: boolean
 }
+
+const SUBSCRIPTION_CAPABLE_PROVIDERS = new Set(["anthropic", "agy", "openai-codex", "xai", "cursor"])
 
 const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
   { provider: "agy", model: "agy/main/gemini-4-neon", effort: "high", singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" } },
   { provider: "openai-codex", model: "openai-codex/gpt-6.3-astra", effort: "high", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" } },
+  { provider: "cursor", model: "cursor/claude-opus-5", effort: "high", singleReserve: { model: "cursor/gpt-5.6-sol", effort: "high" } },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
 ]
 
 const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-sonnet-5-5", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
   { provider: "agy", model: "agy/main/gemini-4-neon", effort: "low", singleReserve: null },
   { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", effort: "medium", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" } },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
+  { provider: "cursor", model: "cursor/gpt-5.6-sol", effort: "medium", singleReserve: null },
 ]
 
 const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
+  { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
-  { provider: "xai", model: "xai/grok-4.7", effort: "medium", singleReserve: null },
+  { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
+  { provider: "kiro", model: "kiro/claude-opus-5", effort: "high", singleReserve: { model: "kiro/gpt-5.6-sol", effort: "high" } },
+  { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
+  { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]
 
 const DEFAULT_API_LIGHT: readonly DefaultCandidate[] = [
+  { provider: "anthropic", model: "anthropic/claude-sonnet-5-5", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
+  { provider: "kiro", model: "kiro/gpt-5.6-sol", effort: "medium", singleReserve: null },
+  { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]
@@ -250,40 +265,75 @@ function normalizeSeat(raw: unknown): StoredSeat | null {
   return { models }
 }
 
-function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): Set<string> {
-  const connected = new Set<string>()
-  for (const model of availableModels) {
-    const slash = model.indexOf("/")
-    if (slash > 0) connected.add(model.slice(0, slash).toLowerCase())
+type ConnectedAuth = {
+  readonly subscription: ReadonlySet<string>
+  readonly api: ReadonlySet<string>
+}
+
+function classifyCredentialAuth(cred: unknown): { subscription: boolean; api: boolean } {
+  if (!cred || typeof cred !== "object") return { subscription: false, api: false }
+  let subscription = false
+  let api = false
+  const inspect = (slot: unknown) => {
+    if (!slot || typeof slot !== "object") return
+    const c = slot as { type?: unknown; access?: unknown; key?: unknown; token?: unknown; refresh?: unknown }
+    if (c.type === "oauth" || c.access || c.refresh || c.token) subscription = true
+    else if (c.type === "api_key" || c.key) api = true
   }
+  inspect(cred)
+  const accounts = (cred as { accounts?: unknown }).accounts
+  if (Array.isArray(accounts)) {
+    for (const slot of accounts) inspect(slot)
+  }
+  return { subscription, api }
+}
+
+function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], env: NodeJS.ProcessEnv): ConnectedAuth {
+  const subscription = new Set<string>()
+  const api = new Set<string>()
   const home = env.HOME ?? env.USERPROFILE ?? homedir()
   try {
     const auth = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR ?? join(home, ".rubato-pi", "agent"), "auth.json"), "utf8")) as Record<string, unknown>
     for (const [provider, cred] of Object.entries(auth ?? {})) {
-      if (cred && typeof cred === "object") {
-        const c = cred as { access?: unknown; key?: unknown; token?: unknown; refresh?: unknown }
-        if (c.access || c.key || c.token || c.refresh) connected.add(provider.toLowerCase())
-      }
+      const id = provider.toLowerCase()
+      const kind = classifyCredentialAuth(cred)
+      if (kind.subscription) subscription.add(id)
+      if (kind.api) api.add(id)
     }
   } catch { /* no auth.json */ }
-  if (env.ANTHROPIC_API_KEY?.trim() || env.ANTHROPIC_OAUTH_TOKEN?.trim()) connected.add("anthropic")
-  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) connected.add("b-ai")
-  if (env.OPENGATEWAY_API_KEY?.trim()) connected.add("opengateway")
-  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) connected.add("google")
-  if (env.XAI_API_KEY?.trim()) connected.add("xai")
-  if (env.NANOGPT_API_KEY?.trim()) connected.add("nanogpt")
-  return connected
+  if (env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic")
+  const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default"
+  if (existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) subscription.add("anthropic")
+  if (env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic")
+  if (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim()) api.add("b-ai")
+  if (env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway")
+  if (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) api.add("google")
+  if (env.XAI_API_KEY?.trim()) api.add("xai")
+  if (env.NANOGPT_API_KEY?.trim()) api.add("nanogpt")
+  if (env.KIRO_API_KEY?.trim()) api.add("kiro")
+  if (env.OPENCODE_API_KEY?.trim()) api.add("opencode")
+  for (const model of availableModels) {
+    const slash = model.indexOf("/")
+    if (slash <= 0) continue
+    const id = model.slice(0, slash).toLowerCase()
+    if (subscription.has(id) || api.has(id)) continue
+    if (SUBSCRIPTION_CAPABLE_PROVIDERS.has(id)) subscription.add(id)
+    else api.add(id)
+  }
+  return { subscription, api }
 }
 
 function defaultSeatFor(
   primary: readonly DefaultCandidate[],
   apiFallback: readonly DefaultCandidate[],
-  connected: ReadonlySet<string>,
+  connected: ConnectedAuth,
 ): StoredSeat {
-  const available = primary.filter((c) => connected.has(c.provider))
-  if (available.length > 0) {
-    if (available.length === 1) {
-      const first = available[0]!
+  const subMatched = primary.filter((c) => connected.subscription.has(c.provider))
+  if (subMatched.length > 0) {
+    const primaryMatched = subMatched.filter((c) => !c.standaloneOnly)
+    const chosen = primaryMatched.length > 0 ? primaryMatched : subMatched
+    if (chosen.length === 1) {
+      const first = chosen[0]!
       const list: SeatEntry[] = [{ model: first.model, effort: first.effort }]
       if (first.singleReserve && first.singleReserve.model !== first.model) {
         list.push(first.singleReserve)
@@ -291,10 +341,10 @@ function defaultSeatFor(
       return { models: list }
     }
     return {
-      models: available.map(({ model, effort }) => ({ model, effort })),
+      models: chosen.map(({ model, effort }) => ({ model, effort })),
     }
   }
-  const apiAvailable = apiFallback.filter((c) => connected.has(c.provider))
+  const apiAvailable = apiFallback.filter((c) => connected.api.has(c.provider))
   if (apiAvailable.length === 0) return { models: [] }
   if (apiAvailable.length === 1) {
     const first = apiAvailable[0]!
