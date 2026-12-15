@@ -831,6 +831,7 @@ function RubatoSegnoRoom(props: {
     if (!element) return;
     glideUntil.current = 0;
     atEnd.current = true;
+    needsSnapOnVisible.current = false;
     settlePill();
     element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
     lastScrollHeight.current = element.scrollHeight;
@@ -893,18 +894,20 @@ function RubatoSegnoRoom(props: {
     if (element.clientHeight === 0) return;
     const maxTop = Math.max(0, element.scrollHeight - element.clientHeight);
     const near = maxTop - element.scrollTop < FOLLOW_PX;
-    if (needsSnapOnVisible.current && atEnd.current && element.scrollTop === 0) {
+    if (needsSnapOnVisible.current && atEnd.current) {
       needsSnapOnVisible.current = false;
-      snapToEnd();
-      schedulePlaceMarks();
-      return;
+      if (element.scrollTop === 0) {
+        snapToEnd();
+        schedulePlaceMarks();
+        return;
+      }
     }
     const hadLayout = lastScrollHeight.current > 0 && lastClientHeight.current > 0;
-    const layoutGrew =
-      element.scrollHeight > lastScrollHeight.current ||
-      element.clientHeight < lastClientHeight.current;
-    const movedUp = element.scrollTop < lastScrollTop.current;
-    if (atEnd.current && !near && hadLayout && layoutGrew && !movedUp && performance.now() >= glideUntil.current) {
+    const layoutChanged =
+      element.scrollHeight !== lastScrollHeight.current ||
+      element.clientHeight !== lastClientHeight.current;
+    const movedUp = element.scrollTop < lastScrollTop.current - 2;
+    if (atEnd.current && !near && hadLayout && layoutChanged && !movedUp && performance.now() >= glideUntil.current) {
       snapToEnd();
       schedulePlaceMarks();
       return;
@@ -916,7 +919,7 @@ function RubatoSegnoRoom(props: {
     atEnd.current = near || performance.now() < glideUntil.current;
     settlePill();
     schedulePlaceMarks();
-    if (opened.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight)
+    if (opened.current && !atEnd.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight)
       drawEarlierRef.current();
   }, [settlePill, schedulePlaceMarks, snapToEnd]);
   const readerMoves = useCallback(() => {
@@ -1038,7 +1041,7 @@ function RubatoSegnoRoom(props: {
       return;
     }
     if (!opened.current || atEnd.current) {
-      if (hidden || (element.clientHeight === 0 && element.scrollHeight > 0)) {
+      if (hidden || element.clientHeight === 0) {
         needsSnapOnVisible.current = true;
       } else if (opened.current && fresh.current.length > 0) {
         const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -1050,7 +1053,7 @@ function RubatoSegnoRoom(props: {
     }
     // A room whose history has not arrived is not open yet: its first bubbles open it at the end.
     if (items.length > 0) opened.current = true;
-  }, [items, writing, props.bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
+  }, [items, summaries, writing, props.bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
 
   return (
     <div data-rubato-segno-room="" className="relative flex min-h-0 flex-1 flex-col">
