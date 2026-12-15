@@ -9,7 +9,7 @@
 # 잃는 것, whose cells were one or two full sentences each. The chat cut
 # every cell to one line and scrolled the table sideways; the user said a
 # table that needs a sideways scroll does not read at a glance. The chat
-# now wraps cells (harness/t3-integration/chat-table-edits.mjs), but a
+# now wraps cells (harness/t3-integration/index-css-edits.mjs), but a
 # sentence table still turns into blocks of three or four lines per cell.
 #
 # How to run (manual, no runner yet): start a fresh rubato-pi lead session in

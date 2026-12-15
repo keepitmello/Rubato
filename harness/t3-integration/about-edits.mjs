@@ -11,26 +11,9 @@ export const aboutOverlays = [
   'apps/web/src/components/settings/RubatoCompanionThreadNotifications.tsx',
 ];
 
-export const aboutEdits = {
-  'apps/web/src/components/settings/SettingsPanels.tsx': [
-    ['import { MobileAppSettingsRow } from "./MobileAppSettingsRow";\n',
-      'import { RubatoMobileAppRow } from "./RubatoMobileAppRow";\n', 'replace'],
-    ['import { useDesktopUpdateState } from "../../state/desktopUpdate";\n',
-      'import { RubatoAboutSection } from "./RubatoAboutSection";\n'
-        + 'import { RubatoCompanionThreadNotifications, RubatoDesktopFocusNotifications } from "./RubatoCompanionThreadNotifications";\n'],
-    ['        <NotificationSettings />\n', '        <RubatoCompanionThreadNotifications />\n        <RubatoDesktopFocusNotifications />\n'],
-    ['    <SettingsPageContainer>\n      <SettingsSection id="notifications" title={gt`Notifications`}>\n',
-      [
-        '    <SettingsPageContainer>',
-        "      {/* Rubato: the checkout's release, `rubato update` and `rubato restart` (about-edits.mjs). */}",
-        '      <SettingsSection id="rubato-about" title={gt`About`}>',
-        '        <RubatoAboutSection />',
-        '      </SettingsSection>',
-        '      <SettingsSection id="notifications" title={gt`Notifications`}>',
-        '',
-      ].join('\n'),
-      'replace'],
-    ['        <MobileAppSettingsRow />\n',
-      '        <RubatoMobileAppRow />\n', 'replace'],
-  ],
-};
+// Replace the store link with Rubato's own mobile setup.
+export const mobileAppRow = [
+  '        <MobileAppSettingsRow />\n',
+  '        <RubatoMobileAppRow />\n',
+  'replace',
+];

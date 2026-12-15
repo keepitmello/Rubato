@@ -270,26 +270,6 @@ export const settingsLayoutEdits = {
       '  "/settings/about",\n  "/settings/open-source-licenses",\n  ...RUBATO_SETTINGS_DEVICE_ONLY_PATHS,\n]);\n',
       'replace'],
   ],
-  'apps/web/src/components/settings/SettingsPanels.tsx': [
-    ['import { CliCommandSettingsRow } from "./CliCommandSettingsRow";\n',
-      'import { RubatoSidebarSectionsSettingsRows } from "./RubatoSidebarSectionsSetting";\n'],
-    // General > Sidebar.
-    ['              aria-label={gt`Working section`}\n            />\n          }\n        />\n      </SettingsSection>\n',
-      '              aria-label={gt`Working section`}\n            />\n          }\n        />\n'
-        + '        {/* Rubato: Recent\'s length and the section order (settings-layout-edits.mjs). */}\n'
-        + '        <RubatoSidebarSectionsSettingsRows />\n'
-        + '      </SettingsSection>\n',
-      'replace'],
-    // About: hide T3's desktop version and updater; Rubato shows its own on Settings > About.
-    ['        {isElectron || HOSTED_APP_CHANNEL ? (\n          <AboutVersionSection />\n        ) : (\n',
-      '        {/* Rubato: the app\'s version and updates are Rubato\'s About section (settings-layout-edits.mjs). */}\n'
-        + '        {isElectron || HOSTED_APP_CHANNEL ? null : (\n',
-      'replace'],
-    // Kept, unused, so the next pin bump shows upstream's changes to it.
-    ['function AboutVersionSection() {\n',
-      '// Rubato: About shows Rubato\'s section instead (settings-layout-edits.mjs).\nexport function AboutVersionSection() {\n',
-      'replace'],
-  ],
   'apps/web/src/components/settings/VoiceSettingsPanel.tsx': [
     ['import { useSearchableSetting } from "./settingsSearch";\n',
       'import { RubatoVoiceSettingsSection } from "./RubatoVoiceSettings";\n'],
