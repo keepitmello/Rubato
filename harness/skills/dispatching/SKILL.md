@@ -9,7 +9,7 @@ Run this when you are about to hand work to another session (a teammate, a subag
 
 ## Is a separate session worth it
 
-Name what the separate session contributes—such as complementary model strengths (big-picture framing and judgment versus focused, thorough execution), parallel exploration, or isolated context—and what stays with you. Weigh that against briefing, duplicate reading, result integration, waiting and shared-resource contention, not token volume alone; a cheaper model being available is not a saving by itself. Coupled judgment and implementation can stay in one strong session when separation adds no real value, and a subagent still reasons inside its assignment.
+Name what the separate session contributes—such as complementary model strengths (framing and direction versus optimizing toward a clear goal), parallel exploration, or isolated context—and what stays with you: you own the direction and success criteria because only you hold the user's intent and whole picture; when direction is still open, ask the worker for evidence, hypotheses, and a recommendation rather than the final call. Weigh that against briefing, duplicate reading, result integration, waiting and shared-resource contention, not token volume alone; a cheaper model being available is not a saving by itself. Coupled judgment and implementation can stay in one strong session when separation adds no real value, and a subagent still reasons inside its assignment.
 
 A focused subagent, or a team owner fanning out parallel `Agent` slices inside its accepted boundary, needs no extra team ceremony. A root lead about to send a second session toward the same goal, or holding work that splits into outcomes that can move on their own, reads Skill(agent-taskforce) first.
 
