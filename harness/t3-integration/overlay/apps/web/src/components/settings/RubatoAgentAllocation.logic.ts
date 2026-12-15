@@ -13,21 +13,24 @@ export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
   leadLight: null,
   owner: "leadMain",
   verifier: "leadMain",
-  subagentMain: "owner",
+  subagentMain: "leadMain",
   subagentLight: "leadLight",
   workerMain: null,
-  workerLight: null,
+  workerLight: "workerMain",
 };
+
+/** The 3 user-facing model pools shown in Settings › Models. */
+export const POOL_SEAT_IDS: readonly SeatId[] = ["leadMain", "leadLight", "workerMain"];
 
 /** A seat's whole name, where it stands alone (rules, "Same as"). */
 export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
-  leadMain: "Lead main",
-  leadLight: "Lead light",
+  leadMain: "Primary models",
+  leadLight: "Light models",
   owner: "Team owner",
   verifier: "Team verifier",
   subagentMain: "Subagent main",
   subagentLight: "Subagent light",
-  workerMain: "Browser & Computer use main",
+  workerMain: "Browser & Desktop",
   workerLight: "Browser & Computer use light",
 };
 

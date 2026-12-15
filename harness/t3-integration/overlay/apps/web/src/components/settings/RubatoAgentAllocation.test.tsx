@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("AgentAllocationView", () => {
-  it("renders an unordered model pool without selection mode dropdowns or reorder handles, and supports upstream recommendation apply", () => {
+  it("renders notes first, 3 unordered model pools without role rows/labels/toggles, and Rubato recommended Apply", () => {
     const onSave = vi.fn();
     const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
@@ -85,16 +85,23 @@ describe("AgentAllocationView", () => {
       initiallyOpen: ["leadMain", "leadLight"],
     });
 
-    // No Usual/Reserve split, no Selection mode dropdown, no reorder grips.
+    // Notes appear before Models; no per-role Lead/Team/Subagents split, no follow toggles, no selection mode or reorder grips.
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Model notes")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("Primary models")).toBeGreaterThan(text.indexOf("Model notes"));
+    expect(text).toContain("Light models");
+    expect(text).not.toContain("Team owner");
+    expect(text).not.toContain("Subagents");
+    expect(text).not.toContain("Own models");
     expect(container.textContent).not.toContain("Usual models");
     expect(container.textContent).not.toContain("Reserve models");
     expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(0);
     expect(container.querySelectorAll('[aria-label^="Reorder "]').length).toBe(0);
     expect(container.textContent).toContain("Agents choose from these models based on the task, notes, and quota.");
-    // Per-seat upstream recommendation bar and Apply recommended button always available.
-    expect(container.textContent).toContain("Upstream default");
+    // Per-pool Rubato recommended bar and Apply button always available.
+    expect(container.textContent).toContain("Rubato recommended");
     const applyRecBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Apply recommended",
+      (btn) => btn.textContent?.trim() === "Apply",
     );
     expect(applyRecBtn).toBeTruthy();
 
@@ -216,9 +223,6 @@ describe("AgentAllocationView", () => {
         workerMain: {
           models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
         },
-        workerLight: {
-          models: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
-        },
       },
     };
 
@@ -230,7 +234,7 @@ describe("AgentAllocationView", () => {
       browserBackend: "ego",
       computerUseSupported: true,
     });
-    expect(egoSupported.container.textContent).toContain("Browser & Computer use");
+    expect(egoSupported.container.textContent).toContain("Browser & Desktop");
     expect(egoSupported.container.textContent).toContain("When controlling the browser or desktop apps");
     egoSupported.unmount();
 
@@ -253,7 +257,7 @@ describe("AgentAllocationView", () => {
       browserBackend: "aside",
       computerUseSupported: false,
     });
-    expect(asideUnsupported.container.textContent).not.toContain("Browser & Computer use");
+    expect(asideUnsupported.container.textContent).not.toContain("Browser & Desktop");
     asideUnsupported.unmount();
   });
 });

@@ -15,15 +15,12 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 *(Live allocation from Settings › Models › Agent allocation is injected here when read inside Rubato.)*
 <!-- RUBATO_LIVE_ALLOCATION_END -->
 
-## Pick the seat
+## Pick from the pools
 
-- **Caller picks from the pool:** Each seat in the live allocation above is an unordered pool of allowed models. As the lead or companion, pick the model (and effort, if overriding) that best fits the task, the rules/notes, and the current quota summary (for example, matching a model's strength, applying a fixed-work rule or note, or choosing an account with quota room).
-- **Fallback to harness pick:** When any model in the seat pool fits equally well, pass `tier` (`"main"` or `"light"`) and omit `model` (or omit `model` for team `owner`/`verifier` members). Rubato then picks from the pool by quota headroom, prefers a cross-family model for team verifiers, and automatically fails over to another model in the pool if one is exhausted or fails before starting.
-- **When every model in a seat is out or fails before starting:** Check the rules and notes in the live allocation above (for example, a fallback model noted for exhaustion) and retry with an explicit `model` override if a note specifies one.
-- **Main** seats take design, architecture, planning, implementation, ownership of an outcome and independent verification.
-- **Light** seats take bounded read-only checks, drafts and quick lookups.
-- A lead (chosen by the companion) carries a goal to the end; an owner (chosen by the lead) builds one outcome; a verifier checks it apart from the builder; a subagent takes one delegated brief.
-- **Browser & Computer use** (`main` / `light`) drives `browser_agent` (when using the built-in ego lite backend) and `computer_use` workers automatically via their `tier` parameter (`main` default, `light` for quick checks). When Aside is the active browser backend, Aside uses its own browser model settings while this seat still drives `computer_use`.
+- **Caller picks for any role:** Settings › Models defines unordered pools (**Primary models**, **Light models**, and **Browser & Desktop**) plus standing notes. Whether spawning a lead, team owner, verifier, or subagent, pick from **Primary models** for deep work (design, coding, analysis, verification) or **Light models** for simpler checks and lookups, weighing the task, notes (including any role-specific note), and current quota summary.
+- **Fallback to harness pick:** When any model in the chosen pool fits equally well, pass `tier` (`"main"` or `"light"`) and omit `model` (or omit `model` for team `owner`/`verifier` members). Rubato then picks from the pool by quota headroom, prefers a cross-family model for team verifiers, and automatically fails over to another model in the pool if one is exhausted or fails before starting.
+- **When every model in a pool is out or fails before starting:** Check the rules and notes in the live allocation above (for example, a fallback model noted for exhaustion) and retry with an explicit `model` override if a note specifies one.
+- **Browser & Desktop** drives `browser_agent` (when using the built-in ego lite backend) and `computer_use` workers automatically via their `tier` parameter. When Aside is the active browser backend, Aside uses its own browser model settings while this pool still drives `computer_use`.
 
 Use each entry's effort by default; override it only when the user asks or the task clearly calls for it.
 

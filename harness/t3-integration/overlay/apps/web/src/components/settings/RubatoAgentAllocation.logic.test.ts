@@ -157,7 +157,7 @@ describe("notes and exception rules splitting", () => {
 describe("unified Browser & Computer use seats", () => {
   it("resolves untouched workerMain/workerLight from defaults without materializing them on unrelated edits", () => {
     expect(SEAT_FOLLOWS.workerMain).toBeNull();
-    expect(SEAT_FOLLOWS.workerLight).toBeNull();
+    expect(SEAT_FOLLOWS.workerLight).toBe("workerMain");
 
     const defaults = {
       ...EMPTY_ALLOCATION,
@@ -169,14 +169,11 @@ describe("unified Browser & Computer use seats", () => {
             { model: "openai-codex/gpt-6.2-sol", effort: "high" as const },
           ],
         },
-        workerLight: {
-          models: [{ model: "anthropic/claude-haiku-5-5", effort: "high" as const }],
-        },
       },
     };
 
     expect(seatLists(EMPTY_ALLOCATION, defaults, "workerMain")).toEqual(defaults.seats.workerMain);
-    expect(seatLists(EMPTY_ALLOCATION, defaults, "workerLight")).toEqual(defaults.seats.workerLight);
+    expect(seatLists(EMPTY_ALLOCATION, defaults, "workerLight")).toEqual(defaults.seats.workerMain);
 
     const withLeadEdit = withSeat(EMPTY_ALLOCATION, "leadMain", {
       models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],

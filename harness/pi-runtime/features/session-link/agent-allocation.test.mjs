@@ -116,9 +116,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(all3.seats.workerMain, {
     models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "medium" }, { model: SOL62, effort: "medium" }],
   });
-  assert.deepEqual(all3.seats.workerLight, {
-    models: [{ model: HAIKU, effort: "high" }, { model: NEON, effort: "low" }, { model: SOL62, effort: "low" }],
-  });
+  assert.equal(all3.seats.workerLight, null);
 
   // 2. Claude-only
   const claudeOnly = defaultAllocation(new Set(["anthropic"]));
@@ -131,9 +129,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(claudeOnly.seats.workerMain, {
     models: [{ model: SONNET, effort: "high" }, { model: OPUS, effort: "high" }],
   });
-  assert.deepEqual(claudeOnly.seats.workerLight, {
-    models: [{ model: HAIKU, effort: "high" }, { model: SONNET, effort: "medium" }],
-  });
+  assert.equal(claudeOnly.seats.workerLight, null);
   assert.deepEqual(claudeOnly.rules, []);
 
   // 3. AGY-only (never uses Hydrogen in AGY agent seats)
@@ -147,9 +143,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(agyOnly.seats.workerMain, {
     models: [{ model: NEON, effort: "medium" }],
   });
-  assert.deepEqual(agyOnly.seats.workerLight, {
-    models: [{ model: NEON, effort: "low" }],
-  });
+  assert.equal(agyOnly.seats.workerLight, null);
 
   // 4. Codex-only
   const codexOnly = defaultAllocation(new Set(["openai-codex"]));
@@ -162,9 +156,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(codexOnly.seats.workerMain, {
     models: [{ model: SOL62, effort: "medium" }, { model: ASTRA, effort: "medium" }],
   });
-  assert.deepEqual(codexOnly.seats.workerLight, {
-    models: [{ model: SOL62, effort: "low" }],
-  });
+  assert.equal(codexOnly.seats.workerLight, null);
 
   // 5. Claude + AGY
   const claudeAgy = defaultAllocation(new Set(["anthropic", "agy"]));
@@ -174,7 +166,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   // 6. Claude + Codex
   const claudeCodex = defaultAllocation(new Set(["anthropic", "openai-codex"]));
   assert.deepEqual(claudeCodex.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: ASTRA, effort: "high" }]);
-  assert.deepEqual(claudeCodex.seats.workerLight.models, [{ model: HAIKU, effort: "high" }, { model: SOL62, effort: "low" }]);
+  assert.deepEqual(claudeCodex.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: SOL62, effort: "medium" }]);
 
   // 7. AGY + Codex
   const agyCodex = defaultAllocation(new Set(["agy", "openai-codex"]));
@@ -189,10 +181,10 @@ test("a fresh install starts from its connected providers across all 8 combinati
     { model: "xai/grok-4.7", effort: "medium" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
-  assert.deepEqual(apiMulti.seats.workerLight.models, [
+  assert.deepEqual(apiMulti.seats.workerMain.models, [
     { model: "b-ai/deepseek-v4.1-flash", effort: null },
-    { model: "google/gemini-4-hydrogen", effort: "medium" },
-    { model: "xai/grok-4.7", effort: "low" },
+    { model: "google/gemini-4-hydrogen", effort: "high" },
+    { model: "xai/grok-4.7", effort: "medium" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
   const openGatewayOnly = defaultAllocation(new Set(["opengateway"]));
@@ -202,12 +194,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
       { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
     ],
   });
-  assert.deepEqual(openGatewayOnly.seats.workerLight, {
-    models: [
-      { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
-      { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
-    ],
-  });
+  assert.equal(openGatewayOnly.seats.workerLight, null);
   assert.deepEqual(defaultAllocation(new Set()).seats.leadMain, { models: [] });
 
   const home = tempHome(t);
@@ -226,14 +213,12 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(allocation.seats.leadMain.models.map((entry) => entry.model), [OPUS, NEON]);
   // Defaults stay subscription-only when subscriptions are connected, while dropdown recommendations include API models too.
   assert.ok(recommendedModels.workerMain.some((e) => e.model === "opengateway/deepseek/deepseek-v4.1-flash-ultrafast" && e.effort === "high"));
-  assert.ok(recommendedModels.workerLight.some((e) => e.model === "opengateway/deepseek/deepseek-v4.1-flash-eco" && e.effort === "low"));
   assert.ok(recommendedModels.workerMain.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
-  assert.ok(recommendedModels.workerLight.some((e) => e.model === "xai/grok-4.7" && e.effort === "low"));
   assert.ok(recommendedModels.owner.some((e) => e.model === OPUS && e.effort === "high"));
   assert.ok(recommendedModels.owner.some((e) => e.model === "xai/grok-4.7" && e.effort === "medium"));
 });
 
-test("resolveWorkerCandidates resolves unified workerMain/workerLight chains with spreadQuota, avoid rules, and overrides", () => {
+test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota headroom, avoid rules, and overrides", () => {
   const all3 = defaultAllocation(new Set(["anthropic", "agy", "openai-codex"]));
   const mainChain = resolveWorkerCandidates({ tier: "main", allocation: all3 });
   assert.deepEqual(mainChain, [
@@ -242,11 +227,7 @@ test("resolveWorkerCandidates resolves unified workerMain/workerLight chains wit
     { model: SOL62, effort: "medium" },
   ]);
   const lightChain = resolveWorkerCandidates({ tier: "light", allocation: all3 });
-  assert.deepEqual(lightChain, [
-    { model: HAIKU, effort: "high" },
-    { model: NEON, effort: "low" },
-    { model: SOL62, effort: "low" },
-  ]);
+  assert.deepEqual(lightChain, mainChain);
   const spreadChain = resolveWorkerCandidates({
     tier: "main",
     allocation: all3,
@@ -319,7 +300,7 @@ test("formatAllocation renders unordered pools, rules/notes, and optional recent
     "- Only with the user's approval: anthropic/claude-fable-5-2, xai/grok-4.7",
     "- Note: Gemini Task has its own quota.",
     "- Recent quota: Claude 40% | Neon 85% | Recommend: Neon > Claude",
-    "Each seat is an unordered pool of allowed models. Pick the model that best fits the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a seat is out or unavailable, check the rules/notes above and pass an explicit model override.",
+    "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.",
   ].join("\n"));
   assert.match(formatAllocation(defaultAllocation(new Set()), ["leadMain"]), /- Lead main: no model set \(use the default model\)/);
 
@@ -465,7 +446,12 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
     quotaLine: "Claude 45% | Neon 88% | Recommend: Neon > Claude",
   });
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
-  assert.match(renderedSpread, /- Lead main: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-5-sub \(high\)/);
+  assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-5-sub \(high\)/);
+  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(low\)/);
+  // Legacy per-role avoid rule (verifier) still surfaces as an exception line; duplicated non-overridden roles are omitted.
+  assert.match(renderedSpread, /- Team verifier: .*; never openai-codex\/gpt-6\.3-astra, openai-codex\/gpt-6\.1-sol/);
+  assert.doesNotMatch(renderedSpread, /- Team owner:/);
+  assert.doesNotMatch(renderedSpread, /- Subagent main:/);
   assert.match(renderedSpread, /- Recent quota: Claude 45% \| Neon 88% \| Recommend: Neon > Claude/);
   assert.match(renderedSpread, /## Weigh quota headroom/);
   assert.match(renderedSpread, /rubato auth usage/);
@@ -476,12 +462,13 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
       leadMain: { models: [{ model: OPUS, effort: "high" }] },
       leadLight: { models: [{ model: SONNET, effort: "high" }] },
       workerMain: { models: [{ model: SONNET, effort: "high" }] },
-      workerLight: { models: [{ model: HAIKU, effort: "high" }] },
     },
     rules: [{ kind: "note", text: "Prefer Opus for architecture." }],
   });
   const renderedSingle = injectModelGuideAllocation(rawSkill, singleModelOnly);
-  assert.match(renderedSingle, /- Lead main: anthropic\/claude-opus-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Primary models: anthropic\/claude-opus-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Light models: anthropic\/claude-sonnet-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Browser & Desktop: anthropic\/claude-sonnet-5-5 \(high\)/);
   assert.match(renderedSingle, /- Note: Prefer Opus for architecture\./);
   assert.doesNotMatch(renderedSingle, /## Weigh quota headroom/);
 });
@@ -511,7 +498,7 @@ test("dropdown recommendations keep the effort of connected single-provider fall
   assert.ok(codex.defaults.seats.workerMain.models.every((entry) => entry.model.startsWith("openai-codex/")));
 
   const gateway = readAllocation({ env, connected: new Set(["opengateway"]) });
-  for (const seatId of ["workerMain", "workerLight"]) {
+  for (const seatId of ["leadMain", "leadLight", "workerMain"]) {
     for (const entry of gateway.defaults.seats[seatId].models) {
       assert.deepEqual(gateway.recommendedModels[seatId].find((item) => item.model === entry.model), entry);
     }

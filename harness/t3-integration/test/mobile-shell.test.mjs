@@ -92,3 +92,18 @@ test('returning to Threads from another tab on iPhone stays on the list with the
   assert.ok(Array.isArray(edits) && edits.length > 0, 'AdaptiveWorkspaceLayout.tsx edit registered');
   assert.ok(edits.some(([, addition]) => addition.includes('fromAnotherTab: false,')));
 });
+
+test('thread composer uses Rubato live words and dictation strip without upstream pill or editor collision', {skip: !process.env.T3_SOURCE}, async () => {
+  const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  const relative = 'apps/mobile/src/features/threads/ThreadComposer.tsx';
+  const edited = mobileEdits[relative].reduce(
+    (text, [anchor, addition, mode]) => mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor),
+    execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${relative}`], {encoding: 'utf8'}),
+  );
+  assert.ok(!edited.includes('ComposerDictationLevelPill'), 'upstream floating level pill must be removed');
+  assert.ok(!edited.includes('VoiceWaveform'), 'upstream inline waveform overlay must be removed');
+  assert.ok(edited.includes('<RubatoLiveWords\n            visible={showDictationStrip}'), 'live words shown while dictating');
+  assert.ok(edited.includes('style={showDictationStrip ? { height: 0, opacity: 0, overflow: "hidden" } : undefined}'), 'draft row collapses while dictating');
+  assert.ok(edited.includes('<RubatoDictationStrip\n'), 'Rubato dictation strip renders in place of the toolbar');
+  assert.ok(edited.includes('onSend={handleDictationSend}'), 'dictation strip trailing send submits dictated message');
+});

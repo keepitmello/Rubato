@@ -16,7 +16,7 @@ export const ALLOCATION_VERSION = 1;
 /** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
 export const DEFAULTS_VERSION = 4;
 export const DEFAULTS_UPDATE_SUMMARY =
-  "Simplified each seat to an unordered model pool plus notes so leads and Segno pick the best fit with live quota headroom, and placed all connected primary models together in each seat.";
+  "Simplified agent allocation to Primary models, Light models, Browser & Desktop, and standing notes so leads and Segno pick the right pool for each job.";
 
 /** Seats in page order. A seat with nothing stored follows the one named here. */
 export const SEAT_IDS = Object.freeze([
@@ -29,15 +29,22 @@ export const SEAT_IDS = Object.freeze([
   "workerMain",
   "workerLight",
 ]);
+/** The 3 user-facing model pools shown in Settings › Models. */
+export const POOL_SEAT_IDS = Object.freeze(["leadMain", "leadLight", "workerMain"]);
+export const POOL_NAMES = Object.freeze({
+  leadMain: "Primary models",
+  leadLight: "Light models",
+  workerMain: "Browser & Desktop",
+});
 export const SEAT_FOLLOWS = Object.freeze({
   leadMain: null,
   leadLight: null,
   owner: "leadMain",
   verifier: "leadMain",
-  subagentMain: "owner",
+  subagentMain: "leadMain",
   subagentLight: "leadLight",
   workerMain: null,
-  workerLight: null,
+  workerLight: "workerMain",
 });
 export const SEAT_NAMES = Object.freeze({
   leadMain: "Lead main",
@@ -457,7 +464,6 @@ export function defaultAllocation(connected = new Set()) {
   seats.leadMain = defaultSeat(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected);
   seats.leadLight = defaultSeat(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected);
   seats.workerMain = defaultSeat(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN, connected);
-  seats.workerLight = defaultSeat(DEFAULT_WORKER_LIGHT, DEFAULT_API_WORKER_LIGHT, connected);
   return { seats, rules: [] };
 }
 
@@ -709,8 +715,13 @@ export function seatSource(allocation, seatId) {
 
 /** A seat's model pool, with models a rule keeps out of that seat removed. */
 export function resolveSeat(allocation, seatId) {
-  const own = allocation.seats[seatSource(allocation, seatId)] ?? { models: [] };
-  const avoid = new Set(allocation.rules.filter((rule) => rule.kind === "avoid" && rule.seat === seatId).flatMap((rule) => rule.models));
+  const source = seatSource(allocation, seatId);
+  const own = allocation.seats[source] ?? { models: [] };
+  const avoid = new Set(
+    allocation.rules
+      .filter((rule) => rule.kind === "avoid" && (rule.seat === seatId || rule.seat === source))
+      .flatMap((rule) => rule.models),
+  );
   const keep = (entry) => !avoid.has(entry.model);
   return {
     models: (own.models ?? []).filter(keep),
@@ -736,12 +747,12 @@ export function formatEntry({ model, effort }) {
 
 const list = (entries) => entries.map(formatEntry).join(", ");
 
-function seatLine(allocation, seatId) {
+function seatLine(allocation, seatId, label = SEAT_NAMES[seatId]) {
   const seat = resolveSeat(allocation, seatId);
   const { models, avoid } = seat;
   const parts = [models.length > 0 ? list(models) : "no model set (use the default model)"];
   if (avoid.length > 0) parts.push(`never ${avoid.join(", ")}`);
-  return `- ${SEAT_NAMES[seatId]}: ${parts.join("; ")}`;
+  return `- ${label}: ${parts.join("; ")}`;
 }
 
 function ruleLines(allocation) {
@@ -757,12 +768,26 @@ function ruleLines(allocation) {
 export function formatAllocation(allocation, seatIds, { quotaLine = "" } = {}) {
   const trimmedQuota = typeof quotaLine === "string" ? quotaLine.trim() : "";
   const guidance =
-    "Each seat is an unordered pool of allowed models. Pick the model that best fits the task, rules, notes, and current quota " +
-    "(or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) when any model in the pool fits so Rubato " +
-    "picks by quota headroom and fails over on exhaustion. If every model in a seat is out or unavailable, check the rules/notes above and pass an explicit model override.";
+    "Each pool is unordered. For any role (lead, team owner, verifier, subagent, or worker), pick from Primary models or Light models " +
+    "based on the task, rules, notes, and current quota (or run `rubato auth usage` if no recent quota is shown); omit model (pass tier) " +
+    "when any model in the pool fits so Rubato picks by quota headroom and fails over on exhaustion. If every model in a pool is out or unavailable, check the rules/notes above and pass an explicit model override.";
+  const isAllSeats = seatIds.length === SEAT_IDS.length && SEAT_IDS.every((id, idx) => seatIds[idx] === id);
+  let lines;
+  if (isAllSeats) {
+    lines = POOL_SEAT_IDS.map((id) => seatLine(allocation, id, POOL_NAMES[id]));
+    // Include legacy per-role seat overrides or per-role avoid rules only when explicitly present.
+    const extraSeats = SEAT_IDS.filter((id) => !POOL_SEAT_IDS.includes(id));
+    for (const id of extraSeats) {
+      const hasOwnSeat = allocation.seats[id] !== null;
+      const hasOwnAvoid = allocation.rules.some((rule) => rule.kind === "avoid" && rule.seat === id);
+      if (hasOwnSeat || hasOwnAvoid) lines.push(seatLine(allocation, id));
+    }
+  } else {
+    lines = seatIds.map((id) => seatLine(allocation, id));
+  }
   return [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
-    ...seatIds.map((id) => seatLine(allocation, id)),
+    ...lines,
     ...ruleLines(allocation),
     ...(trimmedQuota ? [`- Recent quota: ${trimmedQuota}`] : []),
     guidance,
