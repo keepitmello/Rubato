@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { DEFAULT_RESIDENCY_MAX_CHILDREN } from "@rubato/config-core"
 
 import { createTaskLifecycle, type ResidentHandle, type ResidencyRegistry } from "../lifecycle"
 import { createTaskRecordStore } from "../store"
@@ -36,7 +37,8 @@ function makeZeroCapManager(): TaskManager {
   const store = createTaskRecordStore({ project_dir: project })
   const runner = new FakeRunner()
   const config = settings({
-    default_concurrency: 16,
+    default_concurrency: DEFAULT_RESIDENCY_MAX_CHILDREN + 2,
+    global_concurrency: DEFAULT_RESIDENCY_MAX_CHILDREN + 2,
     max_depth: 1,
     residency_max_children: 0,
   })
@@ -73,18 +75,19 @@ function makeZeroCapManager(): TaskManager {
 }
 
 describe("TaskManager zero residency cap", () => {
-  test("#given a zero residency cap #when sixteen children start #then admits more than the default residency cap", async () => {
+  test("#given a zero residency cap #when more than default children start #then admits more than the default residency cap", async () => {
     // given
     const manager = makeZeroCapManager()
-    expect(settings().residency_max_children).toBe(8)
+    expect(settings().residency_max_children).toBe(DEFAULT_RESIDENCY_MAX_CHILDREN)
+    const aboveDefault = DEFAULT_RESIDENCY_MAX_CHILDREN + 2
 
     // when
     const results = await Promise.all(
-      Array.from({ length: 16 }, (_, index) => manager.start(baseSpec({ name: `child-${index + 1}` }))),
+      Array.from({ length: aboveDefault }, (_, index) => manager.start(baseSpec({ name: `child-${index + 1}` }))),
     )
 
     // then
     expect(results.every((result) => result.kind === "started")).toBe(true)
-    expect(manager.residentTaskIds()).toHaveLength(16)
+    expect(manager.residentTaskIds()).toHaveLength(aboveDefault)
   })
 })

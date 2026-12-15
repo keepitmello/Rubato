@@ -20,7 +20,7 @@ type Lease = {
   readonly runEpoch: number
 }
 
-const DEFAULT_LIMIT = 5
+const DEFAULT_LIMIT = 30
 
 // Synchronous lease allocator. Model/provider precedence is intentionally unchanged; global
 // capacity is independent, so even an unbounded lane consumes one global permit.

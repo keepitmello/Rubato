@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { RubatoConfigLayerSchema, RubatoConfigSchema } from "../index"
+import {
+  DEFAULT_RESIDENCY_MAX_CHILDREN,
+  DEFAULT_TASK_CONCURRENCY,
+  RubatoConfigLayerSchema,
+  RubatoConfigSchema,
+} from "../index"
 
 describe("rubato config schema", () => {
   test("#given a full rubato config still carrying a categories block #when parsed #then task defaults apply and the block drops", () => {
@@ -61,8 +66,8 @@ describe("rubato config schema", () => {
     if (!result.success) throw new Error(result.error.message)
     expect(result.data.codegraph?.daemon).toBe(true)
     expect(result.data.task?.default_execution_mode).toBe("in-process")
-    expect(result.data.task?.default_concurrency).toBe(5)
-    expect(result.data.task?.residency_max_children).toBe(8)
+    expect(result.data.task?.default_concurrency).toBe(DEFAULT_TASK_CONCURRENCY)
+    expect(result.data.task?.residency_max_children).toBe(DEFAULT_RESIDENCY_MAX_CHILDREN)
     expect("categories" in result.data).toBe(false)
   })
 

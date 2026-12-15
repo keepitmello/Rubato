@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, test } from "bun:test"
-import { loadRubatoConfig } from "../index"
+import { DEFAULT_TASK_CONCURRENCY, loadRubatoConfig } from "../index"
 
 function writeJsonc(path: string, content: string): void {
   mkdirSync(join(path, ".."), { recursive: true })
@@ -132,7 +132,7 @@ describe("loadRubatoConfig", () => {
 
     // then
     expect(result.diagnostics).toEqual([])
-    expect(result.config.task?.default_concurrency).toBe(5)
+    expect(result.config.task?.default_concurrency).toBe(DEFAULT_TASK_CONCURRENCY)
     expect(result.sources.some((source) => source.scope === "project" && source.loaded)).toBe(false)
   })
 
@@ -156,7 +156,7 @@ describe("loadRubatoConfig", () => {
 
       // then
       expect(result.diagnostics).toEqual([])
-      expect(result.config.task?.default_concurrency).toBe(5)
+      expect(result.config.task?.default_concurrency).toBe(DEFAULT_TASK_CONCURRENCY)
       expect(result.sources.some((source) => source.scope === "project" && source.loaded)).toBe(false)
     })
   }
@@ -183,7 +183,7 @@ describe("loadRubatoConfig", () => {
     })
 
     // then
-    expect(result.config.task?.default_concurrency).toBe(5)
+    expect(result.config.task?.default_concurrency).toBe(DEFAULT_TASK_CONCURRENCY)
     expect(result.diagnostics.map((diagnostic: { readonly kind: string }) => diagnostic.kind)).toContain("validation")
     expect(result.diagnostics.map((diagnostic: { readonly kind: string }) => diagnostic.kind)).toContain("read")
     expect(result.diagnostics.some((diagnostic: { readonly path: string }) => diagnostic.path === unreadablePath)).toBe(true)

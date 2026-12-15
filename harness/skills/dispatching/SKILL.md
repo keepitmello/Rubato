@@ -1,6 +1,6 @@
 ---
 name: dispatching
-description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn or AgentSend; before a second session toward the same goal, read agent-taskforce too."
+description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn or AgentSend; when work needs continuing owners or a team, read agent-taskforce too."
 ---
 
 # Dispatching
@@ -9,9 +9,9 @@ Run this when you are about to hand work to another session (a teammate, a subag
 
 ## Is a separate session worth it
 
-Name what the separate session contributes and what stays with you. Weigh that against briefing, duplicate reading, result integration, waiting and shared-resource contention, not token volume alone; a cheaper model being available is not a saving by itself. Coupled judgment and implementation can stay in one strong session, and a subagent still reasons inside its assignment.
+Name what the separate session contributes—such as complementary model strengths (big-picture framing and judgment versus focused, thorough execution), parallel exploration, or isolated context—and what stays with you. Weigh that against briefing, duplicate reading, result integration, waiting and shared-resource contention, not token volume alone; a cheaper model being available is not a saving by itself. Coupled judgment and implementation can stay in one strong session when separation adds no real value, and a subagent still reasons inside its assignment.
 
-A focused subagent, or an owner delegating inside its accepted boundary, needs no team ceremony. A root lead about to send a second session toward the same goal, or holding work that splits into outcomes that can move on their own, reads Skill(agent-taskforce) first.
+Parallel `Agent` runs with non-overlapping write boundaries and team runs complement each other: a lead can fan out focused subagents directly, and an owner inside a team can likewise delegate independent slices to parallel subagents. Read Skill(agent-taskforce) first when long execution would crowd the user conversation or work needs continuing owners coordinating over time.
 
 ## What binds, and what is a lead
 
@@ -31,7 +31,7 @@ Binding: the things you are the canon of:
 - The scale: what the assignment is sized for (which areas, investigation or implementation), so the worker can tell when the real surface is larger and come back with its size before going deep. Say that such a return, with the surface still open, is valid and not proof that the outcome is satisfied. Do not put a time, spend or tool-call limit in the brief: a clock makes the worker hurry and trade depth for speed. Elapsed time and spend are your own checks (see While it is out).
 - Constraints that carry a named authority source: the user asked for it, a spec or active frame states it, an external contract or another session's ownership requires it. Name the source next to the constraint.
 - Frozen items: values, behaviors, feels, layouts, or copy the user has locked ("keep this", "do not touch", "freeze"). List each one in the brief with its source and date ("physics constants and the formula that uses them: frozen, user, 2026-08-14"). A frozen item that lives only in a document the worker was not told to read does not exist for that worker. If the task cannot be completed without changing a frozen item, the worker stops and returns with that conflict; it does not choose between the task and the freeze, and it does not satisfy the freeze by leaving the old value in a comment while replacing what uses it.
-- Open variables: when the user opened dimensions for exploration ("try other layouts", "copy is open"), list them right after Frozen items with source and date. They never override a frozen item; dimensions the user explicitly closed stay closed, and ordinary method choices inside the assignment stay delegated.
+- Open variables: list dimensions open for exploration right after Frozen items—both ones the user opened ("try other layouts", "copy is open", with source and date) and approach or hypothesis dimensions you proactively open so the worker can look past conventional defaults and test ambitious hypotheses toward the target done criteria. They never override a frozen item; dimensions the user explicitly closed stay closed, and ordinary method choices inside the assignment stay delegated.
 
 Provisional: owner-chosen methods, sequence, candidate counts and comparison setup, plus beliefs about how the code is shaped: file coordinates, call paths, causal guesses, method ideas, suggested files to inspect. Ship them when they help (verified knowledge from earlier runs saves the worker a cold read), but they travel as leads the worker verifies against code, tests, and runtime, and may overrule. Being able to quote the line does not upgrade a lead: a correctly quoted line can still be a wrong interpretation. Provisionality does not survive serialization unless your register carries it; a guess shipped as fact pins the search to the wrong spot.
 

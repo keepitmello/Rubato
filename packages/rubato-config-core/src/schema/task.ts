@@ -6,6 +6,10 @@ import * as z from "zod"
 // concurrency limit to Infinity and treats a 0 residency cap exactly like the "unlimited" literal.
 const ResidencyMaxChildrenInputSchema = z.union([z.number().int().nonnegative(), z.literal("unlimited")])
 
+export const DEFAULT_TASK_CONCURRENCY = 30
+export const DEFAULT_GLOBAL_CONCURRENCY = 30
+export const DEFAULT_RESIDENCY_MAX_CHILDREN = 30
+
 export const RubatoTaskWaitSchema = z.object({
   min_ms: z.number().int().positive().default(5000),
   default_ms: z.number().int().positive().default(60000),
@@ -28,12 +32,12 @@ function dropLegacyWarnings(value: unknown): unknown {
 
 export const RubatoTaskSettingsSchema = z.preprocess(dropLegacyWarnings, z.object({
   default_execution_mode: z.enum(["in-process", "process"]).default("in-process"),
-  default_concurrency: z.number().int().nonnegative().default(5),
-  global_concurrency: z.number().int().nonnegative().default(8),
+  default_concurrency: z.number().int().nonnegative().default(DEFAULT_TASK_CONCURRENCY),
+  global_concurrency: z.number().int().nonnegative().default(DEFAULT_GLOBAL_CONCURRENCY),
   provider_concurrency: z.record(z.string(), z.number().int().nonnegative()).optional(),
   model_concurrency: z.record(z.string(), z.number().int().nonnegative()).optional(),
   max_depth: z.number().int().nonnegative().default(1),
-  residency_max_children: ResidencyMaxChildrenInputSchema.default(8),
+  residency_max_children: ResidencyMaxChildrenInputSchema.default(DEFAULT_RESIDENCY_MAX_CHILDREN),
   ttl_ms: z.number().int().positive().default(86400000),
   state_dir: z.string().optional(),
   reattach_on_reconcile: z.boolean().optional(),
@@ -84,7 +88,7 @@ export function resolveRubatoTaskSettings(
   const record = z.record(z.string(), z.unknown()).parse(input)
   return RubatoTaskSettingsSchema.parse({
     ...record,
-    residency_max_children: record["residency_max_children"] ?? Math.max(8, resolveParallelism() * 3),
-    global_concurrency: record["global_concurrency"] ?? Math.max(8, resolveParallelism() * 2),
+    residency_max_children: record["residency_max_children"] ?? Math.max(DEFAULT_RESIDENCY_MAX_CHILDREN, resolveParallelism() * 3),
+    global_concurrency: record["global_concurrency"] ?? Math.max(DEFAULT_GLOBAL_CONCURRENCY, resolveParallelism() * 2),
   })
 }

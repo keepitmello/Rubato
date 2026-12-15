@@ -33,7 +33,7 @@ Return instead of working around it when the conflict is real: a binding constra
 
 A frozen item is something the user locked (a value, behavior, feel, layout or copy), listed with its source. If the task cannot be finished without changing one, stop and return with that conflict.
 
-Open variables listed beside them are dimensions the user opened for exploration: try real alternatives there instead of preserving the current value. They never loosen a frozen item.
+Open variables listed beside them are dimensions opened for exploration by the user or the sender: instead of defaulting to the current value or safest convention, try real alternatives—including ambitious hypotheses—and judge them against the target done criteria with evidence. They never loosen a frozen item.
 
 When the brief listed frozen items, your return carries one line: `Frozen items touched: none`, `Frozen items touched: <which>, <why the task required it>`, or `Frozen items: list unavailable, <why>` when you could not read the list. That line is a self-report; where the repository has frozen checks, run them as the evidence.
 
