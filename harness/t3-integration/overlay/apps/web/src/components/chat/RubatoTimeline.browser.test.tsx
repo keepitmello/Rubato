@@ -1,11 +1,8 @@
 import {
   EnvironmentId,
-  MessageId,
   MIN_CHAT_WIDTH_PERCENT,
   MAX_CHAT_WIDTH_PERCENT,
 } from "@t3tools/contracts";
-import type { LegendListRef } from "@legendapp/list/react";
-import { type ComponentProps, useRef } from "react";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -16,12 +13,10 @@ import {
   SECTION_SCALE_MAX,
   SECTION_SCALE_STEP,
 } from "../sidebar/rubatoSectionScale.logic";
-import { MessagesTimeline } from "./MessagesTimeline";
+import { entries, Thread } from "./rubatoTimelineTestHarness";
 import { RubatoTimelineRail } from "./RubatoTimelineRail";
 import { RAIL_MARK_SPACING_PX } from "./rubatoTimelineRail.logic";
 import { RubatoWorkCard } from "./RubatoWorkCard";
-import { ScrollToEndButton } from "./TimelineOverlays";
-import { useTimelineFollow } from "./useTimelineFollow";
 
 function random(seed: number) {
   return (limit: number) => {
@@ -133,85 +128,6 @@ it("previews and selects the same spaced mark through keyboard jumps and follows
     expect(list.scrollTop + list.clientHeight).toBeGreaterThanOrEqual(list.scrollHeight - 1),
   );
 });
-
-type Entry = ComponentProps<typeof MessagesTimeline>["timelineEntries"][number];
-function entries(count: number): Entry[] {
-  return Array.from({ length: count }, (_, i) => {
-    const createdAt = new Date(2026, 1, 1, 0, i).toISOString();
-    return {
-      id: `row-${i}`,
-      kind: "message",
-      createdAt,
-      message: {
-        id: MessageId.make(`question-${i}`),
-        role: "user",
-        text: `Question ${i}`,
-        runId: null,
-        createdAt,
-        updatedAt: createdAt,
-        streaming: false,
-      },
-    };
-  });
-}
-function Thread({ rows }: { rows: Entry[] }) {
-  const listRef = useRef<LegendListRef | null>(null);
-  const routeThreadKey = "local:timeline-smoke";
-  const follow = useTimelineFollow({
-    legendListRef: listRef,
-    composerTimelineInset: 0,
-    routeThreadKey,
-    activeThreadKey: routeThreadKey,
-    isServerThread: false,
-    serverProjection: null,
-    threadStatus: "live",
-    activeActivityRun: null,
-    activeRunningTurnId: null,
-    timelineEntries: rows,
-    timelineAnchorMessageId: null,
-    setTimelineAnchor: () => {},
-  });
-  return (
-    <div className="relative flex h-80 flex-col">
-      <MessagesTimeline
-        listRef={listRef}
-        routeThreadKey={routeThreadKey}
-        displayThreadKey={routeThreadKey}
-        timelineEntries={rows}
-        isWorking={false}
-        latestRun={null}
-        turnDiffSummaries={[]}
-        runs={[]}
-        onOpenThread={() => {}}
-        onForkFromRun={async () => {}}
-        supportsConversationRollback={false}
-        onRevertToTurnCount={() => {}}
-        isRevertingCheckpoint={false}
-        onImageExpand={() => {}}
-        activeThreadEnvironmentId={environmentId}
-        markdownCwd={undefined}
-        resolvedTheme="light"
-        timestampFormat="locale"
-        workspaceRoot={undefined}
-        anchorMessageId={null}
-        onAnchorReady={() => {}}
-        onAnchorSizeChanged={() => {}}
-        contentInsetEndAdjustment={0}
-        emptyPlaceholderInset={0}
-        liveFollowEnabled={follow.timelineLiveFollowEnabled}
-        onIsAtEndChange={follow.onIsAtEndChangeStable}
-        onViewportAttach={follow.attachTimelineViewport}
-      />
-      {follow.showScrollToBottom ? (
-        <ScrollToEndButton
-          summary={null}
-          bottom={4}
-          onScrollToEnd={() => follow.scrollToEnd(true)}
-        />
-      ) : null}
-    </div>
-  );
-}
 
 it("keeps the message lane aligned while resizing, leaves follow on mark jumps and resumes at end", async () => {
   const pick = random(914);

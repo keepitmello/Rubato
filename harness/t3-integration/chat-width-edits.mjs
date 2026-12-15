@@ -146,37 +146,6 @@ export const chatWidthEdits = {
     // next Client settings group.
     ['describe("ClientSettings quit confirmation", () => {\n', SETTINGS_TEST_NEW],
   ],
-  'apps/web/src/index.css': [
-    [
-      [
-        '/* Chat width setting. Comfortable keeps the default --chat-content-max-width,',
-        '   which sizes the timeline lane, the composer, and ChatCanvas\'s width probe. */',
-        ':root[data-chat-width="wide"] {',
-        '  --chat-content-max-width: 72rem;',
-        '}',
-        '',
-        ':root[data-chat-width="full"] {',
-        '  --chat-content-max-width: 100%;',
-        '}',
-        '',
-      ].join('\n'),
-      [
-        '/* Chat timeline and composer column width. --chat-width-percent comes from the',
-        '   Chat width setting (appInit.tsx). The width grows with the window, and the',
-        '   fixed part gives a small window a larger share: at 50% a 1472px window gets',
-        '   954px and a 2560px one 1280px (chat-width-edits.mjs). Side panels and the',
-        '   sidebar leave it alone until the chat column is narrower. No % here:',
-        '   nested boxes cap at this value and a % would resolve at each of them.',
-        '   This later rule overrides the default set in the first :root block. */',
-        ':root {',
-        '  --chat-width-percent: 50;',
-        '  --chat-content-max-width: calc(var(--chat-width-percent) * (0.6vw + 10.24px));',
-        '}',
-        '',
-      ].join('\n'),
-      'replace',
-    ],
-  ],
   // v0.1.11 writes the appearance settings from appInit.tsx, not from a component
   // in the root route.
   'apps/web/src/appInit.tsx': [
@@ -193,20 +162,6 @@ export const chatWidthEdits = {
         '    }',
         '',
       ].join('\n'),
-      'replace',
-    ],
-  ],
-  // The dirty-setting list is computed on every render, so the value only needs an
-  // entry where the list is, and the default reset where the settings are reset.
-  'apps/web/src/components/settings/SettingsPanels.tsx': [
-    [
-      '    ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? [gt`Chat width`] : []),\n',
-      '    ...(settings.chatWidthPercent !== DEFAULT_UNIFIED_SETTINGS.chatWidthPercent\n      ? [gt`Chat width`]\n      : []),\n',
-      'replace',
-    ],
-    [
-      '      chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,\n',
-      '      chatWidthPercent: DEFAULT_UNIFIED_SETTINGS.chatWidthPercent,\n',
       'replace',
     ],
   ],

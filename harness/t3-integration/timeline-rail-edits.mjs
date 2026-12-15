@@ -10,6 +10,8 @@
 export const timelineRailOverlays = [
   'apps/web/src/components/chat/RubatoTimelineRows.tsx',
   'apps/web/src/components/chat/RubatoTimeline.browser.test.tsx',
+  'apps/web/src/components/chat/rubatoTimelineTestHarness.tsx',
+  'apps/web/src/components/chat/RubatoStreamingConcurrency.browser.test.tsx',
   'apps/web/src/components/chat/RubatoTimelineRail.tsx',
   'apps/web/src/components/chat/RubatoTimelineRail.test.tsx',
   'apps/web/src/components/chat/rubatoTimelineRail.logic.ts',

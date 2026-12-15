@@ -424,7 +424,7 @@ export function RubatoOnboardingPage() {
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
+        <div className="isolate flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
           <div
             role="progressbar"
             aria-label="Setup progress"

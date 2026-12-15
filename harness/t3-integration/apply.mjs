@@ -10,7 +10,8 @@ import { cacheEdits, cacheOverlays } from './cache-edits.mjs';
 import { voiceEdits, voiceOverlays } from './voice-edits.mjs';
 import { permissionEdits, permissionOverlays } from './permission-edits.mjs';
 import { providerEdits, providerOverlays } from './provider-edits.mjs';
-import { aboutEdits, aboutOverlays } from './about-edits.mjs';
+import { aboutOverlays } from './about-edits.mjs';
+import { settingsPanelsEdits } from './settings-panels-edits.mjs';
 import { scheduleEdits, scheduleOverlays } from './schedule-edits.mjs';
 import { sessionMessageEdits, sessionMessageOverlays } from './session-message-edits.mjs';
 import { phoneEdits, phoneOverlays } from './phone-edits.mjs';
@@ -37,6 +38,7 @@ import { stateRetentionEdits, stateRetentionOverlays } from './state-retention-e
 import { threadAutoArchiveEdits, threadAutoArchiveOverlays } from './thread-auto-archive-edits.mjs';
 import { sidebarLookEdits, sidebarLookOverlays } from './sidebar-look-edits.mjs';
 import { threadArchiveEdits, threadArchiveOverlays } from './thread-archive-edits.mjs';
+import { composerSendEdits, composerSendOverlays } from './composer-send-edits.mjs';
 import { composerLayoutEdits, composerLayoutOverlays } from './composer-layout-edits.mjs';
 import { settingsMenuEdits, settingsMenuOverlays } from './settings-menu-edits.mjs';
 import { localThreadEdits, localThreadOverlays } from './local-thread-edits.mjs';
@@ -52,7 +54,7 @@ import { legacyImportEdits, legacyImportOverlays } from './legacy-import-edits.m
 import { handoffRecoveryEdits, handoffRecoveryOverlays } from './handoff-recovery-edits.mjs';
 import { themeEdits, themeOverlays } from './theme-edits.mjs';
 import { polishEdits, polishOverlays } from './polish-edits.mjs';
-import { chatTableEdits, chatTableOverlays } from './chat-table-edits.mjs';
+import { indexCssEdits, indexCssOverlays } from './index-css-edits.mjs';
 import { markdownTildeEdits, markdownTildeOverlays } from './markdown-tilde-edits.mjs';
 import { replyVisualsEdits, replyVisualsOverlays } from './reply-visuals-edits.mjs';
 import { windowMaterialEdits, windowMaterialOverlays } from './window-material-edits.mjs';
@@ -856,9 +858,9 @@ overlays.push(...providerOverlays);
 for (const [relative, changes] of Object.entries(providerEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
-// Settings > General > About (about-edits.mjs).
+// General, About, and Restore defaults share SettingsPanels.tsx.
 overlays.push(...aboutOverlays);
-for (const [relative, changes] of Object.entries(aboutEdits)) {
+for (const [relative, changes] of Object.entries(settingsPanelsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // The context ring's cache (cache-edits.mjs) anchors on the Speed Index and memory edits above.
@@ -1031,9 +1033,9 @@ overlays.push(...polishOverlays);
 for (const [relative, changes] of Object.entries(polishEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
-// Chat tables take the chat width and wrap their cells (chat-table-edits.mjs).
-overlays.push(...chatTableOverlays);
-for (const [relative, changes] of Object.entries(chatTableEdits)) {
+// Web stylesheet imports and chat overrides (index-css-edits.mjs).
+overlays.push(...indexCssOverlays);
+for (const [relative, changes] of Object.entries(indexCssEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // A lone ~ in a reply stays a tilde on the Mac and the phone (markdown-tilde-edits.mjs).
@@ -1171,6 +1173,11 @@ for (const [relative, changes] of Object.entries(threadArchiveEdits)) {
 // cache-edits, whose lines it moves.
 overlays.push(...composerLayoutOverlays);
 for (const [relative, changes] of Object.entries(composerLayoutEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Send policy lives in one overlay; only the phase boundaries hook into the composer.
+overlays.push(...composerSendOverlays);
+for (const [relative, changes] of Object.entries(composerSendEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // The settings menu in v0.1.0's groups (settings-menu-edits.mjs), after the modules that add pages.

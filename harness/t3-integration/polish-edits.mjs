@@ -36,7 +36,6 @@
 //   stroke, and New project its muted color; both were the muted color mixed 40%
 //   into the opaque sidebar color, which the material no longer paints.
 export const polishOverlays = [
-  'apps/web/src/rubatoPolish.css',
   'apps/web/src/components/chat/rubatoDetailsCaret.ts',
   'apps/web/src/components/settings/RubatoSettingsPatterns.tsx',
   'apps/web/src/components/sidebar/rubatoDefaultBranch.ts',
@@ -46,9 +45,6 @@ export const polishOverlays = [
 const lines = (...parts) => `${parts.join('\n')}\n`;
 
 export const polishEdits = {
-  'apps/web/src/index.css': [
-    ['@import "tailwindcss";\n', '@import "tailwindcss";\n@import "./rubatoPolish.css";\n', 'replace'],
-  ],
   'apps/web/src/components/chat/ThreadDetailsCard.tsx': [
     [
       'import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";\n',
