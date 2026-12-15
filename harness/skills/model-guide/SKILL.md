@@ -17,8 +17,8 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 ## Pick the seat
 
-- **Default (let the harness pick):** Pass `tier` (`"main"` or `"light"`) on `session_create`, `Agent`, `browser_agent` (ego), and `computer_use`, or omit `model` for team `owner`/`verifier` members in `team_create` / `team_add_member`. Rubato's harness picks from the matching seat in Settings › Models according to its selection mode (quota spread, listed order, random, round-robin, or custom criterion fallback), and prefers a cross-family model for team verifiers automatically.
-- **Explicit override (pass `model` + `effort`):** Only pass an explicit `model` (and `effort` if needed) when the user named a model, a fixed-work rule or standing note in the allocation applies (for example, speed-priority DeepSeek Ultrafast), or an approval-only model has been approved.
+- **Caller picks from the pool:** Each seat in the live allocation above is an unordered pool of allowed models. As the lead or companion, pick the model (and effort, if overriding) that best fits the task, the rules/notes, and the current quota summary (for example, matching a model's strength, applying a fixed-work rule or note, or choosing an account with quota room).
+- **Fallback to harness pick:** When any model in the seat pool fits equally well, pass `tier` (`"main"` or `"light"`) and omit `model` (or omit `model` for team `owner`/`verifier` members). Rubato then picks from the pool by quota headroom, prefers a cross-family model for team verifiers, and automatically fails over to another model in the pool if one is exhausted or fails before starting.
 - **When every model in a seat is out or fails before starting:** Check the rules and notes in the live allocation above (for example, a fallback model noted for exhaustion) and retry with an explicit `model` override if a note specifies one.
 - **Main** seats take design, architecture, planning, implementation, ownership of an outcome and independent verification.
 - **Light** seats take bounded read-only checks, drafts and quick lookups.
@@ -28,9 +28,9 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 Use each entry's effort by default; override it only when the user asks or the task clearly calls for it.
 
 <!-- RUBATO_QUOTA_SPREAD_START -->
-## Spread by quota
+## Weigh quota headroom
 
-For seats marked `[quota spread]` (2+ models using quota spread), models take turns by the `Recommend:` order of the latest `Quota:` line (or `rubato auth usage` when none is recent) rather than grading work by difficulty. It weighs daily headroom before reset and current burn pace, so concurrent sessions split across pools and neither drains while the other resets unused. A model whose account shows a window at `0%` is out until reset; an unreadable account is not proof of room. If every model in the seat is out, check the rules/notes below and pass an explicit model override.
+When a seat pool has 2+ models and no task-specific reason favors one over another, prefer the model with more quota headroom and healthier burn pace (from the `Recent quota:` / `Quota:` line, or `rubato auth usage` if none is recent). That keeps concurrent sessions split across pools so neither drains while the other resets unused. A model whose account shows a window at `0%` is out until reset; an unreadable account is not proof of room. If every model in the seat is out, check the rules/notes above and pass an explicit model override.
 <!-- RUBATO_QUOTA_SPREAD_END -->
 
 ## Rules in the allocation
@@ -50,6 +50,7 @@ If the chosen route is unavailable or out of quota, take the next model the seat
 
 - **Advice** is a bounded question whose answer can change the owner's next action; any approved model can answer while the owner keeps the outcome.
 - **Independent verification** uses a fresh session reading the authoritative artifacts and acceptance criteria, never the builder's own session. Pick its model from the verifier seat by its configured ordering, not a fixed provider; report whether it was cross-family.
+
 
 ## Saving standing preferences from conversation
 

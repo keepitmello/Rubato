@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("AgentAllocationView", () => {
-  it("renders a single model list (no Usual/Reserve split), supports keyboard reordering, 5 selection modes, custom condition input, and upstream recommendation apply", () => {
+  it("renders an unordered model pool without selection mode dropdowns or reorder handles, and supports upstream recommendation apply", () => {
     const onSave = vi.fn();
     const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
@@ -58,7 +58,6 @@ describe("AgentAllocationView", () => {
             { model: "agy/main/gemini-4-neon", effort: "high" },
             { model: "openai-codex/gpt-6.3-astra", effort: "high" },
           ],
-          selectionMode: "quota",
         },
       },
     };
@@ -71,11 +70,9 @@ describe("AgentAllocationView", () => {
             { model: "anthropic/claude-opus-5-5", effort: "high" },
             { model: "agy/main/gemini-4-neon", effort: "medium" },
           ],
-          selectionMode: "quota",
         },
         leadLight: {
           models: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
-          selectionMode: "priority",
         },
       },
     };
@@ -88,12 +85,12 @@ describe("AgentAllocationView", () => {
       initiallyOpen: ["leadMain", "leadLight"],
     });
 
-    // No Usual/Reserve split anywhere.
+    // No Usual/Reserve split, no Selection mode dropdown, no reorder grips.
     expect(container.textContent).not.toContain("Usual models");
     expect(container.textContent).not.toContain("Reserve models");
-    // Selection mode shown only for seats with 2+ models (leadMain yes, leadLight no).
-    expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(1);
-    expect(container.textContent).toContain("Spread by quota");
+    expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(0);
+    expect(container.querySelectorAll('[aria-label^="Reorder "]').length).toBe(0);
+    expect(container.textContent).toContain("Agents choose from these models based on the task, notes, and quota.");
     // Per-seat upstream recommendation bar and Apply recommended button always available.
     expect(container.textContent).toContain("Upstream default");
     const applyRecBtn = Array.from(container.querySelectorAll("button")).find(
@@ -101,52 +98,14 @@ describe("AgentAllocationView", () => {
     );
     expect(applyRecBtn).toBeTruthy();
 
-    // Keyboard ArrowUp on second model's reorder grip swaps order cleanly.
-    const gripBtn = container.querySelector('[aria-label="Reorder Gemini 4 Neon"]') as HTMLElement | null;
-    expect(gripBtn).toBeTruthy();
-    act(() => {
-      gripBtn!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    });
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0]![0].seats.leadMain?.models.map((e: { model: string }) => e.model)).toEqual([
-      "agy/main/gemini-4-neon",
-      "anthropic/claude-opus-5-5",
-    ]);
-
     // Clicking per-seat Apply recommended resets standalone leadMain to track upstream defaults (null).
     act(() => {
       applyRecBtn!.click();
     });
-    expect(onSave).toHaveBeenCalledTimes(2);
-    expect(onSave.mock.calls[1]![0].seats.leadMain).toBeNull();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].seats.leadMain).toBeNull();
 
     unmount();
-
-    // When selectionMode is custom, renders the single-line custom condition input and rank numbers.
-    const customMode: Allocation = {
-      ...twoModels,
-      seats: {
-        ...twoModels.seats,
-        leadMain: {
-          ...twoModels.seats.leadMain!,
-          selectionMode: "custom",
-          selectionNote: "Use Neon for UI",
-        },
-      },
-    };
-    const viewCustom = renderView({
-      stored: customMode,
-      defaults: EMPTY_ALLOCATION,
-      models: MODELS,
-      onSave,
-      initiallyOpen: ["leadMain"],
-    });
-    expect(viewCustom.container.textContent).toContain("Custom condition");
-    const condInput = viewCustom.container.querySelector(
-      'input[aria-label="Custom selection condition"]',
-    ) as HTMLInputElement | null;
-    expect(condInput?.value).toBe("Use Neon for UI");
-    viewCustom.unmount();
   });
 
   it("surfaces Model notes directly with translate='no' and supports Add note without opening Add rule", () => {
@@ -256,11 +215,9 @@ describe("AgentAllocationView", () => {
         ...EMPTY_ALLOCATION.seats,
         workerMain: {
           models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
-          selectionMode: "priority",
         },
         workerLight: {
           models: [{ model: "agy/main/gemini-4-neon", effort: "low" }],
-          selectionMode: "priority",
         },
       },
     };

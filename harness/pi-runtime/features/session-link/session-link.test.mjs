@@ -435,9 +435,9 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: "dispatching" }] });
   callHook({ toolName: "read", toolCallId: "r2", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
-  assert.match(injected.content[0].text, /- Lead main: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(high\) \[quota spread\]/);
-  assert.match(injected.content[0].text, /- Browser & Computer use main: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\) \[quota spread\]/);
-  assert.match(injected.content[0].text, /- Browser & Computer use light: anthropic\/claude-haiku-5-5 \(high\), agy\/main\/gemini-4-neon \(low\) \[quota spread\]/);
+  assert.match(injected.content[0].text, /- Lead main: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(high\)/);
+  assert.match(injected.content[0].text, /- Browser & Computer use main: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(medium\)/);
+  assert.match(injected.content[0].text, /- Browser & Computer use light: anthropic\/claude-haiku-5-5 \(high\), agy\/main\/gemini-4-neon \(low\)/);
 
   // 3. Agent & team_create now pass.
   assert.equal(callHook({ toolName: "Agent", toolCallId: "a2", input: {} }), undefined);

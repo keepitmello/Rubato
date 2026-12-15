@@ -71,7 +71,7 @@ describe("createRuntimeSeatModelResolver", () => {
     }
   })
 
-  test("#given live quota pools #when spreadQuota is true vs false or usual pools are out #then spreads by headroom, honors priority order when false, and falls back to reserve when exhausted", () => {
+  test("#given live quota pools #when resolving from a seat pool #then picks by quota headroom, skips exhausted pools, and falls back to remaining pool models", () => {
     const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-quota-"))
     const catalog = [
       "anthropic/claude-opus-5-5",
@@ -82,17 +82,15 @@ describe("createRuntimeSeatModelResolver", () => {
       const configPath = join(dir, "agent-allocation.json")
       const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath }
 
-      // (a) spreadQuota: true with AGY outranking Claude -> picks Neon over Opus
       writeFileSync(configPath, JSON.stringify({
         version: 1,
         seats: {
           leadMain: {
-            usual: [
+            models: [
               { model: "anthropic/claude-opus-5-5", effort: "high" },
               { model: "agy/main/gemini-4-neon", effort: "high" },
+              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
             ],
-            reserve: [{ model: "openai-codex/gpt-6.3-astra", effort: "high" }],
-            spreadQuota: true,
           },
         },
         rules: [],
@@ -108,7 +106,7 @@ describe("createRuntimeSeatModelResolver", () => {
         effort: "high",
       })
 
-      // (b) spreadQuota: true with both Claude & AGY out -> falls back to reserve (GPT-6.3 Astra)
+      // When both Claude & AGY are exhausted -> falls back to remaining model (GPT-6.3 Astra)
       const exhaustedResolver = createRuntimeSeatModelResolver(env, {
         readPools: () => [
           { label: "Claude", tier: 3, score: Number.NEGATIVE_INFINITY, out: true },
@@ -119,49 +117,26 @@ describe("createRuntimeSeatModelResolver", () => {
         model: "openai-codex/gpt-6.3-astra",
         effort: "high",
       })
-
-      // (c) spreadQuota: false with AGY outranking Claude -> keeps listed priority (Opus first)
-      writeFileSync(configPath, JSON.stringify({
-        version: 1,
-        seats: {
-          leadMain: {
-            usual: [
-              { model: "anthropic/claude-opus-5-5", effort: "high" },
-              { model: "agy/main/gemini-4-neon", effort: "high" },
-            ],
-            reserve: [{ model: "openai-codex/gpt-6.3-astra", effort: "high" }],
-            spreadQuota: false,
-          },
-        },
-        rules: [],
-      }))
-      const priorityResolver = createRuntimeSeatModelResolver(env, {
-        readPools: () => [
-          { label: "Claude", tier: 0, score: 15, out: false },
-          { label: "Neon", tier: 0, score: 88, out: false },
-        ],
-      })
-      expect(priorityResolver({ seat: "subagentMain", availableModels: catalog })).toEqual({
-        model: "anthropic/claude-opus-5-5",
-        effort: "high",
-      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  test("#given single-list random, round-robin, and custom modes #when resolving #then honors each mode and returns undefined when all models are exhausted", () => {
+  test("#given quota-cache.json and exhausted pools #when resolving #then reads cached pools and returns undefined when every model in the pool is out", () => {
     const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-modes-"))
     const catalog = [
       "anthropic/claude-opus-5-5",
       "agy/gemini-4-neon",
-      "openai-codex/gpt-6.3-astra",
     ]
     try {
       const configPath = join(dir, "agent-allocation.json")
-      const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath }
+      const cachePath = join(dir, "quota-cache.json")
+      const env = {
+        HOME: dir,
+        RUBATO_AGENT_ALLOCATION_CONFIG: configPath,
+        RUBATO_QUOTA_CACHE_PATH: cachePath,
+      }
 
-      // Round-robin cycles through models on each call
       writeFileSync(configPath, JSON.stringify({
         version: 1,
         seats: {
@@ -169,59 +144,23 @@ describe("createRuntimeSeatModelResolver", () => {
             models: [
               { model: "anthropic/claude-opus-5-5", effort: "high" },
               { model: "agy/main/gemini-4-neon", effort: "high" },
-              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
-            ],
-            selectionMode: "round-robin",
-          },
-        },
-        rules: [],
-      }))
-      const rrResolver = createRuntimeSeatModelResolver(env)
-      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
-      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("agy/gemini-4-neon")
-      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("openai-codex/gpt-6.3-astra")
-      expect(rrResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
-
-      // Random picks via injected PRNG
-      writeFileSync(configPath, JSON.stringify({
-        version: 1,
-        seats: {
-          leadMain: {
-            models: [
-              { model: "anthropic/claude-opus-5-5", effort: "high" },
-              { model: "agy/main/gemini-4-neon", effort: "high" },
-              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
             ],
             selectionMode: "random",
           },
         },
         rules: [],
       }))
-      const randomResolver = createRuntimeSeatModelResolver(env, { random: () => 0.7 })
-      expect(randomResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("openai-codex/gpt-6.3-astra")
-
-      // Custom condition falls back to listed order for harness auto-pick, and returns undefined when all out
-      writeFileSync(configPath, JSON.stringify({
+      writeFileSync(cachePath, JSON.stringify({
         version: 1,
-        seats: {
-          leadMain: {
-            models: [
-              { model: "anthropic/claude-opus-5-5", effort: "high" },
-              { model: "agy/main/gemini-4-neon", effort: "high" },
-            ],
-            selectionMode: "custom",
-            selectionNote: "Use Neon for UI, Opus for architecture",
-          },
-        },
-        rules: [],
-      }))
-      const customResolver = createRuntimeSeatModelResolver(env, {
-        readPools: () => [
+        line: "Claude 10% | Neon 90%",
+        checkedAt: Date.now(),
+        pools: [
           { label: "Claude", tier: 0, score: 10, out: false },
           { label: "Neon", tier: 0, score: 90, out: false },
         ],
-      })
-      expect(customResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("anthropic/claude-opus-5-5")
+      }))
+      const cachedResolver = createRuntimeSeatModelResolver(env)
+      expect(cachedResolver({ seat: "subagentMain", availableModels: catalog })?.model).toBe("agy/gemini-4-neon")
 
       const allOutResolver = createRuntimeSeatModelResolver(env, {
         readPools: () => [

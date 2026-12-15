@@ -15,6 +15,7 @@ import {
   injectModelGuideAllocation,
   mutateAllocationNotes,
   readAllocation,
+  readCachedQuotaLine,
 } from "./agent-allocation.mjs";
 
 export const DISPATCH_SKILL = "dispatching";
@@ -254,12 +255,13 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     } catch {
       return { details: { ...(event.details && typeof event.details === "object" ? event.details : {}), modelGuideAllocationStamp: stamp } };
     }
+    const quotaLine = readCachedQuotaLine({ env });
     const parts = Array.isArray(event.content) ? event.content : [];
     let changed = false;
     const nextContent = parts.map((part) => {
       if (part?.type !== "text" || typeof part.text !== "string") return part;
       if (!part.text.includes(LIVE_ALLOCATION_START)) return part;
-      const injected = injectModelGuideAllocation(part.text, allocation);
+      const injected = injectModelGuideAllocation(part.text, allocation, { quotaLine });
       if (injected !== part.text) changed = true;
       return { ...part, text: injected };
     });

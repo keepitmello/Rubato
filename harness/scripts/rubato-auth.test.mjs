@@ -641,7 +641,7 @@ test("auth usage ends with every seat from Settings › Models in the order to u
   ].join("\n"));
 });
 
-test("auth usage respects spreadQuota: false by preserving listed priority order over quota score", () => {
+test("auth usage orders seat pool models by quota headroom even for legacy configs with spreadQuota: false", () => {
   const home = mkdtempSync(join(tmpdir(), "rubato-auth-nospread-"));
   const config = join(home, "agent-allocation.json");
   writeFileSync(config, JSON.stringify({
@@ -665,5 +665,5 @@ test("auth usage respects spreadQuota: false by preserving listed priority order
     ],
   };
   const out = formatAllocationNow(usage, { HOME: home, RUBATO_AGENT_ALLOCATION_CONFIG: config });
-  assert.match(out, /Lead main → anthropic\/claude-opus-5-5 \(high\) > agy\/main\/gemini-4-neon \(medium\)/);
+  assert.match(out, /Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)/);
 });

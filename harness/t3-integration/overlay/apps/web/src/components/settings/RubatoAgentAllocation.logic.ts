@@ -3,10 +3,9 @@ import type {
   AllocationEntry,
   AllocationRule,
   AllocationSeat,
-  AllocationSelectionMode,
   SeatId,
 } from "../../state/rubatoAgentAllocation";
-import { SEAT_IDS, SELECTION_MODES } from "../../state/rubatoAgentAllocation";
+import { SEAT_IDS } from "../../state/rubatoAgentAllocation";
 
 /** A seat with nothing stored follows this one (agent-allocation.mjs SEAT_FOLLOWS). */
 export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
@@ -69,38 +68,7 @@ export function resolveWorkerGroupCaption({
 
 export const EMPTY_SEAT: AllocationSeat = {
   models: [],
-  selectionMode: "quota",
-  selectionNote: "",
 };
-
-/** Effective selection mode for a seat (defaults to "quota"). */
-export function seatSelectionMode(seat: AllocationSeat): AllocationSelectionMode {
-  return seat.selectionMode && SELECTION_MODES.includes(seat.selectionMode)
-    ? seat.selectionMode
-    : "quota";
-}
-
-/** Selection mode controls apply when a seat has 2 or more models. */
-export function shouldShowSelectionMode(seat: AllocationSeat): boolean {
-  return seat.models.length >= 2;
-}
-
-/** True when list order is directly meaningful for selection (listed order or custom fallback). */
-export function seatUsesOrder(seat: AllocationSeat): boolean {
-  const mode = seatSelectionMode(seat);
-  return mode === "priority" || mode === "custom";
-}
-
-export function withSeatSelectionMode(
-  seat: AllocationSeat,
-  selectionMode: AllocationSelectionMode,
-): AllocationSeat {
-  return { ...seat, selectionMode };
-}
-
-export function withSeatSelectionNote(seat: AllocationSeat, selectionNote: string): AllocationSeat {
-  return { ...seat, selectionNote };
-}
 
 export interface AllocationModelLike {
   readonly slug: string;
@@ -216,36 +184,18 @@ export function recommendedEntryForModel(
   return list.find((entry) => modelKeysMatch(entry.model, slug));
 }
 
-/** Add a model to a seat's ordered list if not already present. */
+/** Add a model to a seat's pool if not already present. */
 export function addSeatModel(seat: AllocationSeat, entry: AllocationEntry): AllocationSeat {
   if (seat.models.some((item) => modelKeysMatch(item.model, entry.model))) return seat;
   return { ...seat, models: [...seat.models, entry] };
 }
 
-/** Remove a model from a seat's ordered list. */
+/** Remove a model from a seat's pool. */
 export function removeSeatModel(seat: AllocationSeat, slug: string): AllocationSeat {
   return { ...seat, models: seat.models.filter((item) => item.model !== slug) };
 }
 
-/** Move a model within a seat's ordered list from `fromIndex` to `toIndex`. */
-export function reorderSeatModels(seat: AllocationSeat, fromIndex: number, toIndex: number): AllocationSeat {
-  if (
-    fromIndex === toIndex ||
-    fromIndex < 0 ||
-    toIndex < 0 ||
-    fromIndex >= seat.models.length ||
-    toIndex >= seat.models.length
-  ) {
-    return seat;
-  }
-  const next = [...seat.models];
-  const [moved] = next.splice(fromIndex, 1);
-  if (!moved) return seat;
-  next.splice(toIndex, 0, moved);
-  return { ...seat, models: next };
-}
-
-/** Update one model's thinking effort inside a seat's ordered list. */
+/** Update one model's thinking effort inside a seat's pool. */
 export function setSeatModelEffort(
   seat: AllocationSeat,
   slug: string,
@@ -257,22 +207,18 @@ export function setSeatModelEffort(
   };
 }
 
-/** True when two seats have the same models, order, efforts, selection mode, and condition. */
+/** True when two seats contain the same set of models and efforts (order-independent). */
 export function seatsMatch(a: AllocationSeat, b: AllocationSeat): boolean {
   if (a.models.length !== b.models.length) return false;
-  if (seatSelectionMode(a) !== seatSelectionMode(b)) return false;
-  if ((a.selectionNote ?? "").trim() !== (b.selectionNote ?? "").trim()) return false;
-  return a.models.every((entry, idx) => {
-    const other = b.models[idx];
-    return Boolean(other && modelKeysMatch(entry.model, other.model) && (entry.effort ?? null) === (other.effort ?? null));
-  });
+  return a.models.every((entry) =>
+    b.models.some((other) => modelKeysMatch(entry.model, other.model) && (entry.effort ?? null) === (other.effort ?? null)),
+  );
 }
 
-/** The folded row's value: names joined with "→" when list order applies, else "·". */
+/** The folded row's value: model names in the pool joined with "·". */
 export function seatSummary(seat: AllocationSeat, nameOf: (slug: string) => string): string {
   if (seat.models.length === 0) return "";
-  const sep = seatUsesOrder(seat) ? " → " : " · ";
-  return seat.models.map((entry) => nameOf(entry.model)).join(sep);
+  return seat.models.map((entry) => nameOf(entry.model)).join(" · ");
 }
 
 export function ruleSummary(rule: AllocationRule, nameOf: (slug: string) => string, effortLabel: (effort: string) => string): string {

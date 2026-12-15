@@ -33,8 +33,8 @@ import {
 import { CredentialSlotRepository } from "../pi-runtime/features/providers/auth-pool/state-store.mjs";
 import { readDisabledProviders, setProviderDisabled, readAccountLoadBalancing, setAccountLoadBalancing } from "../pi-runtime/features/providers/provider-switch.mjs";
 import { readObservedUsage, usageObservedPath } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
-import { collectUsage, formatUsageText, leadPoolStates } from "./rubato-usage.mjs";
-import { SEAT_IDS, formatRules, formatSeatPicks, readAllocation } from "../pi-runtime/features/session-link/agent-allocation.mjs";
+import { collectUsage, formatUsageOneLine, formatUsageText, leadPoolStates } from "./rubato-usage.mjs";
+import { SEAT_IDS, formatRules, formatSeatPicks, readAllocation, writeCachedQuota } from "../pi-runtime/features/session-link/agent-allocation.mjs";
 import { GEMINI_KEYCHAIN_SOURCE, GEMINI_PROVIDER_ID, deleteGeminiKeychainSecret, readGeminiKeychainSecret } from "../rubato-pi/src/gemini-keychain.mjs";
 import { geminiRequestsPath } from "../rubato-pi/src/gemini-request-count.mjs";
 import {
@@ -963,7 +963,7 @@ export async function usageJson(ctx, overrides = {}) {
   const credentials = credentialsOf(ctx);
   const disabled = readDisabledProviders({ home: homeOf(ctx) });
   const observedPath = usageObservedPath(authJsonPath(env, ctx.home));
-  return collectUsage({
+  const usage = await collectUsage({
     providers: PROVIDERS.filter((provider) => !disabled.has(provider.id)),
     accountsOf: (providerId) => listProviderAccounts(providerId, ctx),
     credentialOf: (providerId) => credentials.read(providerId),
@@ -975,6 +975,13 @@ export async function usageJson(ctx, overrides = {}) {
     readAgy: (input) => readAgyUsage({ env, home: homeOf(ctx), ...input }),
     ...overrides,
   });
+  const cacheEnv = ctx.home ? { ...env, HOME: homeOf(ctx) } : env;
+  const line = formatUsageOneLine(usage);
+  const pools = leadPoolStates(usage);
+  if (line || pools.length > 0) {
+    writeCachedQuota({ line, checkedAt: Date.now(), pools }, { env: cacheEnv });
+  }
+  return usage;
 }
 
 /** T3's Antigravity logins: one per isolated profile owner, as its driver keys them. */
