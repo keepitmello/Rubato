@@ -82,6 +82,7 @@ import {
   partitionProviderItems,
   resolveAgyWizardStep,
   resolveSelectedProviderId,
+  shouldShowAccountTag,
   type AgyWizardStep,
   type ProviderNavItem,
 } from "./rubatoProviders.logic";
@@ -124,7 +125,7 @@ export const METHOD_LABEL: Record<LoginMethod, string> = {
 };
 
 const ADD_ROW_CLASS =
-  "flex w-full items-center justify-between gap-4 px-4 py-(--rb-row-pad-y) text-left text-[13px] font-medium text-accent transition-colors hover:bg-accent/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
+  "flex w-full items-center justify-between gap-4 px-4 py-(--rb-row-pad-y) text-left text-[13px] font-medium text-primary transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 
 function stateTextClass(tone: RubatoStatusTone): string | undefined {
   if (tone === "success") return "text-success";
@@ -880,7 +881,7 @@ function AccountRow({
               onChanged();
             }}
           />
-          {account.modelSuffix ? (
+          {account.modelSuffix && shouldShowAccountTag(displayTitle, account.modelSuffix.slice(1)) ? (
             <RubatoStatusTag tone="outline">
               <span translate="no">[{account.modelSuffix.slice(1)}]</span>
             </RubatoStatusTag>
@@ -1433,7 +1434,7 @@ function AntigravityDetailPane({
                           onEditingChange={(editing) => setRenamingKey(editing ? account.key : null)}
                           onSave={renameAgyAccount}
                         />
-                        {tag ? (
+                        {tag && shouldShowAccountTag(name, tag) ? (
                           <RubatoStatusTag tone="outline">
                             <span translate="no">[{tag}]</span>
                           </RubatoStatusTag>

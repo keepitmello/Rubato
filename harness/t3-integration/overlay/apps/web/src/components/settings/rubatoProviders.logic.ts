@@ -62,3 +62,13 @@ export function accountRemoveConfirmMessage(
   }
   return `Remove the ${providerName} account '${account.name}'? You will need to sign in again to use it.`;
 }
+
+/** Hide the `[tag]` badge when the account title already carries that tag verbatim. */
+export function shouldShowAccountTag(displayName: string, tag: string | null | undefined): boolean {
+  const cleanTag = tag?.trim();
+  if (!cleanTag) return false;
+  const cleanName = displayName.trim();
+  if (cleanName.toLowerCase() === cleanTag.toLowerCase()) return false;
+  if (cleanName.toLowerCase().includes(`[${cleanTag.toLowerCase()}]`)) return false;
+  return true;
+}
