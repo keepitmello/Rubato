@@ -94,21 +94,54 @@ export function patchAgentSessionBackgroundRetract(source) {
 	let next = replaceOnce(
 		`import { isBackgroundReport, nativeBackgroundGate } from "../../../../../rubato-features/terminal/src/background-wakes.mjs";\n${source}`,
 		`        if (options?.deliverAs === "nextTurn") {`,
-		`        if (options?.triggerTurn === true && options.deliverAs !== "nextTurn" && isBackgroundReport(appMessage)) {
-            if (this._backgroundDisposed) return;
-            const receipt = this._rubatoGate().submit(appMessage, options);
-            // A settle handler must be able to finish before the deferred prompt runs.
-            if (this._isEmittingAgentSettled) {
-                void receipt.catch(error => this._emit({ type: "extension_error", error: String(error) }));
-                return;
+		`        if (isBackgroundReport(appMessage)) {
+            if (this._backgroundDisposed || !this._rubatoGate().accepts(appMessage)) return;
+            if (options?.deliverAs !== "nextTurn" && (options?.triggerTurn === true || (this.isStreaming && options?.triggerTurn !== false))) {
+                const receipt = this._rubatoGate().submit(appMessage, options);
+                // A hook cannot wait for the end of its own admission boundary.
+                if (this._isEmittingAgentSettled || this._backgroundPreflights || this.isCompacting) {
+                    void receipt.catch(error => this._emit({ type: "extension_error", error: String(error) }));
+                    return;
+                }
+                return receipt;
             }
-            return receipt;
         }
         if (options?.deliverAs === "nextTurn") {`,
 		"background-admission",
 	);
-	const abort = next.includes('    async abort(source = "user") {')
-		? '    async abort(source = "user") {' : '    async abort() {';
+	const expand = "        const expandPromptTemplates = options?.expandPromptTemplates ?? true;";
+	next = replaceOnce(next, expand,
+		`        this._backgroundPreflights = (this._backgroundPreflights ?? 0) + 1;
+        let released = false;
+        const release = () => {
+            if (released) return;
+            released = true;
+            if (--this._backgroundPreflights === 0) {
+                const resume = this._resumeBackground;
+                this._resumeBackground = undefined;
+                resume?.();
+            }
+        };
+        try {
+            return await this._promptWithPriority(text, options, release);
+        } finally {
+            release();
+        }
+    }
+    async _promptWithPriority(text, options, release) {
+${expand}`, "prompt-admission");
+	next = replaceOnce(next, "        await this._runAgentPrompt(messages);",
+		`        const run = this._runAgentPrompt(messages);
+        release();
+        await run;`, "prompt-started");
+	const persist = "                entryId = this.sessionManager.appendCustomMessageEntry(event.message.customType, event.message.content, event.message.display, event.message.details);";
+	next = replaceOnce(next, persist,
+		`${persist}
+                if (isBackgroundReport(event.message)) this._backgroundGate?.commit(event.message);`, "queue-commit");
+	next = replaceOnce(next, "        this.agent.clearAllQueues();",
+		`        this.agent.clearAllQueues();
+        this._backgroundGate?.discardQueue();`, "queue-discard");
+	const abort = '    async abort(source = "user") {';
 	next = replaceOnce(
 		next,
 		abort,
@@ -122,13 +155,9 @@ export function patchAgentSessionBackgroundRetract(source) {
     _retireBackground() {
         this._backgroundGate?.close();
         this._backgroundGate = undefined;
-        this.agent.clearBackgroundNotices?.();
     }
 ${abort}
-        ${abort.includes("source") ? 'if (source === "user") ' : ""}{
-            this._backgroundGate?.retire();
-            this.agent.clearBackgroundNotices?.();
-        }`,
+        if (source === "user") this._backgroundGate?.retire();`,
 		"background-retire",
 	);
 	next = replaceOnce(

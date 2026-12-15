@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { clearCompanionEnv } from '../companion/registry.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RESEARCH_COMPLETION } from '../pi-runtime/features/media-tools/src/research/jobs.mjs';
-import { createBackgroundGate, isBackgroundReport } from '../pi-runtime/features/terminal/src/background-wakes.mjs';
+import { backgroundKeys, createBackgroundGate, isBackgroundReport } from '../pi-runtime/features/terminal/src/background-wakes.mjs';
 import { defaultAgySpeedStateDir } from './src/agy-speed.mjs';
 import {
   SessionStateFold,
@@ -758,6 +759,7 @@ export function stableBackgroundNoticeId(message, { sessionNonce } = {}) {
 export function installAgyBackgroundNotifier({
   session,
   getOrigin,
+  getStartOrigin = getOrigin,
   notify,
   cancelNotice,
   onUnrouted,
@@ -777,7 +779,7 @@ export function installAgyBackgroundNotifier({
   // individual cancellations. Joining their text here would make that impossible.
   const gate = createBackgroundGate({
     current: () => !signal?.aborted,
-    deliver: batch => batch.map(({ message, live }) => deliver(message, live)),
+    deliver: batch => batch.map(({ message, live, origin }) => deliver(message, live, origin)),
     retract: key => { void retractSentKey(key); },
   });
   const allKeysConsumed = keys => keys.length > 0 && keys.every(gate.consumed);
@@ -820,15 +822,24 @@ export function installAgyBackgroundNotifier({
       await retractNoticeId(id);
     }
   };
-  const unsubscribeConsumed = typeof session.resourceLoader?.eventBus?.on === 'function'
-    ? session.resourceLoader.eventBus.on('rubato.background.consumed', (payload) => {
-      const key = typeof payload?.key === 'string' ? payload.key.trim() : '';
-      if (!key) return;
-      gate.consume(key);
-    })
-    : null;
+  const bus = session.resourceLoader?.eventBus;
+  const capture = async () => {
+    try { return await getStartOrigin(); }
+    catch (error) { onError(error); return null; }
+  };
+  const unsubscribeStarted = bus?.on?.('rubato.background.started', payload => gate.started(payload?.key, capture));
+  const unsubscribeConsumed = bus?.on?.('rubato.background.consumed', payload => gate.consume(payload?.key));
+  // A model-less MCP session has no agent_end. Retire at the same user Stop
+  // boundary as Pi, including for child and mailbox transports without T3.
+  if (typeof session.abort === 'function') {
+    const abort = session.abort.bind(session);
+    session.abort = (source = 'user') => {
+      if (source === 'user') gate.retire();
+      return abort(source);
+    };
+  }
   if (signal) {
-    const close = () => { gate.close(); unsubscribeConsumed?.(); };
+    const close = () => { gate.close(); unsubscribeStarted?.(); unsubscribeConsumed?.(); };
     if (signal.aborted) close();
     else signal.addEventListener('abort', close, { once: true });
   }
@@ -840,8 +851,8 @@ export function installAgyBackgroundNotifier({
       return await originalSendCustomMessage(message, { ...options, triggerTurn: false });
     }
   };
-  async function deliver(message, live) {
-      const noticeKeys = extractBackgroundNoticeKeys(message);
+  async function deliver(message, live, captured) {
+      const noticeKeys = backgroundKeys(message);
       const isResearch = isResearchNotice(message);
       const hasTeamMessageId = extractTeamMessageIds(message).length > 0;
       const isDurable = isResearch || hasTeamMessageId;
@@ -853,7 +864,8 @@ export function installAgyBackgroundNotifier({
       while (!signal?.aborted) {
         if (!live()) return;
         try {
-          origin ??= await getOrigin();
+          // T3 checks this run under its thread lock, even after a new prompt.
+          origin ??= await (captured ?? getOrigin());
           if (!live()) return;
           if (origin) {
             const notice = formatAgyBackgroundNotice(message, origin, { id });
@@ -864,7 +876,7 @@ export function installAgyBackgroundNotifier({
             await notify(notice, message);
             if (noticeKeys.length > 0) {
               trackSentNotice({ id, threadId: origin.threadId, runId: origin.runId, keys: noticeKeys });
-              if (allKeysConsumed(noticeKeys)) void retractNoticeId(id);
+              if (allKeysConsumed(noticeKeys)) await retractNoticeId(id);
             }
           } else if (onUnrouted) {
             await onUnrouted(message);
@@ -872,6 +884,10 @@ export function installAgyBackgroundNotifier({
             // Keep retrying durable wakes (research + team mail) instead of returning without a
             // persistence marker, which would leave lead-poller stuck in awaiting_persistence.
             throw new Error(isResearch ? 'No destination for the research completion' : 'No active AGY origin for team notification');
+          } else if (noticeKeys.length) {
+            // No destination is not an acknowledgement. A producer retry must
+            // be able to deliver this key once the thread becomes routable.
+            return false;
           } else {
             try {
               session.sessionManager?.appendCustomMessageEntry?.(
@@ -883,6 +899,7 @@ export function installAgyBackgroundNotifier({
             } catch { /* in-memory session record is best-effort */ }
             return;
           }
+          if (!live()) return false;
           try {
             session.sessionManager?.appendCustomMessageEntry?.(
               message?.customType ?? 'rubato.background',
@@ -1144,6 +1161,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   let pendingOrigin = Promise.resolve(null);
   let inFlightOrigin = null;
   let activeRunId = null;
+  const toolOrigin = new AsyncLocalStorage();
   let boundaryChain = Promise.resolve();
   let sessionRef = null;
   let leadControlServer = null;
@@ -1221,9 +1239,10 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     pendingOrigin = request;
     return request;
   };
-  const captureOrigin = () => {
+  const captureOrigin = (force = false) => {
     if (!env.RUBATO_AGY_APPROVAL_URL) return Promise.resolve(lastOrigin);
-    return refreshLiveOrigin().then(origin => origin ?? lastOrigin);
+    const previous = lastOrigin;
+    return refreshLiveOrigin({ force }).then(origin => origin ?? previous);
   };
   const requireLiveOrigin = async () => {
     if (isMember || childWake || !env.RUBATO_AGY_APPROVAL_URL) return lastOrigin;
@@ -1352,18 +1371,16 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   if (typeof session.executeTool === 'function') {
     const rawExecuteTool = session.executeTool.bind(session);
     session.executeTool = async (name, args, options) => {
-      if (isBackgroundAdmissionTool(name, args)) {
-        await requireLiveOrigin();
-      } else {
-        void captureOrigin();
-      }
+      // Even a foreground shell can detach later. Bind its origin to this
+      // invocation, not to whichever run is current when the timer fires.
+      const origin = isBackgroundAdmissionTool(name, args) ? await requireLiveOrigin() : captureOrigin(name === 'bash');
       const trackState = !isMember && AGY_SESSION_STATE_TOOLS.has(name);
       const toolCallId = trackState ? (options?.toolCallId || `agy-call-${randomUUID()}`) : null;
       if (trackState) {
         feedSessionState({ type: 'tool_execution_start', toolCallId, toolName: name, args });
       }
       try {
-        const result = await rawExecuteTool(name, args, options);
+        const result = await toolOrigin.run(origin, () => rawExecuteTool(name, args, options));
         if (name === 'eval') trackEvalDetachment(activeDetachedEvals, args, result);
         if (trackState) {
           feedSessionState({
@@ -1428,6 +1445,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       getOrigin: childWake
         ? async () => ({ threadId: 'agy-child', runId: 'agy-child' })
         : getBackgroundOrigin,
+      getStartOrigin: childWake ? undefined : () => toolOrigin.getStore() ?? getBackgroundOrigin(),
       notify: async (notice, message) => {
         clearDetachedEvalFromNotice(activeDetachedEvals, message);
         if (childWake) {
