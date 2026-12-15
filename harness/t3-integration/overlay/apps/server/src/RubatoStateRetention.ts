@@ -423,6 +423,57 @@ export const ensureLookupIndexes = Effect.gen(function* () {
   }
 });
 
+/**
+ * Remove orphan run_attempts and checkpoints on live (non-deleted) threads whose parent run no
+ * longer exists in `orchestration_v2_projection_runs`. Upstream leaves these rows behind when
+ * pruning runs on deleted threads; if a thread is restored or its run ordinals restart, stale rows
+ * collide with new random-id attempts on UNIQUE(run_id, attempt_ordinal). Deleted threads are left
+ * untouched so usage history stays intact.
+ */
+export const repairOrphanRunProjections = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (
+      'orchestration_v2_projection_threads',
+      'orchestration_v2_projection_runs',
+      'orchestration_v2_projection_run_attempts',
+      'orchestration_v2_projection_checkpoints'
+    )`;
+  const present = new Set(tables.map((row) => row.name));
+  if (!present.has("orchestration_v2_projection_threads") || !present.has("orchestration_v2_projection_runs")) {
+    return { runAttempts: 0, checkpoints: 0 };
+  }
+  let runAttempts = 0;
+  let checkpoints = 0;
+  if (present.has("orchestration_v2_projection_run_attempts")) {
+    runAttempts = changesOf(yield* sql`
+      DELETE FROM orchestration_v2_projection_run_attempts
+      WHERE thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.run_id = orchestration_v2_projection_run_attempts.run_id
+        )`.raw);
+  }
+  if (present.has("orchestration_v2_projection_checkpoints")) {
+    checkpoints = changesOf(yield* sql`
+      DELETE FROM orchestration_v2_projection_checkpoints
+      WHERE run_id IS NOT NULL
+        AND thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.run_id = orchestration_v2_projection_checkpoints.run_id
+        )`.raw);
+  }
+  if (runAttempts > 0 || checkpoints > 0) {
+    yield* Effect.logInfo("repaired orphan run projections on live threads", { runAttempts, checkpoints });
+  }
+  return { runAttempts, checkpoints };
+});
+
 /** One pass of every rule. A failing rule is logged and the others still run. */
 export const runRetention = Effect.gen(function* () {
   const nowMs = yield* Clock.currentTimeMillis;
@@ -458,6 +509,7 @@ export const rubatoStateRetentionLayer = Layer.effectDiscard(Effect.gen(function
   const mode = yield* autoVacuumMode.pipe(Effect.orElseSucceed(() => AUTO_VACUUM_INCREMENTAL));
   if (mode !== AUTO_VACUUM_INCREMENTAL) yield* step("compact", compactOnce, false);
   yield* step("indexes", ensureLookupIndexes, undefined);
+  yield* step("repair-orphan-run-projections", repairOrphanRunProjections, { runAttempts: 0, checkpoints: 0 });
   const defrag = step("defragment", defragmentIfBloated, false);
   const pass = step("pass", runRetention, undefined);
   yield* forkParked(Effect.sleep(RETENTION.startupDelay).pipe(

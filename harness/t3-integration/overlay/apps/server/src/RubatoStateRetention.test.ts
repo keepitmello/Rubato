@@ -6,8 +6,9 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  EventId, MessageId, NodeId, OrchestrationV2AppThread, OrchestrationV2DomainEvent, ProjectId, ProviderDriverKind,
-  ProviderInstanceId, ThreadId, TurnItemId,
+  CheckpointId, CheckpointRef, CheckpointScopeId, EventId, MessageId, NodeId, OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent, ProjectId, ProviderDriverKind, ProviderInstanceId, ProviderThreadId, RunAttemptId,
+  RunId, ThreadId, TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +35,7 @@ import {
   rubatoStateRetentionLayer, runRetention,
   defragmentIfBloated,
   ensureRetentionTables,
+  repairOrphanRunProjections,
 } from "./RubatoStateRetention.ts";
 
 const storesOver = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
@@ -394,3 +396,145 @@ it.effect("rubatoStateRetentionLayer defers defragmentIfBloated until after acti
     yield* TestClock.adjust(Duration.seconds(1));
     assert.strictEqual(yield* deletedMark(), String(RETENTION.vacuumDeletedThreshold));
   }).pipe(Effect.scoped, Effect.provide(layer)));
+
+it.effect("repairOrphanRunProjections removes orphan run_attempts and checkpoints only on live threads", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-12-15T05:00:00.000Z";
+    const insertThread = (id: string, deletedAt: string | null) =>
+      sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+        interaction_mode, created_at, updated_at, deleted_at, payload_json
+      ) VALUES (
+        ${id}, 'proj-1', ${id}, 'rubato', 'rubato', 'full-access',
+        'default', ${now}, ${now}, ${deletedAt}, '{}'
+      )`;
+    const insertRun = (runId: string, threadId: string, ordinal: number) =>
+      sql`INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, payload_json
+      ) VALUES (${runId}, ${threadId}, ${ordinal}, 'rubato', 'rubato', 'completed', ${now}, '{}')`;
+    const insertAttempt = (attemptId: string, threadId: string, runId: string) =>
+      sql`INSERT INTO orchestration_v2_projection_run_attempts (
+        attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_instance_id,
+        provider_thread_id, status, payload_json
+      ) VALUES (${attemptId}, ${threadId}, ${runId}, 1, 'node-1', 'rubato', 'rubato', 'pt-1', 'completed', '{}')`;
+    const insertCheckpoint = (cpId: string, threadId: string, scopeId: string, runId: string | null, ord: number) =>
+      sql`INSERT INTO orchestration_v2_projection_checkpoints (
+        checkpoint_id, thread_id, scope_id, run_id, node_id, ordinal_within_scope, app_run_ordinal,
+        status, captured_at, payload_json
+      ) VALUES (${cpId}, ${threadId}, ${scopeId}, ${runId}, 'node-1', ${ord}, ${ord}, 'ready', ${now}, '{}')`;
+
+    yield* insertThread("t-live", null);
+    yield* insertThread("t-deleted", now);
+    yield* insertRun("run-live-1", "t-live", 1);
+    // Valid rows + baseline checkpoint (run_id IS NULL) on live thread
+    yield* insertAttempt("att-live-valid", "t-live", "run-live-1");
+    yield* insertCheckpoint("cp-live-valid", "t-live", "scope-live", "run-live-1", 1);
+    yield* insertCheckpoint("cp-live-baseline", "t-live", "scope-live", null, 0);
+    // Orphan rows on live thread (must be removed)
+    yield* insertAttempt("att-live-orphan", "t-live", "run-live-stale");
+    yield* insertCheckpoint("cp-live-orphan", "t-live", "scope-live", "run-live-stale", 99);
+    // Orphan rows on deleted thread (must be preserved for usage history)
+    yield* insertAttempt("att-deleted-orphan", "t-deleted", "run-deleted-1");
+    yield* insertCheckpoint("cp-deleted-orphan", "t-deleted", "scope-deleted", "run-deleted-1", 1);
+
+    const result = yield* repairOrphanRunProjections;
+    assert.deepStrictEqual(result, { runAttempts: 1, checkpoints: 1 });
+
+    const attempts = yield* sql<{ readonly attempt_id: string }>`
+      SELECT attempt_id FROM orchestration_v2_projection_run_attempts ORDER BY attempt_id`;
+    assert.deepStrictEqual(attempts.map((r) => r.attempt_id), ["att-deleted-orphan", "att-live-valid"]);
+
+    const checkpoints = yield* sql<{ readonly checkpoint_id: string }>`
+      SELECT checkpoint_id FROM orchestration_v2_projection_checkpoints ORDER BY checkpoint_id`;
+    assert.deepStrictEqual(checkpoints.map((r) => r.checkpoint_id), [
+      "cp-deleted-orphan", "cp-live-baseline", "cp-live-valid",
+    ]);
+
+    // Idempotent second run
+    assert.deepStrictEqual(yield* repairOrphanRunProjections, { runAttempts: 0, checkpoints: 0 });
+  }).pipe(Effect.provide(layer)));
+
+it.effect("ProjectionStore replaces stale run_attempt and checkpoint rows occupying the same unique slot", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = DateTime.makeUnsafe("2026-12-15T05:00:00.000Z");
+    const threadId = ThreadId.make("t-reused-slot");
+    const runId = RunId.make("run:thread:t-reused-slot:ordinal:133");
+    const scopeId = CheckpointScopeId.make("scope:t-reused-slot:root");
+    const nodeId = NodeId.make("node:new-133");
+    const providerInstanceId = ProviderInstanceId.make("rubato");
+    const providerThreadId = ProviderThreadId.make("pt:t-reused-slot");
+
+    // Seed stale rows with legacy deterministic ids occupying the same unique slots.
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts (
+      attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_instance_id,
+      provider_thread_id, status, payload_json
+    ) VALUES (
+      'run-attempt:legacy-deterministic:133', ${threadId}, ${runId}, 1, 'node:old-133',
+      'rubato', 'rubato', ${providerThreadId}, 'completed', '{}'
+    )`;
+    yield* sql`INSERT INTO orchestration_v2_projection_checkpoints (
+      checkpoint_id, thread_id, scope_id, run_id, node_id, ordinal_within_scope, app_run_ordinal,
+      status, captured_at, payload_json
+    ) VALUES (
+      'checkpoint:legacy-deterministic:133', ${threadId}, ${scopeId}, ${runId}, 'node:old-133',
+      133, 133, 'ready', '2026-11-03T12:00:00.000Z', '{}'
+    )`;
+
+    const newAttemptId = RunAttemptId.make("run-attempt:random-nanoid-133:1");
+    const newCheckpointId = CheckpointId.make("checkpoint:random-nanoid-133");
+
+    yield* store.apply({
+      id: EventId.make("event:new-attempt-133"),
+      type: "run-attempt.created",
+      threadId,
+      runId,
+      nodeId,
+      driver: ProviderDriverKind.make("rubato-pi"),
+      occurredAt: now,
+      payload: {
+        id: newAttemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId: null,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+
+    yield* store.apply({
+      id: EventId.make("event:new-checkpoint-133"),
+      type: "checkpoint.captured",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: newCheckpointId,
+        threadId,
+        scopeId,
+        runId,
+        nodeId,
+        parentCheckpointId: null,
+        ordinalWithinScope: 133,
+        appRunOrdinal: 133,
+        ref: CheckpointRef.make("refs/t3/t-reused-slot/133"),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+
+    const attempts = yield* sql<{ readonly attempt_id: string }>`
+      SELECT attempt_id FROM orchestration_v2_projection_run_attempts WHERE run_id = ${runId}`;
+    assert.deepStrictEqual(attempts.map((r) => r.attempt_id), [newAttemptId]);
+
+    const checkpoints = yield* sql<{ readonly checkpoint_id: string }>`
+      SELECT checkpoint_id FROM orchestration_v2_projection_checkpoints WHERE scope_id = ${scopeId}`;
+    assert.deepStrictEqual(checkpoints.map((r) => r.checkpoint_id), [newCheckpointId]);
+  }).pipe(Effect.provide(layer)));
