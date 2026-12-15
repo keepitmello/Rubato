@@ -547,7 +547,7 @@ export function readDisabledProviders(env = process.env) {
  * treated as subscriptions while API-key-only logins stay in the API fallback tier.
  * Providers disabled in `~/.rubato/rubato.jsonc` (`providers.disabled`) are excluded.
  */
-export function detectConnectedAuth(env = process.env) {
+export function detectConnectedAuth(env = process.env, { claudeSetupToken, agyReady } = {}) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
   const disabled = readDisabledProviders(env);
   const subscription = new Set();
@@ -564,7 +564,7 @@ export function detectConnectedAuth(env = process.env) {
   } catch { /* no auth file yet */ }
   if (!disabled.has("anthropic") && env.ANTHROPIC_OAUTH_TOKEN?.trim()) subscription.add("anthropic");
   const claudeAccount = env.RUBATO_CLAUDE_ACCOUNT?.trim() || "default";
-  if (!disabled.has("anthropic") && existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`))) {
+  if (!disabled.has("anthropic") && (claudeSetupToken ?? existsSync(join(home, ".claude", "auth", `setup-token-${claudeAccount}`)))) {
     subscription.add("anthropic");
   }
   if (!disabled.has("anthropic") && env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic");
@@ -575,14 +575,18 @@ export function detectConnectedAuth(env = process.env) {
   if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) api.add("nanogpt");
   if (!disabled.has("kiro") && env.KIRO_API_KEY?.trim()) api.add("kiro");
   if (!disabled.has("opencode") && env.OPENCODE_API_KEY?.trim()) api.add("opencode");
-  const state = env.RUBATO_T3_STATE_DIR?.trim()
-    || join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
-  try {
-    const settings = JSON.parse(readFileSync(join(state, "settings.json"), "utf8"));
-    if (!disabled.has("agy") && Object.values(settings?.providerInstances ?? {}).some((instance) => instance?.driver === "antigravity" && instance.enabled !== false)) {
-      subscription.add("agy");
-    }
-  } catch { /* no app settings */ }
+  if (!disabled.has("agy") && agyReady === undefined) {
+    const state = env.RUBATO_T3_STATE_DIR?.trim()
+      || join(env.RUBATO_T3_HOME?.trim() || env.T3CODE_HOME?.trim() || join(home, ".rubato", "t3-home"), "userdata");
+    try {
+      const settings = JSON.parse(readFileSync(join(state, "settings.json"), "utf8"));
+      if (Object.values(settings?.providerInstances ?? {}).some((instance) => instance?.driver === "antigravity" && instance.enabled !== false)) {
+        subscription.add("agy");
+      }
+    } catch { /* no app settings */ }
+  } else if (!disabled.has("agy") && agyReady) {
+    subscription.add("agy");
+  }
   const all = new Set([...subscription, ...api]);
   return { subscription, api, all };
 }

@@ -200,7 +200,7 @@ test("credential-pool-state deprioritizes blocked providers without mutating con
 
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: agentDir, PATH: "" };
 		const candidates = resolveComputerUseCandidates({ tier: "main", env });
-		assert.deepEqual(candidates[0], { model: "openai-codex/gpt-6.2-sol", effort: "high" });
+		assert.deepEqual(candidates[0], { model: "openai-codex/gpt-6.1-terra", effort: "high" });
 		assert.deepEqual(candidates[1], { model: "anthropic/claude-sonnet-5-5", effort: "high" });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
@@ -286,5 +286,29 @@ test("detectConnectedProviders recognizes Claude setup-token file and zero-turn 
 		assert.equal(isZeroTurnFailoverError("invalid_grant", 1), false);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("automatic computer use separates subscriptions from API keys and honors disabled providers", () => {
+	const dir = mkdtempSync(join(tmpdir(), "rubato-worker-auth-kind-"));
+	try {
+		const agentDir = join(dir, ".rubato-pi", "agent");
+		mkdirSync(agentDir, { recursive: true });
+		const authPath = join(agentDir, "auth.json");
+		const env = { HOME: dir, PATH: "", XAI_API_KEY: "fake" };
+		writeFileSync(authPath, JSON.stringify({ "openai-codex": { type: "oauth", access: "fake" } }));
+		const withSubscription = resolveComputerUseCandidates({ env });
+		assert.deepEqual(withSubscription.map(({ model }) => model), [
+			"openai-codex/gpt-6.1-terra", "openai-codex/gpt-6.3-astra",
+		]);
+
+		writeFileSync(authPath, "{}");
+		assert.deepEqual(resolveComputerUseCandidates({ env }), [{ model: "xai/grok-4.7", effort: "low" }]);
+
+		mkdirSync(join(dir, ".rubato"));
+		writeFileSync(join(dir, ".rubato", "rubato.jsonc"), JSON.stringify({ providers: { disabled: ["xai"] } }));
+		assert.deepEqual(resolveComputerUseCandidates({ env }), []);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });
