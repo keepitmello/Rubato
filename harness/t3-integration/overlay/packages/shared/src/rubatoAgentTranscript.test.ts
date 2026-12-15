@@ -30,3 +30,12 @@ describe("agentTurnItems", () => {
     expect(agentTurnItems([brief], { taskId: "st_1" }).threadId).toBe("agent:st_1");
   });
 });
+
+it('keeps a member launch between its messages as an addressable resource, not a finished tool', () => {
+  const child = { id: 'st_b', model: 'provider/model', task: 'Reproduce on Android', status: 'running', startedAt: 3 } as const;
+  const launch = { ...call('started'), name: 'Agent', child } as AgentTranscriptItem;
+  const feed = agentTurnItems([brief, launch, answer], { taskId: 'st_a', threadId: 'lead' });
+  expect(feed.visibleTurnItems.map(({item}) => item.type)).toEqual(['user_message','subagent','assistant_message']);
+  expect(feed.visibleTurnItems[1]?.item).toMatchObject({ subagentId: child.id, title: child.task, status: 'running', completedAt: null, childThreadId: null });
+  expect(feed.launches.get(child.id)).toEqual(child);
+});

@@ -28,6 +28,7 @@ import {
   type WorkingAgentGroup,
   workingAgentGroups,
   workingAgentsBySession,
+  workingMember,
 } from "@t3tools/shared/rubatoWorkingAgents";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
@@ -260,64 +261,98 @@ function groupLabel(group: WorkingAgentGroup): string {
   return l(`에이전트 ${count}개`, count === 1 ? "1 agent" : `${count} agents`);
 }
 
+function useMemberInspection(agents: readonly WorkingAgent[]) {
+  const [id, inspect] = useState<string | null>(null);
+  return { member: workingMember(agents, id), inspect };
+}
+
 /** The agents' lines by team, each under its words; `firstHeading` false when the row above names the first. */
 function AgentGroups(props: {
+  inspection: ReturnType<typeof useMemberInspection>;
   groups: readonly WorkingAgentGroup[];
   firstHeading: boolean;
   environmentId: string;
   threadId: string;
   pane: Pane;
 }) {
+  const { member, inspect } = props.inspection;
+  if (member?.children) {
+    return <AgentLines agents={member.children} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} nested />;
+  }
   return (
     <View>
       {props.groups.map((group, index) => (
         <View key={group.team ?? ""}>
           {index > 0 || props.firstHeading ? <Text className="pt-1 text-xs text-foreground-muted">{groupLabel(group)}</Text> : null}
-          <AgentLines agents={group.agents} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} />
+          <AgentLines agents={group.agents} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} onInspect={inspect} />
         </View>
       ))}
     </View>
   );
 }
 
-function AgentLines(props: { agents: readonly WorkingAgent[]; environmentId: string; threadId: string; pane: Pane }) {
+function AgentLines(props: {
+  agents: readonly WorkingAgent[];
+  environmentId: string;
+  threadId: string;
+  pane: Pane;
+  onInspect?: (id: string) => void;
+  nested?: boolean;
+}) {
   const navigation = useNavigation();
   const theme = useUniwindTheme();
   const surface = useMarkSurface(props.pane);
   return (
     <View>
       {props.agents.map((agent) => (
-        <Pressable
-          key={agent.id}
-          accessibilityRole="button"
-          accessibilityLabel={agent.name ? `${l("에이전트 열기", "Open agent")}: ${agent.name}` : l("에이전트 열기", "Open agent")}
-          onPress={() =>
-            navigation.dispatch(
-              StackActions.push("RubatoAgentConversation", {
-                environmentId: props.environmentId,
-                threadId: props.threadId,
-                taskId: agent.id,
-                // The agent's conversation file is found under its project folder.
-                ...(agent.cwd ? { cwd: agent.cwd } : {}),
-                title: agent.name ?? l("에이전트", "Agent"),
-                model: agent.model,
-                live: agent.working !== false,
-              }),
-            )
-          }
-          className="min-h-[36px] flex-row items-center gap-2 active:opacity-60"
-        >
-          <AgentModelMark
-            model={agent.model}
-            dotColor={agent.working === false ? theme["--color-foreground-muted"] : theme["--color-primary"]}
-            surfaceColor={surface}
-            size={16}
-          />
-          {agent.name ? <Text className="text-sm text-foreground">{agent.name}</Text> : null}
-          <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
-            {agent.doing ?? ""}
-          </Text>
-        </Pressable>
+        <View key={agent.id} className="flex-row items-center">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${l("에이전트 열기", "Open agent")}: ${agent.name ?? agent.task ?? agent.doing ?? ""}`}
+            onPress={() =>
+              navigation.dispatch(
+                StackActions.push("RubatoAgentConversation", {
+                  environmentId: props.environmentId,
+                  threadId: props.threadId,
+                  taskId: agent.id,
+                  // The agent's conversation file is found under its project folder.
+                  ...(agent.cwd ? { cwd: agent.cwd } : {}),
+                  title: agent.name ?? agent.task ?? l("에이전트", "Agent"),
+                  nested: props.nested === true,
+                  model: agent.model,
+                  live: agent.working !== false,
+                }),
+              )
+            }
+            className="min-h-[36px] min-w-0 flex-1 flex-row items-center gap-2 active:opacity-60"
+          >
+            <AgentModelMark
+              model={agent.model}
+              dotColor={agent.working === false ? theme["--color-foreground-muted"] : theme["--color-primary"]}
+              surfaceColor={surface}
+              size={16}
+            />
+            {agent.name ? <Text className="text-sm text-foreground">{agent.name}</Text> : null}
+            <Text numberOfLines={1} className={props.nested ? "min-w-0 flex-1 text-sm text-foreground" : "min-w-0 flex-1 text-sm text-foreground-muted"}>
+              {agent.children?.length && agent.role === "owner" ? l("오너 · ", "Owner · ") : null}
+              {agent.children?.length && agent.role === "verifier" ? l("검증자 · ", "Verifier · ") : null}
+              {props.nested || agent.children?.length ? agent.task ?? agent.doing : agent.doing}
+            </Text>
+            {props.nested ? <SymbolView name="chevron.right" size={10} tintColorClassName="text-foreground-muted" /> : null}
+          </Pressable>
+          {agent.children?.length && props.onInspect ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={l(`${agent.name}의 서브에이전트 ${agent.children.length}개`, `${agent.name}: ${agent.children.length} subagents`)}
+              onPress={() => props.onInspect?.(agent.id)}
+              className="min-h-[36px] min-w-12 flex-row items-center justify-end gap-1.5 pl-2 active:opacity-60"
+            >
+              <SymbolView name="list.bullet.indent" size={12} tintColorClassName="text-foreground-muted" />
+              <Text className="text-sm tabular-nums text-foreground-muted">{agent.children.length}</Text>
+              <SymbolView name="chevron.right" size={10} tintColorClassName="text-foreground-muted" />
+            </Pressable>
+          ) : null}
+        </View>
       ))}
     </View>
   );
@@ -325,6 +360,7 @@ function AgentLines(props: { agents: readonly WorkingAgent[]; environmentId: str
 
 /** Who the agents are, in words, beside their logos ("Team imgbox · 2 agents"). */
 function AgentsSummary(props: {
+  inspection: ReturnType<typeof useMemberInspection>;
   environmentId: string;
   threadId: string;
   agents: readonly WorkingAgent[];
@@ -333,6 +369,23 @@ function AgentsSummary(props: {
   slim?: boolean;
 }) {
   const groups = workingAgentGroups(props.agents);
+  const { member, inspect } = props.inspection;
+  if (props.open && member) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={l("팀으로 돌아가기", "Back to team")}
+        hitSlop={8}
+        onPress={() => inspect(null)}
+        className="min-w-0 flex-shrink flex-row items-center gap-1.5 active:opacity-60"
+      >
+        <SymbolView name="chevron.left" size={10} tintColorClassName="text-foreground-muted" />
+        <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
+          {props.slim ? member.name : `${member.team} / ${member.name}`}
+        </Text>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -373,9 +426,11 @@ export function ThreadRowWithAgents(props: {
 }) {
   const agents = useThreadAgents(props.environmentId, props.threadId);
   const [open, toggle] = usePhoneFold(`agents:${props.environmentId}:${props.threadId}`, false);
+  const inspection = useMemberInspection(agents);
   if (agents.length === 0) return props.renderRow(props.showTrailingDivider);
   const summary = (
     <AgentsSummary
+      inspection={inspection}
       environmentId={props.environmentId}
       threadId={props.threadId}
       agents={agents}
@@ -390,6 +445,7 @@ export function ThreadRowWithAgents(props: {
       {/* Past the project's icon, under the row. */}
       <View className={props.pane === "sidebar" ? "-mt-1 pb-2 pl-9 pr-3" : "-mt-1.5 pb-2.5 pl-11 pr-5"}>
         <AgentGroups
+          inspection={inspection}
           groups={workingAgentGroups(agents)}
           firstHeading={false}
           environmentId={props.environmentId}
@@ -625,6 +681,7 @@ function LeadRow(props: {
   const theme = useUniwindTheme();
   const surface = useMarkSurface(props.pane);
   const [open, toggle] = usePhoneFold(`agents:${thread.environmentId}:${thread.id}`, false);
+  const inspection = useMemberInspection(lead.agents);
   const swipeRef = useRef<SwipeableMethods>(null);
   const hasAgents = lead.agents.length > 0;
   const leadLogo = (
@@ -634,6 +691,7 @@ function LeadRow(props: {
   );
   const summary = hasAgents ? (
     <AgentsSummary
+      inspection={inspection}
       environmentId={thread.environmentId}
       threadId={thread.id}
       agents={lead.agents}
@@ -749,7 +807,7 @@ function LeadRow(props: {
       </Pressable>
       {open && hasAgents ? (
         <View className="border-l-[0.5px] border-border pb-2 pl-3">
-          {lead.said ? (
+          {lead.said && !inspection.member ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => props.onSelectThread(thread)}
@@ -764,6 +822,7 @@ function LeadRow(props: {
             </Pressable>
           ) : null}
           <AgentGroups
+            inspection={inspection}
             groups={workingAgentGroups(lead.agents)}
             firstHeading={workingAgentGroups(lead.agents).length > 1}
             environmentId={thread.environmentId}

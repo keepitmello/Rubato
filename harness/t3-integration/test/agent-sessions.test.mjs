@@ -299,3 +299,39 @@ test('createAgentsService falls back to AGY lead control endpoint for live writi
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a native or ACP launch carries the real child identity; a tool failure or other reference is not a launch', () => {
+  const launch = (name, body) => transcriptItems([
+    line({ type: 'message', message: { role: 'assistant', content: [{ type: 'toolCall', id: 'x', name, arguments: { summary: 'Read notes' } }] } }),
+    line({ type: 'message', message: { role: 'toolResult', toolCallId: 'x', ...body } }),
+  ].join('\n'))[0].child;
+  assert.equal(launch('Agent', { details: { details: { agentId: 'st_a' } } }).id, 'st_a');
+  const ack = { content: 'Started agent Compare st_c (st_b, running)' };
+  assert.equal(launch('mcp_rubato-tools_Agent', ack).id, 'st_b');
+  assert.equal(launch('Agent', { ...ack, isError: true }), undefined);
+  assert.equal(launch('AgentSend', ack), undefined);
+  assert.equal(launch('Agent', { content: 'See st_c in the logs' }), undefined);
+});
+
+test('a child settling changes its launch card even if its member wrote nothing else', async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'rb-nested-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const state = path.join(cwd, '.rubato/task');
+  const dir = path.join(state, 'children/st_a');
+  await mkdir(dir, { recursive: true });
+  await mkdir(path.join(state,'tasks'));
+  await writeFile(path.join(dir, 'acp-transcript.jsonl'), [
+    line({ type: 'message', timestamp: at, message: {role:'assistant', content:[{type:'toolCall', id:'c', name:'Agent',arguments:{}}]} }),
+    line({ type: 'message', message: {role:'toolResult',toolCallId:'c', content:'Started agent Read (st_b, running)'} }),
+  ].join('\n'));
+  const save = status => writeFile(path.join(state,'tasks/st_b.json'), JSON.stringify({task_id:'st_b',task_summary:'Read files',model:'test/model',status,created_at:at,updated_at:at}));
+  await save('running');
+  const read = version => readChildTranscript({cwd,home:cwd,taskId:'st_a',version});
+  const first = await read();
+  assert.equal(first.items[0].child.status,'running');
+  assert.equal((await read(first.version)).unchanged,true);
+  await save('completed');
+  const next = await read(first.version);
+  assert.equal(next.items[0].child.status,'completed');
+  assert.equal(next.items[0].child.task,'Read files');
+});

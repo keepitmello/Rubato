@@ -5,7 +5,7 @@
 // /rubato/agents (src/agents/service.mjs); a message goes to the agent as the panel's does
 // (`send`, left as a note in the lead's conversation without waking it), and Stop stops it.
 // It opens from the Working list, a conversation's session activity, and a subagent card.
-import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -19,16 +19,24 @@ import {
   agentTurnItems,
   agentTurnOpen,
   withWriting,
+  type AgentLaunch,
   type AgentTranscript,
   type AgentTranscriptItem,
 } from "@t3tools/shared/rubatoAgentTranscript";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { View, type LayoutChangeEvent } from "react-native";
+import { Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 
 import { useComposerBottomInset } from "../../components/ComposerSurface";
+import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
+import { NestedAgentCardContext } from "../threads/rubatoSubagentOpen";
+import { AgentModelMark } from "./AgentModelMark";
 import { AppBar } from "../../components/ui/AppBar";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -60,6 +68,8 @@ export type AgentConversationParams = {
   readonly model: string | null;
   /** Whether it was at work when opened. */
   readonly live?: boolean;
+  /** The lead cannot send or stop on behalf of a team member. */
+  readonly nested?: boolean;
 };
 
 const AGENTS_ROUTE = "/rubato/agents";
@@ -69,6 +79,44 @@ const FEED_END_GAP = 12;
 const NO_ITEMS: readonly AgentTranscriptItem[] = [];
 /** The Rubato provider, which runs every Rubato agent whatever company its model is from. */
 const RUBATO_DRIVER = "rubato-pi";
+
+function MemberLaunchCard({ child, parent }: { child: AgentLaunch; parent: AgentConversationParams }) {
+  const navigation = useNavigation();
+  const theme = useUniwindTheme();
+  const resolve = useMessages();
+  const ko = phoneLocale().startsWith("ko");
+  const live = child.status === "running";
+  const failed = child.status === "failed";
+  const now = useVisibleElapsedClock(live ? child.startedAt ?? null : null);
+  const elapsed = !child.startedAt ? null : live ? formatLiveDuration(now - child.startedAt, resolve)
+    : child.endedAt ? formatDuration(child.endedAt - child.startedAt, resolve) : null;
+  const status = live ? (ko ? "작업 중" : "Working") : failed ? (ko ? "실패" : "Failed")
+    : child.status === "completed" ? (ko ? "완료" : "Completed") : child.status === "stopped" ? (ko ? "중지됨" : "Stopped") : null;
+  const title = child.task || (ko ? "서브에이전트" : "Subagent");
+  const meta = [child.model?.replace(/^[^/]+\//, ""), elapsed].filter(Boolean).join(" · ");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => navigation.dispatch(StackActions.push("RubatoAgentConversation", {
+        ...parent, title, taskId: child.id, model: child.model, live, nested: true,
+      }))}
+      className="my-1 flex-row items-center gap-3 rounded-2xl border-border bg-grouped-card px-3 py-3 active:opacity-70"
+      style={{ borderWidth: StyleSheet.hairlineWidth }}
+    >
+      <AgentModelMark model={child.model} size={20} surfaceColor={theme["--color-grouped-card"]}
+        dotColor={theme[failed ? "--color-danger" : live ? "--color-primary" : "--color-foreground-muted"]} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-2">
+          <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-medium text-[15px] text-foreground">{title}</Text>
+          {status ? <Text className={failed ? "text-xs text-danger" : live ? "text-xs text-primary" : "text-xs text-foreground-muted"}>{status}</Text> : null}
+        </View>
+        {child.detail ? <Text numberOfLines={1} className="text-sm text-foreground-muted">{child.detail}</Text> : null}
+        {meta ? <Text numberOfLines={1} className="text-xs tabular-nums text-foreground-muted">{meta}</Text> : null}
+      </View>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="text-foreground-muted" />
+    </Pressable>
+  );
+}
 
 export function AgentConversationScreen(_props: StaticScreenProps<AgentConversationParams>) {
   const { params } = useRoute<RouteProp<Record<string, AgentConversationParams>>>();
@@ -120,10 +168,14 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
 
   const items = transcript ?? NO_ITEMS;
   const live = transcript !== null && (params.live === true || sent > 0) && agentTurnOpen(items);
-  const { visibleTurnItems, runs } = useMemo(
+  const { visibleTurnItems, runs, launches } = useMemo(
     () => agentTurnItems(items, { taskId: params.taskId, threadId: params.threadId }),
     [items, params.taskId, params.threadId],
   );
+  const renderLaunch = useMemo(() => (id: string) => {
+    const child = launches.get(id);
+    return child ? <MemberLaunchCard key={id} child={child} parent={params} /> : null;
+  }, [launches, params]);
   const [feedCache] = useState(createThreadFeedCache);
   const feed = useMemo(
     () => buildThreadFeed(visibleTurnItems, { cache: feedCache, resolve, locale }),
@@ -204,28 +256,30 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   return (
     <View className="flex-1 bg-screen">
       <AppBar title={params.title} subtitle={subtitle} onBack={() => navigation.goBack()} hideBottomBorder />
-      <ThreadFeed
-        environmentId={environmentId}
-        threadId={params.threadId as ThreadId}
-        detailRef={null}
-        threadTitle={params.title}
-        workspaceRoot={params.cwd ?? null}
-        feed={feed}
-        contentPresentation={contentPresentation}
-        latestRun={latestRun}
-        activeWorkStartedAt={live ? (last?.startedAt ?? null) : null}
-        queuedMessages={[]}
-        dispatchingMessageId={null}
-        onEditPendingMessage={null}
-        listRef={listRef}
-        freeze={freeze}
-        anchorMessageId={null}
-        contentInsetEndAdjustment={contentInsetEndAdjustment}
-        keyboardOffset={composerBottomInset}
-        contentBottomInset={composerHeight + FEED_END_GAP}
-        usesAutomaticContentInsets={NATIVE_LIQUID_GLASS_SUPPORTED}
-      />
-      {agentThread ? (
+      <NestedAgentCardContext.Provider value={renderLaunch}>
+        <ThreadFeed
+          environmentId={environmentId}
+          threadId={params.threadId as ThreadId}
+          detailRef={null}
+          threadTitle={params.title}
+          workspaceRoot={params.cwd ?? null}
+          feed={feed}
+          contentPresentation={contentPresentation}
+          latestRun={latestRun}
+          activeWorkStartedAt={live ? (last?.startedAt ?? null) : null}
+          queuedMessages={[]}
+          dispatchingMessageId={null}
+          onEditPendingMessage={null}
+          listRef={listRef}
+          freeze={freeze}
+          anchorMessageId={null}
+          contentInsetEndAdjustment={contentInsetEndAdjustment}
+          keyboardOffset={composerBottomInset}
+          contentBottomInset={composerHeight + FEED_END_GAP}
+          usesAutomaticContentInsets={NATIVE_LIQUID_GLASS_SUPPORTED}
+        />
+      </NestedAgentCardContext.Provider>
+      {agentThread && !params.nested ? (
         <KeyboardStickyView
           pointerEvents="box-none"
           style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}

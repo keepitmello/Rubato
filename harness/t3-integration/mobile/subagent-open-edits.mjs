@@ -28,10 +28,12 @@ export const mobileSubagentOpenEdits = {
   ],
   'apps/mobile/src/features/threads/thread-subagent-group.tsx': [
     ['import { useOpenThreadInspector } from "./thread-inspector-navigation";\n',
-      'import { useOpenRubatoSubagent } from "./rubatoSubagentOpen";\n'],
+      'import { useContext } from "react";\nimport { NestedAgentCardContext, useOpenRubatoSubagent } from "./rubatoSubagentOpen";\n'],
     ['  const agents = members.map((item) => {\n',
       '  // Rubato: a Rubato agent opens on the agent screen (rubatoSubagentOpen.ts).\n'
-        + '  const openRubatoAgent = useOpenRubatoSubagent(props.environmentId, members[0]!.threadId);\n'],
+        + '  const nestedCard = useContext(NestedAgentCardContext);\n  const openRubatoAgent = useOpenRubatoSubagent(props.environmentId, members[0]!.threadId);\n'],
+    ['      {agents.map((agent) => {\n',
+      '      {agents.map((agent) => {\n        const nested = nestedCard?.(agent.subagentId);\n        if (nested) return nested;\n', 'replace'],
     ['            onPress={() => {\n              if (target === null) return;\n',
       '            onPress={() => {\n'
         + '              if (\n'

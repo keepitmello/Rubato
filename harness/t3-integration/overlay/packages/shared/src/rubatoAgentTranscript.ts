@@ -8,6 +8,9 @@
  */
 import {
   MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -16,6 +19,17 @@ import {
   type ToolLifecycleItemType,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+/** A launch in the transcript. The status of the tool itself only says whether it started. */
+export interface AgentLaunch {
+  readonly id: string;
+  readonly task: string | null;
+  readonly model: string | null;
+  readonly status?: "running" | "completed" | "failed" | "stopped";
+  readonly startedAt?: number;
+  readonly endedAt?: number | null;
+  readonly detail?: string | null;
+}
 
 /**
  * One piece of a child agent's conversation, in the order it happened. `at` is the epoch
@@ -49,6 +63,7 @@ export type AgentTranscriptItem =
       readonly input: string;
       readonly output?: string;
       readonly isError?: boolean;
+      readonly child?: AgentLaunch;
       readonly message: number;
       readonly at?: number;
       readonly writing?: boolean;
@@ -110,6 +125,7 @@ export interface AgentRun {
 
 export interface AgentTurnItems {
   readonly threadId: ThreadId;
+  readonly launches: ReadonlyMap<string, AgentLaunch>;
   readonly visibleTurnItems: OrchestrationV2ProjectedTurnItem[];
   /** One per message the agent was sent, oldest first. */
   readonly runs: ReadonlyArray<AgentRun>;
@@ -140,6 +156,7 @@ export function agentTurnItems(
   const threadId = ThreadId.make(hostThreadId ?? `agent:${taskId}`);
   const turnItems: OrchestrationV2TurnItem[] = [];
   const runs: AgentRun[] = [];
+  const launches = new Map<string, AgentLaunch>();
   // Rows order by time, and pieces of one message share a timestamp; every piece takes
   // the next millisecond so the file order holds. A time that is not a number (an older
   // server sent ISO strings) is skipped, so one bad entry cannot take the app down.
@@ -252,6 +269,32 @@ export function agentTurnItems(
           status,
           title: item.name,
         } as const;
+        if (item.child && !item.isError) {
+          // A real subagent resource stays visible when the rest of a turn folds. Its file is
+          // addressed by task id, not by a fabricated T3 child thread.
+          const child = item.child;
+          const active = child.status === "running";
+          const finished = child.endedAt ? DateTime.makeUnsafe(child.endedAt) : null;
+          launches.set(child.id, child);
+          turnItems.push({
+            ...shared,
+            id: TurnItemId.make(`agent-launch:${taskId}:${item.id || index}`),
+            type: "subagent",
+            origin: "provider_native",
+            subagentId: NodeId.make(child.id),
+            driver: ProviderDriverKind.make("rubato-pi"),
+            providerInstanceId: ProviderInstanceId.make("rubato"),
+            childThreadId: null,
+            title: child.task ?? item.detail ?? item.title,
+            prompt: child.task ?? "",
+            result: child.detail ?? null,
+            status: child.status === "stopped" ? "cancelled" : (child.status ?? "idle"),
+            startedAt: child.startedAt ? DateTime.makeUnsafe(child.startedAt) : shared.startedAt,
+            completedAt: active ? null : finished,
+            updatedAt: finished ?? shared.updatedAt,
+          });
+          break;
+        }
         const args = parse(item.input);
         if (item.name === "bash" || item.name === "powershell") {
           turnItems.push({
@@ -313,5 +356,5 @@ export function agentTurnItems(
     sourceItemId: item.id,
     item,
   }));
-  return { threadId, visibleTurnItems, runs };
+  return { threadId, visibleTurnItems, runs, launches };
 }

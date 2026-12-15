@@ -16,7 +16,7 @@ import type {
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { ChevronRightIcon } from "lucide-react";
-import { Fragment, type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
+import { createContext, Fragment, type ReactElement, type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -329,11 +329,15 @@ export function RubatoTimelineSpawnCard({
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
+export const NestedAgentCardContext = createContext<((id: string) => ReactElement | null) | null>(null);
+
 export function RubatoSpawnRow({
   spawn,
+  onOpen,
   threadRef,
 }: {
   spawn: RubatoSpawn;
+  onOpen?: () => void;
   threadRef?: ScopedThreadRef | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -352,12 +356,13 @@ export function RubatoSpawnRow({
   const task = spawn.kind === "team" ? agent.title : agentTaskLabel(agent);
   const body = activity?.trim() ?? "";
   const firstLine = body.split("\n").find((line) => line.trim().length > 0) ?? null;
-  const canOpenPanel = threadRef !== undefined && threadRef !== null;
+  const canOpenPanel = !!onOpen || threadRef != null;
   const canExpand = !canOpenPanel && body.length > 0 && body !== firstLine;
   const interactive = canOpenPanel || canExpand;
 
   const activate = () => {
-    if (canOpenPanel) {
+    if (onOpen) return onOpen();
+    if (threadRef) {
       setOpenedInPanel("agents", scopedThreadKey(threadRef), spawn.kind === "agent" ? agent.id : null);
       useRightPanelStore.getState().open(threadRef, "agents");
       return;
@@ -447,7 +452,7 @@ export function RubatoSpawnRow({
                   {firstLine}
                 </span>
               ) : null}
-              <AgentMetaLine agent={agent} className="mt-0.5 block truncate text-[11px] text-muted-foreground/80" />
+              <AgentMetaLine agent={agent} compact={!!onOpen} className="mt-0.5 block truncate text-[11px] text-muted-foreground/80" />
             </>
           )}
         </span>

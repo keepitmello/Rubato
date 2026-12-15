@@ -23,6 +23,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { agentTranscriptFiles, jsonlFiles, lastActivity, taskStateDirs } from '../../../pi-server/src/session-inspect.mjs';
+import { spawnedTaskId } from '../events.mjs';
 import { taskStateDir } from '../agents/transcript.mjs';
 
 export const BOARD_LIMITS = Object.freeze({
@@ -258,7 +259,7 @@ async function childNode(stateDir, taskId, record, { cwd, alive = processAlive }
   const { model, effort } = modelOf(record);
   const pid = runnerPid(record);
   const lifecycle = lifecycleOf(record, { alive: pid === undefined ? null : alive(pid) });
-  const sessionId = transcript ? (path.basename(transcript).match(SESSION_FILE)?.[1] ?? null) : null;
+  const sessionId = (transcript && path.basename(transcript).match(SESSION_FILE)?.[1]) ?? nonempty(record?.child_session_id);
   return {
     id: taskId,
     sessionId,
@@ -405,7 +406,7 @@ async function readTeam(stateDir, runId, records, options) {
     const leadSessionId = nonempty(state.leadSessionId);
     // A member's conversation opens in the Agents panel of its lead's thread.
     const open = taskId && leadSessionId ? { hostSessionId: leadSessionId, agentId: taskId, history: Boolean(node.sessionId) } : null;
-    return { ...node, name: member.name, role: member.kind ?? 'member', model: node.model ?? declared, open };
+    return { ...node, sessionId: node.sessionId ?? nonempty(member.sessionId), name: member.name, role: member.kind ?? 'member', model: node.model ?? declared, open };
   }));
   const lead = await leadNode(nonempty(state.leadSessionId), { ...options, cwd: options.cwd });
   const startedAt = ms(state.createdAt);
@@ -441,6 +442,39 @@ async function recordsOf(stateDir) {
   return records;
 }
 
+// ACP's tool bridge can have a different session id from the member's ACP transcript.
+// Index successful Agent receipts by task id, not by name or timing. Read only appended
+// lines after the first visit, including launches older than the activity tail.
+const acpReceipts = new Map();
+async function memberReceipts(stateDir, member) {
+  const file = path.join(stateDir, 'children', member.id, 'acp-transcript.jsonl');
+  const info = await stat(file).catch(() => null);
+  if (!info?.size) return [];
+  const previous = acpReceipts.get(file);
+  if (previous?.size === info.size && previous.mtime === info.mtimeMs && previous.ino === info.ino) return previous.ids;
+  const held = previous && info.size > previous.size && info.ino === previous.ino ? previous : null;
+  const ids = new Set(held?.ids);
+  let handle;
+  try {
+    handle = await open(file, 'r');
+    let offset = held?.offset ?? 0;
+    for await (const line of handle.readLines({ start: offset, end: info.size - 1, autoClose: false })) {
+      const next = offset + Buffer.byteLength(line) + 1;
+      if (next > info.size) break; // Incomplete last line, reread on the next poll.
+      offset = next;
+      if (!line.includes('toolResult')) continue;
+      let message;
+      try { message = JSON.parse(line).message; } catch { continue; }
+      if (message?.role !== 'toolResult') continue;
+      const id = spawnedTaskId(message.toolName, message);
+      if (id) ids.add(id);
+    }
+    acpReceipts.set(file, { size: info.size, mtime: info.mtimeMs, ino: info.ino, offset, ids });
+    if (acpReceipts.size > 256) acpReceipts.delete(acpReceipts.keys().next().value);
+  } catch { /* A transcript can disappear with its team. */ } finally { await handle?.close(); }
+  return ids;
+}
+
 async function readProject(cwd, options) {
   const dirs = [...new Set([await taskStateDir(cwd).catch(() => null), ...taskStateDirs(cwd)].filter(Boolean))];
   const groups = [];
@@ -451,6 +485,7 @@ async function readProject(cwd, options) {
     groups.push(...teams);
     // Standalone subagents: live ones, and ones that ended a short while ago, by the session that started them.
     const memberIds = new Set([...records.values()].filter((record) => TEAM_NAME.test(record.name ?? '')).map((record) => record.task_id));
+    for (const team of teams) for (const member of team.members) memberIds.add(member.id);
     const standalone = [...records.values()]
       .filter((record) => !memberIds.has(record.task_id))
       .filter((record) => {
@@ -458,15 +493,25 @@ async function readProject(cwd, options) {
         return record.status === 'running' || record.status === 'pending' || quietFor <= BOARD_LIMITS.recentAgentMs;
       })
       .sort((a, b) => (ms(a.created_at) ?? 0) - (ms(b.created_at) ?? 0))
-      .slice(-BOARD_LIMITS.standaloneMax);
+      // Recent history must not evict an older job that a member still has in flight.
+      .filter((record, index, rows) => index >= rows.length - BOARD_LIMITS.standaloneMax ||
+        record.status === 'running' || record.status === 'pending');
     if (standalone.length === 0) continue;
     const nodes = await Promise.all(standalone.map((record) => childNode(stateDir, record.task_id, record, { ...options, cwd })));
     // A subagent a team member started sits under that member's name.
-    const memberBySession = new Map(teams.flatMap((team) => team.members.filter((member) => member.sessionId)
-      .map((member) => [member.sessionId, { team: team.name, member: member.name, open: member.open }])));
+    const memberBySession = new Map();
+    const receiptOwner = new Map();
+    await Promise.all(teams.flatMap((team) => team.members.map(async (member) => {
+      if (!member.open) return;
+      const owner = { team: team.name, member: member.name, open: member.open };
+      if (member.sessionId) memberBySession.set(member.sessionId, owner);
+      const key = `member:${member.id}`;
+      memberBySession.set(key, owner);
+      for (const id of await memberReceipts(stateDir, member)) receiptOwner.set(id, key);
+    })));
     const byParent = new Map();
     for (const node of nodes) {
-      const key = node.parentSessionId ?? 'unknown';
+      const key = receiptOwner.get(node.id) ?? node.parentSessionId ?? 'unknown';
       byParent.set(key, [...(byParent.get(key) ?? []), node]);
     }
     for (const [parent, children] of byParent) {

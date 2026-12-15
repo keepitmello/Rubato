@@ -137,3 +137,10 @@ describe("agentTimeline", () => {
     expect(withWriting(WORKING, [])).toBe(WORKING);
   });
 });
+
+it('keeps a member launch visible even after folding the rest of the work', () => {
+  const child = { id: 'st_b', task: 'Review links', model: null, status: 'completed', startedAt: t0 + 2000, endedAt: t0 + 6000 } as const;
+  const launch = { ...tool('c', 'Agent', 'dynamic_tool_call'), child, output: 'started' };
+  const events = rows([...SETTLED.slice(0,-1), launch, SETTLED.at(-1)!], false);
+  expect(events.some(row => row.kind === 'event' && row.projectedItem.item.type === 'subagent' && row.projectedItem.item.subagentId === child.id)).toBe(true);
+});

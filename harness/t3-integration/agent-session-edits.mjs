@@ -25,6 +25,21 @@ export const agentSessionEdits = {
     ['    "./textDirection": {\n',
       '    "./rubatoAgentTranscript": {\n      "types": "./src/rubatoAgentTranscript.ts",\n      "import": "./src/rubatoAgentTranscript.ts"\n    },\n'],
   ],
+  'apps/web/src/components/chat/V2LifecycleRow.tsx': [
+    ['import { TimelineRowCtx } from "./timelineRowContext";\n',
+      'import { NestedAgentCardContext } from "./RubatoSpawnRow";\n'],
+    ['  if (item.type === "subagent") {\n',
+      '  if (item.type === "subagent") {\n    const nested = use(NestedAgentCardContext)?.(item.subagentId);\n    if (nested) return nested;\n', 'replace'],
+  ],
+  // A launch inside a member transcript is a navigation target, even after its turn settles.
+  'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
+    ['        item.status === "waiting" ||\n        (item.childThreadId && input.subagentRequests?.has(item.childThreadId))\n',
+      '        item.id.startsWith("agent-launch:") ||\n'],
+  ],
+  'packages/client-runtime/src/work-log/threadFeed.ts': [
+    ['          // A child still working outlives its settled launching run;\n',
+      '          activity.projectedItem.item.id.startsWith("agent-launch:") ||\n'],
+  ],
   'apps/web/src/components/chat/useThreadLifecycle.tsx': [
     ['import type { useLocalDispatchState } from "./useLocalDispatchState";\n',
       'import { openRubatoSubagentInPanel } from "./rubatoSubagentPanel";\n'],
