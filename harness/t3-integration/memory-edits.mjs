@@ -41,17 +41,5 @@ export const memoryEdits = {
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoMemoryRouteLayer } from "./RubatoMemory.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoMemoryRouteLayer,\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  | "/settings/archived";\n', '  | "/settings/memory"\n'],
-    ['  "/settings/archived": msg("Archive"),\n', '  "/settings/memory": msg("Memory"),\n'],
-    ['  "/settings/archived": "project-defaults",\n', '  "/settings/memory": null,\n'],
-  ],
-  'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['  BotIcon,\n', '  BotIcon,\n  BrainIcon,\n', 'replace'],
-    ['  "/settings/archived": ArchiveIcon,\n', '  "/settings/memory": BrainIcon,\n'],
-  ],
-  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/about",\n  "/settings/open-source-licenses",\n]);', '  "/settings/memory",\n'],
-  ],
 
 };

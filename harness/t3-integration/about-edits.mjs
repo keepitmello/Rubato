@@ -12,24 +12,6 @@ export const aboutOverlays = [
 ];
 
 export const aboutEdits = {
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "in-app-notifications",\n',
-      [
-        '  {',
-        '    id: "rubato-companion-thread-notifications",',
-        '    title: "Companion-created thread notifications",',
-        '    to: "/settings/notifications",',
-        '    searchTerms: ["companion work completion failure alerts 알림 컴패니언 작업 완료 실패"],',
-        '  },',
-        '  {',
-        '    id: "rubato-mute-mobile-when-desktop-focused",',
-        '    title: "Mute mobile notifications while using desktop",',
-        '    to: "/settings/notifications",',
-        '    searchTerms: ["mobile phone mute desktop focus duplicate alerts 모바일 알림 중복 포커스"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [
     ['import { MobileAppSettingsRow } from "./MobileAppSettingsRow";\n',
       'import { RubatoMobileAppRow } from "./RubatoMobileAppRow";\n', 'replace'],
@@ -50,11 +32,5 @@ export const aboutEdits = {
       'replace'],
     ['        <MobileAppSettingsRow />\n',
       '        <RubatoMobileAppRow />\n', 'replace'],
-  ],
-  'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',
-      'import { RubatoUpdateDot } from "./RubatoAboutSection";\n'],
-    ['                                  </span>\n                                </SidebarMenuButton>\n',
-      '                                  {to === "/settings/about" ? <RubatoUpdateDot /> : null}\n'],
   ],
 };

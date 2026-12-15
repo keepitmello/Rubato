@@ -36,23 +36,6 @@ export const sidebarBlocksOverlays = [
   'apps/web/src/components/settings/RubatoSidebarSectionsSetting.tsx',
 ];
 
-const SEARCH_ITEMS = [
-  '  {',
-  '    // Rubato: the sidebar sections (sidebar-blocks-edits.mjs).',
-  '    id: "rubato-recent-limit",',
-  '    title: "Threads in Recent",',
-  '    to: "/settings/general",',
-  '    searchTerms: ["recent count number rows sidebar all projects 최근 개수"],',
-  '  },',
-  '  {',
-  '    id: "rubato-sidebar-blocks",',
-  '    title: "Sidebar section order",',
-  '    to: "/settings/general",',
-  '    searchTerms: ["sidebar section order drag move reorder recent working settled snoozed reset 순서 섹션"],',
-  '  },',
-  '',
-].join('\n');
-
 export const sidebarBlocksEdits = {
   ...sidebarIntegrationEdits,
   'packages/contracts/src/settings.ts': [
@@ -64,9 +47,6 @@ export const sidebarBlocksEdits = {
         '  ),',
         '',
       ].join('\n')],
-  ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "working-shelf",\n', SEARCH_ITEMS],
   ],
   'apps/web/src/components/Sidebar.logic.ts': [
     ['import {\n  resolveThreadConnectionStatus,\n  resolveThreadWorkingStartedAt,\n} from "@t3tools/client-runtime/state/models";\n',

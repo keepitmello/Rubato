@@ -11,6 +11,12 @@
 //   (/settings/models), Permissions & Computer Use (/settings/permissions),
 //   Notifications & Confirmations (/settings/notifications), Companion, etc.
 export const settingsLayoutOverlays = [
+  'apps/web/src/components/settings/rubatoSettingsRegistry.ts',
+  'apps/web/src/components/settings/rubatoSettingsNavGroups.test.ts',
+  'apps/web/src/components/settings/rubatoSettingsRegistry.browser.test.tsx',
+  'apps/web/src/components/settings/rubatoSettingsScope.browser.test.tsx',
+  'apps/web/src/components/settings/rubatoSettingsAppearance.browser.test.tsx',
+  'apps/web/src/components/settings/rubatoStandalone.browser.test.tsx',
   'apps/web/src/components/settings/rubatoSettingsSurface.ts',
   'apps/web/src/components/settings/rubatoSettingsSurface.test.ts',
   'apps/web/src/components/settings/rubatoSectionFilter.tsx',
@@ -101,107 +107,167 @@ export const settingsLayoutEdits = {
       '    hasMcpGatewayEnvironment,\n  }));\n}\n',
       'replace'],
   ],
+  // Rubato's settings registry (rubatoSettingsRegistry.ts) owns the routes,
+  // labels, icons, nav groups, scope rules and search rows Rubato adds. This is
+  // the one hook-in into T3's settings files; feature modules patch only their UI.
   'apps/web/src/components/settings/settingsSearch.ts': [
+    ['import { commandLabel } from "./KeybindingsSettings.logic";\n',
+      'import { commandLabel } from "./KeybindingsSettings.logic";\n'
+        + 'import {\n'
+        + '  RUBATO_SETTINGS_NAV_LABEL_OVERRIDES,\n'
+        + '  RUBATO_SETTINGS_SCOPES,\n'
+        + '  RUBATO_SETTINGS_SECTION_LABELS,\n'
+        + '  rubatoMergeSettingsSearchItems,\n'
+        + '  rubatoSettingsNavGroups,\n'
+        + '  type RubatoSettingsPath,\n'
+        + '  type RubatoSettingsSearchItemId,\n'
+        + '} from "./rubatoSettingsRegistry";\n', 'replace'],
+    ['  | "/settings/archived";\n',
+      '  | "/settings/archived"\n  | RubatoSettingsPath;\n',
+      'replace'],
+    ['export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {\n',
+      '// Rubato: Rubato\'s routes and labels join here (rubatoSettingsRegistry.ts).\n'
+        + 'export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {\n'
+        + '  ...RUBATO_SETTINGS_SECTION_LABELS,\n', 'replace'],
+    ['  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n};\n',
+      '  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n'
+        + '  // Rubato: sidebar labels for reorganized tabs (rubatoSettingsRegistry.ts).\n'
+        + '  ...RUBATO_SETTINGS_NAV_LABEL_OVERRIDES,\n'
+        + '};\n',
+      'replace'],
+    ['const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [\n',
+      '// Rubato: T3\'s own menu, regrouped below (rubatoSettingsRegistry.ts).\n'
+        + 'const UPSTREAM_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [\n',
+      'replace'],
+    ['const navGroupsWithout = (hidden: ReadonlySet<string>) =>\n',
+      '// Rubato: the sidebar menu in Rubato\'s 4-group layout (rubatoSettingsRegistry.ts).\n'
+        + 'export const SETTINGS_NAV_GROUPS = rubatoSettingsNavGroups(UPSTREAM_SETTINGS_NAV_GROUPS);\n'
+        + 'const ALL_SETTINGS_NAV_GROUPS = SETTINGS_NAV_GROUPS;\n\n'
+        + 'const navGroupsWithout = (hidden: ReadonlySet<string>) =>\n', 'replace'],
     ['const SETTINGS_SEARCH_ITEMS = [\n',
-      'export const SETTINGS_SEARCH_ITEMS = [\n',
+      'const UPSTREAM_SETTINGS_SEARCH_ITEMS = [\n',
       'replace'],
-    ['  | "/settings/general"\n',
-      '  | "/settings/onboarding"\n  | "/settings/models"\n  | "/settings/notifications"\n  | "/settings/sidebar"\n  | "/settings/general"\n',
+    ['] as const satisfies ReadonlyArray<SettingsSearchItem>;\n\nexport type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];\n',
+      '] as const satisfies ReadonlyArray<SettingsSearchItem>;\n\n'
+        + '// Rubato: Rubato\'s search rows join T3\'s at the same places (rubatoSettingsRegistry.ts).\n'
+        + 'export const SETTINGS_SEARCH_ITEMS: ReadonlyArray<SettingsSearchItem> = rubatoMergeSettingsSearchItems(\n'
+        + '  UPSTREAM_SETTINGS_SEARCH_ITEMS,\n'
+        + ');\n\n'
+        + 'export type SettingsSearchItemId =\n'
+        + '  | (typeof UPSTREAM_SETTINGS_SEARCH_ITEMS)[number]["id"]\n'
+        + '  | RubatoSettingsSearchItemId;\n',
       'replace'],
-    ['  "/settings/general": msg("General"),\n',
-      '  "/settings/onboarding": msg("Getting started"),\n  "/settings/models": msg("Models"),\n  "/settings/notifications": msg("Notifications & Confirmations"),\n  "/settings/sidebar": msg("Sidebar"),\n  "/settings/general": msg("General"),\n',
-      'replace'],
-    ['  "/settings/general": null,\n',
-      '  "/settings/onboarding": null,\n  "/settings/models": null,\n  "/settings/notifications": null,\n  "/settings/sidebar": null,\n  "/settings/general": null,\n',
-      'replace'],
-    ['      "/settings/general",\n      "/settings/appearance",\n',
-      '      "/settings/onboarding",\n      "/settings/general",\n      "/settings/appearance",\n      "/settings/sidebar",\n      "/settings/notifications",\n',
-      'replace'],
+    ['const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {\n',
+      'const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {\n'
+        + '  ...RUBATO_SETTINGS_SCOPES,\n', 'replace'],
     // Rubato's own rows take their id and title from here too.
     ['function searchableSetting(id: SettingsSearchItemId): {\n',
       '// Rubato: Rubato\'s rows read their id and title here as well (settings-layout-edits.mjs).\n'
         + 'export function searchableSetting(id: SettingsSearchItemId): {\n',
       'replace'],
-    ['      "/settings/providers",\n      "/settings/tools",\n      "/settings/threads",\n',
-      '      "/settings/companion",\n      "/settings/providers",\n      "/settings/models",\n      "/settings/tools",\n      "/settings/threads",\n      "/settings/permissions",\n',
-      'replace'],
-    ['    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],\n',
-      '    paths: ["/settings/connections", "/settings/phone", "/settings/access", "/settings/secrets"],\n',
-      'replace'],
-    ['  {\n    id: "project-grouping",\n',
+    // Search also matches Rubato's titles through its Korean dictionary (i18n).
+    ['import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";\n',
+      'import { uiText } from "~/rubatoI18n";\n'],
+    ['        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),\n',
       [
-        '  {',
-        '    id: "rubato-onboarding",',
-        '    title: "Getting started",',
-        '    to: "/settings/onboarding",',
-        '    searchTerms: ["onboarding setup getting started 시작하기 온보딩 초기 설정"],',
-        '  },',
-        '  {',
-        '    id: "rubato-models",',
-        '    title: "Models",',
-        '    to: "/settings/models",',
-        '    searchTerms: ["models role task effort dream title guide browser worker 모델 역할 추론 강도 드림 제목 가이드 브라우저"],',
-        '  },',
-        '  {',
-        '    id: "rubato-browser-agent",',
-        '    title: "Browser agent",',
-        '    to: "/settings/browser",',
-        '    searchTerms: ["browser agent aside ego lite worker model 브라우저 에이전트 에고 어사이드"],',
-        '  },',
-        '  {',
-        '    id: "rubato-auto-compact",',
-        '    title: "Auto-compact",',
-        '    to: "/settings/threads",',
-        '    searchTerms: ["auto compact context window pre-expiry nudge 오토컴팩트 자동 압축 컨텍스트"],',
-        '  },',
-        '  {',
-        '    id: "rubato-title-models",',
-        '    title: "Titles and summaries",',
-        '    to: "/settings/models",',
-        '    searchTerms: ["session title model fallback summary stats longest think text generation 제목 요약 모델 language 언어"],',
-        '  },',
+        '        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),',
+        "        // Rubato's titles are English literals; in Korean they read from Rubato's dictionary.",
+        '        normalizeSearchText(uiText(mFallback(item.title))),',
+        '        normalizeSearchText(uiText(mFallback(SETTINGS_SECTION_LABELS[item.to]))),',
         '',
-      ].join('\n')],
+      ].join('\n'),
+      'replace'],
   ],
   'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['  BotIcon,\n', '  BellIcon,\n  BotIcon,\n', 'replace'],
-    ['  Settings2Icon,\n', '  PanelLeftIcon,\n  Settings2Icon,\n  SlidersHorizontalIcon,\n  SparklesIcon,\n', 'replace'],
-    ['import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";\n',
-      'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
+    ['import { scrollToSettingsTarget } from "./settingsLayout";\n',
+      'import { RubatoUpdateDot } from "./RubatoAboutSection";\n'
         + 'import { RubatoOnboardingDot } from "./RubatoOnboardingPage";\n'
+        + 'import { rubatoProjectListSearch } from "./RubatoProjectListSettings";\n'
+        + 'import { RUBATO_SETTINGS_NAV_ICONS } from "./rubatoSettingsRegistry";\n'
+        + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'
         + 'import { useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";\n'
-        + 'import { rubatoOpensProjectList } from "./rubatoSettingsSurface";\n'],
-    ['  const handleSectionClick = (to: SettingsPath) => {\n',
-      '  const onboardingDismissed = useRubatoOnboardingDismissed();\n'
+        + 'import { scrollToSettingsTarget } from "./settingsLayout";\n', 'replace'],
+    ['> = {\n  "/settings/general": Settings2Icon,\n',
+      '> = {\n  // Rubato: icons for Rubato\'s added sections (rubatoSettingsRegistry.ts).\n'
+        + '  ...RUBATO_SETTINGS_NAV_ICONS,\n'
+        + '  "/settings/general": Settings2Icon,\n',
+      'replace'],
+    ['  const navGroups = settingsNavGroups(\n    useHasSecretProvidersEnvironment(),\n    useHasMcpGatewayEnvironment(),\n  );\n',
+      '  const navGroups = settingsNavGroups(\n    useHasSecretProvidersEnvironment(),\n    useHasMcpGatewayEnvironment(),\n  );\n'
+        + '  // Rubato: Getting started leaves the sidebar once dismissed (settings-layout-edits.mjs).\n'
+        + '  const onboardingDismissed = useRubatoOnboardingDismissed();\n'
         + '  const visibleNavGroups = onboardingDismissed\n'
         + '    ? navGroups.filter((group) => !group.paths.every((to) => to === "/settings/onboarding"))\n'
-        + '    : navGroups;\n'
-        + '  const handleSectionClick = (to: SettingsPath) => {\n',
+        + '    : navGroups;\n',
       'replace'],
     ['                  {navGroups.map((group, index) => (\n',
       '                  {visibleNavGroups.map((group, index) => (\n',
       'replace'],
-    ['  "/settings/general": Settings2Icon,\n',
-      '  "/settings/onboarding": SparklesIcon,\n  "/settings/models": SlidersHorizontalIcon,\n  "/settings/notifications": BellIcon,\n  "/settings/sidebar": PanelLeftIcon,\n  "/settings/general": Settings2Icon,\n',
-      'replace'],
-    ['                                  </span>\n                                </SidebarMenuButton>\n',
-      '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'],
     ['    void navigate({\n      to,\n      hash: "",\n      replace: true,\n      hashScrollIntoView: false,\n    });\n',
-      '    void navigate({\n'
-        + '      to,\n'
-        + '      hash: "",\n'
-        + '      replace: true,\n'
-        + '      hashScrollIntoView: false,\n'
+      '    void navigate({\n      to,\n      hash: "",\n      replace: true,\n      hashScrollIntoView: false,\n'
         + '      // Rubato: Projects opens the project list (settings-layout-edits.mjs).\n'
         + '      ...(to === "/settings/projects" ? { search: rubatoProjectListSearch } : {}),\n'
         + '    });\n',
       'replace'],
-    ['      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n',
-      '      hashScrollIntoView: false,\n'
-        + '      state: { settingsTargetHighlight: true },\n'
+    ['    void navigate({\n      to: item.to,\n      hash: targetId,\n      replace: true,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n',
+      '    void navigate({\n      to: item.to,\n      hash: targetId,\n      replace: true,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n'
         + '      // Rubato: a result on the project list lands on the list (settings-layout-edits.mjs).\n'
         + '      ...(rubatoOpensProjectList(item) ? { search: rubatoProjectListSearch } : {}),\n'
         + '    });\n',
+      'replace'],
+    // Rubato: result subtitles name the tab the sidebar shows (Display, Git & Worktrees, ...).
+    ['                            {m(SETTINGS_SECTION_LABELS[item.to])}\n',
+      '                            {m(SETTINGS_NAV_LABELS[item.to])}\n',
+      'replace'],
+    ['                                  </span>\n                                </SidebarMenuButton>\n',
+      '                                  </span>\n'
+        + '                                  {to === "/settings/about" ? <RubatoUpdateDot /> : null}\n'
+        + '                                  {to === "/settings/onboarding" ? <RubatoOnboardingDot /> : null}\n'
+        + '                                </SidebarMenuButton>\n', 'replace'],
+  ],
+  // The active theme card marks itself active (aria-pressed, highlighted card) instead of
+  // always rendering as inactive while its preview circles are the only signal.
+  'apps/web/src/components/settings/ThemeSettings.tsx': [
+    ['      activeModes={activeModesFor(theme.id)}\n      isActive={false}\n',
+      '      activeModes={activeModesFor(theme.id)}\n      isActive={activeModesFor(theme.id).length > 0}\n',
+      'replace'],
+    ['          activeModes={pickedModesFor(null)}\n          isActive={false}\n',
+      '          activeModes={pickedModesFor(null)}\n          isActive={pickedModesFor(null).length > 0}\n',
+      'replace'],
+    ['            activeModes={pickedModesFor(maintainerTheme.id)}\n            isActive={false}\n',
+      '            activeModes={pickedModesFor(maintainerTheme.id)}\n            isActive={pickedModesFor(maintainerTheme.id).length > 0}\n',
+      'replace'],
+    ['            activeModes={pickedModesFor(environmentTheme.id)}\n            isActive={false}\n',
+      '            activeModes={pickedModesFor(environmentTheme.id)}\n            isActive={pickedModesFor(environmentTheme.id).length > 0}\n',
+      'replace'],
+  ],
+  // The add-theme dialog opens from a button outside it (controlled `open`), so Base UI
+  // has no trigger to restore focus to when it closes; remember the opener instead.
+  'apps/web/src/components/settings/ThemeImportDialog.tsx': [
+    ['  if (session.open !== open) {\n    setSession(\n',
+      '  const returnFocusRef = useRef<HTMLElement | null>(null);\n'
+        + '  if (session.open !== open) {\n'
+        + '    // Rubato: return focus to the button that opened the dialog (settings-layout-edits.mjs).\n'
+        + '    if (open) {\n'
+        + '      const active = document.activeElement;\n'
+        + '      returnFocusRef.current =\n'
+        + '        active instanceof HTMLElement && active !== document.body ? active : null;\n'
+        + '    }\n'
+        + '    setSession(\n',
+      'replace'],
+    ['      <DialogPopup className="max-w-3xl overflow-hidden">\n',
+      '      <DialogPopup\n'
+        + '        className="max-w-3xl overflow-hidden"\n'
+        + '        finalFocus={returnFocusRef.current === null ? undefined : () => returnFocusRef.current}\n'
+        + '      >\n',
+      'replace'],
+  ],
+  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
+    ['import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";\n',
+      'import { RUBATO_SETTINGS_DEVICE_ONLY_PATHS } from "./rubatoSettingsRegistry";\n'
+        + 'import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";\n', 'replace'],
+    ['  "/settings/about",\n  "/settings/open-source-licenses",\n]);\n',
+      '  "/settings/about",\n  "/settings/open-source-licenses",\n  ...RUBATO_SETTINGS_DEVICE_ONLY_PATHS,\n]);\n',
       'replace'],
   ],
   'apps/web/src/components/settings/SettingsPanels.tsx': [

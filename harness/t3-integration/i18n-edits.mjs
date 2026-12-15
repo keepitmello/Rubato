@@ -59,19 +59,6 @@ export const i18nEdits = {
       ].join('\n'),
       'replace'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";\n',
-      'import { uiText } from "~/rubatoI18n";\n'],
-    ['        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),\n',
-      [
-        '        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),',
-        "        // Rubato's titles are English literals; in Korean they read from Rubato's dictionary.",
-        '        normalizeSearchText(uiText(mFallback(item.title))),',
-        '        normalizeSearchText(uiText(mFallback(SETTINGS_SECTION_LABELS[item.to]))),',
-        '',
-      ].join('\n'),
-      'replace'],
-  ],
   'apps/desktop/src/i18n/messages.ts': [
     ['import { initializeGT, setLocale } from "gt-i18n";\n',
       'import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";\n',
