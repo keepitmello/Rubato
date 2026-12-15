@@ -26,6 +26,7 @@ export function buildCompletionDetails(record: TaskRecord, options: BuildDetails
   const tokens = options.tokens ?? runStats?.total_tokens
   const base: CompletionDetails = {
     agentId: record.task_id,
+    runEpoch: record.notification.run_epoch,
     name: record.name ?? record.task_id,
     status: record.status,
     ...(record.preset === undefined ? {} : { preset: record.preset }),

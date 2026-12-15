@@ -182,6 +182,27 @@ test("staged stock SDK binds terminal tools and preserves a native PTY session a
 	const extensionErrors = [];
 	await session.bindExtensions({ onError: (error) => extensionErrors.push(error) });
 	assert.deepEqual(extensionErrors, []);
+	// Exercise the installed SDK intercept, not just the standalone gate. Stub
+	// only the last hop which would otherwise start a paid provider request.
+	const prompts = [];
+	const originalPrompt = session._runAgentPrompt;
+	session._runAgentPrompt = async messages => { prompts.push(messages.map(message => message.content)); };
+	try {
+		const report = key => session.sendCustomMessage({
+			customType: "senpi-terminal:notification", content: key, display: false,
+			details: { backgroundNoticeKey: key },
+		}, { triggerTurn: true });
+		const ready = Promise.all([report("a"), report("b"), report("b"), report("c")]);
+		extensionApi.events.emit("rubato.background.consumed", { key: "a" });
+		await ready;
+		assert.deepEqual(prompts, [["b", "c"]]);
+		extensionApi.events.emit("rubato.background.started", { key: "old" });
+		await session.abort();
+		await Promise.all([report("old"), report("new")]);
+		assert.deepEqual(prompts, [["b", "c"], ["new"]]);
+	} finally {
+		session._runAgentPrompt = originalPrompt;
+	}
 	for (const name of ["bash", "bash_input", "bash_output", "bash_resize", "kill_bash", "monitor"]) {
 		assert.equal(typeof session.getToolDefinition(name)?.execute, "function", `${name} definition`);
 		assert.equal(session.getActiveToolNames().includes(name), true, `${name} active`);

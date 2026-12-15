@@ -195,6 +195,7 @@ function buildToolContext(pi: ExtensionAPI, state: TerminalExtensionState, host:
 		// Exit listeners registered before a reload reach the post-reload owner through the
 		// shared bundle, so this must dispatch via the bundle, never the instance notifier.
 		onBackgroundStart: (id: string, description: string, startedAtMs: number, bounded?: boolean) => {
+			pi.events?.emit("rubato.background.started", { key: terminalBackgroundNoticeKey(id) });
 			state.bundle?.notifyBackgroundStart(id, description, startedAtMs, bounded);
 		},
 		onBackgroundExit: (id: string, runtime: TerminalRuntimeSession) => {

@@ -70,27 +70,19 @@ export class EvalNotifier implements EvalDetachedCellNotifier {
 		const ctx = this.#deps.getContext();
 		if (ctx === undefined || NON_INTERACTIVE_MODES.has(ctx.mode)
 			|| (ctx.model === undefined && process.env.RUBATO_EXTERNAL_WAKE !== "1")) return;
-		const pending = cells.filter((cell) => !this.#notified.has(detachedNotificationKey(cell.cellId)));
-		if (pending.length === 0) return;
-		for (const cell of pending) this.#notified.add(detachedNotificationKey(cell.cellId));
-		const keys = pending.map((cell) => evalBackgroundNoticeKey(cell.cellId));
-		// sendUserMessage records a user turn and the TUI labels it Steering.
-		// Custom messages join the current assistant turn instead.
-		this.#deps.sendMessage(
-			{
+		// Keep each result independently retractable until the common wake gate
+		// batches the survivors. Concatenating here leaked a peeked sibling.
+		for (const cell of cells) {
+			const id = detachedNotificationKey(cell.cellId);
+			if (this.#notified.has(id)) continue;
+			this.#notified.add(id);
+			const key = evalBackgroundNoticeKey(id);
+			this.#deps.sendMessage({
 				customType: DETACHED_EVAL_MESSAGE_TYPE,
-				content: pending.map((cell) => cell.content).join("\n\n"),
+				content: cell.content,
 				display: false,
-				details: {
-					cellIds: pending.map((cell) => detachedNotificationKey(cell.cellId)),
-					...(keys.length === 1 ? { backgroundNoticeKey: keys[0] } : {}),
-					backgroundNoticeKeys: keys,
-				},
-			},
-			{
-				triggerTurn: true,
-				deliverAs: mode === "wake" ? "steer" : "followUp",
-			},
-		);
+				details: { cellIds: [id], backgroundNoticeKey: key, backgroundNoticeKeys: [key] },
+			}, { triggerTurn: true, deliverAs: mode === "wake" ? "steer" : "followUp" });
+		}
 	}
 }

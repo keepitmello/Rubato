@@ -121,6 +121,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		},
 	});
 	const showDetachedCells = (entries: readonly EvalDetachedCellStatusEntry[]): void => {
+		for (const cell of entries) pi.events?.emit("rubato.background.started", { key: evalBackgroundNoticeKey(cell.cellId) });
 		statusTicker.sync(entries);
 	};
 	const emitWakeSourceState = (state: WakeSourceState): void => {
