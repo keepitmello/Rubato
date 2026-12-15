@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ADOPT_SUBJECT, USER_STORE, createMemoryService, handleMemoryRequest } from '../src/memory/service.mjs';
+import { DEFAULT_TITLE_CANDIDATES } from '../../pi-runtime/features/session-title/session-title.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim();
 const bunAvailable = (() => { try { execFileSync('bun', ['--version']); return true; } catch { return false; } })();
@@ -32,7 +33,7 @@ function jsoncModels(text) {
 
 // Tests never reach this machine's real search index: msearch is a path that does not exist
 // unless a test hands in its own.
-async function fixture(t, { msearch = '/nonexistent/msearch' } = {}) {
+async function fixture(t, { msearch = '/nonexistent/msearch', env = {} } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'rb-memory-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(path.join(home, '.rubato'), { recursive: true });
@@ -44,7 +45,7 @@ async function fixture(t, { msearch = '/nonexistent/msearch' } = {}) {
   await writeFile(path.join(repo, 'notes.md'), 'first\n');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'init');
-  const service = createMemoryService({ env: { ...process.env, HOME: home, RUBATO_MEMORY_HOME: '' }, msearch });
+  const service = createMemoryService({ env: { ...process.env, ...env, HOME: home, RUBATO_MEMORY_HOME: '' }, msearch });
   return { home, store, repo, service };
 }
 
@@ -184,7 +185,8 @@ test('run now is detached and its result is read back', { skip: !bunAvailable &&
 });
 
 test('settings writes keep the user file and commit the self store', async (t) => {
-  const f = await fixture(t);
+  // Only connected providers contribute to the built-in title ladder.
+  const f = await fixture(t, { env: { OPENGATEWAY_API_KEY: 'fixture' } });
   const configFile = path.join(f.home, '.rubato', 'rubato.jsonc');
   await f.service.handle('config', { models: [{ model: 'xai/grok-4.7', reasoning: 'high' }, { model: 'anthropic/claude-haiku-5-5' }] });
   await f.service.handle('config', { store: 'scratch', enabled: false });
@@ -204,7 +206,8 @@ test('settings writes keep the user file and commit the self store', async (t) =
   // The title ladder shares the writer: built-in until set, the user's after, built-in again on null.
   const builtIn = await f.service.handle('title-models', {});
   assert.equal(builtIn.custom, false);
-  assert.deepEqual(builtIn.models[0], { model: 'opengateway/deepseek/deepseek-v4.1-flash-eco', reasoning: null });
+  const gateway = DEFAULT_TITLE_CANDIDATES.find(({ provider }) => provider === 'opengateway');
+  assert.deepEqual(builtIn.models[0], { model: `opengateway/${gateway.id}`, reasoning: gateway.reasoning ?? null });
   await f.service.handle('config', { titleModels: [{ model: 'anthropic/claude-haiku-5-5', reasoning: 'off' }, { model: 'xai/grok-4.7' }] });
   assert.deepEqual(await f.service.handle('title-models', {}), {
     models: [{ model: 'anthropic/claude-haiku-5-5', reasoning: 'off' }, { model: 'xai/grok-4.7', reasoning: null }],
@@ -221,7 +224,7 @@ test('settings writes keep the user file and commit the self store', async (t) =
   assert.equal((await f.service.handle('title-models', {})).language, null);
   await assert.rejects(f.service.handle('config', { titleModels: [] }), /Titles and summaries needs 1 to 8 models/);
   await f.service.handle('config', { titleModels: null });
-  assert.equal((await f.service.handle('title-models', {})).custom, false);
+  assert.deepEqual(await f.service.handle('title-models', {}), builtIn);
   await assert.rejects(f.service.handle('config', { models: [{ model: 'xai/grok-4.7', reasoning: 'huge' }] }), /Reasoning/);
   await assert.rejects(f.service.handle('config', { store: 'ghost', enabled: true }), /No memory store/);
 
@@ -241,16 +244,22 @@ test('settings writes keep the user file and commit the self store', async (t) =
     await assert.rejects(f.service.handle(gone, { lines: ['x'] }), /Unknown memory action/);
 });
 
-// Stands in for `rubato`: `memory ask` is a FIXTURE model turn (writes result.json after a pause);
+// Stands in for `rubato`: `memory ask` waits until the test has observed the working state;
 // everything else is the real launcher, so `memory view` reads what that fixture left.
-async function askingRubato(home, { pauseMs = 300, fail = false } = {}) {
+async function askingRubato(home, { fail = false } = {}) {
   const script = path.join(home, 'fake-rubato.sh');
   const launcher = new URL('../../scripts/rubato-pi.sh', import.meta.url).pathname;
   await writeFile(script, `#!/bin/sh
 if [ "$1" = memory ] && [ "$2" = ask ]; then
   dir="$HOME/.rubato/memory/agents/${USER_STORE}/runtime/asks/$3"
-  sleep ${pauseMs / 1000}
-  ${fail ? 'echo "provider said no" >&2; exit 1' : `printf '%s' '{"id":"'"$3"'","status":"done","reply":"기억할게요.","changes":[],"forgotten":[],"attempts":[],"startedAt":"x","finishedAt":"y"}' > "$dir/result.json"`}
+  ${fail ? 'echo "provider said no" >&2; exit 1' : ''}
+  tries=0
+  while [ ! -f "$dir/finish" ]; do
+    [ -d "$dir" ] && [ "$tries" -lt 300 ] || exit 1
+    tries=$((tries + 1))
+    sleep 0.05
+  done
+  printf '%s' '{"id":"'"$3"'","status":"done","reply":"기억할게요.","changes":[],"forgotten":[],"attempts":[],"startedAt":"x","finishedAt":"y"}' > "$dir/result.json"
   exit 0
 fi
 exec /bin/sh "${launcher}" "$@"
@@ -303,13 +312,14 @@ test('the user memory is read through rubato memory and changed by asking', { sk
   const working = (await service.handle('user-view', {})).asks[0];
   assert.deepEqual([working.id, working.state, working.text, working.focus], [started.id, 'working', '짧게 답해 줘. 기억해.', { path: 'preferences/answers.md', text: '짧은 답' }]);
   const askDir = path.join(f.home, '.rubato', 'memory', 'agents', USER_STORE, 'runtime', 'asks', started.id);
+  await writeFile(path.join(askDir, 'finish'), '');
   for (let attempt = 0; attempt < 100 && !(await readFile(path.join(askDir, 'result.json'), 'utf8').catch(() => '')); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   for (let attempt = 0; attempt < 100 && (await service.handle('user-view', {})).asks[0].state === 'working'; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   const done = (await service.handle('user-view', {})).asks[0];
   assert.deepEqual([done.state, done.result.reply], ['done', '기억할게요.']);
 
   // A request whose process dies without a result reads as failed, with the last line it printed.
-  const failing = createMemoryService({ env: { ...process.env, HOME: f.home, RUBATO_MEMORY_HOME: '' }, rubato: await askingRubato(f.home, { pauseMs: 0, fail: true }) });
+  const failing = createMemoryService({ env: { ...process.env, HOME: f.home, RUBATO_MEMORY_HOME: '' }, rubato: await askingRubato(f.home, { fail: true }) });
   const broken = await failing.handle('user-ask', { text: '잊어 줘' });
   let seen;
   for (let attempt = 0; attempt < 100; attempt += 1) {

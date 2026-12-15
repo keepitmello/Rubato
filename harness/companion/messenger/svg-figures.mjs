@@ -62,6 +62,8 @@ function rsvgConvert(env) {
  * caller removes the folder (`cleanup`). Never throws: a broken drawing is the same as no renderer.
  */
 export async function svgToPng(svg, { env = process.env, timeoutMs = 20_000 } = {}) {
+  // Quick Look can return a generic thumbnail even when the markup ends mid-tag.
+  if (typeof svg !== 'string' || !svg.trimEnd().endsWith('>')) return undefined;
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-svg-'));
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
   try {

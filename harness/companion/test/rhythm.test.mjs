@@ -78,11 +78,13 @@ function engineFor(env, { existing = true } = {}) {
   return engine;
 }
 
+const clockHeartbeat = { enabled: true, everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false } };
+
 async function towerFor(t, env, engine, start, settings = {}) {
   writeSettings({
     enabled: true,
     ...settings,
-    heartbeat: { everyMinutes: 30, jitterMinutes: 0, quietHours: { enabled: false }, ...settings.heartbeat },
+    heartbeat: { ...clockHeartbeat, ...settings.heartbeat },
     greetings: { enabled: true, ...settings.greetings },
   }, env);
   const clock = { at: start };
@@ -260,7 +262,7 @@ test('greetings: a catch-up whose send failed is not spent; the next tick carrie
   const env = sandbox(t);
   const engine = engineFor(env);
   engine.append(userSaid(at(20, 22)));
-  writeSettings({ enabled: true, heartbeat: { everyMinutes: 30 }, greetings: { enabled: true } }, env);
+  writeSettings({ enabled: true, heartbeat: clockHeartbeat, greetings: { enabled: true } }, env);
   const clock = { at: at(21, 1, 5) };
   const sent = [];
   let fail = true;
@@ -777,8 +779,9 @@ test('search: msearch over Segno\'s own memory/, its own channel and index, Ruba
   const run = (bin, args, options) => { calls.push({ bin, args, cwd: options.cwd, env: options.env }); return '**2026-10-20**\n[memory/diary/2026-10-20.md]\n## 밤\n…'; };
   assert.match(searchSegnoMemory('비 오는 밤', { env, run }), /2026-10-20/);
   const [call] = calls;
-  assert.equal(call.bin, 'msearch');
-  assert.deepEqual(call.args, ['-a', '비 오는 밤']);
+  const bundled = path.resolve(defaultsDir, '..', '..', 'msearch', 'msearch.mjs');
+  assert.equal(call.bin, process.execPath);
+  assert.deepEqual(call.args, [bundled, '-a', '비 오는 밤']);
   assert.equal(call.env.MSEARCH_ROOT, segnoPaths(env).memory);
   assert.match(call.env.MSEARCH_CHANNEL, /^segno_[0-9a-f]{10}$/, 'a sandbox home never shares the live index');
   assert.equal(call.env.MSEARCH_INDEX, `${call.env.MSEARCH_CHANNEL}_idx`);
@@ -787,7 +790,7 @@ test('search: msearch over Segno\'s own memory/, its own channel and index, Ruba
   const live = segnoSearchEnv({ HOME: userInfo().homedir });
   assert.deepEqual([live.MSEARCH_CHANNEL, live.MSEARCH_INDEX], [SEGNO_SEARCH.channel, SEGNO_SEARCH.index], 'only this account\'s own home is "segno"');
   assert.equal(call.env.MSEARCH_STATE_DIR, path.join(env.HOME, '.rubato', 'memory', 'msearch-state'));
-  assert.deepEqual(searchSegnoMemory('', { env, index: true, run }) && calls.at(-1).args, ['--index']);
+  assert.deepEqual(searchSegnoMemory('', { env, index: true, run }) && calls.at(-1).args, [bundled, '--index']);
   const missing = Object.assign(new Error('spawn msearch ENOENT'), { code: 'ENOENT' });
   assert.match(searchSegnoMemory('x', { env, run: () => { throw missing; } }), /msearch.*없어/);
   assert.equal(segnoSearchEnv(env).MSEARCH_ROOT, path.join(env.RUBATO_COMPANION_HOME, 'memory'));
