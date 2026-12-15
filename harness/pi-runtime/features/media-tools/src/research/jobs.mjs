@@ -252,7 +252,6 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		if (params.remote_workspace && (!params.window_title || params.source_app || params.edit_draft || !params.remote_workspace.landmark))
 			throw new Error("Bind a single remote session by title and viewport; remote drafts and cross-boundary transfer are not authorized");
 		const promptFile = join(run, "prompt.md");
-		writeFileSync(promptFile, JSON.stringify({ prompt, app, launchIfClosed: params.launch_if_closed !== false, remote: params.remote_workspace, effortExplicit: !!params.effort, sourceApp: params.source_app, navigate: params.navigate === true, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
 		writeFileSync(workerFiles(run).progress, "", { mode: 0o600 });
 		const explicitModel = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
 		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
@@ -265,6 +264,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		});
 		const candidates = baseCandidates;
 		if (!candidates.length) throw new Error("No eligible Pi desktop model. Agy does not support isolated desktop tools.");
+		writeFileSync(promptFile, JSON.stringify({ prompt, app, launchIfClosed: params.launch_if_closed !== false, remote: params.remote_workspace, effortExplicit: !!params.effort, sourceApp: params.source_app, navigate: params.navigate === true, title: params.window_title, editDraft: params.edit_draft === true, previous: prior?.lastVerified?.kind }), { mode: 0o600 });
 		const model = candidates[0]?.model || undefined;
 		const effort = candidates[0]?.effort || explicitEffort || DEFAULT_COMPUTER_USE_THINKING;
 		const fallbackModels = !explicitModel && candidates.length > 1

@@ -9,12 +9,13 @@ import { resolveComputerUseCandidates } from "./src/research/computer-use-config
 import { createControllerClient } from "./src/research/cua-v2/extension.mjs";
 import { EventEmitter } from "node:events";
 
+const capabilities = { reasoning: true, thinkingLevelMap: { medium: null, low: "low", high: "high" } };
 const eco = "opengateway/deepseek/deepseek-v4.1-flash-eco";
 test("CUA rejects explicit and last-mile Agy; Eco avoids the unsupported medium clamp", async () => {
 	assert.throws(() => resolveComputerUseCandidates({ explicitModel: "agy/main/one" }), /Agy/);
 	await assert.rejects(runRestrictedPi({ model: "AGY/main/one" }), /Pi provider/);
-	assert.equal(desktopEffort(eco, "medium"), "low");
-	assert.equal(desktopEffort(eco, "high"), "high");
+	assert.equal(desktopEffort(eco, "medium", capabilities), "low");
+	assert.equal(desktopEffort(eco, "high", capabilities), "high");
 });
 
 test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no session", { timeout: 30000 }, async (t) => {
@@ -60,7 +61,7 @@ test("real Pi: stdin is data, stable restricted prefix, inherited IPC, no sessio
 	}
 	assert.equal(requests.length, 4);
 	let count = 0;
-	const adaptive = await runRestrictedPi({ runtimeRoot, model: "fixture/eco", effort: "low", adaptive: true, task: "adapt", signal: AbortSignal.timeout(12000),
+	const adaptive = await runRestrictedPi({ runtimeRoot, model: "fixture/eco", effort: "low", task: "adapt", signal: AbortSignal.timeout(12000),
 		env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: home },
 		controller: { handleRequest: () => ++count === 1 ? { signal: "surface_sparse" } : { marker: "resolved" }, cancel() {} } });
 	assert.equal(adaptive.ok, true, JSON.stringify(adaptive));
@@ -89,4 +90,29 @@ test("createControllerClient serializes parallel tool calls from the model over 
 	assert.deepEqual(seen, [1, 2]);
 	assert.match(a.content[0].text, /"id":1/);
 	assert.match(b.content[0].text, /"id":2/);
+});
+
+test("capabilities and provider environment do not depend on model names", async () => {
+	const { providerEnvironment } = await import("./src/research/worker-models.mjs");
+	assert.equal(desktopEffort("fixture/alt", "medium", capabilities), "low");
+	assert.equal(desktopEffort("fixture/plain", "high", { reasoning: false }), "off");
+	const allowed = { ANTHROPIC_OAUTH_TOKEN: "a", HTTPS_PROXY: "b", NODE_EXTRA_CA_CERTS: "c", OPENAI_BASE_URL: "d" };
+	assert.deepEqual(providerEnvironment({ ...allowed, SECRET: "bad", NODE_OPTIONS: "bad" }), allowed);
+});
+
+test("only settled artifacts expire, checkpoints survive", async t => {
+	const { sweepDesktopArtifacts } = await import("./src/research/worker-control.mjs");
+	const home = mkdtempSync(join(tmpdir(), "retention-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	for (const unresolved of [true, false]) {
+		const dir = join(home, crypto.randomUUID());
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(dir);
+		writeFileSync(join(dir, "worker-result.json"), JSON.stringify({ backend: "cua" }));
+		writeFileSync(join(dir, "cua-state.json"), JSON.stringify({ unresolved }));
+		writeFileSync(join(dir, "prompt.md"), "private");
+		sweepDesktopArtifacts(join(home, crypto.randomUUID()), Date.now() + 90000000);
+		assert.equal(readdirSync(dir).includes("prompt.md"), unresolved);
+		assert.ok(readdirSync(dir).includes("cua-state.json"));
+	}
 });

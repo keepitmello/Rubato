@@ -1,6 +1,7 @@
 // Settings > Models > Computer use: server half for platform/installation status of the isolated
 // Cua Driver worker. Model and effort selection live in Settings > Models > Agent allocation
 // (workerMain / workerLight).
+import { resolveUnifiedWorkerCandidates, isAgyModel } from '../../../pi-runtime/features/media-tools/src/research/worker-models.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -31,14 +32,22 @@ export function createComputerUseService({
   platform = process.platform,
   env = process.env,
   detectInstalled,
+  candidates = resolveUnifiedWorkerCandidates,
 } = {}) {
   const probeInstalled = detectInstalled ?? (() => ({
     cuaDriver: hasExecutable('cua-driver', { platform, env }),
   }));
 
   function buildStatus(settings) {
+    const desktopModels = {};
+    const agyOnly = [];
+    for (const tier of ['main', 'light']) {
+      const pool = candidates({ tier, env, platform });
+      desktopModels[tier] = pool.filter(entry => !isAgyModel(entry.model)).map(entry => entry.model);
+      if (pool.length && !desktopModels[tier].length) agyOnly.push(tier);
+    }
     return {
-      ...settings,
+      ...settings, desktopModels, agyOnly,
       platform,
       installed: probeInstalled(),
     };

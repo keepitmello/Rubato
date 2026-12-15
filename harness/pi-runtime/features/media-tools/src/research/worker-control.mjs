@@ -1,6 +1,6 @@
 // One-shot workers keep files, not resumable sessions. A stop request is acknowledged
 // only after the child exits; callers must not take over the UI before that receipt.
-import { readdirSync, openSync, fsyncSync, closeSync, appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { rmSync, lstatSync, readdirSync, openSync, fsyncSync, closeSync, appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { StringDecoder } from "node:string_decoder";
@@ -230,4 +230,29 @@ export function unresolvedSibling(dir) {
 		const state = readCuaCheckpoint(join(dirname(dir), entry.name));
 		return !!(state?.pending || state?.unresolved);
 	});
+}
+
+// Only prune expendable files. Retain checkpoints, resolutions and job identities even after expiry.
+export function sweepDesktopArtifacts(dir, now = Date.now()) {
+	if (!/^[a-f0-9-]{36}$/i.test(basename(dir))) return;
+	const root = dirname(dir);
+	try {
+		const entries = readdirSync(root, { withFileTypes: true });
+		const start = Math.floor(Math.random() * entries.length);
+		for (let i = 0; i < Math.min(entries.length, 64); i++) {
+			const entry = entries[(start + i) % entries.length];
+			if (!entry.isDirectory() || entry.name === basename(dir) || !/^[a-f0-9-]{36}$/i.test(entry.name)) continue;
+			const run = join(root, entry.name);
+			const files = workerFiles(run);
+			try {
+				const stat = lstatSync(files.result);
+				if (!stat.isFile() || now - stat.mtimeMs < 86400000) continue;
+				const result = JSON.parse(readFileSync(files.result, "utf8"));
+				if (result.backend !== "cua" || result.uncertain || result.delivery_uncertain) continue;
+				const state = JSON.parse(readFileSync(files.cuaState, "utf8"));
+				if (state.pending || state.unresolved || state.approval) continue;
+				for (const file of [files.progress, files.session, join(run, "prompt.md"), join(run, "response.md")]) rmSync(file, { force: true });
+			} catch { /* Incomplete, unreadable or concurrent job: leave it alone. */ }
+		}
+	} catch { /* Cleanup is never a prerequisite for delivery. */ }
 }

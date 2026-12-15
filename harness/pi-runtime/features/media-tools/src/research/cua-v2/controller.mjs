@@ -1,4 +1,4 @@
-import { safeLabel } from "./driver.mjs";
+import { safeLabel, desktopFailure } from "./driver.mjs";
 import { createVisualSurface } from "./visual.mjs";
 import { chunks, classifyAction, expectedValue, text, validatePlan } from "./actions.mjs";
 import { createHash, randomUUID } from "node:crypto";
@@ -60,7 +60,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 	function check(deadline = Infinity) {
 		cancelled.throwIfAborted();
 		if (!lease.held || stopRequested()) throw new Error("Desktop worker stopped");
-		if (clock() >= deadline || clock() >= scope.expiresAt) throw new Error("Desktop deadline exceeded");
+		if (clock() >= deadline || clock() >= scope.expiresAt) throw desktopFailure("execution_timeout", "Desktop deadline exceeded");
 	}
 	function record(action, approval) {
 		checkpoint({ version: 1, grantId: scope.id, expiresAt: scope.expiresAt, lastVerified, approval, pending: action, unresolved: !!action });
@@ -168,7 +168,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 			try {
 				check(deadline);
 				planSignal.throwIfAborted();
-				if (approved && wall() >= approved.expiresAt) throw new Error("Approval expired");
+				if (approved && wall() >= approved.expiresAt) throw desktopFailure("approval_expired");
 			} catch (error) { record(null); throw error; }
 			const dispatch = AbortSignal.any([planSignal, AbortSignal.timeout(4500)]);
 			const response = await driver.perform(target, { ...step, pixel, token: before?.token ?? control.token, revision: before?.revision ?? fresh.revision }, dispatch, foreground);
@@ -184,7 +184,7 @@ export function createController({ park, wall = Date.now, grant, driver, target,
 					index--;
 					continue;
 				}
-				if (["stale_revision", "target_focus_unconfirmed"].includes(reason)) {
+				if (!response.requiresReadback && ["stale_revision", "target_focus_unconfirmed"].includes(reason)) {
 					record(null);
 					state = await read(planSignal);
 					return { ...redactObservation(state), signal: "route_refused", reason, delivered: false };

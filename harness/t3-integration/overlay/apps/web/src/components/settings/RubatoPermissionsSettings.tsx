@@ -9,6 +9,8 @@ import type {
 } from "@t3tools/contracts";
 import type { Msg } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
+import { useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { desktopModelSummary, rubatoComputerUseSettings } from "../../state/rubatoComputerUseSettings";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Badge } from "../ui/badge";
@@ -281,6 +283,16 @@ function CuaDriverSection({
   error?: string | null;
 }) {
   const navigate = useNavigate();
+  const environmentId = useReadyEnvironmentId();
+  const [summary, setSummary] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setSummary(null);
+    if (environmentId) void rubatoComputerUseSettings.status(environmentId).then(status => {
+      if (active) setSummary(desktopModelSummary(status));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [environmentId]);
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
   const granted = !isMac || (cua.accessibility === "granted" && cua.screenRecording === "granted");
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
@@ -340,7 +352,7 @@ function CuaDriverSection({
       ) : null}
       <SettingsRow
         title="Task models & reasoning effort"
-        description="Configure Fast / Standard / Deep / Visual models and effort for computer_use in Settings › Models."
+        description={summary ?? "Configure Browser & Computer use in Settings › Models. Desktop tasks require a Pi model."}
         control={
           <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
             Open Models

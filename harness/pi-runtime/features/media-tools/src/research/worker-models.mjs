@@ -738,3 +738,13 @@ export async function runWorkerWithFailover({
 		error: `All worker model candidates failed before starting: ${summary}. Check your model-guide notes/rules or pass an explicit model override.`,
 	};
 }
+
+// The restricted child needs provider credentials and network routing, not the parent session.
+export function providerEnvironment(env) {
+	const allowed = new Set([
+		"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "PATH", "LANG",
+		"PI_CODING_AGENT_DIR", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "RUBATO_CLAUDE_ACCOUNT",
+		"RUBATO_CLAUDE_SETUP_TOKEN_FILE", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "XDG_CONFIG_HOME",
+	]);
+	return Object.fromEntries(Object.entries(env).filter(([key]) => allowed.has(key.toUpperCase()) || /^[A-Z0-9_]+_(API_KEY|BASE_URL)$/i.test(key)));
+}

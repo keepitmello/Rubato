@@ -21,6 +21,7 @@ import {
   type BrowserAgentSettingsStatus,
 } from "../../state/rubatoBrowserAgentSettings";
 import {
+  desktopModelSummary,
   rubatoComputerUseSettings,
   type ComputerUseSettingsStatus,
 } from "../../state/rubatoComputerUseSettings";
@@ -313,6 +314,10 @@ export function RubatoModelsPage() {
 
       {computerUseStatus?.supported && (
         <SettingsSection id="rubato-computer-use" title="Computer use">
+          <SettingsRow
+            title="Desktop Pi models"
+            description={desktopModelSummary(computerUseStatus)}
+          />
           <SettingsRow
             title="Allow visual crops"
             description="Let the worker capture the target window and send cropped images or text read from them to the model. Turn off to use accessibility data only."

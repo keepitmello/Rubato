@@ -16,15 +16,15 @@ function scratch(t) {
 }
 
 test("Agy fallbacks and empty candidate lists never open the driver", async (t) => {
-	const { home, opts } = scratch(t);
 	for (const invalid of [{ fallbackModels: "agy/main/model@low" }, { model: "" }]) {
+		const { home, opts } = scratch(t);
 		await assert.rejects(executeDesktopJob({ ...opts, ...invalid }, { home, driverFactory: assert.fail }), /Eligible Pi/);
 	}
 });
 
 test("controller evidence, not Pi exit, gates completion and driver shutdown", async (t) => {
-	const { home, opts } = scratch(t);
 	for (const finish of [true, false]) {
+		const { home, opts } = scratch(t);
 		const events = [];
 		const result = await executeDesktopJob(opts, { home,
 			driverFactory: () => ({ connect() {}, discoverTarget: (task) => task,
@@ -36,6 +36,7 @@ test("controller evidence, not Pi exit, gates completion and driver shutdown", a
 				return { ok: true, answer: "ungrounded" };
 			},
 		});
+		assert.equal(readdirSync(home).includes("prompt.md"), false);
 		assert.equal(result.ok, finish);
 		if (finish) assert.equal(result.answer, "draft");
 		assert.deepEqual(events, ["end", "close"]);

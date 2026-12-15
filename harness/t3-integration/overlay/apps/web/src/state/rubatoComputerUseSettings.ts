@@ -5,22 +5,11 @@ import { postRubato } from "./rubatoHttp";
 /** Settings > Models > Computer use, served by src/computer-use/service.mjs. */
 const COMPUTER_USE_ROUTE = "/rubato/computer-use";
 
-export type ComputerUseThinking = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-export type ComputerUseTier = "fast" | "standard" | "deep" | "visual";
-export type ComputerUseTierModels = Record<ComputerUseTier, string | null>;
-export type ComputerUseTierThinking = Record<ComputerUseTier, ComputerUseThinking | null>;
-
 export interface ComputerUseSettingsStatus {
   readonly allowVisualCrops: boolean;
   readonly supported: boolean;
-  readonly models?: ComputerUseTierModels;
-  readonly defaultModels?: ComputerUseTierModels;
-  readonly resolvedAutoModels?: ComputerUseTierModels;
-  readonly thinking?: ComputerUseThinking;
-  readonly defaultThinking?: ComputerUseThinking;
-  readonly thinkingByTier?: ComputerUseTierThinking;
-  readonly defaultThinkingByTier?: ComputerUseTierThinking;
-  readonly resolvedAutoThinking?: Record<ComputerUseTier, ComputerUseThinking>;
+  readonly desktopModels: Record<"main" | "light", readonly string[]>;
+  readonly agyOnly: readonly string[];
   readonly configPath: string;
   readonly configError: "invalid" | "unreadable" | null;
   readonly platform: string;
@@ -31,9 +20,12 @@ export interface ComputerUseSettingsStatus {
 
 export interface ComputerUseSettingsPatch {
   readonly allowVisualCrops?: boolean;
-  readonly models?: Partial<ComputerUseTierModels>;
-  readonly thinking?: ComputerUseThinking;
-  readonly thinkingByTier?: Partial<ComputerUseTierThinking>;
+}
+
+export function desktopModelSummary(status: ComputerUseSettingsStatus) {
+  const names = (["main", "light"] as const).map(tier => `${tier}: ${status.desktopModels[tier].join(", ") || "—"}`);
+  if (status.agyOnly.length) names.push(`${status.agyOnly.join(", ")}: Agy only. Add a Pi model to Browser & Computer use. Agy cannot enforce the desktop tool allowlist and remains available for browser and lead work.`);
+  return names.join(" · ");
 }
 
 function call(environmentId: EnvironmentId | null, action: string, body: Record<string, unknown> = {}) {

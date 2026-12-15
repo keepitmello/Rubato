@@ -20,3 +20,12 @@ test('crop setting is live, defaults on and fails closed on invalid files', asyn
   assert.equal((await service.handle('status')).allowVisualCrops, false);
   await assert.rejects(service.handle('update', { allowVisualCrops: true }));
 });
+
+test('Agy-only seat warns and mixed seat lists only eligible Pi workers', async () => {
+  const service = createComputerUseService({ candidates: ({ tier }) => [
+    { model: 'agy/main/one' }, ...(tier === 'main' ? [] : [{ model: 'fixture/pi' }]),
+  ] });
+  const status = await service.handle('status');
+  assert.deepEqual(status.agyOnly, ['main']);
+  assert.deepEqual(status.desktopModels, { main: [], light: ['fixture/pi'] });
+});
