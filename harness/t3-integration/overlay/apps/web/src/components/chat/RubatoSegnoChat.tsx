@@ -118,6 +118,10 @@ const PILL_DELAY_MS = 150;
 const JUMP_TOP_PX = 64;
 /** Closer to the top than this, the room draws the day before (or asks for earlier history). */
 const EARLIER_PX = 200;
+/** Window after a programmatic snap or layout resize where non-user scroll events cannot detach atEnd. */
+const LAYOUT_SETTLE_MS = 1_000;
+/** Window after a wheel/touch/pointer/key gesture where a scroll event counts as the reader moving. */
+const USER_GESTURE_MS = 1_000;
 
 export interface SegnoHistoryControls {
   readonly hasMoreHistory: boolean;
@@ -682,6 +686,8 @@ function RubatoSegnoRoom(props: {
   const lastScrollTop = useRef(0);
   const lastScrollHeight = useRef(0);
   const lastClientHeight = useRef(0);
+  const layoutSettlingUntil = useRef(0);
+  const lastUserGestureAt = useRef(-Infinity);
   // Until this time the room's own smooth scroll to the end is under way. A reader's gesture ends it.
   const glideUntil = useRef(0);
   const pillTimer = useRef<number | undefined>(undefined);
@@ -834,6 +840,9 @@ function RubatoSegnoRoom(props: {
     needsSnapOnVisible.current = false;
     settlePill();
     element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
+    if (element.clientHeight > 0) {
+      layoutSettlingUntil.current = Math.max(layoutSettlingUntil.current, performance.now() + LAYOUT_SETTLE_MS);
+    }
     lastScrollHeight.current = element.scrollHeight;
     lastClientHeight.current = element.clientHeight;
     lastScrollTop.current = element.scrollTop;
@@ -852,6 +861,7 @@ function RubatoSegnoRoom(props: {
         return;
       }
       if (!opened.current || !atEnd.current) return;
+      layoutSettlingUntil.current = Math.max(layoutSettlingUntil.current, performance.now() + LAYOUT_SETTLE_MS);
       const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
       if (gap < 1) {
         lastScrollHeight.current = element.scrollHeight;
@@ -906,8 +916,10 @@ function RubatoSegnoRoom(props: {
     const layoutChanged =
       element.scrollHeight !== lastScrollHeight.current ||
       element.clientHeight !== lastClientHeight.current;
-    const movedUp = element.scrollTop < lastScrollTop.current - 2;
-    if (atEnd.current && !near && hadLayout && layoutChanged && !movedUp && performance.now() >= glideUntil.current) {
+    const nowMs = performance.now();
+    const hasRecentUserGesture = nowMs - lastUserGestureAt.current < USER_GESTURE_MS;
+    const settlingLayout = hadLayout && (layoutChanged || nowMs < layoutSettlingUntil.current) && !hasRecentUserGesture;
+    if (atEnd.current && !near && settlingLayout && nowMs >= glideUntil.current) {
       snapToEnd();
       schedulePlaceMarks();
       return;
@@ -916,7 +928,7 @@ function RubatoSegnoRoom(props: {
     lastClientHeight.current = element.clientHeight;
     lastScrollTop.current = element.scrollTop;
     if (near) glideUntil.current = 0;
-    atEnd.current = near || performance.now() < glideUntil.current;
+    atEnd.current = near || nowMs < glideUntil.current;
     settlePill();
     schedulePlaceMarks();
     if (opened.current && !atEnd.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight)
@@ -925,6 +937,15 @@ function RubatoSegnoRoom(props: {
   const readerMoves = useCallback(() => {
     glideUntil.current = 0;
     needsSnapOnVisible.current = false;
+    layoutSettlingUntil.current = 0;
+    lastUserGestureAt.current = performance.now();
+  }, []);
+  const onMediaLoadCapture = useCallback(() => {
+    const element = scroller.current;
+    if (!element || element.clientHeight === 0 || !atEnd.current) return;
+    if (performance.now() - lastUserGestureAt.current < USER_GESTURE_MS) return;
+    snapToEnd();
+  }, [snapToEnd]);
   }, []);
   const glideToEnd = useCallback(() => {
     const element = scroller.current;
@@ -964,6 +985,8 @@ function RubatoSegnoRoom(props: {
       const page = Math.max(40, element.clientHeight - bottomInset - 80);
       const by = (delta: number, behavior: ScrollBehavior) => {
         glideUntil.current = 0;
+        layoutSettlingUntil.current = 0;
+        lastUserGestureAt.current = performance.now();
         element.scrollBy({ top: delta, behavior });
       };
       switch (event.key) {
@@ -981,6 +1004,8 @@ function RubatoSegnoRoom(props: {
           break;
         case "Home":
           glideUntil.current = 0;
+          layoutSettlingUntil.current = 0;
+          lastUserGestureAt.current = performance.now();
           element.scrollTo({ top: 0, behavior: "smooth" });
           break;
         case "End":
@@ -1006,6 +1031,8 @@ function RubatoSegnoRoom(props: {
     const row = element?.querySelector<HTMLElement>(`[data-rubato-segno-mark="${CSS.escape(id)}"]`);
     if (!element || !row) return;
     glideUntil.current = 0;
+    layoutSettlingUntil.current = 0;
+    lastUserGestureAt.current = performance.now();
     const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
     element.scrollTo({ top: Math.max(0, top - JUMP_TOP_PX), behavior: "smooth" });
   }, [marks, drawStart, items]);
@@ -1022,6 +1049,8 @@ function RubatoSegnoRoom(props: {
       pendingJump.current = null;
       if (row) {
         glideUntil.current = 0;
+        layoutSettlingUntil.current = 0;
+        lastUserGestureAt.current = performance.now();
         atEnd.current = false;
         const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
         element.scrollTo({ top: Math.max(0, top - JUMP_TOP_PX), behavior: "instant" });
@@ -1043,7 +1072,7 @@ function RubatoSegnoRoom(props: {
     if (!opened.current || atEnd.current) {
       if (hidden || element.clientHeight === 0) {
         needsSnapOnVisible.current = true;
-      } else if (opened.current && fresh.current.length > 0) {
+      } else if (opened.current && fresh.current.length > 0 && performance.now() >= layoutSettlingUntil.current) {
         const gap = element.scrollHeight - element.scrollTop - element.clientHeight;
         if (element.clientHeight > 0 && gap > element.clientHeight) snapToEnd();
         else glideToEnd();
@@ -1060,6 +1089,7 @@ function RubatoSegnoRoom(props: {
     <div
       ref={scroller}
       onScroll={onScroll}
+      onLoadCapture={onMediaLoadCapture}
       onWheel={readerMoves}
       onTouchStart={readerMoves}
       onPointerDown={readerMoves}
