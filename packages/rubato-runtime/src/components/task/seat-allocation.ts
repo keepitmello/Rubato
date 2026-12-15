@@ -33,7 +33,7 @@ const SEAT_FOLLOWS: Readonly<Record<RuntimeSeatId, RuntimeSeatId | null>> = {
   leadLight: null,
   owner: "leadMain",
   verifier: "leadMain",
-  subagentMain: "owner",
+  subagentMain: "leadMain",
   subagentLight: "leadLight",
 }
 
@@ -362,7 +362,7 @@ export function createRuntimeSeatModelResolver(
     const seat = resolvedSeats[sourceId] ?? defaultMain
     const avoided = new Set<string>()
     for (const rule of stored?.rules ?? []) {
-      if (rule.kind === "avoid" && "seat" in rule && rule.seat === input.seat && Array.isArray(rule.models)) {
+      if (rule.kind === "avoid" && "seat" in rule && (rule.seat === input.seat || rule.seat === sourceId) && Array.isArray(rule.models)) {
         for (const m of rule.models) avoided.add(m)
       }
     }

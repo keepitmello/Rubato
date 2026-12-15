@@ -1,6 +1,6 @@
-// Rubato: what the thread composer shows in its field's place while live dictation runs, above the
-// dictation row (cancel, waveform, stop). T3's thread composer flips its draft row away while
-// dictating, so this draws what the field would: the draft, with the words heard so far placed where
+// Rubato: what the thread composer shows in its field's place while live dictation runs, above
+// RubatoDictationStrip (cancel, gliding waveform, stop, send). The thread composer collapses its
+// draft row while dictating, so this draws what the field would: the draft, with the words heard so far placed where
 // the final text will land (liveDictationDisplay, as the companion room's field places them), all
 // in the theme's muted ink, each new word fading in from its accent and back a moment later on its own clock. The final
 // text still goes into the draft through T3's controller at stop, so nothing moves when it lands.

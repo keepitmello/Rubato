@@ -1,7 +1,7 @@
-// Settings > Models > Agent allocation: which models are allowed in each agent seat. Each seat
-// holds an unordered pool of models; a seat with nothing of its own follows another. Standing
-// preferences and edge-case rules live in Model notes. The setting itself, its defaults and the
-// text agents read at spawn time live in
+// Settings > Models > Agent allocation: standing model preferences (Model notes) and 3 unordered
+// model pools (Primary models, Light models, Browser & Desktop). Callers pick from the right pool
+// for any role based on task, notes, and quota. The setting itself, its defaults and the text
+// agents read at spawn time live in
 // harness/pi-runtime/features/session-link/agent-allocation.mjs.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
@@ -17,7 +17,6 @@ import {
   type AgentAllocationStatus,
   type DefaultsUpdateInfo,
   rubatoAgentAllocation,
-  SEAT_IDS,
   type SeatId,
 } from "../../state/rubatoAgentAllocation";
 import {
@@ -31,7 +30,6 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   addNote,
   addSeatModel,
@@ -39,13 +37,13 @@ import {
   EMPTY_SEAT,
   findAllocationModel,
   type NoteAllocationRule,
+  POOL_SEAT_IDS,
   recommendedEntryForModel,
   removeSeatModel,
   replaceRule,
   resolveAllocationModelName,
   resolveWorkerGroupCaption,
   ruleSummary,
-  SEAT_FOLLOWS,
   SEAT_FULL_NAME,
   seatLists,
   seatRecommendedEntries,
@@ -66,42 +64,24 @@ export interface AllocationModel {
   readonly capabilities?: unknown;
 }
 
-const SEAT_TEXT: Readonly<Record<SeatId, { readonly title: string; readonly description: string }>> = {
-  leadMain: { title: "Main work", description: "Takes one goal, leads a team if it needs one, and sees it through." },
-  leadLight: { title: "Light work", description: "Quick work such as lookups and checks." },
-  owner: { title: "Owner", description: "Builds one outcome." },
-  verifier: { title: "Verifier", description: "Checks the result apart from whoever built it." },
-  subagentMain: { title: "Main work", description: "Delegated work with its own brief." },
-  subagentLight: { title: "Light work", description: "Quick work such as lookups and checks." },
-  workerMain: { title: "Main work", description: "Multi-step browser and desktop tasks, screenshots, and recovery." },
-  workerLight: { title: "Light work", description: "Quick lookups, simple clicks, and single-page checks." },
-};
-
-const SAME_AS: Readonly<Record<SeatId, string>> = {
-  leadMain: "Same as Lead main",
-  leadLight: "Same as Lead light",
-  owner: "Same as Team owner",
-  verifier: "Same as Team verifier",
-  subagentMain: "Same as Subagent main",
-  subagentLight: "Same as Subagent light",
-  workerMain: "Same as Browser & Computer use main",
-  workerLight: "Same as Browser & Computer use light",
+const POOL_TEXT: Readonly<Record<"leadMain" | "leadLight" | "workerMain", { readonly title: string; readonly description: string }>> = {
+  leadMain: { title: "Primary models", description: "Design, coding, analysis, and multi-step work." },
+  leadLight: { title: "Light models", description: "Lookups, summaries, and simpler checks." },
+  workerMain: { title: "Browser & Desktop", description: "When controlling the browser or desktop apps" },
 };
 
 const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
-  leadMain: "Not used as Lead main",
-  leadLight: "Not used as Lead light",
+  leadMain: "Not used in Primary models",
+  leadLight: "Not used in Light models",
   owner: "Not used as Team owner",
   verifier: "Not used as Team verifier",
   subagentMain: "Not used as Subagent main",
   subagentLight: "Not used as Subagent light",
-  workerMain: "Not used as Browser & Computer use main",
+  workerMain: "Not used in Browser & Desktop",
   workerLight: "Not used as Browser & Computer use light",
 };
 
 const DEFAULT_EFFORT = "__default__";
-const FOLLOW = "follow";
-const OWN = "own";
 
 function ModelIcon({ slug }: { readonly slug: string }) {
   const Icon = iconForProviderModel("rubato-pi" as never, { slug });
@@ -372,35 +352,32 @@ function SeatEditor({
   readonly models: readonly AllocationModel[];
   readonly onSave: (next: Allocation) => void;
 }) {
-  const follows = SEAT_FOLLOWS[seatId];
-  const own = stored.seats[seatId];
   const seat = seatLists(stored, defaults, seatId);
-  const editable = own ?? (follows === null ? seat : null);
   const recommended = seatUpstreamDefault(defaults, seatId);
   const recommendedEntries = seatRecommendedEntries(defaults, recommendedModels, seatId);
   const hasRecommended = recommended.models.length > 0;
   const matchesRecommended = hasRecommended && seatsMatch(seat, recommended);
-  const save = (next: AllocationSeat) => onSave(withSeat(stored, seatId, next));
-  const taken = editable ? editable.models.map((entry) => entry.model) : [];
+  const save = (next: AllocationSeat) => {
+    let updated = withSeat(stored, seatId, next);
+    if (seatId === "workerMain" && updated.seats.workerLight !== null) {
+      updated = withSeat(updated, "workerLight", null);
+    }
+    onSave(updated);
+  };
+  const taken = seat.models.map((entry) => entry.model);
 
   const applySeatRecommended = () => {
     if (!hasRecommended) return;
-    if (follows === null) {
-      onSave(withSeat(stored, seatId, null));
-      return;
+    let updated = withSeat(stored, seatId, null);
+    if (seatId === "workerMain" && updated.seats.workerLight !== null) {
+      updated = withSeat(updated, "workerLight", null);
     }
-    const parentSeat = seatLists(stored, defaults, follows);
-    if (seatsMatch(parentSeat, recommended)) {
-      onSave(withSeat(stored, seatId, null));
-    } else {
-      save(recommended);
-    }
+    onSave(updated);
   };
 
   const addModel = (slug: string) => {
-    if (!editable) return;
     const rec = recommendedEntryForModel(recommendedEntries, slug);
-    save(addSeatModel(editable, { model: slug, effort: rec?.effort ?? null }));
+    save(addSeatModel(seat, { model: slug, effort: rec?.effort ?? null }));
   };
 
   return (
@@ -408,7 +385,7 @@ function SeatEditor({
       {hasRecommended ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-foreground/[0.03] px-4 py-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-muted-foreground">
-            <span className="shrink-0">Upstream default</span>
+            <span className="shrink-0">Rubato recommended</span>
             <span className="truncate font-medium text-foreground/90" translate="no">
               {formatRecommendedList(recommended, models)}
             </span>
@@ -417,50 +394,24 @@ function SeatEditor({
             <span className="shrink-0 text-[11px] text-muted-foreground">Using recommended</span>
           ) : (
             <Button size="xs" variant="outline" onClick={applySeatRecommended}>
-              Apply recommended
+              Apply
             </Button>
           )}
         </div>
       ) : null}
-      {follows !== null ? (
-        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 pt-2.5">
-          <span className="text-[13px] text-foreground">Models</span>
-          <ToggleGroup
-            aria-label="Models"
-            variant="segmented"
-            value={[own === null ? FOLLOW : OWN]}
-            onValueChange={(next) => {
-              const choice = (next as string[]).find((value) => value !== (own === null ? FOLLOW : OWN));
-              if (choice === FOLLOW) onSave(withSeat(stored, seatId, null));
-              if (choice === OWN) save(seatLists(stored, defaults, follows));
-            }}
-          >
-            <Toggle value={FOLLOW} className="px-2 sm:px-3">
-              {SAME_AS[follows]}
-            </Toggle>
-            <Toggle value={OWN} className="px-2 sm:px-3">
-              Own models
-            </Toggle>
-          </ToggleGroup>
-        </div>
-      ) : null}
-      {editable ? (
-        <>
-          <ModelList
-            entries={editable.models}
-            models={models}
-            taken={taken}
-            recommendedEntries={recommendedEntries}
-            onAdd={addModel}
-            onRemove={(slug) => save(removeSeatModel(editable, slug))}
-            onEffort={(slug, effort) => save(setSeatModelEffort(editable, slug, effort))}
-          />
-          {editable.models.length >= 2 ? (
-            <p className="px-4 pt-1 pb-1 text-[11px] leading-[15px] text-muted-foreground">
-              Agents choose from these models based on the task, notes, and quota.
-            </p>
-          ) : null}
-        </>
+      <ModelList
+        entries={seat.models}
+        models={models}
+        taken={taken}
+        recommendedEntries={recommendedEntries}
+        onAdd={addModel}
+        onRemove={(slug) => save(removeSeatModel(seat, slug))}
+        onEffort={(slug, effort) => save(setSeatModelEffort(seat, slug, effort))}
+      />
+      {seat.models.length >= 2 ? (
+        <p className="px-4 pt-1 pb-1 text-[11px] leading-[15px] text-muted-foreground">
+          Agents choose from these models based on the task, notes, and quota.
+        </p>
       ) : null}
     </>
   );
@@ -563,7 +514,7 @@ function RuleEditor({
     <>
       {rule.kind === "avoid" ? (
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 pt-2.5">
-          <span className="text-[13px] text-foreground">Seat</span>
+          <span className="text-[13px] text-foreground">Group</span>
           <Select
             value={rule.seat}
             onValueChange={(next) => {
@@ -574,7 +525,7 @@ function RuleEditor({
               <SelectValue>{SEAT_FULL_NAME[rule.seat]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {SEAT_IDS.map((seat) => (
+              {(POOL_SEAT_IDS.includes(rule.seat) ? POOL_SEAT_IDS : [...POOL_SEAT_IDS, rule.seat]).map((seat) => (
                 <SelectItem key={seat} value={seat}>
                   {SEAT_FULL_NAME[seat]}
                 </SelectItem>
@@ -612,7 +563,7 @@ function AddRuleSelect({ models, onAdd }: { readonly models: readonly Allocation
   if (!first) return null;
   const make: Record<string, () => AllocationRule> = {
     fixed: () => ({ kind: "fixed", work: "Design", model: first, effort: null }),
-    avoid: () => ({ kind: "avoid", seat: "verifier", models: [first] }),
+    avoid: () => ({ kind: "avoid", seat: "leadMain", models: [first] }),
     approval: () => ({ kind: "approval", models: [first] }),
   };
   return (
@@ -807,12 +758,6 @@ function DefaultsUpdateBanner({
   );
 }
 
-const GROUPS: ReadonlyArray<{ readonly title: string; readonly caption: string; readonly seats: readonly SeatId[] }> = [
-  { title: "Lead", caption: "When a companion starts one", seats: ["leadMain", "leadLight"] },
-  { title: "Team", caption: "When a lead builds one", seats: ["owner", "verifier"] },
-  { title: "Subagents", caption: "When a lead or owner starts one", seats: ["subagentMain", "subagentLight"] },
-];
-
 function ModelChip({ slug, name }: { readonly slug: string; readonly name: string }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] leading-4 text-foreground/90">
@@ -826,23 +771,16 @@ function ModelChip({ slug, name }: { readonly slug: string; readonly name: strin
 
 function SeatValueSummary({
   seat,
-  followsLabel,
   nameOf,
 }: {
   readonly seat: AllocationSeat;
-  readonly followsLabel: string | null;
   readonly nameOf: (slug: string) => string;
 }) {
   if (seat.models.length === 0) {
-    return followsLabel ? (
-      <RubatoStatusTag tone="neutral">{followsLabel}</RubatoStatusTag>
-    ) : (
-      <span>None</span>
-    );
+    return <span>None</span>;
   }
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      {followsLabel ? <RubatoStatusTag tone="neutral">{followsLabel}</RubatoStatusTag> : null}
       {seat.models.map((entry, index) => (
         <span key={`${entry.model}-${index}`} className="inline-flex min-w-0 items-center gap-1.5">
           {index > 0 ? (
@@ -892,16 +830,15 @@ export function AgentAllocationView({
   const rulesInitiallyOpen = initiallyOpen.some((id) => id.startsWith("rule-"));
   const [rulesOpen, setRulesOpen] = useState(rulesInitiallyOpen);
   const workerCaption = resolveWorkerGroupCaption({ browserBackend, computerUseSupported });
-  const groups = workerCaption
-    ? [
-        ...GROUPS,
-        {
-          title: "Browser & Computer use",
-          caption: workerCaption,
-          seats: ["workerMain", "workerLight"] as readonly SeatId[],
-        },
-      ]
-    : GROUPS;
+  const visiblePools: ReadonlyArray<{
+    readonly seatId: "leadMain" | "leadLight" | "workerMain";
+    readonly title: string;
+    readonly description: string;
+  }> = [
+    { seatId: "leadMain", ...POOL_TEXT.leadMain },
+    { seatId: "leadLight", ...POOL_TEXT.leadLight },
+    ...(workerCaption ? [{ seatId: "workerMain" as const, title: POOL_TEXT.workerMain.title, description: workerCaption }] : []),
+  ];
   const rulesSummary =
     exceptionRules.length === 0
       ? "None"
@@ -918,46 +855,9 @@ export function AgentAllocationView({
           {...(onDismissDefaultsUpdate ? { onDismiss: onDismissDefaultsUpdate } : {})}
         />
       ) : null}
-      {groups.map((group) => (
-        <RubatoSettingsGroupSection
-          key={group.title}
-          title={group.title}
-          headerAction={<span className="text-[11px] font-normal text-muted-foreground">{group.caption}</span>}
-        >
-          {group.seats.map((seatId) => {
-            const follows = SEAT_FOLLOWS[seatId];
-            const isFollowing = stored.seats[seatId] === null && follows !== null;
-            const effectiveSeat = seatLists(stored, defaults, seatId);
-            return (
-              <DisclosureRow
-                key={seatId}
-                title={SEAT_TEXT[seatId].title}
-                subtitle={SEAT_TEXT[seatId].description}
-                value={
-                  <SeatValueSummary
-                    seat={effectiveSeat}
-                    followsLabel={isFollowing ? SEAT_FULL_NAME[follows] : null}
-                    nameOf={nameOf}
-                  />
-                }
-                defaultOpen={initiallyOpen.includes(seatId)}
-              >
-                <SeatEditor
-                  seatId={seatId}
-                  stored={stored}
-                  defaults={defaults}
-                  recommendedModels={recommendedModels}
-                  models={models}
-                  onSave={onSave}
-                />
-              </DisclosureRow>
-            );
-          })}
-        </RubatoSettingsGroupSection>
-      ))}
       <RubatoSettingsGroupSection
         title="Model notes"
-        footer="Standing model preferences agents read before picking a model."
+        footer="Tell Rubato your model preferences in chat (including role or task rules) and they collect here."
       >
         {notes.length === 0 ? (
           <p className="px-4 py-2.5 text-[12px] leading-[17px] text-muted-foreground">
@@ -974,6 +874,29 @@ export function AgentAllocationView({
           ))
         )}
         <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
+      </RubatoSettingsGroupSection>
+      <RubatoSettingsGroupSection title="Models">
+        {visiblePools.map(({ seatId, title, description }) => {
+          const effectiveSeat = seatLists(stored, defaults, seatId);
+          return (
+            <DisclosureRow
+              key={seatId}
+              title={title}
+              subtitle={description}
+              value={<SeatValueSummary seat={effectiveSeat} nameOf={nameOf} />}
+              defaultOpen={initiallyOpen.includes(seatId)}
+            >
+              <SeatEditor
+                seatId={seatId}
+                stored={stored}
+                defaults={defaults}
+                recommendedModels={recommendedModels}
+                models={models}
+                onSave={onSave}
+              />
+            </DisclosureRow>
+          );
+        })}
       </RubatoSettingsGroupSection>
       <RubatoSettingsGroupSection
         title="Rules"
