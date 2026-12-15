@@ -98,6 +98,13 @@ export type PiThreadRequest = {
 } | {
   readonly id: string;
   readonly sessionId: string;
+  readonly action: "cancel-notice";
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly runId: string;
+} | {
+  readonly id: string;
+  readonly sessionId: string;
   readonly threadId?: string;
   readonly action: "send";
   readonly mode?: "steer" | "queue";

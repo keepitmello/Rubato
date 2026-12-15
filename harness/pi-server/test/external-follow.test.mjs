@@ -85,4 +85,17 @@ test('externalLeadNotify queues a durable notify thread request bound to workspa
   await assert.rejects(() => client.externalLeadNotify(workspace, {
     id: 'agy-bg:4', threadId: 'thread-1', runId: 'run-1', outcome: 'invalid', text: 'bad outcome',
   }));
+
+  // Cancelling a pending notice drops the unsettled notify immediately and queues cancel-notice.
+  const cancelled = await client.externalLeadCancelNotice(workspace, {
+    id: 'agy-bg:1',
+    threadId: 'thread-1',
+    runId: 'run-1',
+  });
+  assert.equal(cancelled.action, 'cancel-notice');
+  assert.equal(cancelled.targetId, 'agy-bg:1');
+  const afterCancel = await client.threadRequests();
+  assert.equal(afterCancel.length, 1);
+  assert.equal(afterCancel[0].action, 'cancel-notice');
+  assert.equal(afterCancel[0].targetId, 'agy-bg:1');
 });

@@ -136,7 +136,7 @@ export const agyBackgroundEdits = {
     ],
     [
       'import { sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";',
-      'import { backgroundOriginOpen } from "../provider/RubatoBackgroundNotice.ts";\n',
+      'import { backgroundOriginOpen, coalesceQueuedBackgroundNotices } from "../provider/RubatoBackgroundNotice.ts";\n',
     ],
     [
       '          isUnobservedAcknowledgement(command) ||\n',
@@ -156,6 +156,50 @@ export const agyBackgroundEdits = {
             .pipe(mapDispatchError(command));
           if (!backgroundOriginOpen(thread, runs, command.backgroundOriginRunId)) break;
         }`,
+      'replace',
+    ],
+    [
+      `      const queuedMessage = projection.messages.find(
+        (candidate) => candidate.id === storedQueuedRun.userMessageId,
+      );`,
+      ``,
+      'replace',
+    ],
+    [
+      `      // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.`,
+      `      // Coalesce consecutive Rubato background notices only after all hold checks pass so held queues stay individually retractable.
+      const coalescedBackground =
+        options?.queuedRunId !== undefined
+          ? undefined
+          : coalesceQueuedBackgroundNotices(projection, storedQueuedRun, queuedRunsInDeliveryOrder(projection));
+      if (coalescedBackground !== undefined) {
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          {
+            type: "message.updated",
+            threadId,
+            runId: storedQueuedRun.id,
+            ...(storedQueuedRun.rootNodeId === null ? {} : { nodeId: storedQueuedRun.rootNodeId }),
+            providerInstanceId: storedQueuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...coalescedBackground.updatedMessage, updatedAt: now },
+          },
+          ...coalescedBackground.absorbedRuns.flatMap((extraRun) =>
+            queuedRunCancellationEvents(projection, extraRun, now),
+          ),
+        ]);
+        const runId = storedQueuedRun.id;
+        projection = yield* readCommandProjection(threadId, recentRuns);
+        const refreshedRun = projection.runs.find((run) => run.id === runId);
+        if (refreshedRun === undefined) {
+          return;
+        }
+        storedQueuedRun = refreshedRun;
+      }
+      const queuedMessage = projection.messages.find(
+        (candidate) => candidate.id === storedQueuedRun.userMessageId,
+      );
+      // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.`,
       'replace',
     ],
   ],

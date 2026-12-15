@@ -392,21 +392,49 @@ async function runBackground(
 		cwd,
 		envOverrides: sessionEnvOverrides(ctx, execCtx),
 	});
-	if (classifySleepWait(input.command)) {
-		runtime.waitingOn = runningBackgroundSessions(ctx).map(entry => entry.runtime);
-	}
-	ctx.onBackgroundStart?.(id, input.description ?? input.command, Date.now(), false);
-	if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+	// Snapshot running background peers BEFORE waiting on the start grace window so a sleep
+	// wait still learns it was overtaken if the peer exits during those 250ms.
+	const waitingOn = classifySleepWait(input.command)
+		? runningBackgroundSessions(ctx).map((entry) => entry.runtime)
+		: undefined;
 
 	// Capture any output the command emits within a short grace window (or its exit).
+	// Wait before registering background exit hooks so commands that fail or exit immediately
+	// (e.g. CLI option typos) return their full status inline without firing a stale wake.
 	await Promise.race([delay(BACKGROUND_START_GRACE_MS), runtime.session.waitExit()]);
 	const early = formatTerminalToolOutput(runtime.readDelta().text).text;
-	const header = `Command running in background with ID: ${id}`;
 	const backendNote =
 		runtime.backend === "pipe-fallback"
 			? "\n(native PTY unavailable — running via pipe fallback; bash_input/bash_resize are limited.)"
 			: "";
 	const earlyBlock = early ? `\n\n${early}` : "";
+	if (runtime.exited) {
+		const status = describeExit(runtime) ?? "exited";
+		const exit = runtime.exitResult;
+		const codeText =
+			exit?.exitCode === null || exit?.exitCode === undefined ? "" : ` (exit code ${exit.exitCode})`;
+		const isError =
+			exit !== null &&
+			((exit.exitCode !== 0 && exit.exitCode !== null) || exit.signal !== null || exit.timedOut === true);
+		const header = `Command finished immediately (${status}${codeText}, id: ${id})`;
+		return textResult(`${header}${backendNote}${earlyBlock}`, {
+			details: {
+				bash_id: id,
+				background: true,
+				status,
+				exited_early: true,
+				...(exit?.exitCode !== undefined ? { exit_code: exit.exitCode } : {}),
+				...(exit?.signal !== null && exit?.signal !== undefined ? { signal: exit.signal } : {}),
+			},
+			...(isError ? { isError: true } : {}),
+		});
+	}
+
+	if (waitingOn !== undefined) runtime.waitingOn = waitingOn;
+	ctx.onBackgroundStart?.(id, input.description ?? input.command, Date.now(), false);
+	if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+
+	const header = `Command running in background with ID: ${id}`;
 	return textResult(`${header}${backendNote}${earlyBlock}`, { details: { bash_id: id, background: true } });
 }
 

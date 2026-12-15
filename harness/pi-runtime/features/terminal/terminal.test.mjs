@@ -622,12 +622,18 @@ async function startTerminal(t, terminalSettings) {
 	const rpc = new Map();
 	const sent = [];
 	const wakeStates = [];
+	const consumedEvents = [];
 	const tools = new Map();
 	const pi = {
 		registerTool: (tool) => tools.set(tool.name, tool),
 		on: (event, handler) => handlers.set(event, handler),
 		rpc: { handle: (name, handler) => rpc.set(name, handler), emit() {} },
-		events: { emit: (name, data) => { if (name === "wake_source_state") wakeStates.push(data); } },
+		events: {
+			emit: (name, data) => {
+				if (name === "wake_source_state") wakeStates.push(data);
+				if (name === "rubato.background.consumed") consumedEvents.push(data);
+			},
+		},
 		sendMessage: (message, options) => sent.push({ message, options }),
 		getActiveTools: () => [],
 		setActiveTools() {},
@@ -656,6 +662,7 @@ async function startTerminal(t, terminalSettings) {
 		tools,
 		sent,
 		wakeStates,
+		consumedEvents,
 		waitForSent,
 		pending: () => rpc.get("rubato.terminal.pending-work")(),
 		awaited: () => rpc.get(TERMINAL_AWAITED_WAKES_REQUEST)(),
@@ -868,4 +875,120 @@ test("commands the agent runs yield the CPU to the engine under load", { skip: p
 	const result = await tools.get("bash").execute("call-1", { command: "ps -o nice= -p $$", description: "niceness", timeout: 20 });
 	const base = (await import("node:os")).getPriority();
 	assert.match(textOf(result), new RegExp(`(^|\\s)${base + AGENT_COMMAND_NICE}(\\s|$)`), "the command runs below the engine");
+});
+
+test("a run_in_background command that exits immediately reports its error inline and fires no late wake", async (t) => {
+	const { tools, sent, pending } = await startTerminal(t, { notify: "wake" });
+	const result = await tools.get("bash").execute("call-typo", {
+		command: "printf 'unrecognized arguments: --results-file\\n' >&2; exit 2",
+		run_in_background: true,
+	});
+	assert.equal(result.isError, true);
+	assert.equal(result.details?.exited_early, true);
+	assert.equal(result.details?.exit_code, 2);
+	assert.match(textOf(result), /unrecognized arguments: --results-file/);
+	assert.deepEqual(pending(), { active: 0, undelivered: 0, watching: 0 });
+	await delay(150);
+	assert.equal(sent.length, 0, "no redundant completion notification fires after inline early exit");
+
+	const sig = await tools.get("bash").execute("call-sig", {
+		command: "kill -9 $$",
+		run_in_background: true,
+	});
+	assert.equal(sig.isError, true, "signal-terminated early exit is classified as an error");
+	assert.equal(sig.details?.exited_early, true);
+	await delay(100);
+	assert.equal(sent.length, 0);
+});
+
+test("reading an exited background session with bash_output emits consumed retraction and tags completion notices", async (t) => {
+	const { tools, sent, consumedEvents } = await startTerminal(t, { notify: "wake" });
+	const started = await tools.get("bash").execute("call-1", {
+		command: "sleep 0.4; printf 'BENCH-OK\\n'",
+		run_in_background: true,
+	});
+	const id = started.details?.bash_id;
+	assert.match(id ?? "", /^bash_\d+$/);
+	const deadline = Date.now() + 4_000;
+	while (sent.length === 0 && Date.now() < deadline) await delay(25);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0].message.details?.terminalSessionId, id);
+	assert.equal(sent[0].message.details?.backgroundNoticeKey, `terminal:${id}`);
+
+	const output = await tools.get("bash_output").execute("call-2", { bash_id: id });
+	assert.match(textOf(output), /status: completed exit_code: 0/);
+	assert.deepEqual(consumedEvents, [{
+		key: `terminal:${id}`,
+		customType: "senpi-terminal:notification",
+		terminalSessionId: id,
+	}]);
+});
+
+test("Native Pi background queue patch coalesces consecutive background notices and retracts consumed ones", async () => {
+	const { patchAgentBackgroundQueue } = await import("./patches.mjs");
+	const stubSource = `class PendingMessageQueue {
+    messages = [];
+    mode;
+    constructor(mode) {
+        this.mode = mode;
+    }
+    enqueue(message) {
+        this.messages.push(message);
+    }
+    hasItems() {
+        return this.messages.length > 0;
+    }
+    peek() {
+        if (this.mode === "all")
+            return this.messages.slice();
+        const first = this.messages[0];
+        return first ? [first] : [];
+    }
+    drain() {
+        const drained = this.peek();
+        this.messages = this.messages.slice(drained.length);
+        return drained;
+    }
+    clear() {
+        this.messages = [];
+    }
+}
+export class FakeAgent {
+    steeringQueue = new PendingMessageQueue("one-at-a-time");
+    followUpQueue = new PendingMessageQueue("one-at-a-time");
+    /** Remove all queued steering messages. */
+    clearSteeringQueue() { this.steeringQueue.clear(); }
+}`;
+	const patched = patchAgentBackgroundQueue(stubSource);
+	const modUrl = `data:text/javascript;base64,${Buffer.from(patched, "utf8").toString("base64")}`;
+	const { FakeAgent } = await import(modUrl);
+	const agent = new FakeAgent();
+	const n1 = { role: "custom", customType: "senpi-terminal:notification", content: "one", details: { backgroundNoticeKey: "terminal:bash_1" } };
+	const n2 = { role: "custom", customType: "senpi-terminal:notification", content: "two", details: { backgroundNoticeKey: "terminal:bash_2" } };
+	const user = { role: "user", content: "next prompt" };
+	const n3 = { role: "custom", customType: "senpi-terminal:notification", content: "three", details: { backgroundNoticeKey: "terminal:bash_3" } };
+	agent.followUpQueue.enqueue(n1);
+	agent.followUpQueue.enqueue(n2);
+	agent.followUpQueue.enqueue(user);
+	agent.followUpQueue.enqueue(n3);
+
+	// Consuming bash_1 retracts it before draining, leaving bash_2 alone before the user prompt.
+	agent.retractBackgroundNotice("terminal:bash_1");
+	assert.deepEqual(agent.followUpQueue.drain(), [n2]);
+	// Human message stays strictly one-at-a-time and does not coalesce with n3.
+	assert.deepEqual(agent.followUpQueue.drain(), [user]);
+	assert.deepEqual(agent.followUpQueue.drain(), [n3]);
+
+	// Two unconsumed background notices drain together in a single batch.
+	agent.followUpQueue.enqueue(n1);
+	agent.followUpQueue.enqueue(n2);
+	assert.deepEqual(agent.followUpQueue.drain(), [n1, n2]);
+
+	// Multi-key eval batch retracts only once every key in the batch has been consumed.
+	const batch = { role: "custom", customType: "senpi-codemode:detached-eval", content: "c1+c2", details: { backgroundNoticeKeys: ["eval:c1", "eval:c2"] } };
+	agent.followUpQueue.enqueue(batch);
+	agent.retractBackgroundNotice("eval:c1");
+	assert.equal(agent.followUpQueue.hasItems(), true, "partial consumption keeps batch queued");
+	agent.retractBackgroundNotice("eval:c2");
+	assert.equal(agent.followUpQueue.hasItems(), false, "consuming the last key retracts the batch");
 });

@@ -961,3 +961,64 @@ test('AGY ACP exposes report_broken_environment directly for teammates/unattende
   // AGY team member: always-loaded via TEAM_MEMBER_DIRECT_TOOLS
   assert.equal(agyMemberAlwaysLoadTools(makeSession(interactiveTool)).includes(REPORT_BROKEN_ENV_TOOL), true);
 });
+
+test('installAgyBackgroundNotifier drops pre-consumed wakes and retracts already-sent wakes on consumption', async () => {
+  const listeners = new Map();
+  const session = {
+    resourceLoader: {
+      eventBus: {
+        on: (event, fn) => {
+          (listeners.get(event) ?? listeners.set(event, []).get(event)).push(fn);
+          return () => {};
+        },
+      },
+    },
+    sessionManager: { appendCustomMessageEntry: () => {} },
+  };
+  const emit = (event, payload) => {
+    for (const fn of listeners.get(event) ?? []) fn(payload);
+  };
+  const delivered = [];
+  const cancelled = [];
+  installAgyBackgroundNotifier({
+    session,
+    getOrigin: async () => ({ threadId: 'thread-1', runId: 'run-1' }),
+    notify: async (notice) => { delivered.push(notice); },
+    cancelNotice: async (notice) => { cancelled.push(notice); },
+  });
+
+  // 1. Consumed BEFORE notify fires: pre-delivery stale gate drops it completely.
+  emit('rubato.background.consumed', { key: 'terminal:bash_1' });
+  await session.sendCustomMessage(
+    { customType: 'senpi-terminal:notification', content: 'bash_1 done', display: false, details: { backgroundNoticeKey: 'terminal:bash_1' } },
+    { triggerTurn: true },
+  );
+  assert.equal(delivered.length, 0);
+  assert.equal(cancelled.length, 0);
+
+  // 2. Delivered mid-turn, THEN consumed via bash_output: retracts the exact queued notice id.
+  await session.sendCustomMessage(
+    { customType: 'senpi-terminal:notification', content: 'bash_47 done', display: false, details: { backgroundNoticeKey: 'terminal:bash_47' } },
+    { triggerTurn: true },
+  );
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0].id, /^agy-bg:[a-f0-9]+:terminal:bash_47$/);
+
+  emit('rubato.background.consumed', { key: 'terminal:bash_47' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(cancelled, [{ id: delivered[0].id, threadId: 'thread-1', runId: 'run-1' }]);
+
+  // 3. Multi-key eval batch retracts only once every key in the batch has been consumed.
+  await session.sendCustomMessage(
+    { customType: 'senpi-codemode:detached-eval', content: 'c1+c2', display: false, details: { backgroundNoticeKeys: ['eval:c1', 'eval:c2'] } },
+    { triggerTurn: true },
+  );
+  assert.equal(delivered.length, 2);
+  emit('rubato.background.consumed', { key: 'eval:c1' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(cancelled.length, 1, 'partial consumption must not retract the whole batch');
+  emit('rubato.background.consumed', { key: 'eval:c2' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(cancelled.length, 2);
+  assert.equal(cancelled[1].id, delivered[1].id);
+});

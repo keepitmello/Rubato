@@ -879,7 +879,7 @@ export class RubatoPiBridge {
               ? { id: request.id, ok: true, result: outcome.result }
               : request.id);
             this.threadRequestPasses.delete(request.id);
-          } else if (request.action !== 'notify' && passes >= (live ? 1 : THREAD_REQUEST_PASSES)) {
+          } else if (request.action !== 'notify' && request.action !== 'cancel-notice' && passes >= (live ? 1 : THREAD_REQUEST_PASSES)) {
             settled.push(live
               ? { id: request.id, ok: false, error: `Session not found: ${request.sessionId}`, code: 'session_not_found' }
               : request.id);

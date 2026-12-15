@@ -412,7 +412,7 @@ export function catalogueInputs(sessionsDir, cwd, env = process.env) {
   const { home, state } = t3StateDirOf(env);
   return [...['auth.json', 'settings.json', 'models.json', 'models-store.json'].map((name) => path.join(agentDir, name)),
     claudeSetupTokenPath(env, home),
-    path.join(state, 'settings.json'), path.join(home, '.rubato', 'rubato.jsonc'), path.join(cwd, '.pi', 'settings.json')];
+    path.join(state, 'settings.json'), path.join(home, '.rubato', 'rubato.jsonc'), path.join(home, '.rubato', 'rubato.json'), path.join(cwd, '.pi', 'settings.json')];
 }
 /** A cached model list older than this is still answered at once, and rebuilt behind it. */
 export const CATALOGUE_REFRESH_MS = 60_000;
@@ -659,6 +659,28 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
                 text,
                 outcome,
                 ...(summary !== undefined ? { summary: summary.trim() } : {}),
+              }));
+            },
+            externalLeadCancelNotice: async (cwd, notice) => {
+              if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw invalid('Workspace must be absolute');
+              if (!notice || typeof notice !== 'object') throw invalid('Invalid external cancel notice');
+              const { id, threadId, runId } = notice;
+              if (typeof id !== 'string' || !id.trim() || id.length > 200) throw invalid('Invalid notice id');
+              if (!validExternalOrigin({ threadId, runId })) throw invalid('Invalid external origin');
+              if (!externalLead) externalLead = { sessionId: threadId, title: 'Antigravity', cwd, threadId };
+              if (externalLead.cwd !== cwd) throw invalid('This tool connection already belongs to another workspace');
+              if (externalLead.threadId && externalLead.threadId !== threadId)
+                throw invalid('This tool connection already belongs to another thread');
+              externalLead.threadId = threadId;
+              externalLead.sessionId = threadId;
+              const targetId = id.trim();
+              return wire(await threadRequests.add({
+                id: `cancel:${targetId}`,
+                sessionId: externalLead.sessionId,
+                action: 'cancel-notice',
+                targetId,
+                threadId,
+                runId,
               }));
             },
             create: async (options) => {

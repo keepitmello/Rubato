@@ -74,12 +74,14 @@ export function createBashOutputTool(ctx: TerminalToolContext) {
 			const prefix = mutedNote.length > 0 ? `${mutedNote}\n` : "";
 
 			if (input.view === "screen") {
+				if (runtime.exited && !input.filter) ctx.onBackgroundConsumed?.(sessionId, runtime);
 				return textResult(`${prefix}${statusLine(runtime)}\n${screenView(runtime)}`, extra);
 			}
 
 			const delta = runtime.readDelta();
 			const formatted = formatTerminalToolOutput(applyFilter(delta.text, input.filter));
 			const dropped = delta.droppedChars > 0 ? `[${delta.droppedChars} earlier chars dropped]\n` : "";
+			if (runtime.exited && !input.filter) ctx.onBackgroundConsumed?.(sessionId, runtime);
 			return textResult(`${prefix}${statusLine(runtime)}\n${dropped}${formatted.text || "(no new output)"}`, extra);
 		},
 		renderCall: renderBashOutputCall,

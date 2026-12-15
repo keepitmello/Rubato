@@ -8,14 +8,15 @@ import { randomUUID } from 'node:crypto';
  * (T3 bridge.mjs applyThreadRequests) takes these from the engine, applies them to its threads and
  * settles them.
  */
-export const THREAD_ACTIONS = Object.freeze(['archive', 'delete', 'rename', 'notify', 'send', 'stop']);
+export const THREAD_ACTIONS = Object.freeze(['archive', 'delete', 'rename', 'notify', 'cancel-notice', 'send', 'stop']);
 const LIVE_ACTIONS = new Set(['send', 'stop']);
 
 const valid = (item) => item && typeof item.id === 'string' && typeof item.sessionId === 'string'
   && THREAD_ACTIONS.includes(item.action) && !LIVE_ACTIONS.has(item.action)
   && (item.action !== 'rename' || typeof item.title === 'string')
   && (item.action !== 'notify' || (['threadId', 'runId', 'text', 'outcome'].every(key => typeof item[key] === 'string' && item[key])
-    && (item.summary === undefined || (typeof item.summary === 'string' && item.summary.trim().length > 0))));
+    && (item.summary === undefined || (typeof item.summary === 'string' && item.summary.trim().length > 0))))
+  && (item.action !== 'cancel-notice' || ['targetId', 'threadId', 'runId'].every(key => typeof item[key] === 'string' && item[key]));
 
 const validSettlement = (entry) => typeof entry === 'string'
   || (entry !== null && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.id === 'string' && entry.id.length > 0);
@@ -51,7 +52,7 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
     try { onAdded?.(); } catch (error) { onError(error); }
   };
   return {
-    async add({ sessionId, action, title, id, threadId, runId, text, outcome, summary, data, mode }) {
+    async add({ sessionId, action, title, id, targetId, threadId, runId, text, outcome, summary, data, mode }) {
       if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('A thread request needs a session id');
       if (!THREAD_ACTIONS.includes(action)) throw new TypeError(`A thread request is one of ${THREAD_ACTIONS.join(', ')}`);
       if (action === 'rename' && (typeof title !== 'string' || !title.trim())) throw new TypeError('A rename needs a title');
@@ -59,6 +60,8 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
         throw new TypeError('A notice needs a stable id, origin thread/run, text and outcome');
       if (action === 'notify' && summary !== undefined && (typeof summary !== 'string' || !summary.trim()))
         throw new TypeError('A notice summary must be a non-empty string');
+      if (action === 'cancel-notice' && ![id, targetId, threadId, runId].every(value => typeof value === 'string' && value))
+        throw new TypeError('A cancel-notice needs a stable id, targetId, and origin thread/run');
       if (action === 'send' && (!data || typeof data !== 'object'))
         throw new TypeError('A send request needs delivery data');
       await loaded;
@@ -72,6 +75,20 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
           at: now(),
         };
         liveItems = [...liveItems.filter((item) => item.id !== request.id), request];
+        notifyAdded();
+        return { ...request };
+      }
+      if (action === 'cancel-notice') {
+        const request = items.find(item => item.id === id) ?? {
+          id, sessionId, action, targetId, threadId, runId, at: now(),
+        };
+        // Drop any still-unsettled matching notify immediately so it never reaches the app,
+        // while still forwarding cancel-notice in case the app already pulled and queued it.
+        items = [
+          ...items.filter((item) => item.id !== id && !(item.action === 'notify' && item.id === targetId)),
+          request,
+        ];
+        await save();
         notifyAdded();
         return { ...request };
       }

@@ -159,3 +159,20 @@ test("coalesced observers count one wake per job, and a suppressed multi-job che
   for (let i = 0; i < INTERMEDIATE_WAKE_LIMIT; i++) assert.notEqual(wakeBudget.take([fresh]), "quiet");
   assert.equal(wakeBudget.take([fresh]), "quiet");
 });
+
+test("acknowledging a finished session before notification suppresses its wake and reports already-sent ones", () => {
+  const sent = [];
+  const terminal = new TerminalNotifier({
+    sendMessage: (message, options) => sent.push({ message, options }),
+    getContext: () => ({ model: {}, mode: "rpc" }),
+    getMode: () => "wake",
+  });
+  assert.equal(terminal.acknowledge("bash_10"), false);
+  terminal.notifyCompletion("bash_10", job());
+  assert.equal(sent.length, 0, "an already-acknowledged session never sends a wake");
+
+  terminal.notifyCompletion("bash_11", job());
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message.details?.backgroundNoticeKey, "terminal:bash_11");
+  assert.equal(terminal.acknowledge("bash_11"), true, "reports true so callers can retract still-queued copies");
+});
