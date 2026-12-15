@@ -137,6 +137,7 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
 
   // Strip wrong-platform compiled native binaries by extension
   const lowerBase = base.toLowerCase();
+  if (targetPlatform === "linux" && lowerBase.endsWith(".dylib")) return true;
   if (targetPlatform === "darwin") {
     if (
       lowerBase.endsWith(".dll") ||
@@ -351,7 +352,7 @@ export async function dedupeSubNodeModules(resolvedOutput, stats = null, protect
  * so staged Electron app-root / Windows server-stage trees shed docs, tests, source
  * maps, TypeScript sources, and wrong-platform prebuilds before signing & packaging.
  */
-export async function pruneStagedNodeModules(nodeModulesDir, { targetPlatform, targetArch }) {
+export async function pruneStagedNodeModules(nodeModulesDir, { targetPlatform, targetArch, includeWsl = false }) {
   if (!existsSync(nodeModulesDir)) return { filesRemoved: 0, bytesRemoved: 0 };
   let filesRemoved = 0;
   let bytesRemoved = 0;
@@ -361,7 +362,10 @@ export async function pruneStagedNodeModules(nodeModulesDir, { targetPlatform, t
     for (const entry of entries) {
       const relPosix = `${relPrefix}/${entry.name}`;
       const full = path.join(absDir, entry.name);
-      if (shouldStripPath(relPosix, targetPlatform, targetArch)) {
+      if (
+        shouldStripPath(relPosix, targetPlatform, targetArch) &&
+        (!includeWsl || shouldStripPath(relPosix, "linux", targetArch))
+      ) {
         const removed = entry.isDirectory()
           ? await countTree(full)
           : { files: 1, bytes: (await stat(full).catch(() => ({ size: 0 }))).size };
