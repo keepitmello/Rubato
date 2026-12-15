@@ -161,7 +161,6 @@ export const composerLayoutEdits = {
       `  const voiceInput = useRubatoComposerVoice({
     ownerKey: composerDraftTargetKey,
     environmentId,
-    projectName,
     threadRef: routeKind === "server" && routeThreadRef.threadId === activeThreadId ? routeThreadRef : null,
     draftText: prompt,
     composerEditorRef,

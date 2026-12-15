@@ -8,7 +8,6 @@ import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { useRubatoVoiceInput } from "./useRubatoVoiceInput";
 
 type Input = Omit<Parameters<typeof useRubatoVoiceInput>[0], "readDraft" | "commitDraft" | "readContext"> & {
-  projectName: string | undefined;
   threadRef: ScopedThreadRef | null;
   composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   hiddenThreadRef: RefObject<boolean>;
@@ -28,9 +27,8 @@ export function useRubatoComposerVoice(input: Input) {
     draftText: input.draftText,
     readContext: () => {
       const ref = input.threadRef;
-      if (hiddenThreadRef.current || (ref && ref.environmentId !== input.environmentId)) return "";
-      const rows = ref ? appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.visibleTurnItems : undefined;
-      return dictationContext(input.projectName, ref?.threadId, rows);
+      if (!ref || hiddenThreadRef.current || ref.environmentId !== input.environmentId) return "";
+      return dictationContext(ref.threadId, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection);
     },
     readDraft: () => {
       const snapshot = input.readComposerSnapshot();

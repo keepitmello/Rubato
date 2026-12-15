@@ -52,13 +52,17 @@ function excerpt(text: string, limit: number): string {
 // Only short excerpts from this composer's visible conversation, never a serialized projection,
 // draft, tool result, attachment, or a message inherited from another thread.
 export function dictationContext(
-  project: string | undefined,
-  threadId: string | undefined,
-  rows: readonly DictationRow[] = [],
+  threadId: string,
+  projection: {
+    readonly thread: { readonly id: string; readonly title: string };
+    readonly visibleTurnItems: readonly DictationRow[];
+  } | undefined,
 ): string {
+  if (!projection || projection.thread.id !== threadId) return "";
+  const rows = projection.visibleTurnItems;
   const parts: string[] = [];
   let remaining = 2;
-  for (let i = rows.length - 1; threadId && i >= 0 && remaining > 0; i--) {
+  for (let i = rows.length - 1; i >= 0 && remaining > 0; i--) {
     const row = rows[i]!;
     if (row.sourceThreadId !== threadId) continue;
     const item = row.item;
@@ -73,8 +77,9 @@ export function dictationContext(
     }
     if (item.freshContext) break;
   }
-  const name = project && excerpt(project, 40);
-  if (name) parts.unshift(name);
+  // Automatic titles may repeat the first message verbatim.
+  const title = excerpt(projection.thread.title, 40);
+  if (title && !parts.includes(title)) parts.unshift(title);
   return parts.join(" ");
 }
 

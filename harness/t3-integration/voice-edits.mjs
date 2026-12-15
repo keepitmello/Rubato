@@ -72,12 +72,13 @@ export const voiceEdits = {
     ['import { appAtomRegistry } from "../../state/atom-registry";',
       'import type { ScopedThreadRef } from "@t3tools/contracts";\nimport { environmentThreadDetails } from "../../state/threads";\nimport { dictationContext } from "@t3tools/shared/rubatoLiveDictation";\n'],
     ['  readonly ownerKey: string | null;\n  readonly label: string;',
-      '  readonly dictationThread?: ScopedThreadRef | null;\n  readonly dictationProject?: string | undefined;\n'],
+      '  readonly dictationThread?: ScopedThreadRef | null;\n'],
     ['    void session.start({\n',
       `    const ref = captured.dictationThread;
-    const rows = ref ? appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.visibleTurnItems : undefined;
     void session.start({
-      dictationContext: captured.recordingHandler ? "" : dictationContext(captured.dictationProject, ref?.threadId, rows),
+      dictationContext: ref && !captured.recordingHandler
+        ? dictationContext(ref.threadId, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection)
+        : "",
 `, 'replace'],
     ['import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";\n',
       'import { withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";\n'],
@@ -89,7 +90,6 @@ export const voiceEdits = {
   'apps/mobile/src/features/threads/ThreadComposer.tsx': [
     ['  const voiceInput = useVoiceInputController({\n    disabled: composerLocked,',
       `  const voiceInput = useVoiceInputController({
-    dictationProject: project?.title,
     dictationThread: props.isDraft ? null : { environmentId: props.environmentId, threadId: props.selectedThread.id },
     disabled: composerLocked,`, 'replace'],
   ],
