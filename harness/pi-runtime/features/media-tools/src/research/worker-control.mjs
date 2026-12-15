@@ -165,7 +165,9 @@ export function readWorkerProgressSteps(dir, limit = 12) {
 		if (entry.event === "desktop" && Number.isFinite(entry.since) && typeof entry.app === "string") {
 			const { phase, step, planSize, since, seq } = entry;
 			const app = entry.app.slice(0, 128);
-			const summary = [app, step ? step + "/" + planSize : "", phase].filter(Boolean).join(" · ");
+			const label = { planning: "계획 중", observing: "화면 확인 중", acting: "실행 중", verifying: "결과 확인 중",
+				awaiting_approval: "승인 대기", foreground_active: "앞에서 제어 중", waiting: "순서 대기" }[phase] ?? phase;
+			const summary = [app, step ? step + "/" + planSize : "", label].filter(Boolean).join(" · ");
 			steps.push({ tool: "desktop", time: new Date(since).toISOString(), summary, phase, step, planSize, since, seq, app });
 		} else if (entry.event === "tool_execution_start" || entry.event === "aside_step") {
 			const summary = summarizeWorkerAction(entry);

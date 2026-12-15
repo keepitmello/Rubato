@@ -209,14 +209,17 @@ export function buildWorkerEnv(baseEnv = process.env, platform = process.platfor
 // Only the GUI server holds decisions. A worker-writable file is never authority.
 async function waitForDecision(approval, signal, home) {
 	const { url, token } = JSON.parse(readFileSync(join(home, ".rubato/t3-local-bridge.json"), "utf8"));
+	let misses = 0;
 	const endpoint = new URL("/rubato/browser-mirror/worker-decision", url);
 	if (endpoint.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) throw new Error("Local bridge required");
 	for (;;) {
-		const response = await fetch(endpoint, { method: "POST", redirect: "error", signal,
+		const response = await fetch(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
 			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(approval) });
 		if (!response.ok) throw new Error("Decision unavailable");
 		const result = await response.json();
 		if (result.decision) return result.decision;
+		if (!result.reachable && ++misses >= 6) throw desktopFailure("approval_surface_unavailable");
+		if (result.reachable) misses = 0;
 		await sleep(500, undefined, { signal });
 	}
 }
@@ -243,9 +246,10 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	const expiresAt = clock() + opts.timeoutMs;
 	process.once("SIGTERM", cancel);
 	process.once("SIGINT", cancel);
+	let displayApp = task.app.slice(0, 64);
 	let lease, driver, controller, result, seq = 0;
 	const emitProgress = (phase, step, planSize) => {
-		const event = { event: "desktop", seq: ++seq, phase, app: "Desktop", step, planSize, since: Date.now() };
+		const event = { event: "desktop", seq: ++seq, phase, app: displayApp, step, planSize, since: Date.now() };
 		appendFileSync(files.progress, JSON.stringify(event) + "\n", { mode: 0o600 });
 	};
 	const root = join(home, ".rubato");
@@ -269,6 +273,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 		driver = driverFactory({ executable: findDriver(), session: opts.session, signal });
 		await driver.connect();
 		const target = await driver.discoverTarget({ ...task, launchIfClosed: !generation && task.launchIfClosed === true });
+		displayApp = target.app || displayApp;
 		const source = task.sourceApp ? await driver.discoverTarget({ app: task.sourceApp }) : undefined;
 		check();
 		return { driver, lease, target, source };
@@ -289,7 +294,11 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 			await release();
 			check();
 			emitProgress("awaiting_approval");
-			const decision = await decide(approval, waiting, home);
+			let decision;
+			try {
+				if (dir.startsWith(join(home, ".rubato/research/inline") + "/")) throw new Error("Inline worker");
+				decision = await decide(approval, waiting, home);
+			} catch { throw desktopFailure("approval_surface_unavailable"); }
 			check();
 			waiting.throwIfAborted();
 			if (decision !== "approve" || wall() >= approval.expiresAt) throw desktopFailure(wall() >= approval.expiresAt ? "approval_expired" : "approval_rejected");
@@ -349,6 +358,7 @@ export async function executeDesktopJob(opts, { driverFactory = createCuaDriver,
 	if (recoverCheckpoint(saved) === "Uncertain" || controller?.unresolved) return { ...uncertainDesktopResult(saved), stopped };
 	if (stopped) return { ok: false, stopped, code: "execution_timeout", error: "Computer-use worker stopped" };
 	const code = controller?.error || (/model_unavailable|Pi |provider/i.test(result.error) ? "provider_unavailable" : result.error);
+	if (code === "approval_surface_unavailable") result.error = "Open the task in Rubato desktop to approve this action. No action was dispatched while awaiting approval.";
 	return result.ok ? result : { ...result, code, blocked: true, lastVerified: saved?.lastVerified?.id };
 }
 
@@ -387,6 +397,11 @@ function findDriver() {
 }
 
 async function main() {
+	if (process.argv[2] === "--readback") {
+		const verified = await reconcileDesktop({ readback: JSON.parse(process.argv[3]) });
+		process.stdout.write(verified ? "verified" : "unverified");
+		return;
+	}
 	const opts = parseCliArgs(process.argv.slice(2));
 	const dir = dirname(resolve(opts.promptFile));
 	let outcome;

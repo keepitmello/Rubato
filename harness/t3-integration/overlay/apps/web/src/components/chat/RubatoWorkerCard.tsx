@@ -29,7 +29,7 @@ interface WorkerProgressResponse {
   readonly ok: boolean;
   readonly steps: ReadonlyArray<BrowserMirrorStep & { readonly since?: number }>;
   readonly approval?: { summary: string; expiresAt: number } | null;
-  readonly receipt?: { summary: string; before: string; after: string; reason: string } | null;
+  readonly receipt?: { summary: string; before: string; after: string; reason: string; canReconcile: boolean } | null;
   readonly resolution?: string;
   readonly control?: { jobId: string; token: string; sessionKey: string; approvalId: string | null; generation: number } | null;
   readonly stopped?: boolean;
@@ -37,7 +37,7 @@ interface WorkerProgressResponse {
   readonly done: boolean;
   readonly succeeded: boolean | null;
   readonly model: string | null;
-  readonly error: string | null;
+  readonly workerError: string | null;
 }
 
 export function isRubatoWorkerItem(
@@ -169,9 +169,10 @@ export function RubatoTimelineWorkerCard({
       setDecision(result.ok ? null : "failed");
     } catch { setDecision("failed"); }
   }
+  const seconds = Math.max(0, Math.ceil(((progress?.approval?.expiresAt ?? now) - now) / 1000));
   const choices = progress?.receipt
-    ? [["worker-reconcile", "Check again"], ["worker-confirm-complete", "I verified it completed"], ["worker-end", "End task"]] as const
-    : [["worker-approve", "Approve once"], ["worker-reject", "Reject"]] as const;
+    ? [["worker-reconcile", "다시 확인"], ["worker-confirm-complete", "완료를 직접 확인했어요"], ["worker-end", "작업 종료"]] as const
+    : [["worker-approve", "한 번 승인"], ["worker-reject", "거절"]] as const;
   const latestStep = steps.at(-1)?.summary ?? "";
   const elapsed = since && !isDone ? Math.max(0, Math.floor((now - since) / 1000)) : null;
   const firstTimeMs = steps[0]?.time ? Date.parse(steps[0].time) : null;
@@ -181,7 +182,7 @@ export function RubatoTimelineWorkerCard({
     !modelLabel && inputTier ? inputTier : null,
     isDone
       ? progress?.uncertain ? "결과 확인 필요" : progress?.stopped ? "중단됨" : succeeded === false ? "실패" : "완료"
-      : stopState === "pending" ? "중단 중" : "진행 중",
+      : stopState === "pending" ? "중단 중" : progress?.approval ? "승인 대기" : "진행 중",
     elapsed === null ? null : elapsed + "초",
   ].filter(Boolean);
 
@@ -231,7 +232,7 @@ export function RubatoTimelineWorkerCard({
               ) : null}
             </div>
             <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
-              {progress?.error || latestStep || snippet || (isBrowser ? "브라우저 작업 준비 중" : "화면 제어 준비 중")}
+              {(progress?.receipt ? "실행 결과를 확인해 주세요" : progress?.workerError) || latestStep || snippet || (isBrowser ? "브라우저 작업 준비 중" : "화면 제어 준비 중")}
             </div>
           </div>
         </div>
@@ -275,21 +276,22 @@ export function RubatoTimelineWorkerCard({
 
       {!isBrowser && progress?.control && (progress.approval || progress.receipt) ? (
         <div className="space-y-2 border-t border-border px-3 py-2 text-xs">
-          <strong>{progress.receipt ? "Uncertain" : "Approval needed"}</strong>
+          <strong>{progress.receipt ? "결과 확인 필요" : "승인 대기"}</strong>
+          {progress.approval ? <p>기다리는 동안 컴퓨터를 사용해도 돼요. 승인 만료까지 {seconds}초</p> : null}
           <p>{progress.receipt?.summary ?? progress.approval?.summary}</p>
           {progress.receipt ? <p>{progress.receipt.before} → {progress.receipt.after}. {progress.receipt.reason}</p> : null}
           <div className="flex flex-wrap gap-2">
-            {choices.map(([action, label]) => (
-              <button key={action} type="button" disabled={decision === "pending" || stopState === "pending"}
+            {choices.filter(([action]) => action !== "worker-reconcile" || progress?.receipt?.canReconcile).map(([action, label]) => (
+              <button key={action} type="button" disabled={!!progress.approval && seconds === 0 || decision === "pending" || stopState === "pending"}
                 className="rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-60"
                 onClick={() => void decide(action)}>{label}</button>
             ))}
           </div>
-          {decision === "failed" ? <p role="status">Could not confirm. Check the current status.</p> : null}
+          {decision === "failed" ? <p role="status">처리하지 못했어요. 현재 상태를 확인해 주세요.</p> : null}
         </div>
       ) : null}
-      {progress?.resolution ? <p className="px-3 pb-2 text-xs">{progress.resolution === "user_confirmed" ? "Confirmed by you" :
-        progress.resolution === "ended" ? "Ended without verification" : "Verified by readback"}</p> : null}
+      {progress?.resolution ? <p className="px-3 pb-2 text-xs">{progress.resolution === "user_confirmed" ? "직접 확인함" :
+        progress.resolution === "ended" ? "확인 없이 종료함" : "화면에서 완료를 확인함"}</p> : null}
       {expanded && steps.length > 0 ? (
         <div className="border-t border-border/60 bg-muted/25 px-3.5 py-2.5">
           <div className="ml-1.5 flex flex-col gap-1.5 border-l border-border pl-3">

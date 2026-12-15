@@ -8,13 +8,32 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  asideCliSearchDirs,
+  asideCliSearchDirs, resolveWorkerNode,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { desktopResolution, readCuaCheckpoint, saveCuaCheckpoint, saveWorkerResult, requestWorkerStop, readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
-import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
+import { resolveRuntimePaths, withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const execFileDefault = promisify(execFileCb);
+export function canReconcile(pending) {
+  const proof = pending?.readback;
+  return !!proof && Number.isInteger(proof.pid) && Number.isInteger(proof.window) &&
+    [proof.context, proof.identity, proof.expected].every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash));
+}
+
+export async function reconcileInEngine(pending, runtime = resolveRuntimePaths()) {
+  if (!canReconcile(pending)) return false;
+  const entry = path.join(runtime.engine.piRoot, "rubato-features/media-tools/src/research/cua-worker-run.mjs");
+  const { command, stripElectronNode } = resolveWorkerNode();
+  const env = withStandardToolEnv(process.env, { runAsNode: !stripElectronNode });
+  if (stripElectronNode) delete env.ELECTRON_RUN_AS_NODE;
+  try {
+    const { stdout } = await execFileDefault(command, [entry, "--readback", JSON.stringify(pending.readback)],
+      { env, timeout: 16000, windowsHide: true });
+    return stdout.trim() === "verified";
+  } catch { return false; }
+}
+
 const MARKER = "RUBATO_MIRROR_JSON:";
 const MAX_RECENT_SESSIONS = 12;
 const FRAME_CACHE_MS = 350;
@@ -323,10 +342,7 @@ export function createBrowserMirrorService({
   recordingsDir,
   stopWorkerFn = stopWorker,
   workerHome = os.homedir(),
-  reconcile = async (pending) => {
-    const { reconcileDesktop } = await import("../../../pi-runtime/features/media-tools/src/research/cua-worker-run.mjs");
-    return reconcileDesktop(pending, { home: workerHome });
-  },
+  reconcile = reconcileInEngine,
 } = {}) {
   const sessions = new Map();
   let activeSessionId = null;
@@ -599,8 +615,8 @@ export function createBrowserMirrorService({
     if (desktopControls.size > 128) desktopControls.delete(desktopControls.keys().next().value);
     return { control: { ...binding, token },
       approval: approval && !decisions.has(approval.approvalId) ? { summary: approval.redactedSummary, expiresAt: approval.expiresAt } : null,
-      receipt: receipt ? { summary: receipt.redactedSummary ?? receipt.kind, before: "Target matched", after: "Outcome not verified",
-        reason: "Delivery may have completed. Do not repeat the action." } : null };
+      receipt: receipt ? { summary: receipt.redactedSummary ?? receipt.kind, canReconcile: canReconcile(receipt), before: "대상 확인", after: "결과 미확인",
+        reason: "이미 실행됐을 수 있어요. 같은 동작을 반복하지 마세요." } : null };
   }
 
   function bound(input) {
@@ -620,7 +636,8 @@ export function createBrowserMirrorService({
   function workerDecision(input) {
     const entry = decisions.get(input.approvalId);
     if (!entry || entry.spent || entry.approval.expiresAt <= now() || digest(input) !== digest(entry.approval) ||
-        desktop(entry.dir)?.key !== entry.key) return { decision: null };
+        desktop(entry.dir)?.key !== entry.key) return { decision: null, reachable: [...desktopControls.values()].some(owner =>
+          owner.until > now() && path.basename(owner.dir) === input.jobId && desktop(owner.dir)?.key === owner.key) };
     entry.spent = true;
     return { decision: entry.decision };
   }
@@ -708,7 +725,7 @@ export function createBrowserMirrorService({
       ...(input.interactive === true && (rawPath === canonicalFile || path.join(realpathSync(home), path.relative(home, rawPath)) === canonicalFile) ? controls(current) : { control: null }),
       succeeded: result ? result.ok === true : null,
       model: typeof result?.model === "string" ? result.model : null,
-      error: typeof result?.error === "string" ? result.error : null,
+      workerError: typeof result?.error === "string" ? result.error : null,
     };
   }
 

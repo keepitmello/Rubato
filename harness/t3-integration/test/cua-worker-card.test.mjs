@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { createBrowserMirrorService } from "../src/browser-mirror/service.mjs";
+import { uncertainDesktopResult } from "../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { createBrowserMirrorService, reconcileInEngine } from "../src/browser-mirror/service.mjs";
 
 test("desktop stop is bound to a live server-owned job, not a caller path", (t) => {
   const home = mkdtempSync(join(tmpdir(), "worker-card-"));
@@ -39,16 +40,16 @@ test("desktop stop is bound to a live server-owned job, not a caller path", (t) 
 
 function overlay(file) {
   const path = fileURLToPath(new URL("../overlay/apps/" + file, import.meta.url));
-  if (!file.endsWith("tsx")) return readFileSync(path, "utf8");
   return execFileSync("bun", ["build", path, "--format=cjs", "--packages=external", "--external=../*", "--external=./*"], { encoding: "utf8" });
 }
 
-for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes ${mode} controls`, () => {
+for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes ${mode} controls`, async (t) => {
   const code = overlay("web/src/components/chat/RubatoWorkerCard.tsx");
   const buttons = [];
   const calls = [];
-  const control = { jobId: "test", token: "one" };
-  const progress = { control, done: mode === "receipt", [mode]: { summary: "fill" }, steps: [{ summary: "Notes", since: 1000 }] };
+  const progress = mode === "receipt" ? await receiptThroughHttp(t) : {
+    control: { jobId: "test", token: "one" }, done: false, [mode]: { summary: "fill", expiresAt: 9000 }, steps: [{ summary: "Notes", since: 1000 }] };
+  const { control } = progress;
   function jsx(type, props) {
     if (type === "button") buttons.push(props);
     return props.children;
@@ -62,9 +63,10 @@ for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes $
   Function("module", "exports", "require", code)(mod, mod.exports, () => modules);
   const view = mod.exports.RubatoTimelineWorkerCard({ projectedItem: { item: { type: "dynamic_tool", toolName: "computer_use" } }, environmentId: "local" });
   if (mode !== "stop") {
-    const actions = mode === "receipt" ? [["Check again", "reconcile"], ["I verified it completed", "confirm-complete"], ["End task", "end"]]
-      : [["Approve once", "approve"], ["Reject", "reject"]];
+    const actions = mode === "receipt" ? [["다시 확인", "reconcile"], ["완료를 직접 확인했어요", "confirm-complete"], ["작업 종료", "end"]]
+      : [["한 번 승인", "approve"], ["거절", "reject"]];
     assert.doesNotMatch(JSON.stringify(view), /Retry/);
+    assert.match(JSON.stringify(view), mode === "receipt" ? /Chat · Send/ : /승인 대기/);
     for (const [label, action] of actions) {
       buttons.find(b => b.children === label).onClick();
       assert.deepEqual(calls.pop(), ["local", "worker-" + action, control]);
@@ -74,4 +76,39 @@ for (const mode of ["stop", "approval", "receipt"]) test(`worker card executes $
   assert.match(JSON.stringify(view), /5초/);
   buttons.find((button) => button.children === "중단").onClick();
   assert.deepEqual(calls, [["local", "worker-stop", control]]);
+});
+
+const readback = { pid: 1, window: 2, context: "a".repeat(64), identity: "b".repeat(64), expected: "c".repeat(64) };
+async function receiptThroughHttp(t) {
+  const home = mkdtempSync(join(tmpdir(), "worker-http-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const id = randomUUID();
+  const dir = join(home, ".rubato-pi/agent/sessions/thread-artifacts/research", id);
+  mkdirSync(dir, { recursive: true });
+  const save = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value));
+  save("job.json", { dir, id, pid: -1, name: "computer_use", backend: "cua", started: 1 });
+  save("progress.jsonl", {});
+  const state = { version: 1, unresolved: true, pending: { id: randomUUID(), readback, redactedSummary: "Chat · Send" } };
+  save("cua-state.json", state);
+  save("worker-result.json", uncertainDesktopResult(state));
+  const service = createBrowserMirrorService({ workerHome: home });
+  const modules = { readPreparedConnection: () => ({ httpBaseUrl: "http://localhost", httpAuthorization: { token: "user" } }),
+    TaggedError: () => () => Error, is: () => () => false, optionalKey: () => null };
+  const mod = { exports: {} };
+  const fetch = async (_, init) => Response.json(service.getWorkerProgress({ ...JSON.parse(init.body), interactive: true }));
+  Function("module", "exports", "require", "fetch", overlay("web/src/state/rubatoHttp.ts"))(mod, mod.exports, () => modules, fetch);
+  const result = await mod.exports.postRubato("local", "/rubato/browser-mirror", "worker-progress", { progressPath: join(dir, "progress.jsonl") }, "workers");
+  assert.ok(result.done && result.uncertain && result.workerError && result.receipt.canReconcile);
+  return result;
+}
+
+test("packaged readback executes staged entry without checkout modules", async t => {
+  const root = mkdtempSync(join(tmpdir(), "worker-packaged-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const piRoot = join(root, "engine/pi");
+  const dir = join(piRoot, "rubato-features/media-tools/src/research");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "cua-worker-run.mjs"), `if (process.argv[2] === "--readback" && JSON.parse(process.argv[3]).pid === 1) console.log("verified");`);
+  assert.equal(await reconcileInEngine({ readback }, { engine: { piRoot } }), true);
+  assert.equal(await reconcileInEngine({}, { engine: { piRoot } }), false);
 });
