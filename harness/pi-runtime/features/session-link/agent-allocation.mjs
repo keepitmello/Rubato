@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 
 export const ALLOCATION_VERSION = 1;
 /** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
-export const DEFAULTS_VERSION = 4;
+export const DEFAULTS_VERSION = 5;
 export const DEFAULTS_UPDATE_SUMMARY =
   "Simplified agent allocation to Primary models, Light models, Browser & Desktop, and standing notes so leads and Segno pick the right pool for each job.";
 
@@ -157,13 +157,13 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   {
     provider: "agy",
     model: "agy/main/gemini-4-neon",
-    effort: "medium",
-    singleReserve: { model: "agy/main/gemini-4-neon", effort: "low" },
+    effort: "low",
+    singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" },
   },
   {
     provider: "openai-codex",
-    model: "openai-codex/gpt-6.2-sol",
-    effort: "medium",
+    model: "openai-codex/gpt-6.1-terra",
+    effort: "high",
     singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
   },
   {
@@ -194,9 +194,9 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
   },
   {
     provider: "openai-codex",
-    model: "openai-codex/gpt-6.2-sol",
-    effort: "low",
-    singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+    model: "openai-codex/gpt-6.1-terra",
+    effort: "high",
+    singleReserve: { model: "openai-codex/gpt-6.1-terra", effort: "medium" },
   },
   {
     provider: "xai",
