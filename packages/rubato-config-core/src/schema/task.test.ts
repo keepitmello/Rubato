@@ -82,6 +82,18 @@ describe("RubatoTaskSettingsSchema zero-as-unlimited concurrency", () => {
     expect(parsed.residency_max_children).toBe(0)
   })
 
+  test("#given no concurrency overrides #when settings resolve #then default, global, and residency caps start at 30 or higher", () => {
+    const lowCore = resolveRubatoTaskSettings({}, () => 4)
+    expect(lowCore.default_concurrency).toBe(30)
+    expect(lowCore.global_concurrency).toBe(30)
+    expect(lowCore.residency_max_children).toBe(30)
+
+    const highCore = resolveRubatoTaskSettings({}, () => 20)
+    expect(highCore.default_concurrency).toBe(30)
+    expect(highCore.global_concurrency).toBe(40)
+    expect(highCore.residency_max_children).toBe(60)
+  })
+
   test("#given \"unlimited\" on a concurrency field #when task settings parse #then only numbers are accepted", () => {
     // given
     const input = { default_concurrency: "unlimited" }
