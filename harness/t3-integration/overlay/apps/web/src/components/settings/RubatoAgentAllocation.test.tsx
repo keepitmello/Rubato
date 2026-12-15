@@ -320,4 +320,27 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
     });
     container.remove();
   });
+
+  it("renders the Consider quota toggle and saves considerQuota: false when turned off", () => {
+    const onSave = vi.fn();
+    const { container, unmount } = renderView({
+      stored: EMPTY_ALLOCATION,
+      defaults: EMPTY_ALLOCATION,
+      models: MODELS,
+      onSave,
+    });
+
+    expect(container.textContent).toContain("Consider quota when picking models");
+    const toggle = container.querySelector('[aria-label="Consider quota when picking models"]') as HTMLElement | null;
+    expect(toggle).toBeTruthy();
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+
+    act(() => {
+      toggle!.click();
+    });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0]![0].considerQuota).toBe(false);
+
+    unmount();
+  });
 });
