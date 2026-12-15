@@ -465,6 +465,8 @@ function SendButton(props: { readonly color: string; readonly disabled: boolean;
  */
 function RoomComposer(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly projectName: string | undefined;
   readonly supportsFiles: boolean;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
@@ -503,6 +505,8 @@ function RoomComposer(props: {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const dictation = useVoiceInputController({
+    dictationThread: { environmentId: props.environmentId, threadId: props.threadId },
+    dictationProject: props.projectName,
     ownerKey: props.ownerKey,
     label: props.title,
     readDraftMessage: () => draftRef.current,
@@ -697,7 +701,7 @@ function RoomBody(props: {
   const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   // A room starts no side chats; its follow-ups steer the companion's work (user item 6b6a88c5).
   const composer = useThreadComposerState({ followUpBehavior: "steer", startSideChat: async () => false });
-  const { selectedEnvironmentRuntime } = useThreadSelection();
+  const { selectedEnvironmentRuntime, selectedThreadProject, selectedThreadRef } = useThreadSelection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const scaled = useScaledTextRole("body");
   // Messages' words: the body size, set closer than a thread's.
@@ -1015,6 +1019,9 @@ function RoomBody(props: {
       ) : null}
       <RoomComposer
         environmentId={props.environmentId}
+        threadId={props.threadId}
+        projectName={selectedThreadRef?.threadId === props.threadId && selectedThreadRef.environmentId === props.environmentId
+          ? selectedThreadProject?.title : undefined}
         supportsFiles={supportsFiles}
         onPickMedia={composer.onPickDraftMedia}
         onPickFiles={composer.onPickDraftFiles}

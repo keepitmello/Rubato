@@ -2,10 +2,8 @@
 // Live dictation: words appear in the composer while the person is still talking.
 //
 // The Mac mints a one-time key (POST /rubato/voice/live, harness/t3-integration/src/voice/
-// live.mjs) and this module takes the microphone straight to OpenAI's live transcription over a
-// WebSocket opened with it: the audio goes up as `input_audio_buffer.append`, words come back as
-// `conversation.item.input_audio_transcription.delta`, and a commit at the end brings each item's
-// `…completed` text. The real key never leaves the Mac.
+// live.mjs) and this module streams the microphone straight to ElevenLabs or OpenAI.
+// The real key never leaves the Mac or gateway.
 //
 // The microphone is captured here, from the moment dictation is asked for, not handed to the
 // connection: what the person says while the key is minted and the socket opens (about 2 s,
@@ -25,6 +23,60 @@
 import { RUBATO_VOICE_MARK } from "@t3tools/contracts";
 
 export type LiveDictationProvider = "openai" | "elevenlabs";
+
+type DictationRow = {
+  readonly sourceThreadId: string;
+  readonly item: {
+    readonly type: string;
+    readonly text?: string | undefined;
+    readonly status?: string | undefined;
+    readonly streaming?: boolean | undefined;
+    readonly createdBy?: string | undefined;
+    readonly senderThreadId?: string | undefined;
+    readonly scheduledTaskId?: string | undefined;
+    readonly freshContext?: boolean | undefined;
+  };
+};
+
+function excerpt(text: string, limit: number): string {
+  // A prefix cut in mid-sentence can make Scribe invent a completion before the first word.
+  // Take one complete opening sentence or a short unpunctuated utterance, never a fragment.
+  const prefix = text.slice(0, limit * 2 + 2);
+  const plain = prefix.replaceAll(RUBATO_VOICE_MARK, "").replace(/^\[voice\]\s*/, "").trim().replace(/\s+/g, " ");
+  const sentence = plain.match(/^.*?[.!?。！？](?=\s)/)?.[0] ?? (prefix === text ? plain : "");
+  if (!sentence || Array.from(sentence).length > limit) return "";
+  if (/```|<[^>]+>|https?:\/\/|(?:api[_ -]?key|password|token|secret)\s*[:=]|[a-z0-9_-]{32,}/i.test(sentence)) return "";
+  return /[.!?。！？]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+// Only short excerpts from this composer's visible conversation, never a serialized projection,
+// draft, tool result, attachment, or a message inherited from another thread.
+export function dictationContext(
+  project: string | undefined,
+  threadId: string | undefined,
+  rows: readonly DictationRow[] = [],
+): string {
+  const parts: string[] = [];
+  let remaining = 2;
+  for (let i = rows.length - 1; threadId && i >= 0 && remaining > 0; i--) {
+    const row = rows[i]!;
+    if (row.sourceThreadId !== threadId) continue;
+    const item = row.item;
+    if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+    const automated = item.type === "user_message" && (
+      item.senderThreadId || item.scheduledTaskId || (item.createdBy && item.createdBy !== "user")
+    );
+    if (!automated && item.status !== "pending" && item.status !== "cancelled" && !item.streaming && item.text) {
+      remaining--;
+      const text = excerpt(item.text, 96);
+      if (text) parts.unshift(text);
+    }
+    if (item.freshContext) break;
+  }
+  const name = project && excerpt(project, 40);
+  if (name) parts.unshift(name);
+  return parts.join(" ");
+}
 
 export interface LiveDictationKey {
   readonly clientSecret: string;
@@ -135,6 +187,8 @@ function connectLiveSocket(
 }
 
 export interface LiveDictationPlatform {
+  /** Snapshot for this recording only, never fetched by warm(). */
+  readonly readContext?: (() => string) | undefined;
   /** Asks the Mac for a key. Rejects with the error the composer should show. */
   readonly mint: (signal: AbortSignal) => Promise<LiveDictationKey>;
   /** Starts capturing at once and hands every piece of audio to `sink` as it comes. */
@@ -393,6 +447,8 @@ export const liveDictationStore = {
 
 /** One connection: the microphone streaming to OpenAI, words collected as they come. */
 class LiveConnection {
+  private readonly context: string;
+  private firstAudio = true;
   private readonly items = new Map<string, Item>();
   private readonly resample = createLiveResampler();
   private microphone: LiveMicrophone | null = null;
@@ -452,6 +508,7 @@ class LiveConnection {
     onTerminalLoss: (connection: LiveConnection, hasTranscript: boolean, reason: string) => void,
   ) {
     this.platform = platform;
+    this.context = platform.readContext?.() ?? "";
     this.onChange = onChange;
     this.freshConnect = freshConnect;
     this.onSpeechActivity = onSpeechActivity;
@@ -514,6 +571,7 @@ class LiveConnection {
     this.generation += 1;
     this.syntheticItem = 0;
     this.socket = socket;
+    this.firstAudio = true;
     this.provider = key.provider ?? "openai";
     this.keyterms = key.keyterms ?? [];
     this.unansweredSpeechMs = 0;
@@ -650,12 +708,14 @@ class LiveConnection {
         this.provider === "elevenlabs"
           ? {
               message_type: "input_audio_chunk",
+              ...(this.firstAudio && this.context ? { previous_text: this.context } : {}),
               audio_base_64: pcmToBase64(pcm),
               commit: false,
               sample_rate: LIVE_SAMPLE_RATE,
             }
           : { type: "input_audio_buffer.append", audio: pcmToBase64(pcm) };
       socket.send(JSON.stringify(payload));
+      this.firstAudio = false;
     } catch {
       this.pending.unshift(pcm);
       this.pendingSamples += pcm.length;
