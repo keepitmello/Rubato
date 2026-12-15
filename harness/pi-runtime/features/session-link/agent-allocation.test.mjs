@@ -569,3 +569,19 @@ test("migration preserves both full legacy model lists when settings are saved",
   const { stored } = readAllocation({ configPath, connected: new Set() });
   assert.deepEqual(stored.seats.leadMain.models, [...usual, ...reserve]);
 });
+
+test("dropdown recommendations keep the effort of connected single-provider fallback models", (t) => {
+  const env = { HOME: tempHome(t) };
+  const codex = readAllocation({ env, connected: new Set(["openai-codex"]) });
+  assert.deepEqual(codex.recommendedModels.workerMain.find((entry) => entry.model === ASTRA),
+    { model: ASTRA, effort: "medium" });
+  assert.ok(codex.recommendedModels.workerMain.some((entry) => entry.model === "xai/grok-4.7"));
+  assert.ok(codex.defaults.seats.workerMain.models.every((entry) => entry.model.startsWith("openai-codex/")));
+
+  const gateway = readAllocation({ env, connected: new Set(["opengateway"]) });
+  for (const seatId of ["workerMain", "workerLight"]) {
+    for (const entry of gateway.defaults.seats[seatId].models) {
+      assert.deepEqual(gateway.recommendedModels[seatId].find((item) => item.model === entry.model), entry);
+    }
+  }
+});
