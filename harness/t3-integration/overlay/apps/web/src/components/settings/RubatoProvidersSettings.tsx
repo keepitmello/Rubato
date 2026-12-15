@@ -2198,6 +2198,10 @@ function AntigravityConnectDialog({
                     readOnly={false}
                   />
                 </div>
+              ) : installError && !activeInstanceId ? (
+                <Button size="sm" variant="outline" onClick={() => void ensureInstance(detectedBinary)}>
+                  Retry
+                </Button>
               ) : (
                 <div className="flex items-center gap-2 py-3 text-[13px] text-muted-foreground">
                   <Spinner className="size-4" />
