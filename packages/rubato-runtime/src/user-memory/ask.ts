@@ -8,7 +8,7 @@
 //   runtime/asks/<id>/result.json    AskResult                                      written here
 
 import { randomBytes } from "node:crypto"
-import { existsSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
@@ -171,10 +171,16 @@ async function askLocked(options: RunUserAskOptions, store: UserStore, request: 
   let usedModel: string | undefined
   let accepted: { reply: string; forget: Tombstone[]; summary: SummaryOut | undefined } | undefined
   const stagedStandard = await stagePromptingStandard(options.env, runDir)
-  const stagedLedger = existsSync(store.ledger)
-    ? join(runDir, "forgotten.json")
-    : store.ledger
-  if (existsSync(store.ledger)) await copyFile(store.ledger, stagedLedger)
+  let stagedLedger = store.ledger
+  try {
+    if (existsSync(store.ledger) && statSync(store.ledger).isFile()) {
+      const dest = join(runDir, "forgotten.json")
+      await copyFile(store.ledger, dest)
+      stagedLedger = dest
+    }
+  } catch {
+    stagedLedger = store.ledger
+  }
   for (const [index, rung] of options.ladder.entries()) {
     await removeWorktree(repo, git, worktree, branch)
     await repo.worktreeAdd(worktree, branch, baseRevision)
