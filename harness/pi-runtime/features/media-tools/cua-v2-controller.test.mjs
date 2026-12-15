@@ -116,4 +116,27 @@ if (process.argv[2] === "owner") {
 		assert.equal(normal.value, "restored");
 		await assert.rejects(normal.act(fill), /Stale/);
 	});
+	test("verifies TextEdit edits when localized app uses bundleId and AXTextArea label mirrors value", async () => {
+		let value = "draft";
+		let n = 0;
+		const driver = {
+			observe: async () => ({
+				snapshot_id: "s" + ++n,
+				truncated: false,
+				elements_complete: false,
+				returned_element_count: 1,
+				total_element_count: 1,
+				elements: [{ role: "AXTextArea", label: value, value, element_token: "s" + n + ":0", parent_index: 0 }],
+			}),
+			perform: async (_target, step) => { value = step.text; return { effect: "confirmed" }; },
+		};
+		const controller = createController({
+			grant: { id: "g-loc", app: "텍스트 편집기", bundleId: "com.apple.TextEdit", editDraft: true, budget: 4, expiresAt: Date.now() + 60_000 },
+			driver, target: {}, lease: { held: true }, checkpoint() {}, signal: new AbortController().signal,
+		});
+		const initial = await controller.handleRequest({ tool: "observe", args: {} });
+		const edited = await controller.handleRequest({ tool: "act", args: { observation: initial.observation, steps: [{ op: "fill", ref: "e0", text: "draft-edited" }] } });
+		assert.equal(edited.controls[0].value, "draft-edited");
+		assert.equal(edited.controls[0].name, "draft-edited");
+	});
 }

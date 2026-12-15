@@ -13,10 +13,22 @@ if (process.argv[2] === "fake") {
 	server.setRequestHandler(CallToolRequestSchema, ({ params: { name, arguments: args } }) => {
 		assert.equal(args.session, "fake");
 		let data = {};
-		if (name === "list_windows") data.windows = [{ pid: 42, window_id: 8, app_name: "Notes" }];
+		if (name === "list_apps") {
+			data.apps = [
+				{ pid: 42, name: "Notes", bundle_id: "com.apple.Notes", running: true },
+				{ pid: 77, name: "TextEdit", bundle_id: "com.apple.TextEdit", running: true },
+			];
+		}
+		if (name === "list_windows") {
+			const all = [
+				{ pid: 42, window_id: 8, app_name: "Notes" },
+				{ pid: 77, window_id: 9, app_name: "텍스트 편집기", title: "draft.txt" },
+			];
+			data.windows = args.pid ? all.filter((w) => w.pid === args.pid) : all;
+		}
 		if (name === "get_window_state") {
 			assert.equal(args.include_screenshot, false);
-			assert.equal(args.window_id, 8);
+			assert.ok(args.window_id === 8 || args.window_id === 9);
 			data = { snapshot_id: "s" + ++count, elements: [] };
 		}
 		if (name === "click") {
@@ -35,6 +47,11 @@ if (process.argv[2] === "fake") {
 		assert.equal((await driver.observe(target)).snapshot_id, "s1");
 		assert.equal((await driver.observe(target, { wait: true })).snapshot_id, "s2");
 		assert.equal((await driver.perform(target, { op: "click", token: "s2:1" })).effect, "refused");
+		const localized = await driver.discoverTarget({ app: "TextEdit" });
+		assert.equal(localized.app, "TextEdit");
+		assert.equal(localized.displayApp, "텍스트 편집기");
+		assert.equal(localized.bundleId, "com.apple.TextEdit");
+		assert.equal((await driver.observe(localized)).snapshot_id, "s3");
 		await driver.endSession();
 	});
 	test("peeking or changing focus is harmless; stale tokens, edits and modals are not", () => {
@@ -50,5 +67,8 @@ if (process.argv[2] === "fake") {
 		assert.ok(!comparePreconditions(b, c));
 		assert.equal(evaluatePostcondition(c, { role: "button", name: "missing" }), "unknown");
 		assert.throws(() => projectObservation({ elements: [{ role: "AXSheet" }] }), /modal/);
+		assert.equal(projectObservation({ ...raw, truncated: false, elements_complete: false, returned_element_count: 15, total_element_count: 15 }).truncated, false);
+		assert.equal(projectObservation({ ...raw, truncated: false, elements_complete: false, returned_element_count: 10, total_element_count: 15 }).truncated, true);
+		assert.equal(projectObservation({ ...raw, truncated: false, elements_complete: false }).truncated, true);
 	});
 }

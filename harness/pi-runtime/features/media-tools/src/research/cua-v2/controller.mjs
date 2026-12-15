@@ -44,8 +44,10 @@ export function validatePlan(plan) {
 export function classifyAction(grant, control, step) {
 	if (!control.token || !grant.editDraft) return false;
 	// No arbitrary buttons or keyboard input. Only edit a local draft or select a tab.
-	if (step.op === "fill") return /^(AX)?TextArea$/i.test(control.role) && /^(TextEdit|Notepad|Notes)$/i.test(grant.app);
-	return step.op === "click" && /^(AX)?Tab$/i.test(control.role) && /^(TextEdit|Notepad|Notes)$/i.test(grant.app);
+	const allowedApp = /^(TextEdit|Notepad|Notes)$/i.test(grant.app ?? "") || /^com\.apple\.(TextEdit|Notes)$/i.test(grant.bundleId ?? "");
+	if (!allowedApp) return false;
+	if (step.op === "fill") return /^(AX)?TextArea$/i.test(control.role);
+	return step.op === "click" && /^(AX)?Tab$/i.test(control.role);
 }
 
 export function createController({ grant, driver, target, lease, checkpoint, emitProgress = () => {}, signal,
@@ -111,8 +113,11 @@ export function createController({ grant, driver, target, lease, checkpoint, emi
 			emitProgress("verifying", index + 1, plan.steps.length);
 			state = fresh;
 			const post = await read(planSignal);
-			const expected = { role: control.role, name: control.name, value: step.op === "fill" ? step.text : "1" };
-			if (response.effect === "partial" || post.truncated || evaluatePostcondition(post, expected) !== "satisfied") throw new Error("Unverified delivery");
+			const expectedValue = step.op === "fill" ? step.text : "1";
+			const verified = evaluatePostcondition(post, { role: control.role, name: control.name, value: expectedValue }) === "satisfied"
+				|| (step.op === "fill" && control.name === control.value
+					&& evaluatePostcondition(post, { role: control.role, name: step.text, value: expectedValue }) === "satisfied");
+			if (response.effect === "partial" || post.truncated || !verified) throw new Error("Unverified delivery");
 			state = post;
 			lastVerified = action;
 			record(null);

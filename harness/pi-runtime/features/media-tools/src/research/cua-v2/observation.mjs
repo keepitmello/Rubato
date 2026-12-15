@@ -14,7 +14,9 @@ export function projectObservation(raw, previous) {
 			value: e.value == null ? undefined : String(e.value), parent: e.parent_index,
 			token: token?.startsWith(raw.snapshot_id + ":") ? token : null });
 	}
-	return { generation, id: "o" + generation, controls, truncated: !!raw.truncated || raw.elements_complete === false };
+	const countsKnown = Number.isInteger(raw.total_element_count) && Number.isInteger(raw.returned_element_count);
+	const incomplete = raw.elements_complete === false && (!countsKnown || raw.returned_element_count < raw.total_element_count);
+	return { generation, id: "o" + generation, controls, truncated: !!raw.truncated || incomplete };
 }
 
 export function resolveReference(state, observation, ref) {
