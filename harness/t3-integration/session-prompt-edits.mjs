@@ -34,28 +34,6 @@ export const sessionPromptEdits = {
       'import { rubatoSessionPromptRouteLayer } from "./RubatoSessionPrompt.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoSessionPromptRouteLayer,\n'],
   ],
-  // The send path moved out of ChatView into useComposerSend.ts.
-  'apps/web/src/components/chat/useComposerSend.ts': [
-    ['import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";\n',
-      'import { prepareRubatoSessionPrompt } from "./RubatoSessionPrompt";\n'],
-    ['    let turnStartSucceeded = false;\n', [
-      '    // A Rubato draft opened on another system prompt hands it over before the session exists.',
-      '    if (failure === null && isLocalDraftThread) {',
-      '      const sessionPromptResult = await settlePromise(() =>',
-      '        prepareRubatoSessionPrompt({',
-      '          environmentId,',
-      '          draftKey: draftId,',
-      '          threadId: threadIdForSend,',
-      '          instanceId: threadCreateModelSelection.instanceId,',
-      '        }),',
-      '      );',
-      '      if (sessionPromptResult._tag === "Failure") {',
-      '        failure = sessionPromptResult;',
-      '      }',
-      '    }',
-      '',
-    ].join('\n')],
-  ],
   // `/<prompt name>` is a built-in like /model: chosen in the menu, it never reaches the agent.
   'apps/web/src/composer-logic.ts': [
     ['export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";',

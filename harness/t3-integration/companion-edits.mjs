@@ -96,16 +96,6 @@ export const companionEdits = {
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoExternalCompanionRouteLayer } from "./RubatoExternalCompanion.ts";\nimport { rubatoCompanionRouteLayer } from "./RubatoCompanion.ts";\nimport { rubatoCompanionModelRouteLayer } from "./RubatoCompanionModel.ts";\nimport { rubatoCompanionRewindRouteLayer } from "./RubatoCompanionRewind.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoExternalCompanionRouteLayer,\n    rubatoCompanionRouteLayer,\n    rubatoCompanionModelRouteLayer,\n    rubatoCompanionRewindRouteLayer,\n'],
   ],
-  // Segno keeps its name: its first message does not title its thread (T3 titles a thread with no
-  // messages from the first one it sends, and the Pi adapter mirrors that title into the engine).
-  // v0.1.11 starts the turn in useComposerSend.ts, so the suppression sits there.
-  'apps/web/src/components/chat/useComposerSend.ts': [
-    ['          modelSelection: ctxSelectedModelSelection,\n          titleSeed: title,\n          runtimeMode,\n          interactionMode: DEFAULT_INTERACTION_MODE,\n',
-      '          ...(isCompanionThread(threadIdForSend) ? {} : { modelSelection: ctxSelectedModelSelection, titleSeed: title }),\n          runtimeMode,\n          interactionMode: DEFAULT_INTERACTION_MODE,\n',
-      'replace'],
-    ['import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";\n',
-      'import { isCompanionThread } from "../../state/rubatoCompanion";\n'],
-  ],
   // A model picked in a companion's room applies at once, not at the next send: the companion
   // works on its own between messages (applyCompanionModel, user item bceb5547). v0.1.11 keeps the
   // picker's handler in useComposerSelection.ts.

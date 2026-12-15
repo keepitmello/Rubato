@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-// Chat tables take the chat width and wrap their cells (chat-table-edits.mjs).
+// Chat tables take the chat width and wrap their cells (index-css-edits.mjs).
 const applied = (relative) => readFile(path.join(process.env.T3_SOURCE, relative), 'utf8');
 const rule = (css, selector) => {
   const start = css.indexOf(`${selector} {`);

@@ -63,43 +63,12 @@ const svgFigureBranch = `    if (language === "svg") {
     }
 `;
 
-const replyVisualsCss = `/* Rubato: a reply's own drawing and its coloured words (reply-visuals-edits.mjs). */
-.chat-markdown .rubato-svg-figure svg {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  color: inherit;
-  font-family: inherit;
-  overflow: visible;
-}
-
-.chat-markdown span[data-tone] {
-  font-weight: 600;
-}
-
-.chat-markdown span[data-tone="good"] {
-  color: var(--success-foreground);
-}
-
-.chat-markdown span[data-tone="warn"] {
-  color: var(--warning-foreground);
-}
-
-.chat-markdown span[data-tone="bad"] {
-  color: var(--destructive-foreground);
-}
-
-`;
-
 export const replyVisualsEdits = {
   'apps/web/src/components/ChatMarkdown.tsx': [
     ['import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";\n',
       'import { RubatoSvgFigure, rubatoSvgFigureMarkup } from "./chat/RubatoSvgFigure";\n' +
       'import { isRubatoHtmlPreviewFence, RubatoHtmlPreview } from "./chat/RubatoHtmlPreview";\n'],
     ['    if (language === "mermaid") {\n      return (\n        <MarkdownMermaidCodeBlock', svgFigureBranch],
-  ],
-  'apps/web/src/index.css': [
-    ['/* Markdown assumes inline images — GitHub comments lay button images out in a row — and the', replyVisualsCss],
   ],
   'packages/shared/src/markdownHast.ts': [
     ['    span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],\n',

@@ -20,7 +20,6 @@ export const windowMaterialOverlays = [
   'apps/desktop/src/rubatoWindowMaterialPreload.ts',
   'apps/web/src/rubatoWindowMaterial.ts',
   'apps/web/src/rubatoInlinePanelMarkers.ts',
-  'apps/web/src/rubatoWindowMaterial.css',
   'apps/web/src/components/settings/RubatoSidebarMaterialRow.tsx',
 ];
 
@@ -168,12 +167,6 @@ export const windowMaterialEdits = {
         '',
       ].join('\n'),
     ],
-  ],
-  // Right after @import "./rubatoPolish.css" and BEFORE @property --resizable-width
-  // (CSS spec ignores @import after any @property rule). Anchored on the @property
-  // comment rather than polish's import so apply --remove undoes cleanly.
-  'apps/web/src/index.css': [
-    ['\n/* Resizing changes this value every frame. Only width consumers opt into inheriting it. */\n', '@import "./rubatoWindowMaterial.css";\n'],
   ],
   'apps/web/src/routes/__root.tsx': [
     [

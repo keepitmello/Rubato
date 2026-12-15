@@ -22,9 +22,6 @@ export const draftThreadIdOverlays = [
   'apps/web/src/hooks/useRubatoStaleDraftSweep.test.ts',
 ];
 
-export const DRAFT_THREAD_ID_IN_USE_MESSAGE =
-  "This draft's thread had already started, so it got a new thread. Send again.";
-
 export const draftThreadIdEdits = {
   // On each connection the app asks which unsent drafts point at a thread that already
   // exists and gives those a fresh id, so the first send after an update does not fail either.
@@ -104,51 +101,6 @@ export const draftThreadIdEdits = {
         + '        assert.equal(duplicate._tag, "ThreadLaunchError");\n'
         + '        if (duplicate._tag !== "ThreadLaunchError") return;\n'
         + '        assert.isTrue(launchThreadIdInUse(duplicate));\n',
-      'replace',
-    ],
-  ],
-  'apps/web/src/components/chat/useComposerSend.ts': [
-    [
-      'import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";\n',
-      'import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";\n'
-        + 'import {\n  threadIdAfterFailedDraftLaunch,\n  wasLaunchThreadIdInUse,\n} from "./rubatoDraftThreadIdInUse";\n',
-      'replace',
-    ],
-    [
-      '        const failureError = squashAtomCommandFailure(failure);\n'
-        + '        restoreFailedDraftThread(\n'
-        + '          draftId,\n'
-        + '          draftThread,\n'
-        + '          wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)\n'
-        + '            ? newThreadId()\n'
-        + '            : threadIdForSend,\n'
-        + '        );\n',
-      '        // Rubato: a draft whose id another thread holds takes a fresh one (draft-thread-id-edits.mjs).\n'
-        + '        const failureError = squashAtomCommandFailure(failure);\n'
-        + '        restoreFailedDraftThread(\n'
-        + '          draftId,\n'
-        + '          draftThread,\n'
-        + '          threadIdAfterFailedDraftLaunch({\n'
-        + '            error: failureError,\n'
-        + '            bootstrapThreadDeleted:\n'
-        + '              wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError),\n'
-        + '            threadId: threadIdForSend,\n'
-        + '            mint: newThreadId,\n'
-        + '          }),\n'
-        + '        );\n',
-      'replace',
-    ],
-    [
-      '        setThreadError(\n'
-        + '          threadIdForSend,\n'
-        + '          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),\n'
-        + '        );\n',
-      '        setThreadError(\n'
-        + '          threadIdForSend,\n'
-        + '          wasLaunchThreadIdInUse(error)\n'
-        + `            ? m(msg(${JSON.stringify(DRAFT_THREAD_ID_IN_USE_MESSAGE)}))\n`
-        + '            : (thrownErrorMessage(error, m) ?? m(msg("Failed to send message."))),\n'
-        + '        );\n',
       'replace',
     ],
   ],

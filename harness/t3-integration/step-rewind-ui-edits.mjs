@@ -212,20 +212,4 @@ export const stepRewindUiEdits = {
       '  });',
       ''), 'replace'],
   ],
-  // A rewind to a tool step waiting for this message lands before it is sent.
-  'apps/web/src/components/chat/useComposerSend.ts': [
-    ['import { msg } from "gt-react";\n',
-      'import { msg } from "gt-react";\nimport { landRubatoStepRewind } from "./RubatoStepRewind";\n', 'replace'],
-    [lines(
-      '      return;',
-      '    }',
-      '    // Where side chats are unavailable, `/side` text can still be a literal answer.',
-      ''), lines(
-      '      return;',
-      '    }',
-      '    // Rubato: a rewind to a tool step waiting for this message lands first.',
-      '    if (!(await landRubatoStepRewind(routeThreadKey))) return;',
-      '    // Where side chats are unavailable, `/side` text can still be a literal answer.',
-      ''), 'replace'],
-  ],
 };
