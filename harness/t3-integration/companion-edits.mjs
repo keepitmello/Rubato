@@ -96,39 +96,6 @@ export const companionEdits = {
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoExternalCompanionRouteLayer } from "./RubatoExternalCompanion.ts";\nimport { rubatoCompanionRouteLayer } from "./RubatoCompanion.ts";\nimport { rubatoCompanionModelRouteLayer } from "./RubatoCompanionModel.ts";\nimport { rubatoCompanionRewindRouteLayer } from "./RubatoCompanionRewind.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoExternalCompanionRouteLayer,\n    rubatoCompanionRouteLayer,\n    rubatoCompanionModelRouteLayer,\n    rubatoCompanionRewindRouteLayer,\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "project-grouping",\n',
-      [
-        '  {',
-        '    id: "rubato-show-companion-leads",',
-        '    title: "Show companion-created threads",',
-        '    to: "/settings/general",',
-        '    searchTerms: ["sidebar visibility hide companion work 사이드바 숨기기 컴패니언 작업"],',
-        '  },',
-        '',
-      ].join('\n')],
-    ['  | "/settings/chat"\n', '  | "/settings/companion"\n'],
-    ['  "/settings/chat": msg("Chat"),\n', '  "/settings/companion": msg("Companion"),\n'],
-    ['  "/settings/chat": null,\n', '  "/settings/companion": null,\n'],
-    ['  {\n    id: "rubato-title-models",\n',
-      [
-        '  {',
-        '    id: "rubato-companion",',
-        '    title: "Companion",',
-        '    to: "/settings/companion",',
-        '    searchTerms: ["segno companion always on assistant heartbeat daily report prompt soul 세뇨 컴패니언 하트비트 데일리 리포트"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
-  'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['import { scrollToSettingsTarget } from "./settingsLayout";\n',
-      'import { RubatoSegnoIcon } from "../sidebar/RubatoSegnoIcon";\n'],
-    ['  "/settings/chat": MessageSquareTextIcon,\n', '  "/settings/companion": RubatoSegnoIcon,\n'],
-  ],
-  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/phone",\n', '  "/settings/companion",\n'],
-  ],
   // Segno keeps its name: its first message does not title its thread (T3 titles a thread with no
   // messages from the first one it sends, and the Pi adapter mirrors that title into the engine).
   // v0.1.11 starts the turn in useComposerSend.ts, so the suppression sits there.

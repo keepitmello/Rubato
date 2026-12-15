@@ -21,18 +21,6 @@ export const voiceEdits = {
       '    "./rubatoLiveDictation": {\n      "types": "./src/rubatoLiveDictation.ts",\n      "import": "./src/rubatoLiveDictation.ts"\n    },\n'],
   ],
   // Settings › Voice › Voice input (settings/RubatoVoiceSettings.tsx), found by search.
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "project-grouping",\n',
-      [
-        '  {',
-        '    id: "rubato-voice",',
-        '    title: "Voice input",',
-        '    to: "/settings/voice",',
-        '    searchTerms: ["voice dictation microphone speech to text stt transcription openai api key whisper shortcut 음성 입력 받아쓰기 마이크 전사 키"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoVoiceRouteLayer } from "./RubatoVoice.ts";\n'],
     ['    DeviceHubProxy.layer,\n', '    rubatoVoiceRouteLayer,\n'],

@@ -41,8 +41,8 @@ test('the ring keeps v0.1.0\'s setting: off unless turned on, switched from Sett
   const labs = await applied('apps/web/src/components/settings/LabsSettingsPanel.tsx');
   assert.match(labs, /<RubatoContextRingRow \/>/);
   assert.match(labs, /checked=\{settings\.contextWindowMeterEnabled\}/);
-  const search = await applied('apps/web/src/components/settings/settingsSearch.ts');
-  assert.match(search, /id: "legacy-context-window-indicator",\n\s+title: msg\("Context window indicator \(legacy\)"\),\n\s+to: "\/settings\/labs",/);
+  const registry = await applied('apps/web/src/components/settings/rubatoSettingsRegistry.ts');
+  assert.match(registry, /id: "legacy-context-window-indicator",\n\s+title: msg\("Context window indicator \(legacy\)"\),\n\s+to: "\/settings\/labs",/);
 });
 
 test('Restore defaults lists the ring and turns it off again', skip, async () => {

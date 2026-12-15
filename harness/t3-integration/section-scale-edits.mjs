@@ -45,17 +45,4 @@ export const sectionScaleEdits = {
       '      <TypographySection />\n      <RubatoSectionSizesSection />\n    </SettingsPageContainer>\n',
       'replace'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "prompt-font",\n',
-      [
-        '  {',
-        '    // Rubato: per-part sizes (section-scale-edits.mjs).',
-        '    id: "section-sizes",',
-        '    title: "Section sizes",',
-        '    to: "/settings/appearance",',
-        '    searchTerms: ["scale zoom size bigger smaller rail recent cards tabs messages sidebar home"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
 };

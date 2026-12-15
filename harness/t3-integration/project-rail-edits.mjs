@@ -202,17 +202,4 @@ export const projectRailEdits = {
         + '  // Rubato: how many threads the Recent box shows (project-rail-edits.mjs).\n'
         + '  rubatoRecentLimit: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(5))),\n'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  {\n    id: "project-grouping",\n',
-      [
-        '  {',
-        '    // Rubato: the project row on the new-thread screen (project-rail-edits.mjs).',
-        '    id: "rubato-home-projects",',
-        '    title: "Projects on the new-thread screen",',
-        '    to: "/settings/projects",',
-        '    searchTerms: ["home new thread draft project tabs recent threads list bottom row 새 스레드 프로젝트 목록 세션"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
 };

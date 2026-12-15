@@ -357,6 +357,7 @@
     "apps/desktop/src/app/DesktopAppActivation.ts": "b19fa0a9645e88e337bc56f0a3a1c0c0c969ce532804736bcd677745917cb987",
     "apps/desktop/src/app/DesktopStartupRecovery.ts": "6f5e45106881bae577bc5db83a1b16e0f95e10cdd1dfc3c9243b80adb3255bdc",
     "packages/contracts/src/managedPolicy.ts": "f150d113061d26144bed41618041ad497e75b16c4091e32ce532ebcda17e3d3a",
-    "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx": "8f1fef50cea68a9db8d5ac452bd65c6d4ad164ffbb4e09ca691eec46f42327b4"
+    "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx": "8f1fef50cea68a9db8d5ac452bd65c6d4ad164ffbb4e09ca691eec46f42327b4",
+    "apps/web/src/components/settings/ThemeImportDialog.tsx": "27a63fe98813f1ecda9c02fb500a28d96e61cfdb5c62b9080dc22a3032a79d54"
   }
 }

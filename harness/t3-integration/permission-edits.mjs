@@ -84,39 +84,7 @@ export const permissionEdits = {
       '<header>${escapeHtml(m(msg("↑ Drag Rubato into the list above")))}</header>\n<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag Rubato to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">Rubato</button>',
       'replace'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  | "/settings/snap-shot"\n  | "/settings/providers"',
-      '  | "/settings/snap-shot"\n  | "/settings/permissions"\n  | "/settings/providers"',
-      'replace'],
-    ['  "/settings/snap-shot": msg("SnapShots"),\n',
-      '  "/settings/snap-shot": msg("SnapShots"),\n  "/settings/permissions": msg("Permissions & Computer Use"),\n',
-      'replace'],
-    ['  "/settings/snap-shot": null,\n',
-      '  "/settings/snap-shot": null,\n  "/settings/permissions": null,\n',
-      'replace'],
-    ['  {\n    id: "snap-shot-enabled",',
-      [
-        '  {',
-        '    id: "rubato-permissions",',
-        '    title: "Permissions & Computer Use",',
-        '    to: "/settings/permissions",',
-        '    searchTerms: ["permissions privacy screen recording accessibility full disk access automation computer use cua driver background services launchd scheduler remote hub 화면 기록 손쉬운 사용 전체 디스크 자동화 권한 컴퓨터 유즈 백그라운드 서비스 예약"],',
-        '    desktopOnly: true,',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
   // The page has no sidebar entry (General links to it, settings-layout-edits.mjs), but the
   // icon table covers every settings path. Upstream already imports ShieldCheckIcon, and the
   // search item's macOnly flag hides the result off macOS.
-  'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    ['  "/settings/snap-shot": SnapShotIcon,\n',
-      '  "/settings/snap-shot": SnapShotIcon,\n  "/settings/permissions": ShieldCheckIcon,\n',
-      'replace'],
-  ],
-  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/snap-shot",\n  "/settings/connections",\n',
-      '  "/settings/snap-shot",\n  "/settings/permissions",\n  "/settings/connections",\n',
-      'replace'],
-  ],
 };

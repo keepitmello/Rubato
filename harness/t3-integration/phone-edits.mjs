@@ -345,26 +345,4 @@ export const phoneEdits = {
         + '      expect((yield* sessions.verify(editedToken)).scopes).toEqual(rubatoRestored);\n',
       'replace'],
   ],
-  'apps/web/src/components/settings/settingsSearch.ts': [
-    ['  | "/settings/archived";\n', '  | "/settings/phone"\n'],
-    ['  "/settings/archived": msg("Archive"),\n', '  "/settings/phone": msg("Phone"),\n'],
-    ['  "/settings/archived": "project-defaults",\n', '  "/settings/phone": null,\n'],
-    ['  {\n    id: "rubato-scheduled-tasks",',
-      [
-        '  {',
-        '    id: "rubato-phone",',
-        '    title: "Phone",',
-        '    to: "/settings/phone",',
-        '    searchTerms: ["phone android apk mobile tailscale qr pair 핸드폰 휴대폰 안드로이드 연결"],',
-        '  },',
-        '',
-      ].join('\n')],
-  ],
-  'apps/web/src/components/settings/SettingsSidebarNav.tsx': [
-    // No import edit for SmartphoneIcon: v0.1.11's nav imports it already.
-    ['  "/settings/scheduled-tasks": CalendarClockIcon,\n', '  "/settings/phone": SmartphoneIcon,\n'],
-  ],
-  'apps/web/src/components/settings/SettingsScopeSentence.tsx': [
-    ['  "/settings/about",\n  "/settings/open-source-licenses",\n]);', '  "/settings/phone",\n'],
-  ],
 };
