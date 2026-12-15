@@ -208,14 +208,17 @@ function patchAgentSessionRuntime(source) {
             return "handled";
         let expandedText = this._expandSkillCommand(processedInput.text);
         expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+        let disposition = "queued";
         if (behavior === "steer") {
-            await this._queueSteer(expandedText, processedInput.images, processedInput.inputId);
+            if ((await this._queueSteer(expandedText, processedInput.images, processedInput.inputId)) === "started") {
+                disposition = "started";
+            }
         }
         else {
             await this._queueFollowUp(expandedText, processedInput.images, processedInput.inputId);
         }
-        await this._emitInputDisposition(processedInput.inputId, "queued");
-        return "queued";
+        await this._emitInputDisposition(processedInput.inputId, disposition);
+        return disposition;
     }`,
     "queue-user-input-lifecycle",
   );
@@ -228,14 +231,17 @@ function patchAgentSessionRuntime(source) {
                 await this._queueSteer(expandedText, currentImages);
             }
             preflightResult?.("queued");`,
-    `            if (options.streamingBehavior === "followUp") {
+    `            let disposition = "queued";
+            if (options.streamingBehavior === "followUp") {
                 await this._queueFollowUp(expandedText, currentImages, inputId);
             }
             else {
-                await this._queueSteer(expandedText, currentImages, inputId);
+                if ((await this._queueSteer(expandedText, currentImages, inputId)) === "started") {
+                    disposition = "started";
+                }
             }
-            await this._emitInputDisposition(inputId, "queued");
-            preflightResult?.("queued");`,
+            await this._emitInputDisposition(inputId, disposition);
+            preflightResult?.(disposition);`,
     "prompt-queued",
   );
   next = replaceOnce(

@@ -270,6 +270,43 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
   assert.equal(deliveredContexts.length, 3, "root, steer, and follow-up each reach the fake stream");
   assert.deepEqual(session.getSteeringMessages(), []);
   assert.deepEqual(session.getFollowUpMessages(), []);
+
+  // When _queueSteer delivers live into an active turn (e.g. AGY ACP) and returns "started",
+  // both prompt(streamingBehavior: "steer") and steer() must report "started" rather than "queued".
+  let releaseLive;
+  let signalLiveStarted;
+  const liveStarted = new Promise((resolveStarted) => {
+    signalLiveStarted = resolveStarted;
+  });
+  session.agent.streamFunction = () => {
+    const stream = new AssistantMessageEventStream();
+    const message = assistant();
+    stream.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });
+    releaseLive = () => stream.push({ type: "done", reason: "stop", message });
+    signalLiveStarted();
+    return stream;
+  };
+  const origQueueSteer = session._queueSteer.bind(session);
+  session._queueSteer = async () => "started";
+  const liveRoot = session.prompt("live-root");
+  await liveStarted;
+  const promptPreflights = [];
+  await session.prompt("live-steer-prompt", {
+    source: "rpc",
+    streamingBehavior: "steer",
+    preflightResult: (disposition) => promptPreflights.push(disposition),
+  });
+  const directSteerDisposition = await session.steer("live-steer-direct", undefined, { source: "rpc" });
+  assert.deepEqual(promptPreflights, ["started"]);
+  assert.equal(directSteerDisposition, "started");
+  const livePromptInput = observed.inputs.find((event) => event.text === "live-steer-prompt");
+  const liveDirectInput = observed.inputs.find((event) => event.text === "live-steer-direct");
+  assert.ok(livePromptInput && liveDirectInput);
+  assert.deepEqual(dispositionFor(livePromptInput.inputId).map((event) => event.disposition), ["started"]);
+  assert.deepEqual(dispositionFor(liveDirectInput.inputId).map((event) => event.disposition), ["started"]);
+  session._queueSteer = origQueueSteer;
+  releaseLive();
+  await liveRoot;
 });
 
 test("an input the app made after a restart keeps that on the stored message; a person's input carries no origin", async () => {

@@ -207,7 +207,10 @@ export function installAgyLiveUserSteer(runtime, getRoute = () => runtime?.[AGY_
       pendingRefresh = true;
       session._emit?.({ type: 'message_start', message });
       session._emit?.({ type: 'message_end', message });
-      return;
+      // Already delivered live into the active AGY turn (and message_start already emitted).
+      // Signal "started" so prompt()/steer() do not report "queued", which would leave this
+      // message stuck in T3's unreadSteers queue and teleport it below the next steer.
+      return 'started';
     }
     return originalQueueSteer(text, images, inputId);
   };
