@@ -120,3 +120,23 @@ test('a surviving orphan child fences new launches without killing processes by 
 	assert.deepEqual(calls, ['health_report', 'end_session']);
 	assert.ok(existsSync(ledger));
 });
+
+test('macOS starts with fixed cursor motion; unsupported settings retry the same session once', async t => {
+	for (const [platform, override, expected] of [['darwin', undefined, 30], ['darwin', '0', 30], ['darwin', '65', 65], ['win32']]) {
+		const starts = [];
+		const call = async (tool, args) => {
+			if (tool === 'start_session') {
+				starts.push(args);
+				if (override === '0' && starts.length === 1) throw new Error('unsupported cursor_motion');
+			}
+			return {};
+		};
+		const result = await withDesktop({ root: fixture(t), dir: fixture(t), timeoutMs: 3000, call,
+			platform, env: { RUBATO_CUA_GLIDE_MS: override } }, async session => ({ ok: true, session }));
+		const { session } = result;
+		assert.ok(result.ok);
+		assert.deepEqual(starts, expected ? [{ session, cursor_badge: { show_session_label: false },
+			cursor_motion: { timing: 'fixed', glide_duration_ms: expected, dwell_after_click_ms: 0, arc_size: 0, idle_hide_ms: 3000 } },
+			...(override === '0' ? [{ session }] : [])] : [{ session }]);
+	}
+});

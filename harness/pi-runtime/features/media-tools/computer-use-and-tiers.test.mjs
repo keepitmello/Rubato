@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -18,6 +18,7 @@ import {
 } from "./src/research/computer-use-config.mjs";
 import {
 	buildCuaWorkerSystemPrompt,
+	buildCuaWorkerUserPrompt,
 	buildWorkerEnv,
 	resolveCuaCanonicalSkill,
 } from "./src/research/cua-worker-run.mjs";
@@ -198,10 +199,6 @@ test("computer-use status service and parallel job session isolation work end-to
 
 		const readBack = readComputerUseSettings({ configPath, platform: "darwin" });
 		assert.equal(readBack.supported, true);
-
-		// Prompt embeds unique session label
-		const sysPrompt = buildCuaWorkerSystemPrompt("cua-alpha");
-		assert.match(sysPrompt, /"session":"cua-alpha"/);
 
 		if (process.platform === "darwin") {
 			const allocPath = join(dir, "agent-allocation.json");
@@ -463,7 +460,15 @@ test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps
 			env: { CUA_DRIVER_SKILL_PATH: skillFile },
 		});
 		assert.doesNotMatch(macPrompt, /cua-driver call <tool> --json/);
-		assert.match(macPrompt, /"session":"cua-test-1"/);
+		assert.equal(macPrompt, buildCuaWorkerSystemPrompt("cua-other", new Date(0), {
+			platform: "darwin", env: { CUA_DRIVER_SKILL_PATH: skillFile },
+		}));
+		assert.doesNotMatch(macPrompt, /cua-test-1|Local date\/time:/);
+		assert.ok(macPrompt.includes(readFileSync(skillFile, "utf8")));
+		const contract = macPrompt.split("## Cua Driver Canonical Guide")[0];
+		for (const rule of ['run_steps', 'observe:{}', 'query', 'max_elements', 'since:"latest"', 'post_action_wait:"none"', 'set_value', 'keychain']) {
+			assert.ok(contract.includes(rule), rule);
+		}
 		assert.match(macPrompt, /# Canonical Cua Skill/);
 		assert.match(macPrompt, /Use run_steps with observe/);
 		assert.match(macPrompt, /SecurityAgent/);
@@ -478,5 +483,13 @@ test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps
 		assert.match(winPrompt, /Windows computer-use worker/);
 		assert.match(winPrompt, /cua-driver\.exe/);
 		assert.match(winPrompt, /get_guide/);
-		assert.doesNotMatch(winPrompt, /CuaDriver\.app/);
+		assert.doesNotMatch(winPrompt, /CuaDriver\.app|post_action_wait/);
 	}));
+
+test("desktop user prompt carries only this job's session, local clock and task", () => {
+	const date = new Date(2026, 5, 12, 14, 37);
+	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+	const prompt = buildCuaWorkerUserPrompt("cua-alpha", "Read the title", date);
+	assert.match(prompt, /^## Desktop runtime\nSession label: cua-alpha\nLocal date\/time: .*2026.*14:37/);
+	assert.ok(prompt.endsWith(`(${tz})\n\nRead the title`));
+});

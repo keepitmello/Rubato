@@ -57,7 +57,30 @@ export function savePrivateJson(path, value) {
 export const uncertainResult = (detail) => ({ ok: false, code: "delivery_uncertain", delivery_uncertain: true,
 	error: ["Desktop delivery uncertain. Inspect the current application state before starting a new task. Do not replay the previous action.", detail].filter(Boolean).join(" ") });
 
-export async function withDesktop({ root, dir, timeoutMs, call }, run) {
+async function startSession(call, session, platform, env, signal) {
+	if (platform === "darwin") {
+		const glide = Number(env.RUBATO_CUA_GLIDE_MS);
+		try {
+			return await call("start_session", {
+				session,
+				cursor_badge: { show_session_label: false },
+				cursor_motion: {
+					timing: "fixed",
+					glide_duration_ms: Number.isInteger(glide) && glide > 0 && glide <= 5000 ? glide : 30,
+					dwell_after_click_ms: 0,
+					arc_size: 0,
+					idle_hide_ms: 3000,
+				},
+			});
+		} catch {
+			// start_session creates or returns the same label. Retry without optional visuals.
+			signal.throwIfAborted();
+		}
+	}
+	return call("start_session", { session });
+}
+
+export async function withDesktop({ root, dir, timeoutMs, call, platform = process.platform, env = process.env }, run) {
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	// Register before queuing: emergency Stop covers the active worker AND waiters.
 	// The tray never receives a job path or a command, just an opaque mailbox name.
@@ -108,7 +131,7 @@ export async function withDesktop({ root, dir, timeoutMs, call }, run) {
 		const owner = { session, pid: process.pid };
 		savePrivateJson(ledger, owner);
 		owned = true;
-		await call("start_session", { session, ...(process.platform === "darwin" && { cursor_badge: { show_session_label: false } }) });
+		await startSession(call, session, platform, env, signal);
 		signal.throwIfAborted();
 		forwardStop();
 		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
