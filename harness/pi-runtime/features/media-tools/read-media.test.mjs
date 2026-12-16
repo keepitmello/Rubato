@@ -19,10 +19,12 @@ import {
 	MEDIA_SHORT_SIDE,
 	VIDEO_MIME_TYPE,
 	VIDEO_OMITTED_TEXT,
+	hearsAudio,
 	installVideoLimit,
 	limitRequestVideos,
 	mediaKind,
 	readMediaFile,
+	supportsMediaKind,
 	watchesMedia,
 } from "./src/read-media/index.mjs";
 
@@ -35,6 +37,11 @@ const gemini = (api = "google-vertex", id = "gemini-3.8-flash") => ({
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_048_576, maxTokens: 65_536,
 });
 const claude = { ...gemini("anthropic-messages", "claude-opus-5-5"), provider: "anthropic" };
+const codex = (id = "gpt-6.3-astra", input = ["text", "image"]) => ({
+	...gemini("openai-codex-responses", id),
+	provider: "openai-codex",
+	input,
+});
 
 function ffprobe(path) {
 	return JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_format", "-of", "json", path], { encoding: "utf8" }));
@@ -84,6 +91,21 @@ test("only Gemini on the google-shared encoders watches media", () => {
 	assert.equal(watchesMedia(undefined), false);
 });
 
+test("OpenAI Codex Astra 6.3+ hears audio natively, older Codex models do not, and video stays Gemini-only", () => {
+	assert.equal(hearsAudio(codex("gpt-6.3-astra")), true);
+	assert.equal(supportsMediaKind(codex("gpt-6.3-astra"), "audio"), true);
+	assert.equal(supportsMediaKind(codex("gpt-6.3-astra"), "video"), false);
+	assert.equal(supportsMediaKind(codex("gpt-6.3-astra"), "pdf"), false);
+	assert.equal(hearsAudio(codex("gpt-6.4-astra")), true);
+	assert.equal(hearsAudio(codex("gpt-6-astra")), false);
+	assert.equal(hearsAudio(codex("gpt-6.2-astra")), false);
+	assert.equal(hearsAudio(codex("gpt-6.2-sol")), false);
+	assert.equal(hearsAudio(codex("gpt-6.1-terra")), false);
+	assert.equal(hearsAudio(codex("gpt-6-luna")), false);
+	assert.equal(hearsAudio(codex("custom-model", ["text", "image", "audio"])), true);
+	assert.equal(hearsAudio(claude), false);
+});
+
 test("video is re-encoded to 1 fps, capped short side and mono audio", async (t) => {
 	const { dir, video } = fixtures(t);
 	const { content } = await readMediaFile(video, gemini());
@@ -111,13 +133,54 @@ test("offset and limit are seconds and the clip says where it starts", async (t)
 	await assert.rejects(readMediaFile(video, gemini(), { offset: 10 }), /beyond the end/);
 });
 
-test("audio is re-encoded to mono mp3", async (t) => {
+test("audio re-encoding preserves stereo channels and higher bitrate", async (t) => {
 	const { dir, audio } = fixtures(t);
 	const { content } = await readMediaFile(audio, gemini());
 	assert.equal(content[1].mimeType, AUDIO_MIME_TYPE);
 	const probe = decode(content[1], dir, "out.mp3");
 	assert.equal(probe.streams[0].codec_name, "mp3");
-	assert.equal(probe.streams[0].channels, 1);
+	assert.equal(probe.streams[0].channels, 2);
+	assert.ok(Number(probe.streams[0].bit_rate) >= 128_000, `bit_rate=${probe.streams[0].bit_rate}`);
+});
+
+test("full mp3 and ogg files pass through original bytes without re-encoding for Astra 6.3", async (t) => {
+	const { dir, audio } = fixtures(t);
+	const mp3 = join(dir, "track.mp3");
+	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", audio, "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", mp3]);
+	const expectedBytes = readFileSync(mp3);
+
+	const { content } = await readMediaFile(mp3, codex("gpt-6.3-astra"));
+	assert.equal(content.length, 2);
+	assert.match(content[0].text, /Read audio file \[audio\/mp3\] track\.mp3.*original audio passthrough/);
+	assert.equal(content[1].mimeType, "audio/mp3");
+	assert.deepEqual(Buffer.from(content[1].data, "base64"), expectedBytes);
+
+	const ogg = join(dir, "base.ogg");
+	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", audio, "-ac", "2", "-c:a", "libopus", ogg]);
+	const expectedOgg = readFileSync(ogg);
+	const oggRes = await readMediaFile(ogg, codex("gpt-6.3-astra"));
+	assert.equal(oggRes.content[1].mimeType, "audio/ogg");
+	assert.deepEqual(Buffer.from(oggRes.content[1].data, "base64"), expectedOgg);
+});
+
+test("audio supports fractional-second slicing with millisecond timestamps in the header", async (t) => {
+	const { dir, audio } = fixtures(t);
+	const { content } = await readMediaFile(audio, codex("gpt-6.3-astra"), { offset: 0.5, limit: 1.25 });
+	assert.equal(content.length, 2);
+	assert.match(content[0].text, /0:00\.500–0:01\.750 of 0:03\.000/);
+	assert.match(content[0].text, /Timestamps in this clip start at 0:00\.000, which is 0:00\.500 in the file\./);
+	assert.match(content[0].text, /Use offset=1\.75 to continue/);
+	const probe = decode(content[1], dir, "slice.mp3");
+	assert.equal(probe.streams[0].channels, 2);
+	const dur = Number.parseFloat(probe.format.duration);
+	assert.ok(dur > 1.0 && dur < 1.5, `slice duration=${dur}s`);
+});
+
+test("Astra 6.3 refuses video with a clear note that it supports audio, not native video", async (t) => {
+	const { video } = fixtures(t);
+	const { content } = await readMediaFile(video, codex("gpt-6.3-astra"));
+	assert.equal(content.length, 1);
+	assert.match(content[0].text, /openai-codex\/gpt-6\.3-astra supports native audio input, not native video/);
 });
 
 test("models without media input get a note instead of bytes", async (t) => {
@@ -233,7 +296,7 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 	const { convertMessages } = await import(pathToFileURL(join(staged["@earendil-works/pi-ai"].dir, "dist/api/google-shared.js")).href);
 
 	const read = createReadToolDefinition(dir);
-	assert.match(read.description, /Video and audio files/);
+	assert.match(read.description, /OpenAI Codex Astra 6\.3\+: audio/);
 	const model = gemini("google-vertex", "gemini-4-argon");
 	const watched = await read.execute("call-1", { path: "clip.MOV" }, undefined, undefined, { cwd: dir, model });
 	assert.equal(watched.content[1].mimeType, VIDEO_MIME_TYPE);
@@ -292,4 +355,56 @@ test("PDF files are returned directly as application/pdf for Gemini models and r
 	const denied = await readMediaFile(pdfPath, claude);
 	assert.equal(denied.content.length, 1);
 	assert.match(denied.content[0].text, /anthropic\/claude-opus-5-5 cannot take PDF input/);
+});
+
+test("staged read + openai-responses-shared sends audio as input_audio in tool results and user turns", async (t) => {
+	const { dir, audio } = fixtures(t);
+	const scratch = mkdtempSync(join(tmpdir(), "read-media-openai-stage-"));
+	t.after(() => rmSync(scratch, { recursive: true, force: true }));
+	const outputRoot = join(scratch, "engine");
+	await stagePiRuntime({ sourceRoot: runtimeRoot, outputRoot, features: [toolExecutionFeature, parityGapsFeature, feature] });
+	const staged = packages(outputRoot);
+	const { createReadToolDefinition } = await import(pathToFileURL(join(staged["@earendil-works/pi-coding-agent"].dir, "dist/core/tools/read.js")).href);
+	const { convertResponsesMessages } = await import(pathToFileURL(join(staged["@earendil-works/pi-ai"].dir, "dist/api/openai-responses-shared.js")).href);
+
+	const read = createReadToolDefinition(dir);
+	const model = codex("gpt-6.3-astra");
+	const heard = await read.execute("call-a", { path: "voice.wav", offset: 0.25, limit: 1.5 }, undefined, undefined, { cwd: dir, model });
+	assert.equal(heard.content.length, 2);
+	assert.equal(heard.content[1].mimeType, AUDIO_MIME_TYPE);
+
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+	const context = {
+		messages: [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "listen" },
+					{ type: "image", data: heard.content[1].data, mimeType: AUDIO_MIME_TYPE },
+					{ type: "image", data: png, mimeType: "image/png" },
+				],
+				timestamp: 1,
+			},
+			{
+				role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: 2,
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				content: [
+					{ type: "toolCall", id: "call_a|fc_a", name: "read", arguments: { path: "voice.wav", offset: 0.25, limit: 1.5 } },
+				],
+			},
+			{ role: "toolResult", toolCallId: "call_a|fc_a", toolName: "read", content: heard.content, isError: false, timestamp: 3 },
+		],
+	};
+	const converted = convertResponsesMessages(model, context, new Set(["openai-codex"]));
+	const userMsg = converted.find((m) => m.role === "user");
+	assert.equal(userMsg.content[1].type, "input_audio");
+	assert.match(userMsg.content[1].audio_url, /^data:audio\/mp3;base64,/);
+	assert.equal(userMsg.content[2].type, "input_image");
+	assert.match(userMsg.content[2].image_url, /^data:image\/png;base64,/);
+
+	const toolOut = converted.find((m) => m.type === "function_call_output");
+	assert.ok(Array.isArray(toolOut.output));
+	assert.equal(toolOut.output[0].type, "input_text");
+	assert.equal(toolOut.output[1].type, "input_audio");
+	assert.match(toolOut.output[1].audio_url, /^data:audio\/mp3;base64,/);
 });

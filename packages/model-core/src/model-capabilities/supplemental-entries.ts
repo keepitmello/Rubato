@@ -102,7 +102,7 @@ export const SUPPLEMENTAL_MODEL_CAPABILITIES: Record<string, ModelCapabilitiesSn
 		temperature: false,
 		toolCall: true,
 		modalities: {
-			input: ["text", "image"],
+			input: ["text", "image", "audio"],
 			output: ["text"],
 		},
 		limit: {

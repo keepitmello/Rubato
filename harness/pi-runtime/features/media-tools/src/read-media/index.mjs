@@ -20,6 +20,11 @@ import { basename, extname, join } from "node:path";
 const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".wmv", ".flv", ".3gp"]);
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".weba"]);
 const PDF_EXTENSIONS = new Set([".pdf"]);
+const PASSTHROUGH_AUDIO_MIMES = new Map([
+	[".mp3", "audio/mp3"],
+	[".ogg", "audio/ogg"],
+	[".oga", "audio/ogg"],
+]);
 
 /** APIs whose transport carries inline video and audio to Gemini (pi-ai google-shared and Rubato AGY ACP). */
 export const GEMINI_MEDIA_APIS = new Set([
@@ -30,11 +35,20 @@ export const GEMINI_MEDIA_APIS = new Set([
 	"rubato-companion-acp",
 ]);
 
+/** APIs whose transport carries inline audio via `input_audio` (`audio_url`) to OpenAI models. */
+export const OPENAI_AUDIO_APIS = new Set([
+	"openai-codex-responses",
+	"openai-responses",
+]);
+
+const OPENAI_AUDIO_MODEL_RE = /^gpt-(?:6\.(?:[3-9]|\d{2,})|[7-9]\d*(?:\.\d+)?)-astra\b/i;
+
 export const MEDIA_FPS = 1;
 /** Short side of re-encoded video frames, in pixels. */
 export const MEDIA_SHORT_SIDE = 1080;
 export const VIDEO_CRF = 26;
-export const AUDIO_BITRATE = "32k";
+export const AUDIO_BITRATE = "192k";
+export const VIDEO_AUDIO_BITRATE = "32k";
 /**
  * Encoded clip cap. Base64 adds a third, so a clip leaves room for history and tools
  * below request-budget.mjs's warning/stop lines. Request admission never trims old clips.
@@ -116,6 +130,19 @@ export function watchesMedia(model) {
 	return GEMINI_MEDIA_APIS.has(api) || api.startsWith("rubato-scheduled-acp-");
 }
 
+export function hearsAudio(model) {
+	if (watchesMedia(model)) return true;
+	if (!model || !OPENAI_AUDIO_APIS.has(String(model.api ?? ""))) return false;
+	if (Array.isArray(model.input) && model.input.includes("audio")) return true;
+	return OPENAI_AUDIO_MODEL_RE.test(String(model.id ?? ""));
+}
+
+export function supportsMediaKind(model, kind) {
+	if (kind === "audio") return hearsAudio(model);
+	if (kind === "video" || kind === "pdf") return watchesMedia(model);
+	return false;
+}
+
 export function isTimedMediaMimeType(mimeType) {
 	return typeof mimeType === "string" && /^(video|audio)\//i.test(mimeType);
 }
@@ -124,20 +151,24 @@ export function isNonImageMediaMimeType(mimeType) {
 	return typeof mimeType === "string" && (/^(video|audio)\//i.test(mimeType) || /^application\/pdf$/i.test(mimeType));
 }
 
-/** ffmpeg arguments that cut [start, start+duration) and re-encode it to what Gemini sees. */
+/** ffmpeg arguments that cut [start, start+duration) and re-encode it for model consumption. */
 export function encodeArgs({ input, output, kind, start, duration }) {
 	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
-	if (start > 0) args.push("-ss", String(start));
-	args.push("-i", input, "-t", String(duration));
 	if (kind === "audio") {
-		args.push("-vn", "-ac", "1", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE);
+		// Place -ss after -i for audio so fractional-second slices seek sample-accurately,
+		// and preserve original channel layout (stereo stays stereo) at higher bitrate.
+		args.push("-i", input);
+		if (start > 0) args.push("-ss", String(start));
+		args.push("-t", String(duration), "-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE);
 	} else {
+		if (start > 0) args.push("-ss", String(start));
+		args.push("-i", input, "-t", String(duration));
 		const side = MEDIA_SHORT_SIDE;
 		args.push(
 			"-map", "0:v:0", "-map", "0:a:0?",
 			"-vf", `fps=${MEDIA_FPS},scale='if(lt(iw,ih),min(${side},iw),-2)':'if(lt(iw,ih),-2,min(${side},ih))'`,
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", String(VIDEO_CRF), "-pix_fmt", "yuv420p",
-			"-ac", "1", "-c:a", "aac", "-b:a", AUDIO_BITRATE,
+			"-ac", "1", "-c:a", "aac", "-b:a", VIDEO_AUDIO_BITRATE,
 			"-movflags", "+faststart",
 		);
 	}
@@ -158,7 +189,16 @@ function run(command, args, signal) {
 	});
 }
 
-export function formatTime(seconds) {
+export function formatTime(seconds, { precise = false } = {}) {
+	if (precise) {
+		const totalMs = Math.max(0, Math.round(seconds * 1000));
+		const ms = String(totalMs % 1000).padStart(3, "0");
+		const whole = Math.floor(totalMs / 1000);
+		const h = Math.floor(whole / 3600);
+		const m = Math.floor((whole % 3600) / 60);
+		const s = String(whole % 60).padStart(2, "0");
+		return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}.${ms}` : `${m}:${s}.${ms}`;
+	}
 	const whole = Math.max(0, Math.round(seconds));
 	const h = Math.floor(whole / 3600);
 	const m = Math.floor((whole % 3600) / 60);
@@ -182,8 +222,14 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 	const kind = mediaKind(path);
 	if (!kind) return undefined;
 	const name = basename(path);
-	if (!watchesMedia(model)) {
+	if (!supportsMediaKind(model, kind)) {
 		const who = model?.id ? `${model.provider ?? ""}${model.provider ? "/" : ""}${model.id}` : "The current model";
+		if (kind === "audio") {
+			return { content: [text(`${name} is audio. ${who} cannot take audio input; Gemini models (Google AI Studio, Vertex AI, Antigravity) and OpenAI Codex Astra 6.3+ can.`)] };
+		}
+		if (kind === "video" && hearsAudio(model)) {
+			return { content: [text(`${name} is video. ${who} supports native audio input, not native video; Gemini models on Google AI Studio, Vertex AI or Antigravity can watch video.`)] };
+		}
 		const label = kind === "pdf" ? "a PDF" : kind;
 		const inputLabel = kind === "pdf" ? "PDF" : kind;
 		return { content: [text(`${name} is ${label}. ${who} cannot take ${inputLabel} input; Gemini models on Google AI Studio, Vertex AI or Antigravity can.`)] };
@@ -204,6 +250,32 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 		};
 	}
 
+	const isWholeFile = offset === undefined && limit === undefined;
+	const passthroughMime = kind === "audio" && isWholeFile
+		? PASSTHROUGH_AUDIO_MIMES.get(extname(String(path)).toLowerCase())
+		: undefined;
+	if (passthroughMime) {
+		const rawBytes = await readFile(path, { signal });
+		if (rawBytes.byteLength <= MEDIA_BYTE_LIMIT) {
+			let durationNote = "";
+			try {
+				const probed = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], signal);
+				const parsed = Number.parseFloat(probed.trim());
+				if (Number.isFinite(parsed) && parsed > 0) {
+					durationNote = `: 0:00.000–${formatTime(parsed, { precise: true })} of ${formatTime(parsed, { precise: true })}`;
+				}
+			} catch {
+				// Passthrough works even without ffprobe on PATH.
+			}
+			return {
+				content: [
+					text(`Read audio file [${passthroughMime}] ${name}${durationNote}, original audio passthrough (${formatMegabytes(rawBytes.byteLength)}).`),
+					{ type: "image", data: rawBytes.toString("base64"), mimeType: passthroughMime },
+				],
+			};
+		}
+	}
+
 	let duration;
 	try {
 		const probed = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], signal);
@@ -215,8 +287,10 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 	if (!Number.isFinite(duration) || duration <= 0) throw new Error(`ffprobe found no duration in ${name}`);
 
 	const start = Math.max(0, Number(offset) || 0);
-	if (start >= duration) throw new Error(`Offset ${start}s is beyond the end of ${name} (${formatTime(duration)})`);
-	const length = limit === undefined ? duration - start : Math.max(1, Number(limit) || 0);
+	const minLength = kind === "audio" ? 0.1 : 1;
+	const precise = kind === "audio" && (!isWholeFile || !Number.isInteger(start));
+	if (start >= duration) throw new Error(`Offset ${start}s is beyond the end of ${name} (${formatTime(duration, { precise })})`);
+	const length = limit === undefined ? duration - start : Math.max(minLength, Number(limit) || 0);
 	const end = Math.min(duration, start + length);
 
 	const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
@@ -229,7 +303,7 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 			throw new Error(`ffmpeg could not re-encode ${name}: ${String(error?.stderr || error?.message).trim()}`);
 		}
 		const bytes = await readFile(output);
-		const range = `${formatTime(start)}–${formatTime(end)} of ${formatTime(duration)}`;
+		const range = `${formatTime(start, { precise })}–${formatTime(end, { precise })} of ${formatTime(duration, { precise })}`;
 		if (bytes.byteLength > MEDIA_BYTE_LIMIT) {
 			const fits = Math.max(1, Math.floor(((end - start) * MEDIA_BYTE_LIMIT * 0.9) / bytes.byteLength));
 			return {
@@ -238,11 +312,14 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 		}
 		const mimeType = kind === "audio" ? AUDIO_MIME_TYPE : VIDEO_MIME_TYPE;
 		const shape = kind === "audio"
-			? `mono ${AUDIO_BITRATE}bps audio`
+			? `${AUDIO_BITRATE}bps audio (original channels preserved)`
 			: `${MEDIA_FPS} fps, short side up to ${MEDIA_SHORT_SIDE}px, mono audio`;
 		const lines = [`Read ${kind} file [${mimeType}] ${name}: ${range}, re-encoded to ${shape} (${formatMegabytes(bytes.byteLength)}).`];
-		if (start > 0) lines.push(`Timestamps in this clip start at 0:00, which is ${formatTime(start)} in the file.`);
-		if (end < duration) lines.push(`More follows. Use offset=${Math.floor(end)} to continue; offset and limit are seconds for ${kind}.`);
+		if (start > 0) lines.push(`Timestamps in this clip start at ${precise ? "0:00.000" : "0:00"}, which is ${formatTime(start, { precise })} in the file.`);
+		if (end < duration) {
+			const nextOffset = precise ? Number(end.toFixed(3)) : Math.floor(end);
+			lines.push(`More follows. Use offset=${nextOffset} to continue; offset and limit are seconds for ${kind}.`);
+		}
 		return {
 			content: [text(lines.join("\n")), { type: "image", data: bytes.toString("base64"), mimeType }],
 		};
