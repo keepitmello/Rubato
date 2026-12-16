@@ -151,7 +151,7 @@ function parseCliArgs(argv) {
 }
 
 export function buildWorkerEnv(baseEnv = process.env, platform = process.platform) {
-	const env = { ...baseEnv };
+	const env = { ...baseEnv, RUBATO_CONTEXT_MODE: "summary" };
 	const home = env.HOME ?? env.USERPROFILE ?? homedir();
 	if (!env.PI_CODING_AGENT_DIR) {
 		env.PI_CODING_AGENT_DIR = join(home, ".rubato-pi", "agent");
@@ -181,7 +181,17 @@ export function buildWorkerEnv(baseEnv = process.env, platform = process.platfor
 	return env;
 }
 
-function runPiCuaAttempt({
+// Local failure details only. Anonymous diagnostics never include this text.
+export function workerError(error, prompt = "") {
+	let message = error instanceof Error ? error.message : String(error);
+	if (prompt) message = message.replaceAll(prompt, "[task]");
+	return message.replace(/\x1b\[[0-9;]*m/g, "")
+		.replace(/(?:authorization|bearer|api[_-]?key|password|token|secret)["']?\s*[:=]?\s*(?:bearer\s+)?["']?[^\s,"']+/gi, "[credential]")
+		.replace(/https?:\/\/\S+|\S+@\S+|\bsk-[\w-]+|(?:[a-z]:[\\/]|\/)(?:Users|home)[\\/][^\s]+/gi, "[private]")
+		.trim().slice(-1500);
+}
+
+export function runPiCuaAttempt({
 	piCli,
 	workerEnv,
 	dir,
@@ -230,7 +240,7 @@ function runPiCuaAttempt({
 		let killTimer = null;
 
 		child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); progress(chunk); });
-		child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
+		child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString("utf8")).slice(-32768); });
 
 		const cleanup = workerProcessCleanup(child);
 		const onSignal = () => {
@@ -261,15 +271,14 @@ function runPiCuaAttempt({
 
 		child.once("error", (error) => {
 			detachSignals();
-			resolveAttempt({ ok: false, turns: 0, error: `Failed to start computer-use worker: ${error.message}` });
+			resolveAttempt({ ok: false, turns: 0, error: `Failed to start computer-use worker: ${workerError(error, prompt)}` });
 		});
 
 		child.once("close", (code, signal) => {
 			detachSignals();
 			if (stopped) cleanup("SIGKILL");
-			if (stderr.trim()) {
-				process.stderr.write(stderr);
-			}
+			const detail = workerError(stderr, prompt);
+			if (detail && code !== 0) process.stderr.write(`${detail}\n`);
 			if (timedOut) {
 				resolveAttempt({ ok: false, timedOut: true, error: `computer-use worker timed out after ${Math.round(timeoutMs / 1000)}s.` });
 				return;
@@ -289,8 +298,7 @@ function runPiCuaAttempt({
 				});
 				return;
 			}
-			const reason = parsed.error
-				|| stderr.trim().split(/\r?\n/).slice(-5).join("\n")
+			const reason = [parsed.error && workerError(parsed.error, prompt), detail].filter(Boolean).join("\n")
 				|| `computer-use worker exited with code ${code ?? "null"}${signal ? ` (${signal})` : ""}.`;
 			resolveAttempt({ ok: false, turns: parsed.turns, toolCalls: parsed.toolCalls, usage: parsed.usage, error: reason });
 		});
@@ -428,7 +436,7 @@ async function main() {
 		});
 		return;
 	}
-	fail(outcome.error || "computer-use worker failed.", {
+	fail(workerError(outcome.error || "computer-use worker failed.", prompt), {
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
@@ -440,5 +448,11 @@ async function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main();
+	main().catch(error => {
+		const result = { ok: false, backend: "cua", error: workerError(error) };
+		const { promptFile } = parseCliArgs(process.argv.slice(2));
+		if (promptFile && existsSync(dirname(promptFile))) saveWorkerResult(dirname(promptFile), result);
+		process.stdout.write(`${JSON.stringify(result)}\n`);
+		process.exitCode = 1;
+	});
 }

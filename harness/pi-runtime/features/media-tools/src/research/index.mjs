@@ -39,7 +39,7 @@ const computerUseParameters = Type.Object({
 		"main", "light",
 	)),
 	model: optionalString("Explicit provider/model ID override. Leave unset unless the user named a specific model; use 'tier' instead."),
-	continue_id: optionalString("Job ID of a previous computer_use run in this conversation to continue in the same worker session and CUA window context."),
+	continue_id: optionalString("Job ID of a completed computer_use run in this conversation. Resume the worker session and recheck the current desktop before acting."),
 	effort: Type.Optional(choiceDesc(
 		"Explicit thinking/effort override. Leave unset to follow the chosen tier and Settings > Models.",
 		"off", "minimal", "low", "medium", "high", "xhigh", "max",

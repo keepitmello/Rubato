@@ -6,7 +6,7 @@ import {
 } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -118,14 +118,27 @@ function file(cwd, value) {
 }
 const opt = (name, value) => value ? [`--${name}=${value}`] : [];
 
+function inResearchRoot(root, path) {
+	try {
+		const child = relative(realpathSync(root), realpathSync(path));
+		return !!child && !isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep);
+	} catch { return false; }
+}
+
 function readContinueContext(run, continueId, expectedBackend) {
 	if (typeof continueId !== "string" || !isId(continueId.trim())) return null;
 	const prevDir = join(dirname(run), continueId.trim());
+	if (expectedBackend === "cua" && !inResearchRoot(dirname(run), workerFiles(prevDir).result)) return null;
 	const prevResult = json(workerFiles(prevDir).result);
 	// Never attach to a still-running worker or a worker of a different backend.
 	if (!prevResult || typeof prevResult !== "object") return null;
 	if (expectedBackend && prevResult.backend && prevResult.backend !== expectedBackend) return null;
 	const prevSessionFile = workerFiles(prevDir).session;
+	if (expectedBackend === "cua") {
+		for (const path of [prevResult.sessionFile, prevSessionFile]) {
+			if (path && existsSync(path) && !inResearchRoot(dirname(run), path)) return null;
+		}
+	}
 	return {
 		prevDir,
 		sessionFile: prevResult?.sessionFile && existsSync(prevResult.sessionFile)
