@@ -2,7 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import {
   type CompanionThreadPlacements,
   type HiddenCompanionWork,
-  type WorkingDismissedMap,
   hiddenCompanionWork,
   importedWorkSessionId,
   resolveCompanionThreadState,
@@ -48,14 +47,12 @@ export interface CompanionWorkStoreSnapshot {
   readonly launches: ReadonlyMap<string, ReadonlySet<string>>;
   readonly origins: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly placements: ReadonlyMap<string, CompanionThreadPlacements>;
-  readonly workingDismissed: ReadonlyMap<string, WorkingDismissedMap>;
 }
 
 let snapshot: CompanionWorkStoreSnapshot = {
   launches: new Map(),
   origins: new Map(),
   placements: new Map(),
-  workingDismissed: new Map(),
 };
 const listeners = new Set<() => void>();
 
@@ -83,23 +80,11 @@ function setEnvironmentPlacements(environmentId: string, nextPlacements: Compani
   emit();
 }
 
-function setEnvironmentWorkingDismissed(environmentId: string, nextDismissed: WorkingDismissedMap) {
-  const prev = snapshot.workingDismissed.get(environmentId);
-  if (prev && JSON.stringify(prev) === JSON.stringify(nextDismissed)) return;
-  const nextMap = new Map(snapshot.workingDismissed);
-  nextMap.set(environmentId, nextDismissed);
-  snapshot = { ...snapshot, workingDismissed: nextMap };
-  emit();
-}
-
 export async function refreshCompanionThreadPlacements(
   environmentId: EnvironmentId,
   signal?: AbortSignal,
 ): Promise<CompanionThreadPlacements | null> {
-  const answer = await postRubato<{
-    placements?: CompanionThreadPlacements;
-    workingDismissed?: WorkingDismissedMap;
-  }>(
+  const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
     environmentId,
     "/rubato/companion",
     "thread-placements",
@@ -107,73 +92,9 @@ export async function refreshCompanionThreadPlacements(
     "companion thread placements",
     signal,
   );
-  if (answer.workingDismissed) setEnvironmentWorkingDismissed(environmentId, answer.workingDismissed);
   if (!answer.placements) return null;
   setEnvironmentPlacements(environmentId, answer.placements);
   return answer.placements;
-}
-
-export async function dismissCompanionWorkingLeads(
-  environmentId: EnvironmentId,
-  items: ReadonlyArray<{ readonly sessionId: string; readonly activityAt?: number }>,
-): Promise<WorkingDismissedMap> {
-  const sessionIds = [...new Set(items.map((item) => item.sessionId).filter(Boolean))];
-  if (sessionIds.length === 0) return snapshot.workingDismissed.get(environmentId) ?? {};
-  const minTimestamp = items.reduce(
-    (max, item) => (typeof item.activityAt === "number" && Number.isFinite(item.activityAt) ? Math.max(max, item.activityAt) : max),
-    0,
-  );
-  const mark = Math.max(Date.now(), minTimestamp);
-  const current = snapshot.workingDismissed.get(environmentId) ?? {};
-  const optimistic: Record<string, number> = { ...current };
-  for (const id of sessionIds) optimistic[id] = Math.max(optimistic[id] ?? 0, mark);
-  setEnvironmentWorkingDismissed(environmentId, optimistic);
-  try {
-    const answer = await postRubato<{ workingDismissed?: WorkingDismissedMap }>(
-      environmentId,
-      "/rubato/companion",
-      "dismiss-working-leads",
-      { sessionIds, minTimestamp },
-      "dismiss companion working leads",
-    );
-    const next = answer.workingDismissed ?? optimistic;
-    setEnvironmentWorkingDismissed(environmentId, next);
-    return next;
-  } catch (error) {
-    setEnvironmentWorkingDismissed(environmentId, current);
-    throw error;
-  }
-}
-
-export async function restoreCompanionWorkingLeads(
-  environmentId: EnvironmentId,
-  sessionIds: readonly string[],
-): Promise<WorkingDismissedMap> {
-  const unique = [...new Set(sessionIds.filter(Boolean))];
-  if (unique.length === 0) return snapshot.workingDismissed.get(environmentId) ?? {};
-  const current = snapshot.workingDismissed.get(environmentId) ?? {};
-  const optimistic: Record<string, number> = { ...current };
-  for (const id of unique) delete optimistic[id];
-  setEnvironmentWorkingDismissed(environmentId, optimistic);
-  try {
-    const answer = await postRubato<{ workingDismissed?: WorkingDismissedMap }>(
-      environmentId,
-      "/rubato/companion",
-      "restore-working-leads",
-      { sessionIds: unique },
-      "restore companion working leads",
-    );
-    const next = answer.workingDismissed ?? optimistic;
-    setEnvironmentWorkingDismissed(environmentId, next);
-    return next;
-  } catch (error) {
-    setEnvironmentWorkingDismissed(environmentId, current);
-    throw error;
-  }
-}
-
-export function useWorkingDismissedByEnvironment(): ReadonlyMap<string, WorkingDismissedMap> {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot).workingDismissed;
 }
 
 export async function promoteCompanionThread(
@@ -334,21 +255,17 @@ export function useSidebarCompanionWork<T extends {
         ]),
         Promise.allSettled(
           ids.map(async (id) => {
-            const answer = await postRubato<{
-              placements?: CompanionThreadPlacements;
-              workingDismissed?: WorkingDismissedMap;
-            }>(
+            const answer = await postRubato<{ placements?: CompanionThreadPlacements }>(
               id, "/rubato/companion", "thread-placements", {}, "companion thread placements", requestSignal,
             );
-            return { envId: id, placements: answer.placements ?? {}, workingDismissed: answer.workingDismissed ?? {} };
+            return { envId: id, placements: answer.placements ?? {} };
           }),
         ),
       ]);
       if (signal.aborted) return false;
       let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
-      let nextOrigins: Map<string, ReadonlyMap<string, string>> | undefined;
+      let nextOrigins: Map<string, Map<string, string>> | undefined;
       let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
-      let nextDismissed: Map<string, WorkingDismissedMap> | undefined;
       for (const result of launchResults) {
         if (result.status !== "fulfilled") continue;
         const { envId, companionId, sessionIds } = result.value;
@@ -369,22 +286,16 @@ export function useSidebarCompanionWork<T extends {
       }
       for (const result of placementResults) {
         if (result.status !== "fulfilled") continue;
-        const { envId, placements, workingDismissed } = result.value;
+        const { envId, placements } = result.value;
         const prev = (nextPlacements ?? snapshot.placements).get(envId);
-        if (!prev || JSON.stringify(prev) !== JSON.stringify(placements)) {
-          (nextPlacements ??= new Map(snapshot.placements)).set(envId, placements);
-        }
-        const prevDismissed = (nextDismissed ?? snapshot.workingDismissed).get(envId);
-        if (!prevDismissed || JSON.stringify(prevDismissed) !== JSON.stringify(workingDismissed)) {
-          (nextDismissed ??= new Map(snapshot.workingDismissed)).set(envId, workingDismissed);
-        }
+        if (prev && JSON.stringify(prev) === JSON.stringify(placements)) continue;
+        (nextPlacements ??= new Map(snapshot.placements)).set(envId, placements);
       }
-      if (nextLaunches || nextOrigins || nextPlacements || nextDismissed) {
+      if (nextLaunches || nextOrigins || nextPlacements) {
         snapshot = {
           launches: nextLaunches ?? snapshot.launches,
           origins: nextOrigins ?? snapshot.origins,
           placements: nextPlacements ?? snapshot.placements,
-          workingDismissed: nextDismissed ?? snapshot.workingDismissed,
         };
         emit();
       }

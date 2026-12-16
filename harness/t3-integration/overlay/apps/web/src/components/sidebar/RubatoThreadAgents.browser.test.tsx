@@ -148,13 +148,21 @@ async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DE
   vi.mocked(useCompanionIcon).mockImplementation((id) => (id === "drawn" ? ICON : null));
   vi.mocked(useCompanionAvatar).mockImplementation((id) => (id === "pictured" || id === "segno" ? PICTURE : null));
   __setCompanionWorkForTests({
-    launches: new Map([[ENV, new Set(["segno-session", "drawn-session", "pictured-session"])]]),
+    launches: new Map([[ENV, new Set(["just-finished", "segno-session", "drawn-session", "pictured-session"])]]),
     origins: new Map([[ENV, new Map([["drawn-session", "drawn"], ["pictured-session", "pictured"]])]]),
     placements: new Map(),
   });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
   vi.mocked(useProjects).mockReturnValue([project]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(companionOnly ? [segnoLead()] : [thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"), segnoLead(), otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand")]);
+  const justFinished = {
+    ...otherLead("just-finished", "Just finished"),
+    runtime: null,
+    latestRun: { status: "completed", completedAt: new Date().toISOString() } as never,
+  };
+  vi.mocked(useQuietThreadShells).mockReturnValue(companionOnly ? [segnoLead()] : [
+    thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"),
+    segnoLead(), justFinished, otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand"),
+  ]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("other")) });
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
@@ -242,6 +250,7 @@ describe("agents under Working threads", () => {
     try {
       await vi.waitFor(() => expect(screen.container.querySelector("[data-rubato-companion-work]")).not.toBeNull());
       const box = screen.container.querySelector("[data-rubato-companion-work]")!;
+      expect(box.textContent).not.toContain("Just finished");
       // The lead stays out of the thread list and sits after Working's own cards.
       expect(screen.container.querySelector(`[data-sidebar-row*="${SEGNO_LEAD}"]`)).toBeNull();
       const working = [...screen.container.querySelectorAll('[data-sidebar-parent="shelf:working"]')];

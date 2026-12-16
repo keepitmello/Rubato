@@ -56,3 +56,15 @@
   zoom: var(--rubato-scale-messages, 1);
   max-width: calc(var(--chat-content-max-width) / var(--rubato-scale-messages, 1));
 }
+
+/* Reveal the preceding list as it crosses the bottom edge above Working. Once its last
+ * row reaches that edge, the entire list is visible and Working scrolls up with it. */
+@keyframes rubato-reveal-above-working {
+  from { clip-path: inset(0 -100% 100%); }
+  to { clip-path: inset(0 -100% 0); }
+}
+[data-rubato-before-working] {
+  animation: rubato-reveal-above-working linear both;
+  animation-timeline: view(block 0px var(--working-height, 0px));
+  animation-range: entry-crossing 0% entry-crossing 100%;
+}
