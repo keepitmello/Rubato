@@ -390,3 +390,43 @@ test('prefixed credential assignments are masked without hiding diagnostic phras
 	}
 	assert.equal(workerError('token expired'), 'token expired');
 });
+
+test('withDesktop wakes a stopped macOS Cua daemon once before failing health_report', async t => {
+	const root = fixture(t), dir = fixture(t);
+	let launches = 0, healthCalls = 0;
+	const call = async tool => {
+		if (tool === 'health_report' && ++healthCalls < 3) {
+			throw new Error('Cua Driver daemon is not running on /tmp/cua-driver.sock');
+		}
+		return {};
+	};
+	const res = await withDesktop({
+		root, dir, timeoutMs: 3000, platform: 'darwin', call,
+		launchDaemon: async () => { launches++; },
+		wait: async () => {},
+	}, async () => ({ ok: true }));
+	assert.equal(res.ok, true);
+	assert.equal(launches, 1);
+	assert.equal(healthCalls, 3);
+});
+
+test('withDesktop passes through when an older driver does not support health_report, but still blocks denied accessibility', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const res = await withDesktop({
+		root, dir, timeoutMs: 3000, platform: 'win32',
+		call: async tool => {
+			if (tool === 'health_report') throw new Error('Cua Driver refused health_report: unknown tool: health_report');
+			return {};
+		},
+	}, async () => ({ ok: true }));
+	assert.equal(res.ok, true);
+
+	let launches = 0;
+	await assert.rejects(withDesktop({
+		root: fixture(t), dir: fixture(t), timeoutMs: 3000, platform: 'darwin',
+		launchDaemon: async () => { launches++; },
+		wait: async () => {},
+		call: async tool => tool === 'health_report' ? { checks: [{ name: 'tcc_accessibility', status: 'fail' }] } : {},
+	}, async () => ({ ok: true })), /Grant Cua Driver Accessibility/);
+	assert.equal(launches, 0);
+});

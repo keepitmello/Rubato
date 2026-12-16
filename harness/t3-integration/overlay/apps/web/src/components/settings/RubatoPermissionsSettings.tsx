@@ -322,7 +322,7 @@ function CuaDriverSection({
           </span>
         }
         description="Lets agents read, click and type in other apps, including windows behind the one you are using."
-        status={cua.running && granted && !cua.diagnostics?.inactive && !cua.diagnostics?.incompatible ? msg("Ready for agents.", "에이전트가 사용할 수 있어.") : undefined}
+        status={cua.running && granted && !cua.diagnostics?.inactive && !cua.diagnostics?.incompatible ? msg("Ready for agents.", "에이전트가 사용할 수 있습니다.") : undefined}
         control={
           !cua.installed
             ? button("cua-install", "Install", "Installing…")
@@ -348,12 +348,12 @@ function CuaDriverSection({
           {cua.diagnostics ? (
             <SettingsRow
               title={msg("Cua Driver health", "Cua Driver 상태")}
-              description={cua.diagnostics.duplicate ? msg("macOS may start another copy. Repair removes duplicate launch registrations, not files.", "macOS가 다른 사본을 실행할 수 있어. 복구하면 중복된 실행 등록만 지우고 파일은 그대로 둬.")
-                : cua.diagnostics.incompatible ? msg("Update Cua Driver to a compatible version.", "호환되는 버전으로 Cua Driver를 업데이트해 줘.")
-                : cua.diagnostics.inactive ? msg("Check the active desktop session.", "사용 중인 데스크톱 세션을 확인해 줘.")
-                : cua.diagnostics.bundleMismatch ? msg("Check the running app's registration.", "실행 중인 앱의 등록 상태를 확인해 줘.")
-                : cua.diagnostics.captureVerified ? msg("Screen capture verified.", "화면 캡처를 확인했어.")
-                : msg("Direct capture was not verified. Accessibility control can still work.", "직접 캡처는 확인하지 못했어. 손쉬운 사용으로 제어할 수는 있어.")}
+              description={cua.diagnostics.duplicate ? msg("macOS may start another copy. Repair removes duplicate launch registrations, not files.", "macOS가 다른 사본을 실행할 수 있습니다. 복구하면 중복된 실행 등록만 정리하고 파일은 그대로 둡니다.")
+                : cua.diagnostics.incompatible ? msg("Update Cua Driver to a compatible version.", "호환되는 버전으로 Cua Driver를 업데이트해 주세요.")
+                : cua.diagnostics.inactive ? msg("Check the active desktop session.", "사용 중인 데스크톱 세션을 확인해 주세요.")
+                : cua.diagnostics.bundleMismatch ? msg("Check the running app's registration.", "실행 중인 앱의 등록 상태를 확인해 주세요.")
+                : cua.diagnostics.captureVerified ? msg("Screen capture verified.", "화면 캡처를 확인했습니다.")
+                : msg("Direct capture was not verified. Accessibility control can still work.", "직접 캡처는 확인하지 못했습니다. 손쉬운 사용으로 제어할 수는 있습니다.")}
               control={cua.diagnostics.duplicate ? button("cua-repair", msg("Repair…", "복구…"), msg("Checking…", "확인 중…")) : null}
             />
           ) : null}
@@ -374,7 +374,7 @@ function CuaDriverSection({
       ) : null}
       <SettingsRow
         title={msg("Anonymous diagnostics", "익명 진단 정보")}
-        description={exportError ? msg("Could not export diagnostics. Check the connection.", "진단 정보를 저장하지 못했어. 연결을 확인해 줘.") : msg("Save permission status and rounded usage only. No screen contents, paths or prompts.", "권한 상태와 반올림한 사용량만 저장해. 화면 내용, 경로, 프롬프트는 제외해.")}
+        description={exportError ? msg("Could not export diagnostics. Check the connection.", "진단 정보를 저장하지 못했습니다. 연결을 확인해 주세요.") : msg("Save permission status and rounded usage only. No screen contents, paths or prompts.", "권한 상태와 반올림한 사용량만 저장합니다. 화면 내용, 경로, 프롬프트는 제외합니다.")}
         control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>{msg("Save JSON", "JSON 저장")}</Button>}
       />
       <SettingsRow

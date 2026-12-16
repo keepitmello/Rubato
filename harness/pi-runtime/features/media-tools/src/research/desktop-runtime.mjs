@@ -73,6 +73,50 @@ export function savePrivateJson(path, value) {
 export const uncertainResult = (detail) => ({ ok: false, code: "delivery_uncertain", delivery_uncertain: true,
 	error: ["Desktop delivery uncertain. Inspect the current application state before starting a new task. Do not replay the previous action.", detail].filter(Boolean).join(" ") });
 
+const DAEMON_STOPPED_RE = /daemon is not running|cannot connect.*daemon|econnrefused|no such file or directory.*cua-driver\.sock/i;
+const HEALTH_UNSUPPORTED_RE = /(?:unknown|unsupported|unrecognized|not supported|no such|method not found|invalid).*(?:tool|method|command|health_report)|health_report.*(?:unknown|unsupported|unrecognized|not supported|not found)/i;
+const MAC_DRIVER_APP = "/Applications/CuaDriver.app";
+
+async function checkDriverHealth(call, platform, signal, launchDaemon, wait = sleep) {
+	const verify = report => {
+		const health = driverHealth(report);
+		if (health.incompatible || health.inactive) throw new Error("Cua Driver needs a compatible, active desktop session");
+		if (health.accessibilityDenied) throw new Error("Grant Cua Driver Accessibility in Settings > Permissions");
+	};
+	const attempt = async () => {
+		try {
+			verify(await call("health_report", {}));
+			return;
+		} catch (error) {
+			if (HEALTH_UNSUPPORTED_RE.test(error.message)) return;
+			throw error;
+		}
+	};
+	try {
+		await attempt();
+		return;
+	} catch (error) {
+		if (platform !== "darwin" || !DAEMON_STOPPED_RE.test(error.message)) throw error;
+		const launcher = launchDaemon ?? (existsSync(MAC_DRIVER_APP)
+			? () => exec("/usr/bin/open", ["-g", "-a", MAC_DRIVER_APP], { signal, timeout: 3000 })
+			: null);
+		if (!launcher) throw error;
+		await launcher();
+		let lastError = error;
+		for (const ms of [150, 300, 600, 1200, 2400]) {
+			await wait(ms, undefined, { signal });
+			try {
+				await attempt();
+				return;
+			} catch (retryError) {
+				lastError = retryError;
+				if (!DAEMON_STOPPED_RE.test(retryError.message)) throw retryError;
+			}
+		}
+		throw lastError;
+	}
+}
+
 async function startSession(call, session, platform, env, signal) {
 	if (platform === "darwin") {
 		const glide = Number(env.RUBATO_CUA_GLIDE_MS);
@@ -98,7 +142,7 @@ async function startSession(call, session, platform, env, signal) {
 	return call("start_session", { session });
 }
 
-export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() + timeoutMs, call, platform = process.platform, env = process.env, tier, wasDispatched }, run) {
+export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() + timeoutMs, call, platform = process.platform, env = process.env, tier, wasDispatched, launchDaemon, wait }, run) {
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	// Register before queuing: emergency Stop covers the active worker AND waiters.
 	// The tray never receives a job path or a command, just an opaque mailbox name.
@@ -133,9 +177,7 @@ export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() 
 		if (existsSync(pending)) return uncertainResult();
 		forwardStop();
 		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
-		const health = driverHealth(await call("health_report", {}));
-		if (health.incompatible || health.inactive) throw new Error("Cua Driver needs a compatible, active desktop session");
-		if (health.accessibilityDenied) throw new Error("Grant Cua Driver Accessibility in Settings > Permissions");
+		await checkDriverHealth(call, platform, signal, launchDaemon, wait);
 		const previous = recoverOwner(ledger);
 		if (previous) {
 			// Revoke the orphan's public session even if its detached provider survived.
