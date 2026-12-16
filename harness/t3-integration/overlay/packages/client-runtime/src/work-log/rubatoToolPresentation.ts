@@ -3,8 +3,23 @@ import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { M as MessageResolver } from "gt-i18n";
 
 const RUBATO_MCP_PREFIX =
-  /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+  /^(?:Run(?:ning)?\s+)?(?:mcp_(?:rubato-tools|rubato_session|rubato_companion)_|(?:rubato-tools|rubato_session|rubato_companion)\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+const RUBATO_SPAWN_TOOLS = new Set(["Agent", "task", "team_create"]);
 const LABEL_LIMIT = 140;
+
+export function normalizeRubatoSpawnToolName(toolName: string | null | undefined): string | null {
+  if (typeof toolName !== "string") return null;
+  const trimmed = toolName.trim();
+  if (!trimmed) return null;
+  const stripped = RUBATO_MCP_PREFIX.exec(trimmed)?.groups?.tool ?? trimmed;
+  return RUBATO_SPAWN_TOOLS.has(stripped) ? stripped : null;
+}
+
+export function isRubatoSpawnTurnItem(
+  item: Pick<OrchestrationV2TurnItem, "type"> & { readonly toolName?: string | null },
+): boolean {
+  return item.type === "dynamic_tool" && normalizeRubatoSpawnToolName(item.toolName) !== null;
+}
 
 const KNOWN_RUBATO_TOOLS = new Set([
   "eval",

@@ -43,6 +43,26 @@ describe("normalizeRubatoAgyToolCall", () => {
     expect(normalized.data.rubatoToolName).toBe("bash");
   });
 
+  it("normalizes mcp_rubato_session_Agent and mcp_rubato_session_team_create", () => {
+    const agentCall = normalizeRubatoAgyToolCall(
+      makeCall({
+        title: "Run mcp_rubato_session_Agent",
+        data: { rawInput: { summary: "Check layout" } },
+      }),
+    );
+    expect(agentCall.data.rubatoToolName).toBe("Agent");
+    expect(agentCall.title).toBe("Check layout");
+
+    const teamCall = normalizeRubatoAgyToolCall(
+      makeCall({
+        title: "Run mcp_rubato_session_team_create",
+        data: { rawInput: { toolSummary: "Create UI team" } },
+      }),
+    );
+    expect(teamCall.data.rubatoToolName).toBe("team_create");
+    expect(teamCall.title).toBe("Create UI team");
+  });
+
   it("projects mcp_rubato-tools_eval using its summary instead of raw MCP name", () => {
     const normalized = normalizeRubatoAgyToolCall(
       makeCall({

@@ -9,6 +9,7 @@
 
 export interface RubatoMobileSessionAgent {
   readonly taskId: string;
+  readonly spawnToolCallId?: string | null;
   readonly title?: string | null;
   readonly label?: string | null;
   readonly memberName?: string | null;
@@ -19,18 +20,24 @@ export interface RubatoMobileSessionAgent {
   readonly status?: string | null;
   readonly activity?: string | null;
   readonly lastToolName?: string | null;
+  readonly resultSummary?: string | null;
+  readonly error?: string | null;
   readonly parentAgentId?: string | null;
   readonly teamRunId?: string | null;
   readonly startedAt?: string | null;
+  readonly completedAt?: string | null;
   readonly updatedAt?: string | null;
 }
 
 export interface RubatoMobileSessionTeam {
   readonly teamRunId: string;
+  readonly runtimeTeamRunId?: string | null;
+  readonly spawnToolCallId?: string | null;
   readonly name?: string | null;
   readonly status?: string | null;
   readonly members?: readonly string[];
   readonly startedAt?: string | null;
+  readonly completedAt?: string | null;
   readonly updatedAt?: string | null;
 }
 

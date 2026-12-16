@@ -1,6 +1,7 @@
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 
-const RUBATO_MCP_TOOL_TITLE = /^(?:Run(?:ning)?\s+)?mcp_rubato-tools_(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+const RUBATO_MCP_TOOL_TITLE =
+  /^(?:Run(?:ning)?\s+)?mcp_(?:rubato-tools|rubato_session|rubato_companion)_(?<tool>[A-Za-z0-9_.-]+)\??$/i;
 const TITLE_LIMIT = 240;
 
 interface ApplyPatchFileChangeEntry {

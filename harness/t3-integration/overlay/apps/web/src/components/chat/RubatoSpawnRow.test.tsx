@@ -158,4 +158,11 @@ describe("Rubato spawn rows in the conversation", () => {
       expect(failedSpawn.team.status).toBe("failed");
     }
   });
+
+  it("recognizes rubato_session and rubato_companion MCP spawn tool names", () => {
+    expect(isRubatoSpawnItem(tool("mcp_rubato_session_Agent", "c1"))).toBe(true);
+    expect(isRubatoSpawnItem(tool("Run mcp_rubato_session_team_create", "c2"))).toBe(true);
+    expect(isRubatoSpawnItem(tool("rubato_companion.Agent", "c3"))).toBe(true);
+    expect(isRubatoSpawnItem(tool("mcp_rubato_session_bash", "c4"))).toBe(false);
+  });
 });
