@@ -108,17 +108,24 @@ describe("Working docked at the bottom of the sidebar", () => {
       expect(at.bottom).toBeLessThanOrEqual(box.bottom + 1);
       expect(dock.getBoundingClientRect().bottom).toBeGreaterThan(box.bottom - 2);
       const checkBackground = () => {
-        expect(getComputedStyle(dock).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+        expect(getComputedStyle(dock).backgroundColor).toBe("rgba(0, 0, 0, 0)");
         const rect = dock.getBoundingClientRect();
         const behind = dock.previousElementSibling as HTMLElement;
-        expect(behind.style.clipPath).toBe("");
+        const x = rect.left + 20;
+        const hitsRows = (y: number) => document.elementsFromPoint(x, y).includes(behind);
+        expect(hitsRows(rect.top + 2)).toBe(false);
+        expect(hitsRows(rect.top - 4)).toBe(true);
         expect(dock.contains(document.elementFromPoint(rect.left + 20, rect.top + 10))).toBe(true);
       };
-      checkBackground();
+      await vi.waitFor(checkBackground);
+      for (const y of [viewport.scrollHeight / 2, 60, 0]) {
+        viewport.scrollTop = y;
+        await vi.waitFor(checkBackground);
+      }
       const toggle = dock.querySelector<HTMLElement>('[data-rubato-block-handle="working"]')!;
       toggle.click();
       await vi.waitFor(() => expect(row.isConnected).toBe(false));
-      checkBackground();
+      await vi.waitFor(checkBackground);
       toggle.click();
       await vi.waitFor(() => expect(dock.textContent).toContain("Running right now"));
 
