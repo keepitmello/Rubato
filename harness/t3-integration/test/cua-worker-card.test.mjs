@@ -9,7 +9,7 @@ function desktopFixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rubato-card-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const stops = [];
-  const service = createBrowserMirrorService({ env: { HOME: home }, stopWorkerFn: async dir => {
+  const service = createBrowserMirrorService({ env: { HOME: home }, execFile: assert.fail, stopWorkerFn: async dir => {
     stops.push(dir);
     return { stopped: true };
   } });
@@ -50,4 +50,47 @@ test('sibling roots, traversal and escaping symlinks cannot read desktop state o
     assert.equal((await service.stopDesktopWorker({ progressPath })).ok, false);
   }
   assert.deepEqual(stops, []);
+});
+
+import { dispatchBrowserMirror } from '../overlay/apps/server/src/RubatoBrowserMirrorDispatch.ts';
+
+test('route dispatch through the real mirror service never grants the bridge takeover authority', async t => {
+  const { job, service, stops } = desktopFixture(t);
+  const { dir, progressPath } = job('sessions');
+  const id = 'a'.repeat(32);
+  const registration = { id, backend: 'ego', workerDir: dir };
+  const dispatch = (action, body, bridge = true) => dispatchBrowserMirror(service, action, body, bridge);
+  assert.equal((await dispatch('session-start', registration)).ok, false);
+  const record = join(dir, 'job.json');
+  const browser = { id, dir, pid: process.pid, name: 'browser_agent', backend: 'ego' };
+  rmSync(record);
+  assert.equal((await dispatch('worker-progress', { progressPath })).ok, false);
+  for (const bad of [{}, { ...browser, name: 'computer_use' }, { ...browser, backend: 'cua' }, { ...browser, id: 'other' }]) {
+    writeFileSync(record, JSON.stringify(bad));
+    assert.equal((await dispatch('session-start', registration)).ok, false);
+    assert.equal((await dispatch('worker-progress', { progressPath })).ok, false);
+  }
+  writeFileSync(record, JSON.stringify(browser));
+  assert.equal((await dispatch('session-start', registration)).ok, true);
+  await assert.rejects(dispatch('input', { action: 'click' }), /Interactive/);
+  await assert.rejects(dispatch('session-stop', { id, killBackend: true }), /Interactive/);
+  await assert.rejects(dispatch('worker-stop', { progressPath }), /Interactive/);
+  assert.equal((await dispatch('worker-stop', { progressPath }, false)).ok, false);
+  writeFileSync(record, JSON.stringify({ ...browser, name: 'computer_use', backend: 'cua' }));
+  assert.equal((await dispatch('input', { action: 'click', backend: 'ego' }, false)).ok, false);
+  assert.deepEqual(stops, []);
+  writeFileSync(record, JSON.stringify(browser));
+  await dispatch('input', { action: 'click', backend: 'ego' }, false);
+  assert.deepEqual(stops, [dir]);
+  writeFileSync(record, JSON.stringify({ ...browser, backend: 'aside', sessionId: 'owned' }));
+  assert.equal((await dispatch('session-start', { ...registration, backend: 'aside', asideSessionId: 'wrong' })).ok, true);
+  assert.equal((await dispatch('session-stop', { id, killBackend: true }, false)).ok, false);
+});
+
+test('desktop errors follow the requesting UI language, not the server locale', async t => {
+  const { service } = desktopFixture(t);
+  for (const [locale, message] of [['ko', /컴퓨터 제어/], ['en', /desktop job/]]) {
+    const result = await dispatchBrowserMirror(service, 'worker-stop', { locale }, false);
+    assert.match(result.error, message);
+  }
 });

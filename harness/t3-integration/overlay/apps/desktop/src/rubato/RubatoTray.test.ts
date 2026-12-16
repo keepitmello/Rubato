@@ -191,3 +191,30 @@ it("keeps emergency Stop live without a renderer, includes queued jobs and unreg
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("retains Korean emergency Stop for a crashed worker until the surviving provider exits", async () => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-orphan-"));
+  const f = fakeElectron();
+  const session = "rubato-" + "b".repeat(32);
+  const file = join(root, session + ".json");
+  const register = vi.fn((_key: string, _callback: () => void) => true);
+  const unregister = vi.fn();
+  const reconcile = vi.fn(async (_root: string, _session: string, stop: boolean) => !stop);
+  try {
+    const worker = { pid: 2147483647, born: "before-crash" };
+    writeFileSync(file, JSON.stringify(worker));
+    const app = Object.assign(f.electron.app, { getLocale: () => "ko-KR" });
+    attachRubatoResidency(new FakeWindow(), { ...f.electron, app, globalShortcut: { register, unregister } },
+      { platform: "darwin", desktopRegistry: root, iconPath: "/test", checkForUpdates() {}, reconcileOrphan: reconcile });
+    expect(f.trays[0]?.tooltip).toContain(RUBATO_TRAY_LABELS.ko.stop);
+    expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, false, worker);
+    await Promise.resolve();
+    register.mock.calls[0]![1]();
+    await vi.waitFor(() => expect(unregister).toHaveBeenCalled(), { timeout: 4000 });
+    expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, true, worker);
+    expect(existsSync(file)).toBe(false);
+  } finally {
+    resetRubatoTrayForTest();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

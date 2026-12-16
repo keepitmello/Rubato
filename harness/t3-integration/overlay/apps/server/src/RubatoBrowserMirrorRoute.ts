@@ -13,17 +13,7 @@ import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
 import { authorized } from "./RubatoServiceRoute.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
-interface BrowserMirrorServiceLike {
-  readonly sessionStart: (input?: Record<string, unknown>) => unknown;
-  readonly sessionStop: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly getStatus: () => unknown;
-  readonly stopDesktopWorker: (input: Record<string, unknown>) => Promise<unknown>;
-  readonly getWorkerProgress?: (input?: Record<string, unknown>) => unknown;
-  readonly captureFrame: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly sendInput: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly startRecording: (input?: Record<string, unknown>) => Promise<unknown>;
-  readonly stopRecording: () => Promise<unknown>;
-}
+import { bridgeMayDispatch, dispatchBrowserMirror, type BrowserMirrorServiceLike } from "./RubatoBrowserMirrorDispatch.ts";
 
 const loadedServices = new Map<string, Promise<BrowserMirrorServiceLike>>();
 
@@ -49,8 +39,7 @@ function loadMirrorService(file: string): Promise<BrowserMirrorServiceLike> {
 export function browserMirrorAccess(auth: EnvironmentAuth["Service"], request: HttpServerRequest.HttpServerRequest, action: string) {
   return Effect.gen(function* () {
     const permitted = isLocalBridgeAuthorized(request)
-      ? action === "session-start" || action === "session-stop" || action === "worker-progress" ||
-        ["status", "frame", "input", "record-start", "record-stop"].includes(action)
+      ? bridgeMayDispatch(action, {})
       : yield* authorized(auth, request);
     return permitted ? undefined : HttpServerResponse.empty({ status: 401 });
   });
@@ -76,7 +65,7 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
           unknown
         >;
 
-        if (action === "session-stop" && body.killBackend === true && isLocalBridgeAuthorized(request)) {
+        if (isLocalBridgeAuthorized(request) && !bridgeMayDispatch(action, body)) {
           return HttpServerResponse.empty({ status: 401 });
         }
         const currentSettings = yield* settings.getSettings.pipe(Effect.option);
@@ -95,28 +84,7 @@ export const rubatoBrowserMirrorRouteLayer = Layer.unwrap(
 
         const result = yield* tryBridge("browser-mirror", async () => {
           const service = await loadMirrorService(serviceFile);
-          switch (action) {
-            case "status":
-              return service.getStatus();
-            case "worker-stop":
-              return await service.stopDesktopWorker({ progressPath: body.progressPath });
-            case "worker-progress":
-              return service.getWorkerProgress ? service.getWorkerProgress(body) : { ok: false, steps: [], done: false };
-            case "frame":
-              return await service.captureFrame(body);
-            case "input":
-              return await service.sendInput(body);
-            case "session-start":
-              return service.sessionStart(body);
-            case "session-stop":
-              return await service.sessionStop(body);
-            case "record-start":
-              return await service.startRecording(body);
-            case "record-stop":
-              return await service.stopRecording();
-            default:
-              return { ok: false, error: `Unknown browser-mirror action: ${action}` };
-          }
+          return dispatchBrowserMirror(service, action, body, isLocalBridgeAuthorized(request));
         }).pipe(Effect.option);
 
         if (Option.isNone(result)) {

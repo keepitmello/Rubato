@@ -4,7 +4,8 @@
 // window hides and a menu bar (macOS) or system tray (Windows) icon stays with Open Rubato, Check
 // for Updates and Quit Rubato. Quitting — from that menu, Cmd-Q, or an update installing — closes
 // the window for real.
-import { mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher, type Dirent } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher, type Dirent } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import * as NodePath from "node:path";
 import type * as ElectronModule from "electron";
@@ -37,7 +38,7 @@ export interface ResidentWindow {
 }
 
 export interface RubatoTrayElectron {
-  readonly app: Pick<ElectronModule.App, "on" | "quit" | "emit" | "focus"> & { readonly dock?: { show(): unknown } | undefined };
+  readonly app: Partial<Pick<ElectronModule.App, "getLocale">> & Pick<ElectronModule.App, "on" | "quit" | "emit" | "focus"> & { readonly dock?: { show(): unknown } | undefined };
   readonly globalShortcut?: Pick<typeof ElectronModule.globalShortcut, "register" | "unregister">;
   readonly Tray: new (image: ElectronModule.NativeImage) => Pick<ElectronModule.Tray, "setToolTip" | "setContextMenu" | "on" | "destroy" | "popUpContextMenu">;
   readonly Menu: Pick<typeof ElectronModule.Menu, "buildFromTemplate">;
@@ -50,6 +51,7 @@ export interface RubatoResidencyOptions {
   /** A template image on macOS (black and clear, `...Template.png`), the app icon on Windows. */
   readonly iconPath: string;
   readonly desktopRegistry?: string;
+  readonly reconcileOrphan?: ReconcileOrphan;
   readonly labels?: RubatoTrayLabels;
   readonly checkForUpdates: () => void;
 }
@@ -97,10 +99,21 @@ export interface RubatoResidency {
   readonly destroy: () => void;
 }
 
+type ReconcileOrphan = (root: string, session: string, stop: boolean, worker: { pid: number; born: string }) => Promise<boolean>;
+
+const reconcileOrphan: ReconcileOrphan = async (...args) => {
+  const bundle = findBundleDir(process.env, (process as { resourcesPath?: string }).resourcesPath);
+  if (!bundle) throw new Error("Desktop runtime not found");
+  const file = NodePath.join(bundle, "harness/pi-runtime/features/media-tools/src/research/desktop-process.mjs");
+  const runtime = await import(/* @vite-ignore */ pathToFileURL(file).href) as { reconcileDesktopOrphan: ReconcileOrphan };
+  return runtime.reconcileDesktopOrphan(...args);
+};
+
 // Workers publish one atomic, content-free record per run. File events are the
 // fast path; a periodic rescan recovers missed events and reaps crashed owners.
 function monitorDesktop(root: string, shortcuts: NonNullable<RubatoTrayElectron["globalShortcut"]>,
-  render: (count: number, accelerator: string, stop: () => void) => void) {
+  render: (count: number, accelerator: string, stop: () => void) => void, reconcile: ReconcileOrphan) {
+  const checking = new Set<string>();
   const accelerator = process.env.RUBATO_DESKTOP_STOP_SHORTCUT?.trim() || "CommandOrControl+Shift+.";
   mkdirSync(root, { recursive: true, mode: 0o700 });
   let registered = false;
@@ -114,10 +127,24 @@ function monitorDesktop(root: string, shortcuts: NonNullable<RubatoTrayElectron[
       if (!file.isFile() || !/^rubato-[0-9a-f]{32}\.json$/.test(file.name)) continue;
       const path = NodePath.join(root, file.name);
       try {
-        const { pid } = JSON.parse(readFileSync(path, "utf8"));
+        const { pid, born } = JSON.parse(readFileSync(path, "utf8"));
         if (!Number.isSafeInteger(pid) || pid <= 0) continue;
-        process.kill(pid, 0); // Liveness only. Never signal a PID from disk.
-        names.push(path.slice(0, -5) + ".stop");
+        const mailbox = path.slice(0, -5) + ".stop";
+        if (typeof born === "string") {
+          // A dead outer process may still own a detached provider. Keep its
+          // shortcut until the bundled runtime confirms both identities are gone.
+          if (!checking.has(path)) {
+            checking.add(path);
+            void reconcile(NodePath.dirname(root), file.name.slice(0, -5), existsSync(mailbox), { pid, born })
+              .then(live => {
+                if (live) return;
+                rmSync(path, { force: true });
+                rmSync(mailbox, { force: true });
+              }).catch(() => { /* retain Stop and retry on the next scan */ })
+              .finally(() => checking.delete(path));
+          }
+        } else process.kill(pid, 0); // Legacy records are liveness-only.
+        names.push(mailbox);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ESRCH") {
           try { rmSync(path, { force: true }); } catch { /* retry on the next scan */ }
@@ -191,7 +218,7 @@ export function attachRubatoResidency(
   if (!tray) {
     electron.app.on("before-quit", () => { quitting = true; });
     electron.autoUpdater?.on("before-quit-for-update", () => { quitting = true; });
-    const labels = options.labels ?? RUBATO_TRAY_LABELS.en;
+    const labels = options.labels ?? RUBATO_TRAY_LABELS[/^ko\b/i.test(electron.app.getLocale?.() ?? "") ? "ko" : "en"];
     const icon = new electron.Tray(electron.nativeImage.createFromPath(options.iconPath));
     const render = (count: number, accelerator: string, stop: () => void) => {
       const action = labels.stop + " (" + count + ")";
@@ -206,7 +233,7 @@ export function attachRubatoResidency(
       icon.setContextMenu(electron.Menu.buildFromTemplate(items));
     };
     const registry = options.desktopRegistry ?? NodePath.join(homedir(), ".rubato", "desktop-workers");
-    const dispose = electron.globalShortcut ? monitorDesktop(registry, electron.globalShortcut, render) : undefined;
+    const dispose = electron.globalShortcut ? monitorDesktop(registry, electron.globalShortcut, render, options.reconcileOrphan ?? reconcileOrphan) : undefined;
     if (!dispose) render(0, "", () => {});
     electron.app.on("will-quit", () => tray?.destroy());
     // A Windows tray icon opens the app on a click; its menu is the right click.

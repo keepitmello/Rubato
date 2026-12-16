@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 import { RubatoTimelineWorkerCard, isRubatoWorkerItem } from "./RubatoWorkerCard";
 
+const language = vi.hoisted(() => ({ current: "en" }));
+vi.mock("../../rubatoI18n", () => ({ uiLanguage: () => language.current, subscribeUiLanguage: () => () => {} }));
 vi.mock("../../state/queries", () => ({ useTurnItemDetail: () => ({}) }));
 vi.mock("../../state/rubatoBrowserMirror", () => ({ openBrowserMirrorOverlay: vi.fn(), postBrowserMirror: vi.fn() }));
 
@@ -18,4 +20,8 @@ it("shows Stop only for an addressable active Pi or AGY desktop worker", () => {
     expect(render(name, "completed", "No worker")).not.toContain(">Stop<");
   }
   expect(render("browser_agent")).not.toContain(">Stop<");
+  language.current = "ko";
+  expect(render("computer_use")).toContain(">중지<");
+  expect(render("computer_use")).toContain("컴퓨터 제어");
+  language.current = "en";
 });
