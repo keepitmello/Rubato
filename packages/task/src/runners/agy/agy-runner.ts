@@ -421,7 +421,12 @@ async function createChildControlServer(
 }
 
 type PendingWorkResolution =
-  | { readonly kind: "prompt"; readonly text: string; readonly onSent?: (error?: Error) => void }
+  | {
+      readonly kind: "prompt"
+      readonly text: string
+      readonly recordInTranscript?: boolean
+      readonly onSent?: (error?: Error) => void
+    }
   | { readonly kind: "cleared" }
   | { readonly kind: "cancelled" }
   | { readonly kind: "error"; readonly message: string }
@@ -597,7 +602,10 @@ class AgyAcpChildHandle implements ManagedChildHandle {
 
   // Synchronously validate and write the prompt frame so transport/write failures
   // reject immediately before any wake or inbox delivery is acknowledged.
-  #sendPromptRequest(promptText: string): Promise<unknown> {
+  #sendPromptRequest(
+    promptText: string,
+    options: { readonly recordInTranscript?: boolean } = {},
+  ): Promise<unknown> {
     this.#assertTransportOpen()
     const id = this.#nextId++
     this.#write({
@@ -609,7 +617,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         prompt: [{ type: "text", text: promptText }],
       },
     })
-    this.#transcript?.user(promptText)
+    if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
     })
@@ -765,12 +773,13 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     })
   }
 
-  #wakePendingWork(text: string): Promise<void> {
+  #wakePendingWork(text: string, options: { readonly recordInTranscript?: boolean } = {}): Promise<void> {
     this.#assertTransportOpen()
     return new Promise<void>((resolve, reject) => {
       const delivered = this.#resolvePendingWaiter({
         kind: "prompt",
         text,
+        ...(options.recordInTranscript === undefined ? {} : { recordInTranscript: options.recordInTranscript }),
         onSent: (error) => {
           if (error !== undefined) reject(error)
           else resolve()
@@ -782,10 +791,15 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     })
   }
 
-  startTurn(promptText: string, options: { readonly tracked?: boolean } = {}): Promise<RunnerOutcome> {
+  startTurn(
+    promptText: string,
+    options: { readonly tracked?: boolean; readonly recordInTranscript?: boolean } = {},
+  ): Promise<RunnerOutcome> {
     this.#assertTransportOpen()
     const tracked = options.tracked ?? true
-    const firstPrompt = this.#sendPromptRequest(promptText)
+    const firstPrompt = this.#sendPromptRequest(promptText, {
+      ...(options.recordInTranscript === undefined ? {} : { recordInTranscript: options.recordInTranscript }),
+    })
     this.#turnText = ""
     this.#aborted = false
     this.#promptActive = true
@@ -854,7 +868,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         try {
           this.#turnText = ""
           this.#promptActive = true
-          currentRequest = this.#sendPromptRequest(resume.text)
+          currentRequest = this.#sendPromptRequest(resume.text, {
+            ...(resume.recordInTranscript === undefined ? {} : { recordInTranscript: resume.recordInTranscript }),
+          })
           resume.onSent?.()
         } catch (error) {
           this.#promptActive = false
@@ -932,11 +948,11 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       display: false,
     }
     if (this.#promptActive) {
-      await this.steer(text)
+      await this.steer(text, { recordInTranscript: false })
     } else if (this.#holdingPendingWork) {
-      await this.#wakePendingWork(text)
+      await this.#wakePendingWork(text, { recordInTranscript: false })
     } else {
-      this.startTurn(text, { tracked: false })
+      this.startTurn(text, { tracked: false, recordInTranscript: false })
     }
     this.#emit({ type: "message_start", message: customMessage })
     this.#emit({ type: "message_end", message: customMessage })
@@ -978,17 +994,17 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#emit({ type: "message_end", message: customMessage })
   }
 
-  async steer(text: string): Promise<void> {
+  async steer(text: string, options: { readonly recordInTranscript?: boolean } = {}): Promise<void> {
     this.#assertTransportOpen()
     if (this.#holdingPendingWork) {
-      await this.#wakePendingWork(text)
+      await this.#wakePendingWork(text, options)
       return
     }
     if (!this.#promptActive) {
-      this.startTurn(text, { tracked: true })
+      this.startTurn(text, { tracked: true, ...options })
       return
     }
-    const next = this.#sendPromptRequest(text)
+    const next = this.#sendPromptRequest(text, options)
     // A later prompt may fail before an earlier one settles. The original
     // outcome above owns that failure; avoid an unhandled rejection meanwhile.
     next.catch(() => {})

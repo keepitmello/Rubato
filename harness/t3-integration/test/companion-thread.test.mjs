@@ -144,7 +144,11 @@ test("the adapter's backfill (get_messages) of Segno's thread holds only the per
   assert.deepEqual(reply.messages, [user]);
   assert.deepEqual(s.appended.map((item) => item.text), ['좋아!']);
   const lead = await stream({ companion: false, messages: stored });
-  assert.equal((await lead.conn.request({ type: 'get_messages' })).messages.length, stored.length, 'any other thread gets its whole conversation');
+  assert.deepEqual(
+    (await lead.conn.request({ type: 'get_messages' })).messages,
+    stored.filter((message) => message !== notice),
+    'any other thread gets its conversation without raw custom session envelopes',
+  );
 });
 
 test('a paired Telegram message reaches the live app once and reattach uses the same id', async () => {
@@ -161,7 +165,11 @@ test('any other conversation shows its turns whole, the ones T3 did not start to
   const s = await stream({ companion: false });
   const events = run(notice, thinking, bashResult, final);
   await s.publish(events);
-  assert.deepEqual(s.shown().map((record) => record.type), events.map((event) => event.type));
+  assert.deepEqual(
+    s.shown().map((record) => record.type),
+    events.filter((event) => event.message !== notice).map((event) => event.type),
+    'session messages go through the dedicated bubble, not upstream custom system_notice',
+  );
   assert.deepEqual(s.appended.map((item) => item.text), ['Finished.']);
 });
 

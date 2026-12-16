@@ -32,17 +32,38 @@ function connection(client, bridge = {}, options = {}) {
   return { conn, records, closed };
 }
 
-test('old visible loop reminders and new hidden ones stay out of both live chat and backfill', async () => {
-  const notices = [true, false].map(display => ({ role: 'custom', customType: 'loop-guard:notice', display }));
-  const shown = [{ role: 'user', content: 'start' }, { role: 'custom', customType: 'loop-guard:escalation' },
-    { role: 'custom', customType: 'senpi-terminal:notification' }];
-  const messages = [...notices, ...shown];
-  const { conn, records } = connection(fakeClient({ get_messages: { messages } }));
+test('all custom messages stay hidden from upstream T3 while session messages still use their dedicated bubble', async () => {
+  const sessionMsg = {
+    role: 'custom',
+    customType: 'rubato-session-message',
+    display: true,
+    content: '<session_message from="Roo" session="s-roo">\nYou are a lead...\nActual brief\n</session_message>',
+    details: { v: 1, messageId: 'm-1', kind: 'create', text: 'Actual brief', from: { sessionId: 's-roo', title: 'Roo' } },
+    timestamp: 1000,
+  };
+  const hidden = [
+    sessionMsg,
+    { role: 'custom', customType: 'loop-guard:notice', display: true },
+    { role: 'custom', customType: 'loop-guard:notice', display: false },
+    { role: 'custom', customType: 'loop-guard:escalation', display: true, content: 'already sent via ui.notify' },
+    { role: 'custom', customType: 'rubato-context-continue', display: true, content: 'internal' },
+    { role: 'custom', customType: 'senpi-task:team-message', display: false, content: '<peer_message from="lead">hi</peer_message>' },
+    { role: 'custom', customType: 'senpi-terminal:notification', display: false, content: 'done' },
+    { role: 'custom', customType: 'future-extension:unknown', display: true, content: 'must not leak' },
+  ];
+  const shown = [{ role: 'user', content: 'start' }];
+  const messages = [...hidden, ...shown];
+  const appended = [];
+  const { conn, records } = connection(fakeClient({ get_messages: { messages } }), {
+    appendSessionMessage: async (_threadId, item) => { appended.push(item); },
+  });
   await conn.attach('s1');
   for (const message of messages) {
     for (const type of ['message_start', 'message_end']) conn.deliver({ type, message });
   }
   await conn.inbound;
+  assert.equal(appended.length, 1, 'session message still arrives once through its dedicated bubble');
+  assert.equal(appended[0].text, 'Actual brief');
   assert.deepEqual(records.map(record => record.message), shown.flatMap(message => [message, message]));
   assert.deepEqual((await conn.request({ type: 'get_messages' })).messages, shown);
   conn.companion = true;

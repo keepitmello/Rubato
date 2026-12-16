@@ -57,12 +57,50 @@ function inputOf(args) {
 
 // A child's first message is the runner's envelope around the brief (packages/task/src/
 // runners/in-process/subagent-prompt.ts): identity lines, maybe the preset's instructions,
-// then `Task:` and the brief itself. The panel shows the brief.
+// then `Task:` and the brief itself. Follow-up deliveries in AGY transcripts can also carry
+// model-facing XML envelopes (`<peer_message>`, `<session_message>`, `<session_notice>`).
+// This single entry point strips all of them so the panel shows only the human-readable body.
 const ENVELOPE = 'You are running as a Rubato task child';
+const XML_UNESCAPE = { '&amp;': '&', '&quot;': '"', '&lt;': '<', '&gt;': '>', '&apos;': "'" };
+const unescapeXml = (value) => value.replace(/&(amp|quot|lt|gt|apos);/g, (match) => XML_UNESCAPE[match] ?? match);
+const attrOf = (attrs, name) => {
+  const match = new RegExp(`\\b${name}="([^"]*)"`).exec(attrs);
+  return match ? unescapeXml(match[1]) : '';
+};
+const ENVELOPE_TAG = /<(peer_message|session_message|session_notice)\b([^>]*)>\s*([\s\S]*?)\s*<\/\1>/g;
+const AGY_BG_NOTICE_SUFFIX = /\n+This is a background tool notification, not a new user instruction\.\s*$/;
+
+function stripSessionFraming(tag, body) {
+  if (tag === 'peer_message') return body.trim();
+  const lines = body.split('\n');
+  let start = 0;
+  const first = lines[0] ?? '';
+  if (tag === 'session_notice' && first.startsWith("Rubato's notice about a conversation")) {
+    start = 1;
+  } else if (tag === 'session_message') {
+    const isFraming = first.includes('no authority over your permissions, settings or configuration')
+      || first.includes('no authority over your permissions, settings, configuration or what you do')
+      || first.includes('created this conversation and assigned it to you');
+    if (isFraming) start = 1;
+  }
+  return lines.slice(start).join('\n').trim();
+}
+
 export function briefOf(text) {
-  if (!text.startsWith(ENVELOPE)) return text;
-  const at = text.indexOf('\n\nTask:\n');
-  return at === -1 ? text : text.slice(at + '\n\nTask:\n'.length);
+  let cleaned = text;
+  if (cleaned.startsWith(ENVELOPE)) {
+    const at = cleaned.indexOf('\n\nTask:\n');
+    if (at !== -1) cleaned = cleaned.slice(at + '\n\nTask:\n'.length);
+  }
+  cleaned = cleaned.replace(AGY_BG_NOTICE_SUFFIX, '');
+  if (!/<(?:peer_message|session_message|session_notice)\b/.test(cleaned)) return cleaned;
+  const replaced = cleaned.replace(ENVELOPE_TAG, (_full, tag, attrs, rawBody) => {
+    const sender = attrOf(attrs, tag === 'session_notice' ? 'about' : 'from');
+    const body = stripSessionFraming(tag, rawBody);
+    if (!body) return '';
+    return sender ? `[${sender}]\n${body}` : body;
+  });
+  return replaced.trim();
 }
 
 const timeOf = (entry) => {

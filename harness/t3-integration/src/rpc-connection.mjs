@@ -5,16 +5,12 @@ import { applySelectionOptions, serviceTierPrompts } from './model-catalog-order
 import { ROUTE_EFFORT_OPTION, piSelectionOptions } from './engine-route.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheFrom, cacheMoved } from './session-state.mjs';
-import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, sessionMessageFrom, textOf } from './events.mjs';
+import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, isVisibleCustomMessage, sessionMessageFrom, textOf } from './events.mjs';
 import { sameWords } from './backfill.mjs';
 import { isBookkeepingTool } from './activity.mjs';
 import { channelItem, createSaidEcho, saidEchoes } from './said-echo.mjs';
 import { createCompanionStream } from './companion-thread.mjs';
 import { readChildTranscript, TASK_ID } from './agents/transcript.mjs';
-
-// Older sessions persisted routine loop checks with display:true. They steer
-// the model, not the thread. Keep actual escalations and completion notices.
-const isLoopReminder = (message) => message?.role === 'custom' && message.customType === 'loop-guard:notice';
 
 /**
  * One Pi RPC stream for upstream T3's Pi adapter (orchestrator V2), served by the shared
@@ -573,8 +569,9 @@ export class RubatoRpcConnection {
   }
   /**
    * A message another conversation sent into this session shows in the thread as that agent's
-   * message (V1 appendSessionMessage). Upstream's adapter has no row for Pi's custom messages,
-   * so T3 writes it (RubatoPiSessions.ts); a replay after reattaching finds it there already.
+   * message (V1 appendSessionMessage). Upstream's Pi adapter would otherwise turn `display: true`
+   * custom messages into raw `system_notice` rows carrying the model envelope, so `process` gates
+   * custom messages through `isVisibleCustomMessage` while T3 writes the clean bubble here.
    */
   sessionMessage(event) {
     // A companion keeps the person's Telegram messages, but never another agent or a wake.
@@ -650,7 +647,7 @@ export class RubatoRpcConnection {
   }
   emit(event) { if (!this.closed) this.onRecord(event); }
   async process(event) {
-    if (isLoopReminder(event?.message)) return;
+    if (!isVisibleCustomMessage(event?.message)) return;
     // A turn that ends while the engine restarts (it finished, or Stop) closes its restart row first.
     if (event?.type === 'agent_settled' && this.restart?.shown && !this.restart.ended) this.endRestartRow(this.restart, this.restart.reattached ? 'continued' : 'finished');
     if (event?.type === 'agent_settled') {
@@ -1001,7 +998,7 @@ export class RubatoRpcConnection {
         // appends (said-echo.mjs), under the same id, so a backfill after an engine restart brings it
         // back once and never twice.
         this.backfillSaidEchoes(reply.messages);
-        if (!this.companion) return { ...reply, messages: reply.messages.filter((message) => !isLoopReminder(message)) };
+        if (!this.companion) return { ...reply, messages: reply.messages.filter(isVisibleCustomMessage) };
         return { ...reply, messages: reply.messages.filter((message) => message?.role === 'user') };
       }
       case 'abort':
