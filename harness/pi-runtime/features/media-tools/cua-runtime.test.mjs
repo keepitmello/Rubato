@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { mayMutateDesktop, buildWorkerEnv, runPiCuaAttempt, workerError } from './src/research/cua-worker-run.mjs';
-import { BROWSER_AGENT, COMPUTER_USE, prepareResearch, researchJobs } from './src/research/jobs.mjs';
+import { registerResearchTools } from './src/research/index.mjs';
+import { BROWSER_AGENT, COMPUTER_USE, WORKER_STOP, prepareResearch, researchArtifacts, researchJobs } from './src/research/jobs.mjs';
 
 function fixture(t) {
 	const root = mkdtempSync(join(tmpdir(), 'desktop-worker-'));
@@ -153,6 +154,8 @@ test('a verified result is durable before end_session, even when cleanup fails',
 	};
 	const result = await withDesktop({ root, dir, timeoutMs: 10000, call }, async () => ({ ok: true, answer: 'verified' }));
 	assert.equal(persisted.answer, 'verified');
+	assert.equal(persisted.shutdownConfirmed, false);
+	assert.equal(result.shutdownConfirmed, true);
 	assert.equal(persisted.session, result.session);
 	assert.ok(result.ok);
 	assert.match(result.cleanupError, /connection lost/);
@@ -265,14 +268,30 @@ test('a crashed outer worker leaves a stoppable provider; reused PIDs never fenc
 	assert.ok((await withDesktop(options, async () => ({ ok: true }))).ok);
 });
 
-test('an unconfirmed provider exit retains ownership and blocks another job', async t => {
-	const root = fixture(t), dir = fixture(t);
+test('an unconfirmed provider exit retains ownership and refuses takeover through the real Stop tool', async t => {
+	const root = fixture(t), transcript = join(root, 'session.jsonl'), id = 'desktop-job';
+	const dir = join(researchArtifacts(transcript), id);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, 'job.json'), JSON.stringify({ id, backend: 'cua', dir }));
 	const options = { root, dir, timeoutMs: 10000, call: async () => ({}) };
 	const stopped = await withDesktop(options, async (_, onChild) => {
 		onChild(process.pid);
 		return { ok: false, stopped: true };
 	});
 	assert.match(stopped.error, /exit not confirmed/);
+	assert.equal(stopped.shutdownConfirmed, false);
+	saveWorkerResult(dir, stopped);
+	const jobs = researchJobs();
+	t.after(() => jobs.close());
+	jobs.open(transcript, () => {});
+	const tools = new Map();
+	registerResearchTools({ on() {}, registerTool(tool) { tools.set(tool.name, tool); } }, jobs);
+	const receipt = await tools.get(WORKER_STOP).execute('stop', { id });
+	assert.equal(receipt.details.shutdownConfirmed, false);
+	assert.equal(receipt.isError, true);
+	assert.match(receipt.content[0].text, /do not take over/i);
+	assert.doesNotMatch(receipt.content[0].text, /no longer controlling/);
+	await assert.rejects(cancelInlineDesktop(dir, null), /do not take over/i);
 	assert.ok(existsSync(join(root, 'desktop-owner.json')));
 	await assert.rejects(withDesktop({ ...options, dir: fixture(t) }, assert.fail), /still running/);
 });
@@ -362,4 +381,12 @@ test('an ego continuation also rejects failed receipts and cannot fall back to a
 			assert.ok(!args.some(arg => arg.startsWith('--fallback-models')));
 		}
 	}
+});
+
+test('prefixed credential assignments are masked without hiding diagnostic phrases', () => {
+	for (const name of ['access_token', 'refresh_token', 'OPENAI_API_KEY', 'CLIENT_SECRET', 'DB_PASSWORD']) {
+		const value = name === 'access_token' ? 'synthetic' : 'artificial';
+		assert.equal(workerError(name + '=' + value + ' token expired'), name + '=[credential] token expired');
+	}
+	assert.equal(workerError('token expired'), 'token expired');
 });

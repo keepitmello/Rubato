@@ -2,6 +2,7 @@ import { closeSync, openSync, readSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
+import { UNCONFIRMED_SHUTDOWN } from "./worker-control.mjs";
 import { registerDeviceTools } from "./device.mjs";
 
 const string = (description) => Type.String({ minLength: 1, maxLength: 2_048, description });
@@ -103,7 +104,7 @@ function completion(job, result) {
 				? `\nComputer-use worker: ${cuaMeta}`
 				: "";
 	const canContinue = (result.backend === "ego" || (result.backend === "cua" && result.ok)) && Boolean(job?.id);
-	const workerIdLine = canContinue
+	const workerIdLine = result.shutdownConfirmed === false ? `\n${UNCONFIRMED_SHUTDOWN}` : canContinue
 		? `\nWorker ID: ${job.id} (pass as continue_id for follow-up steps in the same session)`
 		: "";
 	const partialLine = !result.ok && Array.isArray(result.partialSteps) && result.partialSteps.length > 0
@@ -191,6 +192,9 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		async execute(_toolCallId, params, signal) {
 			try {
 				const result = await jobs.stop(params.id, signal);
+				if (result.shutdownConfirmed === false) {
+					return { content: [{ type: "text", text: `Worker ${result.id}: ${UNCONFIRMED_SHUTDOWN}` }], details: result, isError: true };
+				}
 				return { content: [{ type: "text", text: `Worker ${result.id}: ${result.status}. The worker is no longer controlling the UI.\nProgress: ${result.progress}` }], details: result };
 			} catch (error) {
 				return { content: [{ type: "text", text: error.message }], isError: true };

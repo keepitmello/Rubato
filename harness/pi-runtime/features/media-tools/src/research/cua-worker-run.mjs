@@ -454,6 +454,7 @@ async function main() {
 			backend: "cua",
 			tier,
 			session: outcome.session,
+			shutdownConfirmed: outcome.shutdownConfirmed,
 			...(outcome.cleanupError && { cleanupError: outcome.cleanupError }),
 			answer: outcome.answer,
 			model: outcome.model,
@@ -468,6 +469,7 @@ async function main() {
 	}
 	fail(workerError(outcome.error || "computer-use worker failed.", prompt), {
 		session: outcome.session,
+		shutdownConfirmed: outcome.shutdownConfirmed,
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
@@ -483,7 +485,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 	main().catch(error => {
 		const { promptFile } = parseCliArgs(process.argv.slice(2));
 		const dir = promptFile && dirname(promptFile);
-		let result = { ok: false, backend: "cua", error: workerError(error) };
+		let result = { ok: false, backend: "cua", shutdownConfirmed: false, error: workerError(error) };
 		if (dir && existsSync(dir)) {
 			const receipt = workerFiles(dir).result;
 			if (existsSync(receipt)) {

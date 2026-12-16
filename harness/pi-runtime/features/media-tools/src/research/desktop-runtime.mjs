@@ -172,7 +172,8 @@ export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() 
 		}, remaining);
 		if (result.ok) {
 			// A verified delivery survives a cleanup error or a crash before stdout flushes.
-			saveWorkerResult(dir, { ...result, backend: "cua", tier, session });
+			// A delivery receipt is not proof that control has been released.
+			saveWorkerResult(dir, { ...result, backend: "cua", tier, session, shutdownConfirmed: false });
 		}
 		if (!result.ok && (result.delivery_uncertain || result.code === "delivery_uncertain" ||
 			(wasDispatched?.() ?? Boolean(result.toolCalls || result.partialSteps?.length)))) {
@@ -191,7 +192,7 @@ export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() 
 		try {
 			if (owned) {
 				fenced = true;
-				fenced = await processesAlive(owner.providers);
+				fenced = result?.shutdownConfirmed === false || await processesAlive(owner.providers);
 				await call("end_session", { session });
 				if (fenced) throw new Error("Desktop provider exit not confirmed");
 				rmSync(ledger);
@@ -199,7 +200,7 @@ export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() 
 		} catch (error) {
 			// Leave the public name for bounded reconciliation on the next lease.
 			if (!result?.delivery_uncertain) {
-				if (result?.ok) result.cleanupError = workerError(error);
+				if (result?.ok) result.cleanupError ??= workerError(error);
 				else if (result) result.error = [result.error, workerError(error)].filter(Boolean).join("; ");
 			}
 		} finally {
@@ -214,5 +215,5 @@ export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() 
 			}
 		}
 	}
-	return { ...result, session };
+	return { ...result, session, shutdownConfirmed: !fenced };
 }

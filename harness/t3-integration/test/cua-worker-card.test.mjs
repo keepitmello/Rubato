@@ -5,13 +5,13 @@ import { join, sep } from 'node:path';
 import test from 'node:test';
 import { createBrowserMirrorService } from '../src/browser-mirror/service.mjs';
 
-function desktopFixture(t) {
+function desktopFixture(t, receipt = { stopped: true }) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'rubato-card-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const stops = [];
   const service = createBrowserMirrorService({ env: { HOME: home }, execFile: assert.fail, stopWorkerFn: async dir => {
     stops.push(dir);
-    return { stopped: true };
+    return receipt;
   } });
   function job(root) {
     const id = 'a'.repeat(32);
@@ -93,4 +93,12 @@ test('desktop errors follow the requesting UI language, not the server locale', 
     const result = await dispatchBrowserMirror(service, 'worker-stop', { locale }, false);
     assert.match(result.error, message);
   }
+});
+
+test('mirror Stop refuses takeover if a provider survives the worker receipt', async t => {
+  const { service, job } = desktopFixture(t, { stopped: true, shutdownConfirmed: false });
+  const result = await service.stopDesktopWorker({ ...job('sessions'), locale: 'en' });
+  assert.equal(result.ok, false);
+  assert.equal(result.shutdownConfirmed, false);
+  assert.match(result.error, /do not take over/i);
 });

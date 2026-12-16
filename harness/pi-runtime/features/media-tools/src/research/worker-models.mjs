@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { processIdentity, terminateTree } from "./desktop-process.mjs";
-import { readWorkerProgressSteps } from "./worker-control.mjs";
+import { readWorkerProgressSteps, workerError } from "./worker-control.mjs";
 import {
 	DEFAULT_WORKER_TIER,
 	EFFORTS,
@@ -391,6 +391,7 @@ export async function runAgyWorker({
 	onProgress = () => {},
 	onChild,
 	watchStop,
+	terminateProvider = terminateTree,
 }) {
 	const binary = findLocalAgySync(env, platform);
 	if (!binary) {
@@ -465,7 +466,8 @@ export async function runAgyWorker({
 
 	// Keep a referenced promise through escalation. No lease release or fallback
 	// until the detached ACP process and all its observed descendants have exited.
-	const terminate = () => termination ??= terminateTree([identity], tree => onChild?.(child.pid, tree))
+	const terminate = () => termination ??= Promise.resolve()
+		.then(() => terminateProvider([identity], tree => onChild?.(child.pid, tree)))
 		.catch(error => error);
 
 	const onStop = () => {
@@ -583,6 +585,7 @@ export async function runAgyWorker({
 		rejectAllPending(msg);
 	});
 
+	let outcome;
 	try {
 		await request("initialize", {
 			protocolVersion: 1,
@@ -662,28 +665,16 @@ export async function runAgyWorker({
 			message: { stopReason: isRecord(promptRes) ? promptRes.stopReason : "end_turn" },
 		})}\n`);
 
-		if (/^⚠\s*Individual quota reached\./.test(answer)) {
-			return { ok: false, turns, toolCalls, sessionId, effortSetting: appliedEffort, error: answer };
-		}
-		if (!answer) {
-			return { ok: false, turns, toolCalls, sessionId, effortSetting: appliedEffort, error: "agy worker completed with an empty answer." };
-		}
-		return { ok: true, turns: Math.max(1, turns), toolCalls, sessionId, effortSetting: appliedEffort, answer };
+		if (/^⚠\s*Individual quota reached\./.test(answer)) throw new Error(answer);
+		if (!answer) throw new Error("agy worker completed with an empty answer.");
+		outcome = { ok: true, turns: Math.max(1, turns), toolCalls, sessionId, effortSetting: appliedEffort, answer };
 	} catch (error) {
 		promptActive = false;
-		if (timedOut) {
-			return { ok: false, turns, toolCalls, sessionId, timedOut: true, error: `agy worker timed out after ${Math.round(timeoutMs / 1000)}s.` };
-		}
-		if (stopped) {
-			return { ok: false, turns, toolCalls, sessionId, stopped: true, error: "Worker stopped." };
-		}
-		return {
-			ok: false,
-			turns,
-			toolCalls,
-			sessionId: sessionId || undefined,
-			effortSetting: appliedEffort,
-			error: error instanceof Error ? error.message : String(error),
+		outcome = {
+			ok: false, turns, toolCalls, sessionId: sessionId || undefined, effortSetting: appliedEffort,
+			...(timedOut ? { timedOut: true, error: `agy worker timed out after ${Math.round(timeoutMs / 1000)}s.` }
+				: stopped ? { stopped: true, error: "Worker stopped." }
+				: { error: error instanceof Error ? error.message : String(error) }),
 		};
 	} finally {
 		clearTimeout(overallTimer);
@@ -691,8 +682,13 @@ export async function runAgyWorker({
 		const failure = await terminate();
 		process.off("SIGTERM", onStop);
 		process.off("SIGINT", onStop);
-		if (failure) throw failure;
+		// Delivery and shutdown are independent. A cleanup failure cannot undo the answer.
+		if (failure) {
+			outcome.shutdownConfirmed = false;
+			outcome.cleanupError = workerError(failure, prompt);
+		}
 	}
+	return outcome;
 }
 
 /**
@@ -731,7 +727,7 @@ export async function runWorkerWithFailover({
 		}
 		attempts.push({ model, error: res.error || "Unknown error" });
 		const actionCount = typeof res.toolCalls === "number" ? res.toolCalls : (res.turns ?? 0);
-		const canFailover = !res.delivery_uncertain && res.code !== "delivery_uncertain" && !res.stopped && !res.timedOut && i + 1 < list.length && isZeroTurnFailoverError(res.error, actionCount);
+		const canFailover = res.shutdownConfirmed !== false && !res.delivery_uncertain && res.code !== "delivery_uncertain" && !res.stopped && !res.timedOut && i + 1 < list.length && isZeroTurnFailoverError(res.error, actionCount);
 		if (!canFailover) {
 			const partialSteps = actionCount > 0 && dir ? readWorkerProgressSteps(dir, 6) : [];
 			return {

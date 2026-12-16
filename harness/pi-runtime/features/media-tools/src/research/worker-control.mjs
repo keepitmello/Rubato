@@ -13,7 +13,7 @@ export function workerError(error, prompt = "") {
 	if (prompt) message = message.replaceAll(prompt, "[task]");
 	return message.replace(/\x1b\[[0-9;]*m/g, "")
 		.replace(/\b(?:basic|bearer)\s+[A-Za-z0-9._~+\/=-]+/gi, "[credential]")
-		.replace(/\b(authorization|api[ _-]?key|password|token|secret)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, "$1=[credential]")
+		.replace(/\b((?:[a-z0-9_]+_)?(?:authorization|api[ _-]?key|password|token|secret))["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, "$1=[credential]")
 		.replace(/\b(api[ _-]?key|password|secret)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, "$1=[credential]")
 		.replace(/https?:\/\/\S+|\S+@\S+|\bsk-[\w-]+|(?:[a-z]:[\\/]|\/)(?:Users|home)[\\/][^\s]+/gi, "[private]")
 		.trim().slice(-1500);
@@ -50,6 +50,8 @@ export function requestWorkerStop(dir) {
 	catch (error) { if (error.code !== "EEXIST") throw error; }
 }
 
+export const UNCONFIRMED_SHUTDOWN = "Worker exit is not confirmed. Do not take over the UI yet.";
+
 export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 	const files = workerFiles(dir);
 	signal?.throwIfAborted();
@@ -65,13 +67,16 @@ export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 // On Windows killing the outer PID skips JS cleanup and can orphan a detached
 // provider. Give the worker its normal shutdown path before verified escalation.
 export async function cancelInlineDesktop(dir, identity, { timeoutMs = 10000, terminate = terminateTree } = {}) {
-	try { return await stopWorker(dir, { timeoutMs }); }
+	let receipt;
+	try { receipt = await stopWorker(dir, { timeoutMs }); }
 	catch (error) {
 		if (!identity) throw error;
 		await terminate([identity]);
-		if (existsSync(workerFiles(dir).result)) return JSON.parse(readFileSync(workerFiles(dir).result, "utf8"));
-		throw new Error("Desktop worker terminated without a receipt. Verify the desktop before retrying.");
+		if (!existsSync(workerFiles(dir).result)) throw new Error("Desktop worker terminated without a receipt. Verify the desktop before retrying.");
+		receipt = JSON.parse(readFileSync(workerFiles(dir).result, "utf8"));
 	}
+	if (receipt.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);
+	return receipt;
 }
 
 export function watchWorkerStop(dir, stop) {

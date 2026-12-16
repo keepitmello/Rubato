@@ -454,6 +454,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 			tier: result.tier,
 			session: result.session,
 			cleanupError: result.cleanupError,
+			shutdownConfirmed: result.shutdownConfirmed,
 			answer: result.answer,
 			model: result.model,
 			effortSetting: result.effortSetting,
@@ -468,6 +469,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 		tier: result?.tier,
 		session: result?.session,
 		delivery_uncertain: result?.delivery_uncertain,
+		shutdownConfirmed: result?.shutdownConfirmed,
 		model: result?.model,
 		effortSetting: result?.effortSetting,
 		error: result?.error,
@@ -572,7 +574,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			const receipt = workerFiles(job.dir).result;
 			const result = existsSync(receipt) ? cuaWorkerResult(receipt) : cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
 			if (!result.ok && (result.delivery_uncertain || existsSync(join(job.dir, "desktop-pending")))) {
-				return { ok: false, backend: "cua", code: "delivery_uncertain", delivery_uncertain: true,
+				return { ok: false, backend: "cua", code: "delivery_uncertain", delivery_uncertain: true, shutdownConfirmed: result.shutdownConfirmed,
 					error: ["Desktop delivery uncertain. Inspect the application before taking over; do not replay the previous action.", result.error && workerError(result.error)].filter(Boolean).join(" ") };
 			}
 			if (result.ok) {
@@ -583,6 +585,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					backend: "cua",
 					tier: result.tier ?? job.tier,
 					session: result.session,
+					shutdownConfirmed: result.shutdownConfirmed,
 					...(result.cleanupError && { cleanupError: result.cleanupError }),
 					response,
 					model: result.model ?? job.model,
@@ -597,6 +600,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				backend: "cua",
 				tier: result.tier ?? job.tier,
 				session: result.session,
+				shutdownConfirmed: result.shutdownConfirmed,
 				model: result.model ?? job.model,
 				effortSetting: result.effortSetting ?? job.effort,
 				diagnostic: stderr(job),
@@ -706,7 +710,9 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				throw new Error("No browser (ego) or computer-use worker with that id belongs to this conversation.");
 			}
 			const result = await stopWorker(job.dir, { signal });
-			return { id, status: result.stopped ? "stopped" : result.ok ? "completed" : "failed", progress: workerFiles(job.dir).progress };
+			const shutdownConfirmed = result.shutdownConfirmed !== false;
+			const status = !shutdownConfirmed ? "unconfirmed" : result.stopped ? "stopped" : result.ok ? "completed" : "failed";
+			return { id, status, shutdownConfirmed, progress: workerFiles(job.dir).progress };
 		},
 		close() {
 			clearInterval(timer);

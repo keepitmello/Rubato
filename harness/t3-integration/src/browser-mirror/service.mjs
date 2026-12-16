@@ -11,7 +11,7 @@ import {
   asideCliSearchDirs,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { readWorkerProgressSteps, stopWorker, UNCONFIRMED_SHUTDOWN, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const korean = new Map([
@@ -26,6 +26,7 @@ const korean = new Map([
   ["Worker stopped. Check the refreshed screen before trying again.", "워커를 멈췄어. 새 화면을 확인한 뒤 다시 조작해줘."],
   ["Invalid browser worker.", "브라우저 작업을 확인할 수 없어."],
   ["No active desktop job at this path.", "이 경로에 실행 중인 컴퓨터 제어 작업이 없어."],
+  [UNCONFIRMED_SHUTDOWN, "워커 종료를 확인하지 못했어. 아직 직접 조작하지 마."],
   ["Desktop stop was not confirmed.", "컴퓨터 제어 중지를 확인하지 못했어."],
   ["Invalid worker record.", "작업 기록을 확인할 수 없어."],
   ["No open tab in Aside Browser.", "Aside 브라우저에 열린 탭이 없어."],
@@ -509,7 +510,8 @@ export function createBrowserMirrorService({
           const job = browserJob(entry);
           if (!job || (job.backend === "ego" && !job.live)) throw new Error("Invalid browser worker.");
           if (entry.backend === "ego") {
-            await stopWorkerFn(job.dir);
+            const receipt = await stopWorkerFn(job.dir);
+            if (receipt?.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);
           } else {
             if (!job.sessionId || entry.asideSessionId !== job.sessionId) throw new Error("Cannot stop Aside yet. Wait for the task to finish.");
             await execFile("aside", ["session", "stop", entry.asideSessionId], {
@@ -629,6 +631,7 @@ export function createBrowserMirrorService({
     if (!job?.desktop || !job.live) return { ok: false, error: "No active desktop job at this path." };
     try {
       const receipt = await stopWorkerFn(job.dir);
+      if (receipt?.shutdownConfirmed === false) return { ok: false, shutdownConfirmed: false, error: UNCONFIRMED_SHUTDOWN };
       return { ok: true, stopped: receipt?.stopped === true };
     } catch { return { ok: false, error: "Desktop stop was not confirmed." }; }
   }
