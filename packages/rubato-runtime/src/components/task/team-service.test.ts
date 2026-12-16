@@ -5,11 +5,15 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { loadRubatoConfig } from "@rubato/config-core"
 import { createRuntimeState, transitionRuntimeState } from "@rubato/team-core/team-state-store"
 import {
+  COLD_SEND_TOKENS,
   createTaskRecordStore,
+  liveMemberNames,
   normalizeSenpiTeamSpec,
   resolveMemberExtensionEntryPath,
+  resolveStateDir,
   resolveTeamMemberInboxDir,
   resolveTeamRuntimeDirs,
+  TeamColdCacheError,
   teamStorageBaseDir,
   toTeamCoreConfig,
   type ManagedChildHandle,
@@ -362,5 +366,193 @@ describe("createTeamService ownership guard", () => {
 
     // then
     expect(tasks).toEqual([])
+  })
+})
+
+describe("createTeamService cold-cache guard and completed-member shutdown", () => {
+  function writeColdAnthropicSession(stateDir: { project_dir: string }, taskId: string, sentAtMs: number, tokens = COLD_SEND_TOKENS + 60_000) {
+    const dir = join(resolveStateDir(stateDir), "children", taskId, "sessions", taskId)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, "2026-04-19T00-00-00.jsonl"),
+      `${JSON.stringify({
+        type: "message",
+        timestamp: new Date(sentAtMs).toISOString(),
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4",
+          stopReason: "stop",
+          usage: { input: 1000, cacheRead: tokens - 1000, cacheWrite: 0, totalTokens: tokens },
+          timing: { sentAt: sentAtMs },
+        },
+      })}\n`,
+    )
+  }
+
+  async function liveMemberServiceHarness() {
+    const cwd = mkdtempSync(join(tmpdir(), "rubato-runtime-team-cold-"))
+    tempRoots.push(cwd)
+    const pi = new FakeExtensionAPI()
+    const rubatoConfig = loadRubatoConfig({ cwd }).config
+    const handles = new Map<
+      string,
+      {
+        steerCalls: string[]
+        followUpCalls: string[]
+        destroyed: boolean
+        settle: (o: RunnerOutcome) => void
+      }
+    >()
+    const runner: ManagedRunner = {
+      start: async (spec) => {
+        let resolveOutcome!: (o: RunnerOutcome) => void
+        const outcomePromise = new Promise<RunnerOutcome>((resolve) => { resolveOutcome = resolve })
+        const rec = {
+          steerCalls: [] as string[],
+          followUpCalls: [] as string[],
+          destroyed: false,
+          settle: (o: RunnerOutcome) => resolveOutcome(o),
+        }
+        handles.set(spec.taskId, rec)
+        const handle: ManagedChildHandle = {
+          task_id: spec.taskId,
+          pid: undefined,
+          sessionId: `sess-${spec.taskId}`,
+          steer: async (text) => { rec.steerCalls.push(text) },
+          followUp: async (text) => { rec.followUpCalls.push(text) },
+          abort: async () => {},
+          subscribe: () => () => undefined,
+          waitForOutcome: () => outcomePromise,
+          lastAssistantText: () => undefined,
+          dispose: async () => { rec.destroyed = true },
+        }
+        return handle
+      },
+    }
+    const engine = composeTaskEngine({
+      pi,
+      rubatoConfig,
+      cwd,
+      sharedParentTools: () => [],
+      runnerFactories: { inProcess: () => runner, process: () => runner },
+    })
+    const modelRegistry = createTeamServiceTestModelRegistry()
+    engine.runtime.captureFrom({ sessionManager: { getSessionId: () => "lead-session" }, modelRegistry })
+    const stateDir = { project_dir: cwd }
+    const config = toTeamCoreConfig(engine.settings, teamStorageBaseDir(stateDir))
+    const spec = normalizeSenpiTeamSpec(
+      { members: [{ name: "beta", kind: "owner", model: TEST_MODEL, prompt: "work" }] },
+      "squad",
+    )
+    const creating = await createRuntimeState(spec, "lead-session", "project", config)
+    const runtimeState = await transitionRuntimeState(
+      creating.teamRunId,
+      (state) => ({
+        ...state,
+        status: "active",
+        // Deliberately stale "running" status to verify requestShutdown refreshes live status first.
+        members: state.members.map((member) => ({ ...member, status: "running" })),
+      }),
+      config,
+    )
+    const started = await engine.manager.start({
+      name: "beta",
+      prompt: "work",
+      model: TEST_MODEL,
+      cwd,
+      depth: 1,
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      execution_mode: "in-process",
+      run_in_background: true,
+    })
+    if (started.kind !== "started") throw new Error("expected started")
+    const runtimeDir = resolveTeamRuntimeDirs(stateDir, runtimeState.teamRunId).runtimeDir
+    mkdirSync(runtimeDir, { recursive: true })
+    writeFileSync(join(runtimeDir, "senpi-task-members.json"), `${JSON.stringify({ beta: started.task_id })}\n`)
+
+    const service = createTeamService({
+      manager: engine.manager,
+      destruction: engine.lifecycle,
+      runtime: engine.runtime,
+      settings: engine.settings,
+      rubatoConfig,
+      models: TEST_MODELS,
+      cwd,
+      newMessageId: () => MESSAGE_ID,
+    })
+    return {
+      cwd,
+      stateDir,
+      config,
+      engine,
+      service,
+      teamRunId: runtimeState.teamRunId,
+      taskId: started.task_id,
+      handle: handles.get(started.task_id)!,
+    }
+  }
+
+  test("#given a completed idle-resident member with a cold >100k cache and stale RuntimeState #when requestShutdown then approveShutdown runs #then it is removed without waking", async () => {
+    const h = await liveMemberServiceHarness()
+    const settled = h.engine.manager.waitFor(h.taskId)
+    h.handle.settle({ status: "completed", finalResponse: "done" })
+    await settled
+    writeColdAnthropicSession(h.stateDir, h.taskId, Date.now() - 95 * 60_000)
+
+    const requested = await h.service.requestShutdown(h.teamRunId, "beta")
+    expect(requested.members.find((m) => m.name === "beta")?.status).toBe("completed")
+    expect(h.handle.followUpCalls).toEqual([])
+    expect(h.handle.steerCalls).toEqual([])
+
+    const approved = await h.service.approveShutdown(h.teamRunId, "beta")
+    expect(approved.members.find((m) => m.name === "beta")?.status).toBe("completed")
+    expect(liveMemberNames(approved)).toEqual([])
+    expect(h.handle.followUpCalls).toEqual([])
+    expect(h.handle.steerCalls).toEqual([])
+    expect(h.handle.destroyed).toBe(true)
+  })
+
+  test("#given a completed member with a cold >100k cache #when sendMessage runs #then it blocks without writing inbox until allowCold: true", async () => {
+    const h = await liveMemberServiceHarness()
+    const settled = h.engine.manager.waitFor(h.taskId)
+    h.handle.settle({ status: "completed", finalResponse: "done" })
+    await settled
+    writeColdAnthropicSession(h.stateDir, h.taskId, Date.now() - 95 * 60_000)
+
+    await expect(
+      h.service.sendMessage(h.teamRunId, { from: "lead", to: "beta", body: "follow up", delivery: "queue" }),
+    ).rejects.toBeInstanceOf(TeamColdCacheError)
+
+    const inboxDir = resolveTeamMemberInboxDir(h.stateDir, h.teamRunId, "beta")
+    expect(existsSync(join(inboxDir, `${MESSAGE_ID}.json`))).toBe(false)
+
+    const sent = await h.service.sendMessage(h.teamRunId, {
+      from: "lead",
+      to: "beta",
+      body: "follow up",
+      delivery: "queue",
+      allowCold: true,
+    })
+    expect(sent.kind).toBe("to_members")
+    expect(existsSync(join(inboxDir, `${MESSAGE_ID}.json`))).toBe(true)
+  })
+
+  test("#given an interrupted (idle) member with a cold >100k cache #when requestShutdown runs #then it blocks until allowCold: true", async () => {
+    const h = await liveMemberServiceHarness()
+    const settled = h.engine.manager.waitFor(h.taskId)
+    await h.engine.manager.interruptTask(h.taskId)
+    h.handle.settle({ status: "cancelled" })
+    await settled
+    writeColdAnthropicSession(h.stateDir, h.taskId, Date.now() - 95 * 60_000)
+
+    await expect(h.service.requestShutdown(h.teamRunId, "beta")).rejects.toBeInstanceOf(TeamColdCacheError)
+    expect(h.handle.followUpCalls).toEqual([])
+    expect(h.handle.steerCalls).toEqual([])
+
+    const requested = await h.service.requestShutdown(h.teamRunId, "beta", { allowCold: true })
+    expect(requested.shutdownRequests).toHaveLength(1)
+    expect(h.handle.followUpCalls).toHaveLength(1)
   })
 })

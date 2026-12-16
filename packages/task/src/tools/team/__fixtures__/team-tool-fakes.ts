@@ -34,8 +34,12 @@ export function createFakeTeamService(overrides: Partial<TeamToolsService> = {})
     updateTask: (input) => record("updateTask", [input], overrides.updateTask && (() => overrides.updateTask!(input))),
     getTask: (teamRunId, taskId) =>
       record("getTask", [teamRunId, taskId], overrides.getTask && (() => overrides.getTask!(teamRunId, taskId))),
-    requestShutdown: (teamRunId, member) =>
-      record("requestShutdown", [teamRunId, member], overrides.requestShutdown && (() => overrides.requestShutdown!(teamRunId, member))),
+    requestShutdown: (teamRunId, member, options) =>
+      record(
+        "requestShutdown",
+        options === undefined ? [teamRunId, member] : [teamRunId, member, options],
+        overrides.requestShutdown && (() => overrides.requestShutdown!(teamRunId, member, options)),
+      ),
     approveShutdown: (teamRunId, member) =>
       record("approveShutdown", [teamRunId, member], overrides.approveShutdown && (() => overrides.approveShutdown!(teamRunId, member))),
     rejectShutdown: (teamRunId, member, reason) =>

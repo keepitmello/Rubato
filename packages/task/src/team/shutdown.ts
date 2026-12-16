@@ -1,9 +1,16 @@
 import { loadRuntimeState, transitionRuntimeState } from "@rubato/team-core/team-state-store"
-import type { RuntimeState } from "@rubato/team-core/types"
+import type { RuntimeState, RuntimeStateMember } from "@rubato/team-core/types"
 
+import { TeamColdCacheError, type ColdMemberEntry } from "./cold-cache-guard"
 import { TEAM_LEAD_SENTINEL } from "./normalize"
 import type { TeamCoreConfig } from "./runtime-config"
-import { findLatestShutdownRequestIndex, findRuntimeMember, isUnresolvedRequest } from "./shutdown-helpers"
+import {
+  findLatestShutdownRequestIndex,
+  findRuntimeMember,
+  isMemberDeletable,
+  isMemberRemoved,
+  isUnresolvedRequest,
+} from "./shutdown-helpers"
 
 export type SenpiShutdownErrorCode = "unknown_member" | "no_pending_request"
 
@@ -34,6 +41,7 @@ export type ShutdownOutboundMessage = {
   readonly to: string
   readonly kind: ShutdownMessageKind
   readonly body: string
+  readonly allowCold?: boolean
 }
 
 export type ShutdownMessenger = (message: ShutdownOutboundMessage) => Promise<void>
@@ -44,6 +52,8 @@ export const SHUTDOWN_REQUEST_BODY = "The lead is removing you from the team. Pe
 export type RequestShutdownDeps = {
   readonly config: TeamCoreConfig
   readonly sendMessage: ShutdownMessenger
+  readonly allowCold?: boolean
+  readonly inspectMemberColdCache?: (memberName: string) => ColdMemberEntry | undefined
   readonly now?: () => number
 }
 
@@ -53,10 +63,12 @@ export type ApproveShutdownDeps = RequestShutdownDeps & {
 
 export type RejectShutdownDeps = RequestShutdownDeps
 
-function requireMember(state: RuntimeState, teamRunId: string, memberName: string): void {
-  if (findRuntimeMember(state, memberName) === undefined) {
+function requireMember(state: RuntimeState, teamRunId: string, memberName: string): RuntimeStateMember {
+  const member = findRuntimeMember(state, memberName)
+  if (member === undefined) {
     throw new SenpiShutdownError(`unknown team member '${memberName}'`, "unknown_member", teamRunId, memberName)
   }
+  return member
 }
 
 function requirePendingRequestIndex(state: RuntimeState, teamRunId: string, memberName: string): number {
@@ -78,12 +90,29 @@ export async function requestShutdown(
   deps: RequestShutdownDeps,
 ): Promise<RuntimeState> {
   const state = await loadRuntimeState(teamRunId, deps.config)
-  requireMember(state, teamRunId, memberName)
+  const member = requireMember(state, teamRunId, memberName)
+
+  if (isMemberRemoved(state, memberName)) return state
 
   const existingIndex = findLatestShutdownRequestIndex(state, memberName)
   if (isUnresolvedRequest(state.shutdownRequests[existingIndex])) return state
 
-  await deps.sendMessage({ to: memberName, kind: "shutdown_request", body: SHUTDOWN_REQUEST_BODY })
+  // Already-stopped members (completed, errored, shutdown_approved) must not be woken for an extra
+  // LLM turn just to be removed from the roster; record the pending request directly so
+  // approveShutdown can finish tearing down any idle resident handle and drop them from the roster.
+  if (!isMemberDeletable(member.status)) {
+    if (deps.allowCold !== true && deps.inspectMemberColdCache !== undefined) {
+      const cold = deps.inspectMemberColdCache(memberName)
+      if (cold !== undefined) throw new TeamColdCacheError("team_shutdown_request", [cold])
+    }
+
+    await deps.sendMessage({
+      to: memberName,
+      kind: "shutdown_request",
+      body: SHUTDOWN_REQUEST_BODY,
+      ...(deps.allowCold === true ? { allowCold: true } : {}),
+    })
+  }
 
   const requestedAt = (deps.now ?? Date.now)()
   return transitionRuntimeState(
@@ -114,7 +143,7 @@ export async function approveShutdown(
   deps: ApproveShutdownDeps,
 ): Promise<RuntimeState> {
   const state = await loadRuntimeState(teamRunId, deps.config)
-  requireMember(state, teamRunId, memberName)
+  const member = requireMember(state, teamRunId, memberName)
   const requestIndex = requirePendingRequestIndex(state, teamRunId, memberName)
   if (state.shutdownRequests[requestIndex]?.approvedAt !== undefined) return state
 
@@ -138,7 +167,9 @@ export async function approveShutdown(
   )
 
   await deps.cancelMemberTask(memberName)
-  await deps.sendMessage({ to: memberName, kind: "shutdown_approved", body: memberName })
+  if (!isMemberDeletable(member.status)) {
+    await deps.sendMessage({ to: memberName, kind: "shutdown_approved", body: memberName })
+  }
   return updated
 }
 

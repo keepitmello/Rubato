@@ -444,12 +444,15 @@ export {
   createTeamTask,
   decideTeamBatchWake,
   DELETABLE_MEMBER_STATUSES,
+  formatTeamColdCacheWarning,
   getTeamTask,
+  inspectTeamMemberColdCache,
   isMemberDeletable,
   listTeamTasks,
   rejectShutdown,
   requestShutdown,
   SenpiShutdownError,
+  TeamColdCacheError,
   TeamTaskAlreadyClaimedError,
   TeamTaskBlockedByError,
   TeamTaskCrossOwnerUpdateError,
@@ -458,8 +461,10 @@ export {
 } from "./team"
 export type {
   ApproveShutdownDeps,
+  ColdMemberEntry,
   CreateTeamTaskInput,
   DecideTeamBatchWakeInput,
+  InspectTeamMemberColdCacheInput,
   RejectShutdownDeps,
   RequestShutdownDeps,
   SenpiShutdownErrorCode,
@@ -473,6 +478,7 @@ export type {
   TeamBatchWake,
   TeamBatchWakePorts,
   TeamBatchWakeResult,
+  TeamColdCacheAction,
   TeamTaskFilter,
   TeamTasklistContext,
 } from "./team"
@@ -526,3 +532,4 @@ export {
   wrapRunnerWithAgy,
 } from "./runners/agy"
 export type { AgyRunnerOptions } from "./runners/agy"
+export { COLD_SEND_TOKENS } from "./steering"

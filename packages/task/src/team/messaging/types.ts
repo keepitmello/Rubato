@@ -2,6 +2,7 @@ import type { Message, MessageDelivery } from "@rubato/team-core/types"
 
 import type { ResidencyState, TaskStatus } from "../../state"
 import type { PersistedTaskEvent, StateDirConfig } from "../../store"
+import type { ColdMemberEntry } from "../cold-cache-guard"
 import type { MemberTaskMap } from "../member-map"
 import type { TeamCoreConfig } from "../runtime-config"
 
@@ -12,6 +13,7 @@ export type SendTeamMessageInput = {
   readonly body: string
   readonly delivery?: MessageDelivery
   readonly summary?: string
+  readonly allowCold?: boolean
 }
 
 export type MessagingEngineDeps = {
@@ -25,6 +27,11 @@ export type MessagingEngineDeps = {
    * whose execution is suspended or gone, so "enqueued" is never mistaken for "will be read".
    */
   readonly inspectMember?: (taskId: string) => MemberExecutionView | undefined
+  /**
+   * Optional cold-cache inspector for member-direction sends. When present and `allowCold !== true`,
+   * waking a cold/unknown-cache member above COLD_SEND_TOKENS is refused before writing to any inbox.
+   */
+  readonly inspectColdCache?: (memberName: string, taskId: string | undefined) => ColdMemberEntry | undefined
   readonly now?: () => number
   readonly newMessageId?: () => string
 }

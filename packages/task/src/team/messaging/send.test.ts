@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import type { PersistedTaskEvent } from "../../store"
 import { taskSettings } from "../__fixtures__/runtime-fakes"
+import { TeamColdCacheError } from "../cold-cache-guard"
 import { writeMemberTaskMap } from "../member-map"
 import { toTeamCoreConfig } from "../runtime-config"
 import { ensureTeamRuntimeDirs, resolveTeamMemberInboxDir, resolveTeamRuntimeDirs, teamStorageBaseDir } from "../storage"
@@ -299,5 +300,92 @@ describe("sendTeamMessage execution honesty", () => {
 
     // then
     expect(result.kind === "to_members" && result.notLive?.[0]?.state).toBe("disposed")
+  })
+})
+
+describe("sendTeamMessage cold-cache guard", () => {
+  function unreadFiles(stateDir: ReturnType<typeof stateDirConfig>, recipient: string): string[] {
+    const dir = resolveTeamMemberInboxDir(stateDir, TEAM_RUN_ID, recipient)
+    return existsSync(dir) ? readdirSync(dir) : []
+  }
+
+  test("#given a cold >100k member #when lead sends without allowCold #then TeamColdCacheError is thrown and nothing is written to inbox", async () => {
+    const memberMap = { alpha: "st_a", beta: "st_b" }
+    const { stateDir, config } = await setup(memberMap)
+    let rejected: unknown
+    try {
+      await sendTeamMessage(
+        { from: "lead", to: "alpha", body: "wake up", delivery: "queue" },
+        {
+          ...deps(stateDir, config, memberMap),
+          inspectColdCache: (member) =>
+            member === "alpha" ? { member: "alpha", taskId: "st_a", cacheState: "cold", contextTokens: 150_000 } : undefined,
+        },
+      )
+    } catch (error) {
+      rejected = error
+    }
+
+    expect(rejected).toBeInstanceOf(TeamColdCacheError)
+    expect(unreadFiles(stateDir, "alpha")).toEqual([])
+  })
+
+  test("#given a cold >100k member #when lead sends with allowCold: true #then the message is enqueued", async () => {
+    const memberMap = { alpha: "st_a" }
+    const { stateDir, config } = await setup(memberMap)
+
+    const result = await sendTeamMessage(
+      { from: "lead", to: "alpha", body: "wake up", delivery: "queue", allowCold: true },
+      {
+        ...deps(stateDir, config, memberMap),
+        inspectColdCache: () => ({ member: "alpha", taskId: "st_a", cacheState: "cold", contextTokens: 150_000 }),
+      },
+    )
+
+    expect(result.kind).toBe("to_members")
+    expect(unreadFiles(stateDir, "alpha")).toHaveLength(1)
+  })
+
+  test("#given a broadcast with one cold member and one warm member #when lead sends without allowCold #then nothing is written to any inbox", async () => {
+    const memberMap = { alpha: "st_a", beta: "st_b" }
+    const { stateDir, config } = await setup(memberMap)
+
+    let rejected: unknown
+    try {
+      await sendTeamMessage(
+        { from: "lead", to: "*", body: "all hands", delivery: "queue" },
+        {
+          ...deps(stateDir, config, memberMap),
+          inspectColdCache: (member) =>
+            member === "beta" ? { member: "beta", taskId: "st_b", cacheState: "cold", contextTokens: 180_000 } : undefined,
+        },
+      )
+    } catch (error) {
+      rejected = error
+    }
+
+    expect(rejected).toBeInstanceOf(TeamColdCacheError)
+    expect((rejected as TeamColdCacheError).members.map((m) => m.member)).toEqual(["beta"])
+    expect(unreadFiles(stateDir, "alpha")).toEqual([])
+    expect(unreadFiles(stateDir, "beta")).toEqual([])
+  })
+
+  test("#given a message to lead #when sent #then cold-cache inspection is not invoked", async () => {
+    const { stateDir, config } = await setup({ alpha: "st_a" })
+    let inspected = false
+
+    const result = await sendTeamMessage(
+      { from: "alpha", to: "lead", body: "done", delivery: "queue" },
+      {
+        ...deps(stateDir, config, { alpha: "st_a" }),
+        inspectColdCache: () => {
+          inspected = true
+          return { member: "lead", cacheState: "cold", contextTokens: 200_000 }
+        },
+      },
+    )
+
+    expect(result.kind).toBe("to_lead")
+    expect(inspected).toBe(false)
   })
 })

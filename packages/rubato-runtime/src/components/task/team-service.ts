@@ -6,7 +6,9 @@ import {
   addTeamMember,
   claimTeamTask,
   createTeam,
+  inspectTeamMemberColdCache,
   liveMemberNames,
+  readMemberTaskMap,
   replaceTeamMember,
   createTeamTask,
   createTaskRecordStore,
@@ -218,6 +220,18 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
             ...(record.killed === true ? { killed: true } : {}),
           }
         },
+        inspectColdCache: (memberName, taskId) => {
+          const record = taskId === undefined ? undefined : deps.manager.get(taskId)
+          return inspectTeamMemberColdCache({
+            stateDir,
+            memberName,
+            taskId,
+            status: record?.status,
+            killed: record?.killed,
+            model: record?.model,
+            nowMs: (deps.now ?? Date.now)(),
+          })
+        },
         ...(deps.now !== undefined ? { now: deps.now } : {}),
         ...(deps.newMessageId !== undefined ? { newMessageId: deps.newMessageId } : {}),
       })
@@ -254,22 +268,43 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
       await assertOwnedTeam(deps, config, teamRunId)
       return getTeamTask({ teamRunId, config }, taskId)
     },
-    requestShutdown: async (teamRunId, member) => {
+    requestShutdown: async (teamRunId, member, options) => {
       await assertOwnedTeam(deps, config, teamRunId)
-      return withTeamRuntimeMutation(stateDir, teamRunId, () => requestShutdown(teamRunId, member, {
-        config,
-        sendMessage: makeShutdownMessenger(deps.manager, stateDir, teamRunId),
-        ...(deps.now !== undefined ? { now: deps.now } : {}),
-      }))
+      return withTeamRuntimeMutation(stateDir, teamRunId, async () => {
+        await refreshTeamMemberStatuses(teamRunId, { manager: deps.manager, config, runtimeDir: runtimeDir(teamRunId) })
+        const memberMap = await readMemberTaskMap(runtimeDir(teamRunId))
+        return requestShutdown(teamRunId, member, {
+          config,
+          sendMessage: makeShutdownMessenger(deps.manager, stateDir, teamRunId),
+          ...(options?.allowCold === true ? { allowCold: true } : {}),
+          inspectMemberColdCache: (memberName) => {
+            const taskId = memberMap[memberName]
+            const record = taskId === undefined ? undefined : deps.manager.get(taskId)
+            return inspectTeamMemberColdCache({
+              stateDir,
+              memberName,
+              taskId,
+              status: record?.status,
+              killed: record?.killed,
+              model: record?.model,
+              nowMs: (deps.now ?? Date.now)(),
+            })
+          },
+          ...(deps.now !== undefined ? { now: deps.now } : {}),
+        })
+      })
     },
     approveShutdown: async (teamRunId, member) => {
       await assertOwnedTeam(deps, config, teamRunId)
-      return withTeamRuntimeMutation(stateDir, teamRunId, () => approveShutdown(teamRunId, member, {
-        config,
-        sendMessage: makeShutdownMessenger(deps.manager, stateDir, teamRunId),
-        cancelMemberTask: makeCancelMemberTask(deps.manager, deps.destruction, stateDir, teamRunId),
-        ...(deps.now !== undefined ? { now: deps.now } : {}),
-      }))
+      return withTeamRuntimeMutation(stateDir, teamRunId, async () => {
+        await refreshTeamMemberStatuses(teamRunId, { manager: deps.manager, config, runtimeDir: runtimeDir(teamRunId) })
+        return approveShutdown(teamRunId, member, {
+          config,
+          sendMessage: makeShutdownMessenger(deps.manager, stateDir, teamRunId),
+          cancelMemberTask: makeCancelMemberTask(deps.manager, deps.destruction, stateDir, teamRunId),
+          ...(deps.now !== undefined ? { now: deps.now } : {}),
+        })
+      })
     },
     rejectShutdown: async (teamRunId, member, reason) => {
       await assertOwnedTeam(deps, config, teamRunId)

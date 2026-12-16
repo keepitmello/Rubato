@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { SenpiShutdownError } from "../../team"
+import { SenpiShutdownError, TeamColdCacheError } from "../../team"
 import { createFakeTeamService, fakeRuntimeState } from "./__fixtures__/team-tool-fakes"
 import {
   createTeamApproveShutdownTool,
@@ -125,5 +125,50 @@ describe("lead shutdown tools", () => {
     expect(approved.details).toMatchObject({ kind: "approved", member: "alpha" })
     expect(rejected.details).toMatchObject({ kind: "rejected", member: "alpha", reason: "still needed" })
     expect(service.calls.map((call) => call.method)).toEqual(["approveShutdown", "rejectShutdown"])
+  })
+
+  test("#given an already completed member #when team_shutdown_request runs #then it reports recorded without waking", async () => {
+    const service = createFakeTeamService({
+      requestShutdown: async () =>
+        fakeRuntimeState({
+          members: [{ name: "alpha", kind: "owner", status: "completed", pendingInjectedMessageIds: [] }],
+        }),
+    })
+    const result = await runTeamShutdownRequest(service, { team_run_id: "run-1", member: "alpha" })
+    expect(result.details).toMatchObject({ kind: "requested", team_run_id: "run-1", member: "alpha", notified: false })
+    const text = result.content[0]?.type === "text" ? result.content[0].text : ""
+    expect(text).toContain("without waking it")
+  })
+
+  test("#given a cold >100k idle member #when team_shutdown_request runs #then it surfaces cold_context and forwards allowCold on retry", async () => {
+    const service = createFakeTeamService({
+      requestShutdown: async (_runId, _member, options) => {
+        if (options?.allowCold !== true) {
+          throw new TeamColdCacheError("team_shutdown_request", [
+            { member: "beta", cacheState: "cold", contextTokens: 170_000 },
+          ])
+        }
+        return fakeRuntimeState()
+      },
+    })
+
+    const blocked = await runTeamShutdownRequest(service, { team_run_id: "run-1", member: "beta" })
+    expect(blocked.details).toMatchObject({
+      kind: "cold_context",
+      team_run_id: "run-1",
+      member: "beta",
+      cache_state: "cold",
+      context_tokens: 170_000,
+    })
+    const blockedText = blocked.content[0]?.type === "text" ? blocked.content[0].text : ""
+    expect(blockedText).toContain("Nothing was sent.")
+    expect(blockedText).toContain("allowCold: true")
+
+    const allowed = await runTeamShutdownRequest(service, { team_run_id: "run-1", member: "beta", allowCold: true })
+    expect(allowed.details).toMatchObject({ kind: "requested", team_run_id: "run-1", member: "beta", notified: true })
+    expect(service.calls[1]).toMatchObject({
+      method: "requestShutdown",
+      args: ["run-1", "beta", { allowCold: true }],
+    })
   })
 })

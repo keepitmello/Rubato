@@ -12,6 +12,8 @@ import {
 } from "@rubato/team-core/team-state-store"
 import { TeamSpecSchema, type RuntimeStateMember } from "@rubato/team-core/types"
 
+import { TeamColdCacheError } from "./cold-cache-guard"
+import { liveMemberNames } from "./shutdown-helpers"
 import { toTeamCoreConfig, type TeamCoreConfig } from "./runtime-config"
 import {
   SHUTDOWN_REQUEST_BODY,
@@ -238,5 +240,109 @@ describe("team shutdown protocol", () => {
     expect(state.shutdownRequests).toHaveLength(2)
     expect(state.shutdownRequests[1]?.approvedAt).toBeUndefined()
     expect(state.shutdownRequests[1]?.rejectedAt).toBeUndefined()
+  })
+
+  test("#given an already completed member #when requestShutdown and approveShutdown run #then neither sends any message and the member is removed from liveMemberNames", async () => {
+    const config = tempConfig()
+    const teamRunId = await seedActiveTeam(config, ["alpha", "bravo"])
+    const messenger = recordingMessenger()
+    const canceller = recordingCanceller()
+    await setMemberStatus(config, teamRunId, "alpha", "completed")
+
+    await requestShutdown(teamRunId, "alpha", {
+      config,
+      sendMessage: messenger.send,
+      // Even a cold cache must not block removing an already-completed member since it is not woken.
+      inspectMemberColdCache: () => ({ member: "alpha", cacheState: "cold", contextTokens: 200_000 }),
+    })
+
+    expect(messenger.sent).toHaveLength(0)
+    const afterRequest = await loadRuntimeState(teamRunId, config)
+    expect(afterRequest.shutdownRequests).toHaveLength(1)
+    expect(afterRequest.shutdownRequests[0]?.memberId).toBe("alpha")
+
+    await approveShutdown(teamRunId, "alpha", {
+      config,
+      sendMessage: messenger.send,
+      cancelMemberTask: canceller.cancelMemberTask,
+    })
+
+    expect(messenger.sent).toHaveLength(0)
+    expect(canceller.cancelled).toEqual(["alpha"])
+    const afterApprove = await loadRuntimeState(teamRunId, config)
+    expect(afterApprove.members.find((m) => m.name === "alpha")?.status).toBe("completed")
+    expect(liveMemberNames(afterApprove)).toEqual(["bravo"])
+  })
+
+  test("#given an already errored member #when requestShutdown runs #then no shutdown_request message is sent", async () => {
+    const config = tempConfig()
+    const teamRunId = await seedActiveTeam(config, ["alpha"])
+    const messenger = recordingMessenger()
+    await setMemberStatus(config, teamRunId, "alpha", "errored")
+
+    await requestShutdown(teamRunId, "alpha", { config, sendMessage: messenger.send })
+
+    expect(messenger.sent).toHaveLength(0)
+    const state = await loadRuntimeState(teamRunId, config)
+    expect(state.shutdownRequests).toHaveLength(1)
+  })
+
+  test("#given an already removed member #when requestShutdown runs again #then it is a no-op and sends nothing", async () => {
+    const config = tempConfig()
+    const teamRunId = await seedActiveTeam(config, ["alpha"])
+    const messenger = recordingMessenger()
+    await setMemberStatus(config, teamRunId, "alpha", "shutdown_approved")
+
+    await requestShutdown(teamRunId, "alpha", { config, sendMessage: messenger.send })
+
+    expect(messenger.sent).toHaveLength(0)
+    const state = await loadRuntimeState(teamRunId, config)
+    expect(state.shutdownRequests).toHaveLength(0)
+  })
+
+  test("#given an idle member with a cold >100k cache #when requestShutdown runs without allowCold #then TeamColdCacheError is thrown and nothing is sent or recorded", async () => {
+    const config = tempConfig()
+    const teamRunId = await seedActiveTeam(config, ["alpha"])
+    const messenger = recordingMessenger()
+    await setMemberStatus(config, teamRunId, "alpha", "idle")
+
+    let rejected: unknown
+    try {
+      await requestShutdown(teamRunId, "alpha", {
+        config,
+        sendMessage: messenger.send,
+        inspectMemberColdCache: () => ({ member: "alpha", cacheState: "cold", contextTokens: 160_000 }),
+      })
+    } catch (error) {
+      rejected = error
+    }
+
+    expect(rejected).toBeInstanceOf(TeamColdCacheError)
+    expect(messenger.sent).toHaveLength(0)
+    const state = await loadRuntimeState(teamRunId, config)
+    expect(state.shutdownRequests).toHaveLength(0)
+  })
+
+  test("#given an idle member with a cold >100k cache #when requestShutdown runs with allowCold: true #then shutdown_request is sent with allowCold: true", async () => {
+    const config = tempConfig()
+    const teamRunId = await seedActiveTeam(config, ["alpha"])
+    const messenger = recordingMessenger()
+    await setMemberStatus(config, teamRunId, "alpha", "idle")
+
+    await requestShutdown(teamRunId, "alpha", {
+      config,
+      sendMessage: messenger.send,
+      allowCold: true,
+      inspectMemberColdCache: () => ({ member: "alpha", cacheState: "cold", contextTokens: 160_000 }),
+    })
+
+    expect(messenger.sent).toEqual([{
+      to: "alpha",
+      kind: "shutdown_request",
+      body: SHUTDOWN_REQUEST_BODY,
+      allowCold: true,
+    }])
+    const state = await loadRuntimeState(teamRunId, config)
+    expect(state.shutdownRequests).toHaveLength(1)
   })
 })
