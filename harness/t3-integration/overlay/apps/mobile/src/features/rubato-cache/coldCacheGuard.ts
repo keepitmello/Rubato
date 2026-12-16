@@ -16,17 +16,55 @@ import {
 export interface RubatoCacheSnapshot {
   readonly state: "warm" | "cold" | "unknown";
   readonly sessionId?: string;
+  readonly companion?: boolean;
   readonly hitPercent?: number;
   readonly expiresAt?: number;
   readonly autoCompact?: {
     readonly enabled: boolean;
+    readonly supported?: boolean;
   };
   readonly warming?: {
     readonly mode: "off" | "idle" | "streaming";
+    readonly supported?: boolean;
     readonly enabled: boolean;
+    readonly indefinite?: boolean;
     readonly from?: number;
     readonly active: boolean;
     readonly until?: number;
+  };
+}
+
+export interface SessionCacheVisibility {
+  readonly isCompanion: boolean;
+  readonly hasCacheLifetime: boolean;
+  readonly warmingSupported: boolean;
+  readonly showCacheSection: boolean;
+  readonly showWarmingControls: boolean;
+  readonly showCompanionWarmingStatus: boolean;
+  readonly showAutoCompact: boolean;
+}
+
+export function resolveSessionCacheVisibility(
+  cache: RubatoCacheSnapshot | null | undefined,
+  options?: { readonly companionId?: string | undefined },
+): SessionCacheVisibility {
+  const isCompanion = Boolean(options?.companionId) || cache?.companion === true;
+  const warmingSupported = Boolean(cache?.warming) && cache?.warming?.supported !== false;
+  const hasCacheLifetime =
+    cache?.state === "warm" || cache?.state === "cold" || cache?.hitPercent != null;
+  const showCacheSection = Boolean(cache) && (hasCacheLifetime || warmingSupported);
+  const showWarmingControls = !isCompanion && Boolean(cache?.sessionId) && warmingSupported;
+  const showCompanionWarmingStatus = isCompanion && warmingSupported;
+  const showAutoCompact =
+    !isCompanion && Boolean(cache?.sessionId) && cache?.autoCompact?.supported !== false;
+  return {
+    isCompanion,
+    hasCacheLifetime,
+    warmingSupported,
+    showCacheSection,
+    showWarmingControls,
+    showCompanionWarmingStatus,
+    showAutoCompact,
   };
 }
 

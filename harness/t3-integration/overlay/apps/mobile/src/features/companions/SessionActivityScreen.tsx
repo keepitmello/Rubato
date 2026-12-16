@@ -7,6 +7,7 @@ import { Platform, ScrollView, Switch, View, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   readMobileThreadCache,
+  resolveSessionCacheVisibility,
   rubatoCacheIsCold,
   setMobileSessionAutoCompact,
   setMobileSessionCacheWarming,
@@ -65,7 +66,7 @@ function agentDotColor(agent: SessionAgent, theme: MobileThemeVariables): string
   return agentInProgress(agent) ? theme["--color-primary"] : theme["--color-foreground-muted"];
 }
 
-function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
+function ContextSummary({ environmentId, threadId, companionId }: SessionActivityParams) {
   const projection = Option.getOrNull(useEnvironmentThread(environmentId as EnvironmentId, threadId as ThreadId).data);
   const provider = projection?.providerThreads.find(({ id }) => id === projection.thread.activeProviderThreadId);
   const usage = deriveLatestContextWindowSnapshot(
@@ -104,13 +105,17 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   }, []);
 
   const sessionId = cache?.sessionId ?? null;
+  const visibility = resolveSessionCacheVisibility(cache, { companionId });
   const cold = rubatoCacheIsCold(cache, now);
   const globalWarmingOff = cache?.warming?.mode === "off";
-  const warmingOn = !globalWarmingOff && Boolean(cache?.warming?.enabled);
+  const warmingOn = visibility.showWarmingControls && !globalWarmingOff && Boolean(cache?.warming?.enabled);
   const left = warmingHoursLeft(cache?.warming?.until, now);
   const hours = draftHours ?? left.base;
   const until = draftHours != null ? now + draftHours * HOUR_MS : cache?.warming?.until;
   const autoCompact = autoCompactOverride ?? Boolean(cache?.autoCompact?.enabled);
+  const autoCompactDescription = visibility.hasCacheLifetime || visibility.warmingSupported
+    ? l("임계점 근처나 캐시 식기 전에 정리 후 전환", "Wraps up near threshold or before cache expires")
+    : l("임계점 근처에 도달하면 정리 후 새 창으로 전환", "Wraps up near threshold and starts a new window");
 
   const cacheStatusText = cold
     ? l("식음", "Cold")
@@ -130,7 +135,7 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
         : l(`${formatClock(until)}까지`, `until ${formatClock(until)}`);
 
   const toggleWarming = (enabled: boolean) => {
-    if (!sessionId || savingWarming || globalWarmingOff) return;
+    if (!sessionId || !visibility.showWarmingControls || savingWarming || globalWarmingOff) return;
     setCacheError(null);
     setSavingWarming(true);
     void setMobileSessionCacheWarming(environmentId as EnvironmentId, sessionId, { enabled })
@@ -140,7 +145,7 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   };
 
   const stepHours = (delta: number) => {
-    if (!sessionId || globalWarmingOff) return;
+    if (!sessionId || !visibility.showWarmingControls || globalWarmingOff) return;
     const next = Math.min(MAX_WARM_HOURS, Math.max(1, hours + delta));
     if (next === hours) return;
     setDraftHours(next);
@@ -161,12 +166,15 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
   };
 
   const toggleAutoCompact = (next: boolean) => {
-    if (!sessionId || savingAutoCompact) return;
+    if (!sessionId || !visibility.showAutoCompact || savingAutoCompact) return;
     setCacheError(null);
     setAutoCompactOverride(next);
     setSavingAutoCompact(true);
     void setMobileSessionAutoCompact(environmentId as EnvironmentId, sessionId, next)
-      .then((res) => setAutoCompactOverride(res.enabled))
+      .then((res) => {
+        setAutoCompactOverride(res.enabled);
+        setCache((prev) => (prev ? { ...prev, autoCompact: { ...prev.autoCompact, enabled: res.enabled } } : prev));
+      })
       .catch((cause: unknown) => {
         setAutoCompactOverride(!next);
         setCacheError(cause instanceof Error ? cause.message : String(cause));
@@ -191,79 +199,91 @@ function ContextSummary({ environmentId, threadId }: SessionActivityParams) {
           style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
         />
       </View> : null}
-      {cache ? (
+      {cache && (visibility.showCacheSection || visibility.showAutoCompact) ? (
         <View className="mt-2 gap-2.5 border-t-[0.5px] border-border/60 pt-2.5">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text className="font-medium text-foreground">{l("프롬프트 캐시", "Prompt Cache")}</Text>
-            <Text className={cold ? "font-medium text-danger-foreground text-xs" : "text-foreground-muted text-xs"}>
-              {cacheStatusText}
-            </Text>
-          </View>
-          {cache.hitPercent != null ? (
-            <View className="flex-row items-center justify-between gap-2">
-              <Text className="text-foreground-muted text-xs">{l("히트율", "Hit rate")}</Text>
-              <Text className="font-medium text-foreground text-xs">{cache.hitPercent}%</Text>
-            </View>
-          ) : null}
-          {sessionId && cache.warming ? (
+          {visibility.showCacheSection ? (
             <>
-              <View className="flex-row items-center justify-between gap-3">
-                <View className="flex-1">
-                  <Text className="font-medium text-foreground">{l("캐시 유지", "Keep warm")}</Text>
-                  {globalWarmingOff && endNote ? (
-                    <Text className="text-foreground-muted text-xs">{endNote}</Text>
-                  ) : null}
-                </View>
-                <Switch
-                  value={warmingOn}
-                  disabled={savingWarming || globalWarmingOff}
-                  onValueChange={toggleWarming}
-                />
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="font-medium text-foreground">{l("프롬프트 캐시", "Prompt Cache")}</Text>
+                <Text className={cold ? "font-medium text-danger-foreground text-xs" : "text-foreground-muted text-xs"}>
+                  {cacheStatusText}
+                </Text>
               </View>
-              {warmingOn ? (
-                <View className="flex-row items-center justify-between gap-2 pl-2">
-                  <Text className="text-foreground-muted text-xs">{l("유지 시간", "Duration")}</Text>
-                  <View className="flex-row items-center gap-2">
-                    <View className="flex-row items-center rounded-lg bg-screen">
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={l("1시간 줄이기", "One hour less")}
-                        disabled={hours <= 1}
-                        onPress={() => stepHours(-1)}
-                        className="px-2.5 py-1 active:opacity-60"
-                      >
-                        <Text className="font-semibold text-foreground">−</Text>
-                      </Pressable>
-                      <Text className="min-w-8 text-center font-medium text-foreground text-xs">
-                        {draftHours != null ? `${draftHours}h` : left.label}
-                      </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={l("1시간 늘리기", "One hour more")}
-                        disabled={hours >= MAX_WARM_HOURS}
-                        onPress={() => stepHours(1)}
-                        className="px-2.5 py-1 active:opacity-60"
-                      >
-                        <Text className="font-semibold text-foreground">+</Text>
-                      </Pressable>
-                    </View>
-                    {endNote ? <Text className="text-foreground-muted text-xs">{endNote}</Text> : null}
-                  </View>
+              {cache.hitPercent != null ? (
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-foreground-muted text-xs">{l("히트율", "Hit rate")}</Text>
+                  <Text className="font-medium text-foreground text-xs">{cache.hitPercent}%</Text>
                 </View>
               ) : null}
-              {warmingOn && cold ? (
-                <Text className="pl-2 text-foreground-muted text-xs">
-                  {l("다음 메시지부터 다시 따뜻하게 유지됩니다.", "Warms again after your next message.")}
-                </Text>
+              {visibility.showCompanionWarmingStatus ? (
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-foreground-muted text-xs">{l("캐시 유지", "Keep warm")}</Text>
+                  <Text className="font-medium text-foreground text-xs">
+                    {globalWarmingOff ? l("설정에서 꺼짐", "Off in settings") : l("상시 유지", "Always on")}
+                  </Text>
+                </View>
+              ) : null}
+              {visibility.showWarmingControls ? (
+                <>
+                  <View className="flex-row items-center justify-between gap-3">
+                    <View className="flex-1">
+                      <Text className="font-medium text-foreground">{l("캐시 유지", "Keep warm")}</Text>
+                      {globalWarmingOff && endNote ? (
+                        <Text className="text-foreground-muted text-xs">{endNote}</Text>
+                      ) : null}
+                    </View>
+                    <Switch
+                      value={warmingOn}
+                      disabled={savingWarming || globalWarmingOff}
+                      onValueChange={toggleWarming}
+                    />
+                  </View>
+                  {warmingOn && !cache.warming?.indefinite ? (
+                    <View className="flex-row items-center justify-between gap-2 pl-2">
+                      <Text className="text-foreground-muted text-xs">{l("유지 시간", "Duration")}</Text>
+                      <View className="flex-row items-center gap-2">
+                        <View className="flex-row items-center rounded-lg bg-screen">
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={l("1시간 줄이기", "One hour less")}
+                            disabled={hours <= 1}
+                            onPress={() => stepHours(-1)}
+                            className="px-2.5 py-1 active:opacity-60"
+                          >
+                            <Text className="font-semibold text-foreground">−</Text>
+                          </Pressable>
+                          <Text className="min-w-8 text-center font-medium text-foreground text-xs">
+                            {draftHours != null ? `${draftHours}h` : left.label}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={l("1시간 늘리기", "One hour more")}
+                            disabled={hours >= MAX_WARM_HOURS}
+                            onPress={() => stepHours(1)}
+                            className="px-2.5 py-1 active:opacity-60"
+                          >
+                            <Text className="font-semibold text-foreground">+</Text>
+                          </Pressable>
+                        </View>
+                        {endNote ? <Text className="text-foreground-muted text-xs">{endNote}</Text> : null}
+                      </View>
+                    </View>
+                  ) : null}
+                  {warmingOn && cold ? (
+                    <Text className="pl-2 text-foreground-muted text-xs">
+                      {l("다음 메시지부터 다시 따뜻하게 유지됩니다.", "Warms again after your next message.")}
+                    </Text>
+                  ) : null}
+                </>
               ) : null}
             </>
           ) : null}
-          {sessionId ? (
+          {visibility.showAutoCompact ? (
             <View className="flex-row items-center justify-between gap-3">
               <View className="flex-1">
                 <Text className="font-medium text-foreground">{l("자동 압축", "Auto-compact")}</Text>
                 <Text className="text-foreground-muted text-xs">
-                  {l("임계점 근처나 캐시 식기 전에 정리 후 압축", "Wraps up near threshold or before cache expires")}
+                  {autoCompactDescription}
                 </Text>
               </View>
               <Switch value={autoCompact} disabled={savingAutoCompact} onValueChange={toggleAutoCompact} />

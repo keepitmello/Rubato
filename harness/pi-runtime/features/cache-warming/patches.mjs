@@ -166,6 +166,13 @@ export const RUBATO_WARMING_MAX_HOURS = 24;
 export function rubatoWarmingIntervalMs(model) {
     return RUBATO_WARMING_INTERVAL_MS[model?.provider];
 }
+export function modelSupportsWarming(model) {
+    if (!model)
+        return false;
+    if (rubatoWarmingIntervalMs(model) !== undefined)
+        return true;
+    return getPromptCacheTtlMs(model) !== undefined;
+}
 /**
  * Gemini on Vertex has no refreshable lifetime to rely on: Google documents a 15-20 minute TTL and
  * a 24h ceiling after creation, and says nothing about a read extending it. A refresh that comes
@@ -766,13 +773,16 @@ function projectEntryMessages(entry) {
  * `set_session_cache_warming` sets this session's warmer (on/off, hours from now); the global mode stays a setting.
  */
 export function patchRpcCacheWarming(source) {
-  const next = `import { cacheSnapshot } from "../../rubato-features/statusline/statusline.mjs";\nimport { lastUserInputAt, validWarmingHours } from "../../core/cache-warmer.js";\n${source}`;
+  const next = `import { cacheSnapshot } from "../../rubato-features/statusline/statusline.mjs";\nimport { companionSession, lastUserInputAt, modelSupportsWarming, validWarmingHours } from "../../core/cache-warmer.js";\n${source}`;
   return replaceOnce(
     next,
     `            case "get_session_stats": {`,
     `            case "get_cache_warming":
             case "set_session_cache_warming": {
                 const warmer = session._cacheWarmer;
+                const branch = session.sessionManager.getBranch();
+                const isCompanion = companionSession(branch);
+                const supported = Boolean(warmer) && modelSupportsWarming(session.model);
                 if (command.type === "set_session_cache_warming") {
                     if (command.enabled !== undefined && typeof command.enabled !== "boolean")
                         return error(id, command.type, "enabled must be a boolean");
@@ -780,15 +790,21 @@ export function patchRpcCacheWarming(source) {
                         return error(id, command.type, "hours (from now) must be a whole number from 1 to 24");
                     if (!warmer)
                         return error(id, command.type, "This session has no cache warmer");
+                    if (!supported)
+                        return error(id, command.type, "Cache warming is not supported for this model");
                     warmer.setSessionWarming({ enabled: command.enabled, hours: command.hours });
                 }
+                const deadline = supported ? warmer.deadline() : undefined;
                 return success(id, command.type, {
                     mode: session.settingsManager.getCacheWarmingMode(),
-                    sessionEnabled: warmer ? !warmer.sessionDisabled() : false,
-                    sessionUntil: warmer?.deadline() ?? null,
-                    lastInputAt: lastUserInputAt(session.sessionManager.getBranch()) ?? null,
+                    supported,
+                    companion: isCompanion,
+                    indefinite: supported && deadline === Number.POSITIVE_INFINITY,
+                    sessionEnabled: supported ? !warmer.sessionDisabled() : false,
+                    sessionUntil: Number.isFinite(deadline) ? deadline : null,
+                    lastInputAt: lastUserInputAt(branch) ?? null,
                     status: session.cacheWarmingStatus ?? null,
-                    cache: cacheSnapshot(session.sessionManager.getBranch(), session.model, Date.now(), session.cacheWarmingStatus),
+                    cache: cacheSnapshot(branch, session.model, Date.now(), session.cacheWarmingStatus),
                 });
             }
             case "get_session_stats": {`,

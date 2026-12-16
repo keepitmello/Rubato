@@ -74,14 +74,18 @@ export interface RubatoSessionTeam {
 export interface RubatoCacheSnapshot {
   readonly state: "warm" | "cold" | "unknown";
   readonly sessionId?: string;
+  readonly companion?: boolean;
   readonly hitPercent?: number;
   readonly expiresAt?: number;
   readonly autoCompact?: {
     readonly enabled: boolean;
+    readonly supported?: boolean;
   };
   readonly warming: {
     readonly mode: "off" | "idle" | "streaming";
+    readonly supported?: boolean;
     readonly enabled: boolean;
+    readonly indefinite?: boolean;
     readonly from?: number;
     readonly active: boolean;
     readonly until?: number;

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  AUTO_COMPACT_GET_RPC,
+  AUTO_COMPACT_SET_RPC,
+  CONTEXT_NOTES_AUTO_CUT_EVENT,
   DEFAULT_AUTO_COMPACT_NUDGE_PERCENT,
   DEFAULT_PRE_EXPIRY_MIN_TOKENS,
   SESSION_AUTO_COMPACT_ENTRY,
@@ -255,5 +258,79 @@ test("an idle session that restarts with a warm, large cache gets its pre-expiry
   });
   const { scheduledAt } = rpc.get("rubato.auto-compact.get")();
   assert.ok(scheduledAt > now, `scheduled: ${scheduledAt}`);
+  handlers.get("session_shutdown")();
+});
+
+test("history-notes mode hands auto-compact rollover to context-notes instead of ctx.compact", async () => {
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", message: { role: "user", content: "keep going" } },
+  ];
+  const sent = [];
+  const compacted = [];
+  const autoCuts = [];
+  const handlers = new Map();
+  const listeners = new Map();
+  attachAutoCompact(
+    {
+      on: (name, fn) => handlers.set(name, fn),
+      rpc: { handle() {} },
+      events: {
+        emit: (name, payload) => {
+          for (const fn of listeners.get(name) ?? []) fn(payload);
+        },
+      },
+      sendMessage: (msg) => sent.push(msg),
+    },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) } },
+  );
+  listeners.set(CONTEXT_NOTES_AUTO_CUT_EVENT, [
+    (payload) => {
+      payload.handled = true;
+      autoCuts.push(payload.reason);
+      payload.promise = Promise.resolve();
+    },
+  ]);
+  const ctx = {
+    model: { contextWindow: 1_000_000 },
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 800_000, contextWindow: 1_000_000 }),
+    compact: (opts) => compacted.push(opts),
+  };
+  handlers.get("session_start")({}, ctx);
+  await handlers.get("agent_settled")({}, ctx);
+  assert.deepEqual(autoCuts, ["threshold"]);
+  assert.equal(sent.length, 0, "notes mode uses context-notes checkpoint rollover, not summary wrap-up");
+  assert.equal(compacted.length, 0, "ctx.compact is not called in notes mode");
+  handlers.get("session_shutdown")();
+});
+
+test("companion sessions report auto-compact as unsupported and refuse enabling it", () => {
+  const entries = [
+    { type: "custom", customType: "rubato.companion", data: { id: "segno" } },
+  ];
+  const appended = [];
+  const handlers = new Map();
+  const rpc = new Map();
+  attachAutoCompact(
+    {
+      on: (name, fn) => handlers.set(name, fn),
+      rpc: { handle: (name, fn) => rpc.set(name, fn) },
+      appendEntry: (customType, data) => appended.push({ customType, data }),
+      sendMessage() {},
+    },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) } },
+  );
+  handlers.get("session_start")({}, {
+    model: { contextWindow: 1_000_000 },
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 100_000, contextWindow: 1_000_000 }),
+  });
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().supported, false);
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().enabled, false);
+  const setRes = rpc.get(AUTO_COMPACT_SET_RPC)({ enabled: true });
+  assert.equal(setRes.supported, false);
+  assert.equal(setRes.enabled, false);
+  assert.equal(appended.length, 0);
   handlers.get("session_shutdown")();
 });

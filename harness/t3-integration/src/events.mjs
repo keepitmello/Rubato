@@ -325,30 +325,40 @@ export const contextTokensOf = (usage) => {
 const CACHE_STATES = new Set(['warm', 'cold', 'unknown']);
 const WARMING_MODES = new Set(['off', 'idle', 'streaming']);
 export const cacheFrom = (value) => {
-  const cache = record(record(value).cache);
-  const status = record(record(value).status);
-  const { mode, sessionEnabled, sessionId } = record(value);
-  const from = asInt(record(value).lastInputAt);
+  const raw = record(value);
+  const cache = record(raw.cache);
+  const status = record(raw.status);
+  const { mode, sessionEnabled, sessionId } = raw;
+  const from = asInt(raw.lastInputAt);
   if (!CACHE_STATES.has(cache.state) || !WARMING_MODES.has(mode)) return;
+  const supported = raw.supported !== false;
+  const companion = raw.companion === true;
+  const indefinite = supported && raw.indefinite === true;
   const hitPercent = asInt(cache.hitPercent);
   const expiresAt = asInt(cache.expiresAt);
-  const until = asInt(record(value).sessionUntil) ?? asInt(status.until);
-  const autoCompactRaw = record(value).autoCompact;
+  const until = asInt(raw.sessionUntil) ?? asInt(status.until);
+  const autoCompactRaw = raw.autoCompact;
   const autoCompact = autoCompactRaw && typeof autoCompactRaw === 'object' && typeof autoCompactRaw.enabled === 'boolean'
-    ? { enabled: autoCompactRaw.enabled }
+    ? {
+        enabled: autoCompactRaw.enabled,
+        ...(typeof autoCompactRaw.supported === 'boolean' ? { supported: autoCompactRaw.supported } : {}),
+      }
     : undefined;
   return {
     state: cache.state,
     ...(typeof sessionId === 'string' && sessionId ? { sessionId } : {}),
+    ...(companion ? { companion: true } : {}),
     ...(hitPercent !== undefined ? { hitPercent } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(autoCompact ? { autoCompact } : {}),
     warming: {
       mode,
-      enabled: sessionEnabled !== false,
+      ...(supported ? {} : { supported: false }),
+      enabled: supported && sessionEnabled !== false,
+      ...(indefinite ? { indefinite: true } : {}),
       ...(from !== undefined ? { from } : {}),
-      active: status.state === 'scheduled' || status.state === 'refreshing',
-      ...(until !== undefined ? { until } : {}),
+      active: supported && (status.state === 'scheduled' || status.state === 'refreshing'),
+      ...(supported && until !== undefined ? { until } : {}),
     },
   };
 };

@@ -278,7 +278,20 @@ export class RubatoRpcConnection {
     this.cacheRefresh = (async () => {
       try {
         const value = await this.command({ type: 'get_cache_warming' });
-        const cache = cacheFrom({ ...value, sessionId: this.sessionId });
+        const ac = await this.command({ type: 'get_session_auto_compact' }).catch(() => undefined);
+        const cache = cacheFrom({
+          ...value,
+          ...(this.companion && value?.companion === undefined ? { companion: true } : {}),
+          sessionId: this.sessionId,
+          ...(ac && typeof ac.enabled === 'boolean'
+            ? {
+                autoCompact: {
+                  enabled: ac.enabled,
+                  ...(typeof ac.supported === 'boolean' ? { supported: ac.supported } : {}),
+                },
+              }
+            : {}),
+        });
         this.fold?.setCache(cache);
         this.bridge.rememberWarmth?.(this.threadId, cache);
       } catch { /* an engine without the warmer leaves the ring as it was */ }
@@ -885,8 +898,10 @@ export class RubatoRpcConnection {
       if (command.type === 'get_state' && result?.model) this.model = result.model;
       else if (command.type === 'set_model') {
         this.model = result?.provider ? result : { provider: command.provider, id: command.modelId };
+        void this.refreshCache();
       } else if (command.type === 'set_companion_model' && result?.provider) {
         this.model = result;
+        void this.refreshCache();
       }
       return result;
     }

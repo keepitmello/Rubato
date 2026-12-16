@@ -20,6 +20,8 @@ import { MODE_ENTRY } from "../context-notes/protocol.mjs";
 import { removeStaleDatabases } from "../context-notes/store.mjs";
 import { createContextNotesTools, syncNotesToolActivation } from "../context-notes/tools.mjs";
 
+export const CONTEXT_NOTES_AUTO_CUT_EVENT = "rubato.context-notes.auto-cut";
+
 const installed = new WeakMap();
 const swept = new Set();
 
@@ -270,6 +272,13 @@ export async function installContextNotes(pi, options = {}) {
         ctx.ui?.notify?.(`문맥 ${c.window.number + 1} · 약 ${usage.tokens}/${line}토큰 · ${usage.strategy} · 노트 ${c.store.noteVersions.size}개\n${c.fatal ?? c.paused ?? "사용할 수 있어요."}`, c.fatal || c.paused ? "warning" : "info");
       } catch (error) { report(error, ctx); }
     },
+  });
+  pi.events?.on?.(CONTEXT_NOTES_AUTO_CUT_EVENT, (payload) => {
+    if (!notesActive() || !payload?.ctx) return;
+    payload.handled = true;
+    payload.promise = Promise.resolve()
+      .then(() => getController(payload.ctx).manual(payload.ctx))
+      .catch((error) => { report(error, payload.ctx); });
   });
   installed.set(pi, api);
   return api;
