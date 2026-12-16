@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { repairRegistration } from "../overlay/apps/desktop/src/permissions/CuaDaemon.ts";
+import { repairRegistration, syncCuaDriverWithAppUpdate } from "../overlay/apps/desktop/src/permissions/CuaDaemon.ts";
 import { driverHealth } from "../../pi-runtime/features/media-tools/src/research/cua-health.mjs";
 
 test("skipped direct capture and bundle mismatch do not imply lost AX", () => {
@@ -31,6 +31,58 @@ test("registration repair requires live findings, confirmation and an exclusive 
   assert.equal(calls, 0);
   assert.equal(await run(true, true), true);
   assert.equal(calls, 1);
+});
+
+test("syncCuaDriverWithAppUpdate updates once per Rubato version, skips when busy or uninstalled, and retries after offline check", async t => {
+  const root = mkdtempSync(join(tmpdir(), "cua-autoupdate-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const statePath = join(root, ".rubato", "cua-driver-synced-version");
+  const lockPath = join(root, ".rubato", "desktop.sqlite");
+
+  let checks = 0, updates = 0, starts = 0;
+  const makeHost = (overrides = {}) => ({
+    appVersion: "0.1.85",
+    statePath,
+    lockPath,
+    installed: async () => true,
+    checkUpdate: async () => { checks++; return { updateAvailable: true }; },
+    applyUpdate: async () => { updates++; },
+    ensureRunning: async () => { starts++; },
+    ...overrides,
+  });
+
+  // Uninstalled users are never touched.
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost({ installed: async () => false })), "not-installed");
+  assert.equal(checks + updates + starts, 0);
+
+  // Offline check-update does not lock out future attempts and still starts the daemon.
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost({ checkUpdate: async () => null })), "check-failed");
+  assert.equal(updates, 0);
+  assert.equal(starts, 1);
+
+  // Active desktop lease defers update cleanly without marking the version synced.
+  const { mkdirSync: mk } = await import("node:fs");
+  mk(join(root, ".rubato"), { recursive: true });
+  const busyDb = new DatabaseSync(lockPath);
+  busyDb.exec("BEGIN IMMEDIATE");
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost()), "busy");
+  busyDb.close();
+  assert.equal(updates, 0);
+
+  // Once free, updates once and records the app version so repeat launches skip check/update.
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost()), "updated");
+  assert.equal(updates, 1);
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost()), "already-synced");
+  assert.equal(updates, 1);
+
+  // Next Rubato release version triggers a fresh check and records up-to-date.
+  const beforeChecks = checks;
+  assert.equal(await syncCuaDriverWithAppUpdate(makeHost({
+    appVersion: "0.1.86",
+    checkUpdate: async () => { checks++; return { updateAvailable: false }; },
+  })), "up-to-date");
+  assert.equal(checks, beforeChecks + 1);
+  assert.equal(updates, 1);
 });
 import { createComputerUseService } from '../src/computer-use/service.mjs';
 import { writeFileSync } from 'node:fs';
