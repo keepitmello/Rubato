@@ -1006,6 +1006,14 @@ test("resolve-release-plan: classifies mobile changes, computes none/js-only/nat
       hasExpoToken: true,
       prevHasAndroidApk: true,
     });
+    const afterFailedTag = await resolveReleasePlan({
+      repoRoot: REPO_ROOT, currentTag: "v0.1.7", prevTag: "v0.1.6", prevT3PinOverride: pin,
+      prevT3AppliedDir: prevT3, t3AppliedHeadDir: headT3, repoChangedFilesOverride: ["package.json"],
+      prevHasAndroidApk: false, hasExpoToken: true,
+    });
+    assert.equal(afterFailedTag.runIos, true);
+    assert.equal(afterFailedTag.runAndroid, true);
+    assert.equal(afterFailedTag.runMobileOta, false);
     assert.equal(planNone.mobileChange, "none");
     assert.equal(planNone.runIos, false);
     assert.equal(planNone.runAndroid, false);
