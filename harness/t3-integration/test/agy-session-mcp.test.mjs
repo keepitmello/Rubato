@@ -915,7 +915,8 @@ test('AGY in-memory session (empty branch) enforces model-guide injection, pre-r
   callHook({ toolName: 'read', toolCallId: 'r2', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
   const injected = resultHook({ toolName: 'read', toolCallId: 'r2', isError: false, content: [{ type: 'text', text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-5 \(high\)/);
-  assert.match(injected.content[0].text, /## Weigh quota headroom/, 'connected anthropic default has 2 models in pool');
+  assert.doesNotMatch(injected.content[0].text, /## Weigh quota headroom/, 'considerQuota defaults to false');
+  assert.match(injected.content[0].text, /Quota-aware selection is off in Settings › Models/);
   assert.equal(callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
 
   // Saving a note via deferred tool updates config and triggers model-guide-only refresh on next spawn.

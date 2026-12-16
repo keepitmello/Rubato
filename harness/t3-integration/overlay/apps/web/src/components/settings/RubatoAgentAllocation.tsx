@@ -893,11 +893,11 @@ export function AgentAllocationView({
               Consider quota when picking models
             </div>
             <div className="text-[12px] leading-[16px] text-muted-foreground">
-              Prefer models with more remaining quota. Turn off to ignore 0% limits (e.g. when using credits) and spread work evenly across each pool.
+              Off by default so work spreads evenly across each pool and 0% credit limits aren&apos;t skipped. Turn on to prefer models with more remaining quota.
             </div>
           </div>
           <Switch
-            checked={stored.considerQuota !== false}
+            checked={stored.considerQuota === true}
             onCheckedChange={(checked) => onSave({ ...stored, considerQuota: Boolean(checked) })}
             aria-label="Consider quota when picking models"
           />

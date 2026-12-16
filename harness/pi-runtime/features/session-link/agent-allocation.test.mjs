@@ -273,7 +273,7 @@ test("detectConnectedAuth distinguishes OAuth subscriptions (xAI, Cursor, Codex,
 });
 
 test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota headroom, avoid rules, and overrides", () => {
-  const all3 = defaultAllocation(new Set(["anthropic", "agy", "openai-codex"]));
+  const all3 = { ...defaultAllocation(new Set(["anthropic", "agy", "openai-codex"])), considerQuota: true };
   const mainChain = resolveWorkerCandidates({ tier: "main", allocation: all3 });
   assert.deepEqual(mainChain, [
     { model: SONNET, effort: "high" },
@@ -345,7 +345,7 @@ test("an unreadable file reports why and the default still applies", (t) => {
 });
 
 test("formatAllocation renders unordered pools, rules/notes, and optional recent quota line", () => {
-  const allocation = normalizeAllocation({ ...PERSONAL, rules: [...PERSONAL.rules, { kind: "note", text: "Gemini Task has its own quota." }] });
+  const allocation = normalizeAllocation({ ...PERSONAL, considerQuota: true, rules: [...PERSONAL.rules, { kind: "note", text: "Gemini Task has its own quota." }] });
   assert.equal(formatAllocation(allocation, ["owner", "verifier"], { quotaLine: "Claude 40% | Neon 85% | Recommend: Neon > Claude" }), [
     "Model allocation from Settings › Models (a model or effort the user names still wins):",
     `- Team owner: ${OPUS} (high), ${NEON} (medium), ${OPUS_SUB} (high)`,
@@ -385,19 +385,19 @@ test("orderSeat and resolveSeatCandidates order pools by quota headroom, drop ex
     { label: "Neon", out: false, tier: 0, score: 14 },
     { label: "Claude sub", out: false, tier: 2, score: 20 },
   ];
-  assert.deepEqual(orderSeat(seat, neonAhead).picks.map((entry) => entry.model), [NEON, OPUS, OPUS_SUB]);
-  assert.deepEqual(orderSeat(seat, []).picks.map((entry) => entry.model), [OPUS, NEON, OPUS_SUB]);
+  assert.deepEqual(orderSeat(seat, neonAhead, { considerQuota: true }).picks.map((entry) => entry.model), [NEON, OPUS, OPUS_SUB]);
+  assert.deepEqual(orderSeat(seat, [], { considerQuota: true }).picks.map((entry) => entry.model), [OPUS, NEON, OPUS_SUB]);
 
   const claudeOut = [{ label: "Claude", out: true, tier: 3, score: -Infinity }, { label: "Neon", out: false, tier: 1, score: 2 }];
-  assert.deepEqual(orderSeat(seat, claudeOut).picks.map((entry) => entry.model), [NEON, OPUS_SUB]);
+  assert.deepEqual(orderSeat(seat, claudeOut, { considerQuota: true }).picks.map((entry) => entry.model), [NEON, OPUS_SUB]);
 
   const allOut = [{ label: "Claude", out: true, tier: 3, score: -Infinity }, { label: "Neon", out: true, tier: 3, score: -Infinity }];
-  assert.deepEqual(orderSeat(seat, allOut), { picks: [{ model: OPUS_SUB, effort: "high" }] });
+  assert.deepEqual(orderSeat(seat, allOut, { considerQuota: true }), { picks: [{ model: OPUS_SUB, effort: "high" }] });
 
   const mixed = { models: [{ model: ASTRA, effort: null }, { model: OPUS, effort: "high" }] };
-  assert.deepEqual(orderSeat(mixed, neonAhead).picks.map((entry) => entry.model), [OPUS, ASTRA]);
+  assert.deepEqual(orderSeat(mixed, neonAhead, { considerQuota: true }).picks.map((entry) => entry.model), [OPUS, ASTRA]);
 
-  const allocation = normalizeAllocation(PERSONAL);
+  const allocation = normalizeAllocation({ ...PERSONAL, considerQuota: true });
   assert.equal(
     formatSeatPicks(allocation, ["leadMain", "leadLight"], allOut),
     `Lead main → ${OPUS_SUB} (high) | Lead light → every model is out`,
@@ -495,7 +495,7 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   // Public skill file must never contain personal notes or accounts.
   assert.doesNotMatch(rawSkill, /claude-opus-5-5-sub|gemini-4-neon|영상, 디자인/);
 
-  const withSpread = normalizeAllocation(PERSONAL);
+  const withSpread = normalizeAllocation({ ...PERSONAL, considerQuota: true });
   const renderedSpread = injectModelGuideAllocation(rawSkill, withSpread, {
     quotaLine: "Claude 45% | Neon 88% | Recommend: Neon > Claude",
   });

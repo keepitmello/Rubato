@@ -84,6 +84,7 @@ describe("createRuntimeSeatModelResolver", () => {
 
       writeFileSync(configPath, JSON.stringify({
         version: 1,
+        considerQuota: true,
         seats: {
           leadMain: {
             models: [
@@ -139,6 +140,7 @@ describe("createRuntimeSeatModelResolver", () => {
 
       writeFileSync(configPath, JSON.stringify({
         version: 1,
+        considerQuota: true,
         seats: {
           leadMain: {
             models: [
