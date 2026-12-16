@@ -100,7 +100,7 @@ test('the release workflow runs on version tags and by hand, and builds macOS ar
   assert.match(JSON.stringify(android[1].steps), /upload-artifact/, 'Android job still hands its APK over as a workflow artifact');
 });
 
-test('only a runner acquisition failure on the newest release retries the Mac job once', async () => {
+test('only a runner acquisition failure on the newest release retries unassigned Apple jobs once', async () => {
   const wf = workflow();
   const retry = YAML.parse(readFileSync(path.join(path.dirname(WORKFLOW), 'retry-macos-release.yml'), 'utf8'));
   assert.deepEqual(retry.on.workflow_run.workflows, [wf.name]);
@@ -114,10 +114,11 @@ test('only a runner acquisition failure on the newest release retries the Mac jo
   const repo = { owner: 'test', repo: 'app' };
   const run = { id: 10, workflow_id: 1, head_branch: 'v1.2.3', status: 'completed', run_attempt: 1 };
   const unavailable = 'The job was not acquired by Runner of type hosted even after multiple attempts';
-  async function replay({ mac, latest, message = unavailable, windows = 'success' } = {}) {
+  async function replay({ mac, ios, latest, message = unavailable, iosMessage = unavailable, windows = 'success' } = {}) {
     const calls = [];
     const jobs = [
       { id: 20, name: wf.jobs['build-macos'].name, conclusion: 'cancelled', steps: [], runner_id: 0, ...mac },
+      { id: 23, name: wf.jobs['build-ios'].name, conclusion: 'success', steps: [], runner_id: 0, ...ios },
       { id: 21, name: wf.jobs['build-windows'].name, conclusion: windows },
       { id: 22, name: wf.jobs['publish-release'].name, conclusion: 'skipped' },
     ];
@@ -125,13 +126,19 @@ test('only a runner acquisition failure on the newest release retries the Mac jo
       listJobsForWorkflowRun: () => ({ data: { jobs } }),
       listWorkflowRuns: () => ({ data: { workflow_runs: [{ ...run, ...latest }] } }),
     };
-    const checks = { listAnnotations: () => ({ data: [{ message }] }) };
+    const checks = { listAnnotations: ({ check_run_id }) => ({ data: [{ message: check_run_id === 23 ? iosMessage : message }] }) };
     await decide({ rest: { actions, checks }, request: (...args) => calls.push(args) },
       { repo, payload: { workflow_run: run } });
     return calls;
   }
   assert.deepEqual(await replay(), [['POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...repo, job_id: 20 }]]);
+  const ios = { conclusion: 'cancelled' };
+  assert.deepEqual(await replay({ ios }), [['POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs', { ...repo, run_id: run.id }]]);
+  assert.deepEqual(await replay({ mac: { conclusion: 'success' }, ios }),
+    [['POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...repo, job_id: 23 }]]);
   for (const scenario of [
+    { ios, iosMessage: 'Cancelled by user' }, { ios: { ...ios, steps: [{}] } }, { ios: { ...ios, runner_id: 5 } },
+    { ios, windows: 'failure' }, { mac: { conclusion: 'success' } },
     { latest: { id: 11 } }, { latest: { run_attempt: 2 } }, { latest: { status: 'in_progress' } },
     { message: 'Cancelled by user' }, { mac: { runner_id: 5 } }, { mac: { steps: [{}] } },
     { mac: { conclusion: 'failure' } }, { windows: 'failure' },

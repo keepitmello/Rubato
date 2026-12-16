@@ -374,9 +374,11 @@ export async function resolveReleasePlan({
   }
 
   const resolvedPrevTag = prevTag || findPreviousReleaseTag(resolvedRepo, { currentTag });
-  if (!resolvedPrevTag) {
+  // A failed release still leaves a Git tag. Without its published Android pair
+  // we cannot assume its mobile changes reached TestFlight either.
+  if (!resolvedPrevTag || (currentTag && !dryRun && !prevHasAndroidApk)) {
     return {
-      prevTag: null,
+      prevTag: resolvedPrevTag || null,
       mobileChange: "native",
       changedMobileFiles: [],
       runMacos: !skipMacos,
@@ -385,7 +387,9 @@ export async function resolveReleasePlan({
       runIos: !skipIos,
       runMobileOta: false,
       carryAndroidFrom: "",
-      reason: "No previous release tag found in git history; building all non-skipped platforms",
+      reason: resolvedPrevTag
+        ? `No published Android pair for ${resolvedPrevTag}; rebuilding both mobile platforms`
+        : "No previous release tag found in git history; building all non-skipped platforms",
     };
   }
 
