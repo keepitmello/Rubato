@@ -10,6 +10,7 @@ import {
   agyMemberAlwaysLoadTools,
   BACKGROUND_WAIT_TOOL_NAME,
   collectSessionPendingWork,
+  deliverAgyChildMedia,
   createBackgroundMailbox,
   createReconnectableLinkClient,
   extractTeamMessageIds,
@@ -319,6 +320,36 @@ test('deferredInvoker lists only the alwaysLoad tools plus call_tool, all always
   assert.equal(deniedHidden.isError, true);
   const deniedSelf = await mcp.call('call_tool', { name: 'call_tool', arguments: {} });
   assert.equal(deniedSelf.isError, true);
+});
+
+test('AGY child read attaches original audio and video by ACP, not an offloaded MCP path', async t => {
+  const prompts = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    prompts.push({ path: req.url, auth: req.headers.authorization, blocks: JSON.parse(raw) });
+    res.writeHead(prompts.length === 1 ? 204 : 409).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const child = { wakeUrl: `http://127.0.0.1:${server.address().port}/wake`, token: 'Bearer test-media' };
+  const text = { type: 'text', text: 'read result' };
+  const plain = { content: [text] };
+  assert.equal(await deliverAgyChildMedia(plain, child), plain);
+  const audio = { type: 'image', mimeType: 'audio/ogg', data: 'A'.repeat(200_000) };
+  const video = { type: 'image', mimeType: 'video/mp4', data: 'B'.repeat(200_000) };
+  const result = { content: [text, audio, video] };
+  const reply = await deliverAgyChildMedia(result, child);
+  assert.equal(prompts.length, 1);
+  const [{ path, auth, blocks }] = prompts;
+  assert.equal(path, '/media');
+  assert.equal(auth, child.token);
+  assert.deepEqual(blocks[1], { ...audio, type: 'audio' });
+  assert.equal(blocks[2].resource.blob, video.data);
+  assert.equal(blocks[2].resource.mimeType, video.mimeType);
+  assert.deepEqual(reply.content.map(item => item.type), ['text', 'text']);
+  assert.match(reply.content[1].text, /attached/);
+  await assert.rejects(deliverAgyChildMedia(result, child), /409/);
 });
 
 test('AGY owners and standalone leads forward direct child messages only to /note, never to /wake or external notify', async (t) => {

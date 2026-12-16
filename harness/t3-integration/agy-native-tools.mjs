@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { steerToolImages } from '../pi-server/src/companion-agy.mjs';
 import { readDescriptor } from '../pi-server/src/descriptor.mjs';
 import { SessionClient } from '../pi-server/src/client.mjs';
 import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs';
@@ -1169,6 +1170,20 @@ export function createAgyToolUi(base, elicit, sessionSignal) {
   };
 }
 
+// AGY offloads large MCP results to a local file without showing the model the bytes.
+// Use the same live ACP attachment channel as ordinary and companion sessions.
+export async function deliverAgyChildMedia(result, childWake, signal) {
+  let prompt;
+  const delivered = steerToolImages('read', result, blocks => { prompt = blocks; return true; });
+  if (!prompt) return result;
+  const response = await fetch(new URL('/media', childWake.wakeUrl), {
+    method: 'POST', headers: { authorization: childWake.token, 'content-type': 'application/json' },
+    body: JSON.stringify(prompt), signal,
+  });
+  if (!response.ok) throw new Error(`Could not attach read result to the active AGY turn (${response.status})`);
+  return delivered;
+}
+
 export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit, registerControlEndpoint } = {}) {
   process.env.RUBATO_EXTERNAL_WAKE = '1';
   const isMember = isAgyTeamMemberEnv(env);
@@ -1340,7 +1355,15 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   if (envThreadId && typeof sessionManager?.sessionId === 'string') {
     try { sessionManager.sessionId = envThreadId; } catch { /* read-only in some SDK versions */ }
   }
+  // This tool-only session never streams. Bind its media capabilities to the external
+  // consumer, not the user's default Pi model. Managed AGY leads only offer Gemini.
+  const id = env.RUBATO_AGY_MODEL?.trim() || (env.RUBATO_AGY_APPROVAL_URL || isMember || childWake ? 'gemini' : null);
   const { session, extensionsResult } = await sdk.createAgentSession({
+    model: id ? {
+      provider: 'agy', api: 'rubato-ordinary-acp', id, name: id, input: ['text', 'image'],
+      reasoning: true, contextWindow: 1_048_576, maxTokens: 65_536,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    } : undefined,
     cwd: workspace, agentDir, settingsManager, modelRuntime, resourceLoader,
     sessionManager,
   });
@@ -1532,7 +1555,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       signal: active.signal,
       listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withSlimToolDescription(tool)),
       executeTool: async (name, args, options) => {
-        return await session.executeTool(name, args, options);
+        const result = await session.executeTool(name, args, options);
+        return childWake && name === 'read' && !result.isError
+          ? deliverAgyChildMedia(result, childWake, options.signal) : result;
       },
       alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session, toolEnv),
     });
