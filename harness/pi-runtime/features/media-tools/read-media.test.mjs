@@ -407,4 +407,14 @@ test("staged read + openai-responses-shared sends audio as input_audio in tool r
 	assert.equal(toolOut.output[0].type, "input_text");
 	assert.equal(toolOut.output[1].type, "input_audio");
 	assert.match(toolOut.output[1].audio_url, /^data:audio\/mp3;base64,/);
+
+	// Switch models in the same thread: keep text and images, but never replay audio to Sol.
+	const sol = convertResponsesMessages(codex("gpt-6.2-sol"), context, new Set(["openai-codex"]));
+	const userParts = sol.find((m) => m.role === "user").content;
+	const toolParts = sol.find((m) => m.type === "function_call_output").output;
+	assert.deepEqual(userParts.map((p) => p.type), ["input_text", "input_text", "input_image"]);
+	assert.deepEqual(toolParts.map((p) => p.type), ["input_text", "input_text"]);
+	assert.match(toolParts[1].text, /audio omitted/);
+	assert.doesNotMatch(JSON.stringify(sol), /data:audio/);
+	assert.deepEqual(convertResponsesMessages(model, context, new Set(["openai-codex"])), converted);
 });
