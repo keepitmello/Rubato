@@ -45,6 +45,8 @@ function call(environmentId: EnvironmentId | null, action: string, body: Record<
 }
 
 export const rubatoComputerUseSettings = {
+  diagnostics: (env: EnvironmentId, health: Record<string, unknown>) =>
+    postRubato<Record<string, unknown>>(env, COMPUTER_USE_ROUTE, "diagnostics", health, "computer use diagnostics"),
   status: (env: EnvironmentId | null) => call(env, "status"),
   update: (env: EnvironmentId | null, patch: ComputerUseSettingsPatch) =>
     call(env, "update", patch as Record<string, unknown>),

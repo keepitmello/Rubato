@@ -11,6 +11,8 @@ import type { Msg } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { rubatoComputerUseSettings } from "../../state/rubatoComputerUseSettings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -281,6 +283,23 @@ function CuaDriverSection({
   error?: string | null;
 }) {
   const navigate = useNavigate();
+  const environmentId = useReadyEnvironmentId();
+  const [exportError, setExportError] = useState(false);
+  async function exportDiagnostics() {
+    if (!environmentId) return;
+    setExportError(false);
+    try {
+      const { version, accessibility, screenRecording, diagnostics } = cua;
+      const data = await rubatoComputerUseSettings.diagnostics(environmentId, { version, accessibility, screenRecording,
+        diagnostics: { duplicate: diagnostics?.duplicate, bundleMismatch: diagnostics?.bundleMismatch } });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rubato-desktop-diagnostics.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setExportError(true); }
+  }
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
   const granted = !isMac || (cua.accessibility === "granted" && cua.screenRecording === "granted");
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
@@ -300,7 +319,7 @@ function CuaDriverSection({
           </span>
         }
         description="Lets agents read, click and type in other apps, including windows behind the one you are using."
-        status={cua.running && granted ? "Ready for agents." : undefined}
+        status={cua.running && granted && !cua.diagnostics?.inactive && !cua.diagnostics?.incompatible ? "Ready for agents." : undefined}
         control={
           !cua.installed
             ? button("cua-install", "Install", "Installing…")
@@ -323,6 +342,18 @@ function CuaDriverSection({
             description="Starts with Rubato. Agents can't use it while it is off."
             control={cua.running ? null : button("cua-start", "Start", "Starting…")}
           />
+          {cua.diagnostics ? (
+            <SettingsRow
+              title="Cua Driver health"
+              description={cua.diagnostics.duplicate ? "macOS may start another copy. Repair removes duplicate launch registrations, not files."
+                : cua.diagnostics.incompatible ? "Update Cua Driver to a compatible version."
+                : cua.diagnostics.inactive ? "Check the active desktop session."
+                : cua.diagnostics.bundleMismatch ? "Check the running app's registration."
+                : cua.diagnostics.captureVerified ? "Screen capture verified."
+                : "Direct capture was not verified. Accessibility control can still work."}
+              control={cua.diagnostics.duplicate ? button("cua-repair", "Repair…", "Checking…") : null}
+            />
+          ) : null}
           {isMac ? (
             <SettingsRow
               title={
@@ -339,8 +370,13 @@ function CuaDriverSection({
         </>
       ) : null}
       <SettingsRow
+        title="Anonymous diagnostics"
+        description={exportError ? "Could not export diagnostics. Check the connection." : "Save permission status and rounded usage only. No screen contents, paths or prompts."}
+        control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>Save JSON</Button>}
+      />
+      <SettingsRow
         title="Task models & reasoning effort"
-        description="Configure Fast / Standard / Deep / Visual models and effort for computer_use in Settings › Models."
+        description="Choose browser and desktop models in Settings › Models."
         control={
           <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
             Open Models

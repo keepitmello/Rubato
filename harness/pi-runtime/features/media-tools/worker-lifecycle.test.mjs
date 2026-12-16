@@ -21,8 +21,15 @@ function fixture(t, program) {
 	return { dir, cli, prompt };
 }
 function run(t, runner, f) {
+	// Lifecycle calls must never reach the real driver during tests.
+	const env = { ...process.env, RUBATO_PI_BIN: f.cli };
+	if (runner === CUA_WORKER_RUNNER) {
+		env.HOME = f.dir;
+		env.PATH = f.dir + ":" + process.env.PATH;
+		writeFileSync(join(f.dir, "cua-driver"), '#!/bin/sh\n[ "$2" != health_report ] || [ "$3" = "{}" ] || exit 2\necho "{}"\n', { mode: 0o700 });
+	}
 	const child = spawn(process.execPath, [runner, "--prompt-file", f.prompt, "--model", "fixture/model", "--timeout-ms", "8000"], {
-		env: { ...process.env, RUBATO_PI_BIN: f.cli }, stdio: ["ignore", "pipe", "pipe"],
+		env, stdio: ["ignore", "pipe", "pipe"],
 	});
 	t.after(() => { if (child.exitCode === null) child.kill("SIGTERM"); });
 	let stdout = "", stderr = "";

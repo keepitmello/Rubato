@@ -133,6 +133,9 @@ function readContinueContext(run, continueId, expectedBackend) {
 	// Never attach to a still-running worker or a worker of a different backend.
 	if (!prevResult || typeof prevResult !== "object") return null;
 	if (expectedBackend && prevResult.backend && prevResult.backend !== expectedBackend) return null;
+	if (expectedBackend === "cua" && (prevResult.delivery_uncertain || prevResult.code === "delivery_uncertain" || existsSync(join(prevDir, "desktop-pending")))) {
+		throw new Error("delivery_uncertain: verify the desktop before starting a new task; do not replay this job.");
+	}
 	const prevSessionFile = workerFiles(prevDir).session;
 	if (expectedBackend === "cua") {
 		for (const path of [prevResult.sessionFile, prevSessionFile]) {
@@ -467,6 +470,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 		backend: "cua",
 		tier: result?.tier,
 		session: result?.session,
+		delivery_uncertain: result?.delivery_uncertain,
 		model: result?.model,
 		effortSetting: result?.effortSetting,
 		error: result?.error,
@@ -569,6 +573,10 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		}
 		if (job.name === COMPUTER_USE || job.backend === "cua") {
 			const result = cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
+			if (result.delivery_uncertain || existsSync(join(job.dir, "desktop-pending"))) {
+				return { ok: false, backend: "cua", code: "delivery_uncertain", delivery_uncertain: true,
+					error: "Desktop delivery uncertain. Inspect the application before taking over; do not replay the previous action." };
+			}
 			if (result.ok) {
 				const response = at(job, "response.md");
 				writeFileSync(response, result.answer, { mode: 0o600 });
@@ -731,7 +739,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 		},
 		async submit(path, name, params, cwd, toolCallId, signal) {
 			if (!path || path !== sessionFile) throw new Error("Open a saved Rubato conversation to start research.");
-			const id = name === DEEP_RESEARCH && toolCallId
+			const id = (name === DEEP_RESEARCH || name === COMPUTER_USE) && toolCallId
 				? createHash("sha256").update(toolCallId).digest("hex").slice(0, 32) : randomUUID();
 			const dir = join(researchArtifacts(path), id);
 			const existing = json(join(dir, "job.json"));

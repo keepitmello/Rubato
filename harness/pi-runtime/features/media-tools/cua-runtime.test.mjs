@@ -31,3 +31,63 @@ test('desktop continuation cannot follow an escaped job directory', { skip: !['d
 	symlinkSync(outside, join(root, 'previous123'), 'junction');
 	await assert.rejects(prepareResearch(COMPUTER_USE, { prompt: 'test', continue_id: 'previous123' }, root, run), /Cannot continue/);
 });
+
+import { existsSync, readFileSync } from 'node:fs';
+import { acquireDesktopLease, nativeDriver, withDesktop } from './src/research/desktop-runtime.mjs';
+import { runWorkerWithFailover } from './src/research/worker-models.mjs';
+
+test('desktop lease excludes other jobs and aborts a queued worker without disturbing the owner', async t => {
+	const lockPath = join(fixture(t), 'desktop.sqlite');
+	const stop = new AbortController();
+	const owner = await acquireDesktopLease({ lockPath, signal: stop.signal });
+	t.after(() => owner.release());
+	await assert.rejects(acquireDesktopLease({ lockPath, signal: stop.signal, onWaiting: () => stop.abort() }), /aborted/);
+	assert.ok(owner.held);
+});
+
+test('native health uses explicit JSON and orphan cleanup ends only the previous owned label', async t => {
+	const root = fixture(t), dir = fixture(t), calls = [];
+	const orphan = 'rubato-' + 'f'.repeat(32);
+	const ledger = join(root, 'desktop-owner.json');
+	writeFileSync(ledger, JSON.stringify({ session: orphan }));
+	const call = nativeDriver({}, async (_, args) => { calls.push(args); return { stdout: '{}' }; });
+	const res = await withDesktop({ root, dir, timeoutMs: 3000, call }, async session => {
+		assert.equal(JSON.parse(readFileSync(ledger)).session, session);
+		return { ok: true };
+	});
+	assert.ok(res.ok);
+	assert.deepEqual(calls[0], ['call', 'health_report', '{}']);
+	assert.deepEqual(calls.map(args => args[1]), ['health_report', 'end_session', 'start_session', 'end_session']);
+	assert.equal(JSON.parse(calls[1][2]).session, orphan);
+	assert.equal(JSON.parse(calls[2][2]).session, JSON.parse(calls[3][2]).session);
+	assert.equal(existsSync(ledger), false);
+});
+
+test('interrupted input leaves a durable uncertainty fence and cannot fail over or replay', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const opts = { root, dir, timeoutMs: 3000, call: async () => ({}) };
+	const result = await withDesktop(opts, async () => ({ ok: false, stopped: true, toolCalls: 1 }));
+	assert.equal(result.delivery_uncertain, true);
+	assert.equal((await withDesktop(opts, () => assert.fail('replayed'))).delivery_uncertain, true);
+	let attempts = 0;
+	await runWorkerWithFailover({ candidates: ['a/one', 'b/two'], runCandidate: async () => {
+		attempts++;
+		return { ok: false, turns: 0, delivery_uncertain: true, error: 'quota exceeded' };
+	} });
+	assert.equal(attempts, 1);
+});
+
+test('a replayed tool call attaches to its existing desktop receipt instead of spawning again', { skip: !['darwin','win32'].includes(process.platform) }, async t => {
+	const { researchJobs } = await import('./src/research/jobs.mjs');
+	const root = fixture(t), path = join(root, 'saved.jsonl');
+	let starts = 0;
+	const jobs = researchJobs({ start: () => { starts++; return process.pid; } });
+	t.after(() => jobs.close());
+	jobs.open(path, () => {});
+	const submit = () => jobs.submit(path, COMPUTER_USE, { model: 'test/model', prompt: 'fixture' }, root, 'same-call');
+	const first = await submit();
+	const second = await submit();
+	assert.equal(first.id, second.id);
+	assert.equal(second.existing, true);
+	assert.equal(starts, 1);
+});

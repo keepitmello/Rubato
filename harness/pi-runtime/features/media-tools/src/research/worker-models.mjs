@@ -387,6 +387,7 @@ export async function runAgyWorker({
 	timeoutMs = 30 * 60_000,
 	resumeSessionId = "",
 	onProgress = () => {},
+	onChild,
 	watchStop,
 }) {
 	const binary = findLocalAgySync(env, platform);
@@ -410,6 +411,7 @@ export async function runAgyWorker({
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 
+	onChild?.(child.pid);
 	let nextId = 1;
 	const pending = new Map();
 	let buffer = "";
@@ -729,7 +731,7 @@ export async function runWorkerWithFailover({
 		}
 		attempts.push({ model, error: res.error || "Unknown error" });
 		const actionCount = typeof res.toolCalls === "number" ? res.toolCalls : (res.turns ?? 0);
-		const canFailover = !res.stopped && !res.timedOut && i + 1 < list.length && isZeroTurnFailoverError(res.error, actionCount);
+		const canFailover = !res.delivery_uncertain && res.code !== "delivery_uncertain" && !res.stopped && !res.timedOut && i + 1 < list.length && isZeroTurnFailoverError(res.error, actionCount);
 		if (!canFailover) {
 			const partialSteps = actionCount > 0 && dir ? readWorkerProgressSteps(dir, 6) : [];
 			return {

@@ -41,3 +41,18 @@ export async function startCuaDaemon(host: CuaDaemonHost, waitMs = 10_000, stepM
   await host.open();
   return until(() => host.running(), host, waitMs, stepMs);
 }
+
+// Use the worker's exact lock: checking whether a job is live before taking a lock races startup.
+export async function repairRegistration(lockPath: string, confirm: () => Promise<boolean>,
+  diagnosed: () => Promise<boolean>, repair: () => Promise<void>) {
+  if (!await diagnosed() || !await confirm()) return false;
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(lockPath);
+  try {
+    try { db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE"); }
+    catch { throw new Error("Wait for desktop control to finish before repairing registration."); }
+    if (!await diagnosed()) return false;
+    await repair();
+    return true;
+  } finally { db.close(); }
+}

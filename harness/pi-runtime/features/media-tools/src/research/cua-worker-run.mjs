@@ -3,6 +3,7 @@
 // Spawns stock `pi` with `--no-extensions --no-skills --no-prompt-templates --no-session`
 // so native GUI loops stay isolated from the parent conversation's context window.
 // Output is a single JSON object on stdout for jobs.mjs to consume.
+import { withDesktop, nativeDriver, savePrivateJson } from "./desktop-runtime.mjs";
 import { spawn } from "node:child_process";
 import { resolveWorkerNode } from "./browser-agent-config.mjs";
 import { existsSync, readFileSync } from "node:fs";
@@ -202,6 +203,7 @@ export function runPiCuaAttempt({
 	prompt,
 	timeoutMs,
 	progress,
+	onChild,
 }) {
 	return new Promise((resolveAttempt) => {
 		const providerOverlay = resolveRubatoProviderOverlayPath();
@@ -233,6 +235,7 @@ export function runPiCuaAttempt({
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 
+		onChild?.(child.pid);
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
@@ -374,16 +377,19 @@ async function main() {
 		fail("Computer-use worker stopped before starting.", { stopped: true });
 		return;
 	}
-	const progress = dir ? workerProgress(dir) : () => {};
+	let dispatched = false;
+	const progress = workerProgress(dir, { onTool: () => { dispatched = true; } });
 	const piCli = resolvePiCliPath();
-	const outcome = await runWorkerWithFailover({
+	const root = join(workerEnv.HOME ?? workerEnv.USERPROFILE ?? homedir(), ".rubato");
+	const started = Date.now();
+	const outcome = await withDesktop({ root, dir, timeoutMs: opts.timeoutMs, call: nativeDriver(workerEnv) }, (session, onChild) => runWorkerWithFailover({
 		candidates,
 		dir,
 		runCandidate: async (candidateModel, _idx, entry) => {
 			const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_COMPUTER_USE_THINKING);
 			if (isAgyModel(candidateModel)) {
 				const res = await runAgyWorker({
-					prompt,
+					prompt: opts.agySessionId ? `Use the new Cua Driver session "${session}" on every call. Reobserve before acting.\n${prompt}` : prompt,
 					systemPrompt: buildCuaWorkerSystemPrompt(session, new Date(), { env: workerEnv }),
 					model: candidateModel,
 					effort: candidateThinking,
@@ -392,10 +398,13 @@ async function main() {
 					timeoutMs: opts.timeoutMs,
 					resumeSessionId: opts.agySessionId,
 					onProgress: progress,
+					onChild,
 					watchStop: dir ? (cb) => watchWorkerStop(dir, cb) : undefined,
 				});
 				return {
 					...res,
+					...(dispatched && !res.ok && { delivery_uncertain: true }),
+					...(res.error && { error: workerError(res.error, prompt) }),
 					effortSetting: res.effortSetting ?? candidateThinking,
 					...(res.sessionId ? { agySessionId: res.sessionId } : {}),
 				};
@@ -414,10 +423,15 @@ async function main() {
 				prompt,
 				timeoutMs: opts.timeoutMs,
 				progress,
+				onChild,
 			});
-			return { ...res, effortSetting: candidateThinking };
+			return { ...res, ...(dispatched && !res.ok && { delivery_uncertain: true }), effortSetting: candidateThinking };
 		},
-	});
+	}));
+	try {
+		savePrivateJson(join(root, "desktop-usage.json"), { turns: outcome.turns, elapsed: Date.now() - started,
+			processed: outcome.usage?.totalTokens, code: outcome.delivery_uncertain ? "delivery_uncertain" : undefined });
+	} catch { /* A diagnostic write must not affect the result. */ }
 
 	if (outcome.ok) {
 		finish({
@@ -440,6 +454,7 @@ async function main() {
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
+		...(outcome.delivery_uncertain && { code: "delivery_uncertain", delivery_uncertain: true }),
 		...(outcome.stopped ? { stopped: true } : {}),
 		...(outcome.attemptedModels ? { attemptedModels: outcome.attemptedModels } : {}),
 		...(outcome.partialSteps ? { partialSteps: outcome.partialSteps } : {}),

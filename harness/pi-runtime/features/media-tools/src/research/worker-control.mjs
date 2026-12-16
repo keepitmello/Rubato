@@ -70,7 +70,7 @@ export function workerProcessCleanup(child) {
 
 // Only observable actions/results are logged. Never write thinking blocks, images,
 // or whole agent_end message arrays (which repeat the entire worker conversation).
-export function workerProgress(dir) {
+export function workerProgress(dir, { onTool } = {}) {
 	const path = workerFiles(dir).progress;
 	if (!existsSync(path)) writeFileSync(path, "", { mode: 0o600 });
 	const decoder = new StringDecoder("utf8");
@@ -78,6 +78,7 @@ export function workerProgress(dir) {
 	const record = (event) => {
 		let value;
 		if (event.type === "tool_execution_start") {
+			onTool?.();
 			value = { event: event.type, tool: event.toolName, call: event.toolCallId, args: event.args };
 		} else if (event.type === "tool_execution_end") {
 			const text = (event.result?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
