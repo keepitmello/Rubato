@@ -185,6 +185,7 @@ describe("event-bridge native task telemetry and controls", () => {
 
     expect([...rpcHandlers.keys()].sort()).toEqual([
       "rubato.task.cancel",
+      "rubato.task.control",
       "rubato.task.live-message",
       "rubato.task.output",
       "rubato.task.pending-work",

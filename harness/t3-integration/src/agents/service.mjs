@@ -1,95 +1,156 @@
 // The Agents panel's server half: `/rubato/agents/<action>` on the T3 server lands here
 // (RubatoServiceRoute.ts). `transcript` reads a child's conversation from its session file, and
-// for a working child the message it is writing now, which the file gets only when it ends;
-// `stop` and `send` go to the thread's live session through the provider's bridge. This
-// module imports bridge.mjs by its own path, the same module instance the provider runs.
+// for a working child the message it is writing now, which the file gets only when it ends.
+// Only the immediate parent can speak for its child. Older leads also have thread-level controls.
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { liveBridge } from '../bridge.mjs';
-import { readChildTranscript, TASK_ID, writingItems } from './transcript.mjs';
+import { readChildTranscript, taskStateDir, TASK_ID, writingItems } from './transcript.mjs';
+import { defaultAgentControlDir, postAgentControl, readAgentControlEndpoint } from './control-registry.mjs';
 import { defaultAgySpeedStateDir } from '../agy-speed.mjs';
 import { readAgyControlEndpoint } from '../session-state.mjs';
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 // What the task extension answers when it did not do it. Its reason is meant for a person.
-const REFUSED = new Set(['invalid_arguments', 'not_found', 'unavailable', 'scope_denied', 'not_continuable', 'capacity_deferred', 'cold_context']);
+const REFUSED = new Set(['invalid_arguments', 'not_found', 'unavailable', 'scope_denied', 'not_continuable', 'capacity_deferred', 'cold_context', 'incompatible_runner']);
+const text = (value) => typeof value === 'string' ? value.trim() : '';
 
-async function postAgyControl(endpoint, pathname, body) {
-  const response = await fetch(`${endpoint.url}${pathname}`, {
-    method: 'POST',
-    redirect: 'error',
-    headers: { authorization: endpoint.token, 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw fail(response.status === 404 ? 404 : 502, 'agy-control-failed', detail || `AGY control HTTP ${response.status}`);
+function controlRequest(action, input) {
+  const taskId = input.taskId;
+  if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw fail(400, 'invalid', 'Unknown agent id');
+  if (action === 'transcript') return { taskId, action: input.live === true ? 'liveMessage' : 'state' };
+  if (action === 'stop') return { taskId, action };
+  if (action === 'send') {
+    const message = text(input.message);
+    if (!message) throw fail(400, 'invalid', 'Write a message first.');
+    return { taskId, action, message };
   }
-  return await response.json();
+  if (action === 'setModel') {
+    const model = text(input.model);
+    if (!model) throw fail(400, 'invalid', 'A model is required.');
+    const effort = text(input.effort);
+    return { taskId, action, model, ...(effort ? { effort } : {}) };
+  }
+  throw fail(404, 'unknown-action', `Unknown action: ${action}`);
+}
+
+function controlResult(request, outcome) {
+  if (REFUSED.has(outcome?.kind)) throw fail(409, outcome.kind, outcome.reason ?? 'The agent did not take it.');
+  const control = outcome?.state ? { control: outcome.state } : {};
+  if (request.action !== 'setModel') return { outcome: outcome?.kind ?? 'done', ...control };
+  return {
+    outcome: outcome?.kind ?? 'updated', model: outcome?.model ?? request.model,
+    ...(outcome?.effort !== undefined ? { effort: outcome.effort } : {}),
+    ...(outcome?.pending ? { pending: true } : {}), ...control,
+  };
+}
+
+function transcriptResult(transcript, control, message, controllable = Boolean(control?.controllable)) {
+  const writing = writingItems(message);
+  return { ...transcript, ...(writing.length ? { writing } : {}), controllable, ...(control ? { control } : {}) };
+}
+
+async function readTaskRecord(stateDir, taskId) {
+  if (!stateDir) return null;
+  try {
+    const record = JSON.parse(await readFile(path.join(stateDir, 'tasks', `${taskId}.json`), 'utf8'));
+    return record?.task_id && record.task_id !== taskId ? null : record;
+  } catch { return null; }
+}
+
+function diskControl(record, controllable = false) {
+  const resolved = record?.resolved_model;
+  const model = text(record?.model) || text(resolved?.display);
+  if (!model) return undefined;
+  const effort = text(resolved?.reasoning) || text(resolved?.reasoning_effort) || text(resolved?.variant) || text(record.effort);
+  const runner = record.runner === 'agy' || resolved?.provider === 'agy' || /^agy(?:\/|$)/.test(model) ? 'agy' : 'pi';
+  return { model, ...(effort ? { effort } : {}), runner, status: text(record.status) || 'unknown', controllable, canSetModel: false };
+}
+
+function legacyParent(record, endpoint, threadId, bridge, agyStateDir) {
+  if (!threadId || record?.parent_task_id || record?.depth > 1) return null;
+  const parent = text(record?.parent_session_id) || text(endpoint?.parentSessionId);
+  const root = text(record?.root_session_id);
+  if (parent && root && parent !== root) return null;
+  // A T3 thread id is not generally the Pi session id. Compare session ids when available.
+  const live = bridge();
+  const sessionId = live?.agentParentSessionId?.(threadId) || root || threadId;
+  if (parent && parent !== sessionId) return null;
+  if (live?.controlsAgents(threadId)) return { live };
+  const agy = readAgyControlEndpoint(agyStateDir, threadId);
+  return agy ? { agy } : { providerMissing: !live };
+}
+
+async function askParent(endpoint, request) {
+  try {
+    return await postAgentControl(endpoint, request);
+  } catch (error) {
+    // These mean the request did not reach a handler. Never replay a timed-out mutation.
+    if (error.status === 401 || error.status === 404 || error.cause?.code === 'ECONNREFUSED') return null;
+    throw error;
+  }
 }
 
 export function createAgentsService({
   bridge = liveBridge,
   read = readChildTranscript,
   agyStateDir = defaultAgySpeedStateDir(),
+  controlDir = defaultAgentControlDir(),
+  resolveStateDir = taskStateDir,
 } = {}) {
-  const threadOf = (input) => {
-    if (typeof input.threadId !== 'string' || !input.threadId) throw fail(400, 'invalid', 'threadId is required');
-    return input.threadId;
-  };
-  const taskOf = (input) => {
-    if (typeof input.taskId !== 'string' || !TASK_ID.test(input.taskId)) throw fail(400, 'invalid', 'Unknown agent id');
-    return input.taskId;
-  };
-  const control = async (input, action, message) => {
-    const threadId = threadOf(input);
-    const taskId = taskOf(input);
-    const live = bridge();
-    let outcome;
-    if (live?.controlsAgents(threadId)) {
-      outcome = await live.controlAgent(threadId, taskId, action, message);
-    } else {
-      const agyControl = readAgyControlEndpoint(agyStateDir, threadId);
-      if (agyControl) {
-        outcome = await postAgyControl(agyControl, '/agents/control', { taskId, action, ...(message === undefined ? {} : { message }) });
-      } else {
-        if (!live) throw fail(503, 'unavailable', 'The Rubato provider is not running.');
-        outcome = await live.controlAgent(threadId, taskId, action, message);
-      }
-    }
-    if (REFUSED.has(outcome?.kind)) throw fail(409, outcome.kind, outcome.reason ?? 'The agent did not take it.');
-    return { outcome: outcome?.kind ?? 'done' };
-  };
   return {
     async handle(action, input) {
-      if (action === 'transcript') {
-        const taskId = taskOf(input);
-        const transcript = await read({ cwd: input.cwd, taskId, version: input.version });
-        const threadId = typeof input.threadId === 'string' ? input.threadId : '';
-        const live = threadId ? bridge() : undefined;
-        const nativeControls = Boolean(threadId && live?.controlsAgents(threadId));
-        const agyControl = !nativeControls && threadId ? readAgyControlEndpoint(agyStateDir, threadId) : null;
-        // Asked after the file: a message that ends in between is already in the file, never in both.
-        let writing = [];
-        if (input.live === true) {
-          if (nativeControls && live?.childWriting) {
-            writing = writingItems(await live.childWriting(threadId, taskId));
-          } else if (agyControl) {
-            try {
-              const answer = await postAgyControl(agyControl, '/agents/writing', { taskId });
-              writing = writingItems(answer?.message && typeof answer.message === 'object' ? answer.message : null);
-            } catch { /* best-effort live message */ }
+      const request = controlRequest(action, input);
+      const { taskId } = request;
+      const threadId = text(input.threadId);
+      const cwd = input.cwd;
+      if (!cwd && !threadId) throw fail(400, 'invalid', 'cwd or threadId is required.');
+      if (cwd && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw fail(400, 'invalid', 'cwd must be an absolute path');
+      const stateDir = cwd ? await resolveStateDir(cwd) : null;
+      // Ask for the writing after reading the file so a finished message cannot appear in both.
+      const transcript = action === 'transcript' ? await read({ cwd, taskId, version: input.version, stateDir }) : null;
+      const endpoint = readAgentControlEndpoint(controlDir, stateDir, taskId, { cwd });
+      if (endpoint) {
+        const answer = await askParent(endpoint, request);
+        if (answer) {
+          if (!transcript) return controlResult(request, answer);
+          if (answer.state) return transcriptResult(transcript, answer.state, input.live === true ? answer.message : null);
+          const fallback = await readTaskRecord(stateDir, taskId);
+          return transcriptResult(transcript, diskControl(fallback), null, false);
+        }
+      }
+
+      const record = await readTaskRecord(stateDir, taskId);
+      const { live, agy, providerMissing } = legacyParent(record, endpoint, threadId, bridge, agyStateDir) ?? {};
+      if (!live && !agy) {
+        if (transcript) return transcriptResult(transcript, diskControl(record));
+        if (providerMissing) throw fail(503, 'unavailable', 'The Rubato provider is not running.');
+        throw fail(409, 'unavailable', "This agent's parent session is not running.");
+      }
+      if (transcript) {
+        let answer;
+        try {
+          if (live) answer = await live.taskControl?.(threadId, request);
+          else if (input.live === true) answer = await postAgentControl(agy, { taskId }, '/agents/writing');
+          else answer = await postAgentControl(agy, request, '/agents/control');
+        } catch (error) {
+          // Pre-registry engines may only support task_live_message or /agents/writing.
+          if (agy && (error.status === 401 || error.status === 403 || error.cause?.code === 'ECONNREFUSED')) {
+            return transcriptResult(transcript, diskControl(record));
           }
         }
-        return { ...transcript, ...(writing.length ? { writing } : {}), controllable: nativeControls || Boolean(agyControl) };
+        if (answer?.state) return transcriptResult(transcript, answer.state, input.live === true ? answer.message : null);
+        if (REFUSED.has(answer?.kind)) return transcriptResult(transcript, diskControl(record));
+        const message = input.live !== true ? null : live ? await live.childWriting?.(threadId, taskId) : answer?.message;
+        return transcriptResult(transcript, diskControl(record, true), message, true);
       }
-      if (action === 'stop') return control(input, 'stop');
-      if (action === 'send') {
-        const message = typeof input.message === 'string' ? input.message.trim() : '';
-        if (!message) throw fail(400, 'invalid', 'Write a message first.');
-        return control(input, 'send', message);
+      if (agy) return controlResult(request, await postAgentControl(agy, request, '/agents/control'));
+      if (action === 'setModel') {
+        if (!live.taskControl) throw fail(409, 'unavailable', 'Model changes are not available for this agent.');
+        return controlResult(request, await live.taskControl(threadId, request));
       }
-      throw fail(404, 'unknown-action', `Unknown action: ${action}`);
+      return controlResult(request, await live.controlAgent(threadId, taskId, action, request.message));
     },
   };
 }

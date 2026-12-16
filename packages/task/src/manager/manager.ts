@@ -8,7 +8,8 @@ import { registerLifecycleReattachPorts, type ReattachResult, type RespawnResult
 import { beginLocalReclamation } from "../lifecycle/reconcile-reclamation"
 import { RunnerError } from "../runners/in-process/runner-error"
 import { RpcProcessRunner } from "../runners/rpc-process"
-import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
+import type { ChildSetModelInput, ChildSetModelResult, RpcChildHandle, RpcRunnerSpec } from "../runners/types"
+import { canSetChildModel, childModel, ChildModelError, childRunnerFamily } from "../runners/child-model"
 import { createTaskRecord, isSpawnSpecV1, parseTaskId, syncTaskIdFloor } from "../state"
 import { resolvedReasoningFields } from "../state/resolved-reasoning"
 import { TaskIdSpaceExhaustedError } from "../state/id"
@@ -57,6 +58,7 @@ import type {
   ManagedStartSpec,
   ManagerStartSpec,
   ResolvedChildPlan,
+  SetChildModelOutcome,
   StartResult,
   TaskManager,
   TaskManagerOptions,
@@ -172,6 +174,7 @@ class TaskManagerImpl implements TaskManager {
   readonly #names = new NameRegistry()
   readonly #taskSequence = new TaskSequence()
   readonly #live = new Map<string, LiveTask>()
+  readonly #modelChanges = new Map<string, Promise<SetChildModelOutcome>>()
   // Callers can subscribe before a queued task owns a handle. Each entry is attached exactly once
   // when #launch promotes it, and its returned cleanup owns both pending and live subscriptions.
   readonly #childSubscribers = new Map<string, Map<ManagedChildListener, () => void>>()
@@ -429,6 +432,70 @@ class TaskManagerImpl implements TaskManager {
 
   sendToTask(input: SendInput): Promise<SendOutcome> {
     return this.#steering.sendToTask(input)
+  }
+
+  setChildModel(agentId: string, input: ChildSetModelInput, callerSessionId?: string): Promise<SetChildModelOutcome> {
+    const previous = this.#modelChanges.get(agentId)
+    const change = async (): Promise<SetChildModelOutcome> => {
+      try {
+        const record = this.get(agentId)
+        if (!record || (callerSessionId !== undefined && record.parent_session_id !== callerSessionId)) {
+          return { kind: "not_found", reason: "Task not found." }
+        }
+        const target = childModel(input, childRunnerFamily(record.model))
+        const handle = this.getResidentHandle(agentId)
+        if (!canSetChildModel(record, handle) || this.#persistedReviving.has(agentId) ||
+          (!handle && record.residency_state === "resident" && record.host_pid !== this.#hostPid && isPidAlive(record.host_pid))) {
+          return { kind: "unavailable", reason: "Child model control is unavailable." }
+        }
+        if (!handle) {
+          // With no child to reject an unknown id, validate it against the launch catalog.
+          const plan = this.#options.planner({
+            prompt: "", parent_session_id: record.parent_session_id, depth: record.depth,
+            model: target.model, reasoning: target.effort,
+          })
+          if (plan.kind === "error") return { kind: "invalid_arguments", reason: plan.error.message }
+        }
+        const applied: ChildSetModelResult = handle?.setModel ? await handle.setModel(target) : target
+        if (handle !== this.getResidentHandle(agentId) ||
+          (!applied.pending && !this.#saveChildModel(agentId, applied, handle, record.parent_session_id))) {
+          return { kind: "unavailable", reason: "Child changed while applying the selection." }
+        }
+        return { kind: "updated", task_id: agentId, ...applied }
+      } catch (error) {
+        if (error instanceof ChildModelError) return { kind: error.kind, reason: error.message }
+        return { kind: "unavailable", reason: "Child could not apply the requested selection." }
+      }
+    }
+    const result = previous ? previous.then(change) : change()
+    this.#modelChanges.set(agentId, result)
+    void result.then(() => {
+      if (this.#modelChanges.get(agentId) === result) this.#modelChanges.delete(agentId)
+    })
+    return result
+  }
+
+  #saveChildModel(taskId: string, input: ChildSetModelInput, handle?: ManagedChildHandle, parent?: string): boolean {
+    const { model, effort } = input
+    const slash = model.indexOf("/")
+    const live = this.#live.get(taskId)
+    if (live?.handle !== handle) return false
+    let saved = false
+    this.#options.store.mutate(taskId, (fresh) => {
+      if ((parent !== undefined && fresh.parent_session_id !== parent) || !canSetChildModel(fresh, handle)
+        || childRunnerFamily(fresh.model) !== childRunnerFamily(model)) return fresh
+      saved = true
+      return {
+        ...fresh, model, updated_at: nowIso(this.#now),
+        resolved_model: {
+          provider: model.slice(0, slash), model_id: model.slice(slash + 1), display: model,
+          source: "explicit", effortSource: "explicit",
+          ...(effort === undefined ? {} : { reasoning: effort, reasoning_effort: effort, variant: effort }),
+        },
+      }
+    })
+    if (saved && live && this.#live.get(taskId) === live) this.#live.set(taskId, { ...live, model })
+    return saved
   }
 
   async interruptTask(idOrName: string): Promise<InterruptOutcome> {
@@ -714,6 +781,7 @@ class TaskManagerImpl implements TaskManager {
   // child starts on its own after its run settled. Looked up per event so a revive can
   // swap in a fresh tracker without resubscribing.
   #subscribeChildFacts(handle: ManagedChildHandle, taskId: string): () => void {
+    const modelApplied = handle.onDeferredModelApplied?.((applied) => this.#saveChildModel(taskId, applied, handle))
     const transcript = subscribeTranscriptLog(handle, this.#options.store, taskId)
     this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
     const stats = handle.subscribe((event) => {
@@ -723,6 +791,7 @@ class TaskManagerImpl implements TaskManager {
       this.#runStats.get(taskId)?.accept(event)
     })
     return () => {
+      modelApplied?.()
       transcript()
       stats()
     }

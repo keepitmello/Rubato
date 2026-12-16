@@ -1897,6 +1897,12 @@ export class RubatoPiBridge {
     const context = this.sessions.get(threadId);
     return Boolean(context && !context.stopped);
   }
+  agentParentSessionId(threadId) {
+    return this.rpcFor(threadId)?.sessionId ?? this.sessions.get(threadId)?.sessionId;
+  }
+  taskControl(threadId, request) {
+    return this.agentCommand(threadId, { ...request, type: 'task_control' });
+  }
   /**
    * Stops (`stop`) or messages (`send`) one child agent of this thread's session, from the
    * Agents panel. The session's task extension answers, and only for its own children.
@@ -1906,6 +1912,9 @@ export class RubatoPiBridge {
     const command = action === 'stop'
       ? { type: 'task_cancel', taskId, reason: 'Stopped by the user from the Agents panel' }
       : { type: 'task_send', taskId, message };
+    return this.agentCommand(threadId, command);
+  }
+  async agentCommand(threadId, command) {
     const rpc = this.rpcFor(threadId);
     if (rpc) return rpc.command(command);
     const context = this.sessions.get(threadId);

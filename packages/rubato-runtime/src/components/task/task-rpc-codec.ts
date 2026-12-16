@@ -172,7 +172,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function validTaskId(value: string): boolean {
+export function validTaskId(value: string): boolean {
   return value.length <= MAX_TASK_ID_LENGTH && TASK_ID_PATTERN.test(value)
 }
 

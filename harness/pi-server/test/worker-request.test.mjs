@@ -7,6 +7,13 @@ import { workerRequest, SERVICE_TIER_REQUEST, AWAITED_WAKES_REQUEST, TASK_LIVE_M
 import { TERMINAL_AWAITED_WAKES_REQUEST } from '../../pi-runtime/features/terminal/src/host/monitor-state-event.ts';
 
 test('child controls reach the task extension as its own requests', () => {
+  assert.ok(COMMANDS.has('task_control'));
+  for (const data of [
+    { taskId: 'st_a', action: 'state' }, { taskId: 'st_a', action: 'liveMessage' },
+    { taskId: 'st_a', action: 'send', message: 'next' }, { taskId: 'st_a', action: 'stop', reason: 'done' },
+    { taskId: 'st_a', action: 'setModel', model: 'provider/next', effort: 'high' },
+  ]) assert.deepEqual(workerRequest({ type: 'task_control', ...data }),
+    { type: 'extension_request', name: 'rubato.task.control', data });
   assert.ok(COMMANDS.has('task_send') && COMMANDS.has('task_cancel'));
   assert.deepEqual(workerRequest({ type: 'task_send', taskId: 'st_a', message: 'focus on Q4' }),
     { type: 'extension_request', name: 'rubato.task.send', data: { to: 'st_a', message: 'focus on Q4' } });

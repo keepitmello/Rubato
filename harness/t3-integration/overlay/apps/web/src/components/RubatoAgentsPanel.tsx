@@ -27,6 +27,7 @@ import {
   type SubagentBoardTask,
 } from "./rubatoAgentPanelModel";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { isAgentControlWorking, type AgentControlState } from "@t3tools/shared/rubatoAgentTranscript";
 import {
   Bot,
   ChevronDown,
@@ -88,21 +89,38 @@ const OpenAgentContext = createContext<(agentId: string) => void>(() => undefine
 
 type MemberWork = ReadonlyMap<string, readonly RuntimeSubagent[]>;
 
-// The board is shared across projects. A nested group belongs to this panel only if its
-// launching member actually appears in this thread. Retain ended rows for an open conversation.
-function memberWork(board: StatusBoard | null, model: AgentPanelModel, cwd?: string | null) {
-  const members = new Set(model.workflows.flatMap((group) => teamMembers(group).map((member) => member.id)));
+// A member's launches name its task; deeper groups name their parent's session. Index both
+// before walking from this thread's roots, since the board isn't ordered by ancestry.
+export function memberWork(board: StatusBoard | null, model: AgentPanelModel, cwd?: string | null) {
+  const groups = (board?.groups ?? []).filter((group) =>
+    group.cwd === cwd && (!group.environmentId || group.environmentId === board?.environmentId),
+  );
+  const taskBySession = new Map<string, string>();
+  for (const group of groups) {
+    for (const node of group.members) {
+      if (node.sessionId) taskBySession.set(node.sessionId, node.id);
+    }
+  }
+  const launches = new Map<string, BoardNode[]>();
+  for (const group of groups) {
+    if (group.kind !== "agents") continue;
+    const parent = group.lead.open?.agentId ?? taskBySession.get(group.lead.sessionId ?? group.lead.id);
+    if (parent) launches.set(parent, [...(launches.get(parent) ?? []), ...group.members]);
+  }
+  const reachable = new Set([
+    ...model.directAgents.map((agent) => agent.id),
+    ...model.workflows.flatMap((group) => teamMembers(group).map((member) => member.id)),
+  ]);
   const working = new Map<string, RuntimeSubagent[]>();
   const all = new Map<string, RuntimeSubagent>();
-  for (const group of board?.groups ?? []) {
-    const parent = group.lead.open?.agentId;
-    if (group.kind !== "agents" || group.lead.role !== "member" || group.cwd !== cwd ||
-        !parent || !members.has(parent)) continue;
-    for (const node of group.members) {
-      if (all.has(node.id)) continue;
+  // Set iteration visits newly added descendants once, even with duplicate or cyclic groups.
+  for (const parent of reachable) {
+    for (const node of launches.get(parent) ?? []) {
+      if (reachable.has(node.id)) continue;
+      reachable.add(node.id);
       const live = livenessOf(node);
       const agent = memberLaunchAgent({
-        id: node.id, task: node.task, model: node.model,
+        id: node.id, task: node.task, model: node.model, effort: node.effort,
         status: live === "working" ? "running" : live === "failed" ? "failed"
           : live === "done" || live === "resting" ? "completed" : "stopped",
         ...(node.startedAt != null ? { startedAt: node.startedAt } : {}),
@@ -355,7 +373,7 @@ export function agentRowTitleParts(
 function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: boolean }) {
   const openAgent = useContext(OpenAgentContext);
   const { working } = useContext(BoardContext);
-  const children = inTeam ? working.get(agent.id) : undefined;
+  const children = working.get(agent.id);
   const [expanded, setExpanded] = useState(true);
   const state = agentDisplayState(agent, inTeam);
   const statusLabel = agentStatusLabel(agent, state);
@@ -759,12 +777,48 @@ export function findPanelAgent(
   return null;
 }
 
-export function AgentSessionHeader({ agent, inTeam }: { agent: RuntimeSubagent; inTeam: boolean }) {
+function sessionStatus(row: RuntimeSubagent, control?: AgentControlState): RuntimeSubagent["status"] {
+  const working = isAgentControlWorking(control);
+  if (working === null) return row.status;
+  if (working) return "running";
+  switch (control?.status) {
+    case "idle":
+    case "completed":
+      return control.status;
+    case "failed":
+    case "error":
+      return "failed";
+    case "interrupted":
+      return "interrupted";
+    default:
+      return "cancelled";
+  }
+}
+
+export function AgentSessionHeader({
+  agent: row,
+  inTeam,
+  control,
+}: {
+  agent: RuntimeSubagent;
+  inTeam: boolean;
+  control?: AgentControlState | undefined;
+}) {
+  const agent: RuntimeSubagent = control
+    ? {
+        ...row,
+        status: sessionStatus(row, control),
+        model: control.model,
+        effort: control.effort ?? null,
+        modelLabel: row.model === control.model && row.effort === control.effort ? row.modelLabel : null,
+      }
+    : row;
   const task = agentTaskLabel(agent);
   const alive = useRowLiveness(agent);
-  const live = liveDisplayState(agent, inTeam, alive);
-  const override = live === "lost" ? live : null;
   const state = agentDisplayState(agent, inTeam);
+  const live = control?.status === "lost" ? "lost"
+    : isAgentControlWorking(control) === null ? liveDisplayState(agent, inTeam, alive) : state;
+  const override = live === "lost" ? live : null;
   const job = state === "background" ? awaitedWorkLabel(agent) : null;
   const assignment = inTeam ? assignmentLabel(agent) : null;
   const titleParts = agentRowTitleParts(agent, inTeam);
@@ -905,8 +959,14 @@ export function RubatoAgentsPanel({
   const { working, all } = useMemo(() => memberWork(board, model, cwd), [board, model, cwd]);
   const boardValue = useMemo(() => ({ board, nodes, working }), [board, nodes, working]);
   const found = openedId ? findPanelAgent(model, openedId) : null;
-  const agent = found?.agent ?? (openedId ? all.get(openedId) : null);
-  if (!model.hasAgents) {
+  // Aging off the board must not close an open transcript or discard its draft.
+  const lastOpened = useRef<{ threadKey: typeof threadKey; agent: RuntimeSubagent } | null>(null);
+  const current = found?.agent ?? (openedId ? all.get(openedId) : null);
+  if (current) lastOpened.current = { threadKey, agent: current };
+  const previous = lastOpened.current;
+  const agent = current ?? (previous && previous.threadKey === threadKey && previous.agent.id === openedId
+    ? previous.agent : null);
+  if (!model.hasAgents && !agent) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <Bot aria-hidden className="size-6 text-muted-foreground/60" />
@@ -926,10 +986,8 @@ export function RubatoAgentsPanel({
           <RubatoAgentSession
             key={agent.id}
             target={environmentId && threadId && cwd ? { environmentId, threadId, cwd, taskId: agent.id } : null}
-            live={isLive(agent.status)}
-            revision={`${agent.status}|${agent.updatedAt}`}
-            header={<AgentSessionHeader agent={agent} inTeam={found?.inTeam ?? false} />}
-            readOnly={!found}
+            agent={agent}
+            inTeam={found?.inTeam ?? false}
             childrenById={all}
             onBack={() => setOpened(null)}
           />

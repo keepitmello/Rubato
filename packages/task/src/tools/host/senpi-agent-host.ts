@@ -16,7 +16,7 @@ import type { AgentDefinition } from "../../agents"
 import { resolveExecutionMode, type ExecutionMode, type ManagerStartSpec, type TaskManager } from "../../manager"
 import { availableAgyAgentModels } from "../../runners/agy"
 import type { TaskRecord, TaskStatus } from "../../state"
-import type { CancelOutcome, SendOutcome } from "../../steering"
+import type { CancelOptions, CancelOutcome, SendOutcome } from "../../steering"
 
 export type SenpiAgentHandleManager = Pick<TaskManager, "sendToTask" | "cancelTask" | "get" | "subscribeChild">
 
@@ -32,7 +32,7 @@ export type SenpiAgentHostOptions = {
 
 export type SenpiAgentHandle = AgentHandle & {
   sendChild(message: string, options?: { readonly allowCold?: boolean }): Promise<SendOutcome>
-  cancelChild(reason?: string): Promise<CancelOutcome>
+  cancelChild(reason?: string, options?: CancelOptions): Promise<CancelOutcome>
 }
 
 export type SenpiAgentHandleOptions = {
@@ -107,9 +107,9 @@ export function createSenpiAgentHandle(
       ...(options?.allowCold === true ? { allowCold: true } : {}),
     })
   }
-  const cancelChild = async (reason?: string): Promise<CancelOutcome> => {
+  const cancelChild = async (reason?: string, options?: CancelOptions): Promise<CancelOutcome> => {
     if (manager.cancelTask === undefined) throw new Error("cancelTask is not available")
-    return manager.cancelTask(agentId, reason)
+    return manager.cancelTask(agentId, reason, options)
   }
   return {
     agentId,

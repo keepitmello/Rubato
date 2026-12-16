@@ -23,6 +23,7 @@ export function createFakeManager(overrides: Partial<TaskManager>): TaskManager 
     start: () => notImplemented("start"),
     continueTask: () => notImplemented("continueTask"),
     sendToTask: () => notImplemented("sendToTask"),
+    setChildModel: () => notImplemented("setChildModel"),
     interruptTask: () => notImplemented("interruptTask"),
     cancelTask: () => notImplemented("cancelTask"),
     get: () => undefined,

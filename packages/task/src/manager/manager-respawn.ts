@@ -90,6 +90,7 @@ async function respawnInProcess(input: {
   let handle: ManagedChildHandle | undefined
   try {
     handle = await resume(rebuilt.spec, input.sessionPath)
+    await restoreExplicitModel(input.record, handle)
     if (input.skipAutoContinue !== true) {
       await continueInterruptedTurn(input.record, input.sessionPath, handle)
     }
@@ -136,6 +137,7 @@ async function respawnProcess(input: {
     if (handle.switchSession === undefined) return cleanupFailure(handle, "respawned RPC handle cannot switch sessions")
     const switched = await handle.switchSession(input.sessionPath)
     if (switched.cancelled) return cleanupFailure(handle, "switch_session was cancelled")
+    await restoreExplicitModel(input.record, handle)
     if (input.skipAutoContinue !== true) {
       await continueInterruptedTurn(input.record, input.sessionPath, adaptRpcHandle(handle))
     }
@@ -148,6 +150,14 @@ async function respawnProcess(input: {
     log("senpi-task rpc respawn failed", { taskId: input.record.task_id, error: String(error) })
     return failure("retryable", "respawn_failed", cleaned ? "rpc respawn failed" : RESPAWN_CLEANUP_FAILURE_REASON)
   }
+}
+
+// Opening a saved transcript can overwrite the launch selection with its last model.
+// Reapply a direct user change after session restore, before any continuation is delivered.
+async function restoreExplicitModel(record: TaskRecord, handle: Pick<ManagedChildHandle, "setModel">): Promise<void> {
+  if (record.resolved_model?.effortSource !== "explicit" || !handle.setModel) return
+  const effort = record.resolved_model.variant
+  await handle.setModel({ model: record.model, ...(effort === undefined ? {} : { effort }) })
 }
 
 async function continueInterruptedTurn(record: TaskRecord, sessionPath: string, handle: ManagedChildHandle): Promise<void> {

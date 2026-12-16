@@ -234,7 +234,7 @@ const STATUS: Record<RubatoSessionAgent["status"], RuntimeSubagentStatus> = {
 const orNull = <T>(value: T | null | undefined): T | null => value ?? null;
 
 /** Reuse the ordinary agent card without adding a member's launch to the lead's roster. */
-export function memberLaunchAgent(child: AgentLaunch): RubatoSubagent {
+export function memberLaunchAgent(child: AgentLaunch & { readonly effort?: string | null }): RubatoSubagent {
   const start = child.startedAt ? new Date(child.startedAt).toISOString() : "";
   const end = child.endedAt ? new Date(child.endedAt).toISOString() : null;
   return rubatoAgentsFromSessionState({
@@ -244,7 +244,8 @@ export function memberLaunchAgent(child: AgentLaunch): RubatoSubagent {
       title: child.task || "Subagent",
       label: child.task,
       model: child.model,
-      modelLabel: formatSubagentModelLabel(child.model, null),
+      effort: child.effort ?? null,
+      modelLabel: formatSubagentModelLabel(child.model, child.effort ?? null),
       status: child.status ?? "idle",
       activity: child.detail ?? null,
       startedAt: start,
@@ -383,16 +384,20 @@ export function rubatoAgentsFromProjectedSubagents(
   if (!subagents || subagents.length === 0) return [];
   // A projected subagent carries its effort in its model selection; the runtime row drops it.
   const efforts = new Map(subagents.map((subagent) => [subagent.id as string, selectionEffort(subagent.modelSelection)]));
-  return projectedSubagentsToRuntime(subagents).map((agent): RubatoSubagent => ({
-    ...agent,
-    label: agent.title,
-    modelLabel: formatSubagentModelLabel(agent.model, agent.effort ?? efforts.get(agent.id) ?? null),
-    memberName: null,
-    board: null,
-    awaiting: [],
-    assignment: null,
-    usage: agent.usage,
-  }));
+  return projectedSubagentsToRuntime(subagents).map((agent): RubatoSubagent => {
+    const effort = agent.effort ?? efforts.get(agent.id) ?? null;
+    return {
+      ...agent,
+      effort,
+      label: agent.title,
+      modelLabel: formatSubagentModelLabel(agent.model, effort),
+      memberName: null,
+      board: null,
+      awaiting: [],
+      assignment: null,
+      usage: agent.usage,
+    };
+  });
 }
 
 const EFFORT_OPTIONS = ["reasoningEffort", "thought_level", "thinking", "effort"];

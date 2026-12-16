@@ -13,7 +13,7 @@ import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
 import { writeMemberTaskMap } from "../../team/member-map"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
 import { resolveTeamRuntimeDirs } from "../../team/storage"
-import { AGY_AGENT_MODELS, createAgyManagedRunner, isAgyAgentModel, wrapRunnerWithAgy } from "./index"
+import { AGY_AGENT_MODELS, createAgyManagedRunner, isAgyAgentModel, isAgyEffort, wrapRunnerWithAgy } from "./index"
 import { isUnreadyAgyAvailableCommands } from "./agy-runner"
 import { AGY_TRANSCRIPT_FILE, agyToolName } from "./agy-transcript"
 
@@ -26,7 +26,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -101,7 +101,7 @@ rl.on("line", (line) => {
       method: "session/update",
       params: {
         sessionId: "sess-1",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Reply(" + text + "): " + msg.result.outcome.optionId } },
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ${!!options.textAroundTool} ? "Done!" : "Reply(" + text + "): " + msg.result.outcome.optionId } },
       },
     });
     send({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
@@ -117,18 +117,21 @@ rl.on("line", (line) => {
       result: {
         sessionId: "sess-1",
         configOptions: [
-          { id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }] },
+          ...(${!!options.legacy} ? [] : [{ id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }] }]),
           { id: "thought", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high" }] },
         ],
       },
     });
+  } else if (msg.method === "session/set_model") {
+    selectedModel = msg.params.modelId;
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
   } else if (msg.method === "session/set_config_option") {
     if (!${options.rejectSelection ?? false}) {
       if (msg.params.configId === "model") selectedModel = msg.params.value;
       if (msg.params.configId === "thought") selectedThought = msg.params.value;
     }
     send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [
-      { id: "model", currentValue: selectedModel },
+      ...(${!!options.legacy} ? [] : [{ id: "model", currentValue: selectedModel }]),
       { id: "thought", category: "thought_level", currentValue: selectedThought },
     ] } });
   } else if (msg.method === "session/prompt") {
@@ -162,6 +165,11 @@ rl.on("line", (line) => {
       return;
     }
     if (promptCount === 1) {
+      if (${!!options.textAroundTool}) {
+        send({ method: "session/update", params: { sessionId: "sess-1", update: {
+          sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking..." },
+        } } });
+      }
       send({
         jsonrpc: "2.0",
         method: "session/update",
@@ -235,6 +243,110 @@ function makeSpec(cwd: string, overrides: Partial<ManagedStartSpec> = {}): Manag
     ...overrides,
   }
 }
+
+test("AGY streams only unflushed text across a tool call but retains the full outcome", async () => {
+  const fake = makeFakeAgy({ textAroundTool: true })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    const events: unknown[] = []
+    handle.subscribe((event) => events.push(event))
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "Checking...Done!" })
+    expect(handle.lastAssistantText()).toBe("Checking...Done!")
+    const message = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] })
+    expect(events).toMatchObject([
+      { type: "message_update", message: message("Checking...") },
+      { type: "message_end", message: message("Checking...") },
+      { type: "tool_execution_start" },
+      { type: "tool_execution_end" },
+      { type: "message_update", message: message("Done!") },
+      { type: "message_end", message: message("Done!") },
+      { type: "agent_end" },
+    ])
+  } finally { await handle.dispose() }
+})
+
+test("only Neon and Hydrogen support xhigh on a live AGY child", async () => {
+  const [neon, carbon, hydrogen, argon] = AGY_AGENT_MODELS
+  for (const model of [neon, hydrogen, carbon, argon]) {
+    for (const effort of ["low", "medium", "high"]) expect(isAgyEffort(model, effort)).toBe(true)
+    expect(isAgyEffort(model, "xhigh")).toBe(model === neon || model === hydrogen)
+    expect(isAgyEffort(model, "max")).toBe(false)
+  }
+  const fake = makeFakeAgy()
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd, { model: neon, variant: "xhigh" }))
+  try {
+    await handle.waitForOutcome()
+    for (const model of [hydrogen, neon]) {
+      const target = { model, effort: "xhigh" }
+      expect(await handle.setModel!(target)).toEqual(target)
+    }
+    const calls = fake.readLogs().length
+    await expect(handle.setModel!({ model: carbon, effort: "xhigh" })).rejects.toThrow(/thinking/)
+    expect(fake.readLogs()).toHaveLength(calls)
+    const target = { model: carbon, effort: "high" }
+    expect(await handle.setModel!(target)).toEqual(target)
+  } finally { await handle.dispose() }
+})
+
+for (const legacy of [false, true]) {
+  test(`AGY changes model and effort in place via ${legacy ? "set_model" : "set_config_option"}`, async () => {
+    const fake = makeFakeAgy({ legacy })
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const handle = await runner.start(makeSpec(fake.cwd))
+    try {
+      await handle.waitForOutcome()
+      const start = fake.readLogs().length
+      await expect(handle.setModel!({ model: "pi/other" })).rejects.toThrow(/runner/)
+      await expect(handle.setModel!({ model: "agy/unknown" })).rejects.toThrow(/AGY/)
+      await expect(handle.setModel!({ model: AGY_AGENT_MODELS[1], effort: "bad" })).rejects.toThrow(/thinking/)
+      expect(fake.readLogs()).toHaveLength(start)
+      const model = AGY_AGENT_MODELS[1]
+      const slug = model.split("/")[1]
+      expect(await handle.setModel!({ model: `agy/main/${slug}`, effort: "high" })).toEqual({ model, effort: "high" })
+      expect(fake.readLogs().slice(start).map(({ method, params }) => ({ method, params }))).toEqual([
+        legacy
+          ? { method: "session/set_model", params: { sessionId: handle.sessionId, modelId: slug } }
+          : { method: "session/set_config_option", params: { sessionId: handle.sessionId, configId: "model", value: slug } },
+        { method: "session/set_config_option", params: { sessionId: handle.sessionId, configId: "thought", value: "high" } },
+      ])
+    } finally { await handle.dispose() }
+  })
+}
+
+test("an authenticated /note does not wake the AGY owner and prefixes exactly one subsequent prompt", async () => {
+  const fake = makeFakeAgy()
+  const configDir = path.join(fake.home, ".gemini", "config")
+  mkdirSync(configDir, { recursive: true })
+  writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({
+    mcpServers: { "rubato-tools": { command: process.execPath, args: ["/tmp/agy-mcp-server.mjs"] } },
+  }))
+  const runner = createAgyManagedRunner({
+    env: { HOME: fake.home, RUBATO_AGENT_CONTROL_DIR: fake.home }, findBinary: () => fake.binPath, mcpReadyTimeoutMs: 20, mcpSettleMs: 0,
+  })
+  const handle = await runner.start(makeSpec(fake.cwd, { memberEnv: { RUBATO_PI_ROLE: "owner" } }))
+  try {
+    await handle.waitForOutcome()
+    const { CHILD_WAKE_URL, CHILD_WAKE_TOKEN } = fake.readEnv()
+    const session = fake.readLogs().find((line) => line.method === "session/new")
+    expect(session.params.mcpServers[0].env).toContainEqual({ name: "RUBATO_AGENT_CONTROL_DIR", value: fake.home })
+    const prompts = () => fake.readLogs().filter((line) => line.method === "session/prompt").map((line) => line.params.prompt[0].text)
+    const post = (headers: Record<string, string>) => fetch(new URL("/note", CHILD_WAKE_URL), {
+      method: "POST", headers, body: JSON.stringify({ text: "The user changed the model." }),
+    })
+    expect((await post({ authorization: "bad" })).status).toBe(403)
+    expect((await post({ authorization: CHILD_WAKE_TOKEN, origin: "https://example.org" })).status).toBe(403)
+    expect((await post({ authorization: CHILD_WAKE_TOKEN })).status).toBe(204)
+    expect(handle.isRunActive!()).toBe(false)
+    expect(prompts()).toHaveLength(1)
+    await handle.followUp("next")
+    await handle.waitForOutcome()
+    await handle.followUp("last")
+    await handle.waitForOutcome()
+    expect(prompts().slice(1)).toEqual(["The user changed the model.\n\nnext", "last"])
+  } finally { await handle.dispose() }
+})
 
 test("a live steer keeps the original outcome pending until all steered prompts finish", async () => {
   const fake = makeFakeAgy({ delayPromptMs: 500, steerEndsPrevious: true })
@@ -1125,7 +1237,7 @@ describe("createAgyManagedRunner", () => {
     const logPath = path.join(dir, "rpc.jsonl")
     writeFileSync(
       scriptPath,
-      `#!/usr/bin/env node
+      `#!${process.execPath}
 const fs = require("node:fs");
 const readline = require("node:readline");
 if (process.argv[2] === "agents") {

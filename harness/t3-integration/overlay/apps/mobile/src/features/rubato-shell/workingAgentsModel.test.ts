@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { workingAgentsBySession, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
 
-import { companionIconSvg, withCompanionWork, workingRowKeys } from "./workingAgentsModel";
+import { companionIconSvg, withCompanionWork, workingInspection, workingRowKeys } from "./workingAgentsModel";
 
 const thread = (key: string) => ({ type: "list-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
@@ -26,6 +26,23 @@ describe("workingRowKeys", () => {
     const items = [thread("ready"), shelf("list-working-shelf"), thread("w1"), thread("w2"), shelf("list-settled-shelf"), thread("s")];
     expect([...workingRowKeys(items)]).toEqual(["w1", "w2"]);
   });
+});
+
+it("drills through ordinary and companion agents and returns one level when a grandchild finishes", () => {
+  const node = { lifecycle: "live", turnOpen: true, model: null, task: null, narration: null, pendingTool: null };
+  for (const hostSessionId of ["thread", "segno-lead"]) {
+    const owner = { hostSessionId, agentId: "owner" };
+    const child = { hostSessionId: null, agentId: "child" };
+    const roster = (turnOpen: boolean) => workingAgentsBySession({ groups: [
+      { kind: "agents", lead: { open: child }, members: [{ ...node, turnOpen, open: { hostSessionId: null, agentId: "grandchild" } }] },
+      { kind: "agents", lead: { open: owner }, members: [{ ...node, open: child }] },
+      { kind: "team", members: [{ ...node, open: owner }] },
+    ] }).get(hostSessionId)!;
+    const path = ["owner", "child"];
+    expect(workingInspection(roster(true), path).member?.children?.[0]).toMatchObject({ id: "grandchild", hostSessionId });
+    expect(workingInspection(roster(false), path)).toMatchObject({ path: ["owner"], member: { id: "owner" } });
+    expect(workingInspection([], path)).toEqual({ path: [], member: undefined });
+  }
 });
 
 describe("withCompanionWork", () => {

@@ -5,23 +5,26 @@
 // end of Working under their companion while they run.
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId, type ServerProvider } from "@t3tools/contracts";
+import { AGY_CHILD_MODEL_SLUGS, type AgentControlState } from "@t3tools/shared/rubatoAgentTranscript";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { useCompanionAvatar, useCompanionIcon, useRubatoCompanion } from "../../state/rubatoCompanion";
 import { __setCompanionWorkForTests } from "../../state/rubatoSidebarCompanionWork";
 import { type BoardNode, type StatusBoard, useStatusBoard } from "../../state/rubatoStatusBoard";
 import { __setSessionThreadsForTests } from "../../state/rubatoWorkingAgents";
-import { readAgentTranscript } from "../../state/rubatoAgents";
+import { messageAgent, readAgentTranscript, setAgentModel, stopAgent } from "../../state/rubatoAgents";
+import { IDLE_REFRESH_MS, LIVE_REFRESH_MS, useAgentTranscript } from "../RubatoAgentSession";
 import { RubatoAgentsPanel } from "../RubatoAgentsPanel";
 import { deriveAgentPanelModel, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
@@ -320,13 +323,67 @@ describe("agents under Working threads", () => {
   });
 });
 
-it("shows member work on entry, preserves folds and returns from a child to the surface that opened it", async () => {
+const piModel = "openai-codex/gpt-6.1-terra";
+const piChoice = "anthropic/claude-opus-5-5";
+const catalogue = {
+  driver: "rubato-pi", instanceId: "rubato", displayName: "Rubato",
+  enabled: true, installed: true, status: "ready", auth: { status: "authenticated" },
+  models: [
+    { slug: piModel, name: "Terra" },
+    { slug: piChoice, name: "Opus 5.5" },
+    { slug: "agy/main/gemini-4-neon", name: "Neon 4" },
+    { slug: "agy/sub/gemini-4-neon", name: "Neon 4 [sub]" },
+  ].map((model) => ({
+    ...model, isCustom: false, capabilities: createModelCapabilities({
+      optionDescriptors: [{
+        id: "reasoningEffort", type: "select", label: "Reasoning effort", currentValue: "high",
+        options: [{ id: "low", label: "Low" }, { id: "high", label: "High" }],
+      }],
+    }),
+  })),
+} as unknown as ServerProvider;
+
+it("controls a nested agent from the panel or a launch card and drills back with drafts and folds intact", async () => {
+  await page.viewport(1120, 800);
   const threadId = ThreadId.make("lead-thread");
   const key = scopedThreadKey(scopeThreadRef(ENV, threadId));
   setOpenedInPanel("agents", key, null);
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
   vi.mocked(useProjects).mockReturnValue([project]);
   vi.mocked(useStatusBoard).mockReturnValue(BOARD);
+  vi.mocked(useEnvironmentProviders).mockReturnValue(new Map([[ENV, [catalogue]]]));
+  const android = { environmentId: ENV, threadId, cwd: project.workspaceRoot, taskId: "st_android" };
+  let control: AgentControlState = {
+    model: piModel, effort: "high", status: "idle", runner: "pi", controllable: true, canSetModel: true,
+  };
+  let iosControl: AgentControlState = {
+    model: AGY_CHILD_MODEL_SLUGS[0], effort: "xhigh", runner: "agy", status: "running",
+    controllable: true, canSetModel: true,
+  };
+  let deepAttached = true;
+  vi.mocked(messageAgent).mockImplementation(async ({ taskId }) => {
+    if (taskId === "st_deep") deepAttached = false;
+    else control = { ...control, status: "running" };
+    return { outcome: "sent" };
+  });
+  vi.mocked(stopAgent).mockImplementation(async () => {
+    const { pendingModel, pendingEffort, ...current } = control;
+    control = {
+      ...current, status: "idle", model: pendingModel ?? current.model,
+      ...(pendingEffort ? { effort: pendingEffort } : {}),
+    };
+    return { outcome: "stopped" };
+  });
+  vi.mocked(setAgentModel).mockImplementation(async ({ taskId }, model, effort) => {
+    if (taskId === "st_ios") {
+      iosControl = { ...iosControl, model, ...(effort ? { effort } : {}) };
+      return { outcome: "updated", model, control: iosControl };
+    }
+    control = control.status === "running"
+      ? { ...control, pendingModel: model, ...(effort ? { pendingEffort: effort } : {}) }
+      : { ...control, model, ...(effort ? { effort } : {}) };
+    return { outcome: "updated", model, pending: Boolean(control.pendingModel), control };
+  });
   const startedAt = new Date(NOW - 360_000).toISOString();
   const common = { startedAt, updatedAt: startedAt, status: "running" } as const;
   const agents = rubatoAgentsFromSessionState({
@@ -339,12 +396,22 @@ it("shows member work on entry, preserves folds and returns from a child to the 
     ],
   });
   vi.mocked(readAgentTranscript).mockImplementation(async ({ taskId }) => ({
-    version: taskId, found: true, controllable: true,
+    version: taskId, found: true, controllable: taskId !== "st_deep" || deepAttached,
+    ...(taskId === "st_android" ? { control }
+      : taskId === "st_deep" ? { control: {
+          model: piModel, runner: "pi", status: "idle",
+          controllable: deepAttached, canSetModel: false,
+        } as const }
+      : taskId === "st_ios" ? { control: iosControl } : {}),
     items: taskId === "st_owner" ? [
       { kind: "user", text: "Check notification links", at: NOW - 180_000 },
       { kind: "assistant", text: "I’ll check both platforms.", message: 0, at: NOW - 150_000 },
       { kind: "tool", id: "call", name: "Agent", title: "Agent", itemType: "dynamic_tool_call", input: "{}", output: "started", message: 0, at: NOW - 85_000,
         child: { id: "st_ios", task: "Check iOS startup", model: null, status: "running" } },
+    ] : taskId === "st_ios" ? [
+      { kind: "user", text: "Trace startup", at: NOW - 80_000 },
+      { kind: "tool", id: "deep", name: "Agent", title: "Agent", itemType: "dynamic_tool_call", input: "{}", output: "started", message: 0, at: NOW - 55_000,
+        child: { id: "st_deep", task: "Audit cold start", model: null, status: "completed" } },
     ] : [{ kind: "user", text: "Trace notification delivery", at: NOW - 80_000 }],
   }));
   const screen = await render(
@@ -362,7 +429,40 @@ it("shows member work on entry, preserves folds and returns from a child to the 
     await vi.waitFor(() => expect(readAgentTranscript).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: "st_android", cwd: project.workspaceRoot }), undefined, true,
     ));
-    expect(screen.container.querySelector('[aria-label="Message to this agent"]')).toBeNull();
+    const field = page.getByRole("textbox", { name: "Message to this agent" });
+    await expect.element(field).toBeVisible();
+    // The board says running, but the agent itself is idle.
+    expect(button('[aria-label="Stop generation"]')).toBeNull();
+    const picker = () => button("[data-chat-provider-model-picker]");
+    await userEvent.click(picker());
+    const popup = () => document.querySelector("[data-model-picker-content]");
+    const pick = async (name: string) => {
+      await vi.waitFor(() => expect(popup()?.textContent).toContain(name));
+      const row = [...popup()!.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent?.includes(name));
+      expect(row, popup()?.textContent ?? "Picker closed").toBeDefined();
+      await userEvent.click(row!);
+    };
+    await pick("Opus 5.5");
+    expect(popup()?.textContent).not.toContain("Neon");
+    await vi.waitFor(() => expect(setAgentModel).toHaveBeenCalledWith(android, piChoice, "high"));
+    await page.getByText("Low", { exact: true }).click();
+    await vi.waitFor(() => expect(setAgentModel).toHaveBeenCalledWith(android, piChoice, "low"));
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("opus-5-5 · low"));
+    await field.fill("Please continue");
+    await userEvent.click(button('[aria-label="Submit message"]'));
+    await vi.waitFor(() => expect(messageAgent).toHaveBeenCalledWith(android, "Please continue"));
+    await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+    await userEvent.click(picker());
+    await pick("Terra");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByText("Model change will apply after the current turn.")).toBeVisible();
+    expect(screen.container.textContent).toContain("opus-5-5 · low");
+    await userEvent.click(button('[aria-label="Stop generation"]'));
+    await vi.waitFor(() => expect(stopAgent).toHaveBeenCalledWith(android));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("gpt-6.1-terra · low"));
+    expect(screen.container.textContent).not.toContain("Model change will apply");
     await userEvent.click(button('[aria-label="Back to agents"]'));
     await userEvent.click(toggle);
     expect(button('button:has([title="Trace Android links"])')).toBeNull();
@@ -372,6 +472,49 @@ it("shows member work on entry, preserves folds and returns from a child to the 
     await vi.waitFor(() => expect(readAgentTranscript).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: "st_ios", cwd: project.workspaceRoot }), undefined, true,
     ));
+    await expect.element(field).toBeVisible();
+    await field.fill("Keep this draft");
+    const panel = screen.container.firstElementChild as HTMLElement;
+    for (const width of [300, 368]) {
+      panel.style.width = `${width}px`;
+      const rect = panel.getBoundingClientRect();
+      const stop = button('[aria-label="Stop generation"]').getBoundingClientRect();
+      expect(picker().getBoundingClientRect().right).toBeLessThanOrEqual(stop.left);
+      expect(stop.right).toBeLessThanOrEqual(rect.right);
+      expect(stop.bottom).toBeLessThanOrEqual(rect.bottom);
+    }
+    await userEvent.click(picker());
+    vi.mocked(setAgentModel).mockRejectedValueOnce(new Error("Model unavailable"));
+    await pick("Gemini 4 Carbon");
+    expect(popup()?.textContent).not.toContain("Opus");
+    await userEvent.keyboard("{Escape}");
+    expect(setAgentModel).toHaveBeenCalledWith({ ...android, taskId: "st_ios" }, AGY_CHILD_MODEL_SLUGS[1], "high");
+    await expect.element(page.getByText("Model unavailable")).toBeVisible();
+    await userEvent.click(picker());
+    await pick("Gemini 4 Carbon");
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("gemini-4-carbon · high"));
+    expect(document.querySelector('[data-effort-level="Extra High"]')).toBeNull();
+    await page.getByText("Low", { exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    expect(setAgentModel).toHaveBeenCalledWith({ ...android, taskId: "st_ios" }, AGY_CHILD_MODEL_SLUGS[1], "low");
+    expect(screen.container.textContent).not.toContain("Model unavailable");
+    await userEvent.click(button('[aria-label="Open Audit cold start"]'));
+    await expect.element(field).toBeVisible();
+    const deepest = field.element().closest("form")!;
+    expect(deepest.querySelector("[data-chat-provider-model-picker]")).toBeNull();
+    await field.fill("One more check");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(messageAgent).toHaveBeenCalledWith(
+      { ...android, taskId: "st_deep" }, "One more check",
+    ));
+    const notice = page.getByText("The conversation that started this agent has ended; read only.");
+    await expect.element(notice).toBeVisible();
+    expect(getComputedStyle(notice.element()).paddingBottom).toBe("12px");
+    expect(notice.element().getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(screen.container.getBoundingClientRect().bottom + 1);
+    expect(notice.element().parentElement?.querySelector("textarea")).toBeNull();
+    await userEvent.click(button('[aria-label="Back to member conversation"]'));
+    await expect.element(field).toHaveValue("Keep this draft");
     await userEvent.click(button('[aria-label="Back to member conversation"]'));
     expect(button('[aria-label="Open Check iOS startup"]').getBoundingClientRect().height).toBeGreaterThan(0);
     await userEvent.click(button('[aria-label="Back to agents"]'));
@@ -379,5 +522,44 @@ it("shows member work on entry, preserves folds and returns from a child to the 
   } finally {
     setOpenedInPanel("agents", key, null);
     await screen[Symbol.asyncDispose]();
+  }
+}, 20_000);
+
+it("resumes live reads after an idle agent is woken remotely, even with an unchanged file", async () => {
+  const target = { environmentId: ENV, threadId: "lead", cwd: project.workspaceRoot, taskId: "st_idle" };
+  let running = false;
+  const read = vi.mocked(readAgentTranscript).mockClear().mockImplementation(async (_, version, live) => ({
+    found: true, version: "v1", controllable: true, unchanged: Boolean(version),
+    control: {
+      model: piModel, runner: "pi", status: running ? "running" : "idle",
+      controllable: true, canSetModel: false,
+    },
+    ...(live ? { writing: [{ kind: "assistant" as const, text: "Live answer", message: 0, writing: true }] } : {}),
+  }));
+  function Probe() {
+    const transcript = useAgentTranscript(target, false, "idle");
+    return <span>{transcript.items.at(-1)?.kind}</span>;
+  }
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+  try {
+    const screen = await render(<Probe />, { router: false });
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS - 1); });
+      expect(read).toHaveBeenLastCalledWith(target, "v1", false);
+      running = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(read).toHaveBeenLastCalledWith(target, "v1", true);
+      expect(screen.container.textContent).toBe("assistant");
+      const count = read.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MS); });
+      expect(read).toHaveBeenCalledTimes(count + 1);
+    } finally {
+      await screen[Symbol.asyncDispose]();
+    }
+    const count = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS);
+    expect(read).toHaveBeenCalledTimes(count);
+  } finally {
+    vi.useRealTimers();
   }
 });

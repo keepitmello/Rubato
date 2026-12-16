@@ -137,7 +137,7 @@ function readResolvedModel(value: Record<string, unknown>): ResolvedModelRecord 
 
 function readEffortSource(record: Record<string, unknown>): ResolvedModelRecord["effortSource"] {
   const source = record["effortSource"]
-  return source === "model-default" || source === "manual-override" ? source : undefined
+  return source === "model-default" || source === "manual-override" || source === "explicit" ? source : undefined
 }
 
 function readResolvedModelSource(record: Record<string, unknown>): ResolvedModelRecord["source"] {

@@ -29,11 +29,15 @@ async function configuredStateDir(file) {
   } catch { return undefined; }
 }
 
+export function resolveTaskStatePath(cwd, configured, home = homedir()) {
+  return path.resolve(cwd, configured.replace(/^~(?=$|[\\/])/, () => home));
+}
+
 /** The project's task state dir: `task.state_dir` (project, then user), else `.rubato/task`, else the legacy `.rubato/senpi-task`. */
 export async function taskStateDir(cwd, { home = homedir() } = {}) {
   const configured = await configuredStateDir(path.join(cwd, '.rubato', 'rubato.jsonc'))
     ?? await configuredStateDir(path.join(home, '.rubato', 'rubato.jsonc'));
-  if (configured) return path.resolve(cwd, configured.replace(/^~(?=$|\/)/, home));
+  if (configured) return resolveTaskStatePath(cwd, configured, home);
   const next = path.join(cwd, '.rubato', 'task');
   const legacy = path.join(cwd, '.rubato', 'senpi-task');
   return existsSync(legacy) && !existsSync(next) ? legacy : next;
@@ -289,10 +293,10 @@ async function enrichChild(root, item) {
  * One child's transcript. `version` names the files' sizes and times; when the caller
  * already holds that version the items are not read or sent again.
  */
-export async function readChildTranscript({ cwd, taskId, version, home } = {}) {
+export async function readChildTranscript({ cwd, taskId, version, home, stateDir } = {}) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Object.assign(new Error('cwd must be an absolute path'), { status: 400 });
   if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw Object.assign(new Error('Unknown agent id'), { status: 400 });
-  const stateDir = await taskStateDir(cwd, { home });
+  stateDir ??= await taskStateDir(cwd, { home });
   const paths = await agentTranscriptFiles(stateDir, taskId);
   if (paths.length === 0) return readTaskLogTranscript(stateDir, taskId, version);
   const files = await Promise.all(paths.map(async (file) => ({ file, info: await stat(file) })));

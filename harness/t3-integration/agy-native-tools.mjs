@@ -141,6 +141,7 @@ export function isAgyTeamMemberEnv(env = process.env) {
 export function readAgyChildWakeConfig(env = process.env) {
   const wakeUrl = typeof env?.RUBATO_AGY_CHILD_WAKE_URL === 'string' ? env.RUBATO_AGY_CHILD_WAKE_URL.trim() : '';
   const token = typeof env?.RUBATO_AGY_CHILD_WAKE_TOKEN === 'string' ? env.RUBATO_AGY_CHILD_WAKE_TOKEN.trim() : '';
+  const noteUrl = typeof env?.RUBATO_AGY_CHILD_NOTE_URL === 'string' ? env.RUBATO_AGY_CHILD_NOTE_URL.trim() : '';
   const awaitingUrl = typeof env?.RUBATO_AGY_CHILD_AWAITING_URL === 'string'
     ? env.RUBATO_AGY_CHILD_AWAITING_URL.trim()
     : '';
@@ -148,8 +149,24 @@ export function readAgyChildWakeConfig(env = process.env) {
   return {
     wakeUrl,
     token,
+    ...(/^http:\/\/127\.0\.0\.1:\d+\/note$/.test(noteUrl) ? { noteUrl } : {}),
     awaitingUrl: /^http:\/\/127\.0\.0\.1:\d+\/awaiting$/.test(awaitingUrl) ? awaitingUrl : null,
   };
+}
+
+const USER_CHILD_MESSAGE_TYPE = 'rubato.task.user-message';
+
+async function postChildNote(url, token, content, threadId) {
+  const text = typeof content === 'string' ? content : extractCustomMessageText(content);
+  if (!text) return;
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: token, 'content-type': 'application/json' },
+    body: JSON.stringify({ text, customType: USER_CHILD_MESSAGE_TYPE, ...(threadId ? { threadId } : {}) }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Child note HTTP ${response.status}`);
 }
 
 export function formatAgyChildWakePayload(message, { id = stableBackgroundNoticeId(message) } = {}) {
@@ -297,9 +314,10 @@ export async function handleAgyLeadControlRequest(session, req, res, { getPendin
     const payload = await readControlJson(req);
     if (pathname === '/agents/writing') {
       const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
-      const answer = taskId ? await invokeSessionRpc(session, 'rubato.task.live-message', { task_id: taskId }) : null;
+      const control = taskId ? await invokeSessionRpc(session, 'rubato.task.control', { taskId, action: 'liveMessage' }) : null;
+      const legacy = !control && taskId ? await invokeSessionRpc(session, 'rubato.task.live-message', { task_id: taskId }) : null;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ message: answer?.message && typeof answer.message === 'object' ? answer.message : null }));
+      res.end(JSON.stringify(control ?? { message: legacy?.message && typeof legacy.message === 'object' ? legacy.message : null }));
       return;
     }
     if (pathname === '/agents/control') {
@@ -314,6 +332,9 @@ export async function handleAgyLeadControlRequest(session, req, res, { getPendin
       } else if (action === 'send') {
         const message = typeof payload?.message === 'string' ? payload.message : '';
         outcome = await invokeSessionRpc(session, 'rubato.task.send', { to: taskId, message });
+      } else if (action === 'setModel' || action === 'state') {
+        outcome = await invokeSessionRpc(session, 'rubato.task.control', payload);
+        if (action === 'state' && !outcome) outcome = {}; // The old extension only supports send/stop.
       } else {
         res.writeHead(400);
         res.end('Unknown action');
@@ -758,6 +779,9 @@ export function stableBackgroundNoticeId(message, { sessionNonce } = {}) {
  */
 export function installAgyBackgroundNotifier({
   session,
+  childWake,
+  env = process.env,
+  getKnownThreadId = () => env.T3CODE_THREAD_ID?.trim(),
   getOrigin,
   getStartOrigin = getOrigin,
   notify,
@@ -846,6 +870,16 @@ export function installAgyBackgroundNotifier({
   session.sendCustomMessage = async (message, options) => {
     if (options?.triggerTurn === true) {
       return isBackgroundReport(message) ? gate.submit(message, options) : deliver(message, () => !signal?.aborted);
+    }
+    // The MCP session is not the parent's ACP conversation. Never fall back to a wake.
+    if (!signal?.aborted && options?.triggerTurn === false && message?.customType === USER_CHILD_MESSAGE_TYPE) {
+      if (childWake) {
+        const url = childWake.noteUrl ?? childWake.wakeUrl.replace(/\/wake$/, '/note');
+        await postChildNote(url, childWake.token, message.content).catch(onError);
+      } else if (env.RUBATO_AGY_APPROVAL_URL && env.RUBATO_AGY_APPROVAL_TOKEN) {
+        const url = env.RUBATO_AGY_APPROVAL_URL.replace(/\/form$/, '/note');
+        await postChildNote(url, env.RUBATO_AGY_APPROVAL_TOKEN, message.content, getKnownThreadId()).catch(onError);
+      }
     }
     if (originalSendCustomMessage) {
       return await originalSendCustomMessage(message, { ...options, triggerTurn: false });
@@ -1441,6 +1475,9 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     const getPendingWork = () => collectSessionPendingWork(session, { detachedEvalIds: activeDetachedEvals });
     installAgyBackgroundNotifier({
       session,
+      childWake,
+      env,
+      getKnownThreadId: () => knownThreadId,
       signal: active.signal,
       getOrigin: childWake
         ? async () => ({ threadId: 'agy-child', runId: 'agy-child' })

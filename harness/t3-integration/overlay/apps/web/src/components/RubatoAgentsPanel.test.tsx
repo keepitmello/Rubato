@@ -7,13 +7,15 @@ vi.mock("./chat/MessagesTimeline", () => ({ MessagesTimeline: () => null }));
 
 import {
   RubatoAgentsPanel,
+  AgentSessionHeader,
   agentMetaParts,
   boardTaskStateLabel,
   findPanelAgent,
+  memberWork,
   rowLiveness,
   splitAgentsByActivity,
 } from "./RubatoAgentsPanel";
-import type { BoardNode } from "../state/rubatoStatusBoard";
+import type { BoardGroup, BoardNode } from "../state/rubatoStatusBoard";
 
 const AT = "2026-09-27T03:00:00.000Z";
 
@@ -64,6 +66,45 @@ function render(agents: RuntimeSubagent[]): string {
 const textOf = (html: string) => html.replace(/<[^>]*>/g, "");
 
 describe("RubatoAgentsPanel", () => {
+  it("resolves out-of-order descendants by session or task, excluding other threads and folders", () => {
+    const model = deriveAgentPanelModel({ agents: [agent({ id: "st_owner" })] });
+    const group = (task: string | null, session: string, child: string, cwd = "/p"): BoardGroup => {
+      const node: BoardNode = {
+        id: child, sessionId: `${child}-session`, task: child, model: "agy/gemini-4-neon", effort: "xhigh",
+        status: "running", lifecycle: "live", turnOpen: true, pendingTool: null, lastActivityAt: null,
+        startedAt: null, endedAt: null, narration: null, steps: [], toolCalls: null, messages: null,
+        parentSessionId: session,
+      };
+      return {
+        id: session, kind: "agents", cwd, name: null, status: null, startedAt: null, board: null, log: [],
+        lead: { ...node, id: session, sessionId: session, open: { hostSessionId: session, agentId: task, history: true } },
+        members: [node],
+      };
+    };
+    const { all, working } = memberWork({
+      version: "1", clockOffset: 0,
+      groups: [
+        group(null, "st_child-session", "st_nested"),
+        group("st_elsewhere", "another", "st_other"),
+        group("st_owner", "owner", "st_child"),
+        group("st_nested", "nested", "st_owner"),
+        group("st_nested", "nested", "st_wrong", "/other"),
+      ],
+    }, model, "/p");
+    expect([...all.keys()]).toEqual(["st_child", "st_nested"]);
+    expect(working.get("st_child")?.[0]).toMatchObject({ id: "st_nested", effort: "xhigh" });
+  });
+
+  it("uses the live model, effort and status rather than the original launch label", () => {
+    const html = textOf(renderToStaticMarkup(
+      <AgentSessionHeader agent={agent({ id: "st_nested", status: "completed" })} inTeam={false}
+        control={{ model: "agy/gemini-4-neon", effort: "low", runner: "agy", status: "running", controllable: true, canSetModel: true }} />,
+    ));
+    expect(html).toContain("gemini-4-neon · low");
+    expect(html).toContain("Working");
+    expect(html).not.toContain("Opus");
+  });
+
   it("an agent row leads with its task and names the model as the picker does, with turns instead of tools", () => {
     const html = render([agent({ id: "st_a" })]);
     expect(html).toContain("Isolated T3 sandbox for the Agents panel redesign");

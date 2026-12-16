@@ -25,6 +25,8 @@ export { RpcProcessRunner } from "./rpc-process"
 export type { RpcProcessRunnerOptions } from "./rpc-process"
 export type {
   ChildAwaitedWake,
+  ChildSetModelInput,
+  ChildSetModelResult,
   ChildEventListener,
   ChildExitFacts,
   ChildExitOutcome,

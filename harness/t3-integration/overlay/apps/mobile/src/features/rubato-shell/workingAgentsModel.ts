@@ -1,5 +1,15 @@
 // The phone's Working section with what runs under it (workingAgents.tsx): the list items T3
 // builds, with the companions' leads at work as one more item at the end of Working. Pure.
+import { workingMember, type WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
+
+/** Resolve the deepest open branch still on the board; a settled branch returns to its parent. */
+export function workingInspection(agents: readonly WorkingAgent[], trail: readonly string[]) {
+  for (let i = trail.length - 1; i >= 0; i--) {
+    const member = workingMember(agents, trail[i]!);
+    if (member) return { member, path: trail.slice(0, i + 1) };
+  }
+  return { member: undefined, path: [] };
+}
 
 export const COMPANION_WORK_KEY = "rubato-companion-work";
 

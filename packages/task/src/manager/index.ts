@@ -38,6 +38,7 @@ export type {
   PlanResolution,
   PlanResolutionError,
   ResolvedChildPlan,
+  SetChildModelOutcome,
   TrustedRespawnLaunch,
   TrustedRespawnLaunchResolver,
   SpawnAdmission,

@@ -4,7 +4,7 @@ import { baseSpec, cleanupProjects, makeManager } from "../../manager/__fixtures
 import { TEAM_LEAD_SENTINEL } from "../../team"
 import type { SendInput, SendOutcome } from "../../steering"
 import { createFakeTeamService, fakeRuntimeState } from "../team/__fixtures__/team-tool-fakes"
-import { createMemberScopedTaskSendTool, runTaskSend } from "./send"
+import { createMemberScopedTaskSendTool, runTaskSend, TaskSendParams } from "./send"
 import { runTransitionalSenpiSend } from "./send-shutdown"
 import type { SendManager } from "./types"
 
@@ -190,7 +190,7 @@ describe("public AgentSend stays child-only", () => {
     })
 
     expect(tool.name).toBe("AgentSend")
-    expect(Object.keys(tool.parameters.properties)).toEqual(["agentId", "message"])
+    expect(tool.parameters).toEqual(TaskSendParams)
     expect(tool.description).not.toContain("followUp")
     expect(tool.description).not.toContain("shutdown")
   })

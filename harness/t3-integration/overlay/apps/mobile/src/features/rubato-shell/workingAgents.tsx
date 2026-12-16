@@ -28,7 +28,6 @@ import {
   type WorkingAgentGroup,
   workingAgentGroups,
   workingAgentsBySession,
-  workingMember,
 } from "@t3tools/shared/rubatoWorkingAgents";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
@@ -54,7 +53,7 @@ import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
-import { companionIconSvg } from "./workingAgentsModel";
+import { companionIconSvg, workingInspection } from "./workingAgentsModel";
 
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
 const POLL_MS = 5_000;
@@ -262,8 +261,10 @@ function groupLabel(group: WorkingAgentGroup): string {
 }
 
 function useMemberInspection(agents: readonly WorkingAgent[]) {
-  const [id, inspect] = useState<string | null>(null);
-  return { member: workingMember(agents, id), inspect };
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const { member, path } = workingInspection(agents, trail);
+  const inspect = (id: string | null) => setTrail(id === null ? path.slice(0, -1) : [...path, id]);
+  return { member, inspect };
 }
 
 /** The agents' lines by team, each under its words; `firstHeading` false when the row above names the first. */
@@ -277,7 +278,7 @@ function AgentGroups(props: {
 }) {
   const { member, inspect } = props.inspection;
   if (member?.children) {
-    return <AgentLines agents={member.children} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} nested />;
+    return <AgentLines agents={member.children} environmentId={props.environmentId} threadId={props.threadId} pane={props.pane} onInspect={inspect} nested />;
   }
   return (
     <View>
@@ -318,7 +319,6 @@ function AgentLines(props: {
                   // The agent's conversation file is found under its project folder.
                   ...(agent.cwd ? { cwd: agent.cwd } : {}),
                   title: agent.name ?? agent.task ?? l("에이전트", "Agent"),
-                  nested: props.nested === true,
                   model: agent.model,
                   live: agent.working !== false,
                 }),
@@ -343,7 +343,10 @@ function AgentLines(props: {
           {agent.children?.length && props.onInspect ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={l(`${agent.name}의 서브에이전트 ${agent.children.length}개`, `${agent.name}: ${agent.children.length} subagents`)}
+              accessibilityLabel={[
+                agent.name ?? agent.task ?? agent.doing,
+                l(`서브에이전트 ${agent.children.length}개`, `${agent.children.length} subagents`),
+              ].filter(Boolean).join(": ")}
               onPress={() => props.onInspect?.(agent.id)}
               className="min-h-[36px] min-w-12 flex-row items-center justify-end gap-1.5 pl-2 active:opacity-60"
             >
@@ -371,17 +374,18 @@ function AgentsSummary(props: {
   const groups = workingAgentGroups(props.agents);
   const { member, inspect } = props.inspection;
   if (props.open && member) {
+    const label = member.name ?? member.task ?? member.doing ?? l("에이전트", "Agent");
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={l("팀으로 돌아가기", "Back to team")}
+        accessibilityLabel={l("이전 목록으로 돌아가기", "Back to previous list")}
         hitSlop={8}
         onPress={() => inspect(null)}
         className="min-w-0 flex-shrink flex-row items-center gap-1.5 active:opacity-60"
       >
         <SymbolView name="chevron.left" size={10} tintColorClassName="text-foreground-muted" />
         <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
-          {props.slim ? member.name : `${member.team} / ${member.name}`}
+          {props.slim || !member.team ? label : `${member.team} / ${label}`}
         </Text>
       </Pressable>
     );

@@ -322,7 +322,10 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
           return <Pressable key={agent.taskId} accessibilityRole="button"
             onPress={() => navigation.dispatch(openActivityConversation({
               name: "RubatoAgentConversation",
-              params: { ...params, taskId: agent.taskId, title: name, model, live: agentInProgress(agent) },
+              params: {
+                ...params, taskId: agent.taskId, title: name, model: agent.model || agent.modelLabel || null,
+                effort: agent.effort, live: agentInProgress(agent),
+              },
             }))} className="min-h-14 gap-1 border-b-[0.5px] border-border py-2.5 active:opacity-70">
             <View className="flex-row items-start gap-3">
               <View className="pt-0.5">

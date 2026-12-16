@@ -14,6 +14,7 @@ import type {
 } from "../types"
 import { type RpcStreamingBehavior, isBusyChildRejection } from "./delivery-semantics"
 import { RpcCommandError } from "./errors"
+import { rpcModelControl } from "./model-control"
 import { classifyChildExit } from "./exit-mapping"
 import { isHarmlessRpcShutdownError, type RpcProtocolClient } from "./protocol-client"
 import { terminateRpcChild } from "./terminate"
@@ -46,6 +47,7 @@ export type TrackedRpcChildHandle = RpcChildHandle & {
  */
 export function createRpcChildHandle(options: CreateRpcChildHandleOptions): TrackedRpcChildHandle {
   const { client, child, taskId, heartbeatIntervalMs, now } = options
+  const model = rpcModelControl(client, taskId)
   const idleWaiters: Array<() => void> = []
   const outcomeWaiters: Array<(settled: RunnerOutcome) => void> = []
   const exitWaiters: Array<(outcome: ChildExitOutcome) => void> = []
@@ -78,7 +80,8 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
         finalText = terminal.text ?? finalText
       }
     }
-    if (event.type === "agent_end" && event.willRetry === false) {
+    if (event.type === "agent_end" && !event.willRetry) {
+      model.onIdle()
       settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText))
     }
   })
@@ -143,6 +146,8 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   }
 
   const runPrompt = async (text: string, streamingBehavior: RpcStreamingBehavior = "steer"): Promise<void> => {
+    const settling = model.settling()
+    if (settling) await settling
     beginTurn()
     try {
       await deliverPrompt(text, streamingBehavior)
@@ -154,6 +159,9 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
 
   return {
     task_id: taskId,
+    setModel: model.setModel,
+    pendingModel: model.pendingModel,
+    onDeferredModelApplied: model.onDeferredModelApplied,
     get sessionId() {
       return sessionId
     },

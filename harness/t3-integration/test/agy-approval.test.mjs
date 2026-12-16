@@ -10,6 +10,50 @@ import { handleMcpRequest, runStdioServer } from '../agy-mcp-server.mjs';
 import { createAgyToolUi, readAgyOrigin } from '../agy-native-tools.mjs';
 import { fileURLToPath } from 'node:url';
 
+test('authenticated notes wait quietly for the next matching ACP prompt and appear only once', { timeout: 10_000 }, async t => {
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
+    process.stdin.pipe(process.stdout);`;
+  const peer = spawn(process.execPath, [bridge, process.execPath, '-e', fixture],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await reader.next()).value);
+  const { url, token } = await next();
+  const note = async (body, headers) => (await fetch(new URL('/note', url), {
+    method: 'POST', headers: { authorization: token, ...headers }, body: JSON.stringify(body),
+  })).status;
+  assert.equal(await note({ text: 'bad' }, { authorization: 'wrong' }), 403);
+  assert.equal(await note({ text: 'bad' }, { origin: 'https://example.com' }), 403);
+  assert.equal(await note({ text: '  ' }), 400);
+  assert.equal(await note({ text: 'bad', threadId: 3 }), 400);
+  assert.equal(await note({ text: '한'.repeat(48_000) }), 413);
+  assert.equal(await note({ text: 'first', threadId: 'a' }), 204);
+  assert.equal(await note({ text: 'other', threadId: 'b' }), 204);
+  assert.equal(await note({ text: 'second' }), 204);
+  // An echo of this marker must be the first line: no injected wake, prompt or elicitation.
+  const marker = { method: 'ping', id: 0 };
+  peer.stdin.write(`${JSON.stringify(marker)}\n`);
+  assert.deepEqual(await next(), marker);
+  const prompt = async (id, threadId, prompt) => {
+    const params = { sessionId: 'native', prompt,
+      _meta: { rubato: { backgroundOrigin: { threadId, runId: `run-${id}` } } } };
+    peer.stdin.write(`${JSON.stringify({ method: 'session/prompt', id, params })}\n`);
+    return (await next()).params;
+  };
+  const blocks = [{ type: 'text', text: 'user' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }];
+  assert.deepEqual(await prompt(1, 'a', blocks), { sessionId: 'native', prompt: [
+    { type: 'text', text: 'first' }, { type: 'text', text: 'second' }, ...blocks,
+  ] });
+  assert.deepEqual((await prompt(2, 'a', blocks)).prompt, blocks);
+  assert.equal((await prompt(3, 'b', 'next')).prompt, 'other\n\nnext');
+  assert.equal((await prompt(4, 'b', 'again')).prompt, 'again');
+  const burst = Array.from({ length: 21 }, (_, index) => ({ type: 'text', text: `note ${index}` }));
+  for (const entry of burst) assert.equal(await note(entry), 204);
+  peer.stdin.write(`${JSON.stringify({ method: 'session/prompt', id: 5, params: { sessionId: 'native', prompt: blocks } })}\n`);
+  assert.deepEqual((await next()).params.prompt, [...burst.slice(1), ...blocks]);
+});
+
 test('only the active ACP prompt supplies a private background origin; it never reaches agy', { timeout: 10_000 }, async t => {
   const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
   const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
