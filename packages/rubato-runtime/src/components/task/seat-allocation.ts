@@ -398,7 +398,7 @@ function readStoredConfig(env: NodeJS.ProcessEnv): {
       seats[id] = normalizeSeat(raw.seats?.[id])
     }
     const rules = Array.isArray(raw.rules) ? (raw.rules as StoredRule[]) : []
-    const considerQuota = raw.considerQuota !== false
+    const considerQuota = raw.considerQuota === true
     return { seats, rules, considerQuota }
   } catch {
     return null
@@ -417,7 +417,7 @@ export function createRuntimeSeatModelResolver(
     readonly preferDifferentFamilyFrom?: readonly string[]
   }): SeatEntry | undefined => {
     const stored = readStoredConfig(env)
-    const considerQuota = stored?.considerQuota !== false
+    const considerQuota = stored?.considerQuota === true
     const connected = detectConnectedFromCatalogAndEnv(input.availableModels, env)
     const defaultMain = defaultSeatFor(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected)
     const defaultLight = defaultSeatFor(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected)

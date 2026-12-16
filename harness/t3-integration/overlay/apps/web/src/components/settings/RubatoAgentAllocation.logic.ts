@@ -46,7 +46,7 @@ export const EMPTY_ALLOCATION: Allocation = {
     workerLight: null,
   },
   rules: [],
-  considerQuota: true,
+  considerQuota: false,
 };
 
 export interface WorkerGroupEnvironment {

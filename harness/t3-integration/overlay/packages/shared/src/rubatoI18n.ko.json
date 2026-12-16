@@ -2566,7 +2566,7 @@
     "PR link copied": "PR 링크 복사됨",
     "PR lookup failed.": "PR 조회에 실패했습니다.",
     "Prefer": "우선 배정",
-    "Prefer models with more remaining quota. Turn off to ignore 0% limits (e.g. when using credits) and spread work evenly across each pool.": "남은 쿼터가 많은 모델을 우선 선택합니다. 끄면 0% 표시를 무시하고(예: 크레딧 사용 시) 풀 안의 모델을 고르게 나눠 씁니다.",
+    "Off by default so work spreads evenly across each pool and 0% credit limits aren't skipped. Turn on to prefer models with more remaining quota.": "기본 꺼짐: 0% 크레딧 표시를 무시하고 풀 안의 모델을 고르게 나눠 씁니다. 남은 쿼터가 많은 모델을 우선 선택하려면 켜세요.",
     "Prefix": "접두사",
     "Premium": "프리미엄",
     "Preparing": "준비 중",
