@@ -15,6 +15,7 @@ export const workCardOverlays = [
   'apps/web/src/components/chat/RubatoWorkCard.tsx',
   'apps/web/src/components/chat/RubatoWorkCard.test.tsx',
   'apps/web/src/components/chat/RubatoWorkerCard.tsx',
+  'apps/web/src/components/chat/RubatoWorkerCard.test.tsx',
 ];
 
 export const workCardEdits = {

@@ -1,10 +1,11 @@
 # Cua Driver
 
-Verified against Cua Driver 0.71.1 on macOS (baseline measurements in rubato-lab `bench/computer-use/`): tree reads, element clicks, menu invocation, typing, batched `run_steps`, and window screenshots work with the target app in front or behind the user's current app without taking focus.
+Use `cua-driver list-tools` and `cua-driver describe <tool>` for the installed platform. Rubato owns the desktop lease and session cleanup. Use the assigned public session label on every call. The driver owns observations, actions, batching and verification.
 
 ## Daemon and permissions
 
 ```bash
+cua-driver call health_report '{}'       # always provide the JSON argument
 cua-driver status                       # not running: open -g -a /Applications/CuaDriver.app
 cua-driver permissions status --json    # the daemon's own grants (com.trycua.driver)
 cua-driver permissions grant            # walks through the macOS prompts; needs a person

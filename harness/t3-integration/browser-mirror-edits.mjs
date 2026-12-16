@@ -6,6 +6,8 @@
 
 export const browserMirrorOverlays = [
   'apps/server/src/RubatoBrowserMirrorRoute.ts',
+  'apps/server/src/RubatoBrowserMirrorDispatch.ts',
+  'apps/server/src/RubatoBrowserMirrorRoute.test.ts',
   'apps/web/src/state/rubatoBrowserMirror.ts',
   'apps/web/src/components/RubatoBrowserMirrorPanel.tsx',
 ];

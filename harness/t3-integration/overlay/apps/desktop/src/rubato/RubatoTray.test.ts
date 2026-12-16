@@ -1,6 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalConsole:off -- A plain vitest file for a plain Electron-side helper.
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as NodeEvents from "node:events";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   attachHideOnClose,
@@ -155,4 +158,63 @@ describe("closing the window keeps Rubato running", () => {
     runRubatoUpdateCheck();
     expect(ran).toBe(1);
   });
+});
+
+it("keeps emergency Stop live without a renderer, includes queued jobs and unregisters on exit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-tray-"));
+  const f = fakeElectron();
+  const window = new FakeWindow();
+  const register = vi.fn((_key: string, _callback: () => void) => true);
+  const unregister = vi.fn();
+  const mailbox = (letter: string) => join(root, "rubato-" + letter.repeat(32));
+  const start = (id: string) => writeFileSync(mailbox(id) + ".json", JSON.stringify({ pid: process.pid }));
+  vi.stubEnv("RUBATO_DESKTOP_STOP_SHORTCUT", "Control+Shift+P");
+  try {
+    start("a");
+    const handle = attachRubatoResidency(window, { ...f.electron, globalShortcut: { register, unregister } },
+      { platform: "darwin", desktopRegistry: root, iconPath: "/test", checkForUpdates() {} });
+    expect(register).toHaveBeenCalledWith("Control+Shift+P", expect.any(Function));
+    window.destroyed = true;
+    start("b");
+    await vi.waitFor(() => expect(f.trays[0]?.tooltip).toContain("(2)"));
+    register.mock.calls[0]![1]();
+    for (const id of ["a", "b"]) {
+      expect(existsSync(mailbox(id) + ".stop")).toBe(true);
+      rmSync(mailbox(id) + ".json");
+    }
+    await vi.waitFor(() => expect(unregister).toHaveBeenCalledWith("Control+Shift+P"));
+    expect(f.trays[0]?.tooltip).toBe("Rubato");
+    handle.destroy();
+  } finally {
+    resetRubatoTrayForTest();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("retains Korean emergency Stop for a crashed worker until the surviving provider exits", async () => {
+  const root = mkdtempSync(join(tmpdir(), "desktop-orphan-"));
+  const f = fakeElectron();
+  const session = "rubato-" + "b".repeat(32);
+  const file = join(root, session + ".json");
+  const register = vi.fn((_key: string, _callback: () => void) => true);
+  const unregister = vi.fn();
+  const reconcile = vi.fn(async (_root: string, _session: string, stop: boolean) => !stop);
+  try {
+    const worker = { pid: 2147483647, born: "before-crash" };
+    writeFileSync(file, JSON.stringify(worker));
+    const app = Object.assign(f.electron.app, { getLocale: () => "ko-KR" });
+    attachRubatoResidency(new FakeWindow(), { ...f.electron, app, globalShortcut: { register, unregister } },
+      { platform: "darwin", desktopRegistry: root, iconPath: "/test", checkForUpdates() {}, reconcileOrphan: reconcile });
+    expect(f.trays[0]?.tooltip).toContain(RUBATO_TRAY_LABELS.ko.stop);
+    expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, false, worker);
+    await Promise.resolve();
+    register.mock.calls[0]![1]();
+    await vi.waitFor(() => expect(unregister).toHaveBeenCalled(), { timeout: 4000 });
+    expect(reconcile).toHaveBeenCalledWith(join(root, ".."), session, true, worker);
+    expect(existsSync(file)).toBe(false);
+  } finally {
+    resetRubatoTrayForTest();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

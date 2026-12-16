@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,8 @@ import {
 	runAgyWorker,
 	runWorkerWithFailover,
 } from "./src/research/worker-models.mjs";
+import { withDesktop } from "./src/research/desktop-runtime.mjs";
+import { terminateTree } from "./src/research/desktop-process.mjs";
 import { resolveComputerUseCandidates } from "./src/research/computer-use-config.mjs";
 import { prepareResearch, COMPUTER_USE } from "./src/research/jobs.mjs";
 import { parseAsideStderrToProgress, workerFiles } from "./src/research/worker-control.mjs";
@@ -41,6 +43,10 @@ rl.on("line", (line) => {
       },
     });
   } else if (msg.method === "session/load") {
+    if (msg.params.sessionId === "missing-history") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32001, message: "history unavailable" } });
+      return;
+    }
     loadedSession = msg.params.sessionId;
     send({
       jsonrpc: "2.0",
@@ -58,6 +64,12 @@ rl.on("line", (line) => {
       result: { configOptions: [{ id: "model", currentValue: activeModel }] },
     });
   } else if (msg.method === "session/prompt") {
+    if (msg.params.prompt[0].text === "hold") {
+      process.on("SIGTERM", () => {});
+      const tool = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});process.send('ready');setInterval(()=>{},1000)"], { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+      tool.on("message", () => send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call", title: "read", rawInput: { pid: tool.pid } } } }));
+      return;
+    }
     send({
       jsonrpc: "2.0",
       method: "session/update",
@@ -119,6 +131,9 @@ test("runAgyWorker executes agy/gemini-* via ACP JSON-RPC and supports session r
 		});
 		assert.equal(resumed.ok, true);
 		assert.equal(resumed.answer, "AGY_OK:gemini-4-neon:agy-sess-1");
+		const missing = await runAgyWorker({ prompt: "do not start over", model: "agy/gemini-4-neon", cwd: dir, env, resumeSessionId: "missing-history" });
+		assert.equal(missing.ok, false);
+		assert.match(missing.error, /history unavailable/);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -218,6 +233,7 @@ test("prepareResearch carries continue_id worker session context and parseAsideS
 		writeFileSync(workerFiles(prevDir).session, "{}\n");
 		writeFileSync(workerFiles(prevDir).result, JSON.stringify({
 			ok: true,
+			backend: "cua",
 			session: "cua-prev",
 			model: "agy/gemini-4-neon",
 			agySessionId: "agy-sess-99",
@@ -229,7 +245,8 @@ test("prepareResearch carries continue_id worker session context and parseAsideS
 				prompt: "Send one more message",
 				continue_id: prevId,
 			}, root, nextDir);
-			assert.ok(prepared.args.includes("cua-prev"));
+			assert.ok(!prepared.args.includes("cua-prev"));
+			assert.ok(!prepared.args.some(arg => /^--(?:session-file|fallback-models)/.test(arg)));
 			assert.ok(prepared.args.includes(`--agy-session-id=agy-sess-99`));
 			assert.ok(prepared.args.includes(`--model=agy/gemini-4-neon`));
 		}
@@ -312,4 +329,41 @@ test("automatic computer use separates subscriptions from API keys and honors di
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("AGY cancellation waits for a SIGTERM-resistant provider and detached tool before returning", { skip: process.platform === "win32" }, async t => {
+	const dir = mkdtempSync(join(tmpdir(), "agy-stop-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const env = { HOME: dir, PATH: process.env.PATH, RUBATO_AGY_BINARY: makeFakeAgyBinary(dir), RUBATO_T3_STATE_DIR: join(dir, "t3-state") };
+	let stop, provider, tool;
+	t.after(() => { for (const pid of [provider, tool]) if (pid) try { process.kill(pid, "SIGKILL"); } catch {} });
+	const result = await runAgyWorker({ prompt: "hold", model: "agy/gemini-4-neon", cwd: dir, env, timeoutMs: 15000,
+		onChild(pid) { provider = pid; }, watchStop(fn) { stop = fn; return () => {}; },
+		onProgress(line) { tool = JSON.parse(line).args.pid; stop(); },
+	});
+	assert.equal(result.stopped, true);
+	for (const pid of [provider, tool]) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("verified AGY delivery survives a termination exception with the ownership fence intact", { skip: process.platform === "win32" }, async t => {
+	const dir = mkdtempSync(join(tmpdir(), "agy-cleanup-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const env = { HOME: dir, PATH: process.env.PATH, RUBATO_AGY_BINARY: makeFakeAgyBinary(dir), RUBATO_T3_STATE_DIR: join(dir, "t3-state") };
+	const outcome = await withDesktop({ root: dir, dir, timeoutMs: 15000, call: async () => ({}) }, (_, onChild) =>
+		runAgyWorker({ prompt: "verify", model: "agy/gemini-4-neon", cwd: dir, env, onChild,
+			async terminateProvider(...args) {
+				await terminateTree(...args);
+				throw new Error("exit verification failed access_token=synthetic");
+			},
+		}));
+	const saved = JSON.parse(readFileSync(workerFiles(dir).result, "utf8"));
+	for (const result of [outcome, saved]) {
+		assert.equal(result.ok, true);
+		assert.equal(result.answer, "AGY_OK:gemini-4-neon:fresh");
+		assert.equal(result.shutdownConfirmed, false);
+		assert.match(result.cleanupError, /exit verification failed/);
+		assert.doesNotMatch(result.cleanupError, /synthetic/);
+	}
+	assert.ok(existsSync(join(dir, "desktop-owner.json")));
+	assert.ok(!existsSync(join(dir, "desktop-pending")));
 });

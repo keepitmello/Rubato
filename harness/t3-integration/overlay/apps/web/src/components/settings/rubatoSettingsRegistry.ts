@@ -280,7 +280,7 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
         title: "Permissions & Computer Use",
         to: "/settings/permissions",
         searchTerms: [
-          "permissions privacy screen recording accessibility full disk access automation computer use cua driver background services launchd scheduler remote hub 화면 기록 손쉬운 사용 전체 디스크 자동화 권한 컴퓨터 유즈 백그라운드 서비스 예약",
+          "permissions privacy screen recording accessibility full disk access automation computer use cua driver health repair anonymous diagnostics background services launchd scheduler remote hub 화면 기록 손쉬운 사용 전체 디스크 자동화 권한 컴퓨터 유즈 백그라운드 서비스 예약",
         ],
         desktopOnly: true,
       },

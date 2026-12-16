@@ -33,8 +33,9 @@ function fixture(t) {
 	const otherTranscript = join(cwd, "another.jsonl");
 	const calls = [];
 	const pids = new Set();
-	const jobHarness = () => {
+	const jobHarness = (notifyMirror = null) => {
 		const harness = researchJobs({
+			notifyMirror,
 			interval: 10,
 			inlineRoot: () => join(cwd, "inline"),
 			isAlive: (pid) => pids.has(pid),
@@ -270,12 +271,12 @@ printf '%s\\n' '${JSON.stringify({ session: { id: asideId, status: "idle" }, ans
 	assert.equal(readFileSync(delivered[0].result.response, "utf8"), "durable answer");
 });
 
-function inlineTools(t) {
+function inlineTools(t, notifyMirror) {
 	const f = fixture(t);
 	const tools = new Map();
 	registerResearchTools({
 		on() {}, registerTool: (value) => tools.set(value.name, value), sendMessage() {},
-	}, f.jobHarness());
+	}, f.jobHarness(notifyMirror));
 	// A session without a transcript file, as in the MCP bridge.
 	const ctx = { cwd: f.cwd, sessionManager: { getSessionFile: () => undefined, getEntries: () => [] } };
 	return { ...f, tools, ctx };
@@ -304,8 +305,8 @@ test("a failed research run without a transcript is an error result, not a hang"
 	assert.match(result.content[0].text, /did not complete/);
 });
 
-test("cancelling a waiting browser task stops waiting", async (t) => {
-	const { calls, tools, ctx } = inlineTools(t);
+test("cancelling a waiting browser task does not wait for mirror registration", { timeout: 2000 }, async (t) => {
+	const { calls, tools, ctx } = inlineTools(t, () => new Promise(() => {}));
 	const abort = new AbortController();
 	const pending = tools.get(BROWSER_AGENT).execute("call", { prompt: "read" }, abort.signal, undefined, ctx);
 	await until(() => calls.length === 1);

@@ -11,8 +11,29 @@ import {
   asideCliSearchDirs,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
-import { readWorkerProgressSteps, stopWorker, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { readWorkerProgressSteps, stopWorker, UNCONFIRMED_SHUTDOWN, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
+
+const korean = new Map([
+  ["No active Ego Browser task space yet.", "실행 중인 Ego 작업 공간이 없어. 브라우저 에이전트가 시작되면 자동으로 화면이 표시돼."],
+  ["Waiting for the worker’s Aside tab…", "워커가 연 Aside 탭을 기다리는 중..."],
+  ["Cannot stop Aside yet. Wait for the task to finish.", "Aside 작업을 아직 멈출 수 없어. 작업이 끝난 뒤 조작해줘."],
+  ["No active Aside worker.", "실행 중인 Aside 워커가 없어."],
+  ["Mirroring paused because personal Aside tabs cannot be distinguished.", "개인 Aside 탭과 구분할 수 없어 미러링을 보류했어."],
+  ["Checking which Aside tab the worker opened…", "워커가 연 Aside 탭을 확인하는 중..."],
+  ["Use clicks or the keyboard to control Ego directly.", "ego 모드는 중간 프롬프트 지시 대신 화면 클릭·키보드로 바로 조작할 수 있어."],
+  ["No connected Aside session. Use clicks or the keyboard.", "현재 연결된 Aside 세션 ID가 없어. 화면 클릭·키보드 조작을 사용해줘."],
+  ["Worker stopped. Check the refreshed screen before trying again.", "워커를 멈췄어. 새 화면을 확인한 뒤 다시 조작해줘."],
+  ["Invalid browser worker.", "브라우저 작업을 확인할 수 없어."],
+  ["No active desktop job at this path.", "이 경로에 실행 중인 컴퓨터 제어 작업이 없어."],
+  [UNCONFIRMED_SHUTDOWN, "워커 종료를 확인하지 못했어. 아직 직접 조작하지 마."],
+  ["Desktop stop was not confirmed.", "컴퓨터 제어 중지를 확인하지 못했어."],
+  ["Invalid worker record.", "작업 기록을 확인할 수 없어."],
+  ["No open tab in Aside Browser.", "Aside 브라우저에 열린 탭이 없어."],
+  ["No open tab in Ego Browser.", "Ego 브라우저에 열린 탭이 없어."],
+  ["No active Ego Browser task space.", "실행 중인 Ego 작업 공간이 없어."],
+  ["No frames were captured during recording.", "녹화 중에 화면을 캡처하지 못했어."],
+]);
 
 const execFileDefault = promisify(execFileCb);
 const MARKER = "RUBATO_MIRROR_JSON:";
@@ -76,7 +97,7 @@ if (!Array.isArray(spaces) || spaces.length === 0) {
     }
   }
   if (!chosen || !task) {
-    console.log("RUBATO_MIRROR_JSON:" + JSON.stringify({ ok: false, empty: true, tabs: [], error: "실행 중인 Ego 작업 공간이 없어. 브라우저 에이전트가 시작되면 자동으로 화면이 표시돼." }));
+    console.log("RUBATO_MIRROR_JSON:" + JSON.stringify({ ok: false, empty: true, tabs: [], error: "No active Ego Browser task space yet." }));
     return;
   }
   const tabs = rawTabs.map((t) => ({
@@ -220,7 +241,7 @@ const candidates = ordered.filter((t) => {
   return true;
 }).slice(0, 6);
 if (candidates.length === 0) {
-  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: excluded.size > 0 ? "워커가 연 Aside 탭을 기다리는 중..." : "No open tab in Aside Browser." }));
+  console.log(${JSON.stringify(MARKER)} + JSON.stringify({ ok: false, empty: true, tabs: [], error: excluded.size > 0 ? "Waiting for the worker’s Aside tab…" : "No open tab in Aside Browser." }));
 } else {
   const withTimeout = (promise, ms) => Promise.race([
     promise,
@@ -461,6 +482,11 @@ export function createBrowserMirrorService({
       finishedAt: null,
       error: null,
     };
+    if (input.workerDir != null) {
+      const job = browserJob(entry);
+      if (!job || input.backend !== job.backend) return { ok: false, error: "Invalid browser worker." };
+      entry.workerPid = job.pid;
+    }
     sessions.set(id, entry);
     activeSessionId = id;
     selectedBackendOverride = backend;
@@ -481,11 +507,13 @@ export function createBrowserMirrorService({
       }
       if (input.killBackend === true && entry.status === "running") {
         try {
+          const job = browserJob(entry);
+          if (!job || (job.backend === "ego" && !job.live)) throw new Error("Invalid browser worker.");
           if (entry.backend === "ego") {
-            if (!entry.workerDir) throw new Error("이 워커는 중단 확인을 지원하지 않아. 작업이 끝난 뒤 조작해줘.");
-            await stopWorkerFn(entry.workerDir);
+            const receipt = await stopWorkerFn(job.dir);
+            if (receipt?.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);
           } else {
-            if (!entry.asideSessionId) throw new Error("Aside 작업을 아직 멈출 수 없어. 작업이 끝난 뒤 조작해줘.");
+            if (!job.sessionId || entry.asideSessionId !== job.sessionId) throw new Error("Cannot stop Aside yet. Wait for the task to finish.");
             await execFile("aside", ["session", "stop", entry.asideSessionId], {
               env: withLocalBinEnv(env, platform),
               timeout: INPUT_TIMEOUT_MS,
@@ -516,7 +544,7 @@ export function createBrowserMirrorService({
     const recentSessions = [...sessions.values()]
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
       .slice(0, 8);
-    const activeSteps = activeSession?.workerDir
+    const activeSteps = activeSession && browserJob(activeSession)
       ? readWorkerProgressSteps(activeSession.workerDir, 8)
       : [];
     return {
@@ -554,40 +582,64 @@ export function createBrowserMirrorService({
     };
   }
 
-  function getWorkerProgress(input = {}) {
-    const rawPath = typeof input.progressPath === "string" ? input.progressPath.trim() : "";
-    if (!rawPath || !path.isAbsolute(rawPath) || path.basename(rawPath) !== "progress.jsonl") {
-      return { ok: false, steps: [], done: false, error: "Invalid progress path." };
-    }
-    if (!existsSync(rawPath)) {
-      return { ok: false, steps: [], done: false, error: "Progress file not found." };
-    }
-    let canonicalFile;
+  // A bridge registration is a hint, never authority to read or interrupt a job.
+  function validatedJob(dir) {
     try {
-      if (lstatSync(rawPath).isSymbolicLink()) {
-        return { ok: false, steps: [], done: false, error: "Symlink progress paths are not allowed." };
+      if (typeof dir !== "string" || !path.isAbsolute(dir) ||
+          dir.split(process.platform === "win32" ? /[\\/]/ : path.sep).some(part => part === ".." || part === ".") ||
+          path.relative(dir, realpathSync(dir))) return null;
+      const home = realpathSync(env.HOME ?? env.USERPROFILE ?? os.homedir());
+      const parent = path.dirname(dir);
+      const session = path.dirname(parent);
+      const inline = !path.relative(path.join(home, ".rubato", "research", "inline"), parent);
+      const saved = path.basename(parent) === "research" && path.basename(session).endsWith("-artifacts") &&
+        ["sessions", "agy-bridge-sessions"].some(name => {
+          const relative = path.relative(path.join(home, ".rubato-pi", "agent", name), session);
+          return relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+        });
+      if (!saved && !inline) return null;
+      const files = workerFiles(dir);
+      const record = path.join(dir, "job.json");
+      for (const file of [record, files.progress, files.result, files.stop, path.join(dir, "final.json")]) {
+        try { if (!lstatSync(file).isFile()) return null; }
+        catch (error) { if (error.code !== "ENOENT") return null; }
       }
-      canonicalFile = realpathSync(rawPath);
-    } catch {
-      return { ok: false, steps: [], done: false, error: "Unreadable progress path." };
-    }
-    const resolvedDir = path.dirname(canonicalFile);
-    const home = os.homedir();
-    const registeredDirs = new Set(
-      [...sessions.values()]
-        .map((s) => s.workerDir)
-        .filter((d) => typeof d === "string" && existsSync(d))
-        .map((d) => { try { return realpathSync(d); } catch { return null; } })
-        .filter(Boolean),
-    );
-    const allowedRoots = [path.join(home, ".rubato"), path.join(home, ".rubato-pi")]
-      .filter((r) => existsSync(r))
-      .map((r) => { try { return realpathSync(r); } catch { return path.resolve(r); } });
-    const isAllowed = registeredDirs.has(resolvedDir)
-      || allowedRoots.some((root) => resolvedDir === root || resolvedDir.startsWith(root + path.sep));
-    if (!isAllowed) {
-      return { ok: false, steps: [], done: false, error: "Progress path outside allowed directories." };
-    }
+      const job = JSON.parse(readFileSync(record, "utf8"));
+      if (job.id !== path.basename(dir) || !/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(job.id) ||
+          !path.isAbsolute(job.dir) || path.relative(job.dir, dir) || path.relative(realpathSync(job.dir), dir) ||
+          !Number.isSafeInteger(job.pid) || job.pid < 1) return null;
+      const desktop = job.name === "computer_use" && job.backend === "cua" && saved;
+      const browser = job.name === "browser_agent" && ["ego", "aside"].includes(job.backend);
+      if (!desktop && !browser) return null;
+      return { ...job, dir, desktop, live: isPidAlive(job.pid) && !existsSync(files.result) && !existsSync(path.join(dir, "final.json")) };
+    } catch { return null; }
+  }
+
+  function browserJob(entry) {
+    const job = validatedJob(entry.workerDir);
+    return job && !job.desktop && job.id === entry.id && job.backend === entry.backend &&
+      (job.backend === "aside" || entry.workerPid == null || entry.workerPid === job.pid) ? job : null;
+  }
+
+  function progressJob(file) {
+    if (typeof file !== "string" || path.basename(file) !== "progress.jsonl" || !existsSync(file)) return null;
+    return validatedJob(path.dirname(file));
+  }
+
+  async function stopDesktopWorker({ progressPath } = {}) {
+    const job = progressJob(progressPath);
+    if (!job?.desktop || !job.live) return { ok: false, error: "No active desktop job at this path." };
+    try {
+      const receipt = await stopWorkerFn(job.dir);
+      if (receipt?.shutdownConfirmed === false) return { ok: false, shutdownConfirmed: false, error: UNCONFIRMED_SHUTDOWN };
+      return { ok: true, stopped: receipt?.stopped === true };
+    } catch { return { ok: false, error: "Desktop stop was not confirmed." }; }
+  }
+
+  function getWorkerProgress(input = {}) {
+    const job = progressJob(input.progressPath);
+    if (!job) return { ok: false, steps: [], done: false, error: "Invalid worker record." };
+    const resolvedDir = job.dir;
     const steps = readWorkerProgressSteps(resolvedDir, 24);
     const resultPath = workerFiles(resolvedDir).result;
     const finalPath = path.join(resolvedDir, "final.json");
@@ -696,7 +748,7 @@ export function createBrowserMirrorService({
         empty: true,
         backend: "aside",
         tabs: [],
-        error: "실행 중인 Aside 워커가 없어.",
+        error: "No active Aside worker.",
       };
     }
     if (backend === "aside" && input.workerOnly === true && !selectedTargetId && active?.snapshotState !== "ready") {
@@ -706,8 +758,8 @@ export function createBrowserMirrorService({
         backend: "aside",
         tabs: [],
         error: active?.snapshotState === "failed"
-          ? "개인 Aside 탭과 구분할 수 없어 미러링을 보류했어."
-          : "워커가 연 Aside 탭을 확인하는 중...",
+          ? "Mirroring paused because personal Aside tabs cannot be distinguished."
+          : "Checking which Aside tab the worker opened…",
       };
     }
     const excludeTargetIds = backend === "aside" && active?.status === "running" && Array.isArray(active.excludeTargetIds)
@@ -771,8 +823,8 @@ export function createBrowserMirrorService({
       return {
         ok: false,
         error: backend === "ego"
-          ? "ego 모드는 중간 프롬프트 지시 대신 화면 클릭·키보드로 바로 조작할 수 있어."
-          : "현재 연결된 Aside 세션 ID가 없어. 화면 클릭·키보드 조작을 사용해줘.",
+          ? "Use clicks or the keyboard to control Ego directly."
+          : "No connected Aside session. Use clicks or the keyboard.",
       };
     }
 
@@ -782,7 +834,7 @@ export function createBrowserMirrorService({
     if (running.length) {
       const stopped = await Promise.all(running.map((entry) => sessionStop({ id: entry.id, status: "stopped", killBackend: true })));
       const failed = stopped.find((result) => !result.ok);
-      return failed ?? { ok: false, error: "워커를 멈췄어. 새 화면을 확인한 뒤 다시 조작해줘." };
+      return failed ?? { ok: false, error: "Worker stopped. Check the refreshed screen before trying again." };
     }
 
     const runEnv = withLocalBinEnv(env, platform);
@@ -917,13 +969,19 @@ export function createBrowserMirrorService({
     };
   }
 
+  // Translate only fixed service messages, never worker or application output.
+  function localized(input, result) {
+    return /^ko(?:[-_]|$)/i.test(input?.locale ?? env.LANG ?? "") && korean.has(result?.error)
+      ? { ...result, error: korean.get(result.error) } : result;
+  }
   return {
-    sessionStart,
-    sessionStop,
+    sessionStart: input => localized(input, sessionStart(input)),
+    sessionStop: async input => localized(input, await sessionStop(input)),
     getStatus,
-    getWorkerProgress,
-    captureFrame,
-    sendInput,
+    getWorkerProgress: input => localized(input, getWorkerProgress(input)),
+    stopDesktopWorker: async input => localized(input, await stopDesktopWorker(input)),
+    captureFrame: async input => localized(input, await captureFrame(input)),
+    sendInput: async input => localized(input, await sendInput(input)),
     startRecording,
     stopRecording,
     dispose() {

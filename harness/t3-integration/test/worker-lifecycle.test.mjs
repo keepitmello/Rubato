@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -90,35 +90,52 @@ test("a shutdown during failed delivery leaves the result recoverable on reopen"
 	assert.match(delivered[0].text, /retained answer/);
 });
 
-test("direct input stops every active ego worker and requires a fresh user action", async () => {
+function browserJobs(t) {
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "browser-records-")));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const jobs = ["a", "b"].map(letter => {
+		const id = letter.repeat(32);
+		const dir = join(home, ".rubato", "research", "inline", id);
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "job.json"), JSON.stringify({ id, dir, pid: process.pid, name: "browser_agent", backend: "ego" }));
+		return { id, backend: "ego", workerDir: dir };
+	});
+	return { env: { HOME: home, LANG: "ko_KR" }, jobs };
+}
+
+test("direct input stops every active ego worker and requires a fresh user action", async t => {
+	const { env, jobs } = browserJobs(t);
 	const calls = [], stopped = [];
 	const svc = createBrowserMirrorService({
+		env,
 		readSettings: () => ({ effectiveBackend: "ego" }),
 		stopWorkerFn: async (dir) => { stopped.push(dir); },
 		execFile: async (command, args) => { calls.push({ command, args }); return { stdout: 'RUBATO_MIRROR_JSON:{"ok":true}' }; },
 	});
-	svc.sessionStart({ id: "one", backend: "ego", workerDir: "/fixture/one" });
-	svc.sessionStart({ id: "two", backend: "ego", workerDir: "/fixture/two" });
+	svc.sessionStart(jobs[0]);
+	svc.sessionStart(jobs[1]);
 	const first = await svc.sendInput({ action: "click", x: 10, y: 20 });
 	assert.equal(first.ok, false);
 	assert.match(first.error, /새 화면/);
-	assert.deepEqual(stopped.sort(), ["/fixture/one", "/fixture/two"]);
+	assert.deepEqual(stopped.sort(), jobs.map(job => job.workerDir));
 	assert.equal(calls.length, 0);
 	assert.equal((await svc.sendInput({ action: "click", x: 10, y: 20 })).ok, true);
 	assert.equal(calls.length, 1);
-	await svc.sessionStop({ id: "one", status: "failed" });
-	assert.equal(svc.getStatus().recentSessions.find((entry) => entry.id === "one").status, "stopped");
+	await svc.sessionStop({ id: jobs[0].id, status: "failed" });
+	assert.equal(svc.getStatus().recentSessions.find((entry) => entry.id === jobs[0].id).status, "stopped");
 	svc.dispose();
 });
 
-test("an unconfirmed stop never releases browser input", async () => {
+test("an unconfirmed stop never releases browser input", async t => {
+	const { env, jobs } = browserJobs(t);
 	let calls = 0;
 	const svc = createBrowserMirrorService({
+		env,
 		readSettings: () => ({ effectiveBackend: "ego" }),
 		stopWorkerFn: async () => { throw new Error("stop not confirmed"); },
 		execFile: async () => { calls++; return {}; },
 	});
-	svc.sessionStart({ id: "one", backend: "ego", workerDir: "/fixture/one" });
+	svc.sessionStart(jobs[0]);
 	for (const action of ["click", "type", "press", "goto", "reload"]) {
 		assert.equal((await svc.sendInput({ action })).ok, false);
 	}

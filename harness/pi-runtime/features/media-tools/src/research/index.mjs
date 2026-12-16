@@ -2,6 +2,7 @@ import { closeSync, openSync, readSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
+import { UNCONFIRMED_SHUTDOWN } from "./worker-control.mjs";
 import { registerDeviceTools } from "./device.mjs";
 
 const string = (description) => Type.String({ minLength: 1, maxLength: 2_048, description });
@@ -39,7 +40,7 @@ const computerUseParameters = Type.Object({
 		"main", "light",
 	)),
 	model: optionalString("Explicit provider/model ID override. Leave unset unless the user named a specific model; use 'tier' instead."),
-	continue_id: optionalString("Job ID of a previous computer_use run in this conversation to continue in the same worker session and CUA window context."),
+	continue_id: optionalString("Job ID of a completed computer_use run in this conversation. Resume the worker session and recheck the current desktop before acting."),
 	effort: Type.Optional(choiceDesc(
 		"Explicit thinking/effort override. Leave unset to follow the chosen tier and Settings > Models.",
 		"off", "minimal", "low", "medium", "high", "xhigh", "max",
@@ -102,8 +103,8 @@ function completion(job, result) {
 			: cuaMeta
 				? `\nComputer-use worker: ${cuaMeta}`
 				: "";
-	const canContinue = (result.backend === "ego" || result.backend === "cua") && Boolean(job?.id);
-	const workerIdLine = canContinue
+	const canContinue = (result.backend === "ego" || (result.backend === "cua" && result.ok)) && Boolean(job?.id);
+	const workerIdLine = result.shutdownConfirmed === false ? `\n${UNCONFIRMED_SHUTDOWN}` : canContinue
 		? `\nWorker ID: ${job.id} (pass as continue_id for follow-up steps in the same session)`
 		: "";
 	const partialLine = !result.ok && Array.isArray(result.partialSteps) && result.partialSteps.length > 0
@@ -191,6 +192,9 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		async execute(_toolCallId, params, signal) {
 			try {
 				const result = await jobs.stop(params.id, signal);
+				if (result.shutdownConfirmed === false) {
+					return { content: [{ type: "text", text: `Worker ${result.id}: ${UNCONFIRMED_SHUTDOWN}` }], details: result, isError: true };
+				}
 				return { content: [{ type: "text", text: `Worker ${result.id}: ${result.status}. The worker is no longer controlling the UI.\nProgress: ${result.progress}` }], details: result };
 			} catch (error) {
 				return { content: [{ type: "text", text: error.message }], isError: true };
@@ -201,7 +205,7 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		"Run a web research or browser automation task asynchronously on the configured browser backend (Aside or built-in ego lite worker). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native desktop apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. Choose 'tier' ('main' default, or 'light' for quick checks) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a tiny follow-up tweak or stuck page after stopping a worker, you may also take over directly via CLI.",
 		webParameters));
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
-		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' ('main' default, or 'light' for a quick read or toggle) instead of guessing raw model IDs. Pass continue_id from a prior run for follow-up steps in the same worker session. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
+		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. Choose 'tier' ('main' default, or 'light' for a quick read or toggle) instead of guessing raw model IDs. Pass continue_id from a completed run to resume worker history and recheck the current desktop. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
 		computerUseParameters));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",

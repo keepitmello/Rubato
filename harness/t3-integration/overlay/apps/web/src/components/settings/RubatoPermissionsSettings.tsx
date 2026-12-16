@@ -9,8 +9,11 @@ import type {
 } from "@t3tools/contracts";
 import type { Msg } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
+import { useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { rubatoComputerUseSettings } from "../../state/rubatoComputerUseSettings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -281,6 +284,25 @@ function CuaDriverSection({
   error?: string | null;
 }) {
   const navigate = useNavigate();
+  const environmentId = useReadyEnvironmentId();
+  const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  const msg = (en: string, ko: string) => language === "ko" ? ko : en;
+  const [exportError, setExportError] = useState(false);
+  async function exportDiagnostics() {
+    if (!environmentId) return;
+    setExportError(false);
+    try {
+      const { version, accessibility, screenRecording, diagnostics } = cua;
+      const data = await rubatoComputerUseSettings.diagnostics(environmentId, { version, accessibility, screenRecording,
+        diagnostics: { duplicate: diagnostics?.duplicate, bundleMismatch: diagnostics?.bundleMismatch } });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rubato-desktop-diagnostics.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setExportError(true); }
+  }
   const updatable = cua.installed && cua.latest !== null && cua.latest !== cua.version;
   const granted = !isMac || (cua.accessibility === "granted" && cua.screenRecording === "granted");
   const button = (action: RubatoPermissionAction, label: string, busyLabel: string) => (
@@ -300,7 +322,7 @@ function CuaDriverSection({
           </span>
         }
         description="Lets agents read, click and type in other apps, including windows behind the one you are using."
-        status={cua.running && granted ? "Ready for agents." : undefined}
+        status={cua.running && granted && !cua.diagnostics?.inactive && !cua.diagnostics?.incompatible ? msg("Ready for agents.", "에이전트가 사용할 수 있습니다.") : undefined}
         control={
           !cua.installed
             ? button("cua-install", "Install", "Installing…")
@@ -323,6 +345,18 @@ function CuaDriverSection({
             description="Starts with Rubato. Agents can't use it while it is off."
             control={cua.running ? null : button("cua-start", "Start", "Starting…")}
           />
+          {cua.diagnostics ? (
+            <SettingsRow
+              title={msg("Cua Driver health", "Cua Driver 상태")}
+              description={cua.diagnostics.duplicate ? msg("macOS may start another copy. Repair removes duplicate launch registrations, not files.", "macOS가 다른 사본을 실행할 수 있습니다. 복구하면 중복된 실행 등록만 정리하고 파일은 그대로 둡니다.")
+                : cua.diagnostics.incompatible ? msg("Update Cua Driver to a compatible version.", "호환되는 버전으로 Cua Driver를 업데이트해 주세요.")
+                : cua.diagnostics.inactive ? msg("Check the active desktop session.", "사용 중인 데스크톱 세션을 확인해 주세요.")
+                : cua.diagnostics.bundleMismatch ? msg("Check the running app's registration.", "실행 중인 앱의 등록 상태를 확인해 주세요.")
+                : cua.diagnostics.captureVerified ? msg("Screen capture verified.", "화면 캡처를 확인했습니다.")
+                : msg("Direct capture was not verified. Accessibility control can still work.", "직접 캡처는 확인하지 못했습니다. 손쉬운 사용으로 제어할 수는 있습니다.")}
+              control={cua.diagnostics.duplicate ? button("cua-repair", msg("Repair…", "복구…"), msg("Checking…", "확인 중…")) : null}
+            />
+          ) : null}
           {isMac ? (
             <SettingsRow
               title={
@@ -339,8 +373,13 @@ function CuaDriverSection({
         </>
       ) : null}
       <SettingsRow
+        title={msg("Anonymous diagnostics", "익명 진단 정보")}
+        description={exportError ? msg("Could not export diagnostics. Check the connection.", "진단 정보를 저장하지 못했습니다. 연결을 확인해 주세요.") : msg("Save permission status and rounded usage only. No screen contents, paths or prompts.", "권한 상태와 반올림한 사용량만 저장합니다. 화면 내용, 경로, 프롬프트는 제외합니다.")}
+        control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>{msg("Save JSON", "JSON 저장")}</Button>}
+      />
+      <SettingsRow
         title="Task models & reasoning effort"
-        description="Configure Fast / Standard / Deep / Visual models and effort for computer_use in Settings › Models."
+        description="Choose browser and desktop models in Settings › Models."
         control={
           <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
             Open Models

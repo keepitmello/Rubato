@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -51,9 +51,9 @@ test("sessionStart increments autoOpenSeq and sessionStop finalizes state", asyn
     asideSessionId: "aside-xyz",
   });
   assert.equal(s2.autoOpenSeq, 2);
-  await svc.sessionStop({ id: "s-2", status: "stopped", killBackend: true });
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], ["aside", ["session", "stop", "aside-xyz"]]);
+  const denied = await svc.sessionStop({ id: "s-2", status: "stopped", killBackend: true });
+  assert.equal(denied.ok, false);
+  assert.equal(calls.length, 0);
   svc.dispose();
 });
 
@@ -273,10 +273,15 @@ test("AGY MCP browser_agent respects ego backend setting and notifies browser mi
 });
 
 test("workerOnly blocks idle personal Aside capture, excludes personal tabs, reaps stale sessions, and reads worker progress", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "rubato-mirror-guard-"));
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rubato-mirror-guard-")));
+  const id = "a".repeat(32);
+  const dir = path.join(home, ".rubato", "research", "inline", id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "job.json"), JSON.stringify({ id, dir, pid: process.pid, name: "browser_agent", backend: "aside" }));
   try {
     const seenScripts = [];
     const svc = createBrowserMirrorService({
+      env: { HOME: home },
       platform: "darwin",
       readSettings: () => ({ effectiveBackend: "aside" }),
       execFile: async (_cmd, args) => {
@@ -308,7 +313,7 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
 
     // Starting a worker session with pre-existing personal tabs excludes them from capture.
     svc.sessionStart({
-      id: "aside-worker-1",
+      id,
       backend: "aside",
       workerDir: dir,
       excludeTargetIds: ["personal-tab-1"],
@@ -343,6 +348,6 @@ test("workerOnly blocks idle personal Aside capture, excludes personal tabs, rea
     const rejected = svc.getWorkerProgress({ progressPath: "/etc/progress.jsonl" });
     assert.equal(rejected.ok, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });

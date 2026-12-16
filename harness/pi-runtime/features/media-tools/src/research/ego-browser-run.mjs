@@ -414,8 +414,10 @@ async function main() {
 		},
 	});
 
+	const shutdown = outcome.shutdownConfirmed === false ? { shutdownConfirmed: false, cleanupError: outcome.cleanupError } : {};
 	if (outcome.ok) {
 		finish({
+			...shutdown,
 			ok: true,
 			backend: "ego",
 			tier,
@@ -431,6 +433,7 @@ async function main() {
 		return;
 	}
 	fail(outcome.error || "ego browser worker failed.", {
+		...shutdown,
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
