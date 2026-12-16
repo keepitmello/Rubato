@@ -91,3 +91,32 @@ test('a replayed tool call attaches to its existing desktop receipt instead of s
 	assert.equal(second.existing, true);
 	assert.equal(starts, 1);
 });
+
+test('main-process mailbox stops the real worker watch without renderer or bridge', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const { watchWorkerStop } = await import('./src/research/worker-control.mjs');
+	const result = await withDesktop({ root, dir, timeoutMs: 3000, call: async () => ({}) }, session =>
+		new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error('stop not forwarded')), 1500);
+			const off = watchWorkerStop(dir, () => {
+				off();
+				clearTimeout(timer);
+				resolve({ ok: false, stopped: true });
+			});
+			const mailbox = join(root, 'desktop-workers', session);
+			assert.equal(JSON.parse(readFileSync(mailbox + '.json')).pid, process.pid);
+			writeFileSync(mailbox + '.stop', '');
+		}));
+	assert.equal(result.stopped, true);
+	assert.equal(result.delivery_uncertain, true);
+});
+
+test('a surviving orphan child fences new launches without killing processes by stored PID', async t => {
+	const root = fixture(t), dir = fixture(t), calls = [];
+	const ledger = join(root, 'desktop-owner.json');
+	writeFileSync(ledger, JSON.stringify({ session: 'rubato-' + 'a'.repeat(32), child: process.pid }));
+	await assert.rejects(withDesktop({ root, dir, timeoutMs: 3000, call: async name => calls.push(name) },
+		() => assert.fail('must not start')), /still running/);
+	assert.deepEqual(calls, ['health_report', 'end_session']);
+	assert.ok(existsSync(ledger));
+});

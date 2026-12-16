@@ -804,14 +804,16 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
 			if (name === BROWSER_AGENT && notifyMirror) {
-				await notifyMirror("session-start", {
+				// Observe cancellation immediately, even while the local bridge is slow.
+				await Promise.race([outcome, notifyMirror("session-start", {
 					id,
 					backend: job.backend ?? "aside",
 					prompt: typeof params?.prompt === "string" ? params.prompt : "",
 					workerDir: dir,
 					...(job.pid ? { workerPid: job.pid } : {}),
 					...(job.backend === "aside" ? { snapshotTabs: true } : {}),
-				});
+				})]);
+				if (!waiters.has(id)) return outcome;
 			}
 			jobs.set(id, job);
 			watch();

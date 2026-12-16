@@ -19,10 +19,17 @@ export function saveWorkerResult(dir, result) {
 	renameSync(`${path}.tmp`, path);
 }
 
+export function requestWorkerStop(dir) {
+	const files = workerFiles(dir);
+	if (existsSync(files.result)) return;
+	try { writeFileSync(files.stop, "", { mode: 0o600, flag: "wx" }); }
+	catch (error) { if (error.code !== "EEXIST") throw error; }
+}
+
 export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 	const files = workerFiles(dir);
 	signal?.throwIfAborted();
-	if (!existsSync(files.result)) writeFileSync(files.stop, "", { mode: 0o600 });
+	requestWorkerStop(dir);
 	const deadline = Date.now() + timeoutMs;
 	while (!existsSync(files.result)) {
 		if (Date.now() >= deadline) throw new Error("Worker stop is not confirmed. Do not take over its UI yet.");

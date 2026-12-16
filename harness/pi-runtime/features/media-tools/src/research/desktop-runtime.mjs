@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { driverHealth } from "./cua-health.mjs";
-import { watchWorkerStop, workerFiles } from "./worker-control.mjs";
+import { requestWorkerStop, watchWorkerStop, workerFiles } from "./worker-control.mjs";
 
 export async function acquireDesktopLease({ lockPath, signal, onWaiting, loadSQLite = () => import("node:sqlite") }) {
 	const { DatabaseSync } = await loadSQLite();
@@ -59,6 +59,21 @@ export const uncertainResult = (detail) => ({ ok: false, code: "delivery_uncerta
 
 export async function withDesktop({ root, dir, timeoutMs, call }, run) {
 	mkdirSync(root, { recursive: true, mode: 0o700 });
+	// Register before queuing: emergency Stop covers the active worker AND waiters.
+	// The tray never receives a job path or a command, just an opaque mailbox name.
+	const session = "rubato-" + randomUUID().replaceAll("-", "");
+	const registry = join(root, "desktop-workers");
+	mkdirSync(registry, { recursive: true, mode: 0o700 });
+	const entry = join(registry, session + ".json");
+	const interrupt = join(registry, session + ".stop");
+	savePrivateJson(entry, { pid: process.pid });
+	const forwardStop = () => {
+		if (!existsSync(interrupt)) return;
+		try { requestWorkerStop(dir); }
+		catch { process.emit("SIGTERM", "SIGTERM"); }
+	};
+	const timer = setInterval(forwardStop, 50);
+	timer.unref();
 	const stop = new AbortController();
 	const cancel = () => stop.abort(new Error("Desktop worker stopped"));
 	const unwatch = watchWorkerStop(dir, cancel);
@@ -66,23 +81,26 @@ export async function withDesktop({ root, dir, timeoutMs, call }, run) {
 	process.once("SIGINT", cancel);
 	const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]);
 	const ledger = join(root, "desktop-owner.json");
-	const session = "rubato-" + randomUUID().replaceAll("-", "");
 	const pending = join(dir, "desktop-pending");
 	const files = workerFiles(dir);
 	let lease, owned = false, started = false, result;
 	try {
 		lease = await acquireDesktopLease({ lockPath: join(root, "desktop.sqlite"), signal });
 		if (existsSync(pending)) return uncertainResult();
+		forwardStop();
+		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
 		const health = driverHealth(await call("health_report", {}));
 		if (health.incompatible || health.inactive) throw new Error("Cua Driver needs a compatible, active desktop session");
 		if (health.accessibilityDenied) throw new Error("Grant Cua Driver Accessibility in Settings > Permissions");
 		const previous = recoverOwner(ledger);
 		if (previous) {
+			// Revoke the orphan's public session even if its detached provider survived.
+			// Do not release a new task onto that desktop until the provider exits.
+			await call("end_session", { session: previous.session });
 			if (Number.isSafeInteger(previous.child) && previous.child > 0) {
 				try { process.kill(previous.child, 0); throw new Error("Previous desktop worker is still running"); }
 				catch (error) { if (error.code !== "ESRCH") throw error; }
 			}
-			await call("end_session", { session: previous.session });
 			rmSync(ledger);
 		}
 		signal.throwIfAborted();
@@ -92,6 +110,7 @@ export async function withDesktop({ root, dir, timeoutMs, call }, run) {
 		owned = true;
 		await call("start_session", { session, ...(process.platform === "darwin" && { cursor_badge: { show_session_label: false } }) });
 		signal.throwIfAborted();
+		forwardStop();
 		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
 		writeFileSync(pending, session, { flag: "wx", mode: 0o600 });
 		started = true;
@@ -125,9 +144,12 @@ export async function withDesktop({ root, dir, timeoutMs, call }, run) {
 			}
 		} finally {
 			lease?.release();
+			clearInterval(timer);
 			unwatch();
 			process.off("SIGTERM", cancel);
 			process.off("SIGINT", cancel);
+			rmSync(entry, { force: true });
+			rmSync(interrupt, { force: true });
 		}
 	}
 	return result;

@@ -554,6 +554,43 @@ export function createBrowserMirrorService({
     };
   }
 
+  // Desktop jobs have a durable job.json, unlike the browser mirror's in-memory
+  // registrations. Verify it against the canonical conversation tree on every request.
+  function desktop(progressPath) {
+    try {
+      if (typeof progressPath !== "string" || !path.isAbsolute(progressPath) || path.basename(progressPath) !== "progress.jsonl" ||
+          progressPath.split(process.platform === "win32" ? /[\\/]/ : path.sep).some(part => part === ".." || part === ".")) return null;
+      const home = realpathSync(env.HOME ?? env.USERPROFILE ?? os.homedir());
+      const file = realpathSync(progressPath);
+      const dir = path.dirname(file);
+      const session = path.dirname(path.dirname(dir));
+      const agent = path.join(home, ".rubato-pi", "agent");
+      if (path.relative(path.resolve(progressPath), file) || path.basename(path.dirname(dir)) !== "research" ||
+          !path.basename(session).endsWith("-artifacts") || !["sessions", "agy-bridge-sessions"].some(name => {
+            const relative = path.relative(path.join(agent, name), session);
+            return relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
+          })) return null;
+      const files = workerFiles(dir);
+      const record = path.join(dir, "job.json");
+      for (const candidate of [record, files.progress, files.result, files.stop, path.join(dir, "final.json")]) {
+        if (existsSync(candidate) && !lstatSync(candidate).isFile()) return null;
+      }
+      const job = JSON.parse(readFileSync(record, "utf8"));
+      if (job.name !== "computer_use" || job.backend !== "cua" || job.id !== path.basename(dir) ||
+          !/^[a-f0-9-]{32,36}$/i.test(job.id) || path.relative(job.dir, dir) || realpathSync(job.dir) !== dir) return null;
+      return { dir, live: isPidAlive(job.pid) && !existsSync(files.result) && !existsSync(path.join(dir, "final.json")) };
+    } catch { return null; }
+  }
+
+  async function stopDesktopWorker({ progressPath } = {}) {
+    const job = desktop(progressPath);
+    if (!job?.live) return { ok: false, error: "No active desktop job at this path." };
+    try {
+      const receipt = await stopWorkerFn(job.dir);
+      return { ok: true, stopped: receipt?.stopped === true };
+    } catch { return { ok: false, error: "Desktop stop was not confirmed." }; }
+  }
+
   function getWorkerProgress(input = {}) {
     const rawPath = typeof input.progressPath === "string" ? input.progressPath.trim() : "";
     if (!rawPath || !path.isAbsolute(rawPath) || path.basename(rawPath) !== "progress.jsonl") {
@@ -572,7 +609,7 @@ export function createBrowserMirrorService({
       return { ok: false, steps: [], done: false, error: "Unreadable progress path." };
     }
     const resolvedDir = path.dirname(canonicalFile);
-    const home = os.homedir();
+    const home = env.HOME ?? env.USERPROFILE ?? os.homedir();
     const registeredDirs = new Set(
       [...sessions.values()]
         .map((s) => s.workerDir)
@@ -587,6 +624,16 @@ export function createBrowserMirrorService({
       || allowedRoots.some((root) => resolvedDir === root || resolvedDir.startsWith(root + path.sep));
     if (!isAllowed) {
       return { ok: false, steps: [], done: false, error: "Progress path outside allowed directories." };
+    }
+    const jobPath = path.join(resolvedDir, "job.json");
+    if (existsSync(jobPath)) {
+      try {
+        if (!lstatSync(jobPath).isFile()) throw new Error();
+        const job = JSON.parse(readFileSync(jobPath, "utf8"));
+        if ((job.name === "computer_use" || job.backend === "cua") && !desktop(rawPath)) {
+          return { ok: false, steps: [], done: false, error: "Invalid desktop worker path." };
+        }
+      } catch { return { ok: false, steps: [], done: false, error: "Invalid worker record." }; }
     }
     const steps = readWorkerProgressSteps(resolvedDir, 24);
     const resultPath = workerFiles(resolvedDir).result;
@@ -922,6 +969,7 @@ export function createBrowserMirrorService({
     sessionStop,
     getStatus,
     getWorkerProgress,
+    stopDesktopWorker,
     captureFrame,
     sendInput,
     startRecording,
