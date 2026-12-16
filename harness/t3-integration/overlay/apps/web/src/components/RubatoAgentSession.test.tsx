@@ -1,9 +1,14 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentId, ServerProviderModel } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { AGY_CHILD_MODEL_SLUGS, agyChildEffortLevels } from "@t3tools/shared/rubatoAgentTranscript";
+import {
+  AGY_CHILD_MODEL_SLUGS, agyChildEffortLevels, type AgentHierarchy, type AgentTranscript,
+} from "@t3tools/shared/rubatoAgentTranscript";
 import { messageAgent, setAgentModel, stopAgent } from "../state/rubatoAgents";
 import { postRubato } from "../state/rubatoHttp";
 import { agentModelChoices, agentModelSwitch, RubatoAgentSession } from "./RubatoAgentSession";
@@ -21,6 +26,72 @@ const target = { environmentId: "env" as EnvironmentId, threadId: "thread-1", cw
 const agent = memberLaunchAgent({ id: target.taskId, task: "Review Q1-Q5", model: null, status: "running" });
 
 describe("RubatoAgentSession", () => {
+  it("jumps to the parent, wraps siblings and checks the current task in the full work flow", async () => {
+    const hierarchy: AgentHierarchy = {
+      currentId: "a",
+      nodes: [
+        { id: "home", parentId: null, kind: "companion", label: "Segno", threadId: "home-thread" },
+        { id: "lead", parentId: "home", kind: "lead", label: "Lead" },
+        { id: "parent", parentId: "lead", kind: "agent", taskId: "st_owner", label: "Mina", role: "owner" },
+        { id: "a", parentId: "parent", kind: "agent", taskId: target.taskId, label: "Review", status: "running" },
+        { id: "b", parentId: "parent", kind: "agent", taskId: "st_b", label: "Audit" },
+        { id: "deep", parentId: "a", kind: "agent", taskId: "st_deep", label: "Check details" },
+      ],
+    };
+    const answer: AgentTranscript = {
+      found: true, version: "v1", controllable: false, hierarchy,
+      contextUsage: { usedTokens: 7300, contextWindow: 10000, percent: 73 },
+    };
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const select = vi.fn();
+    const render = async (updatedAt: string, response: AgentTranscript) => {
+      vi.mocked(postRubato).mockResolvedValue(response);
+      await act(async () => root.render(
+        <RubatoAgentSession target={target} agent={{ ...agent, updatedAt }} onBack={vi.fn()} onSelectNode={select} />,
+      ));
+    };
+    const button = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    try {
+      await render("first", answer);
+      expect(host.textContent).toContain("MinaReview");
+      expect(host.textContent).toContain("1/2");
+      expect(host.textContent).not.toMatch(/context usage|73%|7,?300/i);
+      act(() => host.querySelector<HTMLButtonElement>('button[title="Mina"]')!.click());
+      expect(select).toHaveBeenLastCalledWith(hierarchy.nodes[2]);
+      act(() => button("Previous sibling").click());
+      act(() => button("Next sibling").click());
+      expect(select.mock.calls.slice(1)).toEqual([[hierarchy.nodes[4]], [hierarchy.nodes[4]]]);
+      await act(async () => button("Work flow").click());
+      const rows = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[title]')];
+      expect(rows.map((row) => row.title)).toEqual(["Segno", "Lead", "Mina", "Review", "Check details", "Audit"]);
+      expect(rows.filter((row) => row.getAttribute("aria-current") === "true")).toEqual([rows[3]]);
+      expect(rows[3]!.querySelector("svg")).not.toBeNull();
+      await act(async () => rows[4]!.click());
+      expect(select).toHaveBeenLastCalledWith(hierarchy.nodes[5]);
+      expect(button("Work flow").getAttribute("aria-expanded")).not.toBe("true");
+
+      // Tree changes are not tied to file changes. Omission preserves it, explicit null clears it.
+      const same = { found: true, version: answer.version, controllable: false, unchanged: true };
+      await render("second", same);
+      expect(host.textContent).toContain("1/2");
+      await render("third", { ...same, hierarchy: { ...hierarchy, nodes: hierarchy.nodes.filter((n) => n.id !== "b") } });
+      expect(button("Next sibling")).toBeNull();
+      expect(button("Work flow")).not.toBeNull();
+      await render("fourth", { ...same, hierarchy: null });
+      expect(button("Work flow")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.mocked(postRubato).mockReset();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opens on the header and a way back, and reads before it offers controls", () => {
     const html = renderToStaticMarkup(
       <RubatoAgentSession

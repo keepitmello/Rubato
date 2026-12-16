@@ -6,16 +6,19 @@ import {
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AgentContextUsage } from "@t3tools/shared/rubatoAgentTranscript";
 import * as Option from "effect/Option";
 import { useMemo } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentThread } from "../../state/threads";
 import { rubatoCacheIsCold, type RubatoCacheSnapshot } from "./coldCacheGuard";
 import {
+  formatActiveCount,
   getContextRingImageSource,
   normalizeRingDisplayPercent,
   type ContextRingImageSource,
@@ -30,32 +33,37 @@ export interface ContextRingNativeIcon {
   readonly tinted: false;
 }
 
-function useContextRingAppearance(input: {
+interface ContextRingInput {
   readonly environmentId: string | null | undefined;
   readonly threadId: string | null | undefined;
+  /** null is an agent with no reading yet. Only undefined means to read the thread. */
+  readonly usage?: AgentContextUsage | null;
   readonly cold?: boolean;
   readonly cache?: RubatoCacheSnapshot | null;
+  readonly activeCount?: number;
   readonly accessibilityLabel: string;
-}) {
+}
+
+function useContextRingAppearance(input: ContextRingInput) {
+  const readThread = input.usage === undefined;
   const projection = Option.getOrNull(
     useEnvironmentThread(
-      (input.environmentId || null) as EnvironmentId | null,
-      (input.threadId || null) as ThreadId | null,
+      readThread ? (input.environmentId || null) as EnvironmentId | null : null,
+      readThread ? (input.threadId || null) as ThreadId | null : null,
     ).data,
   );
   const provider = projection?.providerThreads.find(
     ({ id }) => id === projection.thread.activeProviderThreadId,
   );
-  const usage = deriveLatestContextWindowSnapshot(
+  const usage = readThread ? deriveLatestContextWindowSnapshot(
     projection?.visibleTurnItems ?? [],
     latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, provider),
     provider,
-  );
-  const rawPercent =
-    usage?.usedPercentage ??
-    (usage?.maxTokens && usage.usedTokens !== null
-      ? (usage.usedTokens / usage.maxTokens) * 100
-      : 0);
+  ) : null;
+  const rawPercent = readThread
+    ? usage?.usedPercentage ?? (usage?.maxTokens && usage.usedTokens !== null
+        ? (usage.usedTokens / usage.maxTokens) * 100 : 0)
+    : input.usage?.percent ?? 0;
   const clampedPercent = Math.max(0, Math.min(100, Number.isFinite(rawPercent) ? rawPercent : 0));
   // Keep a small visible arc once tokens are non-zero so low-usage sessions do not look empty.
   const displayPercent = normalizeRingDisplayPercent(clampedPercent);
@@ -70,56 +78,51 @@ function useContextRingAppearance(input: {
       ? `${input.accessibilityLabel}, ${Math.round(clampedPercent)}%`
       : input.accessibilityLabel;
 
-  return { displayPercent, ringColor, trackColor, accessibilityLabel };
+  const countColor = cold ? ringColor : theme["--color-primary"];
+  return { displayPercent, ringColor, trackColor, countColor, accessibilityLabel };
 }
 
 /**
  * Returns a native Toolbar.Button image icon + label for iOS so the header context ring
  * uses a real UIBarButtonItem(primaryAction:) instead of a Toolbar.Custom Pressable.
  */
-export function useRubatoContextRingIcon(input: {
-  readonly environmentId: string | null | undefined;
-  readonly threadId: string | null | undefined;
-  readonly cold?: boolean;
-  readonly cache?: RubatoCacheSnapshot | null;
+export function useRubatoContextRingIcon(input: ContextRingInput): {
+  readonly icon: ContextRingNativeIcon;
   readonly accessibilityLabel: string;
-}): { readonly icon: ContextRingNativeIcon; readonly accessibilityLabel: string } {
-  const { displayPercent, ringColor, trackColor, accessibilityLabel } =
+} {
+  const { displayPercent, ringColor, trackColor, countColor, accessibilityLabel } =
     useContextRingAppearance(input);
   const icon = useMemo<ContextRingNativeIcon>(
     () => ({
       type: "image",
-      source: getContextRingImageSource(displayPercent, ringColor, trackColor),
+      source: getContextRingImageSource(displayPercent, ringColor, trackColor, input.activeCount, countColor),
       tinted: false,
     }),
-    [displayPercent, ringColor, trackColor],
+    [displayPercent, ringColor, trackColor, input.activeCount, countColor],
   );
   return { icon, accessibilityLabel };
 }
 
-export function RubatoContextRingButton(props: {
+export function RubatoContextRingButton(props: ContextRingInput & {
   readonly environmentId: string;
   readonly threadId: string;
-  readonly cold?: boolean;
-  readonly cache?: RubatoCacheSnapshot | null;
-  readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
   const { displayPercent, ringColor, trackColor, accessibilityLabel } =
     useContextRingAppearance(props);
   const dashOffset = CIRCUMFERENCE * (1 - displayPercent / 100);
+  const count = formatActiveCount(props.activeCount);
 
-  const button = (
-    <View className="size-9 items-center justify-center">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-        disabled={props.disabled}
-        onPress={props.onPress}
-        className="size-9 items-center justify-center active:opacity-60"
-      >
-        <Svg width={20} height={20} viewBox="0 0 24 24">
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="h-9 min-w-9 flex-row items-center justify-center gap-1 px-1.5 active:opacity-60"
+    >
+      <Svg width={20} height={20} viewBox="0 0 24 24">
         <Circle
           cx={12}
           cy={12}
@@ -142,10 +145,8 @@ export function RubatoContextRingButton(props: {
             transform="rotate(-90 12 12)"
           />
         ) : null}
-        </Svg>
-      </Pressable>
-    </View>
+      </Svg>
+      {count ? <Text className="text-xs font-semibold text-primary tabular-nums">{count}</Text> : null}
+    </Pressable>
   );
-
-  return button;
 }

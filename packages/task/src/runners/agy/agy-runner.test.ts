@@ -26,7 +26,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; compact?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -104,6 +104,16 @@ rl.on("line", (line) => {
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ${!!options.textAroundTool} ? "Done!" : "Reply(" + text + "): " + msg.result.outcome.optionId } },
       },
     });
+    for (const [used, size] of [[0, 1000], ["2", 1000], [12, -1], [45, 1000]]) {
+      send({ jsonrpc: "2.0", method: "session/update",
+        params: { sessionId: "sess-1", update: { sessionUpdate: "usage_update", used, size } } });
+    }
+    if (${!!options.compact}) {
+      for (const sessionId of ["old", "sess-1"]) {
+        send({ jsonrpc: "2.0", method: "session/update",
+          params: { sessionId, update: { sessionUpdate: "compaction_update", summary: "Earlier work" } } });
+      }
+    }
     send({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
     return;
   }
@@ -411,6 +421,30 @@ test("agyToolName reads Rubato's MCP tools by their own name", () => {
 })
 
 describe("createAgyManagedRunner", () => {
+  test("a restarted ACP child appends a new session header and records only its own compaction", async () => {
+    const fake = makeFakeAgy({ compact: true })
+    const spec = makeSpec(fake.cwd)
+    mkdirSync(spec.stateDir, { recursive: true })
+    const file = path.join(spec.stateDir, AGY_TRANSCRIPT_FILE)
+    const history = [{ type: "session", id: "old" }, { type: "usage", used: 990, size: 1000 }]
+    writeFileSync(file, history.map((entry) => JSON.stringify(entry)).join("\n") + "\n")
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const handle = await runner.start(spec)
+    try {
+      await handle.waitForOutcome()
+      const entries = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      expect(entries.slice(0, history.length)).toEqual(history)
+      expect(entries[history.length]).toEqual({
+        type: "session", version: 3, id: "sess-1", cwd: fake.cwd, timestamp: expect.any(String),
+      })
+      expect(entries.filter((entry) => entry.type === "compaction")).toEqual([
+        { type: "compaction", summary: "Earlier work", timestamp: expect.any(String) },
+      ])
+    } finally {
+      await handle.dispose()
+    }
+  })
+
   test("an AGY quota notice is not reported as completed work", async () => {
     const fake = makeFakeAgy({ quota: true })
     const runner = createAgyManagedRunner({
@@ -491,7 +525,11 @@ describe("createAgyManagedRunner", () => {
     // the Agents panel can read an AGY child like any other (agy-transcript.ts).
     const lines = readFileSync(path.join(fake.cwd, ".state", AGY_TRANSCRIPT_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line))
     expect(lines[0]).toMatchObject({ type: "session", id: "sess-1", cwd: fake.cwd })
-    const messages = lines.slice(1).map((entry) => entry.message)
+    expect(lines.filter((entry) => entry.type === "usage")).toEqual([
+      { type: "usage", used: 12, timestamp: expect.any(String) },
+      { type: "usage", used: 45, size: 1000, timestamp: expect.any(String) },
+    ])
+    const messages = lines.filter((entry) => entry.type === "message").map((entry) => entry.message)
     expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult", "assistant", "user", "assistant"])
     expect(messages[0].content).toEqual([{ type: "text", text: "Review this change" }])
     expect(messages[1]).toMatchObject({ stopReason: "toolUse", content: [{ type: "toolCall", id: "tc-1", name: "read_file" }] })

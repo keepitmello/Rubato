@@ -72,6 +72,7 @@ export const mobileCompanionOverlays = [
   `${companions}/AgentModelMark.tsx`,
   `${companions}/AgentConversationScreen.tsx`,
   `${companions}/AgentConversationScreen.test.tsx`,
+  `${companions}/agentHierarchyMenu.ts`,
   `${companions}/AgentModelSheet.tsx`,
   `${companions}/sessionActivity.ts`,
   `${companions}/sessionModelLabel.ts`,
@@ -132,12 +133,17 @@ export const mobileCompanionEdits = {
   ],
   'apps/mobile/src/features/threads/ThreadHeader.tsx': [
     ['import { useGT, useMessages } from "gt-react-native";\n',
-      'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";\n'],
+      'import { Keyboard, Platform } from "react-native";\nimport { useNavigation } from "@react-navigation/native";\nimport { Toolbar } from "../../components/ui/Toolbar";\nimport { openSessionActivity } from "../companions/sessionActivityNavigation";\nimport { buildWorkFlowMenu, navigateToHierarchyNode } from "../companions/agentHierarchyMenu";\nimport { agentInProgress, useSessionActivity } from "../companions/sessionActivity";\nimport { phoneLocale } from "../companions/copy";\nimport { rubatoCacheIsCold } from "../rubato-cache/coldCacheGuard";\nimport { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";\n'],
     ['  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);\n',
       `  const navigation = useNavigation();
   const { threadId } = props.gitControls;
   const showActivity = !props.draft && Boolean(environmentId && threadId);
-  const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined);
+  const activity = useSessionActivity(showActivity ? environmentId : undefined, showActivity ? threadId : undefined, props.cwd);
+  const source = { environmentId, rootThreadId: threadId, cwd: props.cwd, hierarchy: activity?.hierarchy };
+  const workFlowMenu = buildWorkFlowMenu({
+    ...source,
+    onJump: (node) => navigateToHierarchyNode(navigation, { ...source, node }),
+  });
   const count = activity?.agents?.filter(agentInProgress).length ?? 0;
   const label = phoneLocale().startsWith("ko") ? "활동" : "Activity";
   const cacheCold = rubatoCacheIsCold(activity?.cache, Date.now());
@@ -146,6 +152,7 @@ export const mobileCompanionEdits = {
     environmentId: showActivity ? environmentId : null,
     threadId: showActivity ? threadId : null,
     cold: cacheCold,
+    activeCount: count,
     accessibilityLabel: ringLabel,
   });
   const openActivity = () => {
@@ -168,6 +175,7 @@ export const mobileCompanionEdits = {
         environmentId={environmentId}
         threadId={threadId}
         cold={cacheCold}
+        activeCount={count}
         accessibilityLabel={ringLabel}
         onPress={openActivity}
       />
@@ -176,7 +184,7 @@ export const mobileCompanionEdits = {
   const tools = terminalMenu && threadMenu && showActivity
     ? { ...terminalMenu, items: [...terminalMenu.items, { id: "rubato-git", title: threadMenu.title, items: threadMenu.items }] }
     : terminalMenu;
-  const menus = [tools === terminalMenu ? threadMenu : null, tools].filter((menu): menu is AppBarMenu => menu != null);
+  const menus = [workFlowMenu, tools === terminalMenu ? threadMenu : null, tools].filter((menu): menu is AppBarMenu => menu != null);
 `, 'replace'],
     ['      menus={menus}\n', '      menus={menus}\n      trailing={contextRingTrailing}\n', 'replace'],
   ],

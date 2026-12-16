@@ -8,7 +8,7 @@ import { liveBridge } from '../bridge.mjs';
 import { readChildTranscript, taskStateDir, TASK_ID, writingItems } from './transcript.mjs';
 import { defaultAgentControlDir, postAgentControl, readAgentControlEndpoint } from './control-registry.mjs';
 import { defaultAgySpeedStateDir } from '../agy-speed.mjs';
-import { readAgyControlEndpoint } from '../session-state.mjs';
+import { createSessionStateService, readAgyControlEndpoint } from '../session-state.mjs';
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -46,9 +46,28 @@ function controlResult(request, outcome) {
   };
 }
 
-function transcriptResult(transcript, control, message, controllable = Boolean(control?.controllable)) {
-  const writing = writingItems(message);
-  return { ...transcript, ...(writing.length ? { writing } : {}), controllable, ...(control ? { control } : {}) };
+async function contextUsageOf(usage, control, cwd, bridge, windows) {
+  const usedTokens = usage?.usedTokens;
+  if (!Number.isFinite(usedTokens) || usedTokens <= 0) return null;
+  let contextWindow = usage.contextWindow;
+  if (!(contextWindow > 0)) {
+    const model = usage.model?.includes('/') ? usage.model
+      : usage.provider && usage.model ? `${usage.provider}/${usage.model}` : control?.model;
+    if (!model) return null;
+    const key = JSON.stringify([cwd, model]);
+    const cached = windows.get(key);
+    if (cached?.expires > Date.now()) contextWindow = cached.value;
+    else {
+      try {
+        contextWindow = await bridge()?.resolveUsageWindow?.({ usageModel: model, session: { model, cwd } }, []);
+      } catch { contextWindow = undefined; }
+      // A missing catalogue may be temporary. Don't retry it on every live poll.
+      windows.set(key, { value: contextWindow, expires: Date.now() + (contextWindow > 0 ? 300_000 : 10_000) });
+      if (windows.size > 256) windows.delete(windows.keys().next().value);
+    }
+  }
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return null;
+  return { usedTokens, contextWindow, percent: Math.min(100, Math.round((usedTokens / contextWindow) * 1000) / 10) };
 }
 
 async function readTaskRecord(stateDir, taskId) {
@@ -77,7 +96,7 @@ function legacyParent(record, endpoint, threadId, bridge, agyStateDir) {
   const live = bridge();
   const sessionId = live?.agentParentSessionId?.(threadId) || root || threadId;
   if (parent && parent !== sessionId) return null;
-  if (live?.controlsAgents(threadId)) return { live };
+  if (live?.controlsAgents?.(threadId)) return { live };
   const agy = readAgyControlEndpoint(agyStateDir, threadId);
   return agy ? { agy } : { providerMissing: !live };
 }
@@ -99,6 +118,8 @@ export function createAgentsService({
   controlDir = defaultAgentControlDir(),
   resolveStateDir = taskStateDir,
 } = {}) {
+  const windows = new Map();
+  const sessions = createSessionStateService({ bridge, agySpeedDir: agyStateDir });
   return {
     async handle(action, input) {
       const request = controlRequest(action, input);
@@ -110,21 +131,30 @@ export function createAgentsService({
       const stateDir = cwd ? await resolveStateDir(cwd) : null;
       // Ask for the writing after reading the file so a finished message cannot appear in both.
       const transcript = action === 'transcript' ? await read({ cwd, taskId, version: input.version, stateDir }) : null;
+      const finishTranscript = async (control, message, controllable = Boolean(control?.controllable)) => {
+        const { lastUsage, ...body } = transcript;
+        const writing = writingItems(message);
+        const [contextUsage, hierarchy] = await Promise.all([
+          contextUsageOf(lastUsage, control, cwd, bridge, windows),
+          sessions.hierarchy(threadId, { cwd, stateDir, currentTaskId: taskId }),
+        ]);
+        return { ...body, contextUsage, hierarchy, ...(writing.length ? { writing } : {}), controllable, ...(control ? { control } : {}) };
+      };
       const endpoint = readAgentControlEndpoint(controlDir, stateDir, taskId, { cwd });
       if (endpoint) {
         const answer = await askParent(endpoint, request);
         if (answer) {
           if (!transcript) return controlResult(request, answer);
-          if (answer.state) return transcriptResult(transcript, answer.state, input.live === true ? answer.message : null);
+          if (answer.state) return finishTranscript(answer.state, input.live === true ? answer.message : null);
           const fallback = await readTaskRecord(stateDir, taskId);
-          return transcriptResult(transcript, diskControl(fallback), null, false);
+          return finishTranscript(diskControl(fallback), null, false);
         }
       }
 
       const record = await readTaskRecord(stateDir, taskId);
       const { live, agy, providerMissing } = legacyParent(record, endpoint, threadId, bridge, agyStateDir) ?? {};
       if (!live && !agy) {
-        if (transcript) return transcriptResult(transcript, diskControl(record));
+        if (transcript) return finishTranscript(diskControl(record));
         if (providerMissing) throw fail(503, 'unavailable', 'The Rubato provider is not running.');
         throw fail(409, 'unavailable', "This agent's parent session is not running.");
       }
@@ -137,13 +167,13 @@ export function createAgentsService({
         } catch (error) {
           // Pre-registry engines may only support task_live_message or /agents/writing.
           if (agy && (error.status === 401 || error.status === 403 || error.cause?.code === 'ECONNREFUSED')) {
-            return transcriptResult(transcript, diskControl(record));
+            return finishTranscript(diskControl(record));
           }
         }
-        if (answer?.state) return transcriptResult(transcript, answer.state, input.live === true ? answer.message : null);
-        if (REFUSED.has(answer?.kind)) return transcriptResult(transcript, diskControl(record));
+        if (answer?.state) return finishTranscript(answer.state, input.live === true ? answer.message : null);
+        if (REFUSED.has(answer?.kind)) return finishTranscript(diskControl(record));
         const message = input.live !== true ? null : live ? await live.childWriting?.(threadId, taskId) : answer?.message;
-        return transcriptResult(transcript, diskControl(record, true), message, true);
+        return finishTranscript(diskControl(record, true), message, true);
       }
       if (agy) return controlResult(request, await postAgentControl(agy, request, '/agents/control'));
       if (action === 'setModel') {

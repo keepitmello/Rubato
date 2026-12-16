@@ -1,10 +1,17 @@
+// @vitest-environment jsdom
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { deriveAgentPanelModel, type RubatoSubagent as RuntimeSubagent } from "./rubatoAgentPanelModel";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-// The thread's timeline pulls in the diff worker, which a node test cannot load.
-vi.mock("./chat/MessagesTimeline", () => ({ MessagesTimeline: () => null }));
+// Exercise the panel's real selection store without mounting the timeline or its diff worker.
+vi.mock("./RubatoAgentSession", () => ({ RubatoAgentSession: vi.fn(() => null) }));
 
+import { setOpenedInPanel, usePanelViewStore } from "../rubatoPanelViews";
+import { RubatoAgentSession } from "./RubatoAgentSession";
 import {
   RubatoAgentsPanel,
   AgentSessionHeader,
@@ -66,6 +73,61 @@ function render(agents: RuntimeSubagent[]): string {
 const textOf = (html: string) => html.replace(/<[^>]*>/g, "");
 
 describe("RubatoAgentsPanel", () => {
+  it("replaces the open agent across depths and returns to the same list on Lead", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const prevGetAnimations = Element.prototype.getAnimations;
+    if (!prevGetAnimations) Element.prototype.getAnimations = () => [];
+    const environmentId = EnvironmentId.make("local");
+    const threadId = ThreadId.make("lead-thread");
+    const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+    const model = deriveAgentPanelModel({ agents: [
+      agent({ id: "st_a", label: "First" }), agent({ id: "st_b", label: "Second" }),
+    ] });
+    const onOpenThread = vi.fn();
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const current = () => vi.mocked(RubatoAgentSession).mock.lastCall![0];
+    const opened = () => usePanelViewStore.getState().opened.agents[key];
+    try {
+      await act(async () => root.render(
+        <RubatoAgentsPanel model={model} environmentId={environmentId} threadId={threadId}
+          cwd="/p" onOpenThread={onOpenThread} />,
+      ));
+      const first = host.querySelector<HTMLButtonElement>('button[aria-label^="First:"]')!;
+      act(() => first.click());
+      expect(opened()).toBe("st_a");
+      act(() => current().onSelectNode!({
+        kind: "agent", id: "node-b", parentId: "lead", taskId: "st_b", label: "Old title",
+      }));
+      expect(opened()).toBe("st_b");
+      expect(current().agent.label).toBe("Second");
+      act(() => current().onSelectNode!({
+        kind: "agent", id: "node-c", parentId: "node-b", taskId: "st_deep",
+        label: "Audit links", model: "provider/model", effort: "high", status: "completed",
+      }));
+      expect(opened()).toBe("st_deep");
+      expect(current().target).toMatchObject({ threadId, taskId: "st_deep", cwd: "/p" });
+      expect(current().agent).toMatchObject({
+        label: "Audit links", model: "provider/model", effort: "high", status: "completed",
+      });
+      act(() => current().onSelectNode!({
+        kind: "companion", id: "home", parentId: null, label: "Segno", threadId: "home-thread",
+      }));
+      expect(onOpenThread).toHaveBeenCalledWith(ThreadId.make("home-thread"));
+      act(() => current().onSelectNode!({ kind: "lead", id: "lead", parentId: "home", label: "Lead" }));
+      expect(opened()).toBeUndefined();
+      expect(host.contains(first)).toBe(true);
+      expect(first.closest(".hidden")).toBeNull();
+      expect(host.textContent).not.toContain("Audit links");
+    } finally {
+      act(() => root.unmount());
+      setOpenedInPanel("agents", key, null);
+      vi.unstubAllGlobals();
+      if (!prevGetAnimations) delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+    }
+  });
+
   it("resolves out-of-order descendants by session or task, excluding other threads and folders", () => {
     const model = deriveAgentPanelModel({ agents: [agent({ id: "st_owner" })] });
     const group = (task: string | null, session: string, child: string, cwd = "/p"): BoardGroup => {

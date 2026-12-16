@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fs, { appendFile, mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { briefOf, readChildTranscript, taskStateDir, transcriptItems } from '../src/agents/transcript.mjs';
+import { buildAgentHierarchy } from '../src/agents/hierarchy.mjs';
 import { buildEnvelope } from '../../pi-runtime/features/session-link/message.mjs';
 import { createAgentsService, handleAgentsRequest } from '../src/agents/service.mjs';
 import { defaultAgentControlDir, readAgentControlEndpoint } from '../src/agents/control-registry.mjs';
 import { toolPresentation } from '../src/events.mjs';
-import { writeAgyControlEndpoint } from '../src/session-state.mjs';
+import { createSessionStateService, handleSessionStateRequest, writeAgyControlEndpoint } from '../src/session-state.mjs';
+import { RubatoPiBridge } from '../src/bridge.mjs';
 import { createServer } from 'node:http';
 
 const line = (value) => JSON.stringify(value);
@@ -138,7 +141,7 @@ test('a transcript is read from the child dir and not sent again while unchanged
   assert.equal(first.found, true);
   assert.equal(first.items.length, 8);
   const again = await readChildTranscript({ cwd: root, taskId: 'st_a', version: first.version, home });
-  assert.deepEqual(again, { found: true, version: first.version, unchanged: true });
+  assert.deepEqual(again, { found: true, version: first.version, unchanged: true, lastUsage: null });
   assert.deepEqual(await readChildTranscript({ cwd: root, taskId: 'st_missing', home }), { found: false, version: '', items: [] });
   await assert.rejects(readChildTranscript({ cwd: root, taskId: '../../etc', home }), /Unknown agent id/);
   await assert.rejects(readChildTranscript({ cwd: 'relative', taskId: 'st_a', home }), /absolute/);
@@ -167,6 +170,254 @@ async function controlFixture(t, taskDir = 'task') {
   };
   return { cwd, controlDir, stateDir, writeRecord, register };
 }
+
+async function conversation(stateDir, id, session, entries, agy = false) {
+  const dir = path.join(stateDir, 'children', id, ...(agy ? [] : ['sessions', id]));
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, agy ? 'acp-transcript.jsonl' : `${session}.jsonl`);
+  await writeFile(file, [{ type: 'session', id: session }, ...entries].map(line).join('\n') + '\n');
+  return file;
+}
+
+test('Pi context is the last successful response, retained on unchanged polls and cleared at compaction', async (t) => {
+  const { cwd, stateDir, controlDir, writeRecord } = await controlFixture(t);
+  const taskId = 'st_usage';
+  const target = { cwd, taskId, threadId: 't' };
+  await writeRecord(taskId, { model: 'provider/other', run_stats: { total_tokens: 999999 } });
+  const answer = (usage, stopReason = 'stop') => ({ type: 'message',
+    message: { role: 'assistant', provider: 'catalog', model: 'small', content: [], stopReason, usage } });
+  const file = await conversation(stateDir, taskId, 'pi', [
+    answer({ totalTokens: 101 }), answer({ input: 200, output: 67, cacheRead: 20, cacheWrite: 2 }),
+    answer({ totalTokens: 444 }, 'aborted'), answer({ totalTokens: 333 }, 'error'),
+  ]);
+  const asked = [];
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir, bridge: () => ({
+    resolveUsageWindow: async (context) => { asked.push(context); return 1024; },
+  }) });
+  const first = await service.handle('transcript', target);
+  assert.deepEqual(first.contextUsage, { usedTokens: 289, contextWindow: 1024, percent: 28.2 });
+  assert.equal('lastUsage' in first, false);
+  const again = await service.handle('transcript', { ...target, version: first.version });
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(again.contextUsage, first.contextUsage);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].usageModel, 'catalog/small');
+  assert.equal(asked[0].session.cwd, cwd);
+  await appendFile(file, line({ type: 'compaction', summary: 'summary' }) + '\n');
+  const compacted = await service.handle('transcript', { ...target, version: first.version });
+  assert.equal(compacted.contextUsage, null);
+  assert.equal((await service.handle('transcript', { ...target, version: compacted.version })).contextUsage, null);
+  await appendFile(file, line(answer({ totalTokens: 1536, contextWindow: 1500 })) + '\n');
+  assert.deepEqual((await service.handle('transcript', target)).contextUsage,
+    { usedTokens: 1536, contextWindow: 1500, percent: 100 });
+  assert.equal(asked.length, 1);
+});
+
+test('ACP context uses the latest usage update, never billed totals, and tolerates a missing catalogue', async (t) => {
+  const { cwd, stateDir, controlDir, writeRecord } = await controlFixture(t);
+  const taskId = 'st_acp';
+  await writeRecord(taskId, { model: 'agy/example', run_stats: { total_tokens: 12000 } });
+  const file = await conversation(stateDir, taskId, 'acp', [{ type: 'usage', used: 123.9, size: 1000.2 }], true);
+  const make = (resolveUsageWindow) => createAgentsService({ controlDir, resolveStateDir: () => stateDir,
+    bridge: () => ({ resolveUsageWindow }) });
+  const service = make(() => { throw new Error('offline'); });
+  const read = async (api, version) => (await handleAgentsRequest(api, request('transcript', {
+    cwd, taskId, threadId: 't', version,
+  }))).json();
+  const first = await read(service);
+  assert.deepEqual(first.contextUsage, { usedTokens: 123, contextWindow: 1000, percent: 12.3 });
+  const again = await read(service, first.version);
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(again.contextUsage, first.contextUsage);
+  await appendFile(file, line({ type: 'usage', used: 200 }) + '\n');
+  const missing = await read(service, first.version);
+  assert.equal(missing.contextUsage, null);
+  assert.equal((await read(make(), missing.version)).contextUsage, null);
+  const resolved = await read(make(({ usageModel }) => usageModel === 'agy/example' ? 500 : undefined), missing.version);
+  assert.equal(resolved.unchanged, true);
+  assert.deepEqual(resolved.contextUsage, { usedTokens: 200, contextWindow: 500, percent: 40 });
+});
+
+test('a restarted ACP session clears context on changed and unchanged polls until new positive usage', async (t) => {
+  const { cwd, stateDir, controlDir } = await controlFixture(t);
+  const taskId = 'st_restart';
+  const file = await conversation(stateDir, taskId, 'old', [{ type: 'usage', used: 990, size: 1000 }], true);
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir, bridge: () => null });
+  const read = (version) => service.handle('transcript', { cwd, taskId, threadId: 't', version });
+  const first = await read();
+  assert.equal(first.contextUsage.percent, 99);
+  await appendFile(file, line({ type: 'session', version: 3, id: 'fresh', timestamp: at, cwd }) + '\n');
+  const fresh = await read(first.version);
+  assert.equal(fresh.contextUsage, null);
+  const again = await read(fresh.version);
+  assert.equal(again.unchanged, true);
+  assert.equal(again.contextUsage, null);
+  await appendFile(file, line({ type: 'usage', used: 0, size: 1000 }) + '\n');
+  assert.equal((await read(again.version)).contextUsage, null);
+  await appendFile(file, line({ type: 'usage', used: 12, size: 1000 }) + '\n');
+  assert.deepEqual((await read()).contextUsage, { usedTokens: 12, contextWindow: 1000, percent: 1.2 });
+});
+
+test('the same lead tree joins team, Pi and private MCP spawns, excluding other leads and cycles', async (t) => {
+  const { cwd, stateDir, controlDir, writeRecord } = await controlFixture(t);
+  const threadId = 'lead-thread';
+  const live = new RubatoPiBridge({ descriptorPath: '/unreachable', instanceId: 'rubato' });
+  t.after(() => live.close());
+  live.directorySessions = [{ sessionId: 'lead-pi', serverId: 'host', cwd, title: 'Explore',
+    companionLead: true, companionId: 'roo', companionTitle: 'Roo', companionSessionId: 'roo-session' }];
+  const fold = live.stateFor(threadId, 'lead-pi');
+  fold.fold({ type: 'task.started', payload: { taskId: 'local-team', taskType: 'local_workflow', workflowName: 'App' } });
+  fold.fold({ type: 'task.started', payload: {
+    taskId: 'st_owner', parentAgentId: 'local-team', label: 'Owner', role: 'owner', model: 'pi/one', effort: 'high',
+  } });
+  const team = path.join(stateDir, 'teams/runtime/team');
+  await mkdir(team, { recursive: true });
+  await writeFile(path.join(team, 'state.json'), line({ teamRunId: 'team', teamName: 'App', leadSessionId: 'lead-pi',
+    members: [{ name: 'reviewer', kind: 'verifier' }] }));
+  await writeFile(path.join(team, 'task-members.json'), line({ reviewer: 'st_verify' }));
+  await writeRecord('st_owner', { parent_session_id: 'lead-pi', child_session_id: 'owner-runtime' });
+  await writeRecord('st_two', { parent_session_id: 'owner-uuid', child_session_id: 'not-the-mcp-session' });
+  await writeRecord('st_alt', { parent_session_id: 'owner-runtime' });
+  await writeRecord('st_three', { depth: 1, parent_session_id: 'private-mcp', root_session_id: 'private-mcp' });
+  await writeRecord('st_four', { depth: 1, parent_session_id: 'private-two', model: 'agy/example' });
+  await writeRecord('st_outside', { parent_session_id: 'other-lead' });
+  await writeRecord('st_orphan', { parent_session_id: 'unknown', root_session_id: 'lead-pi', depth: 3 });
+  const spawn = (id, acp) => [
+    { type: 'message', message: { role: 'assistant', content: [
+      { type: 'toolCall', id: 'call', name: acp ? 'mcp_rubato-tools_Agent' : 'Agent', arguments: {} },
+    ] } },
+    { type: 'message', message: { role: 'toolResult', toolCallId: 'call',
+      ...(acp ? { content: [{ type: 'text', text: `Started agent Review (${id}, running)` }] } : { details: { agentId: id } }) } },
+  ];
+  await conversation(stateDir, 'st_owner', 'owner-uuid', []);
+  await conversation(stateDir, 'st_two', 'acp-uuid', spawn('st_three', true), true);
+  await conversation(stateDir, 'st_three', 'uuid3', spawn('st_four', false));
+  await conversation(stateDir, 'st_four', 'uuid4', spawn('st_owner', true), true);
+  const bridge = () => live;
+  const api = createAgentsService({ bridge, controlDir, resolveStateDir: () => stateDir });
+  const target = { cwd, taskId: 'st_four', threadId };
+  const first = await (await handleAgentsRequest(api, request('transcript', target))).json();
+  const { nodes, currentId } = first.hierarchy;
+  assert.equal(currentId, 'agent:st_four');
+  assert.deepEqual(nodes.map((node) => [node.id, node.parentId]), [
+    ['companion:roo', null], ['lead:lead-thread', 'companion:roo'],
+    ['agent:st_owner', 'lead:lead-thread'], ['agent:st_verify', 'lead:lead-thread'],
+    ['agent:st_alt', 'agent:st_owner'], ['agent:st_two', 'agent:st_owner'],
+    ['agent:st_three', 'agent:st_two'], ['agent:st_four', 'agent:st_three'],
+  ]);
+  assert.equal(nodes[0].threadId, 'import:rubato:host:roo-session');
+  assert.equal(nodes[1].label, 'Explore');
+  assert.equal(nodes[2].team, 'App');
+  assert.equal(nodes[2].role, 'owner');
+  assert.equal(nodes[3].role, 'verifier');
+  const again = await (await handleAgentsRequest(api, request('transcript', { ...target, version: first.version }))).json();
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(again.hierarchy, first.hierarchy);
+  const state = createSessionStateService({ bridge });
+  const response = await handleSessionStateRequest(state, new Request(`http://t3/rubato/session-state?threadId=${threadId}`));
+  assert.deepEqual((await response.json()).hierarchy, { currentId: 'lead:lead-thread', nodes });
+});
+
+test('a task opened from an unrelated or empty lead shows only its own branch', async (t) => {
+  const { cwd, stateDir, controlDir, writeRecord } = await controlFixture(t);
+  await writeRecord('st_a', { parent_session_id: 'lead-a', child_session_id: 'session-a' });
+  await writeRecord('st_sibling', { parent_session_id: 'lead-a' });
+  await writeRecord('st_child', { parent_session_id: 'session-a' });
+  await writeRecord('st_b', { parent_session_id: 'lead-b' });
+  await conversation(stateDir, 'st_a', 'session-a', []);
+  await conversation(stateDir, 'st_child', 'private', [
+    { type: 'message', message: { role: 'toolResult', toolName: 'Agent', details: { agentId: 'st_grandchild' } } },
+  ]);
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir,
+    bridge: () => ({ agentThreadMetadata: () => ({ companionLead: true }) }) });
+  for (const threadId of ['lead-b', 'empty-lead']) {
+    const { hierarchy } = await service.handle('transcript', { cwd, taskId: 'st_a', threadId });
+    assert.equal(hierarchy.currentId, 'agent:st_a');
+    assert.deepEqual(hierarchy.nodes.map(({ id, parentId }) => [id, parentId]), [
+      ['agent:st_a', null], ['agent:st_child', 'agent:st_a'], ['agent:st_grandchild', 'agent:st_child'],
+    ]);
+    assert.ok(hierarchy.nodes.every((node) => !node.threadId));
+  }
+});
+
+test('polling a large workspace checks only live tasks and the current task, reading only changed JSON', async (t) => {
+  const { stateDir, writeRecord } = await controlFixture(t);
+  const record = { parent_session_id: 'lead', status: 'completed' };
+  const count = 4150;
+  for (let i = 0; i < count; i += 50) {
+    await Promise.all(Array.from({ length: 50 }, (_, n) => writeRecord(`st_history_${i + n}`, record)));
+  }
+  const running = { ...record, status: 'running' };
+  await writeRecord('st_running', running);
+  await writeRecord('st_other', running);
+  const currentTaskId = 'st_history_0';
+  const poll = () => buildAgentHierarchy({ stateDir, threadId: 'lead', currentTaskId });
+  assert.equal((await poll()).nodes.length, count + 3);
+
+  // Count real filesystem calls, including transcript discovery for reachable completed tasks.
+  const stats = t.mock.method(fs, 'stat').mock;
+  const reads = t.mock.method(fs, 'readFile').mock;
+  const lists = t.mock.method(fs, 'readdir').mock;
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.equal((await poll()).nodes.length, count + 3);
+  t.diagnostic(`unchanged: stat=${stats.callCount()} readdir=${lists.callCount()} readFile=${reads.callCount()}`);
+  assert.equal(reads.callCount(), 0);
+  assert.ok(stats.callCount() <= 10);
+  assert.ok(lists.callCount() <= 3);
+  assert.ok(!lists.calls.some(({ arguments: [dir] }) => dir === path.join(stateDir, 'tasks')));
+
+  await writeRecord('st_running', { ...running, task_summary: 'updated in place' });
+  assert.equal((await poll()).nodes.find((node) => node.taskId === 'st_running').label, 'updated in place');
+  assert.deepEqual(reads.calls.map(({ arguments: [file] }) => path.basename(file)), ['st_running.json']);
+  reads.resetCalls();
+  await writeRecord(currentTaskId, { ...record, task_summary: 'opened history' });
+  assert.equal((await poll()).nodes.find((node) => node.taskId === currentTaskId).label, 'opened history');
+  assert.equal(reads.callCount(), 1);
+  reads.resetCalls();
+  await rm(path.join(stateDir, 'tasks', 'st_other.json'));
+  await writeRecord('st_added', { parent_task_id: 'st_running', status: 'pending' });
+  const updated = await poll();
+  assert.equal(updated.nodes.some((node) => node.taskId === 'st_other'), false);
+  assert.equal(updated.nodes.find((node) => node.taskId === 'st_added').parentId, 'agent:st_running');
+  assert.deepEqual(reads.calls.map(({ arguments: [file] }) => path.basename(file)), ['st_added.json']);
+});
+
+test('workspace indexes follow team roster replacements without retaining per-thread snapshot links', async (t) => {
+  const { stateDir, writeRecord } = await controlFixture(t);
+  const team = path.join(stateDir, 'teams/runtime/team');
+  await mkdir(team, { recursive: true });
+  await writeFile(path.join(team, 'state.json'), line({ leadSessionId: 'lead' }));
+  const roster = path.join(team, 'task-members.json');
+  await writeFile(roster, line({ owner: 'st_first' }));
+  await writeRecord('st_parent', { parent_session_id: 'lead', status: 'running' });
+  const poll = (snapshot) => buildAgentHierarchy({ stateDir, threadId: 'lead', snapshot });
+  const first = await poll({ agents: [{ taskId: 'st_parent' }, { taskId: 'st_live', parentAgentId: 'st_parent' }] });
+  assert.equal(first.nodes.find((node) => node.taskId === 'st_live').parentId, 'agent:st_parent');
+  assert.ok(first.nodes.some((node) => node.taskId === 'st_first'));
+  await writeFile(`${roster}.tmp`, line({ owner: 'st_next' }));
+  await fs.rename(`${roster}.tmp`, roster);
+  assert.deepEqual((await poll()).nodes.map((node) => node.id), ['lead:lead', 'agent:st_parent', 'agent:st_next']);
+  await rm(team, { recursive: true });
+  assert.deepEqual((await poll()).nodes.map((node) => node.id), ['lead:lead', 'agent:st_parent']);
+});
+
+test('a new parent acknowledgement corrects a flat row on an unchanged child poll without forming a cycle', async (t) => {
+  const { cwd, stateDir, controlDir } = await controlFixture(t);
+  const target = { cwd, taskId: 'st_child', threadId: 't' };
+  const agents = [{ taskId: 'st_parent' }, { taskId: 'st_child' }];
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir,
+    bridge: () => ({ sessionState: () => ({ agents, teams: [] }) }) });
+  const launch = (agentId) => line({ type: 'message', message: { role: 'toolResult', toolName: 'Agent', details: { agentId } } });
+  const parent = await conversation(stateDir, 'st_parent', 'parent', []);
+  await conversation(stateDir, 'st_child', 'child', []);
+  const first = await service.handle('transcript', target);
+  assert.deepEqual(first.hierarchy.nodes.map((node) => node.parentId), [null, 'lead:t', 'lead:t']);
+  await appendFile(parent, launch('st_child') + '\n' + launch('st_parent') + '\n');
+  const again = await service.handle('transcript', { ...target, version: first.version });
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(again.hierarchy.nodes.map((node) => node.parentId), [null, 'lead:t', 'agent:st_parent']);
+});
 
 async function loopback(t, handle) {
   const server = createServer(async (req, res) => {
@@ -240,7 +491,7 @@ for (const runner of ['pi', 'agy']) {
   test(`${runner} ordinary and companion tasks at depths 1–3 use their own live parent for every action`, async (t) => {
     const { cwd, controlDir, stateDir, writeRecord, register } = await controlFixture(t);
     const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir,
-      bridge: () => assert.fail('never ask the lead while the parent endpoint is live') });
+      bridge: () => ({ controlsAgents: () => assert.fail('never ask the lead for control while the parent endpoint is live') }) });
     const model = runner === 'agy' ? 'agy/gemini-4-carbon' : 'provider/first';
     const next = runner === 'agy' ? 'agy/gemini-4-neon' : 'provider/second';
     const other = runner === 'agy' ? 'provider/second' : 'agy/gemini-4-neon';
@@ -390,7 +641,10 @@ test('without the provider running, controls say so and reading still works', as
   const stop = await handleAgentsRequest(service, request('stop', { threadId: 't', taskId: 'st_a' }));
   assert.equal(stop.status, 503);
   const read = await handleAgentsRequest(service, request('transcript', { threadId: 't', cwd: '/p', taskId: 'st_a' }));
-  assert.deepEqual(await read.json(), { found: true, version: 'v', items: [], controllable: false });
+  const { hierarchy, ...body } = await read.json();
+  assert.deepEqual(body, { found: true, version: 'v', items: [], controllable: false, contextUsage: null });
+  assert.equal(hierarchy.currentId, 'agent:st_a');
+  assert.deepEqual(hierarchy.nodes.map(({ id, parentId }) => [id, parentId]), [['agent:st_a', null]]);
 });
 
 test('a working child shows the message it is writing, after the file and numbered by the panel', async () => {

@@ -27,7 +27,11 @@ import {
   type SubagentBoardTask,
 } from "./rubatoAgentPanelModel";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { isAgentControlWorking, type AgentControlState } from "@t3tools/shared/rubatoAgentTranscript";
+import {
+  isAgentControlWorking,
+  type AgentControlState,
+  type AgentHierarchyNode,
+} from "@t3tools/shared/rubatoAgentTranscript";
 import {
   Bot,
   ChevronDown,
@@ -777,21 +781,25 @@ export function findPanelAgent(
   return null;
 }
 
-function sessionStatus(row: RuntimeSubagent, control?: AgentControlState): RuntimeSubagent["status"] {
-  const working = isAgentControlWorking(control);
-  if (working === null) return row.status;
-  if (working) return "running";
-  switch (control?.status) {
+function sessionStatus(status: string | undefined, fallback: RuntimeSubagent["status"]): RuntimeSubagent["status"] {
+  switch (status) {
+    case "pending":
+    case "running":
+      return "running";
+    case "waiting":
     case "idle":
     case "completed":
-      return control.status;
+    case "interrupted":
+      return status;
     case "failed":
     case "error":
       return "failed";
-    case "interrupted":
-      return "interrupted";
-    default:
+    case "lost":
+    case "stopped":
+    case "cancelled":
       return "cancelled";
+    default:
+      return fallback;
   }
 }
 
@@ -807,7 +815,7 @@ export function AgentSessionHeader({
   const agent: RuntimeSubagent = control
     ? {
         ...row,
-        status: sessionStatus(row, control),
+        status: sessionStatus(control.status, row.status),
         model: control.model,
         effort: control.effort ?? null,
         modelLabel: row.model === control.model && row.effort === control.effort ? row.modelLabel : null,
@@ -966,6 +974,25 @@ export function RubatoAgentsPanel({
   const previous = lastOpened.current;
   const agent = current ?? (previous && previous.threadKey === threadKey && previous.agent.id === openedId
     ? previous.agent : null);
+  function selectNode(node: AgentHierarchyNode) {
+    if (node.kind === "agent") {
+      if (!node.taskId) return;
+      // The live roster/board above takes precedence. A finished descendant may only
+      // exist in the tree; keep its metadata without inserting a row in the list.
+      const launch = memberLaunchAgent({
+        id: node.taskId, task: node.label, model: node.model ?? null, effort: node.effort ?? null,
+      });
+      lastOpened.current = {
+        threadKey,
+        agent: { ...launch, role: node.role ?? null, status: sessionStatus(node.status, launch.status) },
+      };
+      setOpened(node.taskId);
+    } else if (node.kind === "companion" && node.threadId && onOpenThread) {
+      onOpenThread(ThreadId.make(node.threadId));
+    } else {
+      setOpened(null);
+    }
+  }
   if (!model.hasAgents && !agent) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -984,12 +1011,13 @@ export function RubatoAgentsPanel({
       <BoardContext.Provider value={boardValue}>
         {agent ? (
           <RubatoAgentSession
-            key={agent.id}
+            key={`${threadKey}:${agent.id}`}
             target={environmentId && threadId && cwd ? { environmentId, threadId, cwd, taskId: agent.id } : null}
             agent={agent}
             inTeam={found?.inTeam ?? false}
             childrenById={all}
             onBack={() => setOpened(null)}
+            onSelectNode={selectNode}
           />
         ) : null}
         <div className={cn("h-full min-h-0 flex-col", agent ? "hidden" : "flex")}>

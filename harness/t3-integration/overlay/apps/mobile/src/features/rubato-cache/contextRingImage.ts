@@ -133,7 +133,7 @@ function encodeRgbaPng(width: number, height: number, scanlines: Uint8Array): Ui
   ihdr[11] = 0;
   ihdr[12] = 0;
 
-  // Uncompressed zlib stream (single stored DEFLATE block; 60*(1+240)=14460 < 65535).
+  // One stored DEFLATE block fits even the widest icon (ring + "99+").
   const rawLen = scanlines.length;
   const zlib = new Uint8Array(2 + 5 + rawLen + 4);
   zlib[0] = 0x78;
@@ -166,6 +166,83 @@ function encodeRgbaPng(width: number, height: number, scanlines: Uint8Array): Ui
 
 const ringImageCache = new Map<string, ContextRingImageSource>();
 
+export function formatActiveCount(count = 0): string {
+  if (!Number.isInteger(count) || count <= 0) return "";
+  return count > 99 ? "99+" : String(count);
+}
+
+// Native toolbar images have no text layer. Stroke tabular figures in a 7 × 10 pt
+// cell at @3x: start point, then line endpoints or two cubic controls and endpoint.
+const ADVANCE = 7;
+const COUNT_GAP = 3;
+type Point = readonly [number, number];
+type Cubic = readonly [number, number, number, number, number, number];
+const FIGURES: Record<string, readonly [Point, ...(Point | Cubic)[]]> = {
+  "0": [[10.5, 3.5], [1.5, 3.5, 1.5, 26.5, 10.5, 26.5], [19.5, 26.5, 19.5, 3.5, 10.5, 3.5]],
+  "1": [[5.5, 8.5], [12, 3.5], [12, 26.5]],
+  "2": [[4, 9], [5, 1, 17, 1.5, 17, 9], [17, 12, 15, 14.5, 12, 17.5], [4, 26.5], [17, 26.5]],
+  "3": [[4.5, 8], [6, 1, 16.5, 2.5, 16.5, 9], [16.5, 12.5, 14, 14.5, 9, 14.5],
+    [14, 14.5, 17.5, 16.5, 17.5, 20.5], [17.5, 28, 5.5, 28.5, 3.5, 22]],
+  "4": [[14, 26.5], [14, 3.5], [3, 20], [18, 20]],
+  "5": [[16.5, 3.5], [5.5, 3.5], [4.5, 14.5], [10, 10, 17.5, 12.5, 17.5, 19.5],
+    [17.5, 28, 6.5, 29, 4, 22.5]],
+  "6": [[16, 7], [13, 0, 3.5, 3, 3.5, 16], [3.5, 23, 6, 26.5, 10.5, 26.5],
+    [20, 26.5, 20, 12.5, 10.5, 12.5], [6.5, 12.5, 3.5, 15.5, 3.5, 19.5]],
+  "7": [[4, 3.5], [17, 3.5], [7, 26.5]],
+  "8": [[10.5, 14.5], [2, 14.5, 2, 3.5, 10.5, 3.5], [19, 3.5, 19, 14.5, 10.5, 14.5],
+    [1, 14.5, 1, 26.5, 10.5, 26.5], [20, 26.5, 20, 14.5, 10.5, 14.5]],
+  "9": [[5, 23], [8, 30, 17.5, 27, 17.5, 14], [17.5, 7, 15, 3.5, 10.5, 3.5],
+    [1, 3.5, 1, 17.5, 10.5, 17.5], [14.5, 17.5, 17.5, 14.5, 17.5, 10.5]],
+  "+": [[4, 15], [17, 15], [10.5, 15], [10.5, 8.5], [10.5, 21.5]],
+};
+
+function drawCount(scanlines: Uint8Array, stride: number, count: string, [r, g, b, a]: Rgba) {
+  const radius = 2.2; // semibold, in @3x pixels
+  let left = PIXEL_SIZE + COUNT_GAP * SCALE;
+  const top = PIXEL_SIZE / 4;
+  for (const digit of count) {
+    const [start, ...segments] = FIGURES[digit]!;
+    let [x, y] = start;
+    // Distance to a finite segment gives round caps and joins. Max coverage
+    // keeps overlaps the same weight as the rest of the stroke.
+    function lineTo(endX: number, endY: number) {
+      const dx = endX - x, dy = endY - y;
+      const lengthSquared = dx * dx + dy * dy;
+      for (let j = Math.floor(Math.min(y, endY) - radius); j < Math.max(y, endY) + radius; j++) {
+        for (let i = Math.floor(Math.min(x, endX) - radius); i < Math.max(x, endX) + radius; i++) {
+          const u = i + 0.5 - x, v = j + 0.5 - y;
+          const t = Math.max(0, Math.min(1, (u * dx + v * dy) / lengthSquared));
+          const coverage = radius + 0.5 - Math.hypot(u - t * dx, v - t * dy);
+          if (coverage <= 0) continue;
+          const px = (top + j) * stride + 1 + (left + i) * 4;
+          scanlines[px] = r;
+          scanlines[px + 1] = g;
+          scanlines[px + 2] = b;
+          scanlines[px + 3] = Math.max(scanlines[px + 3]!, Math.round(255 * a * Math.min(1, coverage)));
+        }
+      }
+      x = endX;
+      y = endY;
+    }
+    for (const segment of segments) {
+      if (segment.length === 2) {
+        lineTo(segment[0], segment[1]);
+        continue;
+      }
+      const [cx, cy, ex, ey, endX, endY] = segment;
+      const startX = x, startY = y;
+      for (let step = 1; step <= 12; step++) {
+        const t = step / 12, s = 1 - t;
+        lineTo(
+          s ** 3 * startX + 3 * s * s * t * cx + 3 * s * t * t * ex + t ** 3 * endX,
+          s ** 3 * startY + 3 * s * s * t * cy + 3 * s * t * t * ey + t ** 3 * endY,
+        );
+      }
+    }
+    left += ADVANCE * SCALE;
+  }
+}
+
 /** Quantize display percent to integer 0 or 3..100 for stable caching. */
 export function normalizeRingDisplayPercent(clampedPercent: number): number {
   if (!Number.isFinite(clampedPercent) || clampedPercent <= 0) return 0;
@@ -176,9 +253,12 @@ export function getContextRingImageSource(
   displayPercent: number,
   ringColor: string,
   trackColor: string,
+  activeCount?: number,
+  countColor = ringColor,
 ): ContextRingImageSource {
   const quantized = normalizeRingDisplayPercent(displayPercent);
-  const cacheKey = `${quantized}|${ringColor}|${trackColor}`;
+  const count = formatActiveCount(activeCount);
+  const cacheKey = `${quantized}|${ringColor}|${trackColor}|${count}|${count ? countColor : ""}`;
   const cached = ringImageCache.get(cacheKey);
   if (cached) return cached;
 
@@ -190,7 +270,8 @@ export function getContextRingImageSource(
   const endX = RADIUS_PX * Math.sin(sweep);
   const endY = -RADIUS_PX * Math.cos(sweep);
   const center = PIXEL_SIZE / 2;
-  const stride = 1 + PIXEL_SIZE * 4;
+  const width = POINT_SIZE + (count ? COUNT_GAP + count.length * ADVANCE : 0);
+  const stride = 1 + width * SCALE * 4;
   const scanlines = new Uint8Array(PIXEL_SIZE * stride);
 
   for (let y = 0; y < PIXEL_SIZE; y++) {
@@ -230,10 +311,11 @@ export function getContextRingImageSource(
     }
   }
 
-  const png = encodeRgbaPng(PIXEL_SIZE, PIXEL_SIZE, scanlines);
+  if (count) drawCount(scanlines, stride, count, parseColorRgba(countColor));
+  const png = encodeRgbaPng(width * SCALE, PIXEL_SIZE, scanlines);
   const source: ContextRingImageSource = {
     uri: `data:image/png;base64,${encodeBase64(png)}`,
-    width: POINT_SIZE,
+    width,
     height: POINT_SIZE,
     scale: SCALE,
   };

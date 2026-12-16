@@ -1,5 +1,10 @@
 {
   "exact": {
+    "Work flow": "작업 흐름",
+    "Previous sibling": "이전 대화",
+    "Next sibling": "다음 대화",
+    "Back to thread": "대화로 돌아가기",
+    "No other conversations in this flow.": "이 작업 흐름에 다른 대화가 없어.",
     "Could not send logs": "로그를 보내지 못했습니다",
     "Logs sent": "로그를 보냈습니다",
     "Searching <0/>": "<0/> 찾는 중",

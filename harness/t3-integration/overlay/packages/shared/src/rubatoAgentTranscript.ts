@@ -22,6 +22,100 @@ import * as DateTime from "effect/DateTime";
 
 export type AgentRunnerFamily = "pi" | "agy";
 
+export interface AgentContextUsage {
+  readonly usedTokens: number;
+  readonly contextWindow: number;
+  readonly percent: number;
+}
+
+export interface AgentHierarchyNode {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly kind: "companion" | "lead" | "agent";
+  readonly label: string;
+  readonly threadId?: string;
+  readonly companionId?: string;
+  readonly taskId?: string;
+  readonly role?: string;
+  readonly team?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly status?: string;
+}
+
+export interface AgentHierarchy {
+  readonly currentId: string;
+  readonly nodes: readonly AgentHierarchyNode[];
+}
+
+export interface FlatHierarchyRow {
+  readonly node: AgentHierarchyNode;
+  readonly depth: number;
+  readonly isCurrent: boolean;
+}
+
+export function hierarchyAncestors(
+  hierarchy: AgentHierarchy | null | undefined,
+  nodeId?: string,
+): readonly AgentHierarchyNode[] {
+  if (!hierarchy) return [];
+  const byId = new Map(hierarchy.nodes.map((node) => [node.id, node]));
+  const chain: AgentHierarchyNode[] = [];
+  const seen = new Set<string>();
+  let node = byId.get(nodeId ?? hierarchy.currentId);
+  while (node && !seen.has(node.id)) {
+    seen.add(node.id);
+    chain.push(node);
+    node = node.parentId === null ? undefined : byId.get(node.parentId);
+  }
+  return chain.reverse();
+}
+
+export function hierarchyChildren(
+  hierarchy: AgentHierarchy | null | undefined,
+  parentId: string,
+): readonly AgentHierarchyNode[] {
+  return hierarchy?.nodes.filter((node) => node.parentId === parentId) ?? [];
+}
+
+export function hierarchySiblings(
+  hierarchy: AgentHierarchy | null | undefined,
+  nodeId?: string,
+): readonly AgentHierarchyNode[] {
+  if (!hierarchy) return [];
+  const target = hierarchy.nodes.find((node) => node.id === (nodeId ?? hierarchy.currentId));
+  return target ? hierarchy.nodes.filter((node) => node.parentId === target.parentId) : [];
+}
+
+export function flattenAgentHierarchy(
+  hierarchy: AgentHierarchy | null | undefined,
+): readonly FlatHierarchyRow[] {
+  if (!hierarchy) return [];
+  const children = new Map<string | null, AgentHierarchyNode[]>();
+  for (const node of hierarchy.nodes) {
+    const group = children.get(node.parentId);
+    if (group) group.push(node);
+    else children.set(node.parentId, [node]);
+  }
+  const rows: FlatHierarchyRow[] = [];
+  const seen = new Set<string>();
+  const stack: FlatHierarchyRow[] = [];
+  const enqueue = (parentId: string | null, depth: number) => {
+    for (const node of (children.get(parentId) ?? []).reverse()) {
+      stack.push({ node, depth, isCurrent: node.id === hierarchy.currentId });
+    }
+  };
+  enqueue(null, 0);
+  while (stack.length) {
+    const row = stack.pop();
+    if (!row || seen.has(row.node.id)) continue;
+    seen.add(row.node.id);
+    rows.push(row);
+    enqueue(row.node.id, row.depth + 1);
+  }
+  return rows;
+}
+
 export interface AgentControlState {
   readonly model: string;
   readonly effort?: string;
@@ -150,6 +244,8 @@ export type AgentTranscriptItem =
 
 /** What /rubato/agents/transcript answers. */
 export interface AgentTranscript {
+  readonly contextUsage?: AgentContextUsage | null;
+  readonly hierarchy?: AgentHierarchy | null;
   /** False when the agent left no session file (a team row, or a child that never started). */
   readonly found: boolean;
   /** Names the files read; sent back so an unchanged transcript is not sent again. */
