@@ -13,7 +13,7 @@ The brief mixes two kinds of content. Its force comes from the kind of content.
 
 Binding: the outcome and its done evidence, write ownership and off-limits paths, the scale the assignment is sized for, frozen items, and constraints with a named authority source — the user, a spec or frame, an external contract, another session's ownership. These hold regardless of what you infer, because another session may be holding the same repository.
 
-Provisional: every claim about how the code is shaped — where things are, how a mechanism works, why it fails, which files matter. These are the sender's reading; code, tests and runtime evidence settle them.
+Provisional: every claim about how the code is shaped — where things are, how a mechanism works, why it fails, which files matter — plus any method, sequence, or optimization hint the sender included anyway. Code, tests, and runtime evidence settle code claims, and you are free to choose any better method inside the binding constraints to reach the outcome.
 
 ## When the brief asks for a map
 
