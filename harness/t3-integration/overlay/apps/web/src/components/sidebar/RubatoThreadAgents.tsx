@@ -64,10 +64,10 @@ export function AgentGroupLabel({ group }: { group: WorkingAgentGroup }) {
 /** Every group's words, side by side. */
 function AgentGroupLabels({ groups }: { groups: readonly WorkingAgentGroup[] }) {
   return (
-    <span className="flex min-w-0 items-center gap-1 truncate text-xs">
+    <span className="block min-w-0 truncate text-xs">
       {groups.map((group, index) => (
-        <span key={group.team ?? ""} className="flex items-center gap-1">
-          {index > 0 ? <span aria-hidden>·</span> : null}
+        <span key={group.team ?? ""}>
+          {index > 0 ? <span aria-hidden> · </span> : null}
           <AgentGroupLabel group={group} />
         </span>
       ))}
