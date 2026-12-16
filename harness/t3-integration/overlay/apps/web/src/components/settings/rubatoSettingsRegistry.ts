@@ -447,7 +447,7 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
         title: "Companion",
         to: "/settings/companion",
         searchTerms: [
-          "segno companion always on assistant heartbeat daily report prompt soul 세뇨 컴패니언 하트비트 데일리 리포트",
+          "segno companion always on assistant prompt soul reach out 세뇨 컴패니언 선톡",
         ],
       },
       {

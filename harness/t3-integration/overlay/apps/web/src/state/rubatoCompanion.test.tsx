@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const fake = vi.hoisted(() => ({
   calls: [] as Array<{ action: string; body: Record<string, unknown> }>,
+  saved: new Map<string, object>(),
 }));
 vi.mock("./environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
 vi.mock("./session", async () => {
@@ -42,17 +43,20 @@ vi.mock("../components/settings/RubatoCompanionPicture", () => ({ RubatoCompanio
 vi.mock("./rubatoHttp", () => ({
   postRubato: async (_env: unknown, _route: string, action: string, body: Record<string, unknown>) => {
     fake.calls.push({ action, body });
-    const settings = { enabled: false, heartbeat: { enabled: true, everyMinutes: 30 },
-      greetings: { enabled: true }, schedule: { sources: [] } };
+    const settings = { enabled: false, heartbeat: { enabled: true }, schedule: { sources: [] } };
     if (action === "companions") return { companions: [
-      { id: "segno", title: "Segno", home: "/segno", sessionId: "s1", settings, heartbeatMinutes: [15, 30, 45] },
-      { id: "other", title: "Other", home: "/original-repo", sessionId: "s2", settings, heartbeatMinutes: [15, 30, 45] },
+      { id: "segno", title: "Segno", home: "/segno", sessionId: "s1", settings: fake.saved.get("segno") ?? settings },
+      { id: "other", title: "Other", home: "/original-repo", sessionId: "s2", settings: fake.saved.get("other") ?? settings },
     ] };
     if (action === "thread") return { threadId: body.sessionId === "s1" ? "thread-1" : "thread-2" };
     if (action === "pieces") return { pieces: [] };
     if (action === "telegram") return { telegram: null };
-    if (action === "save-settings") return { id: body.companionId, title: "Other", home: "/original-repo",
-      sessionId: "s2", settings: { ...settings, enabled: true }, heartbeatMinutes: [15, 30, 45] };
+    if (action === "save-settings") {
+      const id = String(body.companionId);
+      const saved = { ...(fake.saved.get(id) ?? settings), ...(body.patch as object) };
+      fake.saved.set(id, saved);
+      return { id, title: "Other", home: "/original-repo", sessionId: "s2", settings: saved };
+    }
     return {};
   },
 }));
@@ -61,7 +65,7 @@ import { RubatoCompanionSettingsPanel } from "../components/settings/RubatoCompa
 import { companionComposerSettings, companionForThread, isCompanionThread, rubatoCompanion, useRubatoCompanion } from "./rubatoCompanion";
 
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); vi.unstubAllGlobals(); });
+afterEach(() => { dispose?.(); fake.saved.clear(); vi.unstubAllGlobals(); });
 
 it("the rendered list switches homes and subsequent settings requests without changing the sibling", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -93,6 +97,13 @@ it("the rendered list switches homes and subsequent settings requests without ch
   expect(current.status?.home).toBe("/original-repo");
   expect(current.threadId).toBe("thread-2");
   expect(host.querySelector("#rubato-companion")?.textContent ?? host.textContent).toContain("Other");
+  const reachOut = host.querySelector<HTMLElement>('#rubato-companion-life [aria-label="Reach out"]')!;
+  await act(async () => reachOut.click());
+  expect(fake.calls.findLast(item => item.action === "save-settings")?.body).toEqual({
+    companionId: "other", patch: { heartbeat: { enabled: false } },
+  });
+  expect(reachOut.getAttribute("aria-checked")).toBe("false");
+  expect(companionForThread("thread-1")?.settings.heartbeat.enabled).toBe(true);
   await rubatoCompanion.saveSettings("local" as never, { enabled: true });
   expect(fake.calls.findLast(item => item.action === "save-settings")?.body.companionId).toBe("other");
   expect(fake.calls.filter(item => item.action === "save-settings" && item.body.companionId === "segno")).toHaveLength(0);

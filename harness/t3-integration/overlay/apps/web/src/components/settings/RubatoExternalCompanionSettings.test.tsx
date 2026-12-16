@@ -60,12 +60,10 @@ vi.mock("../../state/rubatoHttp", async (importOriginal) => {
               sessionId: "s-segno",
               settings: {
                 enabled: true,
-                heartbeat: { enabled: true, everyMinutes: 30 },
-                greetings: { enabled: true },
+                heartbeat: { enabled: true },
                 schedule: { sources: [] },
                 call: { effort: "conversation" },
               },
-              heartbeatMinutes: [15, 30],
               profile: null,
               avatarVersion: null,
               onboarding: null,

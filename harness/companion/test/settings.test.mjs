@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCompanionService } from '../../t3-integration/src/companion/service.mjs';
 import { companionSettings, isUserOrigin } from '../settings.mjs';
-import { readSettings, writeState } from '../companion.mjs';
+import { DEFAULT_SETTINGS, HEARTBEAT_MINUTES, readSettings, writeState } from '../companion.mjs';
 import { readMessengerSettings, writePairing, writeSecret } from '../messenger/store.mjs';
 import { answerEntry, appEntry, channelEntry, noticeEntry, wakeEntry } from '../messenger/test/helpers.mjs';
 import { WAKES } from '../../pi-runtime/features/session-link/message.mjs';
@@ -73,7 +73,7 @@ test('a value the Settings page refuses is refused by talk too, with the page\'s
   box.transcript([appEntry('u1', '20분마다')]);
   await assert.rejects(box.call({ action: 'change', change: { companion: { heartbeat: { everyMinutes: 20 } } } }),
     (error) => error.code === 'invalid' && /heartbeat.everyMinutes must be one of 15, 30, 45/.test(error.message));
-  assert.equal(readSettings(box.env).heartbeat.everyMinutes, 30);
+  assert.equal(readSettings(box.env).heartbeat.everyMinutes, DEFAULT_SETTINGS.heartbeat.everyMinutes);
 });
 
 test('the person\'s own Telegram chat counts as the user; another person, another conversation, the clock and their work do not', async (t) => {
@@ -114,7 +114,7 @@ test('anyone may read the settings; the pairing code only reaches the user\'s ow
   assert.equal(quiet.settings.telegram.pairing.status, 'pending');
   assert.equal(quiet.settings.telegram.pairing.code, undefined);
   assert.equal(quiet.settings.telegram.bot.token, TOKEN, 'a plain setting, shown as it is');
-  assert.deepEqual(quiet.settings.choices.heartbeatEveryMinutes, [15, 30, 45]);
+  assert.deepEqual(quiet.settings.choices.heartbeatEveryMinutes, HEARTBEAT_MINUTES);
   box.transcript([appEntry('u1', '페어링 코드 뭐야')]);
   assert.equal((await box.call({ action: 'show' })).settings.telegram.pairing.code, 'ABC234');
 });
@@ -297,3 +297,33 @@ test("undoing a refused change puts back only what it wrote and nobody touched s
   assert.equal(readMessengerSettings(box.env).voice.voiceId, 'pagesavedvoice01', "the page's save to another file stays");
 });
 
+
+test('only the user sets Own Time, individual greetings and one plain-language preference file', async t => {
+  const box = setup(t, { telegram: false });
+  const { segnoPaths } = await import('../home.mjs');
+  const { existsSync, readFileSync } = await import('node:fs');
+  const file = segnoPaths(box.env).proactivePreferences;
+  const heartbeat = { enabled: true, everyMinutes: 120, jitterMinutes: 5, dailyCap: 2,
+    quietHours: { enabled: true, start: '22:15', end: '07:00' } };
+  const preferences = '산책할 때는 새로 찾은 음악 얘기가 반가워.';
+  const request = { action: 'change', change: { companion: { heartbeat, greetings: { night: false, morning: true } },
+    proactivePreferences: preferences } };
+  for (const entries of [[], [wakeEntry('w', 'heartbeat', 'own time')], [noticeEntry('n', 'text')]]) {
+    box.transcript(entries);
+    await assert.rejects(box.call(request), { code: 'not-the-user' });
+    assert.equal(existsSync(file), false);
+  }
+  box.transcript([appEntry('u', '이렇게 해 줘')]);
+  const { settings } = await box.call(request);
+  assert.deepEqual(settings.companion.heartbeat, { ...DEFAULT_SETTINGS.heartbeat, ...heartbeat });
+  assert.deepEqual(settings.companion.greetings, { enabled: true, night: false, morning: true });
+  assert.equal(readFileSync(file, 'utf8').trim(), preferences);
+  assert.equal((await box.call({ action: 'show' })).settings.proactivePreferences, preferences);
+  assert.ok(!readFileSync(path.join(box.env.RUBATO_COMPANION_HOME, 'settings.json'), 'utf8').includes(preferences));
+  for (const dailyCap of [-1, 1.5, '2', settings.choices.maxDailyCap + 1]) {
+    await assert.rejects(box.call({ action: 'change', change: { companion: { heartbeat: { dailyCap } } } }), { code: 'invalid' });
+  }
+  await assert.rejects(box.call({ action: 'change', change: { companion: { heartbeat: { enabled: false } }, proactivePreferences: 1 } }), { code: 'invalid' });
+  assert.equal(readSettings(box.env).heartbeat.enabled, true, 'invalid combined change rolled back');
+  assert.equal(readFileSync(file, 'utf8').trim(), preferences);
+});

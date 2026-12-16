@@ -18,23 +18,10 @@ import { usePreparedConnection } from "./session";
 const COMPANION_ROUTE = "/rubato/companion";
 let selectedCompanionId = "segno";
 
-export interface CompanionQuietHours {
-  readonly enabled: boolean;
-  readonly start: string;
-  readonly end: string;
-}
-
 export interface CompanionSettings {
   readonly enabled: boolean;
-  readonly heartbeat: {
-    readonly enabled: boolean;
-    readonly everyMinutes: number;
-    readonly jitterMinutes?: number;
-    readonly quietHours?: CompanionQuietHours;
-  };
-  /** The night (00:07) and morning (09:07) greetings; the morning one carries the daily report. */
-  readonly greetings: { readonly enabled: boolean };
-  /** The calendars and schedule files the heartbeat reads for its nudges; Segno sets them when told. */
+  readonly heartbeat: { readonly enabled: boolean };
+  /** Schedule sources set in conversation. */
   readonly schedule: {
     readonly sources: readonly { readonly kind: "ics" | "markdown"; readonly location: string; readonly name?: string }[];
   };
@@ -77,10 +64,6 @@ export interface CompanionStatus {
   readonly sessionId: string | null;
   /** The companion's own folder; its conversation runs there. */
   readonly home: string;
-  /** The heartbeat intervals the engine accepts, in minutes. */
-  readonly heartbeatMinutes: readonly number[];
-  /** The heartbeat random offset options the engine accepts, in minutes. */
-  readonly heartbeatJitterMinutes?: readonly number[];
   /** Whether this companion takes voice calls. */
   readonly calls?: boolean;
   /** The call efforts the engine accepts. */
@@ -218,13 +201,7 @@ export interface CompanionPiece {
 
 export interface CompanionSettingsPatch {
   readonly enabled?: boolean;
-  readonly heartbeat?: {
-    readonly enabled?: boolean;
-    readonly everyMinutes?: number;
-    readonly jitterMinutes?: number;
-    readonly quietHours?: Partial<CompanionQuietHours>;
-  };
-  readonly greetings?: Partial<CompanionSettings["greetings"]>;
+  readonly heartbeat?: CompanionSettings["heartbeat"];
   readonly schedule?: Partial<CompanionSettings["schedule"]>;
   readonly call?: Partial<CompanionSettings["call"]>;
   readonly dream?: {

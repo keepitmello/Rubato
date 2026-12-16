@@ -16,7 +16,7 @@ const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 function sandbox(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-companion-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return { RUBATO_COMPANION_HOME: path.join(dir, 'home') };
+  return { HOME: dir, RUBATO_COMPANION_HOME: path.join(dir, 'home') };
 }
 
 /** Rubato's defaults, copied so a test can change one the way an update would. */
@@ -133,11 +133,11 @@ test('a seeded copy reads as the person\'s own text, keeps its base through thei
   assert.equal(existsSync(basePiecePath(env, 'soul')), false, 'back to default leaves no stale base');
 });
 
-test('the companion is off until the person turns it on, with the heartbeat off by default', (t) => {
+test('the companion is off until the person turns it on, then Own Time is on by default', (t) => {
   const env = sandbox(t);
   assert.deepEqual(readSettings(env), DEFAULT_SETTINGS);
   assert.equal(readSettings(env).enabled, false);
-  assert.equal(readSettings(env).heartbeat.enabled, false);
+  assert.equal(readSettings(env).heartbeat.enabled, true);
 });
 
 test('saved settings merge over what is stored and refuse what the page cannot offer', (t) => {
@@ -148,7 +148,7 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   writeSettings({ schedule: { sources: [{ location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] } }, env);
   writeSettings({ call: { effort: 'low' } }, env);
   writeSettings({ location: { source: ' ~/.claude/roo-channel/state/user.json ' } }, env);
-  assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { enabled: false, everyMinutes: 45, jitterMinutes: 10, quietHours: { enabled: true, start: '01:00', end: '09:00' }, quietDuringWish: true, reflectNote: '' }, greetings: { enabled: false },
+  assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { ...DEFAULT_SETTINGS.heartbeat, everyMinutes: 45 }, greetings: { ...DEFAULT_SETTINGS.greetings, enabled: false },
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
     dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
     reply: { targets: {} },
@@ -187,19 +187,19 @@ test('a home from before the greetings keeps its daily-report switch as the gree
   const env = sandbox(t);
   mkdirSync(companionPaths(env).home, { recursive: true });
   writeFileSync(companionPaths(env).settings, JSON.stringify({ enabled: true, dailyReport: { enabled: false, time: '09:00' } }));
-  assert.deepEqual(readSettings(env).greetings, { enabled: false });
+  assert.deepEqual(readSettings(env).greetings, { ...DEFAULT_SETTINGS.greetings, enabled: false });
   assert.equal('dailyReport' in readSettings(env), false);
 });
 
-test('the heartbeat is every 15, 30 or 45 minutes; an older stored interval reads as 30', (t) => {
+test('explicit intervals and switches in older homes survive a read and an unrelated save', (t) => {
   const env = sandbox(t);
-  assert.deepEqual(HEARTBEAT_MINUTES, [15, 30, 45]);
-  assert.equal(DEFAULT_SETTINGS.heartbeat.everyMinutes, 30);
   writeSettings({ enabled: true }, env);
-  for (const older of [60, 120, 240]) {
-    writeFileSync(companionPaths(env).settings, JSON.stringify({ enabled: true, heartbeat: { enabled: true, everyMinutes: older } }));
-    assert.deepEqual(readSettings(env).heartbeat, { enabled: true, everyMinutes: 30, jitterMinutes: 10, quietHours: { enabled: true, start: '01:00', end: '09:00' }, quietDuringWish: true, reflectNote: '' }, `${older}`);
-    assert.throws(() => writeSettings({ heartbeat: { everyMinutes: older } }, env), /everyMinutes/);
+  for (const everyMinutes of [15, 30, 45, 60, 120, 240]) {
+    const heartbeat = { enabled: false, everyMinutes, jitterMinutes: 0, quietHours: { enabled: false, start: '22:00', end: '05:10' } };
+    writeFileSync(companionPaths(env).settings, JSON.stringify({ enabled: true, heartbeat }));
+    assert.ok(HEARTBEAT_MINUTES.includes(everyMinutes));
+    writeSettings({ greetings: { morning: false } }, env);
+    assert.deepEqual(readSettings(env).heartbeat, { ...DEFAULT_SETTINGS.heartbeat, ...heartbeat });
   }
 });
 
@@ -208,7 +208,7 @@ test('a pending wish quiets the heartbeat and no reflect note is set until the c
   assert.equal(readSettings(env).heartbeat.quietDuringWish, true);
   assert.equal(readSettings(env).heartbeat.reflectNote, '');
   writeSettings({ heartbeat: { quietDuringWish: false, reflectNote: '  heartbeat 스킬을 열어.\n' } }, env);
-  assert.deepEqual(readSettings(env).heartbeat, { enabled: false, everyMinutes: 30, jitterMinutes: 10, quietHours: { enabled: true, start: '01:00', end: '09:00' }, quietDuringWish: false, reflectNote: 'heartbeat 스킬을 열어.' });
+  assert.deepEqual(readSettings(env).heartbeat, { ...DEFAULT_SETTINGS.heartbeat, quietDuringWish: false, reflectNote: 'heartbeat 스킬을 열어.' });
   writeSettings({ heartbeat: { everyMinutes: 15 } }, env);
   assert.equal(readSettings(env).heartbeat.reflectNote, 'heartbeat 스킬을 열어.', 'another heartbeat field leaves the note');
   assert.throws(() => writeSettings({ heartbeat: { quietDuringWish: 'no' } }, env), /quietDuringWish/);
@@ -340,7 +340,7 @@ test("a companion's face for the phone: its own avatar, else its idle stage, els
   const { avatarFile, companionPaths } = await import('../companion.mjs');
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-companion-avatar-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const roo = { RUBATO_COMPANION_HOME: dir, RUBATO_COMPANION_ID: 'roo' };
+  const roo = { HOME: dir, RUBATO_COMPANION_HOME: dir, RUBATO_COMPANION_ID: 'roo' };
   assert.equal(avatarFile(roo), null, 'no art of its own and no shipped default');
   mkdirSync(companionPaths(roo).art, { recursive: true });
   writeFileSync(path.join(companionPaths(roo).art, 'stage.png'), 'png');
@@ -487,7 +487,7 @@ test('the composed prompt carries the person\'s ask-first list right after the c
 test('working lead dismissals persist beside placements, prune past 7d, and restore on undo', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-dismiss-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { RUBATO_COMPANIONS_REGISTRY: path.join(dir, 'companions.json'), RUBATO_COMPANION_HOME: path.join(dir, 'home') };
+  const env = { RUBATO_COMPANIONS_FILE: path.join(dir, 'companions.json'), RUBATO_COMPANION_HOME: path.join(dir, 'home') };
   const t0 = 1_700_000_000_000;
   promoteThreadToOrdinary('sess-ordinary', { companionId: 'segno', now: t0 }, env);
   const afterDismiss = dismissWorkingLeads(['sess-a', 'sess-b'], { now: t0, minTimestamp: t0 + 500 }, env);

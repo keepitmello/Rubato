@@ -112,12 +112,6 @@ function reportError(title: string, error: unknown) {
   });
 }
 
-function minutesLabel(minutes: number): string {
-  if (minutes < 60) return `Every ${minutes} minutes`;
-  const hours = minutes / 60;
-  return hours === 1 ? "Every hour" : `Every ${hours} hours`;
-}
-
 const CALL_EFFORT_LABELS: Record<CallEffort, string> = {
   conversation: "Same as chat",
   low: "Low",
@@ -1767,173 +1761,15 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <Section id="rubato-companion-life" title="Life">
         <Row
-          id="rubato-companion-heartbeat"
-          title="Heartbeat"
-          description="How often it wakes on its own (varies slightly and slows down while you're away)"
-          control={
-            <>
-              <Select
-                value={String(settings.heartbeat.everyMinutes)}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ heartbeat: { everyMinutes: Number(next) } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Heartbeat interval" disabled={busy || !settings.heartbeat.enabled}>
-                  <SelectValue>{minutesLabel(settings.heartbeat.everyMinutes)}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {(companion.heartbeatMinutes ?? []).map((minutes) => (
-                    <SelectItem key={minutes} value={String(minutes)}>
-                      {minutesLabel(minutes)}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Switch
-                aria-label="Heartbeat"
-                checked={settings.heartbeat.enabled}
-                disabled={busy}
-                onCheckedChange={(next) => void save({ heartbeat: { enabled: next } })}
-              />
-            </>
-          }
-        />
-        <Row
-          id="rubato-companion-heartbeat-quiet-hours"
-          title="Quiet hours"
-          description="Pauses heartbeats overnight"
-          control={
-            <>
-              <Select
-                value={settings.heartbeat.quietHours?.start ?? "01:00"}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ heartbeat: { quietHours: { start: next } } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-24" aria-label="Quiet hours start" disabled={busy || !settings.heartbeat.enabled || !(settings.heartbeat.quietHours?.enabled ?? true)}>
-                  <SelectValue>{settings.heartbeat.quietHours?.start ?? "01:00"}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`).map((hhmm) => (
-                    <SelectItem key={hhmm} value={hhmm}>
-                      {hhmm}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <span className="text-xs text-muted-foreground">–</span>
-              <Select
-                value={settings.heartbeat.quietHours?.end ?? "09:00"}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ heartbeat: { quietHours: { end: next } } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-24" aria-label="Quiet hours end" disabled={busy || !settings.heartbeat.enabled || !(settings.heartbeat.quietHours?.enabled ?? true)}>
-                  <SelectValue>{settings.heartbeat.quietHours?.end ?? "09:00"}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`).map((hhmm) => (
-                    <SelectItem key={hhmm} value={hhmm}>
-                      {hhmm}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Switch
-                aria-label="Quiet hours"
-                checked={settings.heartbeat.quietHours?.enabled ?? true}
-                disabled={busy || !settings.heartbeat.enabled}
-                onCheckedChange={(next) => void save({ heartbeat: { quietHours: { enabled: next } } })}
-              />
-            </>
-          }
-        />
-        <Row
-          id="rubato-companion-heartbeat-jitter"
-          title="Random timing offset"
-          description="Varies each wakeup slightly instead of running on exact clock minutes"
-          control={
-            <Select
-              value={String(settings.heartbeat.jitterMinutes ?? 10)}
-              onValueChange={(next) => {
-                if (typeof next === "string") void save({ heartbeat: { jitterMinutes: Number(next) } });
-              }}
-            >
-              <SelectTrigger size="sm" className="w-auto min-w-32" aria-label="Random timing offset" disabled={busy || !settings.heartbeat.enabled}>
-                <SelectValue>
-                  {(settings.heartbeat.jitterMinutes ?? 10) === 0 ? "Exact (off)" : `±${settings.heartbeat.jitterMinutes ?? 10} min`}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {(companion.heartbeatJitterMinutes ?? [0, 5, 10, 15]).map((minutes) => (
-                  <SelectItem key={minutes} value={String(minutes)}>
-                    {minutes === 0 ? "Exact (off)" : `±${minutes} min`}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
-        <Row
-          id="rubato-companion-heartbeat-quiet-hours"
-          title="Quiet hours"
-          description="Pauses heartbeats overnight"
-          control={
-            <>
-              <Select
-                value={settings.heartbeat.quietHours?.start ?? "01:00"}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ heartbeat: { quietHours: { start: next } } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-24" aria-label="Quiet hours start" disabled={busy || !settings.heartbeat.enabled || !(settings.heartbeat.quietHours?.enabled ?? true)}>
-                  <SelectValue>{settings.heartbeat.quietHours?.start ?? "01:00"}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`).map((hhmm) => (
-                    <SelectItem key={hhmm} value={hhmm}>
-                      {hhmm}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <span className="text-xs text-muted-foreground">–</span>
-              <Select
-                value={settings.heartbeat.quietHours?.end ?? "09:00"}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ heartbeat: { quietHours: { end: next } } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-24" aria-label="Quiet hours end" disabled={busy || !settings.heartbeat.enabled || !(settings.heartbeat.quietHours?.enabled ?? true)}>
-                  <SelectValue>{settings.heartbeat.quietHours?.end ?? "09:00"}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`).map((hhmm) => (
-                    <SelectItem key={hhmm} value={hhmm}>
-                      {hhmm}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Switch
-                aria-label="Quiet hours"
-                checked={settings.heartbeat.quietHours?.enabled ?? true}
-                disabled={busy || !settings.heartbeat.enabled}
-                onCheckedChange={(next) => void save({ heartbeat: { quietHours: { enabled: next } } })}
-              />
-            </>
-          }
-        />
-        <Row
-          id="rubato-companion-greetings"
-          title="Night and morning greetings"
-          description="Its diary and good night at 00:07, the day's report at 09:07"
+          id="rubato-companion-reach-out"
+          title="Reach out"
+          description="Spends own time between chats and reaches out when something comes up. Tune cadence and quiet hours by talking."
           control={
             <Switch
-              aria-label="Night and morning greetings"
-              checked={settings.greetings.enabled}
+              aria-label="Reach out"
+              checked={settings.heartbeat.enabled}
               disabled={busy}
-              onCheckedChange={(next) => void save({ greetings: { enabled: next } })}
+              onCheckedChange={(next) => void save({ heartbeat: { enabled: next } })}
             />
           }
         />

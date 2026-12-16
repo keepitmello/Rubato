@@ -126,8 +126,6 @@ export function createCompanionService(options = {}) {
     settings: companion.readSettings(env),
     sessionId: companion.readState(env).sessionId ?? null,
     home: companion.companionPaths(env).home,
-    heartbeatMinutes: companion.HEARTBEAT_MINUTES,
-    heartbeatJitterMinutes: companion.HEARTBEAT_JITTER_MINUTES,
     steerAllow: companion.STEER_ALLOW_KINDS,
     // Whether this companion takes voice calls (its registry `call.enabled`); the call settings
     // only mean something then.
@@ -336,10 +334,16 @@ export function createCompanionService(options = {}) {
       }
       case 'active-model':
         return { activeModelSelection: await readActiveModelSelection(companion.readState(env).sessionId ?? null, input?.fallback ?? null) };
-      case 'save-settings':
+      case 'save-settings': {
         if (!input.patch || typeof input.patch !== 'object') throw new CompanionRequestError(400, 'invalid', 'patch is missing.');
+        const { heartbeat } = input.patch;
+        const toggleOnly = typeof heartbeat?.enabled === 'boolean' && Object.keys(heartbeat).length === 1;
+        if (('heartbeat' in input.patch && !toggleOnly) ||
+            ['greetings', 'dailyReport', 'proactivePreferences'].some(key => key in input.patch))
+          throw new CompanionRequestError(400, 'invalid', 'Tune the rhythm by talking to the companion.');
         invalid(() => companion.writeSettings(input.patch, env));
         return status(companion);
+      }
       case 'telegram':
         return { telegram: { ...messenger.messengerStatus(env), botCreation: await botCreation(tg) } };
       case 'telegram-settings':

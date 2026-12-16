@@ -31,14 +31,33 @@ test('status starts off with no conversation, and turning it on is a saved setti
   assert.equal(first.body.settings.enabled, false);
   assert.equal(first.body.sessionId, null);
   assert.equal(first.body.home, env.RUBATO_COMPANION_HOME);
-  const saved = await post('save-settings', { patch: { enabled: true, heartbeat: { everyMinutes: 30 } } });
-  assert.deepEqual(saved.body.settings.heartbeat, { ...DEFAULT_SETTINGS.heartbeat, everyMinutes: 30 });
+  const saved = await post('save-settings', { patch: { enabled: true } });
+  assert.deepEqual(saved.body.settings.heartbeat, DEFAULT_SETTINGS.heartbeat);
   assert.equal(saved.body.settings.enabled, true);
   writeState({ sessionId: 'segno' }, env);
   assert.equal((await post('status')).body.sessionId, 'segno', 'the conversation the control tower recorded');
-  const refused = await post('save-settings', { patch: { heartbeat: { everyMinutes: 3 } } });
-  assert.equal(refused.status, 400);
-  assert.equal(refused.body.error.code, 'invalid');
+  assert.equal('heartbeatMinutes' in saved.body, false);
+  assert.equal('heartbeatJitterMinutes' in saved.body, false);
+});
+
+test('the page can toggle Reach out but cannot tune the rhythm, even in a mixed patch', async t => {
+  const { post } = await setup(t);
+  for (const enabled of [false, true]) {
+    const saved = await post('save-settings', { patch: { heartbeat: { enabled } } });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body.settings.heartbeat, { ...DEFAULT_SETTINGS.heartbeat, enabled });
+  }
+  for (const patch of [
+    ...[null, [], {}, true, { enabled: 'false' }, { enabled: 1 }, { everyMinutes: 30 }, { jitterMinutes: 0 },
+      { quietHours: { enabled: false } }, { enabled: false, dailyCap: 1 }, { enabled: true, unknown: true }]
+      .map(heartbeat => ({ heartbeat })),
+    { greetings: { enabled: false } }, { dailyReport: { enabled: true } }, { proactivePreferences: 'text' },
+  ]) {
+    const refused = await post('save-settings', { patch });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.error.code, 'invalid');
+  }
+  assert.deepEqual((await post('status')).body.settings.heartbeat, DEFAULT_SETTINGS.heartbeat);
 });
 
 test('additional companions have separately selected app settings without changing Segno', async t => {
@@ -51,15 +70,16 @@ test('additional companions have separately selected app settings without changi
     { id: 'other', title: 'Other', home: other, memoryAgent: 'other', telegram: true },
   ] }));
   const service = createCompanionService({ env, defaultsDir });
-  await service.handle('save-settings', { patch: { enabled: true, heartbeat: { everyMinutes: 15 } } });
+  await service.handle('save-settings', { patch: { enabled: true } });
   const segnoFile = path.join(root, '.rubato/companion/settings.json');
   const before = readFileSync(segnoFile);
   const status = await service.handle('save-settings', { companionId: 'other',
-    patch: { enabled: true, greetings: { enabled: false } } });
+    patch: { enabled: true, heartbeat: { enabled: false }, call: { effort: 'low' } } });
   assert.equal(status.id, 'other');
   assert.equal(status.title, 'Other');
   assert.equal(status.home, other);
-  assert.equal(status.settings.greetings.enabled, false);
+  assert.equal(status.settings.call.effort, 'low');
+  assert.equal(status.settings.heartbeat.enabled, false);
   assert.deepEqual(readFileSync(segnoFile), before);
   const list = await service.handle('companions', {});
   assert.deepEqual(list.companions.map(item => [item.id, item.title]), [['segno', 'Segno'], ['other', 'Other']]);

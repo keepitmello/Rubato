@@ -28,6 +28,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
 import { DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
@@ -65,25 +66,13 @@ const NEW_COMPANION_PIECES = new Set(SEEDED_PIECES);
 /** A personal piece larger than this is refused: it rides on every request. */
 export const PIECE_LIMIT = 64 * 1024;
 
-// Anthropic's prompt cache lives an hour, so a beat at an hour or more lands after it expired; a
-// stored interval outside these (an older 60, 120 or 240) reads as the default.
-export const HEARTBEAT_MINUTES = Object.freeze([15, 30, 45]);
+// Preserve the short intervals selected in existing homes as well as longer idle stretches.
+export const HEARTBEAT_MINUTES = Object.freeze([15, 30, 45, 60, 90, 100, 120, 180, 240, 360]);
 export const HEARTBEAT_JITTER_MINUTES = Object.freeze([0, 5, 10, 15]);
 export const QUIET_HOUR_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-export const DEFAULT_QUIET_HOURS = Object.freeze({ enabled: true, start: '01:00', end: '09:00' });
-/**
- * `greetings` are Roo's night (00:07) and morning (09:07) greetings; the morning one carries the
- * daily report (user item 4c0b0f00). `schedule.sources` are the calendars (ICS address or .ics file)
- * and schedule files the heartbeat reads for its nudges (schedule.mjs, which documents the format);
- * Segno sets them when the user tells it. None by default. `heartbeat.quietDuringWish` is whether a
- * pending wake wish silences plain and reflect ticks (Segno's rest, user 2026-10-20); off, they keep
- * coming and a reflect goes as a plain tick until the wish, as Roo's old tick did. `heartbeat.reflectNote`
- * is the companion's own text under each reflect tick, after a blank line as a greeting's body goes.
- * `location.source` is a JSON file with the user's last known place (`{ current, updatedAt }`, at the
- * top or under `location`, as Roo's OwnTracks state/user.json keeps it); each tick carries it as a
- * LOCATION line (control-tower.mjs). Empty by default: no line.
- */
-/** `heartbeat.reflectNote` rides on every reflect tick; longer than this is refused. */
+export { DEFAULT_QUIET_HOURS };
+const validCap = cap => Number.isInteger(cap) && cap >= 0 && cap <= MAX_PROACTIVE_CAP;
+/** A personal note on Own Time and wake wishes. */
 export const REFLECT_NOTE_LIMIT = 2000;
 /**
  * What a companion takes to the user instead of approving a lead's plan itself (settings
@@ -191,14 +180,15 @@ function normalizeDreamModels(value) {
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: false,
   heartbeat: Object.freeze({
-    enabled: false,
-    everyMinutes: 30,
+    enabled: true,
+    everyMinutes: 100,
+    dailyCap: DEFAULT_PROACTIVE_CAP,
     jitterMinutes: 10,
     quietHours: DEFAULT_QUIET_HOURS,
     quietDuringWish: true,
     reflectNote: '',
   }),
-  greetings: Object.freeze({ enabled: true }),
+  greetings: Object.freeze({ enabled: true, morning: true, night: true }),
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
   call: Object.freeze({ effort: 'medium' }),
@@ -298,6 +288,7 @@ export function normalizeSettings(value, env = process.env) {
     enabled: typeof input.enabled === 'boolean' ? input.enabled : DEFAULT_SETTINGS.enabled,
     heartbeat: {
       enabled: typeof heartbeat.enabled === 'boolean' ? heartbeat.enabled : DEFAULT_SETTINGS.heartbeat.enabled,
+      dailyCap: validCap(heartbeat.dailyCap) ? heartbeat.dailyCap : DEFAULT_PROACTIVE_CAP,
       everyMinutes: HEARTBEAT_MINUTES.includes(heartbeat.everyMinutes) ? heartbeat.everyMinutes : DEFAULT_SETTINGS.heartbeat.everyMinutes,
       jitterMinutes: HEARTBEAT_JITTER_MINUTES.includes(heartbeat.jitterMinutes)
         ? heartbeat.jitterMinutes
@@ -312,7 +303,8 @@ export function normalizeSettings(value, env = process.env) {
       quietDuringWish: typeof heartbeat.quietDuringWish === 'boolean' ? heartbeat.quietDuringWish : DEFAULT_SETTINGS.heartbeat.quietDuringWish,
       reflectNote: typeof heartbeat.reflectNote === 'string' ? heartbeat.reflectNote.trim().slice(0, REFLECT_NOTE_LIMIT) : DEFAULT_SETTINGS.heartbeat.reflectNote,
     },
-    greetings: { enabled: typeof greetings.enabled === 'boolean' ? greetings.enabled : DEFAULT_SETTINGS.greetings.enabled },
+    greetings: Object.fromEntries(Object.entries(DEFAULT_SETTINGS.greetings).map(([key, fallback]) =>
+      [key, typeof greetings[key] === 'boolean' ? greetings[key] : fallback])),
     schedule: { sources },
     location: { source: typeof location.source === 'string' && location.source.trim().length <= LOCATION_SOURCE_LIMIT
       ? location.source.trim() : DEFAULT_SETTINGS.location.source },
@@ -338,6 +330,8 @@ export function writeSettings(patch, env = process.env) {
   if (heartbeat !== undefined) {
     if (!heartbeat || typeof heartbeat !== 'object') throw new TypeError('heartbeat must be an object');
     if (heartbeat.enabled !== undefined && typeof heartbeat.enabled !== 'boolean') throw new TypeError('heartbeat.enabled must be true or false');
+    if (heartbeat.dailyCap !== undefined && !validCap(heartbeat.dailyCap))
+      throw new TypeError(`heartbeat.dailyCap must be an integer between 0 and ${MAX_PROACTIVE_CAP}`);
     if (heartbeat.everyMinutes !== undefined && !HEARTBEAT_MINUTES.includes(heartbeat.everyMinutes))
       throw new TypeError(`heartbeat.everyMinutes must be one of ${HEARTBEAT_MINUTES.join(', ')}`);
     if (heartbeat.jitterMinutes !== undefined && !HEARTBEAT_JITTER_MINUTES.includes(heartbeat.jitterMinutes))
@@ -359,7 +353,9 @@ export function writeSettings(patch, env = process.env) {
   const greetings = patch.greetings;
   if (greetings !== undefined) {
     if (!greetings || typeof greetings !== 'object') throw new TypeError('greetings must be an object');
-    if (greetings.enabled !== undefined && typeof greetings.enabled !== 'boolean') throw new TypeError('greetings.enabled must be true or false');
+    for (const key of Object.keys(DEFAULT_SETTINGS.greetings)) {
+      if (greetings[key] !== undefined && typeof greetings[key] !== 'boolean') throw new TypeError(`greetings.${key} must be true or false`);
+    }
   }
   const call = patch.call;
   if (call !== undefined) {
@@ -497,12 +493,13 @@ export function readState(env = process.env) {
     ...(typeof state?.sessionId === 'string' && state.sessionId ? { sessionId: state.sessionId } : {}),
     ...(greeted ? { greeted } : {}),
     ...(typeof state?.sleptIn === 'string' || state?.sleptIn === null ? { sleptIn: state.sleptIn } : {}),
-    // The last heartbeat tick and when it went (control-tower.mjs, Roo's heartbeat.json tickCount).
-    ...(state?.heartbeat && Number.isFinite(state.heartbeat.at) ? { heartbeat: { tick: state.heartbeat.tick, at: state.heartbeat.at } } : {}),
+    // Own Time count for this local date; since anchors absence even before a first user message.
+    ...(state?.heartbeat && Number.isFinite(state.heartbeat.at) ? { heartbeat: { tick: state.heartbeat.tick, at: state.heartbeat.at,
+      ...(Number.isFinite(state.heartbeat.since) ? { since: state.heartbeat.since } : {}) } } : {}),
     ...(woke ? { woke } : {}),
     // How far the control tower has read the listener's wake lines (inbox.mjs inboxWakePath), in bytes.
     ...(Number.isInteger(state?.inboxWake?.offset) && state.inboxWake.offset >= 0 ? { inboxWake: { offset: state.inboxWake.offset } } : {}),
-    // The last docs report the control tower put under a tick (dream/docs.mjs docsReportLine), by run id.
+    // The last docs report the control tower delivered (dream/docs.mjs docsReportLine), by run id.
     ...(typeof state?.docsReportSeen === 'string' && state.docsReportSeen ? { docsReportSeen: state.docsReportSeen } : {}),
     // The picture (manage.mjs iconSourceKey) the control tower last asked a line icon for, asked once each.
     ...(typeof state?.iconAskedFor === 'string' && state.iconAskedFor ? { iconAskedFor: state.iconAskedFor } : {}),
