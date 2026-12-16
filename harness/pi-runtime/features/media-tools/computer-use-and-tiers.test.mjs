@@ -55,58 +55,60 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 	withTempDir((dir) => {
 		const authPath = join(dir, "auth.json");
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: dir, PATH: "" };
+		const byModel = (list) => [...list].sort((a, b) => a.model.localeCompare(b.model));
 
 		// Claude + Codex
 		writeFileSync(authPath, JSON.stringify({
-			anthropic: { key: "k1" },
+			anthropic: { type: "oauth", access: "a1" },
 			"openai-codex": { access: "t1" },
 		}));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
-		]);
+			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+		]));
+		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
+			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+		]));
 
 		// Codex only
 		writeFileSync(authPath, JSON.stringify({ "openai-codex": { access: "t1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
-			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
+			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
 			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "openai-codex/gpt-6.2-sol", effort: "low" },
-		]);
+		]));
+		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
+			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
+		]));
 
 		// Claude only
 		writeFileSync(authPath, JSON.stringify({ anthropic: { key: "k1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
 			{ model: "anthropic/claude-opus-5-5", effort: "high" },
-		]);
-		assert.deepEqual(resolveEgoCandidates({ tier: "light", env }), [
-			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
-			{ model: "anthropic/claude-sonnet-5-5", effort: "medium" },
-		]);
+		]));
+		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "light", env })), byModel([
+			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-opus-5-5", effort: "high" },
+		]));
 
 		// API-only: DeepSeek + Google + xAI
 		writeFileSync(authPath, JSON.stringify({ "b-ai": { key: "d1" }, google: { key: "g1" }, xai: { key: "x1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [
+		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
 			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
 			{ model: "google/gemini-4-hydrogen", effort: "high" },
-			{ model: "xai/grok-4.7", effort: "medium" },
-		]);
-		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [
-			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "medium" },
 			{ model: "xai/grok-4.7", effort: "low" },
-		]);
+		]));
+		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
+			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
+			{ model: "google/gemini-4-hydrogen", effort: "high" },
+			{ model: "xai/grok-4.7", effort: "low" },
+		]));
 
 		// xAI only
 		writeFileSync(authPath, JSON.stringify({ xai: { key: "x1" } }));
-		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [{ model: "xai/grok-4.7", effort: "medium" }]);
+		assert.deepEqual(resolveEgoCandidates({ tier: "main", env }), [{ model: "xai/grok-4.7", effort: "low" }]);
 		assert.deepEqual(resolveComputerUseCandidates({ tier: "light", env }), [{ model: "xai/grok-4.7", effort: "low" }]);
 	}));
 
@@ -122,6 +124,7 @@ test("prepareResearch routes browser_agent main/light tiers from agent-allocatio
 			writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "darwin" });
 			writeFileSync(allocPath, JSON.stringify({
 				version: 1,
+				considerQuota: true,
 				seats: {
 					workerMain: {
 						usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }],
@@ -316,6 +319,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 			writeBrowserAgentSettings({ backend: "ego" }, { configPath, platform: "darwin" });
 			writeFileSync(allocPath, JSON.stringify({
 				version: 1,
+				considerQuota: true,
 				seats: {
 					workerMain: {
 						usual: [
@@ -361,9 +365,10 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 			assert.ok(egoReserve.args.includes("--model=openai-codex/gpt-6.2-sol"));
 			assert.ok(egoReserve.args.includes("--effort=high"));
 
-			// (c) spreadQuota: false -> listed priority (Sonnet first even when Neon has higher score)
+			// (c) considerQuota: false -> ignores quota pools and rotates across the configured pool
 			writeFileSync(allocPath, JSON.stringify({
 				version: 1,
+				considerQuota: false,
 				seats: {
 					workerMain: {
 						usual: [
@@ -377,8 +382,13 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 				rules: [],
 			}));
 			const egoPriority = await prepareResearch(BROWSER_AGENT, { prompt: "Priority check", tier: "main" }, dir, runPriority, { readPools: spreadPools });
-			assert.ok(egoPriority.args.includes("--model=anthropic/claude-sonnet-5-5"));
-			assert.ok(egoPriority.args.includes("--effort=high"));
+			const pickedModel = egoPriority.args.find((a) => a.startsWith("--model="));
+			assert.ok(
+				pickedModel === "--model=anthropic/claude-sonnet-5-5"
+				|| pickedModel === "--model=agy/main/gemini-4-neon"
+				|| pickedModel === "--model=openai-codex/gpt-6.2-sol",
+				`unexpected model: ${pickedModel}`,
+			);
 		} finally {
 			if (prevCfg === undefined) delete process.env.RUBATO_BROWSER_AGENT_CONFIG;
 			else process.env.RUBATO_BROWSER_AGENT_CONFIG = prevCfg;

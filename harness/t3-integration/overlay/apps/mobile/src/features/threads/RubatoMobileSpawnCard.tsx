@@ -213,7 +213,7 @@ export function RubatoMobileSpawnCard(props: {
             <Text
               numberOfLines={1}
               className={
-                spawn.failed ? "text-xs text-destructive" : "text-xs text-foreground-muted"
+                spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"
               }
             >
               {subtitle}
@@ -225,7 +225,7 @@ export function RubatoMobileSpawnCard(props: {
           startedAt={spawn.startedAt}
           completedAt={spawn.completedAt}
         />
-        <Text className={spawn.failed ? "text-xs text-destructive" : "text-xs text-foreground-muted"}>
+        <Text className={spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"}>
           {label}
         </Text>
         <SubagentStatusDot tone={tone} placement="sheet" />
