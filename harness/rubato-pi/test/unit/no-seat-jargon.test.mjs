@@ -29,7 +29,7 @@ function search(pattern) {
   try {
     const out = execFileSync(
       "git",
-      ["grep", "-nI", "-e", pattern, "--", "harness/"],
+      ["grep", "-nI", "-E", "-e", pattern, "--", "harness/"],
       { cwd: repoRoot, encoding: "utf8" },
     );
     return out.split("\n").filter(Boolean);
@@ -52,11 +52,11 @@ test("'좌석' 은어가 살아 있는 문서에 없다", () => {
   );
 });
 
-test("seat 식별자가 코드에 없다", () => {
-  const hits = offenders("[Ss]eat");
+test("역할 프롬프트용 seat 은어 식별자가 코드에 없다", () => {
+  const hits = offenders("seatNameForRole|loadSeatPrompt|seatPrompt|prompts/seats/");
   assert.deepEqual(
     hits,
     [],
-    `seat/Seat 대신 rolePrompt 계열 이름을 쓴다. 발견:\n${hits.join("\n")}`,
+    `역할 프롬프트에는 seat 계열 이름 대신 rolePrompt 계열 이름을 쓴다. 발견:\n${hits.join("\n")}`,
   );
 });

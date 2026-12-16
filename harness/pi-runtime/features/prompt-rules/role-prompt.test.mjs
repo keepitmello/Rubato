@@ -338,8 +338,11 @@ async function companionSession(t) {
 test("the companion's prompt is its pieces, the person's versions first", async (t) => {
   const s = await companionSession(t);
   const first = await s.compose();
-  assert.ok(first.startsWith(PIECES.filter(({ id }) => !["memory", "coda"].includes(id)).map(({ id }) => `default ${id}`).join("\n\n")),
-    "the pieces in order, ahead of everything else (Roo build.sh order)");
+  assert.ok(first.startsWith(["preamble", "soul", "identity", "user", "companion"].map((id) => `default ${id}`).join("\n\n")),
+    "the core pieces in order, ahead of everything else (Roo build.sh order)");
+  const toolsIdx = first.indexOf("\n\ndefault tools\n\ndefault delivery");
+  assert.ok(toolsIdx > first.indexOf("default companion"),
+    "tools and delivery follow companion (with any ask-first rules between them)");
   assert.ok(first.endsWith("\n\ndefault memory\n\n---\n\ndefault coda"),
     "the resident memory in the last recency slot, then the closing piece after a rule (Roo build.sh)");
   assert.doesNotMatch(first, /segno:(coda|memory)/);

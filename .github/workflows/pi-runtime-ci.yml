@@ -38,8 +38,8 @@ permissions:
 jobs:
   stock-pi:
     name: Stock Pi (shard ${{ matrix.shard }}/4)
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -70,10 +70,14 @@ jobs:
       - name: ffmpeg for the media tools
         # read re-encodes video and audio with ffmpeg before Gemini sees it (media-tools), and its
         # tests run the real encoder.
-        run: command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ffmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
       - name: Install the isolated stock dependency tree
         run: |
-          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --prefer-offline
+          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           # The terminal backpressure tests start harness/pi-server's host.
           npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           # The session-rules test runs the user-memory CLI with bun, which imports the
