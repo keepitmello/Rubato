@@ -3,7 +3,8 @@
 import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
 import type { EnvironmentId, OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { Check, ChevronDown, ChevronUp, Globe, Monitor, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { cn } from "~/lib/utils";
 import { useTurnItemDetail } from "../../state/queries";
 import {
@@ -99,14 +100,31 @@ export function RubatoTimelineWorkerCard({
       ? String((toolItem.input as Record<string, unknown>).tier)
       : null;
 
+  const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  const msg = (en: string, ko: string) => language === "ko" ? ko : en;
   const [expanded, setExpanded] = useState(false);
   const [progress, setProgress] = useState<WorkerProgressResponse | null>(null);
+
+  const [stopping, setStopping] = useState(false);
+  const [stopFailed, setStopFailed] = useState(false);
+  async function stopDesktop() {
+    if (!environmentId || !progressPath || stopping) return;
+    setStopping(true);
+    setStopFailed(false);
+    try {
+      const receipt = await postBrowserMirror<{ ok: boolean }>(environmentId, "worker-stop", { progressPath });
+      if (!receipt.ok) setStopFailed(true);
+    } catch { setStopFailed(true); }
+    finally { setStopping(false); }
+  }
 
   const callFailed = item.status === "failed" || item.status === "interrupted" || item.status === "cancelled";
   const isDone = callFailed || progress?.done === true;
   const succeeded = callFailed ? false : progress?.succeeded ?? null;
 
   useEffect(() => {
+    setProgress(null);
+    setStopFailed(false);
     if (!environmentId || !progressPath) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -140,7 +158,7 @@ export function RubatoTimelineWorkerCard({
   const metaParts = [
     modelLabel,
     !modelLabel && inputTier ? inputTier : null,
-    isDone ? (succeeded === false ? "실패" : "완료") : "진행 중",
+    isDone ? (succeeded === false ? msg("Failed", "실패") : msg("Completed", "완료")) : msg("Running", "진행 중"),
   ].filter(Boolean);
 
   return (
@@ -180,7 +198,7 @@ export function RubatoTimelineWorkerCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-1.5">
               <span className="text-[12.5px] font-semibold">
-                {isBrowser ? "브라우저" : "컴퓨터 제어"}
+                {isBrowser ? msg("Browser", "브라우저") : msg("Desktop control", "컴퓨터 제어")}
               </span>
               {metaParts.length > 0 ? (
                 <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -189,7 +207,7 @@ export function RubatoTimelineWorkerCard({
               ) : null}
             </div>
             <div className="mt-0.5 truncate text-[12px] text-muted-foreground">
-              {progress?.error || latestStep || snippet || (isBrowser ? "브라우저 작업 준비 중" : "화면 제어 준비 중")}
+              {progress?.error || latestStep || snippet || (isBrowser ? msg("Preparing browser", "브라우저 준비 중") : msg("Preparing desktop", "컴퓨터 제어 준비 중"))}
             </div>
           </div>
         </div>
@@ -198,13 +216,19 @@ export function RubatoTimelineWorkerCard({
           className="flex shrink-0 items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {!isBrowser && !isDone && environmentId && progressPath ? (
+            <button type="button" disabled={stopping} onClick={() => void stopDesktop()}
+              className="rounded px-2 py-1 text-[11px] font-medium text-destructive hover:bg-muted">
+              {stopping ? msg("Stopping…", "중지 중…") : stopFailed ? msg("Retry stop", "중지 재시도") : msg("Stop", "중지")}
+            </button>
+          ) : null}
           {isBrowser && !isDone ? (
             <button
               type="button"
               onClick={openBrowserMirrorOverlay}
               className="rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              화면
+              {msg("View", "보기")}
             </button>
           ) : null}
           {steps.length > 0 ? (
@@ -213,7 +237,7 @@ export function RubatoTimelineWorkerCard({
               onClick={() => setExpanded((v) => !v)}
               className="inline-flex items-center gap-0.5 rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <span>단계 {steps.length}</span>
+              <span>{msg("Steps", "단계")} {steps.length}</span>
               {expanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
             </button>
           ) : null}

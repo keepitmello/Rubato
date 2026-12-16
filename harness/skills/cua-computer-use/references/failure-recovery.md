@@ -6,9 +6,15 @@
 
 A row in System Settings can read "on" and still be denied: the grant is bound to the app's code signature. The Cua installer keeps grants across compatible releases and resets them when it cannot. Remove the CuaDriver row, then grant again.
 
+## Interrupted work
+
+If a task stops during a possible write, do not replay or continue it. Check the application with a fresh read-only task and report what actually landed. Rubato ends only its own orphaned driver session under the desktop lease.
+
+For duplicate app registrations, review Settings → Permissions → Computer use → Repair. Confirm only after checking the live diagnosis. Repair does not reset permissions or delete copies.
+
 ## Errors
 
-- `daemon is not running`: `open -g -a /Applications/CuaDriver.app`, then retry. If it still says so while `pgrep -f "CuaDriver.app/Contents/MacOS/cua-driver serve"` lists a process, that instance lost its socket and `open` only reactivates it: `kill` that pid, open the app again, and check `cua-driver status`.
+- `daemon is not running`: `open -g -a /Applications/CuaDriver.app`, then retry. If it still says so while `pgrep -f "CuaDriver.app/Contents/MacOS/cua-driver serve"` lists a process, check the executable identity and confirm the socket is stale. Once no task owns the desktop, stop only that stale daemon PID, reopen through LaunchServices, and verify `cua-driver status`.
 - `stale_element_token`: the token came from another session or an older read. Put the same `"session"` label on every call and read again with `get_window_state`.
 - `ax_window_unresolved`: the window exists for WindowServer but has no accessibility window. Bring the app forward and read again; with Stage Manager on, strip windows often have none. If it stays empty, stop instead of guessing coordinates.
 - `window_id_not_found` / `window_owner_pid_mismatch`: list windows again; the window closed or belongs to another process.

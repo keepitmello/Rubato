@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useSyncExternalStore } from "react";
+import { uiLanguage } from "../rubatoI18n";
 import { postRubato } from "./rubatoHttp";
 
 export type BrowserMirrorBackend = "ego" | "aside";
@@ -90,7 +91,7 @@ export function postBrowserMirror<T>(
   body: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<T> {
-  return postRubato<T>(environmentId, ROUTE, action, body, "browser mirror", signal);
+  return postRubato<T>(environmentId, ROUTE, action, { ...body, locale: uiLanguage() }, "browser mirror", signal);
 }
 
 // Module-level PiP overlay state so thread switches / re-renders never re-open a dismissed run.

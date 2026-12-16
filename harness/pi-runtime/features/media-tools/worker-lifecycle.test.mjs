@@ -21,8 +21,30 @@ function fixture(t, program) {
 	return { dir, cli, prompt };
 }
 function run(t, runner, f) {
-	const child = spawn(process.execPath, [runner, "--prompt-file", f.prompt, "--model", "fixture/model", "--timeout-ms", "8000"], {
-		env: { ...process.env, RUBATO_PI_BIN: f.cli }, stdio: ["ignore", "pipe", "pipe"],
+	// Lifecycle calls must never reach the real driver during tests.
+	const env = { ...process.env, RUBATO_PI_BIN: f.cli };
+	const imports = [];
+	if (runner === CUA_WORKER_RUNNER) {
+		env.HOME = f.dir;
+		// Mock at the Node boundary: no shell scripts, PATH fallback or real daemon on Windows.
+		const mock = join(f.dir, "driver.cjs");
+		writeFileSync(mock, `
+			const cp = require("node:child_process"), exec = cp.execFile;
+			const custom = require("node:util").promisify.custom;
+			const original = exec[custom];
+			cp.execFile = (...args) => { throw new Error("Unexpected unmocked driver request"); };
+			cp.execFile[custom] = async (file, args, opts) => {
+				if (file !== "cua-driver") return original(file, args, opts);
+				if (args[0] !== "call" || typeof JSON.parse(args[2]) !== "object") throw new Error("bad driver args");
+				return { stdout: "{}" };
+			};
+			require("node:module").syncBuiltinESMExports();
+			if (cp.execFile === exec) throw new Error("Driver fixture unavailable");
+		`);
+		imports.push("--require", mock);
+	}
+	const child = spawn(process.execPath, [...imports, runner, "--prompt-file", f.prompt, "--model", "fixture/model", "--timeout-ms", "30000"], {
+		env, stdio: ["ignore", "pipe", "pipe"],
 	});
 	t.after(() => { if (child.exitCode === null) child.kill("SIGTERM"); });
 	let stdout = "", stderr = "";
@@ -30,16 +52,26 @@ function run(t, runner, f) {
 	child.stderr.on("data", (data) => { stderr += data; });
 	return new Promise((resolve, reject) => {
 		child.once("error", reject);
-		child.once("close", (code) => resolve({ code, result: JSON.parse(stdout), stderr }));
+		child.once("close", (code) => {
+			try { resolve({ code, result: JSON.parse(stdout), stderr }); }
+			catch { reject(new Error(`Worker exited ${code}: ${stderr} ${stdout}`)); }
+		});
 	});
 }
-async function until(check) {
-	for (let i = 0; i < 200; i++) {
-		if (check()) return;
-		await sleep(10);
+async function until(check, running) {
+	const deadline = Date.now() + 30_000;
+	let exited;
+	running?.then(result => { exited = result; }, error => { exited = { error: error.message }; });
+	while (!check()) {
+		if (exited) assert.fail("Worker exited before readiness: " + JSON.stringify(exited));
+		if (Date.now() >= deadline) assert.fail("Worker fixture did not become ready in 30s");
+		await sleep(25);
 	}
-	assert.fail("Worker fixture did not reach expected state");
 }
+
+test("readiness reports captured startup diagnostics instead of a polling timeout", async () => {
+	await assert.rejects(until(() => false, Promise.resolve({ code: 1, stderr: "startup failure" })), /startup failure/);
+});
 
 test("only the final completed assistant message is an answer", () => {
 	const commentary = { ...final("I will inspect now"), stopReason: "toolUse" };
@@ -62,7 +94,7 @@ test("only the final completed assistant message is an answer", () => {
 });
 
 for (const runner of [EGO_BROWSER_RUNNER, CUA_WORKER_RUNNER]) {
-	const skip = runner === CUA_WORKER_RUNNER && process.platform !== "darwin";
+	const skip = runner === CUA_WORKER_RUNNER && !["darwin", "win32"].includes(process.platform);
 	test(`${runner.split("/").at(-1)} rejects failure even when Pi exits zero`, { skip }, async (t) => {
 		const events = encode(end(final("Old commentary"), { role: "assistant", content: [], stopReason: "error", errorMessage: "fixture failure" }));
 		const f = fixture(t, `console.log(${JSON.stringify(events)});`);
@@ -78,6 +110,7 @@ for (const runner of [EGO_BROWSER_RUNNER, CUA_WORKER_RUNNER]) {
 		assert.equal(result.code, 0);
 		assert.equal(result.result.ok, true);
 		assert.equal(result.result.answer, "Verified result");
+		if (runner === CUA_WORKER_RUNNER) assert.match(result.result.session, /^rubato-[a-f0-9]{32}$/);
 	});
 	test(`${runner.split("/").at(-1)} logs live actions and confirms a hard stop`, { skip }, async (t) => {
 		const f = fixture(t, `
@@ -87,7 +120,7 @@ for (const runner of [EGO_BROWSER_RUNNER, CUA_WORKER_RUNNER]) {
 		`);
 		const running = run(t, runner, f);
 		const files = workerFiles(f.dir);
-		await until(() => existsSync(files.progress) && readFileSync(files.progress, "utf8").includes("tool_execution_start"));
+		await until(() => existsSync(files.progress) && readFileSync(files.progress, "utf8").includes("tool_execution_start"), running);
 		assert.equal(existsSync(files.result), false);
 		const result = await stopWorker(f.dir);
 		assert.equal(result.stopped, true);
@@ -116,7 +149,7 @@ test("stop also terminates a detached tool process before acknowledging", { skip
 	`);
 	const running = run(t, EGO_BROWSER_RUNNER, f);
 	const pidFile = join(f.dir, "tool.pid");
-	await until(() => existsSync(pidFile));
+	await until(() => existsSync(pidFile), running);
 	const pid = Number(readFileSync(pidFile, "utf8"));
 	t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch {} });
 	await stopWorker(f.dir);
