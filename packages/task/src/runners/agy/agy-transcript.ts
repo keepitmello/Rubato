@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { appendFileSync, mkdirSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 /**
@@ -13,6 +13,29 @@ import path from "node:path"
  * empty (harness/pi-server/src/session-inspect.mjs `agentTranscriptFiles`).
  */
 export const AGY_TRANSCRIPT_FILE = "acp-transcript.jsonl"
+
+/** ACP reports the current context in usage_update, not in assistant messages.
+ * Restarts reuse the file; neither a restart nor a compaction inherits the old count. */
+export function readAgyContextTokens(childDir: string): number | null {
+  let lines: string[]
+  try {
+    lines = readFileSync(path.join(childDir, AGY_TRANSCRIPT_FILE), "utf8").split("\n")
+  } catch {
+    return null
+  }
+  for (const line of lines.reverse()) {
+    if (!line) continue
+    let entry
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (entry?.type === "session" || entry?.type === "compaction") return null
+    if (entry?.type === "usage" && Number.isFinite(entry.used) && entry.used > 0) return Math.trunc(entry.used)
+  }
+  return null
+}
 
 const TOOL_OUTPUT_LIMIT = 16_000
 
