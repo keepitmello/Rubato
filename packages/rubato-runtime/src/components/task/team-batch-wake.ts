@@ -81,6 +81,11 @@ export function createRuntimeTeamBatchWake(deps: TeamBatchWakeDeps): TeamBatchWa
       if (member === undefined) throw new Error(`Team member disappeared: ${memberName}`)
       return member.pendingInjectedMessageIds.length
     },
+    isWatching: async (taskId) => {
+      const handle = deps.engine.manager.getResidentHandle?.(taskId)
+      const facts = await handle?.readTurnFacts?.().catch(() => undefined)
+      return (facts?.watching ?? 0) > 0
+    },
     deliver: async (message, team, messageId) => {
       // Reuse the mailbox's durable reservation/ack path instead of inventing another notification
       // journal. A crash after publication but before markWoken safely reuses the same message id.

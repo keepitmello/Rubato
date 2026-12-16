@@ -55,6 +55,8 @@ export type DecideTeamBatchWakeInput = {
   readonly openTasks?: readonly TeamBatchOpenTask[]
   /** Members with queued inbound work (unread mail or a pending injected message). */
   readonly pendingInbound: ReadonlySet<string>
+  /** Live resident members holding an active background watch (e.g. a monitor) that can still wake them. */
+  readonly watchingMembers?: ReadonlySet<string>
 }
 
 export function decideTeamBatchWake(input: DecideTeamBatchWakeInput): TeamBatchDecision {
@@ -76,8 +78,25 @@ export function decideTeamBatchWake(input: DecideTeamBatchWakeInput): TeamBatchD
         return { kind: "wait", reason: `member-has-queued-work:${member.memberName}` }
       }
     }
-    const owed = input.members.some((member) => aggregateWokenEpoch(member.record) < runEpoch(member.record))
-    if (!owed) return { kind: "wait", reason: "already-woken" }
+    const unwoken = input.members.filter((member) => aggregateWokenEpoch(member.record) < runEpoch(member.record))
+    const owed = unwoken.some((member) => {
+      if (isLiveResidentCompleted(member.record)) {
+        if (input.watchingMembers?.has(member.memberName)) return false
+        if (isUserDirectEpoch(member.record)) return false
+      }
+      return true
+    })
+    if (!owed) {
+      const watching = unwoken.find(
+        (member) => isLiveResidentCompleted(member.record) && input.watchingMembers?.has(member.memberName),
+      )
+      if (watching !== undefined) return { kind: "wait", reason: `member-watching:${watching.memberName}` }
+      const direct = unwoken.find(
+        (member) => isLiveResidentCompleted(member.record) && isUserDirectEpoch(member.record),
+      )
+      if (direct !== undefined) return { kind: "wait", reason: `user-direct-turn:${direct.memberName}` }
+      return { kind: "wait", reason: "already-woken" }
+    }
     return {
       kind: "blocked",
       members: input.members,
@@ -124,6 +143,8 @@ export type TeamBatchWakePorts = {
     readonly openTasks?: readonly TeamBatchOpenTask[]
   }>
   readonly pendingInbound: (teamRunId: string, memberName: string) => Promise<number>
+  /** Whether a live resident member currently holds an active background watch (e.g. a monitor). */
+  readonly isWatching?: (taskId: string) => Promise<boolean>
   /** Resolve only after the stable message id is durable in the recipient inbox (or already consumed). */
   readonly deliver: (message: ParentNotifierMessage, team: TeamBatchTeam, messageId: string) => void | Promise<void>
   /** Stamp only after durable mailbox acceptance, not after an in-memory steer enqueue. */
@@ -170,12 +191,24 @@ export function createTeamBatchWake(ports: TeamBatchWakePorts): TeamBatchWake {
       memberName: member.name,
       record: member.taskId === undefined ? undefined : (ports.loadRecord(member.taskId) ?? undefined),
     }))
+    const watchingMembers = new Set<string>()
+    if (ports.isWatching !== undefined) {
+      for (const member of members) {
+        if (!isLiveResidentCompleted(member.record) || member.record === undefined) continue
+        try {
+          if (await ports.isWatching(member.record.task_id)) watchingMembers.add(member.memberName)
+        } catch {
+          // Best-effort liveness probe; a failed check falls back to normal quiescence detection.
+        }
+      }
+    }
     const decision = decideTeamBatchWake({
       members,
       boardItems: board.items,
       openBoardItems: board.open,
       ...(board.openTasks === undefined ? {} : { openTasks: board.openTasks }),
       pendingInbound: pending,
+      ...(watchingMembers.size > 0 ? { watchingMembers } : {}),
     })
     if (decision.kind === "wait") return { kind: "wait", reason: decision.reason }
 
@@ -371,4 +404,10 @@ function runEpoch(record: TaskRecord | undefined): number {
 
 function aggregateWokenEpoch(record: TaskRecord | undefined): number {
   return record?.notification.aggregate_woken_epoch ?? -1
+}
+
+function isUserDirectEpoch(record: TaskRecord | undefined): boolean {
+  if (record === undefined) return false
+  const directEpoch = record.notification.user_direct_epoch
+  return directEpoch !== undefined && directEpoch === record.notification.run_epoch
 }

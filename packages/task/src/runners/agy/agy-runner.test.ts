@@ -989,12 +989,13 @@ describe("createAgyManagedRunner", () => {
     const awaitRes = await fetch(envInfo.CHILD_AWAITING_URL, {
       method: "POST",
       headers: { authorization: envInfo.CHILD_WAKE_TOKEN, "content-type": "application/json" },
-      body: JSON.stringify({ items: [{ id: "bash_1", description: "wy-desktop packaging build" }] }),
+      body: JSON.stringify({ items: [{ id: "bash_1", description: "wy-desktop packaging build" }], watching: 1 }),
     })
     expect(awaitRes.status).toBe(204)
-    expect((await handle.readTurnFacts?.())?.awaiting).toEqual([
-      { id: "bash_1", description: "wy-desktop packaging build" },
-    ])
+    expect(await handle.readTurnFacts?.()).toMatchObject({
+      awaiting: [{ id: "bash_1", description: "wy-desktop packaging build" }],
+      watching: 1,
+    })
 
     const wakePayload = {
       id: "wake-build-1",

@@ -325,6 +325,11 @@ function createControlHandler(
         if ("error" in input) return invalidArguments(input.error)
         const details = (await runTaskSend(engine.manager, { agentId: input.value.to, message: input.value.message }, sessionId)).details
         if (DELIVERED_SEND_KINDS.has(details.kind)) {
+          engine.store?.mutate?.(record.task_id, (fresh) =>
+            fresh.notification.user_direct_epoch === fresh.notification.run_epoch
+              ? fresh
+              : { ...fresh, notification: { ...fresh.notification, user_direct_epoch: fresh.notification.run_epoch } },
+          )
           note(details.kind, `The user messaged ${record.task_id} (${record.task_summary ?? record.description ?? record.name ?? "agent"}) directly, outside your brief:\n\n${input.value.message}`)
         }
         return { ...toRpcChildControlDetails(details), state: state() }

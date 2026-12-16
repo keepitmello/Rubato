@@ -607,4 +607,74 @@ describe("team batch wake delivery", () => {
     expect(second).toEqual([{ kind: "wait", reason: "already-woken" }])
     expect(h.delivered).toHaveLength(1)
   })
+
+  test("#given an owner parked after a direct user chat turn while board work remains open #when evaluated #then it waits instead of waking the lead as blocked", () => {
+    const owner = memberRecord("owner", "st_owner", {
+      notification: { run_epoch: 2, notified_epoch: 2, aggregate_woken_epoch: 1, user_direct_epoch: 2 },
+    })
+    expect(decideTeamBatchWake({
+      members: [{ memberName: "owner", record: owner }],
+      boardItems: 1,
+      openBoardItems: 1,
+      openTasks: [{ id: "7", subject: "Phase 4-C", status: "in_progress", owner: "owner" }],
+      pendingInbound: new Set(),
+    })).toEqual({ kind: "wait", reason: "user-direct-turn:owner" })
+  })
+
+  test("#given an owner closed all board tasks during a direct user chat turn #when evaluated #then completion still wakes the lead", () => {
+    const owner = memberRecord("owner", "st_owner", {
+      notification: { run_epoch: 2, notified_epoch: 2, aggregate_woken_epoch: 1, user_direct_epoch: 2 },
+    })
+    expect(decideTeamBatchWake({
+      members: [{ memberName: "owner", record: owner }],
+      boardItems: 1,
+      openBoardItems: 0,
+      pendingInbound: new Set(),
+    })).toEqual({ kind: "wake", members: [{ memberName: "owner", record: owner }] })
+  })
+
+  test("#given an owner parked with an active background watch while board work remains open #when evaluated #then it waits until the watch ends", () => {
+    const owner = memberRecord("owner", "st_owner", {
+      notification: { run_epoch: 1, notified_epoch: 1 },
+    })
+    expect(decideTeamBatchWake({
+      members: [{ memberName: "owner", record: owner }],
+      boardItems: 1,
+      openBoardItems: 1,
+      openTasks: [{ id: "7", subject: "Phase 4-C", status: "in_progress", owner: "owner" }],
+      pendingInbound: new Set(),
+      watchingMembers: new Set(["owner"]),
+    })).toEqual({ kind: "wait", reason: "member-watching:owner" })
+
+    // Once the watch clears with board work still open, quiescence surfaces as blocked.
+    expect(decideTeamBatchWake({
+      members: [{ memberName: "owner", record: owner }],
+      boardItems: 1,
+      openBoardItems: 1,
+      openTasks: [{ id: "7", subject: "Phase 4-C", status: "in_progress", owner: "owner" }],
+      pendingInbound: new Set(),
+    })).toMatchObject({ kind: "blocked", openBoardItems: 1 })
+  })
+
+  test("#given one member errored with an open task while another member is in a direct user chat #when evaluated #then the lead is still woken as blocked", () => {
+    const owner = memberRecord("owner", "st_owner", {
+      notification: { run_epoch: 2, notified_epoch: 2, aggregate_woken_epoch: 1, user_direct_epoch: 2 },
+    })
+    const verifier = memberRecord("verifier", "st_verifier", {
+      status: "error",
+      final_response: undefined,
+      error_message: "provider 500",
+      notification: { run_epoch: 0, notified_epoch: 0 },
+    })
+    expect(decideTeamBatchWake({
+      members: [
+        { memberName: "owner", record: owner },
+        { memberName: "verifier", record: verifier },
+      ],
+      boardItems: 2,
+      openBoardItems: 2,
+      openTasks: [{ id: "2", subject: "Verify", status: "in_progress", owner: "verifier" }],
+      pendingInbound: new Set(),
+    })).toMatchObject({ kind: "blocked", openBoardItems: 2 })
+  })
 })

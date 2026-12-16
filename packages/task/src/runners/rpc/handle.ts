@@ -218,20 +218,28 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
 async function readTurnFacts(client: RpcProtocolClient): Promise<ChildTurnFacts> {
   if (client.exited) return {}
   const ask = (command: Parameters<RpcProtocolClient["send"]>[0]) => client.send(command).catch(() => undefined)
-  const [state, text, wakes] = await Promise.all([
+  const [state, text, wakes, pendingWork] = await Promise.all([
     ask({ type: "get_state" }),
     ask({ type: "get_last_assistant_text" }),
     // extension_request is the engine's own RPC command (pi-runtime extension-rpc patch).
     ask({ type: "extension_request", name: CHILD_AWAITED_WAKES_REQUEST } as unknown as Parameters<RpcProtocolClient["send"]>[0]),
+    ask({ type: "extension_request", name: "rubato.terminal.pending-work" } as unknown as Parameters<RpcProtocolClient["send"]>[0]),
   ])
   const streaming = state?.success === true && state.command === "get_state" ? state.data.isStreaming : undefined
   const lastText = text?.success === true && text.command === "get_last_assistant_text" ? text.data.text : undefined
   const awaiting = wakes?.success === true ? awaitedWakesOf((wakes as { data?: unknown }).data) : undefined
+  const watching = pendingWork?.success === true ? watchingCountOf((pendingWork as { data?: unknown }).data) : undefined
   return {
     ...(typeof streaming === "boolean" ? { streaming } : {}),
     ...(typeof lastText === "string" && lastText.trim().length > 0 ? { lastAssistantText: lastText } : {}),
     ...(awaiting === undefined ? {} : { awaiting }),
+    ...(watching !== undefined && watching > 0 ? { watching } : {}),
   }
+}
+
+function watchingCountOf(data: unknown): number | undefined {
+  const watching = typeof data === "object" && data !== null ? (data as { watching?: unknown }).watching : undefined
+  return typeof watching === "number" && Number.isFinite(watching) && watching > 0 ? Math.floor(watching) : undefined
 }
 
 function awaitedWakesOf(data: unknown): readonly ChildAwaitedWake[] | undefined {

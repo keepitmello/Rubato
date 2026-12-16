@@ -105,6 +105,8 @@ export type ChildTurnFacts = {
   readonly streaming?: boolean
   readonly lastAssistantText?: string
   readonly awaiting?: readonly ChildAwaitedWake[]
+  /** Live background watches (e.g. persistent/reported monitors) that can still wake this child. */
+  readonly watching?: number
 }
 
 export type RpcChildHandle = ChildHandle & ChildModelControl & {

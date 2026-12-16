@@ -104,6 +104,9 @@ export type TaskNotification = {
   // Epoch durably published to the lead's inbox by the team-batch aggregate. The mailbox owns
   // eventual delivery and persistence acknowledgment; an in-memory enqueue must never set this.
   readonly aggregate_woken_epoch?: number
+  // Latest run_epoch touched by a direct user message from the host panel. Ending that turn while
+  // board work remains open must not wake the lead as "blocked" while the user is chatting directly.
+  readonly user_direct_epoch?: number
 }
 
 // The shape persisted today: process-mode children respawn over RPC from cwd alone, with
