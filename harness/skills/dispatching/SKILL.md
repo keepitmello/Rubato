@@ -19,7 +19,7 @@ The force of a sentence comes from its content kind and the source of its author
 
 Binding: the things you are the canon of:
 
-- The outcome and why it matters.
+- The outcome and why it matters—concrete and ambitious where quality or performance matters. Leave how to build or optimize out of the brief unless a method is itself an authority-backed constraint.
 - Done evidence: what will count as done for this outcome.
 - Write ownership sufficient to finish the outcome, and explicit off-limits paths
   that protect other sessions' work. Grant a bounded area including its necessary
@@ -33,7 +33,7 @@ Binding: the things you are the canon of:
 - Frozen items: values, behaviors, feels, layouts, or copy the user has locked ("keep this", "do not touch", "freeze"). List each one in the brief with its source and date ("physics constants and the formula that uses them: frozen, user, 2026-08-14"). A frozen item that lives only in a document the worker was not told to read does not exist for that worker. If the task cannot be completed without changing a frozen item, the worker stops and returns with that conflict; it does not choose between the task and the freeze, and it does not satisfy the freeze by leaving the old value in a comment while replacing what uses it.
 - Open variables: list dimensions open for exploration right after Frozen items—both ones the user opened ("try other layouts", "copy is open", with source and date) and approach or hypothesis dimensions you proactively open so the worker can look past conventional defaults and test ambitious hypotheses toward the target done criteria. They never override a frozen item; dimensions the user explicitly closed stay closed, and ordinary method choices inside the assignment stay delegated.
 
-Provisional: owner-chosen methods, sequence, candidate counts and comparison setup, plus beliefs about how the code is shaped: file coordinates, call paths, causal guesses, method ideas, suggested files to inspect. Ship them when they help (verified knowledge from earlier runs saves the worker a cold read), but they travel as leads the worker verifies against code, tests, and runtime, and may overrule. When asking for original design or concept alternatives, withhold your own candidate designs or wireframes so the brief does not anchor exploration. Being able to quote the line does not upgrade a lead: a correctly quoted line can still be a wrong interpretation. Provisionality does not survive serialization unless your register carries it; a guess shipped as fact pins the search to the wrong spot.
+Provisional: beliefs about how the code is shaped (file coordinates, call paths, causal guesses, prior findings). Omit method ideas, sequences, candidate designs and optimization recipes—they anchor the worker and cap what it finds on its own. Share verified factual context only when it saves a real cold read, marked as provisional so the worker verifies it against code, tests and runtime and may overrule it. Being able to quote the line does not upgrade a lead: a correctly quoted line can still be a wrong interpretation.
 
 A quality concern you invented yourself is not a constraint. State it as something observable to verify (a measurement, a behavior), because a mechanism prohibition written without reading the code can forbid the only fix.
 

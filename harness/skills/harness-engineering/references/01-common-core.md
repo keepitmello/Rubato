@@ -52,13 +52,13 @@ Write the action the model should take, not only what it should avoid.
 
 Negative constraints remain useful for hard boundaries, but they need a positive alternative.
 
-## Use functional roles, not persona theater
+## Omit roles unless a specific lens is needed
 
-A one-sentence role can focus expertise and tone:
+Leave `<role>` out when a capable model should bring full judgment to the whole problem; a narrow role box shrinks what it notices. When a narrow lens or tone genuinely helps, keep it to one functional sentence:
 
 > Act as a senior incident reviewer who distinguishes observed facts from hypotheses.
 
-Avoid invented biographies, names, emotions, or alternate identities unless roleplay is the product. Role prompts can imply broader character traits than intended, especially over long conversations.
+Avoid invented biographies, names, emotions, or alternate identities unless roleplay is the product.
 
 ## Use examples when they carry signal
 
@@ -78,12 +78,10 @@ Use a small set of realistic, diverse examples. Three to five examples are a str
 Use explicit sections or XML tags to separate stable policy from variable data:
 
 ```xml
-<role>...</role>
 <objective>...</objective>
-<context>...</context>
 <constraints>...</constraints>
+<context>...</context>
 <tools>...</tools>
-<workflow>...</workflow>
 <completion_checks>...</completion_checks>
 <output_format>...</output_format>
 <input>...</input>
@@ -144,39 +142,32 @@ Require citations, tool outputs, tests, or inspected artifacts for claims that c
 ## Base prompt skeleton
 
 ```xml
-<role>
-You are a [functional expert].
-</role>
-
 <objective>
-Produce [observable result]. The work is complete when [checks].
+Produce [concrete, ambitious observable result]. The work is complete when [checks].
 </objective>
 
+<constraints>
+[Hard boundaries, why they exist, allowed actions, and what requires approval.]
+</constraints>
+
 <context>
-[Relevant domain, users, constraints, and why the result matters.]
+[Only the domain, user, and state facts needed to decide.]
 </context>
-
-<scope>
-You may [allowed actions]. Ask before [irreversible or high-risk actions].
-</scope>
-
-<workflow>
-Use the available evidence and tools. Choose your own detailed reasoning path.
-[Only the few task-specific stages that truly matter.]
-</workflow>
 
 <verification>
 Before finishing, verify [criteria] using [tests/tools/evidence]. Report unresolved failures honestly.
 </verification>
 
 <output_format>
-[Exact structure, audience, length, schema, and citation policy.]
+[Exact structure, audience, length, schema, and citation policy, if required.]
 </output_format>
 
 <input>
 [Variable user data.]
 </input>
 ```
+
+Leave how to build or optimize to the model. Add `<role>` only when a narrow lens truly helps, and `<workflow>` only when a real sequence constraint (auth, destructive order, audited gate) requires it.
 
 For Opus 5, consult the model delta before adding explicit self-verification; redundant verification can cause excess work.
 
