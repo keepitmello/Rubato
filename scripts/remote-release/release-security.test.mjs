@@ -53,7 +53,7 @@ test("trusted local install atomically stages assets and defers setup without Ta
     if (args[0] === "status") return { code: 1, stdout: "", stderr: "not logged in" }
     throw new Error(`unexpected command: ${args.join(" ")}`)
   }
-  const result = await install({ release: release.root, publicKey: release.publicKey, paths, runner })
+  const result = await install({ release: release.root, publicKey: release.publicKey, paths, runner, platform: "darwin", arch: "arm64" })
   assert.equal(result.configured, false)
   assert.equal(await pathExists(join(paths.releases, "test-arm64", "release-manifest.json")), true)
   assert.equal(await pathExists(paths.zmx), false, "an unconfigured release must not replace process assets")

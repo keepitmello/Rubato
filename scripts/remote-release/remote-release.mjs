@@ -31,7 +31,7 @@ import {
 } from "./system.mjs"
 
 export async function install(options) {
-  assertMacOS()
+  assertMacOS(options.platform, options.arch)
   assertNodeVersion()
   const paths = options.paths ?? defaultPaths()
   const runner = options.runner ?? run
