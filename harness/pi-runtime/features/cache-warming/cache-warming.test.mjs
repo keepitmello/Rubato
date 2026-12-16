@@ -15,7 +15,7 @@ const scratch = mkdtempSync(join(tmpdir(), "rubato-cache-warming-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const staged = await stagePiRuntime({ sourceRoot, outputRoot: join(scratch, "stage"), features: [cacheWarmingFeature] });
 const runtime = resolvePiRuntime({ root: staged.root });
-const { CacheWarmer, RUBATO_CACHE_LIFETIME_MS, isCacheWarmRequest, warmingDeadline } = await import(pathToFileURL(join(runtime.codingAgentDir, "dist/core/cache-warmer.js")).href);
+const { CacheWarmer, RUBATO_CACHE_LIFETIME_MS, isCacheWarmRequest, modelSupportsWarming, warmingDeadline } = await import(pathToFileURL(join(runtime.codingAgentDir, "dist/core/cache-warmer.js")).href);
 const { SessionManager } = await import(pathToFileURL(join(runtime.codingAgentDir, "dist/core/session-manager.js")).href);
 const { AssistantMessageEventStream } = await import(pathToFileURL(join(runtime.packages["@earendil-works/pi-ai"].dir, "dist/utils/event-stream.js",
 )).href);
@@ -621,4 +621,14 @@ test("a closing runtime saves the request it warms, and the next runtime of the 
   await advance(61 * MIN);
   assert.equal(next().resumeSaved(hooks()), false, "the cache entry already expired");
   assert.equal(next().resumeSaved(hooks()), false, "nothing saved");
+});
+
+test("modelSupportsWarming is true only for providers with a warming schedule or promptCache TTL", () => {
+  assert.equal(modelSupportsWarming({ provider: "anthropic", id: "claude-opus-5-5" }), true);
+  assert.equal(modelSupportsWarming({ provider: "openai-codex", id: "gpt-6-astra" }), true);
+  assert.equal(modelSupportsWarming({ provider: "google-vertex", id: "gemini-4-argon" }), true);
+  assert.equal(modelSupportsWarming({ provider: "agy", id: "gemini-4-neon", api: "rubato-ordinary-acp" }), false);
+  assert.equal(modelSupportsWarming({ provider: "rubato-companion-acp-segno", id: "gemini-4-neon", api: "rubato-companion-acp" }), false);
+  assert.equal(modelSupportsWarming({ provider: "xai", id: "grok-4.7" }), false);
+  assert.equal(modelSupportsWarming(undefined), false);
 });

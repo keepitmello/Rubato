@@ -110,6 +110,15 @@ export function RubatoCacheSection(props: {
   const cache = answered ?? props.cache;
   if (!cache) return null;
 
+  const isCompanion = cache.companion === true;
+  const warmingSupported = cache.warming.supported !== false;
+  const hasCacheLifetime = cache.state === "warm" || cache.state === "cold" || cache.hitPercent != null;
+  const showCacheSection = hasCacheLifetime || warmingSupported;
+  const showWarmingControls = !isCompanion && warmingSupported;
+  const showCompanionWarmingStatus = isCompanion && warmingSupported;
+  const showAutoCompact = !isCompanion && cache.autoCompact?.supported !== false;
+  if (!showCacheSection && !showAutoCompact) return null;
+
   const cold = rubatoCacheIsCold(cache, now);
   const globalOff = cache.warming.mode === "off";
   const left = warmingLeft(cache.warming.until, now);
@@ -120,11 +129,14 @@ export function RubatoCacheSection(props: {
     : cache.state === "warm" && cache.expiresAt != null
       ? `Warm · ${formatRemaining(cache.expiresAt - now)} left`
       : "Lifetime not published";
-  const canChange = Boolean(props.environmentId && cache.sessionId) && !globalOff;
+  const canChange = Boolean(props.environmentId && cache.sessionId) && !globalOff && showWarmingControls;
   // The switch moves at once; the thread's answer settles it.
-  const on = !globalOff && (switching ?? cache.warming.enabled);
-  const canChangeAutoCompact = Boolean(props.environmentId && cache.sessionId);
+  const on = showWarmingControls && !globalOff && (switching ?? cache.warming.enabled);
+  const canChangeAutoCompact = Boolean(props.environmentId && cache.sessionId) && showAutoCompact;
   const autoCompactOn = autoCompactSwitching ?? autoCompactAnswered ?? Boolean(cache.autoCompact?.enabled);
+  const autoCompactDescription = hasCacheLifetime || warmingSupported
+    ? "Wraps up near threshold or before cache expires."
+    : "Wraps up near threshold and starts a new window.";
   const endNote = globalOff
     ? "Off in settings"
     : until == null
@@ -181,83 +193,98 @@ export function RubatoCacheSection(props: {
 
   return (
     <div className="mb-1 flex flex-col gap-1.5 border-b border-border/60 pb-2.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="font-medium text-popover-foreground text-xs">Prompt Cache</div>
-        <div
-          className={cn("text-[11px] tabular-nums", cold ? "font-medium" : "text-popover-foreground")}
-          style={cold ? { color: "var(--color-error)" } : undefined}
-        >
-          {status}
-        </div>
-      </div>
-      {cache.hitPercent != null ? <Row label="Hit rate">{cache.hitPercent}%</Row> : null}
-      <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
-        <span className="text-popover-foreground/65">Keep warm</span>
-        <div className="flex items-center gap-2">
-          {globalOff ? <span className="text-popover-foreground/65">{endNote}</span> : null}
-          <Switch
-            size="sm"
-            checked={on}
-            disabled={!canChange}
-            onCheckedChange={(checked) => switchWarming(checked)}
-            aria-label="Keep this thread's prompt cache warm"
-          />
-        </div>
-      </div>
-      {on ? (
-        <div className="flex items-center justify-between gap-2 pl-2.5 text-[11px] leading-4">
-          <span className="text-popover-foreground/65">for</span>
-          <div className="flex items-center gap-2">
+      {showCacheSection ? (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <div className="font-medium text-popover-foreground text-xs">Prompt Cache</div>
             <div
-              className="flex items-center rounded-md bg-muted/50"
-              role="group"
-              aria-label="Hours to keep this thread's prompt cache warm"
+              className={cn("text-[11px] tabular-nums", cold ? "font-medium" : "text-popover-foreground")}
+              style={cold ? { color: "var(--color-error)" } : undefined}
             >
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label="One hour less"
-                disabled={!canChange || hours <= 1}
-                onClick={() => change(-1)}
-              >
-                <MinusIcon aria-hidden="true" />
-              </Button>
-              <span className="w-7 text-center font-medium tabular-nums text-popover-foreground" aria-live="polite">
-                {draft != null ? `${draft}h` : left.label}
-              </span>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label="One hour more"
-                disabled={!canChange || hours >= MAX_HOURS}
-                onClick={() => change(1)}
-              >
-                <PlusIcon aria-hidden="true" />
-              </Button>
+              {status}
             </div>
-            {endNote ? <span className="w-[4.5rem] text-right tabular-nums text-popover-foreground/65">{endNote}</span> : null}
           </div>
-        </div>
+          {cache.hitPercent != null ? <Row label="Hit rate">{cache.hitPercent}%</Row> : null}
+          {showCompanionWarmingStatus ? (
+            <Row label="Keep warm">{globalOff ? "Off in settings" : "Always on"}</Row>
+          ) : null}
+          {showWarmingControls ? (
+            <>
+              <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
+                <span className="text-popover-foreground/65">Keep warm</span>
+                <div className="flex items-center gap-2">
+                  {globalOff ? <span className="text-popover-foreground/65">{endNote}</span> : null}
+                  <Switch
+                    size="sm"
+                    checked={on}
+                    disabled={!canChange}
+                    onCheckedChange={(checked) => switchWarming(checked)}
+                    aria-label="Keep this thread's prompt cache warm"
+                  />
+                </div>
+              </div>
+              {on && !cache.warming.indefinite ? (
+                <div className="flex items-center justify-between gap-2 pl-2.5 text-[11px] leading-4">
+                  <span className="text-popover-foreground/65">for</span>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="flex items-center rounded-md bg-muted/50"
+                      role="group"
+                      aria-label="Hours to keep this thread's prompt cache warm"
+                    >
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="One hour less"
+                        disabled={!canChange || hours <= 1}
+                        onClick={() => change(-1)}
+                      >
+                        <MinusIcon aria-hidden="true" />
+                      </Button>
+                      <span className="w-7 text-center font-medium tabular-nums text-popover-foreground" aria-live="polite">
+                        {draft != null ? `${draft}h` : left.label}
+                      </span>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="One hour more"
+                        disabled={!canChange || hours >= MAX_HOURS}
+                        onClick={() => change(1)}
+                      >
+                        <PlusIcon aria-hidden="true" />
+                      </Button>
+                    </div>
+                    {endNote ? <span className="w-[4.5rem] text-right tabular-nums text-popover-foreground/65">{endNote}</span> : null}
+                  </div>
+                </div>
+              ) : null}
+              {on && cold ? (
+                <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
+                  Warms again after your next message.
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </>
       ) : null}
-      {on && cold ? (
-        <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
-          Warms again after your next message.
-        </div>
-      ) : null}
-      <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
-        <span className="text-popover-foreground/65">Auto-compact</span>
-        <Switch
-          size="sm"
-          checked={autoCompactOn}
-          disabled={!canChangeAutoCompact}
-          onCheckedChange={(checked) => switchAutoCompact(checked)}
-          aria-label="Automatically wrap up and compact this thread"
-        />
-      </div>
-      {autoCompactOn ? (
-        <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
-          Wraps up near threshold or before cache expires.
-        </div>
+      {showAutoCompact ? (
+        <>
+          <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
+            <span className="text-popover-foreground/65">Auto-compact</span>
+            <Switch
+              size="sm"
+              checked={autoCompactOn}
+              disabled={!canChangeAutoCompact}
+              onCheckedChange={(checked) => switchAutoCompact(checked)}
+              aria-label="Automatically wrap up and compact this thread"
+            />
+          </div>
+          {autoCompactOn ? (
+            <div className="pl-2.5 text-pretty text-[11px] text-popover-foreground/65">
+              {autoCompactDescription}
+            </div>
+          ) : null}
+        </>
       ) : null}
       {error ? <div className="text-pretty text-[11px] text-destructive">{error}</div> : null}
     </div>

@@ -11,6 +11,7 @@ export const AUTO_COMPACT_NUDGE_CUSTOM_TYPE = "rubato.auto-compact.nudge";
 export const AUTO_COMPACT_GET_RPC = "rubato.auto-compact.get";
 export const AUTO_COMPACT_SET_RPC = "rubato.auto-compact.set";
 export const AUTO_COMPACT_PENDING_RPC = "rubato.auto-compact.pending";
+export const CONTEXT_NOTES_AUTO_CUT_EVENT = "rubato.context-notes.auto-cut";
 
 export const DEFAULT_AUTO_COMPACT_NUDGE_PERCENT = 75;
 export const MIN_AUTO_COMPACT_NUDGE_PERCENT = 40;
@@ -205,6 +206,16 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     const branch = readBranch(ctx);
     if (!sessionAutoCompactEnabled(branch) || isCompanionBranch(branch)) return false;
     if (!hasUserInputSinceLastCompaction(branch)) return false;
+    const cut = { ctx, reason, handled: false, promise: undefined };
+    pi.events?.emit?.(CONTEXT_NOTES_AUTO_CUT_EVENT, cut);
+    if (cut.handled) {
+      clearPreExpiryTimer();
+      compactInFlight = true;
+      Promise.resolve(cut.promise).finally(() => {
+        compactInFlight = false;
+      });
+      return true;
+    }
     const usage = ctx.getContextUsage?.();
     const settings = readSettings();
     wrapUpPending = reason;
@@ -263,13 +274,28 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     preExpiryTimer.unref?.();
   };
 
-  pi.rpc?.handle?.(AUTO_COMPACT_GET_RPC, () => ({
-    enabled: latestCtx ? isEnabled(latestCtx) : false,
-    scheduledAt,
-    settings: readSettings(),
-  }));
+  pi.rpc?.handle?.(AUTO_COMPACT_GET_RPC, () => {
+    const branch = latestCtx ? readBranch(latestCtx) : [];
+    const companion = isCompanionBranch(branch);
+    return {
+      enabled: companion ? false : (latestCtx ? isEnabled(latestCtx) : false),
+      supported: !companion,
+      scheduledAt,
+      settings: readSettings(),
+    };
+  });
 
   pi.rpc?.handle?.(AUTO_COMPACT_SET_RPC, (data) => {
+    const branch = latestCtx ? readBranch(latestCtx) : [];
+    if (isCompanionBranch(branch)) {
+      clearPreExpiryTimer();
+      return {
+        enabled: false,
+        supported: false,
+        scheduledAt: null,
+        settings: readSettings(),
+      };
+    }
     const enabled = Boolean(data?.enabled);
     pi.appendEntry?.(SESSION_AUTO_COMPACT_ENTRY, { enabled });
     if (!enabled) {
@@ -279,6 +305,7 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     }
     return {
       enabled,
+      supported: true,
       scheduledAt,
       settings: readSettings(),
     };

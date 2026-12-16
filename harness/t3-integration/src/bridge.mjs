@@ -1773,7 +1773,14 @@ export class RubatoPiBridge {
     const merged = {
       ...value,
       sessionId: context.sessionId,
-      ...(ac && typeof ac.enabled === 'boolean' ? { autoCompact: { enabled: ac.enabled } } : {}),
+      ...(ac && typeof ac.enabled === 'boolean'
+        ? {
+            autoCompact: {
+              enabled: ac.enabled,
+              ...(typeof ac.supported === 'boolean' ? { supported: ac.supported } : {}),
+            },
+          }
+        : {}),
     };
     context.projection.configureCache(merged);
     this.rememberWarmth(context.session.threadId, cacheFrom(merged));
@@ -1792,7 +1799,7 @@ export class RubatoPiBridge {
     const threads = {};
     const now = Date.now();
     for (const [threadId, cache] of this.warmth ?? []) {
-      if (cache.state !== 'warm' || !(cache.expiresAt > now)) continue;
+      if (cache.state !== 'warm' || !(cache.expiresAt > now) || cache.warming?.supported === false) continue;
       const { mode, enabled, active, from, until } = cache.warming;
       const warmer = mode === 'off' || !enabled ? 'off'
         : until === undefined ? 'idle'
@@ -1825,15 +1832,22 @@ export class RubatoPiBridge {
     const open = [...this.sessions.values()].find((context) => context.sessionId === sessionId && !context.stopped);
     const threadId = rpc?.threadId ?? open?.session.threadId
       ?? [...(this.warmth ?? [])].find(([, cache]) => cache.sessionId === sessionId)?.[0];
+    const existing = threadId ? (this.warmth?.get(threadId) ?? this.knownState(threadId)?.cache) : undefined;
     let value;
     if (rpc) {
       value = await rpc.command(command);
-      rpc.fold?.setCache(cacheFrom({ ...value, sessionId }));
     } else if (open) {
       value = await open.client.command(command);
-      open.projection.configureCache({ ...value, sessionId });
     } else value = await this.attachedCommand(sessionId, command);
-    const cache = cacheFrom({ ...value, sessionId });
+    const merged = {
+      ...value,
+      ...(rpc?.companion && value?.companion === undefined ? { companion: true } : {}),
+      sessionId,
+      ...(existing?.autoCompact ? { autoCompact: existing.autoCompact } : {}),
+    };
+    const cache = cacheFrom(merged);
+    if (rpc) rpc.fold?.setCache(cache);
+    else if (open) open.projection.configureCache(merged);
     this.rememberWarmth(threadId, cache);
     return cache;
   }
@@ -1849,7 +1863,10 @@ export class RubatoPiBridge {
     if (rpc) result = await rpc.command(command);
     else if (open) result = await open.client.command(command);
     else result = await this.attachedCommand(sessionId, command);
-    const autoCompact = { enabled: Boolean(result?.enabled ?? enabled) };
+    const autoCompact = {
+      enabled: Boolean(result?.enabled ?? enabled),
+      ...(typeof result?.supported === 'boolean' ? { supported: result.supported } : {}),
+    };
     const existing = (threadId ? (this.warmth?.get(threadId) ?? this.knownState(threadId)?.cache) : undefined);
     if (existing) {
       const updated = { ...existing, autoCompact };

@@ -44,6 +44,7 @@ import {
   clearColdCacheGuardStateForTests,
   confirmColdCacheBeforeSend,
   formatColdCachePrompt,
+  resolveSessionCacheVisibility,
 } from "./coldCacheGuard";
 
 const target = {
@@ -133,5 +134,83 @@ describe("mobile coldCacheGuard", () => {
     expect(formatColdCachePrompt(usage, false).message).toBe(
       "This session has 42k of context and its prompt cache is cold. Send anyway?",
     );
+  });
+
+  it("resolves mobile card controls accurately across all 4 thread/companion × native/AGY combinations", () => {
+    // 1. Companion + AGY: no cache section, no warmer controls, no auto-compact
+    expect(
+      resolveSessionCacheVisibility(
+        {
+          state: "unknown",
+          sessionId: "s1",
+          companion: true,
+          autoCompact: { enabled: false, supported: false },
+          warming: { mode: "idle", supported: false, enabled: false, active: false },
+        },
+        { companionId: "segno" },
+      ),
+    ).toMatchObject({
+      isCompanion: true,
+      showCacheSection: false,
+      showWarmingControls: false,
+      showCompanionWarmingStatus: false,
+      showAutoCompact: false,
+    });
+
+    // 2. Companion + native warmer model: read-only cache + Always on status, no switches
+    expect(
+      resolveSessionCacheVisibility(
+        {
+          state: "warm",
+          sessionId: "s2",
+          companion: true,
+          hitPercent: 94,
+          expiresAt: Date.now() + 60_000,
+          autoCompact: { enabled: false, supported: false },
+          warming: { mode: "idle", enabled: true, indefinite: true, active: true },
+        },
+        { companionId: "segno" },
+      ),
+    ).toMatchObject({
+      isCompanion: true,
+      showCacheSection: true,
+      showWarmingControls: false,
+      showCompanionWarmingStatus: true,
+      showAutoCompact: false,
+    });
+
+    // 3. Ordinary thread + AGY: no cache section, no warmer controls, auto-compact enabled
+    expect(
+      resolveSessionCacheVisibility({
+        state: "unknown",
+        sessionId: "s3",
+        autoCompact: { enabled: false, supported: true },
+        warming: { mode: "idle", supported: false, enabled: false, active: false },
+      }),
+    ).toMatchObject({
+      isCompanion: false,
+      showCacheSection: false,
+      showWarmingControls: false,
+      showCompanionWarmingStatus: false,
+      showAutoCompact: true,
+    });
+
+    // 4. Ordinary thread + native warmer model: full cache, warmer controls, and auto-compact
+    expect(
+      resolveSessionCacheVisibility({
+        state: "warm",
+        sessionId: "s4",
+        hitPercent: 92,
+        expiresAt: Date.now() + 60_000,
+        autoCompact: { enabled: true, supported: true },
+        warming: { mode: "idle", enabled: true, active: true, until: Date.now() + 7_200_000 },
+      }),
+    ).toMatchObject({
+      isCompanion: false,
+      showCacheSection: true,
+      showWarmingControls: true,
+      showCompanionWarmingStatus: false,
+      showAutoCompact: true,
+    });
   });
 });

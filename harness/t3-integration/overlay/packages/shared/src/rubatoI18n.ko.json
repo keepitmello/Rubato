@@ -4954,6 +4954,8 @@
     "This session's prompt cache is cold. Send anyway?": "이 세션의 캐시가 식어 있습니다. 보낼까요?",
     "Auto-compact": "자동 압축",
     "Wraps up near threshold or before cache expires.": "임계점 근처나 캐시 식기 전에 정리 후 압축합니다.",
+    "Wraps up near threshold and starts a new window.": "임계점 근처에 도달하면 정리 후 새 창으로 전환합니다.",
+    "Always on": "상시 유지",
     "Auto-compact nudge threshold": "자동 압축 임계점",
     "Pre-expiry auto-compact minimum context": "캐시 식기 전 자동 압축 최소 컨텍스트",
     "When auto-compact is on for a thread, wrap up and compact once context reaches this share.": "스레드에서 자동 압축을 켠 경우, 컨텍스트가 이 비율에 닿으면 정리 후 압축합니다.",

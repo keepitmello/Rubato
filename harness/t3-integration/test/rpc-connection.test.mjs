@@ -457,7 +457,7 @@ test('the picker\'s reasoning effort and Fast reach Pi; an unchanged choice send
   const { client, conn } = await attached({ set_thinking_level: {}, get_service_tier: { supported: true, active: false }, prompt: { disposition: 'handled' } });
   const options = [{ id: 'reasoningEffort', value: 'high' }, { id: 'fastMode', value: true }];
   await conn.request({ type: 'rubato_selection', options });
-  const sent = () => client.commands.filter((command) => !['get_service_tier', 'get_state', 'get_cache_warming'].includes(command.type));
+  const sent = () => client.commands.filter((command) => !['get_service_tier', 'get_state', 'get_cache_warming', 'get_session_auto_compact'].includes(command.type));
   assert.deepEqual(sent(), [{ type: 'set_thinking_level', level: 'high' }, { type: 'prompt', message: '/fast on' }]);
   client.commands.length = 0;
   await conn.request({ type: 'rubato_selection', options: [{ id: 'reasoningEffort', value: 'high' }] });
@@ -470,7 +470,7 @@ test('the picker\'s reasoning effort and Fast reach Pi; an unchanged choice send
 test('a thread on an engine-hosted Antigravity route sends its route effort without failing or touching Pi', async () => {
   const route = { get_state: { model: { provider: 'agy', id: 'sub/gemini-4-neon' }, thinkingLevel: 'off' },
     set_thinking_level: new Error('a route has no Pi thinking level') };
-  const sent = (client) => client.commands.filter((command) => !['get_state', 'get_service_tier', 'get_cache_warming'].includes(command.type));
+  const sent = (client) => client.commands.filter((command) => !['get_state', 'get_service_tier', 'get_cache_warming', 'get_session_auto_compact'].includes(command.type));
   for (const effort of SCHEDULED_AGY_EFFORTS) {
     const options = [{ id: 'thought_level', value: effort }];
     // The record names the model the adapter just selected.
@@ -525,7 +525,7 @@ test('/name names the session and the thread; /reload reloads, neither is a prom
   await conn.request({ type: 'switch_session', sessionPath: 's1' });
   await conn.request({ type: 'prompt', message: '/name Port review' });
   await conn.request({ type: 'prompt', message: '/reload' });
-  assert.deepEqual(client.commands.filter((command) => command.type !== 'get_state' && command.type !== 'get_cache_warming'),
+  assert.deepEqual(client.commands.filter((command) => !['get_state', 'get_cache_warming', 'get_session_auto_compact'].includes(command.type)),
     [{ type: 'set_session_name', name: 'Port review' }, { type: 'reload' }]);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(titles, [['t1', 'Port review']]);
@@ -941,4 +941,56 @@ test('RpcConnection tracks live AGY model state across get_state/set_model and q
   client.replies.get_state = { isStreaming: false, model: { provider: 'rubato-companion-acp-segno', id: 'gemini-4-neon', api: 'rubato-companion-acp' } };
   await conn.request({ type: 'get_state' });
   assert.equal(conn.isAgy, true, 'companion AGY route also marks stream as AGY');
+});
+
+test('V2 refreshCache loads autoCompact, companion, and unsupported warming flags and refreshes on set_model', async () => {
+  const { SessionStateFold } = await import('../src/session-state.mjs');
+  const fold = new SessionStateFold({ threadId: 't1', sessionId: 's1' });
+  const answers = {
+    get_cache_warming: {
+      mode: 'idle',
+      supported: false,
+      companion: false,
+      indefinite: false,
+      sessionEnabled: false,
+      sessionUntil: null,
+      cache: { state: 'unknown' },
+      status: { state: 'idle' },
+    },
+    get_session_auto_compact: { enabled: true, supported: true },
+    set_model: { provider: 'anthropic', id: 'claude-opus-5-5' },
+  };
+  const client = fakeClient(answers);
+  const { conn } = connection(client, { stateFor: () => fold });
+  await conn.request({ type: 'switch_session', sessionPath: 's1' });
+  await until(() => fold.snapshot().cache !== null);
+  assert.deepEqual(fold.snapshot().cache, {
+    state: 'unknown',
+    sessionId: 's1',
+    autoCompact: { enabled: true, supported: true },
+    warming: { mode: 'idle', supported: false, enabled: false, active: false },
+  });
+
+  answers.get_cache_warming = {
+    mode: 'idle',
+    supported: true,
+    companion: true,
+    indefinite: true,
+    sessionEnabled: true,
+    sessionUntil: null,
+    cache: { state: 'warm', hitPercent: 95, expiresAt: 1_900_000_000_000 },
+    status: { state: 'scheduled' },
+  };
+  answers.get_session_auto_compact = { enabled: false, supported: false };
+  await conn.request({ type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
+  await until(() => fold.snapshot().cache?.state === 'warm');
+  assert.deepEqual(fold.snapshot().cache, {
+    state: 'warm',
+    sessionId: 's1',
+    companion: true,
+    hitPercent: 95,
+    expiresAt: 1_900_000_000_000,
+    autoCompact: { enabled: false, supported: false },
+    warming: { mode: 'idle', enabled: true, indefinite: true, active: true },
+  });
 });

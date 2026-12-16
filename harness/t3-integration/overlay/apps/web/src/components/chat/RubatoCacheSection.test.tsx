@@ -116,6 +116,51 @@ describe("the context ring's prompt cache", () => {
     expect(switchOf(markup)).toBe("unchecked");
     expect(markup).not.toContain(">1h<");
   });
+
+  it("hides prompt cache, warmer, and auto-compact on an AGY companion session", () => {
+    const markup = meterWith({
+      state: "unknown",
+      sessionId: "s-agy-comp",
+      companion: true,
+      autoCompact: { enabled: false, supported: false },
+      warming: { mode: "idle", supported: false, enabled: false, active: false },
+    });
+    expect(markup).toContain("Context Window");
+    expect(markup).not.toContain("Prompt Cache");
+    expect(markup).not.toContain("Keep warm");
+    expect(markup).not.toContain("Auto-compact");
+    expect(markup).not.toContain('role="switch"');
+  });
+
+  it("shows read-only Always on warmer status and hides duration/auto-compact on a native companion", () => {
+    const markup = meterWith({
+      state: "warm",
+      sessionId: "s-native-comp",
+      companion: true,
+      hitPercent: 95,
+      expiresAt: Date.now() + HOUR,
+      autoCompact: { enabled: false, supported: false },
+      warming: { mode: "idle", enabled: true, indefinite: true, active: true },
+    });
+    expect(markup).toContain("Prompt Cache");
+    expect(markup).toContain("Always on");
+    expect(markup).not.toContain(">0h<");
+    expect(markup).not.toContain("Auto-compact");
+    expect(markup).not.toContain('role="switch"');
+  });
+
+  it("hides prompt cache/warmer but keeps auto-compact with new-window copy on an AGY ordinary thread", () => {
+    const markup = meterWith({
+      state: "unknown",
+      sessionId: "s-agy-thread",
+      autoCompact: { enabled: true, supported: true },
+      warming: { mode: "idle", supported: false, enabled: false, active: false },
+    });
+    expect(markup).not.toContain("Prompt Cache");
+    expect(markup).not.toContain("Keep warm");
+    expect(markup).toContain("Auto-compact");
+    expect(markup).toContain("Wraps up near threshold and starts a new window.");
+  });
 });
 
 describe("the hours left to warm", () => {
