@@ -108,10 +108,11 @@ describe("Working docked at the bottom of the sidebar", () => {
       expect(at.bottom).toBeLessThanOrEqual(box.bottom + 1);
       expect(dock.getBoundingClientRect().bottom).toBeGreaterThan(box.bottom - 2);
       const checkBackground = () => {
-        expect(getComputedStyle(dock).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        expect(getComputedStyle(dock).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
         const rect = dock.getBoundingClientRect();
-        const behind = dock.previousElementSibling!;
-        expect(document.elementsFromPoint(rect.left + 20, rect.top + 10).some(el => behind.contains(el))).toBe(false);
+        const behind = dock.previousElementSibling as HTMLElement;
+        expect(behind.style.clipPath).toBe("");
+        expect(dock.contains(document.elementFromPoint(rect.left + 20, rect.top + 10))).toBe(true);
       };
       checkBackground();
       const toggle = dock.querySelector<HTMLElement>('[data-rubato-block-handle="working"]')!;
