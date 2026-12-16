@@ -119,6 +119,16 @@ export {
 } from "./tasks"
 export type { CreateTeamTaskInput, TeamTaskFilter, TeamTasklistContext } from "./tasks"
 export { DELETABLE_MEMBER_STATUSES, isMemberDeletable } from "./shutdown-helpers"
+export {
+  formatTeamColdCacheWarning,
+  inspectTeamMemberColdCache,
+  TeamColdCacheError,
+} from "./cold-cache-guard"
+export type {
+  ColdMemberEntry,
+  InspectTeamMemberColdCacheInput,
+  TeamColdCacheAction,
+} from "./cold-cache-guard"
 export { approveShutdown, rejectShutdown, requestShutdown, SenpiShutdownError } from "./shutdown"
 export type {
   ApproveShutdownDeps,

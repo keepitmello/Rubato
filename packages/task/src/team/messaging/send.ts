@@ -1,5 +1,6 @@
 import { sendMessage } from "@rubato/team-core/team-mailbox"
 
+import { TeamColdCacheError, type ColdMemberEntry } from "../cold-cache-guard"
 import { readMemberTaskMap, type MemberTaskMap } from "../member-map"
 import { TEAM_LEAD_SENTINEL } from "../normalize"
 import { resolveTeamRuntimeDirs } from "../storage"
@@ -23,6 +24,19 @@ export async function sendTeamMessage(
   const runtimeDir = resolveTeamRuntimeDirs(deps.stateDir, deps.teamRunId).runtimeDir
   const memberTaskMap = await readMemberTaskMap(runtimeDir)
   const isLead = input.from === TEAM_LEAD_SENTINEL
+
+  if (input.to !== TEAM_LEAD_SENTINEL && input.allowCold !== true && deps.inspectColdCache !== undefined) {
+    const targets =
+      input.to === "*"
+        ? isLead
+          ? deps.activeMembers
+          : []
+        : deps.activeMembers.includes(input.to)
+          ? [input.to]
+          : []
+    const coldMembers = collectColdMembers(targets, memberTaskMap, deps.inspectColdCache)
+    if (coldMembers.length > 0) throw new TeamColdCacheError("team_send", coldMembers)
+  }
 
   const sent = await sendMessage(message, deps.teamRunId, deps.config, {
     isLead,
@@ -74,6 +88,19 @@ export async function sendTeamMessage(
     recipients: sent.deliveredTo,
     ...(notLive.length > 0 ? { notLive } : {}),
   }
+}
+
+function collectColdMembers(
+  targets: readonly string[],
+  memberTaskMap: MemberTaskMap,
+  inspectColdCache: NonNullable<MessagingEngineDeps["inspectColdCache"]>,
+): ColdMemberEntry[] {
+  const cold: ColdMemberEntry[] = []
+  for (const member of targets) {
+    const entry = inspectColdCache(member, memberTaskMap[member])
+    if (entry !== undefined) cold.push(entry)
+  }
+  return cold
 }
 
 /**

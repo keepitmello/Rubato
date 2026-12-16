@@ -46,7 +46,7 @@ export type TeamToolsService = {
   listTasks(teamRunId: string, filter?: { status?: TeamTaskStatus; owner?: string }): Promise<readonly Task[]>
   updateTask(input: UpdateTeamTaskServiceInput): Promise<Task>
   getTask(teamRunId: string, taskId: string): Promise<Task>
-  requestShutdown(teamRunId: string, member: string): Promise<RuntimeState>
+  requestShutdown(teamRunId: string, member: string, options?: { readonly allowCold?: boolean }): Promise<RuntimeState>
   approveShutdown(teamRunId: string, member: string): Promise<RuntimeState>
   rejectShutdown(teamRunId: string, member: string, reason: string): Promise<RuntimeState>
 }

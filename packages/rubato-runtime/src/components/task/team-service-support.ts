@@ -1,5 +1,6 @@
 import {
   SenpiTeamSpecError,
+  TeamColdCacheError,
   loadTeamRegistry,
   normalizeSenpiTeamSpec,
   readMemberTaskMap,
@@ -93,7 +94,20 @@ export function makeShutdownMessenger(manager: TaskManager, stateDir: StateDirCo
   return async (message) => {
     const taskId = await memberTaskId(stateDir, teamRunId, message.to)
     if (taskId === undefined) return
-    await manager.sendToTask({ idOrName: taskId, message: `[team ${message.kind}] ${message.body}`, deliverAs: "steer" })
+    const outcome = await manager.sendToTask({
+      idOrName: taskId,
+      message: `[team ${message.kind}] ${message.body}`,
+      deliverAs: "steer",
+      ...(message.allowCold === true ? { allowCold: true } : {}),
+    })
+    if (outcome.kind === "cold_context") {
+      throw new TeamColdCacheError("team_shutdown_request", [{
+        member: message.to,
+        taskId,
+        cacheState: outcome.cache_state,
+        contextTokens: outcome.context_tokens,
+      }])
+    }
   }
 }
 

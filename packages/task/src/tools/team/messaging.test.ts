@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { TEAM_LEAD_SENTINEL } from "../../team"
+import { TEAM_LEAD_SENTINEL, TeamColdCacheError } from "../../team"
 import { createFakeTeamService } from "./__fixtures__/team-tool-fakes"
 import { TeamSendParams, createTeamSendTool, runTeamSend } from "./messaging"
 
@@ -141,5 +141,48 @@ describe("member-routed team messaging", () => {
     })
     const result = await runTeamSend(service, "run-2", "alpha", { to: "ghost", body: "x", delivery: "queue" })
     expect(result.details).toMatchObject({ kind: "invalid_recipient", to: "ghost" })
+  })
+
+  test("#given a cold >100k member #when team_send runs without allowCold #then it surfaces cold_context and forwards allowCold on retry", async () => {
+    const service = createFakeTeamService({
+      sendMessage: async (_runId, input) => {
+        if (input.allowCold !== true) {
+          throw new TeamColdCacheError("team_send", [
+            { member: "beta", cacheState: "cold", contextTokens: 145_000 },
+          ])
+        }
+        return { kind: "to_members", messageId: "msg-2", recipients: ["beta"] }
+      },
+    })
+    const tool = createTeamSendTool({ service })
+
+    const blocked = await tool.execute(
+      "call-cold-1",
+      { team_run_id: "run-1", to: "beta", message: "status?", delivery: "queue" },
+      undefined,
+      undefined,
+      {} as never,
+    )
+    expect(blocked.details).toMatchObject({
+      kind: "cold_context",
+      to: "beta",
+      members: [{ member: "beta", cache_state: "cold", context_tokens: 145_000 }],
+    })
+    const blockedText = blocked.content[0]?.type === "text" ? blocked.content[0].text : ""
+    expect(blockedText).toContain("Nothing was sent.")
+    expect(blockedText).toContain("allowCold: true")
+
+    const allowed = await tool.execute(
+      "call-cold-2",
+      { team_run_id: "run-1", to: "beta", message: "status?", delivery: "queue", allowCold: true },
+      undefined,
+      undefined,
+      {} as never,
+    )
+    expect(allowed.details).toMatchObject({ kind: "to_members", message_id: "msg-2", recipients: ["beta"] })
+    expect(service.calls[1]).toMatchObject({
+      method: "sendMessage",
+      args: ["run-1", { from: TEAM_LEAD_SENTINEL, to: "beta", body: "status?", delivery: "queue", allowCold: true }],
+    })
   })
 })

@@ -145,4 +145,33 @@ describe("member extension tools", () => {
     }
     expect(() => parseMemberExtensionEnv({ ...baseEnv, RUBATO_TASK_MEMBER_TASK_ID: "st_bad" })).toThrow(MemberExtensionConfigError)
   })
+
+  test("#given a cold >100k peer #when member team_send runs without allowCold #then warns without writing inbox and allows retry with allowCold: true", async () => {
+    const harness = createHarness()
+    const deps = {
+      teamRunId: TEAM_RUN_ID,
+      memberName: "alice",
+      taskId: "st_00000001",
+      config: harness.config,
+      members: ["alice", "bob"],
+      inspectColdCache: (recipient: string) =>
+        recipient === "bob" ? { member: "bob", taskId: "st_00000002", cacheState: "cold" as const, contextTokens: 140_000 } : undefined,
+      appendEvent: (_taskId: string, event: PersistedTaskEvent) => harness.events.push(event),
+    }
+
+    const blocked = await runMemberTaskSend(deps, { to: "bob", message: "ping", delivery: "queue" })
+    expect(blocked.details).toMatchObject({
+      kind: "cold_context",
+      to: "bob",
+      cache_state: "cold",
+      context_tokens: 140_000,
+    })
+    expect(await listUnreadMessages(TEAM_RUN_ID, "bob", harness.config)).toEqual([])
+    expect(harness.events).toHaveLength(0)
+
+    const allowed = await runMemberTaskSend(deps, { to: "bob", message: "ping", delivery: "queue", allowCold: true })
+    expect(allowed.details.kind).toBe("team_message")
+    expect(await listUnreadMessages(TEAM_RUN_ID, "bob", harness.config)).toHaveLength(1)
+    expect(harness.events).toHaveLength(1)
+  })
 })

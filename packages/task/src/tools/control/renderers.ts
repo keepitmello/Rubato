@@ -175,6 +175,11 @@ function teamMessageRow(details: Extract<SendResultDetails, { readonly kind: "te
     case "broadcast_denied":
     case "team_deleting":
       return { color: "error", text: `AgentSend team ${details.kind} to:${details.to}: ${details.reason}` }
+    case "cold_context":
+      return {
+        color: "warning",
+        text: `AgentSend team cold cache warning to:${details.to} (${details.members.map((m) => `${m.member}:${m.cache_state}:~${m.context_tokens}`).join(", ")}): retry with allowCold: true`,
+      }
     default:
       return assertNever(details)
   }

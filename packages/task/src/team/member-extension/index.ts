@@ -30,6 +30,7 @@ import { createMemberSelfPoller, type MemberSelfPoller } from "./self-poller"
 import { createQaAfterInjectHold } from "./qa-inject-hold"
 import { createMemberTaskSendTool } from "./tools"
 import { readMemberTaskMap } from "../member-map"
+import { inspectTeamMemberColdCache } from "../cold-cache-guard"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../messaging/message"
 import { liveMemberNames } from "../shutdown-helpers"
 import { resolveTeamRuntimeDirs } from "../storage"
@@ -170,6 +171,29 @@ export default async function registerMemberExtension(pi: ExtensionAPI): Promise
     members: parsed.members,
     currentMembers: async () => liveMemberNames(await loadRuntimeState(parsed.teamRunId, parsed.config)),
     isCurrentMember,
+    inspectColdCache: async (recipientName) => {
+      const runtimeDir = resolveTeamRuntimeDirs(
+        { project_dir: parsed.stateDir, task: { state_dir: parsed.stateDir } },
+        parsed.teamRunId,
+      ).runtimeDir
+      const taskId = (await readMemberTaskMap(runtimeDir))[recipientName]
+      if (taskId === undefined) return undefined
+      let record
+      try {
+        record = store.load(taskId)
+      } catch {
+        record = undefined
+      }
+      return inspectTeamMemberColdCache({
+        stateDir: parsed.stateDir,
+        memberName: recipientName,
+        taskId,
+        status: record?.status,
+        killed: record?.killed,
+        model: record?.model,
+        nowMs: Date.now(),
+      })
+    },
     appendEvent: (taskId, event) => store.appendEvent(taskId, event),
   }))
   for (const tool of buildMemberTeamBoardTools({ service: createMemberBoardService(parsed) })) {

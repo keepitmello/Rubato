@@ -7,6 +7,7 @@ import { Type, type Static } from "typebox"
 
 import type { PersistedTaskEvent } from "../../store"
 import { toolResult } from "../../tools/control/tool-result"
+import { formatTeamColdCacheWarning, type ColdMemberEntry } from "../cold-cache-guard"
 import { buildTeamMessage } from "../messaging/message"
 import { TEAM_LEAD_SENTINEL } from "../normalize"
 
@@ -18,15 +19,29 @@ export const MemberTaskSendParams = Type.Object({
   message: Type.String({ description: "Message body." }),
   delivery: Type.Union([Type.Literal("queue"), Type.Literal("steer")], { description: MEMBER_DELIVERY_DESCRIPTION }),
   summary: Type.Optional(Type.String({ description: "Optional short summary." })),
+  allowCold: Type.Optional(
+    Type.Boolean({
+      description:
+        "Set true to wake a cold or unknown-cache peer above the 100,000-token context limit after seeing a cold-cache warning.",
+    }),
+  ),
 })
 
 export type MemberTaskSendInput = Static<typeof MemberTaskSendParams>
 
-export type MemberTaskSendDetails = {
-  readonly kind: "team_message"
-  readonly message_id: string
-  readonly to: string
-}
+export type MemberTaskSendDetails =
+  | {
+      readonly kind: "team_message"
+      readonly message_id: string
+      readonly to: string
+    }
+  | {
+      readonly kind: "cold_context"
+      readonly to: string
+      readonly cache_state: "cold" | "unknown"
+      readonly context_tokens: number
+      readonly reason: string
+    }
 
 export type MemberTaskSendDeps = {
   readonly teamRunId: string
@@ -37,6 +52,7 @@ export type MemberTaskSendDeps = {
   /** The live roster; members added or removed after this process started. Falls back to `members`. */
   readonly currentMembers?: () => Promise<readonly string[]>
   readonly appendEvent?: (taskId: string, event: PersistedTaskEvent) => void
+  readonly inspectColdCache?: (memberName: string) => Promise<ColdMemberEntry | undefined> | ColdMemberEntry | undefined
   readonly now?: () => number
   readonly newMessageId?: () => string
   readonly isCurrentMember?: () => Promise<boolean>
@@ -62,6 +78,20 @@ export async function runMemberTaskSend(
   if (!recipients.has(input.to)) throw new UnknownMemberRecipientError(input.to, members)
   if (deps.isCurrentMember !== undefined && !(await deps.isCurrentMember())) {
     throw new Error("This execution is not the team's active member. If still starting, retry after activation; a replaced execution must not use the peer address.")
+  }
+
+  if (input.to !== TEAM_LEAD_SENTINEL && input.allowCold !== true && deps.inspectColdCache !== undefined) {
+    const cold = await deps.inspectColdCache(input.to)
+    if (cold !== undefined) {
+      const reason = formatTeamColdCacheWarning("team_send", [cold])
+      return toolResult(reason, {
+        kind: "cold_context",
+        to: input.to,
+        cache_state: cold.cacheState,
+        context_tokens: cold.contextTokens,
+        reason,
+      })
+    }
   }
 
   const message = buildTeamMessage({
