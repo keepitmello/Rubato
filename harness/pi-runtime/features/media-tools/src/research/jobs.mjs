@@ -75,8 +75,9 @@ import {
 	normalizeComputerUseTier,
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
-import { formatWorkerCandidateSpec } from "./worker-models.mjs";
-import { parseAsideStderrToProgress, stopWorker, workerFiles } from "./worker-control.mjs";
+import { formatWorkerCandidateSpec, isAgyModel } from "./worker-models.mjs";
+import { processIdentity } from "./desktop-process.mjs";
+import { cancelInlineDesktop, parseAsideStderrToProgress, piHistory, stopWorker, workerError, workerFiles } from "./worker-control.mjs";
 
 export const BROWSER_AGENT = "browser_agent";
 export const COMPUTER_USE = "computer_use";
@@ -128,29 +129,36 @@ function inResearchRoot(root, path) {
 function readContinueContext(run, continueId, expectedBackend) {
 	if (typeof continueId !== "string" || !isId(continueId.trim())) return null;
 	const prevDir = join(dirname(run), continueId.trim());
-	if (expectedBackend === "cua" && !inResearchRoot(dirname(run), workerFiles(prevDir).result)) return null;
+	if (!inResearchRoot(dirname(run), workerFiles(prevDir).result)) return null;
 	const prevResult = json(workerFiles(prevDir).result);
 	// Never attach to a still-running worker or a worker of a different backend.
 	if (!prevResult || typeof prevResult !== "object") return null;
-	if (expectedBackend && prevResult.backend && prevResult.backend !== expectedBackend) return null;
+	if (prevResult.backend !== expectedBackend) return null;
 	if (expectedBackend === "cua" && (prevResult.delivery_uncertain || prevResult.code === "delivery_uncertain" || existsSync(join(prevDir, "desktop-pending")))) {
 		throw new Error("delivery_uncertain: verify the desktop before starting a new task; do not replay this job.");
 	}
 	const prevSessionFile = workerFiles(prevDir).session;
-	if (expectedBackend === "cua") {
-		for (const path of [prevResult.sessionFile, prevSessionFile]) {
-			if (path && existsSync(path) && !inResearchRoot(dirname(run), path)) return null;
-		}
+	if (prevResult.ok !== true || typeof prevResult.model !== "string" || !prevResult.model.trim()) return null;
+	const model = prevResult.model.trim();
+	if (isAgyModel(model)) {
+		const agySessionId = typeof prevResult.agySessionId === "string" && prevResult.agySessionId.trim();
+		return agySessionId ? { model, agySessionId } : null;
 	}
-	return {
-		prevDir,
-		sessionFile: prevResult?.sessionFile && existsSync(prevResult.sessionFile)
-			? prevResult.sessionFile
-			: existsSync(prevSessionFile) ? prevSessionFile : "",
-		agySessionId: typeof prevResult?.agySessionId === "string" ? prevResult.agySessionId : "",
-		cuaSession: typeof prevResult?.session === "string" ? prevResult.session : "",
-		model: typeof prevResult?.model === "string" ? prevResult.model : "",
-	};
+	const history = prevResult.sessionFile || prevSessionFile;
+	if (!inResearchRoot(dirname(run), history) || basename(history) !== basename(prevSessionFile)) return null;
+	const text = piHistory(history);
+	if (!text) return null;
+	// Branch the transcript so a failed follow-up cannot corrupt the verified parent.
+	const sessionFile = workerFiles(run).session;
+	writeFileSync(sessionFile, text, { flag: "wx", mode: 0o600 });
+	return { model, sessionFile };
+}
+
+function continuationCandidates(resumed, baseCandidates, explicitModel, explicitEffort) {
+	if (resumed && explicitModel && explicitModel !== resumed.model) throw new Error("Cannot continue with another model; use the original provider history.");
+	return resumed
+		? [{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find(c => c.model === resumed.model)?.effort ?? null }]
+		: baseCandidates;
 }
 
 const exec = promisify(execFile);
@@ -201,12 +209,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 				explicitModel: explicitModel || undefined,
 				explicitEffort,
 			});
-			const candidates = !explicitModel && resumed?.model
-				? [
-					{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find((c) => c.model === resumed.model)?.effort ?? null },
-					...baseCandidates.filter((c) => c.model !== resumed.model),
-				]
-				: baseCandidates;
+			const candidates = continuationCandidates(resumed, baseCandidates, explicitModel, explicitEffort);
 			const model = candidates[0]?.model || undefined;
 			const effort = candidates[0]?.effort || explicitEffort || DEFAULT_EGO_THINKING;
 			const fallbackModels = !explicitModel && candidates.length > 1
@@ -269,18 +272,12 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 			explicitModel: explicitModel || undefined,
 			explicitEffort,
 		});
-		const candidates = !explicitModel && resumed?.model
-			? [
-				{ model: resumed.model, effort: explicitEffort ?? baseCandidates.find((c) => c.model === resumed.model)?.effort ?? null },
-				...baseCandidates.filter((c) => c.model !== resumed.model),
-			]
-			: baseCandidates;
+		const candidates = continuationCandidates(resumed, baseCandidates, explicitModel, explicitEffort);
 		const model = candidates[0]?.model || undefined;
 		const effort = candidates[0]?.effort || explicitEffort || DEFAULT_COMPUTER_USE_THINKING;
 		const fallbackModels = !explicitModel && candidates.length > 1
 			? candidates.slice(1).map(formatWorkerCandidateSpec).filter(Boolean).join(",")
 			: "";
-		const session = resumed?.cuaSession || `cua-${basename(run).replace(/[^\w-]/g, "").slice(0, 12) || randomUUID().slice(0, 8)}`;
 		const workerNode = resolveWorkerNode();
 		return {
 			command: workerNode.command,
@@ -288,7 +285,6 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 			args: [
 				CUA_WORKER_RUNNER,
 				"--prompt-file", promptFile,
-				"--session", session,
 				"--tier", tier,
 				...opt("model", model),
 				...opt("fallback-models", fallbackModels),
@@ -296,7 +292,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 				...opt("agy-session-id", resumed?.agySessionId),
 				...opt("effort", effort),
 			],
-			recovery: { backend: "cua", tier, session, model, effort },
+			recovery: { backend: "cua", tier, model, effort },
 		};
 	}
 	if (name === GEMINI_TASK) {
@@ -457,6 +453,7 @@ function cuaWorkerResult(path, acceptAnswer = () => true) {
 			backend: "cua",
 			tier: result.tier,
 			session: result.session,
+			cleanupError: result.cleanupError,
 			answer: result.answer,
 			model: result.model,
 			effortSetting: result.effortSetting,
@@ -572,10 +569,11 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			};
 		}
 		if (job.name === COMPUTER_USE || job.backend === "cua") {
-			const result = cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
-			if (result.delivery_uncertain || existsSync(join(job.dir, "desktop-pending"))) {
+			const receipt = workerFiles(job.dir).result;
+			const result = existsSync(receipt) ? cuaWorkerResult(receipt) : cuaWorkerResult(stdout(job), () => ended?.code === 0 || !ended);
+			if (!result.ok && (result.delivery_uncertain || existsSync(join(job.dir, "desktop-pending")))) {
 				return { ok: false, backend: "cua", code: "delivery_uncertain", delivery_uncertain: true,
-					error: "Desktop delivery uncertain. Inspect the application before taking over; do not replay the previous action." };
+					error: ["Desktop delivery uncertain. Inspect the application before taking over; do not replay the previous action.", result.error && workerError(result.error)].filter(Boolean).join(" ") };
 			}
 			if (result.ok) {
 				const response = at(job, "response.md");
@@ -584,7 +582,8 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 					ok: true,
 					backend: "cua",
 					tier: result.tier ?? job.tier,
-					session: result.session ?? job.session,
+					session: result.session,
+					...(result.cleanupError && { cleanupError: result.cleanupError }),
 					response,
 					model: result.model ?? job.model,
 					effortSetting: result.effortSetting ?? job.effort,
@@ -597,7 +596,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				ok: false,
 				backend: "cua",
 				tier: result.tier ?? job.tier,
-				session: result.session ?? job.session,
+				session: result.session,
 				model: result.model ?? job.model,
 				effortSetting: result.effortSetting ?? job.effort,
 				diagnostic: stderr(job),
@@ -789,20 +788,26 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			try { request = await prepareResearch(name, params, cwd, dir); signal?.throwIfAborted(); }
 			catch (error) { rmSync(dir, { recursive: true, force: true }); throw error; }
 			const job = { id, name, dir, cwd, ...request.recovery };
+			let identity;
 			const outcome = new Promise((done, fail) => {
 				waiters.set(id, done);
 				signal?.addEventListener("abort", () => {
 					if (!waiters.delete(id)) return;
 					jobs.delete(id);
+					if (name === COMPUTER_USE) {
+						void cancelInlineDesktop(dir, identity).then(() => fail(signal.reason), fail);
+						return;
+					}
 					// A browser task nobody waits for should not keep running; an Outpost request
 					// may already be sent, so it finishes on its own receipt.
-					if ((name === BROWSER_AGENT || name === COMPUTER_USE) && job.pid) {
+					if (name === BROWSER_AGENT && job.pid) {
 						try { process.kill(process.platform === "win32" ? job.pid : -job.pid); } catch { /* already gone */ }
 					}
 					fail(signal.reason);
 				}, { once: true });
 			});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
+			if (name === COMPUTER_USE && job.pid) identity = processIdentity(job.pid);
 			if (name === BROWSER_AGENT && notifyMirror) {
 				// Observe cancellation immediately, even while the local bridge is slow.
 				await Promise.race([outcome, notifyMirror("session-start", {

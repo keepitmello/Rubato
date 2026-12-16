@@ -4,7 +4,20 @@ import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } f
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { StringDecoder } from "node:string_decoder";
+import { terminateTree } from "./desktop-process.mjs";
 import { execFileSync } from "node:child_process";
+
+// Keep diagnostics useful without copying credentials, local paths or task text.
+export function workerError(error, prompt = "") {
+	let message = error instanceof Error ? error.message : String(error);
+	if (prompt) message = message.replaceAll(prompt, "[task]");
+	return message.replace(/\x1b\[[0-9;]*m/g, "")
+		.replace(/\b(?:basic|bearer)\s+[A-Za-z0-9._~+\/=-]+/gi, "[credential]")
+		.replace(/\b(authorization|api[ _-]?key|password|token|secret)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, "$1=[credential]")
+		.replace(/\b(api[ _-]?key|password|secret)\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, "$1=[credential]")
+		.replace(/https?:\/\/\S+|\S+@\S+|\bsk-[\w-]+|(?:[a-z]:[\\/]|\/)(?:Users|home)[\\/][^\s]+/gi, "[private]")
+		.trim().slice(-1500);
+}
 
 export const workerFiles = (dir) => ({
 	progress: join(dir, "progress.jsonl"),
@@ -12,6 +25,17 @@ export const workerFiles = (dir) => ({
 	result: join(dir, "worker-result.json"),
 	session: join(dir, "worker-session.jsonl"),
 });
+
+// Pi treats missing/empty files as a request to start over. Never pass one for a resume.
+export function piHistory(path) {
+	try {
+		const text = readFileSync(path, "utf8");
+		const [header, ...entries] = text.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+		if (header?.type === "session" && typeof header.id === "string" && header.id.trim() &&
+			entries.some(entry => entry.type === "message" && entry.message?.role === "assistant" && entry.message.content?.length)) return text;
+	} catch { /* Missing or malformed history is not a new conversation. */ }
+	return null;
+}
 
 export function saveWorkerResult(dir, result) {
 	const path = workerFiles(dir).result;
@@ -36,6 +60,18 @@ export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 		await sleep(100, undefined, { signal });
 	}
 	return JSON.parse(readFileSync(files.result, "utf8"));
+}
+
+// On Windows killing the outer PID skips JS cleanup and can orphan a detached
+// provider. Give the worker its normal shutdown path before verified escalation.
+export async function cancelInlineDesktop(dir, identity, { timeoutMs = 10000, terminate = terminateTree } = {}) {
+	try { return await stopWorker(dir, { timeoutMs }); }
+	catch (error) {
+		if (!identity) throw error;
+		await terminate([identity]);
+		if (existsSync(workerFiles(dir).result)) return JSON.parse(readFileSync(workerFiles(dir).result, "utf8"));
+		throw new Error("Desktop worker terminated without a receipt. Verify the desktop before retrying.");
+	}
 }
 
 export function watchWorkerStop(dir, stop) {
@@ -85,7 +121,7 @@ export function workerProgress(dir, { onTool } = {}) {
 	const record = (event) => {
 		let value;
 		if (event.type === "tool_execution_start") {
-			onTool?.();
+			onTool?.(event.toolName, event.args);
 			value = { event: event.type, tool: event.toolName, call: event.toolCallId, args: event.args };
 		} else if (event.type === "tool_execution_end") {
 			const text = (event.result?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("\n");

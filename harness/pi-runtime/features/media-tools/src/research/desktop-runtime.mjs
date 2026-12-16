@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { processIdentity, processesAlive } from "./desktop-process.mjs";
 import { driverHealth } from "./cua-health.mjs";
-import { requestWorkerStop, watchWorkerStop, workerFiles } from "./worker-control.mjs";
+import { saveWorkerResult, workerError, requestWorkerStop, watchWorkerStop, workerFiles } from "./worker-control.mjs";
 
 export async function acquireDesktopLease({ lockPath, signal, onWaiting, loadSQLite = () => import("node:sqlite") }) {
 	const { DatabaseSync } = await loadSQLite();
@@ -30,17 +31,32 @@ export async function acquireDesktopLease({ lockPath, signal, onWaiting, loadSQL
 }
 
 const exec = promisify(execFile);
-export function nativeDriver(env, run = exec) {
+export function nativeDriver(env, run = exec, deadline = Infinity) {
 	return async (tool, args = {}) => {
-		const { stdout } = await run("cua-driver", ["call", tool, JSON.stringify(args)], { env, timeout: 2500, windowsHide: true });
-		const data = JSON.parse(stdout);
-		if (!data || data.error || data.ok === false || data.effect === "refused") throw new Error("Cua Driver refused " + tool);
+		// Cleanup has its own bounded grace period even after execution expires.
+		const timeout = tool === "end_session" ? 2500 : Math.min(2500, deadline - Date.now());
+		if (timeout <= 0) throw new Error("Desktop deadline exceeded");
+		let data;
+		try {
+			const { stdout } = await run("cua-driver", ["call", tool, JSON.stringify(args)], { env, timeout, windowsHide: true });
+			data = JSON.parse(stdout);
+		} catch (error) {
+			try { data = JSON.parse(error.stdout); }
+			catch { throw new Error(workerError(error.stderr || error)); }
+			if (!data?.error && data?.ok !== false && data?.effect !== "refused") throw new Error(workerError(error));
+		}
+		if (!data || data.error || data.ok === false || data.effect === "refused") {
+			const detail = [data?.error?.code ?? data?.code, data?.error?.message ?? data?.message,
+				typeof data?.error === "string" ? data.error : data?.reason, data?.error?.field ?? data?.field]
+				.filter(value => typeof value === "string" || typeof value === "number").join(": ");
+			throw new Error(workerError("Cua Driver refused " + tool + ": " + detail));
+		}
 		return data;
 	};
 }
 
-// Only a process holding desktop.sqlite may read or replace this ledger. A crash
-// leaves at most one owned public name; never end the user's unrelated sessions.
+// Only the holder of desktop.sqlite replaces this ledger. Electron may inspect
+// its stamped process identities after a crash. Never end unrelated sessions.
 function recoverOwner(path) {
 	if (!existsSync(path)) return;
 	const owner = JSON.parse(readFileSync(path, "utf8"));
@@ -72,7 +88,9 @@ async function startSession(call, session, platform, env, signal) {
 					idle_hide_ms: 3000,
 				},
 			});
-		} catch {
+		} catch (error) {
+			if (!/cursor_(?:motion|badge)|glide_duration_ms|show_session_label|dwell_after_click_ms|arc_size|idle_hide_ms/i.test(error.message) ||
+				!/unsupported|not supported|unknown|unexpected|unrecognized|additional propert/i.test(error.message)) throw error;
 			// start_session creates or returns the same label. Retry without optional visuals.
 			signal.throwIfAborted();
 		}
@@ -80,7 +98,7 @@ async function startSession(call, session, platform, env, signal) {
 	return call("start_session", { session });
 }
 
-export async function withDesktop({ root, dir, timeoutMs, call, platform = process.platform, env = process.env }, run) {
+export async function withDesktop({ root, dir, timeoutMs, deadline = Date.now() + timeoutMs, call, platform = process.platform, env = process.env, tier, wasDispatched }, run) {
 	mkdirSync(root, { recursive: true, mode: 0o700 });
 	// Register before queuing: emergency Stop covers the active worker AND waiters.
 	// The tray never receives a job path or a command, just an opaque mailbox name.
@@ -89,7 +107,8 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 	mkdirSync(registry, { recursive: true, mode: 0o700 });
 	const entry = join(registry, session + ".json");
 	const interrupt = join(registry, session + ".stop");
-	savePrivateJson(entry, { pid: process.pid });
+	const worker = processIdentity(process.pid);
+	savePrivateJson(entry, worker);
 	const forwardStop = () => {
 		if (!existsSync(interrupt)) return;
 		try { requestWorkerStop(dir); }
@@ -102,12 +121,14 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 	const unwatch = watchWorkerStop(dir, cancel);
 	process.once("SIGTERM", cancel);
 	process.once("SIGINT", cancel);
-	const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeoutMs)]);
+	const remaining = () => Math.max(0, deadline - Date.now());
+	const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(remaining())]);
 	const ledger = join(root, "desktop-owner.json");
 	const pending = join(dir, "desktop-pending");
 	const files = workerFiles(dir);
-	let lease, owned = false, started = false, result;
+	let lease, owned = false, started = false, result, owner, fenced = false;
 	try {
+		if (!remaining()) throw new Error("Desktop deadline exceeded");
 		lease = await acquireDesktopLease({ lockPath: join(root, "desktop.sqlite"), signal });
 		if (existsSync(pending)) return uncertainResult();
 		forwardStop();
@@ -120,7 +141,8 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 			// Revoke the orphan's public session even if its detached provider survived.
 			// Do not release a new task onto that desktop until the provider exits.
 			await call("end_session", { session: previous.session });
-			if (Number.isSafeInteger(previous.child) && previous.child > 0) {
+			if (await processesAlive(previous.providers)) throw new Error("Previous desktop provider is still running");
+			if (!previous.providers && Number.isSafeInteger(previous.child) && previous.child > 0) {
 				try { process.kill(previous.child, 0); throw new Error("Previous desktop worker is still running"); }
 				catch (error) { if (error.code !== "ESRCH") throw error; }
 			}
@@ -128,7 +150,7 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 		}
 		signal.throwIfAborted();
 		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
-		const owner = { session, pid: process.pid };
+		owner = { session, worker, providers: [] };
 		savePrivateJson(ledger, owner);
 		owned = true;
 		await startSession(call, session, platform, env, signal);
@@ -137,33 +159,48 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 		if (existsSync(files.stop)) return { ok: false, stopped: true, error: "Desktop worker stopped" };
 		writeFileSync(pending, session, { flag: "wx", mode: 0o600 });
 		started = true;
-		result = await run(session, child => {
-			try { savePrivateJson(ledger, { ...owner, child }); }
-			catch (error) {
+		result = await run(session, (child, tree) => {
+			try {
+				owner.providers = tree ?? [processIdentity(child)].filter(Boolean);
+				savePrivateJson(ledger, owner);
+				return owner.providers[0];
+			} catch (error) {
 				// Never leave a detached provider running when ownership could not be recorded.
 				if (child) try { process.kill(child, "SIGKILL"); } catch { /* already gone */ }
 				throw error;
 			}
-		});
-		if (result.delivery_uncertain || result.code === "delivery_uncertain" || (!result.ok &&
-			(result.stopped || result.timedOut || result.toolCalls || result.partialSteps?.length))) {
+		}, remaining);
+		if (result.ok) {
+			// A verified delivery survives a cleanup error or a crash before stdout flushes.
+			saveWorkerResult(dir, { ...result, backend: "cua", tier, session });
+		}
+		if (!result.ok && (result.delivery_uncertain || result.code === "delivery_uncertain" ||
+			(wasDispatched?.() ?? Boolean(result.toolCalls || result.partialSteps?.length)))) {
 			result = { ...result, ...uncertainResult(result.error) };
 		} else rmSync(pending, { force: true });
 	} catch (error) {
-		if (started) result = uncertainResult(error.message);
+		if (result?.ok) result.cleanupError = workerError(error);
+		else if (started && (wasDispatched?.() ?? true)) result = uncertainResult(workerError(error));
+		else if (started) {
+			rmSync(pending, { force: true });
+			result = { ok: false, error: workerError(error), stopped: stop.signal.aborted };
+		}
 		else if (stop.signal.aborted) result = { ok: false, stopped: true, error: "Desktop worker stopped" };
 		else throw error;
 	} finally {
 		try {
 			if (owned) {
+				fenced = true;
+				fenced = await processesAlive(owner.providers);
 				await call("end_session", { session });
+				if (fenced) throw new Error("Desktop provider exit not confirmed");
 				rmSync(ledger);
 			}
 		} catch (error) {
 			// Leave the public name for bounded reconciliation on the next lease.
 			if (!result?.delivery_uncertain) {
-				if (result?.ok) throw error;
-				if (result) result.error = [result.error, error.message].filter(Boolean).join("; ");
+				if (result?.ok) result.cleanupError = workerError(error);
+				else if (result) result.error = [result.error, workerError(error)].filter(Boolean).join("; ");
 			}
 		} finally {
 			lease?.release();
@@ -171,9 +208,11 @@ export async function withDesktop({ root, dir, timeoutMs, call, platform = proce
 			unwatch();
 			process.off("SIGTERM", cancel);
 			process.off("SIGINT", cancel);
-			rmSync(entry, { force: true });
-			rmSync(interrupt, { force: true });
+			if (!fenced) {
+				rmSync(entry, { force: true });
+				rmSync(interrupt, { force: true });
+			}
 		}
 	}
-	return result;
+	return { ...result, session };
 }

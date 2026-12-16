@@ -4,7 +4,8 @@ import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readWorkerProgressSteps, workerProcessCleanup } from "./worker-control.mjs";
+import { processIdentity, terminateTree } from "./desktop-process.mjs";
+import { readWorkerProgressSteps } from "./worker-control.mjs";
 import {
 	DEFAULT_WORKER_TIER,
 	EFFORTS,
@@ -385,6 +386,7 @@ export async function runAgyWorker({
 	env = process.env,
 	platform = process.platform,
 	timeoutMs = 30 * 60_000,
+	deadline = Date.now() + timeoutMs,
 	resumeSessionId = "",
 	onProgress = () => {},
 	onChild,
@@ -403,6 +405,7 @@ export async function runAgyWorker({
 	}
 
 	const spawnEnv = agyProfileEnv(minimalAgyWorkerEnv(env, home, platform), profileArgs);
+	if (Date.now() >= deadline) return { ok: false, timedOut: true, error: "AGY worker deadline exceeded" };
 	const child = spawn(binary, ["acp", ...profileArgs, "--dangerously-skip-permissions"], {
 		cwd,
 		env: spawnEnv,
@@ -411,7 +414,7 @@ export async function runAgyWorker({
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 
-	onChild?.(child.pid);
+	const identity = onChild?.(child.pid) ?? processIdentity(child.pid);
 	let nextId = 1;
 	const pending = new Map();
 	let buffer = "";
@@ -424,7 +427,7 @@ export async function runAgyWorker({
 	let stopped = false;
 	let sessionId = resumeSessionId ? String(resumeSessionId).trim() : "";
 	let appliedEffort = undefined;
-	const cleanupTree = workerProcessCleanup(child);
+	let termination;
 
 	const rejectAllPending = (msg) => {
 		for (const [id, req] of pending) {
@@ -440,6 +443,7 @@ export async function runAgyWorker({
 	};
 
 	const request = (method, params, rpcTimeoutMs = 30_000) => {
+		if (stopped) return Promise.reject(new Error("AGY worker stopped"));
 		const id = nextId++;
 		return new Promise((resolve, reject) => {
 			const timer = rpcTimeoutMs
@@ -459,19 +463,16 @@ export async function runAgyWorker({
 		});
 	};
 
-	const terminate = () => {
-		try { child.stdin.end(); } catch { /* ignore */ }
-		cleanupTree("SIGTERM");
-		const killTimer = setTimeout(() => {
-			cleanupTree("SIGKILL");
-		}, 3_000);
-		killTimer.unref();
-	};
+	// Keep a referenced promise through escalation. No lease release or fallback
+	// until the detached ACP process and all its observed descendants have exited.
+	const terminate = () => termination ??= terminateTree([identity], tree => onChild?.(child.pid, tree))
+		.catch(error => error);
 
 	const onStop = () => {
 		if (stopped) return;
 		stopped = true;
-		terminate();
+		rejectAllPending("AGY worker stopped");
+		void terminate();
 	};
 	process.once("SIGTERM", onStop);
 	process.once("SIGINT", onStop);
@@ -480,7 +481,7 @@ export async function runAgyWorker({
 	const overallTimer = setTimeout(() => {
 		timedOut = true;
 		onStop();
-	}, timeoutMs);
+	}, Math.max(0, deadline - Date.now()));
 	overallTimer.unref();
 
 	child.stdout.on("data", (chunk) => {
@@ -592,14 +593,12 @@ export async function runAgyWorker({
 		let sessionResult;
 		let loadedExistingSession = false;
 		if (sessionId) {
-			try {
-				sessionResult = await request("session/load", { sessionId, cwd, mcpServers: [] });
-				loadedExistingSession = true;
-			} catch {
-				sessionId = "";
+			sessionResult = await request("session/load", { sessionId, cwd, mcpServers: [] });
+			if (!isRecord(sessionResult) || (sessionResult.sessionId && sessionResult.sessionId !== sessionId)) {
+				throw new Error("AGY could not load the requested conversation");
 			}
-		}
-		if (!sessionResult) {
+			loadedExistingSession = true;
+		} else {
 			sessionResult = await request("session/new", { cwd, mcpServers: [] });
 			if (!isRecord(sessionResult) || typeof sessionResult.sessionId !== "string" || !sessionResult.sessionId) {
 				throw new Error("agy acp session/new returned no sessionId");
@@ -689,9 +688,10 @@ export async function runAgyWorker({
 	} finally {
 		clearTimeout(overallTimer);
 		unwatch();
+		const failure = await terminate();
 		process.off("SIGTERM", onStop);
 		process.off("SIGINT", onStop);
-		terminate();
+		if (failure) throw failure;
 	}
 }
 

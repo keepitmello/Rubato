@@ -219,9 +219,9 @@ test("computer-use status service and parallel job session isolation work end-to
 					isAlive: () => false,
 					start(command, args, _cwd, stdoutPath, _stderrPath, done) {
 						launched.push({ command, args });
-						const sessionIdx = args.indexOf("--session");
+						assert.ok(!args.includes("--session"));
 						const tierIdx = args.indexOf("--tier");
-						const session = sessionIdx >= 0 ? args[sessionIdx + 1] : "cua-x";
+						const session = `rubato-${String(launched.length).padStart(32, "0")}`;
 						const tier = tierIdx >= 0 ? args[tierIdx + 1] : "main";
 						writeFileSync(stdoutPath, `${JSON.stringify({
 							ok: true,
@@ -481,6 +481,7 @@ test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps
 			cuaSkill: null,
 		});
 		assert.match(winPrompt, /Windows computer-use worker/);
+		assert.match(winPrompt, /Start-Process.*unavailable/);
 		assert.match(winPrompt, /cua-driver\.exe/);
 		assert.match(winPrompt, /get_guide/);
 		assert.doesNotMatch(winPrompt, /CuaDriver\.app|post_action_wait/);

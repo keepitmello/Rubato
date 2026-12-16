@@ -18,7 +18,8 @@ import {
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel, parsePiJsonOutput, resolvePiCliPath } from "./ego-browser-run.mjs";
-import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
+import { processIdentity, terminateTree } from "./desktop-process.mjs";
+import { piHistory, workerError, saveWorkerResult, watchWorkerStop, workerFiles, workerProgress } from "./worker-control.mjs";
 import {
 	isAgyModel,
 	parseWorkerCandidateSpec,
@@ -87,7 +88,7 @@ export function buildCuaWorkerSystemPrompt(
 ) {
 	const osLabel = platform === "win32" ? "Windows" : "macOS";
 	const daemonSetup = platform === "win32"
-		? "- If `cua-driver status` reports the daemon is not running, start it (`cua-driver serve` in background or launch `cua-driver.exe`) and retry. If `cua-driver` is not installed, stop and tell the parent to install Cua Driver on Windows."
+		? "- If the target is closed on Windows, launch its known executable with Start-Process, then recheck list_apps/list_windows. If missing or still unavailable, report the app as unavailable; do not install or substitute. If `cua-driver status` reports the daemon is not running, start it (`cua-driver serve` in background or launch `cua-driver.exe`) and retry. If `cua-driver` is not installed, stop and tell the parent to install Cua Driver on Windows."
 		: "- If `cua-driver status` reports the daemon is not running, start it via LaunchServices (`open -g -a /Applications/CuaDriver.app`) and retry. If Accessibility or Screen Recording is missing (`cua-driver permissions status --json`), stop immediately and tell the parent which permission to grant under Settings -> macOS Permissions -> Computer use.";
 	const canonicalSkill = cuaSkill !== undefined ? cuaSkill : resolveCuaCanonicalSkill({ env, platform });
 
@@ -130,7 +131,6 @@ function parseCliArgs(argv) {
 		agySessionId: "",
 		tier: DEFAULT_COMPUTER_USE_TIER,
 		effort: DEFAULT_COMPUTER_USE_THINKING,
-		session: "cua-1",
 		timeoutMs: DEFAULT_TIMEOUT_MS,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
@@ -149,8 +149,6 @@ function parseCliArgs(argv) {
 		else if (arg.startsWith("--tier=")) opts.tier = arg.slice("--tier=".length);
 		else if (arg === "--effort") opts.effort = argv[++i] ?? opts.effort;
 		else if (arg.startsWith("--effort=")) opts.effort = arg.slice("--effort=".length);
-		else if (arg === "--session") opts.session = argv[++i] ?? opts.session;
-		else if (arg.startsWith("--session=")) opts.session = arg.slice("--session=".length);
 		else if (arg === "--timeout-ms") opts.timeoutMs = Number(argv[++i]) || DEFAULT_TIMEOUT_MS;
 		else if (arg.startsWith("--timeout-ms=")) opts.timeoutMs = Number(arg.slice("--timeout-ms=".length)) || DEFAULT_TIMEOUT_MS;
 	}
@@ -188,14 +186,22 @@ export function buildWorkerEnv(baseEnv = process.env, platform = process.platfor
 	return env;
 }
 
-// Local failure details only. Anonymous diagnostics never include this text.
-export function workerError(error, prompt = "") {
-	let message = error instanceof Error ? error.message : String(error);
-	if (prompt) message = message.replaceAll(prompt, "[task]");
-	return message.replace(/\x1b\[[0-9;]*m/g, "")
-		.replace(/(?:authorization|bearer|api[_-]?key|password|token|secret)["']?\s*[:=]?\s*(?:bearer\s+)?["']?[^\s,"']+/gi, "[credential]")
-		.replace(/https?:\/\/\S+|\S+@\S+|\bsk-[\w-]+|(?:[a-z]:[\\/]|\/)(?:Users|home)[\\/][^\s]+/gi, "[private]")
-		.trim().slice(-1500);
+export { workerError };
+
+// Only a single, uncomposed CLI invocation can be proved read-only. Treat shell
+// operators, substitutions, unknown tools and ambiguous command lines as writes.
+export function mayMutateDesktop(tool, args) {
+	if (tool === "read") return false;
+	const readOnly = /^(?:list_apps|list_windows|get_window_state|health_report|verify_state)$/;
+	if (readOnly.test(tool)) return false;
+	if (!["bash", "run_command"].includes(tool)) return true;
+	const command = args?.command ?? args?.CommandLine;
+	if (typeof command !== "string" || /[;&|<>$`\\\r\n]/.test(command)) return true;
+	const match = /^cua-driver(?:\.exe)?\s+(.+)$/.exec(command.trim());
+	if (!match) return true;
+	if (/^(?:--help|describe [\w-]+|list-tools|status|permissions status)(?: --json)?$/.test(match[1])) return false;
+	const call = /^call\s+(?:--text\s+)?([\w-]+)(?:\s+.*)?$/.exec(match[1]);
+	return !call || !readOnly.test(call[1]);
 }
 
 export function runPiCuaAttempt({
@@ -208,10 +214,11 @@ export function runPiCuaAttempt({
 	model,
 	prompt,
 	timeoutMs,
+	deadline = Date.now() + timeoutMs,
 	progress,
 	onChild,
 }) {
-	return new Promise((resolveAttempt) => {
+	return new Promise((resolveAttempt, rejectAttempt) => {
 		const providerOverlay = resolveRubatoProviderOverlayPath();
 		const args = [
 			piCli,
@@ -235,30 +242,30 @@ export function runPiCuaAttempt({
 		} else if (process.versions?.electron) {
 			attemptEnv.ELECTRON_RUN_AS_NODE = "1";
 		}
+		if (Date.now() >= deadline) return resolveAttempt({ ok: false, timedOut: true, error: "Desktop deadline exceeded" });
 		const child = spawn(workerNode.command, args, {
 			env: attemptEnv,
 			detached: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 
-		onChild?.(child.pid);
+		const identity = onChild?.(child.pid) ?? processIdentity(child.pid);
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
 		let stopped = false;
-		let killTimer = null;
+		let termination;
 
 		child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); progress(chunk); });
 		child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString("utf8")).slice(-32768); });
 
-		const cleanup = workerProcessCleanup(child);
 		const onSignal = () => {
 			if (stopped) return;
 			stopped = true;
-			cleanup("SIGTERM");
-			if (killTimer) clearTimeout(killTimer);
-			killTimer = setTimeout(() => cleanup("SIGKILL"), 3_000);
-			killTimer.unref();
+			termination = terminateTree([identity], tree => onChild?.(child.pid, tree)).catch(error => {
+				detachSignals();
+				rejectAttempt(error);
+			});
 		};
 		process.once("SIGTERM", onSignal);
 		process.once("SIGINT", onSignal);
@@ -267,13 +274,12 @@ export function runPiCuaAttempt({
 		const timer = setTimeout(() => {
 			timedOut = true;
 			onSignal();
-		}, timeoutMs);
+		}, Math.max(0, deadline - Date.now()));
 		timer.unref();
 
 		const detachSignals = () => {
 			clearTimeout(timer);
 			unwatch();
-			if (killTimer) clearTimeout(killTimer);
 			process.off("SIGTERM", onSignal);
 			process.off("SIGINT", onSignal);
 		};
@@ -283,9 +289,9 @@ export function runPiCuaAttempt({
 			resolveAttempt({ ok: false, turns: 0, error: `Failed to start computer-use worker: ${workerError(error, prompt)}` });
 		});
 
-		child.once("close", (code, signal) => {
+		child.once("close", async (code, signal) => {
+			if (termination) await termination;
 			detachSignals();
-			if (stopped) cleanup("SIGKILL");
 			const detail = workerError(stderr, prompt);
 			if (detail && code !== 0) process.stderr.write(`${detail}\n`);
 			if (timedOut) {
@@ -315,12 +321,12 @@ export function runPiCuaAttempt({
 }
 
 async function main() {
+	const started = Date.now();
 	const opts = parseCliArgs(process.argv.slice(2));
 	const tier = normalizeComputerUseTier(opts.tier, DEFAULT_COMPUTER_USE_TIER);
 	const explicitEffort = typeof opts.effort === "string" && opts.effort.trim()
 		? normalizeThinkingLevel(opts.effort, DEFAULT_COMPUTER_USE_THINKING)
 		: undefined;
-	const session = (opts.session || "cua-1").trim() || "cua-1";
 	const workerEnv = buildWorkerEnv();
 	const dir = opts.promptFile ? dirname(resolve(opts.promptFile)) : null;
 	const sessionFile = (opts.sessionFile || "").trim() || (dir ? workerFiles(dir).session : "");
@@ -354,7 +360,6 @@ async function main() {
 			ok: false,
 			backend: "cua",
 			tier,
-			session,
 			model: extra.model || initialModel || undefined,
 			effortSetting: extra.effortSetting || initialEffort,
 			error,
@@ -384,14 +389,17 @@ async function main() {
 		return;
 	}
 	let dispatched = false;
-	const progress = workerProgress(dir, { onTool: () => { dispatched = true; } });
+	const progress = workerProgress(dir, { onTool: (tool, args) => { dispatched ||= mayMutateDesktop(tool, args); } });
 	const piCli = resolvePiCliPath();
 	const root = join(workerEnv.HOME ?? workerEnv.USERPROFILE ?? homedir(), ".rubato");
-	const started = Date.now();
-	const outcome = await withDesktop({ root, dir, timeoutMs: opts.timeoutMs, call: nativeDriver(workerEnv) }, (session, onChild) => runWorkerWithFailover({
+	const deadline = started + opts.timeoutMs;
+	const outcome = await withDesktop({ root, dir, deadline, call: nativeDriver(workerEnv, undefined, deadline),
+		wasDispatched: () => dispatched, tier }, (session, onChild, remaining) => runWorkerWithFailover({
 		candidates,
 		dir,
 		runCandidate: async (candidateModel, _idx, entry) => {
+			const timeoutMs = remaining();
+			if (timeoutMs <= 0) return { ok: false, timedOut: true, error: "Desktop deadline exceeded" };
 			const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_COMPUTER_USE_THINKING);
 			if (isAgyModel(candidateModel)) {
 				const res = await runAgyWorker({
@@ -401,7 +409,7 @@ async function main() {
 					effort: candidateThinking,
 					cwd: process.cwd(),
 					env: workerEnv,
-					timeoutMs: opts.timeoutMs,
+					timeoutMs, deadline,
 					resumeSessionId: opts.agySessionId,
 					onProgress: progress,
 					onChild,
@@ -415,6 +423,7 @@ async function main() {
 					...(res.sessionId ? { agySessionId: res.sessionId } : {}),
 				};
 			}
+			if (opts.sessionFile && !piHistory(sessionFile)) return { ok: false, error: "Cannot continue: Pi history is unavailable." };
 			if (!piCli) {
 				return { ok: false, turns: 0, error: "Could not locate @earendil-works/pi-coding-agent CLI to run the computer-use worker." };
 			}
@@ -427,7 +436,7 @@ async function main() {
 				thinking: candidateThinking,
 				model: candidateModel,
 				prompt,
-				timeoutMs: opts.timeoutMs,
+				timeoutMs, deadline,
 				progress,
 				onChild,
 			});
@@ -444,7 +453,8 @@ async function main() {
 			ok: true,
 			backend: "cua",
 			tier,
-			session,
+			session: outcome.session,
+			...(outcome.cleanupError && { cleanupError: outcome.cleanupError }),
 			answer: outcome.answer,
 			model: outcome.model,
 			effortSetting: outcome.effortSetting ?? initialEffort,
@@ -457,6 +467,7 @@ async function main() {
 		return;
 	}
 	fail(workerError(outcome.error || "computer-use worker failed.", prompt), {
+		session: outcome.session,
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
@@ -470,10 +481,17 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	main().catch(error => {
-		const result = { ok: false, backend: "cua", error: workerError(error) };
 		const { promptFile } = parseCliArgs(process.argv.slice(2));
-		if (promptFile && existsSync(dirname(promptFile))) saveWorkerResult(dirname(promptFile), result);
+		const dir = promptFile && dirname(promptFile);
+		let result = { ok: false, backend: "cua", error: workerError(error) };
+		if (dir && existsSync(dir)) {
+			const receipt = workerFiles(dir).result;
+			if (existsSync(receipt)) {
+				const prior = JSON.parse(readFileSync(receipt, "utf8"));
+				if (prior.ok === true) result = { ...prior, cleanupError: workerError(error) };
+			} else saveWorkerResult(dir, result);
+		}
 		process.stdout.write(`${JSON.stringify(result)}\n`);
-		process.exitCode = 1;
+		process.exitCode = result.ok ? 0 : 1;
 	});
 }

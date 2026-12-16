@@ -9,7 +9,7 @@ Use this for native desktop app UI on **macOS and Windows** when no dedicated AP
 
 The backend is **Cua Driver** (`cua-driver`):
 - **macOS**: `/Applications/CuaDriver.app` (Accessibility and Screen Recording permissions managed in Rubato's Settings → macOS Permissions → Computer use).
-- **Windows**: `cua-driver.exe` (installed in `%LOCALAPPDATA%\cua-driver` or on `PATH`).
+- **Windows**: `cua-driver.exe` (installed in `%LOCALAPPDATA%\cua-driver` or on `PATH`). If the target app is closed, launch its known executable with `Start-Process`, then check `list_apps` and `list_windows` again. If it is missing or remains unavailable, report the app name and blocker. Do not install or substitute another app.
 
 Cua Driver's own installed `cua-driver` skill (`~/.cua-driver/skills/cua-driver/SKILL.md` and its `WORKFLOW.md` / `MACOS.md` / `WINDOWS.md`) is the canonical source for CLI tool schemas and interaction mechanics; Rubato's `computer_use` worker loads it directly. Read [references/backend.md](references/backend.md) and [references/failure-recovery.md](references/failure-recovery.md) for Rubato-specific notes.
 

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, symlinkSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync, symlinkSync, mkdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { acquireDesktopLease, nativeDriver, withDesktop } from './src/research/desktop-runtime.mjs';
+import { cancelInlineDesktop, saveWorkerResult, workerFiles, workerProgress, watchWorkerStop } from './src/research/worker-control.mjs';
+import { processesAlive, reconcileDesktopOrphan } from './src/research/desktop-process.mjs';
+import { runWorkerWithFailover } from './src/research/worker-models.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { buildWorkerEnv, runPiCuaAttempt, workerError } from './src/research/cua-worker-run.mjs';
-import { COMPUTER_USE, prepareResearch } from './src/research/jobs.mjs';
+import { mayMutateDesktop, buildWorkerEnv, runPiCuaAttempt, workerError } from './src/research/cua-worker-run.mjs';
+import { BROWSER_AGENT, COMPUTER_USE, prepareResearch, researchJobs } from './src/research/jobs.mjs';
 
 function fixture(t) {
 	const root = mkdtempSync(join(tmpdir(), 'desktop-worker-'));
@@ -31,10 +37,6 @@ test('desktop continuation cannot follow an escaped job directory', { skip: !['d
 	symlinkSync(outside, join(root, 'previous123'), 'junction');
 	await assert.rejects(prepareResearch(COMPUTER_USE, { prompt: 'test', continue_id: 'previous123' }, root, run), /Cannot continue/);
 });
-
-import { existsSync, readFileSync } from 'node:fs';
-import { acquireDesktopLease, nativeDriver, withDesktop } from './src/research/desktop-runtime.mjs';
-import { runWorkerWithFailover } from './src/research/worker-models.mjs';
 
 test('desktop lease excludes other jobs and aborts a queued worker without disturbing the owner', async t => {
 	const lockPath = join(fixture(t), 'desktop.sqlite');
@@ -78,7 +80,6 @@ test('interrupted input leaves a durable uncertainty fence and cannot fail over 
 });
 
 test('a replayed tool call attaches to its existing desktop receipt instead of spawning again', { skip: !['darwin','win32'].includes(process.platform) }, async t => {
-	const { researchJobs } = await import('./src/research/jobs.mjs');
 	const root = fixture(t), path = join(root, 'saved.jsonl');
 	let starts = 0;
 	const jobs = researchJobs({ start: () => { starts++; return process.pid; } });
@@ -94,7 +95,6 @@ test('a replayed tool call attaches to its existing desktop receipt instead of s
 
 test('main-process mailbox stops the real worker watch without renderer or bridge', async t => {
 	const root = fixture(t), dir = fixture(t);
-	const { watchWorkerStop } = await import('./src/research/worker-control.mjs');
 	const result = await withDesktop({ root, dir, timeoutMs: 3000, call: async () => ({}) }, session =>
 		new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error('stop not forwarded')), 1500);
@@ -108,7 +108,7 @@ test('main-process mailbox stops the real worker watch without renderer or bridg
 			writeFileSync(mailbox + '.stop', '');
 		}));
 	assert.equal(result.stopped, true);
-	assert.equal(result.delivery_uncertain, true);
+	assert.equal(result.delivery_uncertain, undefined);
 });
 
 test('a surviving orphan child fences new launches without killing processes by stored PID', async t => {
@@ -138,5 +138,228 @@ test('macOS starts with fixed cursor motion; unsupported settings retry the same
 		assert.deepEqual(starts, expected ? [{ session, cursor_badge: { show_session_label: false },
 			cursor_motion: { timing: 'fixed', glide_duration_ms: expected, dwell_after_click_ms: 0, arc_size: 0, idle_hide_ms: 3000 } },
 			...(override === '0' ? [{ session }] : [])] : [{ session }]);
+	}
+});
+
+test('a verified result is durable before end_session, even when cleanup fails', async t => {
+	const root = fixture(t), dir = fixture(t);
+	let persisted;
+	const call = async tool => {
+		if (tool === 'end_session') {
+			persisted = JSON.parse(readFileSync(workerFiles(dir).result));
+			throw new Error('connection lost token=hidden');
+		}
+		return {};
+	};
+	const result = await withDesktop({ root, dir, timeoutMs: 10000, call }, async () => ({ ok: true, answer: 'verified' }));
+	assert.equal(persisted.answer, 'verified');
+	assert.equal(persisted.session, result.session);
+	assert.ok(result.ok);
+	assert.match(result.cleanupError, /connection lost/);
+	assert.doesNotMatch(result.cleanupError, /hidden/);
+	assert.ok(existsSync(join(root, 'desktop-owner.json')));
+	assert.ok(!existsSync(join(dir, 'desktop-pending')));
+});
+
+test('provider failure only fences a possible write, not inspection or pre-dispatch cancellation', async t => {
+	const root = fixture(t);
+	const reads = ['list_apps', 'list_windows', 'get_window_state', 'health_report', 'verify_state'].map(tool => 'call ' + tool + " '{}'");
+	for (const command of [...reads, '--help', 'describe click', 'list-tools', 'status', 'permissions status --json']) {
+		assert.equal(mayMutateDesktop('bash', { command: 'cua-driver ' + command }), false, command);
+	}
+	for (const command of ['cua-driver status && other', 'cua-driver call list_apps {} > out', 'unknown', 'cua-driver call click {}']) {
+		assert.equal(mayMutateDesktop('bash', { command }), true);
+	}
+	for (const [toolName, command, ok, uncertain] of [[null, '', false, false], ['read', '', false, false],
+		['bash', 'cua-driver status', false, false], ['bash', 'unknown', false, true], ['bash', 'unknown', true, false]]) {
+		const dir = fixture(t);
+		let dispatched = false;
+		const progress = workerProgress(dir, { onTool: (tool, args) => { dispatched ||= mayMutateDesktop(tool, args); } });
+		const result = await withDesktop({ root, dir, timeoutMs: 10000, call: async () => ({}), wasDispatched: () => dispatched }, async () => {
+			if (toolName) progress(JSON.stringify({ type: 'tool_execution_start', toolName, args: { command } }) + '\n');
+			return { ok, stopped: !toolName, toolCalls: toolName ? 1 : 0, error: 'lost provider' };
+		});
+		assert.equal(Boolean(result.delivery_uncertain), uncertain);
+		assert.equal(existsSync(join(dir, 'desktop-pending')), uncertain);
+	}
+});
+
+test('structured driver refusals preserve causes and never retry unrelated errors', async t => {
+	for (const nonzero of [true, false]) {
+		let starts = 0;
+		const call = nativeDriver({}, async (_, [, tool]) => {
+			if (tool !== 'start_session') return { stdout: '{}' };
+			starts++;
+			const stdout = JSON.stringify({ error: { code: 'NOT_ALLOWED', message: 'Accessibility denied API key: confidential' } });
+			if (nonzero) throw Object.assign(new Error('driver exited'), { stdout });
+			return { stdout };
+		});
+		await assert.rejects(withDesktop({ root: fixture(t), dir: fixture(t), timeoutMs: 10000, platform: 'darwin', call }, assert.fail), error => {
+			assert.match(error.message, /NOT_ALLOWED: Accessibility denied/);
+			assert.doesNotMatch(error.message, /confidential/);
+			return true;
+		});
+		assert.equal(starts, 1);
+	}
+	const message = workerError('Authorization: Basic dXNlcjpzZWNyZXQ= API key: sk-private password="a long pass phrase" token expired');
+	assert.doesNotMatch(message, /dXNl|private|long|phrase/);
+	assert.match(message, /token expired/);
+});
+
+test('lease waiting and candidate failures consume one deadline', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const lease = await acquireDesktopLease({ lockPath: join(root, 'desktop.sqlite'), signal: new AbortController().signal });
+	t.after(() => lease.release());
+	const deadline = Date.now() + 15000;
+	setTimeout(() => lease.release(), 180);
+	const budgets = [];
+	await withDesktop({ root, dir, deadline, call: async () => ({}) }, (_, _child, remaining) => runWorkerWithFailover({
+		candidates: ['one/a', 'two/b'], runCandidate: async () => {
+			budgets.push(remaining());
+			await sleep(40);
+			return { ok: false, error: 'quota exceeded', turns: 0 };
+		},
+	}));
+	assert.equal(budgets.length, 2);
+	assert.ok(budgets[0] <= 14850 && budgets[1] < budgets[0]);
+	await assert.rejects(withDesktop({ root, dir, deadline: Date.now() - 1, call: assert.fail }, assert.fail), /deadline/);
+});
+
+test('Windows inline cancellation requests a mailbox receipt before escalating', async t => {
+	const dir = fixture(t), files = workerFiles(dir);
+	const waiting = cancelInlineDesktop(dir, {}, { terminate: assert.fail });
+	assert.ok(existsSync(files.stop));
+	saveWorkerResult(dir, { stopped: true });
+	assert.equal((await waiting).stopped, true);
+	const other = fixture(t);
+	let confirmed = false;
+	await assert.rejects(cancelInlineDesktop(other, { pid: 123 }, { timeoutMs: 1, terminate: async identities => {
+		assert.ok(existsSync(workerFiles(other).stop));
+		assert.equal(identities[0].pid, 123);
+		await sleep(25);
+		confirmed = true;
+	} }), /without a receipt/);
+	assert.ok(confirmed);
+});
+
+test('a crashed outer worker leaves a stoppable provider; reused PIDs never fence a new job', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const script = 		'import { withDesktop } from ' + JSON.stringify(new URL('./src/research/desktop-runtime.mjs', import.meta.url).href) + ';' +
+		'import { spawn } from "node:child_process";' +
+		'await withDesktop({ root: process.argv[1], dir: process.argv[2], timeoutMs: 30000, call: async () => ({}) }, async (session, onChild) => {' +
+		'const provider = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });' +
+		'provider.unref(); onChild(provider.pid); process.exit(17); });';
+	const outer = spawn(process.execPath, ['--input-type=module', '-e', script, root, dir], { stdio: ['ignore', 'ignore', 'inherit'] });
+	assert.equal(await new Promise(resolve => outer.once('exit', resolve)), 17);
+	const ledger = join(root, 'desktop-owner.json');
+	const owner = JSON.parse(readFileSync(ledger));
+	t.after(async () => { if (await processesAlive(owner.providers)) process.kill(owner.providers[0].pid, 'SIGKILL'); });
+	const mailbox = join(root, 'desktop-workers', owner.session + '.json');
+	assert.ok(existsSync(mailbox));
+	assert.equal(await reconcileDesktopOrphan(root, owner.session, false, owner.worker), true);
+	const options = { root, dir: fixture(t), timeoutMs: 15000, call: async () => ({}) };
+	await assert.rejects(withDesktop(options, assert.fail), /still running/);
+	assert.equal(await reconcileDesktopOrphan(root, owner.session, true, owner.worker), false);
+	assert.equal(await processesAlive(owner.providers), false);
+	writeFileSync(ledger, JSON.stringify({ ...owner, providers: [{ pid: process.pid, born: 'an earlier incarnation' }] }));
+	assert.ok((await withDesktop(options, async () => ({ ok: true }))).ok);
+});
+
+test('an unconfirmed provider exit retains ownership and blocks another job', async t => {
+	const root = fixture(t), dir = fixture(t);
+	const options = { root, dir, timeoutMs: 10000, call: async () => ({}) };
+	const stopped = await withDesktop(options, async (_, onChild) => {
+		onChild(process.pid);
+		return { ok: false, stopped: true };
+	});
+	assert.match(stopped.error, /exit not confirmed/);
+	assert.ok(existsSync(join(root, 'desktop-owner.json')));
+	await assert.rejects(withDesktop({ ...options, dir: fixture(t) }, assert.fail), /still running/);
+});
+
+const desktopSupported = ['darwin', 'win32'].includes(process.platform);
+test('continuation requires successful, usable history and cannot silently switch providers', { skip: !desktopSupported }, async t => {
+	const root = fixture(t), id = 'previous123', prev = join(root, id), run = join(root, 'next');
+	mkdirSync(prev); mkdirSync(run);
+	const files = workerFiles(prev);
+	const prepare = model => prepareResearch(COMPUTER_USE, { prompt: 'resume', continue_id: id, model }, root, run, { readPools: () => [] });
+	for (const record of [{ ok: false, model: 'agy/test', agySessionId: 'existing' }, { ok: true, model: 'agy/test' },
+		{ ok: true, model: 'other/test', agySessionId: 'wrong' }, { ok: true, model: 'other/test' }]) {
+		writeFileSync(files.result, JSON.stringify({ backend: 'cua', ...record }));
+		await assert.rejects(prepare(), /Cannot continue/);
+	}
+	for (const text of ['', 'malformed', '{}', '{"type":"session","id":"blank"}']) {
+		writeFileSync(files.session, text);
+		await assert.rejects(prepare(), /Cannot continue/);
+	}
+	writeFileSync(files.result, JSON.stringify({ backend: 'cua', ok: true, model: 'agy/test', agySessionId: 'existing' }));
+	await assert.rejects(prepare('other/test'), /Cannot continue/);
+	writeFileSync(files.result, JSON.stringify({ backend: 'cua', ok: true, model: 'other/test' }));
+	const history = [{ type: 'session', id: 'one' }, { type: 'message', message: { role: 'assistant', content: ['verified'] } }].map(row => JSON.stringify(row)).join('\n');
+	writeFileSync(files.session, history);
+	const prepared = await prepare();
+	assert.equal(readFileSync(workerFiles(run).session, 'utf8'), history);
+	assert.ok(!prepared.args.some(arg => arg.startsWith('--fallback-models')));
+});
+
+test('job recovery trusts verified receipts over lost stdout and preserves uncertain failure causes', { skip: !desktopSupported }, async t => {
+	for (const ok of [true, false]) {
+		const dir = fixture(t);
+		const jobs = researchJobs({ inlineRoot: () => dir, interval: 10, start: (_, args, _cwd, _stdout, _stderr, done) => {
+			const file = args[args.indexOf('--prompt-file') + 1];
+			const job = join(file, '..');
+			writeFileSync(join(job, 'desktop-pending'), 'pending');
+			saveWorkerResult(job, { backend: 'cua', ok, answer: 'verified', cleanupError: 'cleanup failed', delivery_uncertain: !ok, error: 'lost provider password=hidden' });
+			done({ code: 1 });
+			return process.pid;
+		} });
+		t.after(() => jobs.close());
+		const { result } = await jobs.run(COMPUTER_USE, { prompt: 'fixture', model: 'test/model' }, dir);
+		assert.equal(result.ok, ok);
+		if (ok) assert.equal(result.cleanupError, 'cleanup failed');
+		else {
+			assert.match(result.error, /lost provider/);
+			assert.doesNotMatch(result.error, /hidden/);
+		}
+	}
+});
+
+test('inline abort waits for the worker receipt instead of killing the outer PID', { skip: !desktopSupported }, async t => {
+	const root = fixture(t), controller = new AbortController();
+	let ready;
+	const started = new Promise(resolve => { ready = resolve; });
+	const jobs = researchJobs({ inlineRoot: () => root, start(_command, args) {
+		ready(join(args[args.indexOf('--prompt-file') + 1], '..'));
+		return process.pid;
+	} });
+	t.after(() => jobs.close());
+	let settled = false;
+	const result = jobs.run(COMPUTER_USE, { prompt: 'fixture', model: 'test/model' }, root, controller.signal)
+		.then(() => assert.fail('expected cancellation'), error => { settled = true; return error; });
+	const dir = await started;
+	controller.abort();
+	await sleep(30);
+	assert.ok(existsSync(workerFiles(dir).stop));
+	assert.equal(settled, false);
+	saveWorkerResult(dir, { stopped: true });
+	assert.equal((await result).name, 'AbortError');
+});
+
+test('an ego continuation also rejects failed receipts and cannot fall back to a fresh provider', async t => {
+	const root = fixture(t), id = 'previous123', prev = join(root, id), run = join(root, 'next');
+	mkdirSync(prev); mkdirSync(run);
+	const old = process.env.RUBATO_BROWSER_AGENT_CONFIG;
+	t.after(() => { if (old == null) delete process.env.RUBATO_BROWSER_AGENT_CONFIG; else process.env.RUBATO_BROWSER_AGENT_CONFIG = old; });
+	process.env.RUBATO_BROWSER_AGENT_CONFIG = join(root, 'browser.json');
+	writeFileSync(process.env.RUBATO_BROWSER_AGENT_CONFIG, JSON.stringify({ backend: 'ego' }));
+	const prepare = () => prepareResearch(BROWSER_AGENT, { prompt: 'resume', continue_id: id }, root, run, { readPools: () => [] });
+	for (const ok of [false, true]) {
+		writeFileSync(workerFiles(prev).result, JSON.stringify({ backend: 'ego', ok, model: 'agy/test', agySessionId: 'saved' }));
+		if (!ok) await assert.rejects(prepare(), /Cannot continue/);
+		else {
+			const { args } = await prepare();
+			assert.ok(args.includes('--agy-session-id=saved'));
+			assert.ok(!args.some(arg => arg.startsWith('--fallback-models')));
+		}
 	}
 });
