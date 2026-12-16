@@ -17,6 +17,84 @@ function replaceOnce(source, before, after, label) {
 export function patchOpenAiResponsesShared(source) {
 	let next = replaceOnce(
 		source,
+		`    if (images.length === 0 || !model.input.includes("image")) {
+        return sanitizeSurrogates(hasText ? textResult : images.length > 0 ? "(see attached image)" : "(no tool output)");
+    }
+    const output = [];
+    if (hasText) {
+        output.push({ type: "input_text", text: sanitizeSurrogates(textResult) });
+    }
+    for (const image of images) {
+        output.push({
+            type: "input_image",
+            detail: "auto",
+            image_url: \`data:\${image.mimeType};base64,\${image.data}\`,
+        });
+    }`,
+		`    const hasAudio = images.some((image) => /^audio\\//i.test(String(image.mimeType)));
+    if (images.length === 0 || (!model.input.includes("image") && !hasAudio)) {
+        return sanitizeSurrogates(hasText ? textResult : images.length > 0 ? "(see attached image)" : "(no tool output)");
+    }
+    const output = [];
+    if (hasText) {
+        output.push({ type: "input_text", text: sanitizeSurrogates(textResult) });
+    }
+    for (const image of images) {
+        if (/^audio\\//i.test(String(image.mimeType))) {
+            output.push({
+                type: "input_audio",
+                audio_url: \`data:\${image.mimeType};base64,\${image.data}\`,
+            });
+            continue;
+        }
+        if (!model.input.includes("image"))
+            continue;
+        output.push({
+            type: "input_image",
+            detail: "auto",
+            image_url: \`data:\${image.mimeType};base64,\${image.data}\`,
+        });
+    }`,
+		"openai-tool-result-audio",
+	);
+	next = replaceOnce(
+		next,
+		`                const content = msg.content.map((item) => {
+                    if (item.type === "text") {
+                        return {
+                            type: "input_text",
+                            text: sanitizeSurrogates(item.text),
+                        };
+                    }
+                    return {
+                        type: "input_image",
+                        detail: "auto",
+                        image_url: \`data:\${item.mimeType};base64,\${item.data}\`,
+                    };
+                });`,
+		`                const content = msg.content.map((item) => {
+                    if (item.type === "text") {
+                        return {
+                            type: "input_text",
+                            text: sanitizeSurrogates(item.text),
+                        };
+                    }
+                    if (/^audio\\//i.test(String(item.mimeType))) {
+                        return {
+                            type: "input_audio",
+                            audio_url: \`data:\${item.mimeType};base64,\${item.data}\`,
+                        };
+                    }
+                    return {
+                        type: "input_image",
+                        detail: "auto",
+                        image_url: \`data:\${item.mimeType};base64,\${item.data}\`,
+                    };
+                });`,
+		"openai-user-audio",
+	);
+	next = replaceOnce(
+		next,
 		`export async function processResponsesStream(openaiStream, output, stream, model, options) {`,
 		`const MAX_NATIVE_IMAGE_BASE64_CHARS = 24 * 1024 * 1024;
 function readNativeImageGenerationCall(value) {
@@ -491,7 +569,7 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video and audio files (mp4, mov, webm, mkv, mp3, wav, m4a, ...) and PDF files (pdf) are sent to Gemini models as media (video and audio re-encoded to 1 fps with mono audio; PDFs sent directly).",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: audio). For audio, offset/limit support fractional seconds and stereo/original quality is preserved.",
 		"read-media-description",
 	);
 	return replaceOnce(
