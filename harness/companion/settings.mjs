@@ -17,11 +17,12 @@
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { clearPersonaReviewRequest, companionPaths, iconSourcePicture, readPersonaReviewRequest, readProfile, readSettings, readState } from './companion.mjs';
+import { clearPersonaReviewRequest, companionPaths, iconSourcePicture, readPersonaReviewRequest, readProfile, readSettings, readState, writeSettings, HEARTBEAT_MINUTES, HEARTBEAT_JITTER_MINUTES } from './companion.mjs';
 import { ManageError, cardsView, changeOnboarding, iconSourceKey, iconState, onboardingView, propose, saveDrawnIcon, writeCards } from './manage.mjs';
 import { prepareLineIcon, traceLineIcon } from './line-icon/line-icon.mjs';
 import { TELEGRAM_ENABLED, messengerPaths, readMessengerSettings } from './messenger/store.mjs';
 import { locateTranscript } from './messenger/sync.mjs';
+import { proactivePreferences, writeProactivePreferences, segnoPaths, MAX_PROACTIVE_CAP } from './home.mjs';
 import { originAt } from './origin.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,12 +54,14 @@ async function defaultService(env) {
 }
 
 /** Everything Segno can know about its settings now; secrets only as whether they are set. */
-export async function settingsView(service, { showPairingCode = false, telegram: withTelegram = TELEGRAM_ENABLED } = {}) {
+export async function settingsView(service, { env = process.env, showPairingCode = false, telegram: withTelegram = TELEGRAM_ENABLED } = {}) {
   const status = await service.handle('status', {});
   const { pieces } = await service.handle('pieces', {});
   return {
     companion: status.settings,
-    choices: { heartbeatEveryMinutes: status.heartbeatMinutes, steerAllow: status.steerAllow },
+    proactivePreferences: proactivePreferences(env),
+    choices: { heartbeatEveryMinutes: HEARTBEAT_MINUTES, heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES,
+      maxDailyCap: MAX_PROACTIVE_CAP, steerAllow: status.steerAllow },
     ...(withTelegram ? { telegram: await telegramView(service, { showPairingCode }) } : {}),
     pieces: pieces.map((piece) => ({ id: piece.id, title: piece.title, purpose: piece.description, editable: piece.editable,
       personal: piece.personalText !== undefined,
@@ -159,7 +162,7 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
   const offered = Object.keys(change).filter((key) => TELEGRAM_KEYS.includes(key));
   if (!telegram && offered.length)
     throw new SettingsRefused('invalid', `Telegram is off in Rubato for now, so there is nothing to change in ${offered.join(', ')}`);
-  const known = new Set(['companion', 'piece', 'personaReview', ...TELEGRAM_KEYS]);
+  const known = new Set(['companion', 'proactivePreferences', 'piece', 'personaReview', ...TELEGRAM_KEYS]);
   const unknown = Object.keys(change).filter((key) => !known.has(key));
   if (change.companion !== undefined) unknown.push(...unknownFields(change.companion, readSettings(env), 'companion.'));
   if (change.telegram !== undefined) unknown.push(...unknownFields(change.telegram, readMessengerSettings(env), 'telegram.'));
@@ -180,8 +183,12 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
     fishKey: messengerPaths(env).fishKey, intent: messengerPaths(env).intent };
   try {
     if (change.companion !== undefined) {
-      await undo.step([paths.companion], () => service.handle('save-settings', { patch: change.companion }));
+      await undo.step([paths.companion], () => writeSettings(change.companion, env));
       applied.push('companion');
+    }
+    if (change.proactivePreferences !== undefined) {
+      await undo.step([segnoPaths(env).proactivePreferences], () => writeProactivePreferences(change.proactivePreferences, env));
+      applied.push('proactivePreferences');
     }
     if (change.telegram !== undefined) {
       await undo.step([paths.messenger], () => service.handle('telegram-settings', { patch: change.telegram }));
@@ -239,7 +246,7 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
   if (action === 'show') {
     if (typeof request.piece === 'string') return { piece: await pieceText(settings, request.piece) };
     const profile = readProfile(env);
-    return { settings: await settingsView(settings, { showPairingCode: byUser, telegram }),
+    return { settings: await settingsView(settings, { env, showPairingCode: byUser, telegram }),
       cards: cardsView(profile), ...(onboardingView(profile) ? { onboarding: onboardingView(profile) } : {}) };
   }
   const dir = defaultsDir ?? (await import('../rubato-pi/src/system-prompt.mjs')).companionDefaultsDir(env);
@@ -290,11 +297,11 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
   }
   try {
     const applied = await applyChange(settings, request.change, env, { telegram });
-    return { applied, settings: await settingsView(settings, { showPairingCode: true, telegram }) };
+    return { applied, settings: await settingsView(settings, { env, showPairingCode: true, telegram }) };
   } catch (error) {
     if (error instanceof SettingsRefused) throw error;
     // The page's own validation answers with its message (CompanionRequestError 400 'invalid').
-    if (error?.code === 'invalid') throw new SettingsRefused('invalid', error.message);
+    if (error instanceof TypeError || error?.code === 'invalid') throw new SettingsRefused('invalid', error.message);
     throw error;
   }
 }

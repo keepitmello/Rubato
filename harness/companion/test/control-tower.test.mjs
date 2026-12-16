@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
+import { DEFAULT_SETTINGS, COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, idleBackoffMultiplier, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, nextBoundary, sleepText, startControlTower } from '../control-tower.mjs';
+import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, sleepText, startControlTower } from '../control-tower.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
 import { inboxWakePath, openInbox } from '../inbox.mjs';
@@ -266,7 +266,7 @@ test('the heartbeat wakes the companion on its interval, waits while it is busy,
   assert.deepEqual(notices, [], 'a busy companion is not interrupted');
   engine.sessions.get(sessionId).status = 'idle';
   await tower.poke();
-  assert.deepEqual(notices, [{ sessionId, text: heartbeatText({ tick: 1, at }), what: 'heartbeat' }]);
+  assert.deepEqual(notices, [{ sessionId, text: heartbeatText({ tick: 1, at, action: 'own_time' }), what: 'heartbeat' }]);
   at += 30 * 60_000;
   writeSettings({ heartbeat: { enabled: false } }, env);
   await tower.poke();
@@ -488,6 +488,10 @@ test('lastUserMessageAt reads the newest user message, in the app or from Telegr
   assert.equal(await lastUserMessageAt(file), 5000);
   lines([{ type: 'session' }, telegram(5000, true), userMessage(7000), 'not json']);
   assert.equal(await lastUserMessageAt(file), 7000);
+  const restart = userMessage(9000);
+  Object.assign(restart.message, { rubatoOrigin: 'restart', rubatoAppText: null });
+  lines([{ type: 'session' }, userMessage(7000), restart]);
+  assert.equal(await lastUserMessageAt(file), 7000, 'restart continuations do not count as an answer');
 });
 
 test('a default that moved wakes Segno once at engine start, with where to look, and the base moves', async (t) => {
@@ -587,7 +591,6 @@ async function heartbeatDay(t, { entries = [], start = at(20, 12), env = sandbox
   const lines = () => notices.filter((notice) => notice.what === 'heartbeat').map((notice) => notice.text);
   return { env, tower, poke, write, lines, notices: () => notices };
 }
-const firstLine = (text) => text.split('\n')[0];
 
 test("heartbeat: Roo's line — HEARTBEAT tick=N now=\"…\" on this machine's clock, and nothing else on a plain tick", () => {
   const moment = new Date(2026, 9, 20, 18, 30).getTime();
@@ -597,56 +600,44 @@ test("heartbeat: Roo's line — HEARTBEAT tick=N now=\"…\" on this machine's c
   assert.equal(timeLabel(new Date(2026, 9, 20, 0, 5).getTime()), '10월 20일(화) 오전 12:05');
 });
 
-test('heartbeat: ticks land on :00 and :30, count up while the user is away, and reflect on 3, 6 and 9 only', async (t) => {
-  const { poke, lines } = await heartbeatDay(t, { start: at(20, 12, 10) });
-  await poke(at(20, 12, 29));
-  assert.equal(lines().length, 0, 'the first boundary is 12:30');
-  for (let n = 0; n < 12; n += 1) await poke(at(20, 12, 30) + n * 30 * 60_000);
-  assert.deepEqual(lines().map((line) => line.replace(/ now="[^"]*"/, '')), [
-    'HEARTBEAT tick=1', 'HEARTBEAT tick=2', 'HEARTBEAT tick=3 action=reflect', 'HEARTBEAT tick=4', 'HEARTBEAT tick=5',
-    'HEARTBEAT tick=6 action=reflect', 'HEARTBEAT tick=7', 'HEARTBEAT tick=8', 'HEARTBEAT tick=9 action=reflect',
-    'HEARTBEAT tick=10', 'HEARTBEAT tick=11', 'HEARTBEAT tick=12',
-  ]);
-});
-
-test('heartbeat: tick=0 while the user is here; after they leave the count starts again from 1', async (t) => {
-  const { poke, write, lines } = await heartbeatDay(t);
+test('Own Time waits a full interval since the last word, not the next clock boundary', async (t) => {
+  const { poke, lines, write } = await heartbeatDay(t, { start: at(20, 12, 10) });
   await poke(at(20, 12, 30));
+  write([userMessage(at(20, 12, 36))]);
   await poke(at(20, 13));
-  write([userMessage(at(20, 13, 20))]);
-  await poke(at(20, 13, 30));
-  assert.match(lines().at(-1), /^HEARTBEAT tick=0 now=/, 'they wrote ten minutes ago');
-  await poke(at(20, 14));
-  assert.match(lines().at(-1), /^HEARTBEAT tick=1 now=/, 'forty minutes since their last word');
-  write([userMessage(at(20, 13, 20)), userMessage(at(20, 14, 10))]);
-  await poke(at(20, 15));
-  assert.match(lines().at(-1), /^HEARTBEAT tick=1 now=/, 'they wrote between ticks, more than thirty minutes ago: reset, then one');
+  assert.deepEqual(lines(), []);
+  await poke(at(20, 13, 6));
+  assert.match(lines()[0], /tick=1 .*action=own_time/);
+  await poke(at(20, 17));
+  assert.equal(lines().length, 1, 'no reason to visit again after just half an hour');
+  await poke(at(20, 18, 6));
+  assert.equal(lines().length, 2);
 });
 
-test('heartbeat: the tick survives an engine restart', async (t) => {
+test('Own Time keeps its daily limit over restarts even when conversation keeps resetting idle', async (t) => {
   const env = sandbox(t);
   const first = await heartbeatDay(t, { env });
-  await first.poke(at(20, 12, 30));
-  await first.poke(at(20, 13));
+  for (const hour of [13, 14, 15, 16, 17]) {
+    first.write([userMessage(at(20, hour - 1, 25))]);
+    await first.poke(at(20, hour));
+  }
+  assert.equal(first.lines().length, 4);
   await first.tower.close();
-  const second = await heartbeatDay(t, { env, start: at(20, 13, 10) });
-  await second.poke(at(20, 13, 30));
-  assert.match(second.lines().at(-1), /^HEARTBEAT tick=3 now="[^"]*" action=reflect$/);
+  const second = await heartbeatDay(t, { env, start: at(20, 18), entries: [userMessage(at(20, 17))] });
+  assert.equal(second.lines().length, 0);
+  await second.poke(at(21, 0, 30));
+  assert.match(second.lines()[0], /tick=1 .*action=own_time/);
 });
 
-test('heartbeat: while a wake wish waits no tick is sent but they are counted; its tick reflects with the reason, once', async (t) => {
+test('a wish is independent of Own Time, right down to its minute', async (t) => {
   const { env, poke, lines } = await heartbeatDay(t);
-  setWakeWish({ target: '15:10', reason: '로그인 버그 리드가 끝났는지 본다' }, { now: at(20, 12, 5), env });
-  for (const time of [at(20, 12, 30), at(20, 13), at(20, 13, 30), at(20, 14), at(20, 14, 30), at(20, 15)]) await poke(time);
-  assert.equal(lines().length, 0, 'Segno rests: no tick until the wish');
-  await poke(at(20, 15, 30));
-  const due = lines().at(-1).split('\n');
-  assert.match(due[0], /^HEARTBEAT tick=7 now="[^"]*" action=reflect reason=wake_wish$/, 'the rest counted as seven ticks away');
-  assert.equal(due[1], `WAKE_WISH at=${localIso(at(20, 15, 10))} clamped=0 reason=로그인 버그 리드가 끝났는지 본다`);
-  assert.match(due[1], /^WAKE_WISH at=2026-10-20T15:10:00[+-]\d\d:\d\d /);
-  assert.equal(readWakeWish(env), undefined, 'the wish is used up');
-  await poke(at(20, 16));
-  assert.equal(firstLine(lines().at(-1)).replace(/ now="[^"]*"/, ''), 'HEARTBEAT tick=8');
+  setWakeWish({ target: '15:10', reason: '리드 보기' }, { now: at(20, 12, 5), env });
+  await poke(at(20, 15, 9));
+  assert.equal(lines().length, 0);
+  await poke(at(20, 15, 10));
+  assert.match(lines()[0], /reason=wake_wish/);
+  assert.equal(lines()[0].split('\n')[1], `WAKE_WISH at=${localIso(at(20, 15, 10))} clamped=0 reason=리드 보기`);
+  assert.equal(readWakeWish(env), undefined);
 });
 
 test('heartbeat: a wake wish keeps the ticks quiet while the user is here too, and does not hold back the morning greeting', async (t) => {
@@ -661,26 +652,13 @@ test('heartbeat: a wake wish keeps the ticks quiet while the user is here too, a
   assert.notEqual(readWakeWish(env), undefined, 'the wish still waits');
 });
 
-test('heartbeat: a companion set to keep its ticks during a wish gets them, a reflect going as a plain tick, and the reflect note on its reflects', async (t) => {
+test('a companion may keep Own Time during a wish, with the personal note', async (t) => {
   const { env, poke, lines } = await heartbeatDay(t);
-  const note = 'heartbeat 스킬 열고 내 것 하나 집은 다음에 일정 봐.';
-  writeSettings({ heartbeat: { quietDuringWish: false, reflectNote: note } }, env);
+  writeSettings({ heartbeat: { quietDuringWish: false, reflectNote: '내 것부터.' } }, env);
+  setWakeWish({ target: '14:10' }, { now: at(20, 12, 5), env });
   await poke(at(20, 12, 30));
-  await poke(at(20, 13));
-  await poke(at(20, 13, 30));
-  assert.equal(lines().at(-1), `${lines().at(-1).split('\n')[0]}\n\n${note}`, 'tick 3 reflects with the note after a blank line');
-  assert.match(lines().at(-1), /^HEARTBEAT tick=3 now="[^"]*" action=reflect\n/);
-  assert.equal(lines()[0].includes(note), false, 'a plain tick carries no note');
-  setWakeWish({ target: '16:10', reason: '점괘 채점' }, { now: at(20, 13, 35), env });
-  for (const time of [at(20, 14), at(20, 14, 30), at(20, 15), at(20, 15, 30), at(20, 16)]) await poke(time);
-  assert.deepEqual(lines().slice(3).map((line) => line.replace(/ now="[^"]*"/, '')),
-    ['HEARTBEAT tick=4', 'HEARTBEAT tick=5', 'HEARTBEAT tick=6', 'HEARTBEAT tick=7', 'HEARTBEAT tick=8'],
-    'the wish does not silence the ticks; tick 6 goes plain, without the note');
-  await poke(at(20, 16, 30));
-  const due = lines().at(-1).split('\n');
-  assert.match(due[0], /^HEARTBEAT tick=9 now="[^"]*" action=reflect reason=wake_wish$/);
-  assert.match(due[1], /^WAKE_WISH .* reason=점괘 채점$/);
-  assert.equal(due.at(-1), note, 'the wish come due is a reflect, and carries the note');
+  assert.match(lines()[0], /action=own_time\n\n내 것부터/);
+  assert.ok(readWakeWish(env));
 });
 
 test('heartbeat: Segno, with the defaults, rests through a wish even when it has a reflect note', async (t) => {
@@ -690,7 +668,7 @@ test('heartbeat: Segno, with the defaults, rests through a wish even when it has
   for (const time of [at(20, 12, 30), at(20, 13), at(20, 13, 30), at(20, 14)]) await poke(time);
   assert.equal(lines().length, 0);
   await poke(at(20, 14, 30));
-  assert.match(lines().at(-1), /^HEARTBEAT tick=5 now="[^"]*" action=reflect reason=wake_wish\nWAKE_WISH .*\n\n내 것부터\.$/);
+  assert.match(lines().at(-1), /^HEARTBEAT tick=0 now="[^"]*" action=reflect reason=wake_wish\nWAKE_WISH .*\n\n내 것부터\.$/);
 });
 
 test('heartbeat: a wish further than six hours from when it was set comes due at six, marked clamped', async (t) => {
@@ -700,12 +678,6 @@ test('heartbeat: a wish further than six hours from when it was set comes due at
   assert.equal(lines().length, 0);
   await poke(at(20, 18));
   assert.ok(lines().at(-1).endsWith(`\nWAKE_WISH at=${localIso(at(20, 18))} clamped=1 reason=저녁에`));
-});
-
-test('nextBoundary: the interval on the local clock', () => {
-  assert.equal(nextBoundary(at(20, 12, 10), 30 * 60_000), at(20, 12, 30));
-  assert.equal(nextBoundary(at(20, 12, 30), 30 * 60_000), at(20, 13));
-  assert.equal(nextBoundary(at(20, 12, 50), 15 * 60_000), at(20, 13));
 });
 
 test("heartbeat: the user's place from the location file in settings rides under the tick, with its age, stale past six hours", async (t) => {
@@ -738,7 +710,7 @@ test("heartbeat: the user's place from the location file in settings rides under
   const engine = fakeEngine();
   engine.existing(env);
   const notices = [];
-  let at = new Date(2026, 10, 18, 22, 31).getTime();
+  let at = new Date(2026, 10, 18, 22, 30).getTime();
   const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => at,
     notify: async (sessionId, text, what) => { notices.push({ text, what }); } });
   t.after(() => tower.close());
@@ -873,6 +845,8 @@ test('HEALTH alert stays quiet on a single failure (M3), fires once per failing 
   await tower.poke();
   now += 30 * 60_000;
   await tower.poke();
+  assert.equal(notices.length, 2, 'the overdue wish follows the health alert');
+  assert.match(notices.pop().text, /reason=wake_wish/);
   assert.equal(notices.length, 1, 'HEALTH alert never repeats on every tick');
 
   // Once dream recovers, emit a single recovery HEALTH line, then stay quiet again.
@@ -936,7 +910,7 @@ test('an in-flight tick finishing after companion removal does not recreate the 
   const { createCompanion, removeCompanion } = await import('../manage.mjs');
   const created = createCompanion({ env: regEnv, defaultsDir });
   const scoped = created.env;
-  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: false } }, scoped);
+  writeSettings({ enabled: true, heartbeat: { enabled: true, everyMinutes: 30, jitterMinutes: 0 }, greetings: { enabled: false } }, scoped);
   const engine = fakeEngine();
   const sessionId = `comp-${created.id}`;
   engine.sessions.set(sessionId, { sessionId, status: 'idle', runtimeId: `r-${sessionId}`, attachments: 0, companion: true, companionId: created.id });
@@ -992,24 +966,11 @@ test('heartbeat quiet hours pause ticks overnight and nextBeatTime applies bound
   assert.equal(inQuietHours(new Date(2026, 9, 20, 14, 0).getTime(), { enabled: true, start: '23:00', end: '07:00' }), false);
   assert.equal(inQuietHours(new Date(2026, 9, 20, 2, 30).getTime(), { enabled: false, start: '01:00', end: '09:00' }), false);
 
-  // Exact clock boundary when jitterMinutes is 0; cache-aware random curve when jitter is enabled.
-  const noon = new Date(2026, 9, 20, 12, 0).getTime();
-  const exact = nextBoundary(noon, 30 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 0, () => 0.9), exact);
-  // Tier 1 (<3h): 22–29m for 30m default (strictly inside 30m warm window).
-  assert.equal(nextBeatTime(noon, 30, 10, () => 0), noon + 22 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1), noon + 29 * 60_000);
-  assert.equal(nextBeatTime(noon, 15, 10, () => 0), noon + 9 * 60_000);
-  assert.equal(nextBeatTime(noon, 15, 10, () => 1), noon + 14 * 60_000);
-
-  // Idle backoff tiers: 1 (<3h: 22–29m), 2 (3–8h: 45–75m), 3 (>=8h: 80–110m, strictly below 120m cliff).
-  assert.equal(idleBackoffMultiplier(noon, noon - 2 * 60 * 60_000), 1);
-  assert.equal(idleBackoffMultiplier(noon, noon - 4 * 60 * 60_000), 2);
-  assert.equal(idleBackoffMultiplier(noon, noon - 10 * 60 * 60_000), 3);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 0, { idleMultiplier: 2 }), noon + 45 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 2 }), noon + 75 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 0, { idleMultiplier: 3 }), noon + 80 * 60_000);
-  assert.equal(nextBeatTime(noon, 30, 10, () => 1, { idleMultiplier: 3 }), noon + 110 * 60_000);
+  const noon = at(20, 12);
+  const { everyMinutes, jitterMinutes } = DEFAULT_SETTINGS.heartbeat;
+  const after = (roll, slow) => (nextBeatTime(noon, everyMinutes, jitterMinutes, () => roll, slow) - noon) / 60_000;
+  assert.deepEqual([after(0), after(1)], [90, 110]);
+  assert.deepEqual([after(0, true), after(1, true)], [240, 360]);
 
   // Live control tower skips ticks during quiet hours and resumes after end time.
   const env = sandbox(t);

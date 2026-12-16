@@ -7,12 +7,13 @@ import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readState, writeSettings, writeState } from '../companion.mjs';
+import { DEFAULT_SETTINGS, readState, writeSettings, writeState } from '../companion.mjs';
 import { GREETINGS, RECALL_DELAY_MS, greetingText, heartbeatText, inboxWakeText, moodText, recallText, sessionAge, startControlTower,
   wakeSeedText } from '../control-tower.mjs';
-import { HELD_TEMPLATE, MOOD_FRESH_MS, SEGNO_SEARCH, commitOwned, searchSegnoMemory, segnoSearchEnv, ensureHomeRepo, ensureSegnoHome, leaveMood, oldMemorySeed, readMood,
+import { renewCapability, clearCapability, HELD_TEMPLATE, MOOD_FRESH_MS, SEGNO_SEARCH, commitOwned, searchSegnoMemory, segnoSearchEnv, ensureHomeRepo, ensureSegnoHome, leaveMood, oldMemorySeed, readMood,
   record, segnoPaths, seedText, sentMessages, sentText, setWakeWish, readWakeWish } from '../home.mjs';
-import { parseIcs, parseMarkdownSchedule, readSchedule, scheduleNudges, scheduleSources, showSchedule } from '../schedule.mjs';
+import { dreamPaths, writeJson } from '../dream/dream.mjs';
+import { busyUntil, parseIcs, parseMarkdownSchedule, readSchedule, scheduleNudges, scheduleSources, showSchedule } from '../schedule.mjs';
 import { worldFragment, worldText, WORLD_FEEDS } from '../world.mjs';
 import { inboxWakePath, readInboxWakes } from '../inbox.mjs';
 import { WAKES } from '../../pi-runtime/features/session-link/message.mjs';
@@ -90,7 +91,7 @@ async function towerFor(t, env, engine, start, settings = {}) {
   const clock = { at: start };
   const notices = [];
   const errors = [];
-  const tower = startControlTower({ connect: engine.connect, env, pollMs: 60_000, now: () => clock.at, defaultsDir,
+  const tower = startControlTower({ connect: engine.connect, env, random: () => 0.5, pollMs: 60_000, now: () => clock.at, defaultsDir,
     onError: (error) => errors.push(error), notify: async (_id, text, what) => { notices.push({ text, what }); } });
   t.after(() => tower.close());
   t.after(() => assert.deepEqual(errors, []));
@@ -222,7 +223,7 @@ test('greetings: night at 00:07 and morning at 09:07, each once a day, as a gree
   assert.match(greetingText('morning', defaultsDir), /하루 보고/, 'the daily report rides on the morning greeting (user item 4c0b0f00)');
 });
 
-test('greetings: a busy Segno is not interrupted; the greeting waits until its first hour is over, then it is the tick\'s', async (t) => {
+test('greetings: a busy companion catches up even with Own Time off', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   const k = await towerFor(t, env, engine, at(20, 23, 50), { heartbeat: { enabled: false } });
@@ -237,28 +238,21 @@ test('greetings: a busy Segno is not interrupted; the greeting waits until its f
   await k.poke(at(21, 10, 1));
   engine.busy(false);
   await k.poke(at(21, 10, 2));
-  assert.equal(k.of('greeting').length, 1, 'from 10:00 the scheduled wake has given the morning greeting to the tick');
+  assert.equal(k.of('greeting').length, 2, 'the missed greeting has its own wake');
 });
 
-test('greetings: a missed greeting rides on an idle tick as greet_night (01–04) or greet_morning (10–14), once', async (t) => {
+test('greetings: missed greetings are independent of Own Time, once per window', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   engine.append(userSaid(at(20, 22)));
-  // The engine was down through 00:07 and came back at 01:05; 01:30 is its first tick.
-  const k = await towerFor(t, env, engine, at(21, 1, 5));
-  assert.equal(k.of('greeting').length, 0, 'past the first hour the scheduled wake does not send it');
-  await k.poke(at(21, 1, 30));
-  const [line] = k.of('heartbeat').at(-1).text.split('\n');
-  assert.match(line, /^HEARTBEAT tick=\d+ now="[^"]*" action=greet_night$/);
-  assert.equal(k.of('heartbeat').at(-1).text.split('\n\n').slice(1).join('\n\n'), greetingText('night', defaultsDir));
+  const k = await towerFor(t, env, engine, at(21, 1, 5), { heartbeat: { enabled: false } });
   await k.poke(at(21, 2));
-  assert.doesNotMatch(k.of('heartbeat').at(-1).text, /greet_night/, 'once that day');
-  for (const time of [at(21, 4), at(21, 9, 30)]) await k.poke(time);
-  assert.ok(k.of('heartbeat').every((notice) => !/greet_morning/.test(notice.text)), 'not before 10:00');
+  await k.poke(at(21, 10, 30));
+  assert.deepEqual(k.of('greeting').map(n => n.text), [greetingText('night', defaultsDir), greetingText('morning', defaultsDir)]);
   assert.equal(readState(env).greeted.night, '2026-10-21');
 });
 
-test('greetings: a catch-up whose send failed is not spent; the next tick carries it again', async (t) => {
+test('greetings: a catch-up whose send failed is not spent; the next poll tries again', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   engine.append(userSaid(at(20, 22)));
@@ -267,28 +261,26 @@ test('greetings: a catch-up whose send failed is not spent; the next tick carrie
   const sent = [];
   let fail = true;
   const errors = [];
-  const tower = startControlTower({ connect: engine.connect, env, pollMs: 60_000, now: () => clock.at, defaultsDir, onError: (error) => errors.push(error),
-    notify: async (_id, text, what) => { if (fail && /greet_night/.test(text)) throw new Error('engine busy'); sent.push({ text, what }); } });
+  const tower = startControlTower({ connect: engine.connect, env, random: () => 0.5, pollMs: 60_000, now: () => clock.at, defaultsDir, onError: (error) => errors.push(error),
+    notify: async (_id, text, what) => { if (fail && what === 'greeting') throw new Error('engine busy'); sent.push({ text, what }); } });
   t.after(() => tower.close());
   await tower.ready;
-  clock.at = at(21, 1, 30); await tower.poke();
   assert.equal(errors.length, 1);
   assert.equal(readState(env).greeted?.night, undefined, 'not marked: it never went');
   fail = false;
   clock.at = at(21, 2); await tower.poke();
-  assert.match(sent.at(-1).text, /action=greet_night/);
+  assert.equal(sent.at(-1).what, 'greeting');
   assert.equal(readState(env).greeted.night, '2026-10-21');
 });
 
-test('greetings: no catch-up while the user is here (tick 0), and none after the window closes', async (t) => {
+test('greetings: active conversation postpones a missed greeting until its window closes', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
-  const k = await towerFor(t, env, engine, at(21, 9, 50));
   engine.append(userSaid(at(21, 9, 55)));
-  await k.poke(at(21, 10));
-  assert.match(k.of('heartbeat').at(-1).text, /^HEARTBEAT tick=0 now="[^"]*"$/);
-  for (const time of [at(21, 14), at(21, 14, 30), at(21, 15)]) await k.poke(time);
-  assert.ok(k.of('heartbeat').every((notice) => !/greet_morning/.test(notice.text)), 'from 14:00 the day\'s morning greeting is spent');
+  const k = await towerFor(t, env, engine, at(21, 10));
+  assert.equal(k.of('heartbeat').length, 0);
+  await k.poke(at(21, 14));
+  assert.equal(k.of('greeting').length, 0);
 });
 
 test('greetings: switched off, neither the scheduled greeting nor its catch-up comes', async (t) => {
@@ -307,22 +299,26 @@ test('greetings: the windows are Roo\'s — 00:07 / 01–04 and 09:07 / 10–14'
 
 // ── wake wish exceptions (heartbeat-tick.sh wake_wish_decision; user item 0b210d57) ──
 
-test('wake wish: plain ticks stay silent, but a greeting catch-up still comes and the wish keeps waiting', async (t) => {
+test('wake wish and docs: each wakes once even in quiet hours with Own Time off', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
-  engine.append(userSaid(at(20, 22)));
-  const k = await towerFor(t, env, engine, at(21, 1, 5));
-  setWakeWish({ target: '05:00', reason: '새벽에 리드 보기' }, { now: at(21, 1, 5), env });
-  await k.poke(at(21, 1, 30));
-  assert.match(k.of('heartbeat').at(-1).text, /^HEARTBEAT tick=\d+ now="[^"]*" action=greet_night\n/);
-  assert.doesNotMatch(k.of('heartbeat').at(-1).text, /reason=wake_wish/);
-  assert.notEqual(readWakeWish(env), undefined, 'the wish still waits');
-  const sent = k.of('heartbeat').length;
-  await k.poke(at(21, 2));
-  assert.equal(k.of('heartbeat').length, sent, 'a plain tick under the wish is silent');
+  const k = await towerFor(t, env, engine, at(21, 2), { heartbeat: { enabled: false, quietHours: { enabled: true } }, greetings: { enabled: false } });
+  setWakeWish({ target: '02:11', reason: '다시 보기' }, { now: at(21, 2), env });
+  const report = path.join(env.HOME, 'report.md');
+  writeFileSync(report, 'A report');
+  writeJson(dreamPaths(env).state, { docsReport: { report, runId: 'run-id' } });
+  await k.poke(at(21, 2, 1));
+  assert.match(k.notices[0].text, /^DOCS_REPORT /);
+  assert.equal(readState(env).docsReportSeen, 'run-id');
+  assert.ok(readWakeWish(env));
+  await k.poke(at(21, 2, 11));
+  await k.poke(at(21, 2, 12));
+  assert.match(k.notices[1].text, /reason=wake_wish/);
+  assert.equal(readWakeWish(env), undefined);
+  assert.equal(k.notices.length, 2);
 });
 
-test('wake wish: a tick carrying a schedule nudge still comes', async (t) => {
+test('wake wish: a schedule nudge still comes', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   const file = path.join(env.HOME, 'plan.md');
@@ -330,7 +326,7 @@ test('wake wish: a tick carrying a schedule nudge still comes', async (t) => {
   const k = await towerFor(t, env, engine, at(21, 10, 50), { schedule: { sources: [{ location: file }] } });
   setWakeWish({ target: '15:00', reason: '오후에' }, { now: at(21, 10, 50), env });
   await k.poke(at(21, 11, 30));
-  const text = k.of('heartbeat').at(-1)?.text ?? '';
+  const text = k.of('schedule').at(-1)?.text ?? '';
   assert.match(text, /\nSCHEDULE_DUE 3시간 전: 10\/21 14:00 Interview \(2시간 30분 남음, plan\.md\)/);
   assert.notEqual(readWakeWish(env), undefined);
 });
@@ -422,7 +418,7 @@ test('schedule: SCHEDULE_DUE three hours and one hour before every timed item, o
   assert.deepEqual(await run(at(21, 10, 30)), [], 'three and a half hours before the first: nothing');
   assert.deepEqual(await run(at(21, 11, 10)), [
     'SCHEDULE_DUE 3시간 전: 10/21 14:00 Interview at the studio (2시간 50분 남음, plan.md)',
-    'SCHEDULE 줄은 사용자 일정 찌름 신호야. 말할지·어떻게 말할지는 내가 정해 (하트비트 "사용자 챙기기").']);
+    'SCHEDULE 줄은 사용자 일정 찌름 신호야. 말할지·어떻게 말할지는 내가 정해.']);
   assert.deepEqual(await run(at(21, 11, 40)), [], 'the same window does not come twice');
   assert.equal((await run(at(21, 12, 30)))[0], 'SCHEDULE_DUE 3시간 전: 10/21 15:00 Dentist (2시간 30분 남음, cal.ics)', 'the calendar nudges too');
   assert.match((await run(at(21, 13, 5)))[0], /^SCHEDULE_DUE 1시간 전: 10\/21 14:00 Interview at the studio \(55분 남음/);
@@ -494,15 +490,16 @@ test('schedule: sources come from settings — an older single path migrates; ~ 
   assert.ok(items.some((item) => item.text === 'Report due'));
 });
 
-test('schedule: its lines ride under the tick even at tick 0', async (t) => {
+test('schedule: a reminder arrives on its own during an active conversation', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   writeFileSync(path.join(env.HOME, 'plan.md'), PLAN);
   engine.append(userSaid(at(20, 21, 50)));
-  const k = await towerFor(t, env, engine, at(20, 21, 55), { schedule: { sources: [{ location: '~/plan.md' }] } });
+  const k = await towerFor(t, env, engine, at(20, 21, 50), { schedule: { sources: [{ location: '~/plan.md' }] } });
   await k.poke(at(20, 22));
-  const [line, nudge] = k.of('heartbeat').at(-1).text.split('\n');
-  assert.match(line, /^HEARTBEAT tick=0 /);
+  const [line, nudge] = k.of('schedule').at(-1).text.split('\n');
+  assert.match(line, /^SCHEDULE now=/);
+  assert.equal(k.of('heartbeat').length, 0);
   assert.match(nudge, /^SCHEDULE_NIGHT 내일 10\/21/);
 });
 
@@ -633,7 +630,7 @@ test('wake: a restart where another client loaded the conversation into a new ru
 
 test('wake: the seed says when the heartbeat is off (session-start-hook.sh heartbeat_pause_note)', () => {
   const text = wakeSeedText({ mode: 'fresh', now: at(21, 9), before: at(21, 1), model: 'x/y', heartbeatOff: true, defaultsDir });
-  assert.match(text, /직전 창: 8시간 전 — 낮잠 자고 깬 느낌 \(날짜는 위 '현재'로 확인, 같은 날일 수 있음\)\n하트비트 꺼져 있음/);
+  assert.match(text, /직전 창: 8시간 전 — 낮잠 자고 깬 느낌 \(날짜는 위 '현재'로 확인, 같은 날일 수 있음\)\n선톡 꺼져 있음/);
 });
 
 test("wake: session-age.sh's lengths of sleep", () => {
@@ -966,4 +963,143 @@ test('prompt: repository documents linked under memory/ref/ are found by search 
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   assert.match(companion, /레포 문서\(`memory\/ref\/`\)는 `companion_search`로 찾히는 읽기 전용이라 틀린 게 보이면 직접 고치지 않고 그 레포 리드한테 맡겨\./);
   assert.match(productSkill('companion-records'), /- \*\*레포 문서 \(`memory\/ref\/`\)\*\*: .*`companion_search`로 찾혀\. 읽기 전용이야\. 틀린 게 보이면 직접 고치지 않고 그 레포에서 리드한테 맡겨\./);
+});
+
+test('Own Time rolls once since the latest conversation, backs off, then waits for a return', async t => {
+  const env = sandbox(t);
+  const engine = engineFor(env);
+  const k = await towerFor(t, env, engine, at(20, 9), { heartbeat: DEFAULT_SETTINGS.heartbeat, greetings: { enabled: false } });
+  engine.append(userSaid(at(20, 10, 32)));
+  await k.poke(at(20, 10, 40));
+  await k.poke(at(20, 12, 11));
+  assert.equal(k.notices.length, 0);
+  await k.poke(at(20, 12, 12));
+  await k.poke(at(20, 17, 12));
+  await k.poke(at(20, 22, 12));
+  await k.poke(at(21, 11));
+  assert.equal(k.notices.length, 3);
+  assert.ok(k.notices.every(n => n.what === 'heartbeat' && n.text.includes('action=own_time')));
+  engine.append(userSaid(at(21, 11, 1)));
+  await k.poke(at(21, 12, 41));
+  assert.equal(k.notices.length, 4);
+});
+
+test('a call and a calendar event defer the same due wake until the end, without another full interval', async t => {
+  const env = sandbox(t);
+  const engine = engineFor(env);
+  const file = path.join(env.HOME, 'meetings.ics');
+  writeFileSync(file, ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'DTSTART:20261019T110000', 'DTEND:20261019T124500',
+    'RRULE:FREQ=DAILY', 'SUMMARY:Meeting', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'));
+  const k = await towerFor(t, env, engine, at(20, 10), { heartbeat: DEFAULT_SETTINGS.heartbeat,
+    greetings: { enabled: false }, schedule: { sources: [{ location: file }] } });
+  await k.poke(at(20, 11, 41));
+  await k.poke(at(20, 12, 44));
+  assert.equal(k.of('heartbeat').length, 0);
+  renewCapability('call', 'phone', { now: at(20, 12, 45), env });
+  await k.poke(at(20, 12, 45));
+  assert.equal(k.of('heartbeat').length, 0);
+  clearCapability('call', 'phone', env);
+  await k.poke(at(20, 12, 46));
+  await k.poke(at(20, 12, 47));
+  assert.equal(k.of('heartbeat').length, 1);
+});
+
+test('busy windows include overlapping duration and overnight ranges, not all-day or free events', async () => {
+  const sources = [{ location: '/plan.md' }, { location: '/events.ics' }];
+  const readFile = file => file.endsWith('.md') ? '## 2026-10-20\n- 23:10–00:45 Late call\n- Holiday\n' :
+    ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'DTSTART:20261021T000000', 'DURATION:PT1H5M', 'END:VEVENT',
+      'BEGIN:VEVENT', 'DTSTART:20261021T010000', 'DTEND:20261021T033000', 'TRANSP:TRANSPARENT', 'END:VEVENT', 'END:VCALENDAR'].join('\n');
+  assert.equal(await busyUntil({ sources, readFile, now: at(20, 23, 20) }), at(21, 0, 45));
+  assert.equal(await busyUntil({ sources, readFile, now: at(21, 0, 12) }), at(21, 1, 5));
+  assert.equal(await busyUntil({ sources, readFile, now: at(21, 1, 5) }), at(21, 1, 5));
+});
+
+test('a morning note survives night and a failed delivery, then is picked up exactly once', async t => {
+  const env = sandbox(t);
+  const engine = engineFor(env);
+  ensureSegnoHome(env);
+  const file = segnoPaths(env).morning;
+  writeFileSync(file, '어제 발견한 책');
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { night: false } }, env);
+  let now = at(21, 0, 8);
+  const notices = [], errors = [];
+  const tower = startControlTower({ connect: engine.connect, defaultsDir, env, now: () => now, pollMs: 60_000,
+    onError: e => errors.push(e), notify: async (_id, text) => {
+      if (!errors.length) throw new Error('busy');
+      notices.push(text);
+    } });
+  t.after(() => tower.close());
+  await tower.ready;
+  assert.equal(errors.length, 0, 'night is off');
+  now = at(21, 9, 7);
+  await tower.poke();
+  assert.equal(errors.length, 1);
+  assert.ok(existsSync(file));
+  await tower.poke();
+  assert.match(notices[0], /어제 발견한 책/);
+  assert.equal(existsSync(file), false);
+  now = at(22, 9, 7);
+  await tower.poke();
+  assert.doesNotMatch(notices[1], /어제 발견한 책/);
+});
+
+test('only ordinary proactive deliveries spend the cap; silence slows the clock, a new conversation reopens it', async t => {
+  const { deliverReply, recentProactive } = await import('../home.mjs');
+  const { wakeEntry } = await import('../messenger/test/helpers.mjs');
+  const env = sandbox(t);
+  const engine = engineFor(env);
+  const heartbeat = { ...DEFAULT_SETTINGS.heartbeat, dailyCap: 2 };
+  const k = await towerFor(t, env, engine, at(20, 9), { heartbeat, greetings: { enabled: false } });
+  await k.poke(at(20, 10, 40));
+  const wake = wakeEntry('w', 'heartbeat', k.notices[0].text);
+  const send = (time, branch, text) => deliverReply({ branch, text, env, busyUntil, now: () => time }, () => text);
+  const song = '아까 찾던 그 노래 첫 소절이 생각났어!';
+  await send(at(20, 10, 41), [wake], song);
+  await assert.rejects(send(at(20, 10, 42), [wake], '다른 소식'), /paused/);
+  await k.poke(at(20, 14));
+  assert.equal(k.notices.length, 1);
+  await k.poke(at(20, 15, 41));
+  assert.match(k.notices[1].text, /아침 쪽지/);
+  const reply = userSaid(at(20, 16));
+  engine.append(reply);
+  await send(at(20, 16, 1), [wake, reply], song);
+  await send(at(20, 16, 2), [wakeEntry('g', 'greeting', '안부')], '안녕');
+  await send(at(20, 16, 3), [wakeEntry('a', 'heartbeat', 'WAKE_WISH')], '약속한 알람');
+  assert.equal(recentProactive(at(20, 16, 4), env).length, 1);
+  await k.poke(at(20, 17, 40));
+  assert.equal(k.notices.length, 3);
+  await assert.rejects(send(at(20, 17, 41), [reply, wake], song.replace('!', '…')), /14 days/);
+  await send(at(20, 17, 42), [reply, wake], '새로운 소식');
+  const again = userSaid(at(20, 18));
+  await assert.rejects(send(at(20, 20), [again, wake], '한 번 더'), /paused/);
+  assert.equal(recentProactive(at(20, 20), env).length, 2);
+  await send(at(21, 10), [again, wake], '다음 날');
+  assert.equal(recentProactive(at(21, 10) + 14 * 24 * HOUR, env).length, 0);
+});
+
+test('a one-syllable Korean subject can change the topic even when the rest of the wording matches', async t => {
+  const { deliverReply } = await import('../home.mjs');
+  const { wakeEntry } = await import('../messenger/test/helpers.mjs');
+  const env = sandbox(t);
+  const wake = wakeEntry('w', 'heartbeat', heartbeatText({ tick: 1, at: at(20, 10), action: 'own_time' }));
+  const send = (hour, subject) => deliverReply({ branch: [userSaid(at(20, hour - 1)), wake], env, busyUntil,
+    text: `오늘 같이 고르기로 했던 ${subject} 생각났어`, now: () => at(20, hour) }, () => subject);
+  assert.equal(await send(10, '책'), '책');
+  assert.equal(await send(12, '곡'), '곡');
+  await assert.rejects(send(14, '책!'), /14 days/);
+});
+
+test('a calendar event, quiet hours or a failed media delivery never spend a proactive slot', async t => {
+  const { deliverReply, recentProactive } = await import('../home.mjs');
+  const { wakeEntry } = await import('../messenger/test/helpers.mjs');
+  const env = sandbox(t);
+  writeFileSync(path.join(env.HOME, 'plan.md'), '## 2026-10-20\n- 14:00-15:00 Working session\n');
+  writeSettings({ enabled: true, schedule: { sources: [{ location: '~/plan.md' }] } }, env);
+  const branch = [wakeEntry('w', 'heartbeat', heartbeatText({ tick: 1, at: at(20, 13), action: 'own_time' }))];
+  const send = (hour, run) => deliverReply({ branch, text: 'hello', env, busyUntil, now: () => at(20, hour) }, run);
+  for (const hour of [2, 14]) await assert.rejects(send(hour, () => assert.fail('not sent')), /paused/);
+  await assert.rejects(send(15, () => { throw new Error('media failed'); }), /media failed/);
+  assert.equal(recentProactive(at(20, 15), env).length, 0);
+  await send(16, () => true);
+  assert.equal(recentProactive(at(20, 16), env).length, 1);
 });

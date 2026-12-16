@@ -71,10 +71,10 @@ vi.mock("../../state/rubatoHttp", () => ({
   },
 }));
 
-const settings = { enabled: true, heartbeat: { enabled: true, everyMinutes: 30 }, greetings: { enabled: true },
+const settings = { enabled: true, heartbeat: { enabled: true },
   schedule: { sources: [] }, call: { effort: "conversation" } };
 function row(id: string, title: string | null, extra: Record<string, unknown> = {}) {
-  return { id, title, home: `/${id}`, sessionId: `s-${id}`, settings, heartbeatMinutes: [15, 30],
+  return { id, title, home: `/${id}`, sessionId: `s-${id}`, settings,
     profile: { callsUser: "오빠", since: "2026-10-20" }, avatarVersion: null, onboarding: null, telegram: false, ...extra };
 }
 
@@ -119,6 +119,14 @@ it("lists a single companion too, with its card in its own words and a way to ch
   // Segno has no Telegram in its profile: no Telegram row, even while the product answers a status.
   await vi.waitFor(() => expect(host.querySelector("#rubato-companion-voice")).not.toBeNull());
   expect(host.querySelector("#rubato-companion-telegram")).toBeNull();
+  expect(host.textContent).toContain("Keeping your schedule");
+  expect(host.querySelector('[id^="rubato-companion-heartbeat"], #rubato-companion-greetings')).toBeNull();
+  expect(host.textContent).not.toMatch(/heartbeat|random timing offset|night and morning greetings/i);
+  const life = host.querySelector("#rubato-companion-life")!;
+  expect(life.textContent).toContain("Tune cadence and quiet hours by talking.");
+  expect(life.querySelectorAll('[role="switch"]')).toHaveLength(1);
+  expect(life.querySelector('[aria-label="Reach out"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(life.querySelector('[role="combobox"]')).toBeNull();
   await act(async () => button(host.querySelector<HTMLElement>("#rubato-companion-who")!, "Change by talking")!.click());
   expect(fake.setPrompt).toHaveBeenCalledWith(expect.objectContaining({ threadId: "thread-s-segno" }), "About the card on who you are: ");
   expect(fake.navigate).toHaveBeenCalledWith({ to: "/$environmentId/$threadId", params: { environmentId: "local", threadId: "thread-s-segno" } });

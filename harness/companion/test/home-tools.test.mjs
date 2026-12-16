@@ -595,3 +595,20 @@ test('companion_search supports scope=own (default), rubato, user, and all witho
   const allOut = await searchSegnoMemoryAsync('크래프톤', { scope: 'all', env, run });
   assert.equal(allOut, 'OWN_HIT\n\n[rubato-memory]\nGLOBAL_HIT(-a)');
 });
+
+test('reply enforces the Own Time budget before delivery, while the user can always start a conversation', async t => {
+  const { writeSettings } = await import('../companion.mjs');
+  const { heartbeatText } = await import('../control-tower.mjs');
+  const { wakeEntry, appEntry } = await import('../messenger/test/helpers.mjs');
+  const env = sandbox(t);
+  writeSettings({ enabled: true, heartbeat: { dailyCap: 1, quietHours: { enabled: false } } }, env);
+  const branch = [wakeEntry('w', 'heartbeat', heartbeatText({ tick: 1, at: Date.now(), action: 'own_time' }))];
+  const ctx = { sessionManager: { getBranch: () => branch } };
+  const tool = toolsOf({ env }).get(REPLY_TOOL);
+  const send = text => tool.execute('reply', { text }, undefined, undefined, ctx);
+  await send('first');
+  await assert.rejects(send('again'), /paused/);
+  branch.push(appEntry('u', '다시 왔어'));
+  await send('answer');
+  assert.deepEqual(sentMessages({ env }).map(row => row.text), ['first', 'answer']);
+});

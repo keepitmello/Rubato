@@ -1,7 +1,7 @@
 // Schedule nudges for the user's own time: Roo's career-schedule.py, ported and made general.
 //
 // Segno reads the schedule sources set in its settings (settings.json `schedule.sources`, set by
-// talking to Segno) where they are, on every heartbeat tick, and never copies them:
+// talking to Segno) where they are, independently of Own Time:
 //
 //   { kind: 'ics', location: 'https://…' | 'webcal://…' | '/path/to/calendar.ics' }
 //       a calendar's ICS address (Google, iCloud and most calendars give one) or an .ics file
@@ -12,6 +12,7 @@
 //
 //   ## 2026-10-21
 //   - 14:00 Interview at the studio
+//   - 15:00–16:30 Workshop
 //   - 23:59 Report due
 //   - Pick up the parcel            (no time: all day)
 //
@@ -81,7 +82,7 @@ const sourceLabel = (source) => source.name ?? (source.kind === 'ics' && /^[a-z]
 const ISO_HEAD = /^## (\d{4})-(\d{2})-(\d{2})\b/;
 const COMPAT_HEAD = /^## (?:오늘 |내일 )?(\d{1,2})\/(\d{1,2})\(/;
 const COMPAT_STAMP = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) 기준/;
-const ITEM = /^- (?:(\d{1,2}):(\d{2})\s+|시각 없음\s+)?(.*\S)\s*$/;
+const ITEM = /^- (?:(\d{1,2}):(\d{2})(?:\s*[-–~]\s*([01]?\d|2[0-3]):([0-5]\d))?\s+|시각 없음\s+)?(.*\S)\s*$/;
 
 /**
  * Items of a markdown schedule, `{ date: YYYY-MM-DD, time?: 'HH:MM', at?: epoch ms, text }`. Day
@@ -113,7 +114,14 @@ export function parseMarkdownSchedule(text, now = Date.now()) {
     if (!item) continue;
     const timed = item[1] !== undefined && Number(item[1]) < 24 && Number(item[2]) < 60;
     const at = timed ? new Date(day.getFullYear(), day.getMonth(), day.getDate(), Number(item[1]), Number(item[2])).getTime() : undefined;
-    items.push({ date: dayKey(day), ...(timed ? { time: `${pad(Number(item[1]))}:${item[2]}`, at } : {}), text: item[3].replace(/\s+·\s+.*$/, '').trim() || item[3] });
+    let end;
+    if (timed && item[3] !== undefined) {
+      end = new Date(at);
+      end.setHours(Number(item[3]), Number(item[4]));
+      if (+end < at) end.setDate(end.getDate() + 1);
+    }
+    items.push({ date: dayKey(day), ...(timed ? { time: `${pad(Number(item[1]))}:${item[2]}`, at } : {}),
+      ...(end ? { end: +end } : {}), text: item[5].replace(/\s+·\s+.*$/, '').trim() || item[5] });
   }
   return items;
 }
@@ -289,6 +297,13 @@ export function parseIcs(text, { from, to, problems = [] }) {
     const prop = property(line);
     if (!prop) continue;
     if (prop.name === 'DTSTART') current.start = icsValue(prop.value, prop.params);
+    else if (prop.name === 'DTEND') current.end = icsValue(prop.value, prop.params);
+    else if (prop.name === 'TRANSP') current.free = prop.value.trim().toUpperCase() === 'TRANSPARENT';
+    else if (prop.name === 'DURATION') {
+      const d = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(prop.value);
+      if (d) current.duration = ((Number(d[1] || 0) * 7 + Number(d[2] || 0)) * 86400 +
+        Number(d[3] || 0) * 3600 + Number(d[4] || 0) * 60 + Number(d[5] || 0)) * 1000;
+    }
     else if (prop.name === 'SUMMARY') current.summary = icsText(prop.value);
     else if (prop.name === 'UID') current.uid = prop.value.trim();
     else if (prop.name === 'RRULE') current.rrule = prop.value;
@@ -321,19 +336,32 @@ export function parseIcs(text, { from, to, problems = [] }) {
       problems.push(`"${event.summary || '(제목 없음)'}" ${error.reason}`);
       continue;
     }
+    const duration = event.end ? instantOf(event.end.fields, event.end.frame) - instantOf(event.start.fields, event.start.frame)
+      : event.duration;
     for (const at of starts) {
-      if (at < from - DAY_MS || replaced?.has(at)) continue;
+      if (at + Math.max(0, duration || 0) < from - DAY_MS || replaced?.has(at)) continue;
       const date = new Date(at);
       if (event.start.allDay) {
         // An all-day date is a day, not an instant: keep its own calendar date.
         const day = event.rrule ? fieldsOf(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()), [0, 0, 0, 0, 0, 0]) : event.start.fields;
         items.push({ date: `${day[0]}-${pad(day[1])}-${pad(day[2])}`, text: event.summary || '(제목 없음)' });
       } else {
-        items.push({ date: dayKey(date), time: `${pad(date.getHours())}:${pad(date.getMinutes())}`, at, text: event.summary || '(제목 없음)' });
+        items.push({ date: dayKey(date), time: `${pad(date.getHours())}:${pad(date.getMinutes())}`, at,
+          ...(duration >= 0 ? { end: at + duration } : {}), ...(event.free ? { free: true } : {}), text: event.summary || '(제목 없음)' });
       }
     }
   }
   return items;
+}
+
+/** Explicit ends are exclusive. Give a timed item without an end a modest half-hour. */
+export async function busyUntil({ now = Date.now(), ...options } = {}) {
+  const { items } = await readSchedule({ ...options, now });
+  let until = now;
+  for (const item of items) {
+    if (!item.free && item.at <= now) until = Math.max(until, item.end ?? item.at + 30 * 60_000);
+  }
+  return until;
 }
 
 // ── reading the sources ───────────────────────────────────────────────────────────────────────
@@ -415,7 +443,7 @@ function writeNudgeState(env, value) {
  * come again (schedule-nudges.json in the home). No source set → nothing at all. The lines end with
  * Roo's closing line saying the nudge is Segno's to voice.
  */
-export async function scheduleNudges({ sources, now = Date.now(), env = process.env, fetchImpl = globalThis.fetch,
+export async function scheduleNudges({ sources, now = Date.now(), env = process.env, fetchImpl = globalThis.fetch, deliver,
   readFile = (file) => readFileSync(file, 'utf8') } = {}) {
   const list = sources ? sources.map(normalizeSource).filter(Boolean) : scheduleSources(env);
   if (!list.length) return [];
@@ -455,8 +483,11 @@ export async function scheduleNudges({ sources, now = Date.now(), env = process.
     }
   }
   const cutoff = now - 2 * DAY_MS;
-  writeNudgeState(env, { ...state, warned, fired: Object.fromEntries(Object.entries(fired).filter(([, value]) => Date.parse(value) > cutoff)) });
-  if (out.length) out.push('SCHEDULE 줄은 사용자 일정 찌름 신호야. 말할지·어떻게 말할지는 내가 정해 (하트비트 "사용자 챙기기").');
+  if (out.length) {
+    out.push('SCHEDULE 줄은 사용자 일정 찌름 신호야. 말할지·어떻게 말할지는 내가 정해.');
+    await deliver?.(out);
+    writeNudgeState(env, { ...state, warned, fired: Object.fromEntries(Object.entries(fired).filter(([, value]) => Date.parse(value) > cutoff)) });
+  }
   return out;
 }
 

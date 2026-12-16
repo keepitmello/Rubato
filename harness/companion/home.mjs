@@ -103,6 +103,9 @@ export function segnoPaths(env = process.env) {
     memory,
     diary: at('diary', path.relative(home, path.join(memory, 'diary'))),
     wake: path.join(home, 'wake-wish.json'),
+    proactivePreferences: path.join(home, 'proactive-preferences.md'),
+    proactiveHistory: path.join(home, 'recent-proactive.json'),
+    morning: path.join(home, 'notes', 'for-morning.md'),
     mood: at('mood', 'mood.json'),
     held: at('held', 'notes/held.md'),
     status: at('status', path.relative(home, path.join(memory, 'status.md'))),
@@ -207,11 +210,132 @@ export function companionActivityAt(env = process.env) {
   } catch { return undefined; }
 }
 
+// Shared by the clock and the staged reply implementation. Only ordinary Own Time
+// uses this budget; an answer, a greeting and a promised reminder have their own cause.
+export const DEFAULT_QUIET_HOURS = Object.freeze({ enabled: true, start: '01:00', end: '09:00' });
+export const DEFAULT_PROACTIVE_CAP = 3;
+export const MAX_PROACTIVE_CAP = 12;
+export const PREFERENCES_LIMIT = 2000;
+const RECENT_MS = 14 * 24 * 3_600_000;
+
+export function inQuietHours(at, quietHours) {
+  if (!quietHours?.enabled) return false;
+  const { start, end } = quietHours;
+  const time = localTime(at);
+  return start < end ? time >= start && time < end : start > end && (time >= start || time < end);
+}
+
+function homeText(file, env) {
+  assertInHome(file, env);
+  try { return readFileSync(file, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
+}
+
+export function proactivePreferences(env = process.env) {
+  return homeText(segnoPaths(env).proactivePreferences, env).trim().slice(0, PREFERENCES_LIMIT);
+}
+
+export function writeProactivePreferences(text, env = process.env) {
+  if (typeof text !== 'string' || text.trim().length > PREFERENCES_LIMIT)
+    throw new TypeError(`proactivePreferences must be text up to ${PREFERENCES_LIMIT} characters`);
+  writeFileAtomic(segnoPaths(env).proactivePreferences, text.trim() + '\n', env);
+}
+
+/** Consume only the note actually handed over, never a newer draft written during delivery. */
+export function morningNote(env = process.env) {
+  const file = segnoPaths(env).morning;
+  const original = homeText(file, env);
+  return { text: original.slice(0, 2000).trim(), acknowledge() {
+    if (!original || homeText(file, env) !== original) return;
+    if (original.length > 2000) writeFileAtomic(file, original.slice(2000), env);
+    else rmSync(file, { force: true });
+  } };
+}
+
+export function recentProactive(at, env = process.env) {
+  const raw = homeText(segnoPaths(env).proactiveHistory, env);
+  if (!raw) return [];
+  const rows = JSON.parse(raw);
+  return rows.filter(row => Number.isFinite(row?.at) && row.at > at - RECENT_MS && row.at <= at && typeof row.topic === 'string');
+}
+
+export function proactivePause(rows, at, lastUser, cap) {
+  if (rows.filter(row => localDate(row.at) === localDate(at)).length >= cap) return 'daily cap';
+  if (rows.length && rows.at(-1).at >= (lastUser ?? 0)) return 'waiting for a reply';
+}
+
+export function isConversationInput(entry) {
+  if (entry?.type === 'message' && entry.message?.role === 'user') {
+    const { rubatoOrigin, rubatoAppText } = entry.message;
+    return rubatoOrigin === 'person' || (rubatoOrigin !== 'restart' && rubatoAppText !== null);
+  }
+  return entry?.type === 'custom_message' && entry.customType === 'rubato-session-message'
+    && entry.details?.kind === 'channel' && entry.details.from?.isUser === true;
+}
+
+// Both runtimes keep the original session-link envelope on the branch. Inspect that
+// envelope, not the model's projection (or a user quoting a clock line).
+function ownTimeTurn(branch) {
+  let own = false;
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    const details = entry.type === 'custom_message' && entry.customType === 'rubato-session-message' && entry.details;
+    if (isConversationInput(entry)) {
+      return own ? { userAt: entry.message?.timestamp ?? Date.parse(entry.timestamp) } : undefined;
+    }
+    if (!own && details) {
+      if (details.kind !== 'wake' || details.what !== 'heartbeat' ||
+        !/^HEARTBEAT tick=\d+ now="[^"]+" action=own_time(?:\n|$)/.test(details.text)) return;
+      own = true;
+    }
+  }
+  return own ? {} : undefined;
+}
+
+const topicOf = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 160);
+function sameTopic(a, b) {
+  if (a === b) return true;
+  const singleHangul = word => /^[가-힣]$/.test(word);
+  const words = text => new Set(text.split(' ').filter(word => word.length > 1 || singleHangul(word)));
+  const left = words(a), right = words(b);
+  // A swapped one-syllable subject (책 → 곡) can carry the whole difference in a longer sentence.
+  const distinctSubject = (from, to) => [...from].some(word => singleHangul(word) && !to.has(word));
+  if (distinctSubject(left, right) && distinctSubject(right, left)) return false;
+  const shared = [...left].filter(word => right.has(word)).length;
+  return shared >= 4 && shared >= 0.8 * Math.max(left.size, right.size);
+}
+
+/** A claim spans async media delivery. Failed sends release it without spending the day's budget. */
+const delivering = new Set();
+export async function deliverReply({ branch = [], text, env = process.env, busyUntil, now = Date.now }, send) {
+  const turn = ownTimeTurn(branch);
+  if (!turn) return send();
+  const { home, proactiveHistory } = segnoPaths(env);
+  if (delivering.has(home)) throw new Error('An Own Time reply is already on its way.');
+  delivering.add(home);
+  try {
+    const until = await busyUntil({ now: now(), env });
+    const at = now();
+    const { heartbeat = {} } = JSON.parse(homeText(path.join(home, 'settings.json'), env) || '{}');
+    const lastUser = Math.max(Number.isFinite(turn.userAt) ? turn.userAt : 0, companionActivityAt(env) ?? 0);
+    const rows = recentProactive(at, env);
+    const topic = topicOf(text);
+    const pause = proactivePause(rows, at, lastUser, heartbeat.dailyCap ?? DEFAULT_PROACTIVE_CAP);
+    if (heartbeat.enabled === false || pause || at < until || capabilityActive('call', { now: at, env }) ||
+        inQuietHours(at, { ...DEFAULT_QUIET_HOURS, ...heartbeat.quietHours }))
+      throw new Error('Own Time delivery paused. Keep the idea for the morning in notes/for-morning.md.');
+    if (topic && rows.some(row => sameTopic(row.topic, topic)))
+      throw new Error('This topic already reached the user in the past 14 days.');
+    const result = await send();
+    writeFileAtomic(proactiveHistory, JSON.stringify([...rows, { at, topic }]) + '\n', env);
+    return result;
+  } finally {
+    delivering.delete(home);
+  }
+}
+
 // ── wake wish ──────────────────────────────────────────────────────────────────────────────
-// Roo's wake wish (~/.claude/roo-channel scripts/wake-wish.sh and heartbeat-tick.sh), ported. Segno
-// says when it next wants to look in and why. Until then no tick is sent (control-tower.mjs counts them
-// silently; Roo's still come, the one departure, user 2026-10-20); the first tick at or after that
-// time carries action=reflect, reason=wake_wish and the reason. A wish further than six hours from
+// The control tower checks a wish independently of Own Time. A wish further than six hours from
 // when it was set is cut to six.
 
 /** How far a wish reaches from when it was set; beyond this it is cut (clamped). */
@@ -288,6 +412,7 @@ export function ensureSegnoHome(env = process.env) {
   }
   // The held list starts with its two places; a list Segno already keeps is its own.
   if (!existsSync(paths.held)) writeFileAtomic(paths.held, HELD_TEMPLATE, env);
+  if (!existsSync(paths.proactivePreferences)) writeFileAtomic(paths.proactivePreferences, '', env);
   return { ...paths, config };
 }
 

@@ -23,7 +23,7 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
@@ -31,7 +31,7 @@ import { installPromptPieceReminder } from "./prompt-piece-reminder.mjs";
 import { installDispatchReminder } from "./dispatch-reminder.mjs";
 import { installSourceClues } from "./source-clues.mjs";
 import { worldFragment, worldText } from "./world.mjs";
-import { showSchedule } from "./schedule.mjs";
+import { busyUntil, showSchedule } from "./schedule.mjs";
 import path from "node:path";
 
 const text = (value) => ({ type: "text", text: value });
@@ -365,22 +365,26 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
               details: { ...told, destination },
             };
           }
-          retainReplyMedia({ text: params.text, files, env });
-          let telegram;
-          if (!media && (params.voice === true || params.voice === "only" || params.voice_text)) {
-            throw new Error("No media messenger is connected to this companion.");
-          }
-          if (media && (files.length || params.voice === true || params.voice === "only" || params.voice_text)) {
-            const sessionId = ctx?.sessionManager?.getSessionId?.();
-            const result = await sessionLink.telegramSend({ text: params.text, files: params.files, voice: params.voice,
-              voiceText: params.voice_text, sanitize: params.sanitize, to: "user", source: "reply", sessionId });
-            telegram = { state: result.state, messageIds: result.messageIds ?? [], ...(result.note ? { note: result.note } : {}) };
-            // "off": Telegram delivery is turned off, or a call is up; the app has the reply.
-            if (!["sent", "queued", "off"].includes(telegram.state)) throw new Error("Reply media was not delivered.");
-          }
-          const told = recordTold(replyDisplayText(params), { via: REPLY_TOOL, env });
-          return { content: [text(telegram ? `Reply recorded in the app; messenger: ${JSON.stringify(telegram)}` : "Sent to the user.")],
-            details: { ...told, ...(telegram ? { telegram } : {}) } };
+          const display = replyDisplayText(params);
+          const branch = ctx?.sessionManager?.getBranch?.();
+          return deliverReply({ branch, text: display, env, busyUntil }, async () => {
+            retainReplyMedia({ text: params.text, files, env });
+            let telegram;
+            if (!media && (params.voice === true || params.voice === "only" || params.voice_text)) {
+              throw new Error("No media messenger is connected to this companion.");
+            }
+            if (media && (files.length || params.voice === true || params.voice === "only" || params.voice_text)) {
+              const sessionId = ctx?.sessionManager?.getSessionId?.();
+              const result = await sessionLink.telegramSend({ text: params.text, files: params.files, voice: params.voice,
+                voiceText: params.voice_text, sanitize: params.sanitize, to: "user", source: "reply", sessionId });
+              telegram = { state: result.state, messageIds: result.messageIds ?? [], ...(result.note ? { note: result.note } : {}) };
+              // "off": Telegram delivery is turned off, or a call is up; the app has the reply.
+              if (!["sent", "queued", "off"].includes(telegram.state)) throw new Error("Reply media was not delivered.");
+            }
+            const told = recordTold(display, { via: REPLY_TOOL, env });
+            return { content: [text(telegram ? `Reply recorded in the app; messenger: ${JSON.stringify(telegram)}` : "Sent to the user.")],
+              details: { ...told, ...(telegram ? { telegram } : {}) } };
+          });
         },
       });
 

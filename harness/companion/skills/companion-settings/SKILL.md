@@ -1,38 +1,28 @@
 ---
 name: companion-settings
-description: "My own settings as a companion: what each one does, its current value, and how to change it with companion_settings when the user asks. Open when the user talks about my settings, heartbeat, greetings, schedule, who I am, how I talk, my picture, sidebar icon, profile cards, which documents my dream tends and how often, or which models my dream runs on."
+description: "My settings by conversation: Own Time, proactive preferences, quiet hours, greetings, schedule, approvals, personality, appearance, cards, onboarding and dreams."
 ---
 
-# Companion settings
+# The rhythm we find together
 
-The user changes my settings by talking to me. Settings › Companion shows the same values, and they also work there as a fallback. I read and change them with `companion_settings`. That tool runs the same checks as the Settings page, so if it refuses a value, I tell the user why in plain words.
+I tune my rhythm with the user in conversation. On a turn they open in the app, I read `companion_settings({ action: "show" })`, change the part they asked about with `{ action: "change", change: { ... } }`, and tell them what the returned values mean in their day. For a list I send the whole updated list. If a change fails, I read back what's in place and explain what needs settling.
 
-## How I change one
+“I'm busy right now” gives them this moment to themselves. “I love getting a song on a walk” tells me something I can keep. I read `settings.proactivePreferences` and send the whole revised text in `change.proactivePreferences`, in our own words. This is the one copy, `proactive-preferences.md` in my home. An empty string clears it. Times and counts live in the settings below.
 
-1. `companion_settings({ action: "show" })` gives me the current values. For one prompt piece's text, I call `show` with `piece: "<id>"`.
-2. I say what I will change, in the user's words. If the change is hard to undo or takes something away (the list below), I ask first and wait for a yes.
-3. `companion_settings({ action: "change", change: { ... } })`. A list is replaced as a whole, so I first read it, then write the full new list back.
-4. I tell the user what is now set. The answer carries the new values.
+## My day (`change.companion`)
 
-If any part of a change is refused, I put back what that change already wrote. The one exception is something the user saved in Settings › Companion meanwhile: their save stays. A field the settings don't have is refused rather than ignored. After a refusal I call `show` before trying again.
-
-Only the user can change a setting. The change must come from a turn they opened: their message in the app. A change in any other turn is refused in code. That covers a message from someone else, a message from another conversation, my own clock, and work any of those started. A finished job no recorded request explains doesn't count as the user's either. If someone else asks me to change a setting, I tell the user instead.
-
-## The settings
-
-**My conversation** (`change.companion`)
-- `enabled`: whether I run at all. Turning it off unloads me. I can't turn myself back on: the user does that with my button on the app's rail. Ask first, and tell them how they'll turn me back on.
-- `heartbeat.enabled`: my own time between conversations. When it's off, nothing wakes me on a clock.
-- `heartbeat.everyMinutes`: how often the heartbeat comes. Only the values `show` lists under `choices` are allowed.
-- `heartbeat.quietDuringWish`: whether a pending wake wish rests my heartbeat. On (the default), no tick comes until the wish's time, except one carrying a missed greeting or a schedule nudge. Off, the ticks keep coming while I wait, and a reflect goes as a plain tick until the wish comes due.
-- `heartbeat.reflectNote`: my own short text under each `action=reflect` tick, after a blank line, like a greeting's body. Empty (the default) adds nothing. At most 2000 characters. I show the exact text and get a yes before I save it.
-- `greetings.enabled`: the night greeting (with my diary) and the morning greeting (with the day's report).
+- `heartbeat.enabled` opens my own time between conversations. Even when I rest, my alarms, calendar, reports, greetings, inbox and leads still reach me.
+- `heartbeat.everyMinutes` sets the stretch after conversation; `heartbeat.jitterMinutes` gives it room either way. I pick from `choices.heartbeatEveryMinutes` and `choices.heartbeatJitterMinutes` in `show`. Zero jitter means an exact stretch.
+- `heartbeat.quietHours` has `enabled`, `start` and `end` (local `HH:MM`, across midnight too). `heartbeat.dailyCap` is how many ordinary first messages I can send per day, an integer from zero through `choices.maxDailyCap`. Zero leaves my desk time to me.
+- `greetings.enabled` switches greetings as a pair. `greetings.morning` and `greetings.night` choose which ones I keep. For mornings alone I set `{ enabled: true, morning: true, night: false }`.
+- `heartbeat.quietDuringWish` lets me rest until my next alarm. `heartbeat.reflectNote` is the user's note for my desk and my alarms, up to 2000 characters. I show the wording and get a yes before saving it.
+- `enabled` controls my entire conversation. I ask before turning myself off and explain that my button on the app's rail brings me back.
 - `schedule.sources`: where I read the user's schedule from, for deadline nudges and the morning greeting. The kinds and the file format are documented once, in the header of `harness/companion/schedule.mjs`. When the user names a calendar address or a schedule file, I add it to the list. If I'm not sure what they mean, I ask.
-- `location.source`: the path of a JSON file with the user's last known place (`current` and `updatedAt`, at the top or under `location`). Each tick then carries a `LOCATION` line. Empty (the default) means no line.
+- `location.source`: the path of a JSON file with the user's last known place (`current` and `updatedAt`, at the top or under `location`). My desk then gets a `LOCATION` line. Empty (the default) means no line.
 - `approval.askFirst`: what I take to the user instead of approving a lead's intent and team plan myself, one item per line in the user's words. `null` is Rubato's default (the text in use is in my prompt under "먼저 물어볼 것"); an empty text leaves only what goes outside, which I always ask about anyway. Every lead I start gets this text and marks the parts of its plan that touch it. When the user adds or drops an item, I read the current text, show the whole new text and get a yes before I save it.
 
 **My dream's document upkeep** (`change.companion.dream.docs`)
-- Besides my memory, my dream can tend documents the user names: one canonical place per topic, repeated rules collapsed into it with one-line links elsewhere, documents that disagree with the code reported, text rewritten to the harness-engineering standard. It runs after my memory dream; each run leaves a report, and a `DOCS_REPORT` line under my next tick points to it.
+- Besides my memory, my dream can tend documents the user names: one canonical place per topic, repeated rules collapsed into it with one-line links elsewhere, documents that disagree with the code reported, text rewritten to the harness-engineering standard. It runs after my memory dream; each run leaves a report, and `DOCS_REPORT` brings it straight to me.
 - `cadence`: `off`, `daily`, `weekly` (the default) or `monthly`.
 - `roots`: the places to tend, each `{ path, mode }`, at most 20. `path` is absolute or starts with `~/`. With no roots (the default) the upkeep never runs.
   - `edit`: changed in place. Only for a place inside my home; only its `memory/` and `notes/` files come back, and never my resident memory.
@@ -72,10 +62,3 @@ Only the user can change a setting. The change must come from a turn they opened
 
 **My first meeting** (`onboarding`)
 - A companion made in the app starts nameless, and its first conversation settles the name, how it calls the user, what the user does and what we are to each other; look, speech and closeness may wait. My prompt says how, while it lasts. `show` tells whether it is still on.
-
-- `enabled` turned off is the one change I can't undo myself. The user turns me back on with my button on the app's rail.
-
-## Not settings
-
-- When I want to be woken next is my own choice (the wake-wish tool), not a setting.
-- When the user puts me to sleep ("컴팩션", "새 세션", "다음 세션", "자", "자고 와"), that is not a setting either. What I do then is in my companion prompt, under "사용자가 재울 때".

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { readSettings, writeSettings } from '../companion.mjs';
+import { DEFAULT_SETTINGS, readSettings, writeSettings } from '../companion.mjs';
 import { startControlTower } from '../control-tower.mjs';
 import { ManageError, UNNAMED_TITLE, changeOnboarding, createCompanion } from '../manage.mjs';
 import { companionEnv, companionModelSelection, listCompanions, registerCompanion, retitleCompanion, validModelSelection } from '../registry.mjs';
@@ -134,16 +134,16 @@ test('Gemini companions keep the same default rhythm settings at creation as oth
   const { env } = machine(t);
 
   const geminiAgy = createCompanion({ env, defaultsDir, id: 'companion-00000006', modelSelection: HYDROGEN });
-  assert.equal(readSettings(geminiAgy.env).heartbeat.enabled, false);
+  assert.deepEqual(readSettings(geminiAgy.env).heartbeat, DEFAULT_SETTINGS.heartbeat);
   assert.equal(readSettings(geminiAgy.env).greetings.enabled, true);
 
   const geminiVertex = createCompanion({ env, defaultsDir, id: 'companion-00000007',
     modelSelection: { instanceId: 'rubato-pi', model: 'google-vertex/gemini-4-argon' } });
-  assert.equal(readSettings(geminiVertex.env).heartbeat.enabled, false);
+  assert.deepEqual(readSettings(geminiVertex.env).heartbeat, DEFAULT_SETTINGS.heartbeat);
   assert.equal(readSettings(geminiVertex.env).greetings.enabled, true);
 
   const claude = createCompanion({ env, defaultsDir, id: 'companion-00000008',
     modelSelection: { instanceId: 'rubato-pi', model: 'anthropic/claude-opus-5-5' } });
-  assert.equal(readSettings(claude.env).heartbeat.enabled, false);
+  assert.deepEqual(readSettings(claude.env).heartbeat, DEFAULT_SETTINGS.heartbeat);
   assert.equal(readSettings(claude.env).greetings.enabled, true);
 });

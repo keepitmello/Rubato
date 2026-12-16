@@ -223,14 +223,16 @@ test('the engine starts a new companion without a restart: its control tower and
 test('rewriting itself: a new companion gets the product prompting-principles; a companion with its own keeps its own', async (t) => {
   const { COMPANION_SKILL_DIRS } = await import('../../rubato-pi/src/system-prompt.mjs');
   const { loadSkillEntries } = await import('../../rubato-pi/src/skills-section.mjs');
-  const product = loadSkillEntries(COMPANION_SKILL_DIRS).find((skill) => skill.name === 'prompting-principles');
+  // A developer may already have a personal override beside the settings skill. Model a clean install.
+  const defaults = COMPANION_SKILL_DIRS.filter(entry => entry.source === 'companion-default');
+  const product = loadSkillEntries(defaults).find((skill) => skill.name === 'prompting-principles');
   assert.match(product.filePath, /companion\/skill-defaults\/prompting-principles\/SKILL\.md$/);
   assert.doesNotMatch(readFileSync(product.filePath, 'utf8'), /Segno|세뇨|루\b|우용/);
   const own = mkdtempSync(path.join(tmpdir(), 'rb-own-skill-'));
   t.after(() => rmSync(own, { recursive: true, force: true }));
   mkdirSync(path.join(own, 'prompting-principles'));
   writeFileSync(path.join(own, 'prompting-principles', 'SKILL.md'), '---\nname: prompting-principles\ndescription: mine\n---\nmine\n');
-  const mine = loadSkillEntries([{ dir: own, source: 'personal-companion' }, ...COMPANION_SKILL_DIRS]).find((skill) => skill.name === 'prompting-principles');
+  const mine = loadSkillEntries([{ dir: own, source: 'personal-companion' }, ...defaults]).find((skill) => skill.name === 'prompting-principles');
   assert.equal(mine.description, 'mine');
 });
 

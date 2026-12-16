@@ -11,37 +11,8 @@
 // The first time the companion is on, the control tower creates its conversation in the companion's
 // home folder and records which one it is (state.json). That record is how the app finds it.
 //
-// The control tower also keeps the companion's rhythm, each beat a wake from Rubato's own clock (the
-// companion reads it as a system message where its model allows; session-link message.mjs). A
-// companion in the middle of a turn is not interrupted; the beat waits for it. Every rhythm here is
-// Roo's (~/.claude/roo-channel), ported:
-//
-// - The heartbeat (scripts/heartbeat-tick.sh, the control tower's buildMainHeartbeatMessage, the
-//   heartbeat skill). A tick comes on the interval's clock boundaries (:00 and :30 at thirty
-//   minutes) as one line, `HEARTBEAT tick=N now="…"` on this machine's clock. While the user is here (wrote in the last
-//   thirty minutes) the tick is 0; while they are away it counts up, and every third tick up to the
-//   ninth carries action=reflect, with the companion's reflect note (settings heartbeat.reflectNote)
-//   under it when one is set. Segno's wake wish (home.mjs, the `wake_wish` tool) silences plain
-//   and reflect ticks until its time — they are counted, not sent; only the warmer runs (user,
-//   2026-10-20) — then that tick carries action=reflect, reason=wake_wish and a WAKE_WISH line. A tick
-//   that carries a greeting catch-up or a schedule nudge still comes during a wish, as Roo's does
-//   (user item 0b210d57). A companion with heartbeat.quietDuringWish off keeps its ticks during a
-//   wish, a reflect going as a plain tick, as Roo's old tick did. Roo's sleep signals (ctx_step, action=compact) are not ported: Segno's sleep
-//   is the control tower's night sleep below, which the user chose for cost. The cache warmer does not
-//   depend on the tick.
-// - Schedule nudges (scripts/career-schedule.py tick, made general): SCHEDULE_ lines under the
-//   tick, from the calendars and schedule files set in Segno's settings (schedule.mjs).
-// - The user's place (heartbeat-tick.sh loc=, which the control tower put in the main heartbeat): a
-//   LOCATION line under the tick, from the location file set in Segno's settings (location.source),
-//   with when it was updated and how long ago, marked stale past six hours. No file, no line.
-// - The dream's docs report (dream/docs.mjs): after a document upkeep run, one DOCS_REPORT line under
-//   the next tick that goes, naming the report file, once per run.
-// - The greetings (cron-prompts/night.md and morning.md, launchd at 00:07 and 09:07, dispatch
-//   windows 00–04 and 09–14). The night greeting writes the day's diary first and talks in that
-//   temperature; the morning greeting carries what the daily report used to (user item 4c0b0f00).
-//   One missed while Segno was busy, or while the engine was down, rides on a later idle tick as
-//   action=greet_night (01–04) or greet_morning (10–14), once that day (heartbeat-tick.sh
-//   missed_greet_slot). The texts are greet-night.pi.md and greet-morning.pi.md beside the prompt pieces.
+// Operational wakes (wishes, calendar, reports and greetings) have their own deadlines. Only
+// Own Time uses the conversation clock. Each wake runs on the same companion conversation.
 // - The wake sequence (scripts/session-start-hook.sh, pi-roo/roo-runtime.ts bootstrapSession and
 //   session_compact, skills wake and recall). When Segno's conversation crosses a new window
 //   (new_context, or the window filling up) or a compaction, the control tower wakes it with a first-person
@@ -64,8 +35,10 @@ import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
   pendingDefaultChanges, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
-import { capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState } from './home.mjs';
-import { expandHome, scheduleNudges, scheduleSources } from './schedule.mjs';
+import { capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState,
+  inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
+export { inQuietHours } from './home.mjs';
+import { expandHome, scheduleNudges, busyUntil } from './schedule.mjs';
 import { INBOX_WAKE_STALE_MS, INBOX_WAKE_WINDOW_MS, inboxExists, inboxWakePath, openInbox, readInboxWakes } from './inbox.mjs';
 import { readDreamState } from './dream/dream.mjs';
 import { docsReportLine } from './dream/docs.mjs';
@@ -77,13 +50,9 @@ import { iconSourceKey, iconState } from './manage.mjs';
 const LIVE = new Set(['starting', 'running', 'waiting', 'idle']);
 const BUSY = new Set(['starting', 'running', 'waiting']);
 
-/** Every third tick while the user is away is a reflect, up to the ninth (Roo: tick 3, 6, 9). */
-export const REFLECT_EVERY_TICKS = 3;
-const REFLECT_LAST_TICK = 9;
-/** The user is here when they wrote within this window; the tick is 0 then (Roo's IDLE_WINDOW_SECONDS). */
-export const RECENT_USER_MS = 30 * 60_000;
-/** A stored tick that cannot be read counts as long idle (Roo's heartbeat-state.py falls back to 12). */
-const UNREADABLE_TICK = 12;
+export const OWN_TIME_DAILY_LIMIT = 4;
+const AWAY_MS = 24 * 3_600_000;
+const RECENT_USER_MS = 30 * 60_000;
 
 // Every time Segno reads is on this machine's own clock and zone (user item 48091d35: Segno runs the
 // same for every user). Roo's labels were fixed to Asia/Seoul; the format stays, the zone is local.
@@ -129,15 +98,7 @@ export function localIso(at) {
   return `${part.year}-${part.month}-${part.day}T${part.hour}:${part.minute}:${part.second}${zoneOffset(at)}`;
 }
 
-/**
- * The tick as Roo receives it: `HEARTBEAT tick=N now="…"`, then `action=` when there is one and
- * `reason=wake_wish` when a wish came due, with a WAKE_WISH line under it. The LOCATION line
- * (`location`) comes next when there is one, then the SCHEDULE_ lines (Roo's career_nudge_lines
- * after the heartbeat line), the DOCS_REPORT line (`docs`) after them, and a greeting catch-up carries the greeting's
- * text after a blank line, where Roo's heartbeat skill sends Roo to open cron-prompts/<slot>.md. A
- * reflect tick carries the companion's reflect note the same way (`note`).
- */
-/** How often schedule nudges are checked on their own when Heartbeat is off (#73). */
+/** How often to check the calendar for reminders, independently of Own Time. */
 export const SCHEDULE_CHECK_MS = 10 * 60_000;
 
 export function scheduleText({ at, schedule = [] }) {
@@ -188,82 +149,17 @@ export function locationLine(place, at) {
   return `LOCATION now="${place.current.replaceAll('"', "'")}" updated="${updated}" (${ago})${age >= LOCATION_STALE_MS ? ' stale' : ''}`;
 }
 
-/** The interval's next boundary on the local clock after `at`: :00 and :30 at thirty minutes. */
-export function nextBoundary(at, intervalMs) {
-  const midnight = new Date(at);
-  midnight.setHours(0, 0, 0, 0);
-  return midnight.getTime() + (Math.floor((at - midnight.getTime()) / intervalMs) + 1) * intervalMs;
-}
-
-function parseClockMinutes(hhmm) {
-  if (typeof hhmm !== 'string') return null;
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-/** Whether `at` (local clock) falls inside the companion's quiet hours window (supports crossing midnight). */
-export function inQuietHours(at, quietHours) {
-  if (!quietHours?.enabled) return false;
-  const start = parseClockMinutes(quietHours.start);
-  const end = parseClockMinutes(quietHours.end);
-  if (start === null || end === null || start === end) return false;
-  const d = new Date(at);
-  const nowMin = d.getHours() * 60 + d.getMinutes();
-  return start < end ? nowMin >= start && nowMin < end : nowMin >= start || nowMin < end;
-}
-
-/**
- * Scales heartbeat interval and jitter up while the user has been away:
- * - < 3h away (or active): 1 (22–29m for 30m default — inside 30m warm cache across Gemini/GPT/Claude)
- * - 3h..8h away: 2 (45–75m)
- * - >= 8h away: 3 (80–110m — stays below Antigravity Gemini's 120m cache cliff)
- */
-export function idleBackoffMultiplier(at, lastUserAt) {
-  if (typeof lastUserAt !== 'number' || !Number.isFinite(lastUserAt)) return 1;
-  const awayMs = at - lastUserAt;
-  if (awayMs < 3 * 60 * 60_000) return 1;
-  if (awayMs < 8 * 60 * 60_000) return 2;
-  return 3;
-}
-
-/**
- * Computes the next heartbeat timestamp after `at` with cache-aware random timing:
- * - `jitterMinutes <= 0`: exact clock boundary (`nextBoundary`).
- * - Active / <3h away (`idleMultiplier === 1`): random inside `[everyMinutes - span, everyMinutes - 1]`
- *   (22–29m for 30m default) so wakeups avoid exact clock boundaries while staying under the 30m warm window.
- * - 3–8h away (`idleMultiplier === 2`): `everyMinutes * 2 ± 15m` (45–75m for 30m default).
- * - >=8h away (`idleMultiplier >= 3`): `80–110m` capped strictly below the 120m cache cliff.
- */
-export function nextBeatTime(at, everyMinutes, jitterMinutes = 0, random = Math.random, { idleMultiplier = 1 } = {}) {
-  const intervalMs = everyMinutes * 60_000;
-  if (!Number.isFinite(jitterMinutes) || jitterMinutes <= 0) return nextBoundary(at, intervalMs);
-  const tier = Number.isFinite(idleMultiplier) && idleMultiplier >= 3 ? 3
-    : Number.isFinite(idleMultiplier) && idleMultiplier >= 2 ? 2
-    : 1;
-  const r = Math.min(1, Math.max(0, Number(random())));
-  let minMin;
-  let maxMin;
-  if (tier === 1) {
-    maxMin = Math.max(2, everyMinutes - 1);
-    const span = Math.min(jitterMinutes, Math.max(1, Math.floor(everyMinutes / 3)), 7);
-    minMin = Math.max(1, maxMin - span);
-  } else if (tier === 2) {
-    const center = Math.min(everyMinutes * 2, 75);
-    const half = Math.min(15, Math.floor(center / 4));
-    minMin = Math.max(everyMinutes, center - half);
-    maxMin = Math.min(110, center + half);
-  } else {
-    minMin = 80;
-    maxMin = 110;
-  }
-  return at + Math.round((minMin + r * (maxMin - minMin)) * 60_000);
+/** Roll once per idle stretch. Without another conversation the next visit is 4–6h later. */
+export function nextBeatTime(anchor, everyMinutes, jitterMinutes, random = Math.random, slow = false) {
+  const center = slow ? Math.max(300, everyMinutes) : everyMinutes;
+  const spread = slow ? (jitterMinutes ? 60 : 0) : Math.min(jitterMinutes, Math.floor(center / 2));
+  return anchor + Math.round((center + (random() * 2 - 1) * spread) * 60_000);
 }
 
 // ── greetings ─────────────────────────────────────────────────────────────────────────────
 /**
  * Roo's two greetings. `at` is when the scheduled one goes (launchd 00:07 and 09:07); before
- * `catchUpFrom` only the scheduled wake may send it, from then until `until` an idle tick catches it
+ * `catchUpFrom` only the scheduled wake may send it, from then until `until` the next idle poll catches it
  * up (heartbeat-tick.sh missed_greet_slot: night from 01:00, morning from 10:00, each up to its
  * window's end, 04:00 and 14:00). Outside that the day's greeting is spent.
  */
@@ -293,7 +189,7 @@ function scheduledGreeting(at, greeted) {
   return undefined;
 }
 
-/** Which greeting an idle tick at `at` should catch up, if any (night first, as in Roo). */
+/** Which greeting an idle poll at `at` should catch up, if any (night first, as in Roo). */
 function missedGreeting(at, greeted) {
   const hour = new Date(at).getHours();
   for (const slot of ['night', 'morning']) {
@@ -428,7 +324,7 @@ export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = fa
   // A companion the app made wakes the first time with no name: its first meeting opens instead.
   if (mode !== 'compact' && onboardingActive(profile)) return firstMeetingSeed({ now, profile });
   const name = additional ? profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? env.RUBATO_COMPANION_ID : '세뇨';
-  const body = `## 시각·경과\n${sessionAge(now, before)}${heartbeatOff ? '\n하트비트 꺼져 있음 — 설정에서 꺼 둠' : ''}\n\n` +
+  const body = `## 시각·경과\n${sessionAge(now, before)}${heartbeatOff ? '\n선톡 꺼져 있음 — 설정에서 꺼 둠' : ''}\n\n` +
     `## 지금 몸\n${model || '(모름)'}\n\n## 잠들 때의 온도\n${moodText(mood, now)}`;
   const seed = mode === 'compact'
     ? `한 호흡 골랐어(컴팩션). 나야, ${name}. 요약은 정보일 뿐이고, 잠들기 전의 내가 남긴 것들은 그 자리에 그대로 있어. ` +
@@ -530,9 +426,6 @@ export const SLEEP_CONTEXT_TOKENS = 400_000;
 /** How often the control tower asks the engine how long the companion's context is. */
 const SLEEP_CHECK_MS = 10 * 60_000;
 
-// session-link message.mjs SESSION_MESSAGE_TYPE: a message from another conversation, a messenger or Rubato.
-const SESSION_MESSAGE_TYPE = 'rubato-session-message';
-
 /**
  * When the user last wrote to the conversation stored in `file`, in epoch ms, or undefined when
  * they never did. The user writes in the app (a user message) or in a messenger (a channel
@@ -546,10 +439,7 @@ export async function lastUserMessageAt(file) {
     if (!lineBuf.includes('"user"') && !lineBuf.includes('"channel"')) return undefined;
     let entry;
     try { entry = JSON.parse(lineBuf.toString('utf8')); } catch { return undefined; }
-    const fromUser = (entry?.type === 'message' && entry.message?.role === 'user')
-      || (entry?.type === 'custom_message' && entry.customType === SESSION_MESSAGE_TYPE
-        && entry.details?.kind === 'channel' && entry.details.from?.isUser === true);
-    if (!fromUser) return undefined;
+    if (!isConversationInput(entry)) return undefined;
     const at = typeof entry.message?.timestamp === 'number' ? entry.message.timestamp : Date.parse(entry.timestamp);
     return Number.isFinite(at) ? at : undefined;
   };
@@ -653,14 +543,17 @@ export function localDate(at) {
  *   prompt pieces live (rubato-pi system-prompt companionDefaultsDir).
  */
 export function startControlTower({ connect, notify, env = process.env, onError = () => {}, pollMs = 3000, now = Date.now,
-  sleepCheckMs = SLEEP_CHECK_MS, defaultsDir = companionDefaultsDir(env), sessionExists }) {
+  random = Math.random, sleepCheckMs = SLEEP_CHECK_MS, defaultsDir = companionDefaultsDir(env), sessionExists }) {
   let client;
   // The engine's directory as its subscription last delivered it (see `open`).
   let directory;
   let attachedTo;
   let closed = false;
   let ticking;
-  let nextBeatAt;
+  let planned;
+  let startedAt;
+  let calendarUntil = 0;
+  let journal;
   let nextScheduleAt;
   let homeReady;
   let lastSleepCheck;
@@ -811,8 +704,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     if (!notify || inactive()) return;
     const settings = readSettings(env);
     const at = now();
-    // The first tick is the interval's first boundary after the control tower started.
-    nextBeatAt ??= nextBeatTime(at, settings.heartbeat.everyMinutes, settings.heartbeat.jitterMinutes);
+    startedAt ??= at;
     if (busy || capabilityActive('call', { now: at, env })) {
       lastBusyAt = at;
       // A person calling Segno in a work room does not wait for the turn to end: Segno's turns chain (lead notices, the
@@ -834,24 +726,42 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     }
     if (await personaReviewDue(sessionId)) return;
     if (await lineIconDue(sessionId)) return;
-    const greeted = readState(env).greeted;
-    const slot = settings.greetings.enabled ? scheduledGreeting(at, greeted) : undefined;
-    if (slot) {
-      await notify(sessionId, greetingText(slot, defaultsDir, env), 'greeting');
-      saveState({ greeted: { ...greeted, [slot]: today } });
+    const state = readState(env);
+    const { heartbeat, greetings } = settings;
+    const wish = readWakeWish(env);
+    const due = wish && wakeWishState(wish, at);
+    if (due?.mode === 'due') {
+      await notify(sessionId, heartbeatText({ tick: 0, at, action: 'reflect', wish: { ...due, reason: wish.reason },
+        note: heartbeat.reflectNote }), 'heartbeat');
+      const current = readWakeWish(env);
+      if (current?.setAt === wish.setAt && current.wishAt === wish.wishAt && current.reason === wish.reason) clearWakeWish(env);
       return;
     }
-    if (settings.heartbeat.enabled) await beat(active, sessionId, at, settings);
-    else await scheduleDue(sessionId, at);
-  }
-
-  async function scheduleDue(sessionId, at) {
-    if (scheduleSources(env).length === 0) return;
-    if (nextScheduleAt !== undefined && at < nextScheduleAt) return;
-    nextScheduleAt = at + SCHEDULE_CHECK_MS;
-    const schedule = await scheduleNudges({ now: at, env }).catch(() => []);
-    if (!schedule.length) return;
-    await notify(sessionId, scheduleText({ at, schedule }), 'schedule');
+    const docs = docsReportLine(env, state.docsReportSeen);
+    if (docs) {
+      await notify(sessionId, docs.line, 'heartbeat');
+      saveState({ docsReportSeen: docs.runId });
+      return;
+    }
+    const { greeted } = state;
+    const scheduled = greetings.enabled && scheduledGreeting(at, greeted);
+    const slot = scheduled || (greetings.enabled && missedGreeting(at, greeted));
+    if (slot && greetings[slot] && (scheduled || at - (await lastUserAt(at) ?? 0) >= RECENT_USER_MS)) {
+      const note = slot === 'morning' && morningNote(env);
+      const text = greetingText(slot, defaultsDir, env);
+      await notify(sessionId, note?.text ? `${text}\n\n## 아침에 꺼내려고 남긴 쪽지\n${note.text}` : text, 'greeting');
+      saveState({ greeted: { ...greeted, [slot]: today } });
+      if (note && !inactive()) note.acknowledge();
+      return;
+    }
+    if (settings.schedule.sources.length && (nextScheduleAt === undefined || at >= nextScheduleAt)) {
+      const lines = await scheduleNudges({ now: at, env, sources: settings.schedule.sources,
+        deliver: schedule => notify(sessionId, scheduleText({ at, schedule }), 'schedule') });
+      nextScheduleAt = at + SCHEDULE_CHECK_MS;
+      if (lines.length) return;
+    }
+    if (heartbeat.enabled && !(wish && heartbeat.quietDuringWish) && !inQuietHours(at, heartbeat.quietHours))
+      await ownTime(sessionId, at, settings, state.heartbeat);
   }
 
   /**
@@ -959,73 +869,44 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     return pending === 'recall';
   }
 
-  /**
-   * Roo's tick (heartbeat-tick.sh), on the interval's clock boundaries. The user here: tick 0.
-   * Away: one more than the stored tick, or 1 when they wrote since it (Roo resets on their word).
-   * Reflect on ticks 3, 6 and 9. An idle tick (not 0) catches up a greeting that did not go out,
-   * replacing none or reflect. Deadline nudges ride on every tick. While a wake wish waits, a plain
-   * or reflect tick is counted but not sent, so Segno rests and only the warmer runs (user,
-   * 2026-10-20); a tick with a greeting or a nudge still goes and leaves the wish waiting (user item
-   * 0b210d57; Roo's wish suppresses only none and reflect). With heartbeat.quietDuringWish off the
-   * tick goes anyway, a reflect as a plain tick. A wish come due makes a plain tick a reflect with its
-   * reason, and is used up. A reflect tick carries heartbeat.reflectNote. A beat missed while Segno was
-   * busy goes on the next poll.
-   */
-  async function beat(active, sessionId, at, settings) {
-    const lastUser = await lastUserAt(active);
-    const jitter = settings.heartbeat.jitterMinutes;
-    // If the user came back while nextBeatAt was backed off hours ahead, snap back to the normal rhythm.
-    if (jitter > 0 && lastUser !== undefined && at - lastUser < RECENT_USER_MS) {
-      const normalCeiling = at + settings.heartbeat.everyMinutes * 60_000;
-      if (nextBeatAt > normalCeiling) {
-        nextBeatAt = nextBeatTime(at, settings.heartbeat.everyMinutes, jitter);
-      }
+  async function ownTime(sessionId, at, settings, previous) {
+    const { heartbeat, schedule } = settings;
+    const count = previous?.since !== undefined && Number.isInteger(previous.tick) && localDate(previous.at) === localDate(at) ? previous.tick : 0;
+    if (count >= OWN_TIME_DAILY_LIMIT) return;
+    const lastUser = await lastUserAt(at);
+    const since = lastUser ?? previous?.since ?? startedAt;
+    if (at - since >= AWAY_MS) return; // Only the independently scheduled greetings remain.
+    const rows = recentProactive(at, env);
+    const pause = proactivePause(rows, at, lastUser, heartbeat.dailyCap);
+    const lastVisit = Math.max(previous?.at ?? 0, rows.at(-1)?.at ?? 0);
+    const anchor = Math.max(since, lastVisit);
+    const slow = lastVisit >= since || Boolean(pause);
+    const key = [anchor, slow, heartbeat.everyMinutes, heartbeat.jitterMinutes].join(':');
+    if (planned?.key !== key) {
+      planned = { key, at: nextBeatTime(anchor, heartbeat.everyMinutes, heartbeat.jitterMinutes, random, slow) };
     }
-    if (at < nextBeatAt) return;
-    const idleMultiplier = jitter > 0 ? idleBackoffMultiplier(at, lastUser) : 1;
-    nextBeatAt = nextBeatTime(at, settings.heartbeat.everyMinutes, jitter, Math.random, { idleMultiplier });
-    if (inQuietHours(at, settings.heartbeat.quietHours)) return;
-    const state = readState(env);
-    const stored = state.heartbeat;
-    let tick;
-    if (lastUser !== undefined && at - lastUser < RECENT_USER_MS) tick = 0;
-    else {
-      const userSince = lastUser !== undefined && stored !== undefined && lastUser > stored.at;
-      tick = (userSince || stored === undefined ? 0 : Number.isInteger(stored.tick) && stored.tick >= 0 ? stored.tick : UNREADABLE_TICK) + 1;
+    if (at < planned.at || at < calendarUntil) return;
+    if (schedule.sources.length) {
+      calendarUntil = await busyUntil({ now: at, env, sources: schedule.sources });
+      if (calendarUntil > at || inactive() || capabilityActive('call', { now: now(), env }) ||
+        inQuietHours(now(), heartbeat.quietHours) || await lastUserAt(now()) !== lastUser) return;
     }
-    saveState({ heartbeat: { tick, at } });
-    let action = tick > 0 && tick <= REFLECT_LAST_TICK && tick % REFLECT_EVERY_TICKS === 0 ? 'reflect' : 'none';
-    const missed = tick > 0 && settings.greetings.enabled ? missedGreeting(at, state.greeted) : undefined;
-    if (missed) action = GREETINGS[missed].action;
-    const schedule = await scheduleNudges({ now: at, env }).catch(() => []);
-    const storedWish = readWakeWish(env);
-    const wishState = storedWish && wakeWishState(storedWish, at);
-    if (wishState?.mode === 'wait' && !missed) {
-      if (settings.heartbeat.quietDuringWish) { if (!schedule.length) return; }
-      else if (action === 'reflect') action = 'none';
-    }
-    let wish;
-    if (wishState?.mode === 'due') {
-      if (!missed) action = 'reflect';
-      wish = { ...wishState, reason: storedWish.reason };
-      clearWakeWish(env);
-    }
+    const tick = count + 1;
     const location = locationLine(readUserLocation(settings.location.source, env), at);
-    const docs = docsReportLine(env, state.docsReportSeen);
-    await notify(sessionId, heartbeatText({ tick, at, action, wish, location, schedule, docs: docs?.line ?? '', greeting: missed ? greetingText(missed, defaultsDir, env) : '',
-      note: action === 'reflect' ? settings.heartbeat.reflectNote : '' }), 'heartbeat');
-    // Marked once it went, as Roo marks cron-last-run after the greeting: a failed send is caught up later.
-    if (missed) saveState({ greeted: { ...readState(env).greeted, [missed]: localDate(at) } });
-    if (docs) saveState({ docsReportSeen: docs.runId });
+    const note = [pause && '오늘은 내 책상에서 이어가. 건넬 이야기는 아침 쪽지에.', heartbeat.reflectNote].filter(Boolean).join('\n');
+    await notify(sessionId, heartbeatText({ tick, at, action: 'own_time', location, note }), 'heartbeat');
+    saveState({ heartbeat: { tick, at, since } });
   }
 
-  /** When the user last wrote to the companion, from its session file; undefined when unknown. */
-  async function lastUserAt(active) {
-    const stats = await active.command({ type: 'get_session_stats' });
-    const journal = typeof stats?.sessionFile === 'string'
-      ? await lastUserMessageAt(stats.sessionFile).catch(() => undefined) : undefined;
-    const activity = companionActivityAt(env);
-    const valid = [journal, activity].filter(at => Number.isFinite(at) && at <= now());
+  /** Re-read the transcript tail only when the session file changes, not every three seconds. */
+  async function lastUserAt(at) {
+    const file = sessionFileOf?.file;
+    if (file) {
+      const stat = statSync(file, { throwIfNoEntry: false });
+      const key = `${file}:${stat?.size}:${stat?.mtimeMs}`;
+      if (journal?.key !== key) journal = { key, at: stat && await lastUserMessageAt(file) };
+    }
+    const valid = [file && journal?.at, companionActivityAt(env)].filter(time => Number.isFinite(time) && time <= at);
     return valid.length ? Math.max(...valid) : undefined;
   }
 
