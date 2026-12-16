@@ -5,7 +5,8 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { TimelineWorkEntry } from "./timelineRowContext";
 import type { WorkEntryIconName } from "./TimelineToolActivityIcon";
 
-const RUBATO_MCP_PREFIX = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+const RUBATO_MCP_PREFIX =
+  /^(?:Run(?:ning)?\s+)?(?:mcp_(?:rubato-tools|rubato_session|rubato_companion)_|(?:rubato-tools|rubato_session|rubato_companion)\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
 const LABEL_LIMIT = 140;
 
 const KNOWN_RUBATO_TOOLS = new Set([

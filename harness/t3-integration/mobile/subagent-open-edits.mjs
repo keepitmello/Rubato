@@ -13,9 +13,57 @@ export const mobileSubagentOpenOverlays = [
   'apps/mobile/src/features/threads/rubatoThreadAgentsModel.test.ts',
   'apps/mobile/src/features/threads/rubatoThreadAgents.ts',
   'apps/mobile/src/features/threads/RubatoThreadAgentsSheetBody.tsx',
+  'apps/mobile/src/features/threads/rubatoMobileSpawnModel.ts',
+  'apps/mobile/src/features/threads/rubatoMobileSpawnModel.test.ts',
+  'apps/mobile/src/features/threads/RubatoMobileSpawnCard.tsx',
 ];
 
 export const mobileSubagentOpenEdits = {
+  'packages/client-runtime/src/work-log/threadFeed.ts': [
+    ['import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";\n',
+      'import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";\nimport { isRubatoSpawnTurnItem } from "./rubatoToolPresentation.ts";\n', 'replace'],
+    ['function itemIsProminent(item: OrchestrationV2TurnItem): boolean {\n  return (\n    item.type === "fork" ||\n',
+      'function itemIsProminent(item: OrchestrationV2TurnItem): boolean {\n  return (\n    isRubatoSpawnTurnItem(item) ||\n    item.type === "fork" ||\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/ThreadFeed.tsx': [
+    ['import { ThreadSubagentGroup } from "./thread-subagent-group";\n',
+      'import { ThreadSubagentGroup } from "./thread-subagent-group";\nimport { isRubatoMobileSpawnItem } from "./rubatoMobileSpawnModel";\nimport { RubatoMobileSpawnCard } from "./RubatoMobileSpawnCard";\n', 'replace'],
+    ['  if (entry.activities[0]?.projectedItem.item.type === "subagent") {\n'
+      + '    return (\n'
+      + '      <ThreadSubagentGroup\n'
+      + '        entry={entry}\n'
+      + '        environmentId={props.environmentId}\n'
+      + '        onToggle={props.onToggleWorkGroup}\n'
+      + '      />\n'
+      + '    );\n'
+      + '  }\n',
+      '  if (entry.activities[0]?.projectedItem.item.type === "subagent") {\n'
+      + '    return (\n'
+      + '      <ThreadSubagentGroup\n'
+      + '        entry={entry}\n'
+      + '        environmentId={props.environmentId}\n'
+      + '        onToggle={props.onToggleWorkGroup}\n'
+      + '      />\n'
+      + '    );\n'
+      + '  }\n'
+      + '  if (isRubatoMobileSpawnItem(entry.activities[0]?.projectedItem.item)) {\n'
+      + '    return (\n'
+      + '      <RubatoMobileSpawnCard\n'
+      + '        projectedItem={entry.activities[0]!.projectedItem}\n'
+      + '        continuesWorkLog={entry.continuesWorkLog}\n'
+      + '        environmentId={props.environmentId}\n'
+      + '        threadId={props.threadId}\n'
+      + '        onOpenAgents={props.onOpenAgents}\n'
+      + '      />\n'
+      + '    );\n'
+      + '  }\n', 'replace'],
+  ],
+  'apps/mobile/src/features/threads/thread-work-log.tsx': [
+    ['import { ProposedPlanCard } from "./ProposedPlanCard";\n',
+      'import { ProposedPlanCard } from "./ProposedPlanCard";\nimport { isRubatoMobileSpawnItem } from "./rubatoMobileSpawnModel";\n', 'replace'],
+    ['  if (activities[0]?.projectedItem.item.type === "subagent") {\n    return bottomMargin + WORK_ROW_HEIGHT;\n  }\n',
+      '  if (\n    activities[0]?.projectedItem.item.type === "subagent" ||\n    isRubatoMobileSpawnItem(activities[0]?.projectedItem.item)\n  ) {\n    return bottomMargin + WORK_ROW_HEIGHT;\n  }\n', 'replace'],
+  ],
   'apps/mobile/src/features/threads/ThreadComposer.tsx': [
     ['  readonly onEditorFocusChange?: (focused: boolean) => void;\n}\n',
       '  readonly onEditorFocusChange?: (focused: boolean) => void;\n'

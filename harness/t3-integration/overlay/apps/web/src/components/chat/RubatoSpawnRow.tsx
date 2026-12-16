@@ -34,7 +34,8 @@ import { AgentElapsed, StatusDot, agentDisplayState, type AgentDisplayState } fr
 import { toolOutputText } from "./rubatoWorkCardModel";
 
 const SPAWN_TOOLS = new Set(["Agent", "task", "team_create"]);
-const RUBATO_MCP_PREFIX = /^(?:Run(?:ning)?\s+)?(?:mcp_rubato-tools_|rubato-tools\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
+const RUBATO_MCP_PREFIX =
+  /^(?:Run(?:ning)?\s+)?(?:mcp_(?:rubato-tools|rubato_session|rubato_companion)_|(?:rubato-tools|rubato_session|rubato_companion)\.)(?<tool>[A-Za-z0-9_.-]+)\??$/i;
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
 const TASK_ID_RE = /\bst_[a-zA-Z0-9]+\b/;
 
