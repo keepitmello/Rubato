@@ -1,6 +1,6 @@
 import type { ChildHandle as InProcessChildHandle, RunnerOutcome } from "../runners/in-process/child-handle"
 import { mapExitOutcomeToError } from "../runners/rpc/exit-mapping"
-import type { ChildAwaitedWake, ChildTurnFacts, RpcChildHandle, RpcEntriesResult, RpcSpawnSpec, RpcSwitchSessionResult } from "../runners/types"
+import type { ChildAwaitedWake, ChildModelControl, ChildTurnFacts, RpcChildHandle, RpcEntriesResult, RpcSpawnSpec, RpcSwitchSessionResult } from "../runners/types"
 
 export type { RunnerOutcome } from "../runners/in-process/child-handle"
 
@@ -25,7 +25,7 @@ export type ManagedChildListener = (event: ManagedChildEvent) => void
 // The ONE handle seam the TaskManager (and todos 10-12) program against. Both runners' divergent
 // handle surfaces are normalized here: a promise-returning dispose, an optional pid/sessionId, and a
 // single waitForOutcome() that yields the unified RunnerOutcome for either runner.
-export type ManagedChildHandle = {
+export type ManagedChildHandle = ChildModelControl & {
   readonly task_id: string
   readonly sessionId: string | undefined
   readonly pid: number | undefined
@@ -54,6 +54,7 @@ export function adaptInProcessHandle(handle: InProcessChildHandle): ManagedChild
     task_id: handle.task_id,
     sessionId: handle.sessionId,
     pid: undefined,
+    ...(handle.setModel && { setModel: handle.setModel.bind(handle) }),
     isRunActive: () => handle.isRunActive(),
     adoptRun: () => handle.adoptRun(),
     steer: (text) => handle.steer(text),
@@ -81,6 +82,9 @@ export function adaptRpcHandle(handle: RpcChildHandle): ManagedChildHandle {
       return handle.pid
     },
     ...(handle.spawnSpec === undefined ? {} : { spawnSpec: handle.spawnSpec }),
+    ...(handle.setModel && { setModel: handle.setModel.bind(handle) }),
+    ...(handle.pendingModel && { pendingModel: handle.pendingModel.bind(handle) }),
+    ...(handle.onDeferredModelApplied && { onDeferredModelApplied: handle.onDeferredModelApplied.bind(handle) }),
     ...(isRunActive === undefined ? {} : { isRunActive: () => isRunActive.call(handle) }),
     ...(adoptRun === undefined ? {} : { adoptRun: () => adoptRun.call(handle) }),
     steer: (text) => handle.steer(text),

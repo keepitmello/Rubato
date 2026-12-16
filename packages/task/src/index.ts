@@ -36,6 +36,8 @@ export type {
   TokenCoverageStatus,
 } from "./state"
 export { TaskRecordCollisionError, createTaskRecordStore, resolveStateDir } from "./store"
+export { childRunnerFamily, canSetChildModel } from "./runners/child-model"
+export type { SetChildModelOutcome } from "./manager"
 export type {
   ListTaskRecordsResult,
   PersistedTaskEvent,
@@ -135,6 +137,8 @@ export {
 } from "./runners"
 export type {
   ChildAwaitedWake,
+  ChildSetModelInput,
+  ChildSetModelResult,
   ChildEventListener,
   ChildExitFacts,
   ChildExitInput,
@@ -510,11 +514,13 @@ export type { AddTeamMemberInput, AddTeamMemberResult, AddTeamMemberDeps } from 
 export {
   AGY_AGENT_MODELS,
   AGY_PROVIDER_ID,
+  AGY_XHIGH_SLUGS,
   agyModelSlug,
   availableAgyAgentModels,
   createAgyManagedRunner,
   findLocalAgySync,
   isAgyAgentModel,
+  isAgyEffort,
   minimalAgyEnv,
   resolveAgyUserHome,
   wrapRunnerWithAgy,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 
 import { createTaskRecord } from "../state"
 import { createTaskRecordStore } from "./record-store"
@@ -32,6 +32,17 @@ function baseRecord(taskId: string) {
     task_id: taskId,
   }
 }
+
+test("configured task directories resolve from the project or home, not the daemon cwd", () => {
+  const project_dir = tempProject()
+  expect(project_dir).not.toBe(process.cwd())
+  const configured = (state_dir: string) => resolveStateDir({ project_dir, task: { state_dir } })
+  expect(configured(" .rubato/custom-tasks ")).toBe(resolve(project_dir, ".rubato/custom-tasks"))
+  expect(configured("~/custom-tasks")).toBe(resolve(homedir(), "custom-tasks"))
+  expect(configured("~")).toBe(homedir())
+  expect(configured("~other/tasks")).toBe(resolve(project_dir, "~other/tasks"))
+  expect(configured("   ")).toBe(resolveStateDir({ project_dir }))
+})
 
 describe("createTaskRecordStore caching", () => {
   test("#given an agent-resolved record #when a fresh store reads it #then source agent round-trips without diagnostics", () => {

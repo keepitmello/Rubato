@@ -39,6 +39,7 @@ describe("task_send always-steer surface", () => {
         idOrName: "st_1",
         message: "new direction",
         deliverAs: "steer",
+        resumePersisted: true,
         callerSessionId: "parent-1",
       },
     ])

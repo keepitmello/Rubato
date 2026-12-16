@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -318,6 +319,52 @@ test('deferredInvoker lists only the alwaysLoad tools plus call_tool, all always
   assert.equal(deniedHidden.isError, true);
   const deniedSelf = await mcp.call('call_tool', { name: 'call_tool', arguments: {} });
   assert.equal(deniedSelf.isError, true);
+});
+
+test('AGY owners and standalone leads forward direct child messages only to /note, never to /wake or external notify', async (t) => {
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    requests.push({ path: req.url, method: req.method, auth: req.headers.authorization, body: JSON.parse(raw) });
+    res.writeHead(204).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const token = 'Bearer test-child-note';
+  const message = { customType: 'rubato.task.user-message', content: 'The user messaged st_a:\n\n잠깐 멈춰 줘.' };
+  const local = [];
+  const errors = [];
+  const wakes = [];
+  const approval = { RUBATO_AGY_APPROVAL_URL: `${origin}/form`, RUBATO_AGY_APPROVAL_TOKEN: 'Bearer lead' };
+  for (const env of [
+    { ...approval, RUBATO_AGY_CHILD_WAKE_URL: `${origin}/wake`, RUBATO_AGY_CHILD_WAKE_TOKEN: token },
+    { RUBATO_AGY_CHILD_WAKE_URL: 'http://127.0.0.1:1/wake', RUBATO_AGY_CHILD_WAKE_TOKEN: token,
+      RUBATO_AGY_CHILD_NOTE_URL: `${origin}/note` },
+    approval,
+    {}, // Without an approval channel the note stays local.
+  ]) {
+    const session = { async sendCustomMessage(note, options) { local.push({ note, options }); } };
+    let knownThreadId;
+    installAgyBackgroundNotifier({
+      session, env, childWake: readAgyChildWakeConfig(env), getKnownThreadId: () => knownThreadId,
+      getOrigin: () => ({ threadId: 'owner', runId: 'active' }),
+      notify: (notice) => wakes.push(notice),
+      onError: (error) => errors.push(error),
+    });
+    knownThreadId = 'lead-thread';
+    await session.sendCustomMessage(message, { triggerTurn: false });
+    await session.sendCustomMessage({ ...message, customType: 'unrelated' }, { triggerTurn: false });
+  }
+  const note = { path: '/note', method: 'POST', auth: token, body: { text: message.content, customType: message.customType } };
+  assert.deepEqual(requests, [note, note, {
+    ...note, auth: approval.RUBATO_AGY_APPROVAL_TOKEN, body: { ...note.body, threadId: 'lead-thread' },
+  }]);
+  assert.deepEqual(wakes, []);
+  assert.deepEqual(errors, []);
+  assert.equal(local.length, 8);
+  assert.ok(local.every(({ options }) => options.triggerTurn === false));
 });
 
 test('installAgyBackgroundNotifier routes triggerTurn background wakes without running an in-memory turn', async () => {

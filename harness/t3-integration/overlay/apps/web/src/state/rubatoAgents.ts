@@ -1,12 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
+import type { AgentControlState, AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
 
 import { postRubato } from "./rubatoHttp";
 
 /** The route Rubato adds to the T3 server for the Agents panel (src/agents/service.mjs). */
 const AGENTS_ROUTE = "/rubato/agents";
 
-export type { AgentTranscript, AgentTranscriptItem } from "@t3tools/shared/rubatoAgentTranscript";
+export type {
+  AgentControlState,
+  AgentRunnerFamily,
+  AgentTranscript,
+  AgentTranscriptItem,
+} from "@t3tools/shared/rubatoAgentTranscript";
 export { withWriting } from "@t3tools/shared/rubatoAgentTranscript";
 
 export interface AgentTarget {
@@ -36,20 +41,41 @@ export function readAgentTranscript(
 export function stopAgent({
   environmentId,
   threadId,
+  cwd,
   taskId,
 }: AgentTarget): Promise<{ outcome: string }> {
-  return postRubato(environmentId, AGENTS_ROUTE, "stop", { threadId, taskId }, "agent sessions");
+  return postRubato(environmentId, AGENTS_ROUTE, "stop", { threadId, cwd, taskId }, "agent sessions");
 }
 
 export function messageAgent(
-  { environmentId, threadId, taskId }: AgentTarget,
+  { environmentId, threadId, cwd, taskId }: AgentTarget,
   message: string,
 ): Promise<{ outcome: string }> {
   return postRubato(
     environmentId,
     AGENTS_ROUTE,
     "send",
-    { threadId, taskId, message },
+    { threadId, cwd, taskId, message },
+    "agent sessions",
+  );
+}
+
+export function setAgentModel(
+  { environmentId, threadId, cwd, taskId }: AgentTarget,
+  model: string,
+  effort?: string,
+): Promise<{
+  outcome: string;
+  model: string;
+  effort?: string;
+  pending?: boolean;
+  control?: AgentControlState;
+}> {
+  return postRubato(
+    environmentId,
+    AGENTS_ROUTE,
+    "setModel",
+    { threadId, cwd, taskId, model, ...(effort ? { effort } : {}) },
     "agent sessions",
   );
 }

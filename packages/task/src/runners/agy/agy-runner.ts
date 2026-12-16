@@ -7,7 +7,8 @@ import { promisify } from "node:util"
 
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
-import type { ChildAwaitedWake, ChildTurnFacts } from "../types"
+import type { ChildAwaitedWake, ChildSetModelInput, ChildSetModelResult, ChildTurnFacts } from "../types"
+import { childModel, ChildModelError } from "../child-model"
 import { RunnerError } from "../in-process"
 import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV } from "../../team/member-extension"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
@@ -83,6 +84,7 @@ export function isUnreadyAgyAvailableCommands(commands: unknown): boolean {
 type JsonRpcRecord = Record<string, unknown>
 
 type PendingRequest = {
+  readonly method?: string
   readonly resolve: (result: unknown) => void
   readonly reject: (error: Error) => void
   readonly timer: ReturnType<typeof setTimeout> | undefined
@@ -251,6 +253,7 @@ async function createChildControlServer(
       readonly text: string
     }) => Promise<void>
     readonly onAwaiting: (items: readonly ChildAwaitedWake[], pendingCount: number) => void
+    readonly onNote: (text: string) => void
   },
 ): Promise<{
   readonly env: Record<string, string>
@@ -276,8 +279,9 @@ async function createChildControlServer(
   }
   const readJsonBody = async (req: import("node:http").IncomingMessage, maxBytes: number): Promise<unknown> => {
     let body = ""
+    req.setEncoding("utf8")
     for await (const chunk of req) {
-      body += typeof chunk === "string" ? chunk : chunk.toString("utf8")
+      body += chunk
       if (Buffer.byteLength(body, "utf8") > maxBytes) throw new Error("payload_too_large")
     }
     return body.trim() ? JSON.parse(body) : {}
@@ -286,7 +290,7 @@ async function createChildControlServer(
     const auth = req.headers.authorization ?? ""
     const candidate = Buffer.from(auth)
     if (
-      req.headers.origin ||
+      req.headers.origin !== undefined ||
       candidate.length !== expected.length ||
       !timingSafeEqual(candidate, expected) ||
       req.method !== "POST"
@@ -312,11 +316,17 @@ async function createChildControlServer(
       res.end()
       return
     }
-    if (req.url === "/wake") {
+    if (req.url === "/wake" || req.url === "/note") {
       try {
         const parsed = await readJsonBody(req, 128 * 1024)
         if (!isRecord(parsed) || typeof parsed.text !== "string" || !parsed.text.trim()) {
           res.writeHead(400)
+          res.end()
+          return
+        }
+        if (req.url === "/note") {
+          handlers.onNote(parsed.text)
+          res.writeHead(204)
           res.end()
           return
         }
@@ -375,6 +385,7 @@ async function createChildControlServer(
     server.once("error", reject)
     server.listen(0, "127.0.0.1", () => resolve())
   })
+  server.unref()
   const address = server.address()
   if (!address || typeof address === "string") {
     server.close()
@@ -439,11 +450,16 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   readonly #child: ChildProcessWithoutNullStreams
   readonly #listeners = new Set<ManagedChildListener>()
   readonly #pending = new Map<number, PendingRequest>()
+  readonly #parentNotes: string[] = []
+  #configOptions: unknown
+  #legacyModel: string | undefined
   readonly #onRelease: () => void
   #nextId = 1
   #buffer = ""
   #stderr = ""
   #turnText = ""
+  // A tool call flushes the current message to the transcript, not the whole turn.
+  #currentMessageText = ""
   #lastText: string | undefined
   #turnTracked = false
   #promptActive = false
@@ -589,7 +605,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
               this.#pending.delete(id)
               reject(new Error(`agy acp ${method} timed out after ${timeoutMs}ms`))
             }, timeoutMs)
-      this.#pending.set(id, { resolve, reject, timer })
+      this.#pending.set(id, { method, resolve, reject, timer })
       try {
         this.#write({ jsonrpc: "2.0", id, method, params })
       } catch (error) {
@@ -600,6 +616,73 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     })
   }
 
+  queueParentNote(text: string): void {
+    this.#parentNotes.push(text)
+    if (this.#parentNotes.length > 20) this.#parentNotes.shift()
+  }
+
+  async openSession(params: JsonRpcRecord): Promise<string> {
+    const result = await this.request("session/new", params, RPC_TIMEOUT_MS)
+    if (!isRecord(result) || typeof result.sessionId !== "string" || !result.sessionId) {
+      throw new Error("agy acp session/new returned no sessionId")
+    }
+    return result.sessionId
+  }
+
+  #thoughtOption() {
+    return findConfigOption(this.#configOptions, (opt) => opt.category === "thought_level" || opt.id === "thought_level")
+  }
+
+  async #selectModel(slug: string): Promise<void> {
+    const config = findConfigOption(this.#configOptions, (opt) => opt.id === "model")
+    if (!config) {
+      // Older ACP servers acknowledge session/set_model with an empty result.
+      const result = await this.request("session/set_model", { sessionId: this.sessionId, modelId: slug }, RPC_TIMEOUT_MS)
+      const current = findConfigOption(this.#configOptions, (opt) => opt.id === "model")?.currentValue
+        ?? (isRecord(result) ? result.currentValue ?? result.currentModelId ?? result.modelId : undefined)
+      if (current !== undefined && current !== slug) throw new ChildModelError(`AGY did not accept the requested model ${slug}.`)
+      this.#legacyModel = slug
+      return
+    }
+    const response = await this.request("session/set_config_option", { sessionId: this.sessionId, configId: "model", value: slug }, RPC_TIMEOUT_MS)
+    if (!isRecord(response) || findConfigOption(response.configOptions, (opt) => opt.id === "model")?.currentValue !== slug) {
+      throw new ChildModelError(`AGY did not accept the requested model ${slug}.`)
+    }
+  }
+
+  async setEffort(effort: string): Promise<void> {
+    const thought = this.#thoughtOption()
+    const configId = thought?.id
+    if (typeof configId !== "string") throw new ChildModelError(`AGY does not expose a thinking selector for ${effort}.`)
+    if (Array.isArray(thought?.options) && !thought.options.some((opt) => isRecord(opt) && opt.value === effort)) {
+      throw new ChildModelError(`AGY did not accept the requested thinking level ${effort}.`)
+    }
+    const response = await this.request("session/set_config_option", { sessionId: this.sessionId, configId, value: effort }, RPC_TIMEOUT_MS)
+    if (!isRecord(response) || findConfigOption(response.configOptions, (opt) => opt.id === configId)?.currentValue !== effort) {
+      throw new ChildModelError(`AGY did not accept the requested thinking level ${effort}.`)
+    }
+  }
+
+  async setModel(input: ChildSetModelInput): Promise<ChildSetModelResult> {
+    const target = childModel(input, "agy")
+    this.#assertTransportOpen()
+    const previousModel = findConfigOption(this.#configOptions, (opt) => opt.id === "model")?.currentValue ?? this.#legacyModel
+    const previousEffort = this.#thoughtOption()?.currentValue
+    const slug = agyModelSlug(target.model)
+    await this.#selectModel(slug)
+    try {
+      if (target.effort !== undefined) await this.setEffort(target.effort)
+      const effort = this.#thoughtOption()?.currentValue
+      return { ...target, ...(typeof effort === "string" && { effort }) }
+    } catch (error) {
+      if (typeof previousModel === "string" && previousModel !== slug) await this.#selectModel(previousModel)
+      if (typeof previousEffort === "string" && this.#thoughtOption()?.currentValue !== previousEffort) {
+        await this.setEffort(previousEffort)
+      }
+      throw error
+    }
+  }
+
   // Synchronously validate and write the prompt frame so transport/write failures
   // reject immediately before any wake or inbox delivery is acknowledged.
   #sendPromptRequest(
@@ -607,6 +690,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     options: { readonly recordInTranscript?: boolean } = {},
   ): Promise<unknown> {
     this.#assertTransportOpen()
+    const text = this.#parentNotes.length ? [...this.#parentNotes, promptText].join("\n\n") : promptText
     const id = this.#nextId++
     this.#write({
       jsonrpc: "2.0",
@@ -614,9 +698,10 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       method: "session/prompt",
       params: {
         sessionId: this.sessionId,
-        prompt: [{ type: "text", text: promptText }],
+        prompt: [{ type: "text", text }],
       },
     })
+    this.#parentNotes.length = 0
     if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
@@ -647,6 +732,17 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         const message = typeof parsed.error.message === "string" ? parsed.error.message : "ACP request failed"
         pending.reject(new Error(message))
       } else {
+        // Consume in wire order: a notification can follow a response in the same stdout chunk.
+        const result = parsed.result
+        if (pending.method === "session/new" && isRecord(result) && typeof result.sessionId === "string") {
+          this.sessionId = result.sessionId
+          this.#configOptions = result.configOptions
+          this.#legacyModel = isRecord(result.models) && typeof result.models.currentModelId === "string"
+            ? result.models.currentModelId : undefined
+        } else if ((pending.method === "session/set_config_option" || pending.method === "session/set_model")
+          && isRecord(result) && Array.isArray(result.configOptions)) {
+          this.#configOptions = result.configOptions
+        }
         pending.resolve(parsed.result)
       }
       return
@@ -689,6 +785,12 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
+    if (kind === "config_option_update") {
+      if ((params.sessionId === undefined || params.sessionId === this.sessionId) && Array.isArray(update.configOptions)) {
+        this.#configOptions = update.configOptions
+      }
+      return
+    }
     if (kind === "available_commands_update" && typeof params.sessionId === "string") {
       const commands = Array.isArray(update.availableCommands) ? update.availableCommands : []
       this.#availableCommandsBySession.set(params.sessionId, commands)
@@ -708,15 +810,23 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       if (delta.length > 0) {
         this.#transcript?.text(delta)
         this.#turnText += delta
+        this.#currentMessageText += delta
         this.#lastText = this.#turnText
         this.#emit({
           type: "message_update",
-          message: { role: "assistant", content: [{ type: "text", text: this.#turnText }] },
+          message: { role: "assistant", content: [{ type: "text", text: this.#currentMessageText }] },
         })
       }
       return
     }
     if (kind === "tool_call") {
+      if (this.#currentMessageText.length > 0) {
+        this.#emit({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: this.#currentMessageText }] },
+        })
+        this.#currentMessageText = ""
+      }
       const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined
       const toolName =
         typeof update.title === "string" && update.title.trim().length > 0
@@ -801,6 +911,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       ...(options.recordInTranscript === undefined ? {} : { recordInTranscript: options.recordInTranscript }),
     })
     this.#turnText = ""
+    this.#currentMessageText = ""
     this.#aborted = false
     this.#promptActive = true
     this.#holdingPendingWork = false
@@ -847,10 +958,12 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           return { status: "error", failure: { kind: "child-turn-failed", message: turnText } }
         }
         this.#transcript?.endTurn("stop")
+        const text = this.#turnText.length > 0 ? this.#currentMessageText : turnText
         this.#emit({
           type: "message_end",
-          message: { role: "assistant", content: [{ type: "text", text: turnText }], stopReason: stopReason ?? "end_turn" },
+          message: { role: "assistant", content: [{ type: "text", text }], stopReason: stopReason ?? "end_turn" },
         })
+        this.#currentMessageText = ""
         if (this.#pendingWorkCount <= 0) {
           return { status: "completed", finalResponse: latestText }
         }
@@ -884,6 +997,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.#promptActive = false
       this.#holdingPendingWork = false
       this.#turnTracked = false
+      this.#currentMessageText = ""
       this.#emit({ type: "agent_end" })
       if (!this.#disposed && !this.#aborted) {
         void this.#inboxPoller?.pollOnce()
@@ -1137,6 +1251,13 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         })
       }
       const childRole = requestedRole || (isMember ? "owner" : "agent")
+      // AGY starts from a stripped environment. Its MCP parent must still publish in the
+      // same profile as the lead; only directory selectors cross here, never credentials.
+      const profileDirs: Record<string, string> = {}
+      for (const key of ["RUBATO_AGENT_CONTROL_DIR", "RUBATO_AGY_SPEED_DIR", "T3CODE_HOME"]) {
+        const value = env[key]?.trim()
+        if (value) profileDirs[key] = value
+      }
       const effectiveChildEnv: Record<string, string> = {
         ...(spec.memberEnv ?? {}),
         RUBATO_PI_ROLE: childRole,
@@ -1145,7 +1266,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
         resolveGeminiDirFromArgs(profileArgs, home),
         preferredAgent,
-        effectiveChildEnv,
+        { ...effectiveChildEnv, ...profileDirs },
       )
       let liveHandle: AgyAcpChildHandle | undefined
       const controlServer = rubatoToolsMcp
@@ -1159,6 +1280,10 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
               },
               onAwaiting: (items, pendingCount) => {
                 liveHandle?.setAwaitingWakes(items, pendingCount)
+              },
+              onNote: (text) => {
+                if (!liveHandle) throw new Error("agy child handle is not ready")
+                liveHandle.queueParentNote(text)
               },
             },
           )
@@ -1221,66 +1346,25 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         )
 
         const sessionNewParams = { cwd: spec.cwd, mcpServers: rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : [] }
-        let sessionResult = await handle.request("session/new", sessionNewParams, RPC_TIMEOUT_MS)
-        if (!isRecord(sessionResult) || typeof sessionResult.sessionId !== "string" || !sessionResult.sessionId) {
-          throw new Error("agy acp session/new returned no sessionId")
-        }
+        let sessionId = await handle.openSession(sessionNewParams)
         const availableCommandsWaitMs = options.availableCommandsWaitMs ?? AVAILABLE_COMMANDS_WAIT_MS
         const reopenDelaysMs = options.unreadyReopenDelaysMs ?? UNREADY_SESSION_REOPEN_DELAYS_MS
-        let commands = await handle.waitForAvailableCommands(sessionResult.sessionId, availableCommandsWaitMs)
+        let commands = await handle.waitForAvailableCommands(sessionId, availableCommandsWaitMs)
         for (let attempt = 0; attempt < reopenDelaysMs.length && isUnreadyAgyAvailableCommands(commands); attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, reopenDelaysMs[attempt]))
-          await handle.request("session/close", { sessionId: sessionResult.sessionId }, RPC_TIMEOUT_MS).catch(() => {})
-          const reopened = await handle.request("session/new", sessionNewParams, RPC_TIMEOUT_MS)
-          if (!isRecord(reopened) || typeof reopened.sessionId !== "string" || !reopened.sessionId) {
-            throw new Error("agy acp session/new returned no sessionId")
-          }
-          sessionResult = reopened
-          commands = await handle.waitForAvailableCommands(sessionResult.sessionId, availableCommandsWaitMs)
+          await handle.request("session/close", { sessionId }, RPC_TIMEOUT_MS).catch(() => {})
+          sessionId = await handle.openSession(sessionNewParams)
+          commands = await handle.waitForAvailableCommands(sessionId, availableCommandsWaitMs)
         }
-        handle.sessionId = sessionResult.sessionId
         handle.attachTranscript(createAgyTranscript(path.join(spec.stateDir, AGY_TRANSCRIPT_FILE), {
-          sessionId: sessionResult.sessionId,
+          sessionId,
           cwd: spec.cwd,
         }))
 
-        let configOptions = sessionResult.configOptions
+        const effort = spec.variant?.trim()
         if (spec.model !== undefined) {
-          const slug = agyModelSlug(spec.model)
-          const modelOption = findConfigOption(configOptions, (opt) => opt.id === "model")
-          if (modelOption === undefined) {
-            throw new Error(`AGY does not expose a model selector for ${slug}; refusing to run a different model.`)
-          }
-          {
-            const selected = await handle.request(
-              "session/set_config_option",
-              { sessionId: handle.sessionId, configId: "model", value: slug },
-              RPC_TIMEOUT_MS,
-            )
-            configOptions = isRecord(selected) ? selected.configOptions : undefined
-            if (findConfigOption(configOptions, (opt) => opt.id === "model")?.currentValue !== slug) {
-              throw new Error(`AGY did not accept the requested model ${slug}.`)
-            }
-          }
-        }
-        if (spec.variant !== undefined && spec.variant.trim().length > 0) {
-          const thoughtOption = findConfigOption(configOptions, (opt) => opt.category === "thought_level")
-          const configId = typeof thoughtOption?.id === "string" ? thoughtOption.id : undefined
-          if (configId === undefined) {
-            throw new Error(`AGY does not expose a thinking selector for ${spec.variant.trim()}.`)
-          }
-          {
-            const selected = await handle.request(
-              "session/set_config_option",
-              { sessionId: handle.sessionId, configId, value: spec.variant.trim() },
-              RPC_TIMEOUT_MS,
-            )
-            if (!isRecord(selected) ||
-                findConfigOption(selected.configOptions, (opt) => opt.id === configId)?.currentValue !== spec.variant.trim()) {
-              throw new Error(`AGY did not accept the requested thinking level ${spec.variant.trim()}.`)
-            }
-          }
-        }
+          await handle.setModel({ model: spec.model, ...(effort && { effort }) })
+        } else if (effort) await handle.setEffort(effort)
 
         if (controlServer) {
           await controlServer.wait(child)

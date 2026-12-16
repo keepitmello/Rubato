@@ -23,6 +23,7 @@ export function RubatoPanelComposer({
   placeholder,
   ariaLabel,
   hint,
+  controls,
   error,
   running = false,
   sending = false,
@@ -38,6 +39,7 @@ export function RubatoPanelComposer({
   ariaLabel: string;
   /** A quiet line on the left of the buttons, where the thread composer keeps its controls. */
   hint?: ReactNode;
+  controls?: ReactNode;
   error?: string | null;
   running?: boolean;
   sending?: boolean;
@@ -89,7 +91,14 @@ export function RubatoPanelComposer({
                 />
               </div>
               <div className="flex min-w-0 items-center gap-2 px-3 pb-3 sm:px-4">
-                <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">{hint}</div>
+                <div className="min-w-0 flex-1">
+                  {controls ? <div className="flex min-w-0 items-center gap-1">{controls}</div> : null}
+                  {hint ? (
+                    <div className={cn("text-xs text-muted-foreground", controls ? "mt-1" : "truncate")}>
+                      {hint}
+                    </div>
+                  ) : null}
+                </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <ComposerPrimaryActions
                     compact

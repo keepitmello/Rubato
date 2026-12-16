@@ -38,7 +38,14 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', rea
       if (startDelayMs) { const start = worker.start.bind(worker); worker.start = async () => { await delay(startDelayMs); return start(); }; }
       return worker;
     }, onError: (error) => errors.push(error) });
-  link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId });
+  // Automatic companion picks must use the test worker's catalog, not the developer's accounts.
+  const allocation = path.join(root, 'agent-allocation.json');
+  await writeFile(allocation, JSON.stringify({ version: 1, seats: {
+    leadMain: { models: [{ model: 'fixture/deep', effort: 'high' }] },
+  } }));
+  link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId,
+    env: { ...process.env, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
+      get RUBATO_COMPANIONS_FILE() { return process.env.RUBATO_COMPANIONS_FILE; } } });
   const clients = [];
   t.after(async () => {
     link.close();
@@ -1571,7 +1578,7 @@ test('the lead seats returned to a companion follow the stored setting and the q
   const dir = await mkdtemp(path.join(tmpdir(), 'rb-seats-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const config = path.join(dir, 'agent-allocation.json');
-  await writeFile(config, JSON.stringify({ version: 1,
+  await writeFile(config, JSON.stringify({ version: 1, considerQuota: true,
     seats: {
       leadMain: { usual: [{ model: 'anthropic/claude-opus-5-5', effort: 'high' }, { model: 'agy/main/gemini-4-neon', effort: 'medium' }],
         reserve: [{ model: 'anthropic/claude-opus-5-5-sub', effort: 'high' }] },

@@ -295,23 +295,41 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
       await port.destruction.destroyResidentTask(record.task_id, destructionCause)
       return { kind: "cancelled", task_id: record.task_id, previous_status: "pending" }
     }
-    if (record.status !== "running") {
-      const reasonText = record.status === "cancelled" ? `Task ${record.task_id} is already cancelled.` : `Task ${record.task_id} is ${record.status}, not running.`
-      return { kind: "noop", task_id: record.task_id, status: record.status, reason: reasonText }
-    }
+    const handle = port.liveHandle(record.task_id)
     // Transition BEFORE abort so this cancel is the single terminal write; the tracker's later
     // complete/cancel transition (settled by abort) is rejected by terminal idempotence.
-    const runStats = port.runStatsSnapshot(record.task_id)
-    const result = port.store.transition(record.task_id, {
-      type: "cancel",
-      timestamp: nowIso(),
-      ...(reason !== undefined ? { error_message: reason } : {}),
-      ...(runStats !== undefined ? { run_stats: runStats } : {}),
-    })
-    if (!result.applied) {
-      return { kind: "noop", task_id: record.task_id, status: result.record.status, reason: `Task ${record.task_id} could not be cancelled from running.` }
+    if (record.status === "running") {
+      const runStats = port.runStatsSnapshot(record.task_id)
+      const result = port.store.transition(record.task_id, {
+        type: "cancel",
+        timestamp: nowIso(),
+        ...(reason !== undefined ? { error_message: reason } : {}),
+        ...(runStats !== undefined ? { run_stats: runStats } : {}),
+      })
+      if (!result.applied) {
+        return { kind: "noop", task_id: record.task_id, status: result.record.status, reason: `Task ${record.task_id} could not be cancelled from running.` }
+      }
+    } else {
+      // A self-wake can run without a slot. Its previous run is already terminal, so there
+      // is no running transition to cancel. Never overwrite a newer run after an RPC read.
+      const active = record.status !== "cancelled" && record.residency_state === "resident" && handle !== undefined
+        && (options?.activeTurn === true || handle.isRunActive?.() === true
+          || (await handle.readTurnFacts?.().catch(() => undefined))?.streaming === true)
+      if (!active) {
+        const reasonText = record.status === "cancelled" ? `Task ${record.task_id} is already cancelled.` : `Task ${record.task_id} is ${record.status}, not running.`
+        return { kind: "noop", task_id: record.task_id, status: record.status, reason: reasonText }
+      }
+      const fresh = tryLoad(record.task_id)
+      if (!fresh || fresh.status !== record.status || fresh.residency_state !== "resident"
+        || fresh.notification.run_epoch !== record.notification.run_epoch || port.liveHandle(record.task_id) !== handle) {
+        return { kind: "noop", task_id: record.task_id, status: fresh?.status ?? record.status, reason: `Task ${record.task_id} changed while checking its turn.` }
+      }
+      const { error_message: _error, ...rest } = fresh
+      port.store.replace({
+        ...rest, status: "cancelled", updated_at: nowIso(),
+        ...(reason !== undefined ? { error_message: reason } : {}),
+      })
     }
-    const handle = port.liveHandle(record.task_id)
     // The record is already terminal (cancelled) above. abort() is best-effort: an rpc child that
     // already exited rejects the abort send (protocol-client isExited), and a rejection here must NOT
     // skip the destruction that moves the record OUT of resident - otherwise it freezes at
@@ -323,17 +341,24 @@ export function createSteeringEngine(port: SteeringPort): SteeringEngine {
         log("senpi-task steering cancel abort rejected", { taskId: record.task_id, error: String(error) })
       }
     }
-    port.store.appendEvent(record.task_id, { type: "cancelled", payload: { previous_status: "running", ...(reason !== undefined ? { reason } : {}) } })
+    port.store.appendEvent(record.task_id, {
+      type: "cancelled",
+      payload: {
+        previous_status: record.status,
+        ...(record.status !== "running" && { unadopted_turn: true }),
+        ...(reason !== undefined ? { reason } : {}),
+      },
+    })
     // An active Senpi in-process session can float AbortError from both abort() and dispose(). DAG
     // cancellation therefore records terminal state now and lets that child reach its exact outcome
     // boundary before lifecycle disposes it. RPC children still terminate immediately.
-    if (options?.abort === "skip" && handle !== undefined && handle.terminate === undefined) {
+    if (record.status === "running" && options?.abort === "skip" && handle !== undefined && handle.terminate === undefined) {
       destroyAfterSettlement(handle, record.task_id)
     } else {
       // Destruction is delegated EXCLUSIVELY to lifecycle's port; steering never disposes directly.
       await port.destruction.destroyResidentTask(record.task_id, destructionCause)
     }
-    return { kind: "cancelled", task_id: record.task_id, previous_status: "running" }
+    return { kind: "cancelled", task_id: record.task_id, previous_status: record.status }
   }
 
   function destroyAfterSettlement(handle: ManagedChildHandle, taskId: string): void {

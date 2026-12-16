@@ -12,6 +12,7 @@ import type {
 } from "../steering"
 import type { TaskRecordStore } from "../store"
 import type { ManagedChildHandle, ManagedChildListener } from "./child-handle"
+import type { ChildSetModelInput, ChildSetModelResult } from "../runners/types"
 import type { ExecutionMode } from "./execution-mode"
 
 export type { ExecutionMode } from "./execution-mode"
@@ -194,7 +195,12 @@ export type TaskManagerOptions = {
   readonly hostPid?: number
 }
 
+export type SetChildModelOutcome =
+  | ({ readonly kind: "updated"; readonly task_id: string } & ChildSetModelResult)
+  | { readonly kind: "not_found" | "invalid_arguments" | "incompatible_runner" | "unavailable"; readonly reason: string }
+
 export type TaskManager = {
+  setChildModel(agentId: string, input: ChildSetModelInput, callerSessionId?: string): Promise<SetChildModelOutcome>
   start(spec: ManagerStartSpec): Promise<StartResult>
   continueTask(taskIdOrName: string, prompt: string, deliverAs?: "steer" | "followUp"): Promise<ContinueResult>
   sendToTask(input: SendInput): Promise<SendOutcome>

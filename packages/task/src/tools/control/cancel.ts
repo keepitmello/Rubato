@@ -3,6 +3,7 @@ import { Type } from "typebox"
 import type { Static } from "typebox"
 
 import type { TaskStatus } from "../../state"
+import type { CancelOptions } from "../../steering"
 import { createSenpiAgentHandle } from "../host/senpi-agent-host"
 import { renderTaskCancelCall, renderTaskCancelResult } from "./renderers"
 import { toolResult } from "./tool-result"
@@ -24,7 +25,11 @@ export type TaskCancelDeps = {
   readonly manager: CancelManager
 }
 
-export async function runTaskCancel(manager: CancelManager, params: Partial<TaskCancelInput>): Promise<CancelToolResult> {
+export async function runTaskCancel(
+  manager: CancelManager,
+  params: Partial<TaskCancelInput>,
+  options?: Pick<CancelOptions, "activeTurn">,
+): Promise<CancelToolResult> {
   const agentId = params.agentId?.trim()
   if (agentId === undefined || agentId.length === 0) {
     return toolResult("agentId is required", {
@@ -34,7 +39,7 @@ export async function runTaskCancel(manager: CancelManager, params: Partial<Task
   }
 
   const handle = createSenpiAgentHandle(manager, agentId)
-  const outcome = await handle.cancelChild(params.reason)
+  const outcome = await handle.cancelChild(params.reason, options)
   switch (outcome.kind) {
     case "cancelled": {
       const status = manager.get(outcome.task_id)?.status ?? ("cancelled" satisfies TaskStatus)

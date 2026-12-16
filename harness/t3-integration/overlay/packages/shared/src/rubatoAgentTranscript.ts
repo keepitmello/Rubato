@@ -20,6 +20,77 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+export type AgentRunnerFamily = "pi" | "agy";
+
+export interface AgentControlState {
+  readonly model: string;
+  readonly effort?: string;
+  readonly runner: AgentRunnerFamily;
+  readonly status: string;
+  readonly controllable: boolean;
+  readonly canSetModel: boolean;
+  readonly pendingModel?: string;
+  readonly pendingEffort?: string;
+}
+
+export const AGY_CHILD_MODEL_SLUGS = [
+  "agy/gemini-4-neon",
+  "agy/gemini-4-carbon",
+  "agy/gemini-4-hydrogen",
+  "agy/gemini-4-argon",
+] as const;
+
+export function isAgyAgentModelSlug(model: string | null | undefined): boolean {
+  const trimmed = model?.trim() ?? "";
+  return trimmed === "agy" || trimmed.startsWith("agy/");
+}
+
+export function agentModelRunner(model: string | null | undefined): AgentRunnerFamily | null {
+  if (!model?.trim()) return null;
+  return isAgyAgentModelSlug(model) ? "agy" : "pi";
+}
+
+export function normalizeAgentModelForRunner(model: string, runner: AgentRunnerFamily): string | null {
+  const trimmed = model.trim();
+  if (agentModelRunner(trimmed) !== runner) return null;
+  if (runner === "pi") return trimmed.includes("/") ? trimmed : null;
+  // AGY's account is a routing choice, not part of a child's model id.
+  const slug = /^agy\/(?:[^/\s]+\/)?([^/\s]+)$/.exec(trimmed)?.[1];
+  return AGY_CHILD_MODEL_SLUGS.find((id) => id === `agy/${slug}`) ?? null;
+}
+
+export function agyChildEffortLevels(model: string): readonly ("low" | "medium" | "high" | "xhigh")[] {
+  const slug = model.trim().split("/").at(-1);
+  return slug === "gemini-4-neon" || slug === "gemini-4-hydrogen"
+    ? ["low", "medium", "high", "xhigh"]
+    : ["low", "medium", "high"];
+}
+
+const AGENT_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export function clampAgentEffortForModel(
+  model: string,
+  effort: string | undefined,
+  allowedEfforts?: readonly string[],
+): string | undefined {
+  if (!effort) return undefined;
+  const supported: readonly string[] | undefined = allowedEfforts?.length
+    ? allowedEfforts
+    : isAgyAgentModelSlug(model) ? agyChildEffortLevels(model) : undefined;
+  if (!supported || supported.includes(effort)) return effort;
+  // Switching models shouldn't raise the requested effort unless it's below the minimum.
+  const rank = AGENT_EFFORT_ORDER.indexOf(effort);
+  if (rank === -1) return supported.at(-1);
+  return AGENT_EFFORT_ORDER.slice(0, rank).reverse().find((level) => supported.includes(level)) ?? supported[0];
+}
+
+export function isAgentControlWorking(control: AgentControlState | null | undefined): boolean | null {
+  if (!control) return null;
+  if (control.status === "running" || control.status === "pending") return true;
+  if (["idle", "completed", "error", "cancelled", "lost", "stopped", "interrupted", "failed"].includes(control.status)) return false;
+  return null;
+}
+
 /** A launch in the transcript. The status of the tool itself only says whether it started. */
 export interface AgentLaunch {
   readonly id: string;
@@ -88,8 +159,10 @@ export interface AgentTranscript {
   readonly unchanged?: boolean;
   /** For a working agent asked with `live`: the message it is writing now, after `items`. */
   readonly writing?: ReadonlyArray<AgentTranscriptItem>;
-  /** Whether the thread's session is attached, so the agent can be stopped or messaged. */
+  /** Whether the agent's immediate parent can stop it or deliver a message. */
   readonly controllable: boolean;
+  /** The current state is returned even when the file version is unchanged. */
+  readonly control?: AgentControlState;
 }
 
 /**

@@ -31,6 +31,44 @@ function toCompleted(harness: SteeringHarness, record: TaskRecord): void {
 
 const flavors: RunnerFlavor[] = ["in-process", "rpc"]
 
+test("cancel consults streaming facts for an unadopted turn and still destroys the resident if abort rejects", async () => {
+  const harness = makeHarness()
+  const record = harness.seedRecord()
+  toCompleted(harness, record)
+  const taskId = record.task_id
+  const fake = makeFakeHandle(taskId, "rpc", { abortRejects: true })
+  let streaming = false
+  harness.setLive(taskId, { ...fake.handle, isRunActive: () => false, readTurnFacts: async () => ({ streaming }) })
+  expect((await harness.engine.cancelTask(taskId)).kind).toBe("noop")
+  expect(fake.abortCalls).toHaveLength(0)
+  streaming = true
+  expect(await harness.engine.cancelTask(taskId, "stop")).toEqual({
+    kind: "cancelled", task_id: taskId, previous_status: "completed",
+  })
+  expect(harness.store.load(taskId)).toMatchObject({ status: "cancelled", error_message: "stop" })
+  expect((await harness.engine.cancelTask(taskId)).kind).toBe("noop")
+  expect(fake.abortCalls).toHaveLength(1)
+  expect(harness.destruction.calls).toEqual([{ taskId, cause: "cancel" }])
+  const log = readFileSync(join(harness.store.stateDir, "logs", `${taskId}.jsonl`), "utf8")
+  expect(JSON.parse(log.trim().split("\n").at(-1)!)).toMatchObject({
+    type: "cancelled", payload: { previous_status: "completed", unadopted_turn: true },
+  })
+})
+
+test("stale streaming facts cannot cancel a newer run", async () => {
+  const harness = makeHarness()
+  const record = harness.seedRecord()
+  toCompleted(harness, record)
+  const taskId = record.task_id
+  const fake = makeFakeHandle(taskId, "rpc")
+  harness.setLive(taskId, { ...fake.handle, readTurnFacts: async () => ({ streaming: true }) })
+  const cancellation = harness.engine.cancelTask(taskId)
+  harness.store.mutate(taskId, (current) => ({ ...current, status: "running" }))
+  expect(await cancellation).toMatchObject({ kind: "noop", status: "running" })
+  expect(fake.abortCalls).toHaveLength(0)
+  expect(harness.destruction.calls).toHaveLength(0)
+})
+
 describe.each(flavors)("steering engine over the %s runner fake", (flavor) => {
   test("#given a running resident child #when sent a steer #then the steer lands mid-run on the live handle", async () => {
     // given

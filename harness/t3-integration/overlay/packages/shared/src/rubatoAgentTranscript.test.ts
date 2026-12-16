@@ -1,6 +1,103 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { agentTurnItems, agentTurnOpen, type AgentTranscriptItem } from "./rubatoAgentTranscript.ts";
+import {
+  AGY_CHILD_MODEL_SLUGS,
+  agentModelRunner,
+  agentTurnItems,
+  agentTurnOpen,
+  agyChildEffortLevels,
+  clampAgentEffortForModel,
+  isAgentControlWorking,
+  isAgyAgentModelSlug,
+  normalizeAgentModelForRunner,
+  type AgentTranscriptItem,
+} from "./rubatoAgentTranscript.ts";
+import { workingAgentsBySession, workingMember } from "./rubatoWorkingAgents.ts";
+
+describe("agent controls", () => {
+  it("normalizes only supported models within the running family", () => {
+    expect(agentModelRunner(null)).toBeNull();
+    expect(agentModelRunner(" ")).toBeNull();
+    expect(agentModelRunner("provider/model")).toBe("pi");
+    expect(isAgyAgentModelSlug(" agy ")).toBe(true);
+    expect(isAgyAgentModelSlug("agy-other/model")).toBe(false);
+    for (const model of AGY_CHILD_MODEL_SLUGS) {
+      const scoped = model.replace("agy/", "agy/account/");
+      expect(agentModelRunner(scoped)).toBe("agy");
+      expect(normalizeAgentModelForRunner(` ${scoped} `, "agy")).toBe(model);
+      expect(normalizeAgentModelForRunner(model, "agy")).toBe(model);
+      expect(normalizeAgentModelForRunner(scoped, "pi")).toBeNull();
+    }
+    for (const value of ["agy", "agy/unknown", "agy/a/b/gemini-4-neon", "agy//gemini-4-neon", "provider/model"]) {
+      expect(normalizeAgentModelForRunner(value, "agy")).toBeNull();
+    }
+    expect(normalizeAgentModelForRunner(" provider/org/model ", "pi")).toBe("provider/org/model");
+    expect(normalizeAgentModelForRunner("model", "pi")).toBeNull();
+  });
+
+  it("offers xhigh only on neon and hydrogen, including account-qualified ids", () => {
+    for (const model of ["agy/gemini-4-neon", "agy/account/gemini-4-hydrogen"]) {
+      expect(agyChildEffortLevels(model)).toEqual(["low", "medium", "high", "xhigh"]);
+    }
+    for (const model of ["gemini-4-carbon", "agy/gemini-4-argon", "unknown"]) {
+      expect(agyChildEffortLevels(model)).toEqual(["low", "medium", "high"]);
+    }
+  });
+
+  it("carries Neon xhigh to Hydrogen but steps down to high for Carbon and Argon", () => {
+    const [neon, carbon, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
+    const effort = clampAgentEffortForModel(neon, "xhigh");
+    expect(effort).toBe("xhigh");
+    expect(clampAgentEffortForModel(hydrogen, effort)).toBe("xhigh");
+    expect(clampAgentEffortForModel(carbon, effort, [])).toBe("high");
+    expect(clampAgentEffortForModel(argon, effort)).toBe("high");
+    expect(clampAgentEffortForModel(neon, effort, ["low", "medium"])).toBe("medium");
+  });
+
+  it("prefers a lower available level without inventing a missing effort or Pi catalog", () => {
+    expect(clampAgentEffortForModel("provider/model", "medium", ["low", "high"])).toBe("low");
+    expect(clampAgentEffortForModel("provider/model", "off", ["low", "high"])).toBe("low");
+    expect(clampAgentEffortForModel("provider/model", "custom", [])).toBe("custom");
+    expect(clampAgentEffortForModel("provider/model", undefined, ["high"])).toBeUndefined();
+  });
+
+  it("distinguishes an active, resting or finished child from a missing state", () => {
+    const state = { model: "provider/model", runner: "pi", controllable: true, canSetModel: true } as const;
+    for (const status of ["running", "pending"]) expect(isAgentControlWorking({ ...state, status })).toBe(true);
+    for (const status of ["idle", "completed", "error", "cancelled", "lost", "stopped"]) {
+      expect(isAgentControlWorking({ ...state, status })).toBe(false);
+    }
+    expect(isAgentControlWorking(null)).toBeNull();
+    expect(isAgentControlWorking(undefined)).toBeNull();
+  });
+});
+
+it("links deeper session and explicit task parents out of order, without duplicate or cyclic descendants", () => {
+  const agent = (agentId: string, hostSessionId: string | null) => ({
+    lifecycle: "live", turnOpen: true, model: null, task: agentId, narration: null, pendingTool: null,
+    open: { agentId, hostSessionId }, sessionId: `session:${agentId}`,
+  });
+  const owner = agent("st_owner", "lead");
+  const child = agent("st_child", null);
+  const grandchild = agent("st_grandchild", "session:st_child");
+  const leaf = agent("st_leaf", null);
+  const tree = workingAgentsBySession({ groups: [
+    { kind: "agents", lead: { open: leaf.open }, members: [child] },
+    { kind: "agents", lead: { open: grandchild.open }, members: [leaf, leaf] },
+    { kind: "agents", members: [grandchild] },
+    { kind: "agents", lead: { role: "member", open: owner.open }, members: [child] },
+    { kind: "team", members: [owner, owner] },
+    { kind: "agents", members: [agent("st_direct", "lead")] },
+  ] });
+  expect([...tree.keys()]).toEqual(["lead"]);
+  const roots = tree.get("lead")!;
+  expect(roots.map((row) => row.id)).toEqual(["st_owner", "st_direct"]);
+  expect(roots[0]?.children?.[0]?.children?.[0]?.id).toBe("st_grandchild");
+  const children = workingMember(roots, "st_grandchild")?.children;
+  expect(children).toHaveLength(1);
+  expect(children?.[0]).toMatchObject({ id: "st_leaf", hostSessionId: "lead" });
+  expect(children?.[0]?.children).toBeUndefined();
+});
 
 const brief: AgentTranscriptItem = { kind: "user", text: "Build the installer", at: 1 };
 const call = (output?: string): AgentTranscriptItem => ({

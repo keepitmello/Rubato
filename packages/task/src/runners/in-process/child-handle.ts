@@ -1,3 +1,10 @@
+import type { CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
+import { ChildModelError, piModelTarget } from "../child-model"
+import type { ChildModelControl, ChildSetModelInput } from "../types"
+import type { SenpiThinkingLevel } from "../../senpi/thinking-level"
+
+type SessionModel = NonNullable<CreateAgentSessionOptions["model"]>
+
 export type ChildSessionEvent = {
   readonly type: string
   readonly message?: unknown
@@ -23,6 +30,12 @@ export type ChildExtensionRunner = {
 // live AgentSession; fakes implement only these members.
 export type ChildSession = {
   readonly sessionId: string
+  readonly modelRuntime?: { getModel(provider: string, modelId: string): SessionModel | undefined }
+  readonly model?: SessionModel
+  readonly thinkingLevel?: SenpiThinkingLevel
+  setModel?(model: SessionModel): Promise<void>
+  setThinkingLevel?(level: SenpiThinkingLevel): void
+  getAvailableThinkingLevels?(): readonly SenpiThinkingLevel[]
   readonly extensionRunner?: ChildExtensionRunner
   // No active agent run. A wake (a monitor event, a background exit) starts a run on an idle session.
   readonly isIdle?: boolean
@@ -59,7 +72,7 @@ export type RunnerOutcome =
   | { readonly status: "error"; readonly failure: RunnerFailure; readonly killed?: boolean }
   | { readonly status: "cancelled" }
 
-export type ChildHandle = {
+export type ChildHandle = ChildModelControl & {
   readonly task_id: string
   readonly sessionId: string
   // True from a turn's start until its run settles, holding for background work included. After
@@ -305,6 +318,35 @@ type TrackedChildHandle = {
   beginTurn(text: string): void
 }
 
+async function changeSessionModel(session: ChildSession, input: ChildSetModelInput) {
+  const { provider, modelId, level, target } = piModelTarget(input)
+  const model = session.modelRuntime?.getModel(provider, modelId)
+  if (!model) throw new ChildModelError("Model not found in the child registry.")
+  if (!session.setModel || (level !== undefined && !session.setThinkingLevel)) {
+    throw new Error("Child session cannot change this selection.")
+  }
+  const before = session.model
+  const previousLevel = session.thinkingLevel
+  await session.setModel(model)
+  try {
+    if (level !== undefined) {
+      if (session.getAvailableThinkingLevels?.().includes(level) === false) {
+        throw new ChildModelError("Unsupported thinking level for this model.")
+      }
+      await session.setThinkingLevel?.(level)
+    }
+    if ((session.model && (session.model.provider !== provider || session.model.id !== modelId)) ||
+      (level !== undefined && session.thinkingLevel !== undefined && session.thinkingLevel !== level)) {
+      throw new Error("Child did not apply the requested model and thinking level.")
+    }
+    return { ...target, ...(session.thinkingLevel && { effort: session.thinkingLevel }) }
+  } catch (error) {
+    if (before) await session.setModel(before)
+    if (previousLevel) await session.setThinkingLevel?.(previousLevel)
+    throw error
+  }
+}
+
 function createTrackedChildHandle(
   taskId: string,
   session: ChildSession,
@@ -375,6 +417,7 @@ function createTrackedChildHandle(
   const handle: ChildHandle = {
     task_id: taskId,
     sessionId: session.sessionId,
+    ...(session.setModel && session.modelRuntime && { setModel: (input: ChildSetModelInput) => changeSessionModel(session, input) }),
     isRunActive: () => turnActive,
     adoptRun: () => {
       if (turnActive || disposed) return

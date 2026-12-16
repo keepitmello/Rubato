@@ -6,6 +6,7 @@ import {
   agentModelText,
   deriveAgentPanelModel,
   formatSubagentModelLabel,
+  memberLaunchAgent,
   mergeRubatoAgents,
   rubatoAgentsFromProjectedSubagents,
   rubatoAgentsFromSessionState,
@@ -168,6 +169,7 @@ describe("Agents panel rows from the server's session state", () => {
       title: "Wave 2-A: Writers & Review API",
       label: "Wave 2-A: Writers & Review API",
       modelLabel: "gemini-4-neon · medium",
+      effort: "medium",
       status: "running",
       childThreadId: "child-thread-1",
     });
@@ -175,6 +177,12 @@ describe("Agents panel rows from the server's session state", () => {
     expect(combined.directAgents.find((agent) => agent.id === "st_solo")?.label).toBe("Review the port");
     expect(combined.liveCount).toBe(2);
   });
+});
+
+it("keeps the board's effort on a member launch, not just on its label", () => {
+  expect(memberLaunchAgent({
+    id: "st_nested", task: "Check UI", model: "agy/gemini-4-carbon", effort: "low",
+  })).toMatchObject({ effort: "low", modelLabel: "gemini-4-carbon · low" });
 });
 
 describe("activeBadgeCount and Rubato projected deduplication", () => {

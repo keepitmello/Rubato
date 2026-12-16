@@ -3,7 +3,7 @@
 // person's bubble, thoughts and tool calls fold the same way, answers render the same markdown. The
 // rows are the desktop Agents panel's (packages/shared rubatoAgentTranscript.ts), read from
 // /rubato/agents (src/agents/service.mjs); a message goes to the agent as the panel's does
-// (`send`, left as a note in the lead's conversation without waking it), and Stop stops it.
+// (`send`, left as a note in its parent's conversation without waking it), and Stop stops it.
 // It opens from the Working list, a conversation's session activity, and a subagent card.
 import { StackActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -18,14 +18,18 @@ import {
 import {
   agentTurnItems,
   agentTurnOpen,
+  clampAgentEffortForModel,
+  isAgentControlWorking,
+  normalizeAgentModelForRunner,
   withWriting,
+  type AgentControlState,
   type AgentLaunch,
   type AgentTranscript,
   type AgentTranscriptItem,
 } from "@t3tools/shared/rubatoAgentTranscript";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Keyboard, Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 
@@ -34,9 +38,12 @@ import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestratio
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { serverConfigForCwd } from "../../lib/modelOptions";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { NestedAgentCardContext } from "../threads/rubatoSubagentOpen";
 import { AgentModelMark } from "./AgentModelMark";
+import { agentModelConfig, AgentModelSheet } from "./AgentModelSheet";
+import { sessionModelLabel } from "./sessionModelLabel";
 import { AppBar } from "../../components/ui/AppBar";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -66,10 +73,9 @@ export type AgentConversationParams = {
   readonly taskId: string;
   readonly title: string;
   readonly model: string | null;
+  readonly effort?: string;
   /** Whether it was at work when opened. */
   readonly live?: boolean;
-  /** The lead cannot send or stop on behalf of a team member. */
-  readonly nested?: boolean;
 };
 
 const AGENTS_ROUTE = "/rubato/agents";
@@ -98,7 +104,8 @@ function MemberLaunchCard({ child, parent }: { child: AgentLaunch; parent: Agent
     <Pressable
       accessibilityRole="button"
       onPress={() => navigation.dispatch(StackActions.push("RubatoAgentConversation", {
-        ...parent, title, taskId: child.id, model: child.model, live, nested: true,
+        environmentId: parent.environmentId, threadId: parent.threadId, cwd: parent.cwd,
+        title, taskId: child.id, model: child.model, live,
       }))}
       className="my-1 flex-row items-center gap-3 rounded-2xl border-border bg-grouped-card px-3 py-3 active:opacity-70"
       style={{ borderWidth: StyleSheet.hairlineWidth }}
@@ -127,7 +134,12 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
   const environmentId = params.environmentId as EnvironmentId;
   const [transcript, setTranscript] = useState<readonly AgentTranscriptItem[] | null>(null);
-  const [controllable, setControllable] = useState<boolean | null>(null);
+  const [authority, setAuthority] = useState<Pick<AgentTranscript, "controllable" | "control"> | null>(null);
+  const control = authority?.control;
+  const controllable = authority?.controllable ?? null;
+  const controlRevision = useRef(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [failed, setFailed] = useState(false);
   // A message sent from here wakes the agent even when it was idle when opened.
   const [sent, setSent] = useState(0);
@@ -137,6 +149,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     let saved: readonly AgentTranscriptItem[] = NO_ITEMS;
     let version: string | undefined;
     return startRoomPoll(POLL_MS.working, async (signal) => {
+      const revision = controlRevision.current;
       const payload: Record<string, unknown> = {
         threadId: params.threadId,
         taskId: params.taskId,
@@ -160,14 +173,19 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       if (!result.unchanged) saved = result.items ?? NO_ITEMS;
       const next = withWriting(saved, result.writing);
       setTranscript(next);
-      setControllable(result.controllable);
+      // An older poll can finish after a control request. Keep its transcript, not its settings.
+      if (revision === controlRevision.current) {
+        setAuthority({ controllable: result.controllable, ...(result.control ? { control: result.control } : {}) });
+        if (!result.controllable || !result.control?.canSetModel) setSettingsOpen(false);
+      }
       setFailed(false);
-      return agentTurnOpen(next) ? POLL_MS.working : POLL_MS.waiting;
+      return (isAgentControlWorking(result.control) ?? agentTurnOpen(next)) ? POLL_MS.working : POLL_MS.waiting;
     });
   }, [focused, environmentId, params.threadId, params.taskId, params.cwd, sent]);
 
   const items = transcript ?? NO_ITEMS;
-  const live = transcript !== null && (params.live === true || sent > 0) && agentTurnOpen(items);
+  const live = isAgentControlWorking(control)
+    ?? (transcript !== null && (params.live === true || sent > 0) && agentTurnOpen(items));
   const { visibleTurnItems, runs, launches } = useMemo(
     () => agentTurnItems(items, { taskId: params.taskId, threadId: params.threadId }),
     [items, params.taskId, params.threadId],
@@ -195,9 +213,17 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   // The composer belongs to a thread. The agent's is the lead's, under the agent's name and model,
   // so the bar, the model chip and the folder read as the agent's own.
   const runtime = useRemoteEnvironmentRuntime(environmentId);
-  const serverConfig = runtime?.serverConfig ?? null;
+  const workspace = serverConfigForCwd(runtime?.serverConfig ?? null, params.cwd ?? null);
   const lead = useThreadShell(scopeThreadRef(environmentId, params.threadId as ThreadId));
-  const rubatoInstance = serverConfig?.providers.find((provider) => provider.driver === RUBATO_DRIVER)?.instanceId;
+  const rubatoInstance = workspace?.providers.find((provider) =>
+    provider.driver === RUBATO_DRIVER && provider.instanceId === lead?.modelSelection.instanceId,
+  )?.instanceId ?? workspace?.providers.find((provider) => provider.driver === RUBATO_DRIVER)?.instanceId;
+  const serverConfig = useMemo(
+    () => agentModelConfig(workspace, rubatoInstance, control?.runner),
+    [workspace, rubatoInstance, control?.runner],
+  );
+  const model = control ? normalizeAgentModelForRunner(control.model, control.runner) ?? control.model : params.model;
+  const effort = control ? control.effort : params.effort;
   const agentThread: EnvironmentThreadShell | null = lead
     ? {
         ...lead,
@@ -205,21 +231,53 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
         title: params.title,
         modelSelection: {
           instanceId: rubatoInstance ?? lead.modelSelection.instanceId,
-          model: params.model ?? lead.modelSelection.model,
+          model: model ?? lead.modelSelection.model,
+          ...(effort ? { options: [{ id: "reasoningEffort", value: effort }] } : {}),
         },
         pullRequests: [],
       }
     : null;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canSetModel = canOperate && controllable === true && control?.canSetModel === true && !!rubatoInstance;
   const draftKey = `rubato-agent:${params.environmentId}:${params.taskId}`;
-  const target = { threadId: params.threadId, taskId: params.taskId };
+  const target = { threadId: params.threadId, cwd: params.cwd, taskId: params.taskId };
   const failAlert = (title: string, error: unknown) =>
     Dialog.alert(title, error instanceof Error ? error.message : String(error));
+  const applyControl = (next: AgentControlState | undefined) => {
+    if (!next) return;
+    controlRevision.current++;
+    setAuthority({ controllable: next.controllable, control: next });
+    if (!next.controllable || !next.canSetModel) setSettingsOpen(false);
+  };
+  const switchModel = async (choice: string, requestedEffort?: string, allowedEfforts?: readonly string[]) => {
+    if (!control || !canSetModel || switching) return;
+    const model = normalizeAgentModelForRunner(choice, control.runner);
+    if (!model) return;
+    const effort = clampAgentEffortForModel(model, requestedEffort, allowedEfforts);
+    setSwitching(true);
+    try {
+      const result = await postRubato<{
+        model: string; effort?: string; pending?: boolean; control?: AgentControlState;
+      }>(environmentId, AGENTS_ROUTE, "setModel", { ...target, model, effort });
+      const { runner, status, controllable, canSetModel } = control;
+      applyControl(result.control ?? (result.pending
+        ? { ...control, pendingModel: result.model, ...(result.effort ? { pendingEffort: result.effort } : {}) }
+        : { runner, status, controllable, canSetModel, model: result.model, ...(result.effort ? { effort: result.effort } : {}) }));
+      if (result.pending) {
+        Dialog.alert(l("모델 변경 대기 중", "Model change pending"), sessionModelLabel(result.model, result.effort));
+      }
+    } catch (error) {
+      failAlert(l("모델을 변경하지 못했어", "Could not change model"), error);
+    } finally {
+      setSwitching(false);
+    }
+  };
   const sendToAgent = async (): Promise<MessageId | null> => {
     const message = getComposerDraftSnapshot(draftKey).text.trim();
     if (!message) return null;
     try {
-      await postRubato(environmentId, AGENTS_ROUTE, "send", { ...target, message });
+      const result = await postRubato<{ control?: AgentControlState }>(environmentId, AGENTS_ROUTE, "send", { ...target, message });
+      applyControl(result.control);
     } catch (error) {
       failAlert(l("에이전트에게 보내지 못했어", "Could not send to the agent"), error);
       return null;
@@ -229,8 +287,11 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     return MessageId.make(`rubato-agent-send:${params.taskId}:${Date.now()}`);
   };
   const stopAgent = () => {
-    void postRubato(environmentId, AGENTS_ROUTE, "stop", target).then(
-      () => setSent((count) => count + 1),
+    void postRubato<{ control?: AgentControlState }>(environmentId, AGENTS_ROUTE, "stop", target).then(
+      (result) => {
+        applyControl(result.control);
+        setSent((count) => count + 1);
+      },
       (error: unknown) => failAlert(l("에이전트를 멈추지 못했어", "Could not stop the agent"), error),
     );
   };
@@ -241,17 +302,23 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const listRef = useRef<LegendListRef | null>(null);
   const freeze = useSharedValue(false);
   const composerBottomInset = useComposerBottomInset();
-  const [composerHeight, setComposerHeight] = useState(0);
-  const contentInsetEndAdjustment = useSharedValue(0);
-  const onComposerLayout = (event: LayoutChangeEvent) => {
-    const height = event.nativeEvent.layout.height;
-    contentInsetEndAdjustment.set(height);
-    setComposerHeight(height);
+  const bottom = controllable === false ? "notice" : controllable && agentThread ? "composer" : null;
+  const [measurement, setMeasurement] = useState<{ kind: typeof bottom; height: number } | null>(null);
+  const bottomChromeHeight = measurement?.kind === bottom ? measurement.height : 0;
+  const onBottomLayout = (event: LayoutChangeEvent) => {
+    setMeasurement({ kind: bottom, height: event.nativeEvent.layout.height });
   };
+  // The placeholder uses a React prop; the scrolling list reads the same inset on the UI thread.
+  const effectiveBottomInset = Math.max(bottomChromeHeight, composerBottomInset) + FEED_END_GAP;
+  const contentInsetEndAdjustment = useSharedValue(Math.max(composerBottomInset, 0) + FEED_END_GAP);
+  useEffect(() => {
+    if (measurement && measurement.kind !== bottom) setMeasurement(null);
+    contentInsetEndAdjustment.set(effectiveBottomInset);
+  }, [bottom, measurement, contentInsetEndAdjustment, effectiveBottomInset]);
   const popoverHeight = useSharedValue(0);
-  const subtitle = live
-    ? l("작업 중", "Working")
-    : [params.model, serverConfig?.environment.label].filter(Boolean).join(" · ");
+  const subtitle = [
+    sessionModelLabel(model, effort), serverConfig?.environment.label, live ? l("작업 중", "Working") : null,
+  ].filter(Boolean).join(" · ");
 
   return (
     <View className="flex-1 bg-screen">
@@ -275,11 +342,26 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
           anchorMessageId={null}
           contentInsetEndAdjustment={contentInsetEndAdjustment}
           keyboardOffset={composerBottomInset}
-          contentBottomInset={composerHeight + FEED_END_GAP}
+          contentBottomInset={effectiveBottomInset}
           usesAutomaticContentInsets={NATIVE_LIQUID_GLASS_SUPPORTED}
         />
       </NestedAgentCardContext.Provider>
-      {agentThread && !params.nested ? (
+      {bottom === "notice" ? (
+        <View
+          onLayout={onBottomLayout}
+          className="absolute inset-x-0 bottom-0 border-border bg-screen"
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: Math.max(composerBottomInset, 12),
+          }}
+        >
+          <Text className="text-[13px] leading-[17px] text-foreground-muted">
+            {l("이 에이전트를 시작한 대화가 종료돼 기록만 볼 수 있어.", "The conversation that started this agent has ended; read only.")}
+          </Text>
+        </View>
+      ) : bottom === "composer" && agentThread ? (
         <KeyboardStickyView
           pointerEvents="box-none"
           style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
@@ -287,7 +369,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
         >
           <ComposerPopoverHost hidden={false} popoverHeight={popoverHeight}>
             <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}>
-              <View onLayout={onComposerLayout}>
+              <View onLayout={onBottomLayout}>
                 <ThreadComposer
                   canOperateThread={canOperate}
                   placeholder={l("에이전트에게 말하기", "Message the agent")}
@@ -299,14 +381,9 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
                   queueCount={0}
                   activeThreadBusy={false}
                   redirectsApproval={false}
-                  canStopThread={live && controllable === true}
+                  canStopThread={live}
                   environmentId={environmentId}
                   projectCwd={params.cwd ?? null}
-                  sendBlockedReason={
-                    controllable === false
-                      ? l("이 에이전트를 띄운 대화가 꺼져 있어 기록만 볼 수 있어", "Its conversation is not running; read only")
-                      : null
-                  }
                   draftKey={draftKey}
                   followUpBehavior="steer"
                   canSteerActiveTurn={false}
@@ -328,12 +405,26 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
                   onSendMessage={sendToAgent}
                   onShowUsageLimits={() => undefined}
                   canSwitchProvider={false}
-                  onOpenSettings={() => undefined}
+                  onOpenSettings={canSetModel ? () => {
+                    Keyboard.dismiss();
+                    setSettingsOpen(true);
+                  } : null}
                 />
               </View>
             </View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {settingsOpen && canSetModel && control && agentThread ? (
+        <AgentModelSheet
+          config={serverConfig}
+          projectId={agentThread.projectId}
+          selection={agentThread.modelSelection}
+          control={control}
+          busy={switching}
+          onClose={() => setSettingsOpen(false)}
+          onPick={switchModel}
+        />
       ) : null}
     </View>
   );

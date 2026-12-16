@@ -1,6 +1,15 @@
 import type { AgentSessionEvent, SessionEntry } from "@earendil-works/pi-coding-agent"
 import type { RunnerOutcome } from "./in-process/child-handle"
 
+export type ChildSetModelInput = { readonly model: string; readonly effort?: string }
+export type ChildSetModelResult = ChildSetModelInput & { readonly pending?: boolean }
+
+export type ChildModelControl = {
+  setModel?(input: ChildSetModelInput): Promise<ChildSetModelResult>
+  pendingModel?(): ChildSetModelInput | undefined
+  onDeferredModelApplied?(listener: (applied: ChildSetModelResult) => void): () => void
+}
+
 export type RpcSwitchSessionResult = { readonly cancelled: boolean }
 
 export type RpcEntriesResult = {
@@ -98,7 +107,7 @@ export type ChildTurnFacts = {
   readonly awaiting?: readonly ChildAwaitedWake[]
 }
 
-export type RpcChildHandle = ChildHandle & {
+export type RpcChildHandle = ChildHandle & ChildModelControl & {
   readonly spawnSpec?: RpcSpawnSpec
   // Whether a turn the parent tracks is still going. False once it settles, and on a reattached handle
   // until something starts a tracked turn.

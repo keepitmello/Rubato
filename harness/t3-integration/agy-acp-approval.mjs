@@ -101,6 +101,7 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
   };
   const pending = new Map(), turnIds = new Map(), origins = new Map();
   const formQueue = [];
+  let notes = [];
   const write = (stream, value) => stream.write(`${JSON.stringify(value)}\n`);
   const startForm = (entry) => {
     const { turnId, sessionId, message, requestedSchema, res } = entry;
@@ -150,16 +151,29 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       res.end(JSON.stringify(origins.get(turnIds.keys().next().value) ?? null));
       return;
     }
-    if (req.url !== '/form' || req.method !== 'POST') return reject(403);
-    if (turnIds.size !== 1) return reject(409);
-    const [turnId, sessionId] = turnIds.entries().next().value;
+    const isNote = req.url === '/note';
+    if ((!isNote && req.url !== '/form') || req.method !== 'POST') return reject(403);
+    if (!isNote && turnIds.size !== 1) return reject(409);
+    const [turnId, sessionId] = turnIds.entries().next().value ?? [];
     try {
-      let body = '';
+      const chunks = [];
+      let bytes = 0;
       for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 128 * 1024) return reject(413);
+        bytes += chunk.length;
+        if (bytes > 128 * 1024) return reject(413);
+        chunks.push(chunk);
       }
-      const { message, requestedSchema } = JSON.parse(body);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (isNote) {
+        const { text, threadId } = body;
+        if (typeof text !== 'string' || !text.trim() ||
+            (threadId !== undefined && (typeof threadId !== 'string' || !threadId.trim()))) return reject(400);
+        notes.push({ text, threadId });
+        if (notes.length > 20) notes.shift();
+        res.writeHead(204).end();
+        return;
+      }
+      const { message, requestedSchema } = body;
       if (typeof message !== 'string' || !message.trim() || message.length > 32_768 ||
           requestedSchema?.type !== 'object' || !requestedSchema.properties?.answer) return reject(400);
       if (turnIds.get(turnId) !== sessionId) return reject(409);
@@ -247,12 +261,27 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
         const meta = wire.params._meta?.rubato;
         const origin = meta?.backgroundOrigin;
         if (validExternalOrigin(origin)) origins.set(wire.id, { threadId: origin.threadId, runId: origin.runId });
+        // A note must never start or steer a turn. Only piggyback on a real client prompt.
+        const { prompt } = wire.params;
+        const queued = [];
+        if (notes.length && (Array.isArray(prompt) || typeof prompt === 'string')) {
+          notes = notes.filter(({ text, threadId }) => {
+            if (threadId && origin?.threadId && threadId !== origin.threadId) return true;
+            queued.push(text);
+            return false;
+          });
+          if (queued.length) {
+            wire.params.prompt = Array.isArray(prompt)
+              ? [...queued.map(text => ({ type: 'text', text })), ...prompt]
+              : [...queued, prompt].join('\n\n');
+          }
+        }
         if (meta && Object.hasOwn(meta, 'backgroundOrigin')) {
           delete meta.backgroundOrigin;
           if (!Object.keys(meta).length) delete wire.params._meta.rubato;
           if (!Object.keys(wire.params._meta).length) delete wire.params._meta;
-          line = JSON.stringify(wire);
         }
+        if (queued.length || origin !== undefined) line = JSON.stringify(wire);
       } else if (wire.method === 'session/cancel') {
         for (const [id, sid] of turnIds) if (sid === wire.params?.sessionId) cancel(id);
       }

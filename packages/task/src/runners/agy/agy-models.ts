@@ -14,6 +14,7 @@ export const AGY_AGENT_MODELS = Object.freeze([
 ] as const)
 
 const AGY_MODEL_SET = new Set<string>(AGY_AGENT_MODELS)
+export const AGY_XHIGH_SLUGS: ReadonlySet<string> = new Set(["gemini-4-neon", "gemini-4-hydrogen"])
 
 export function isAgyAgentModel(model: string | undefined): model is string {
   return typeof model === "string" && AGY_MODEL_SET.has(model.trim().toLowerCase())
@@ -21,9 +22,11 @@ export function isAgyAgentModel(model: string | undefined): model is string {
 
 export function agyModelSlug(model: string): string {
   const normalized = model.trim().toLowerCase()
-  return normalized.startsWith(`${AGY_PROVIDER_ID}/`)
-    ? normalized.slice(AGY_PROVIDER_ID.length + 1)
-    : normalized
+  return normalized.replace(/^agy\/(?:[^/]+\/)?/, "")
+}
+
+export function isAgyEffort(model: string, effort: string): boolean {
+  return ["low", "medium", "high"].includes(effort) || (effort === "xhigh" && AGY_XHIGH_SLUGS.has(agyModelSlug(model)))
 }
 
 export function resolveAgyUserHome(

@@ -148,6 +148,214 @@ function request(action, body) {
   return new Request(`http://t3/rubato/agents/${action}`, { method: 'POST', body: JSON.stringify(body) });
 }
 
+async function controlFixture(t, taskDir = 'task') {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-control-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'project');
+  const controlDir = path.join(root, 'private');
+  const stateDir = path.join(cwd, '.rubato', taskDir);
+  await mkdir(controlDir, { mode: 0o700 });
+  await mkdir(path.join(stateDir, 'tasks'), { recursive: true });
+  const canonical = await realpath(stateDir);
+  const prefix = createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+  const writeRecord = (taskId, record) => writeFile(path.join(stateDir, 'tasks', `${taskId}.json`),
+    line({ task_id: taskId, ...record }));
+  const register = async (taskId, endpoint, dir = controlDir) => {
+    const file = path.join(dir, `${prefix}-${taskId}.json`);
+    await writeFile(file, line({ version: 1, taskId, stateDir: canonical, pid: process.pid, ...endpoint }), { mode: 0o600 });
+    return file;
+  };
+  return { cwd, controlDir, stateDir, writeRecord, register };
+}
+
+async function loopback(t, handle) {
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const answer = handle(JSON.parse(raw), req);
+    res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' });
+    res.end(line(answer.body));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('the private registry scopes credentials to the canonical project and a live loopback parent', async (t) => {
+  const { cwd, stateDir, controlDir, register } = await controlFixture(t);
+  const speed = path.join(cwd, 'speed');
+  assert.equal(defaultAgentControlDir({ RUBATO_AGENT_CONTROL_DIR: ` ${controlDir} `, RUBATO_AGY_SPEED_DIR: speed }), controlDir);
+  assert.equal(defaultAgentControlDir({ RUBATO_AGY_SPEED_DIR: ` ${speed} ` }), path.join(speed, 'agent-control'));
+  assert.equal(defaultAgentControlDir({ T3CODE_HOME: ` ${cwd} ` }), path.join(cwd, 'userdata/rubato-session-state/agent-control'));
+  assert.equal(defaultAgentControlDir({}, cwd), path.join(cwd, '.rubato/t3-home/userdata/rubato-session-state/agent-control'));
+  const taskId = 'st_private';
+  const endpoint = { url: 'http://127.0.0.1:45678', token: 'Bearer private', parentSessionId: 'parent', pid: process.pid };
+  const lookup = () => readAgentControlEndpoint(controlDir, stateDir, taskId);
+  const projectFile = await register(taskId, endpoint, stateDir);
+  assert.equal(lookup(), null, 'a project-local credential must not be read');
+  if (process.platform !== 'win32') {
+    const link = path.join(controlDir, path.basename(projectFile));
+    await symlink(projectFile, link);
+    assert.equal(lookup(), null, 'the registry must not follow links into a project');
+    await rm(link);
+  }
+  for (const invalid of [
+    { version: 2 }, { taskId: 'st_other' }, { stateDir: cwd }, { url: 'http://example.org:45678' },
+    { url: `${endpoint.url}/path` }, { token: ' ' }, { pid: -1 }, { pid: 2 ** 31 - 1 },
+  ]) {
+    await register(taskId, { ...endpoint, ...invalid });
+    assert.equal(lookup(), null);
+  }
+  await register(taskId, endpoint);
+  assert.deepEqual(lookup(), endpoint);
+  assert.equal(readAgentControlEndpoint(controlDir, cwd, taskId), null);
+});
+
+test('relative and home-prefixed task.state_dir reach the same live parent outside the server cwd', async (t) => {
+  const { cwd, controlDir, stateDir, register } = await controlFixture(t, 'custom-tasks');
+  const home = path.dirname(cwd);
+  assert.notEqual(process.cwd(), cwd);
+  const taskId = 'st_custom';
+  const token = 'Bearer custom';
+  const messages = [];
+  const url = await loopback(t, (body, req) => {
+    if (req.url !== '/control' || req.headers.authorization !== token) return { status: 401 };
+    messages.push(body);
+    return { body: { kind: 'steered' } };
+  });
+  const endpoint = { url, token, pid: process.pid, parentSessionId: 'owner' };
+  await register(taskId, endpoint);
+  const service = createAgentsService({ controlDir, resolveStateDir: project => taskStateDir(project, { home }) });
+  const paths = ['.rubato/custom-tasks', '~/project/.rubato/custom-tasks'];
+  for (const configured of paths) {
+    await writeFile(path.join(cwd, '.rubato', 'rubato.jsonc'), line({ task: { state_dir: configured } }));
+    assert.equal(await taskStateDir(cwd, { home }), stateDir);
+    assert.deepEqual(readAgentControlEndpoint(controlDir, configured, taskId, { cwd, home }), endpoint);
+    assert.deepEqual(await service.handle('send', { taskId, cwd, message: configured }), { outcome: 'steered' });
+  }
+  assert.deepEqual(messages, paths.map(message => ({ action: 'send', taskId, message })));
+});
+
+for (const runner of ['pi', 'agy']) {
+  test(`${runner} ordinary and companion tasks at depths 1–3 use their own live parent for every action`, async (t) => {
+    const { cwd, controlDir, stateDir, writeRecord, register } = await controlFixture(t);
+    const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir,
+      bridge: () => assert.fail('never ask the lead while the parent endpoint is live') });
+    const model = runner === 'agy' ? 'agy/gemini-4-carbon' : 'provider/first';
+    const next = runner === 'agy' ? 'agy/gemini-4-neon' : 'provider/second';
+    const other = runner === 'agy' ? 'provider/second' : 'agy/gemini-4-neon';
+    for (const root of ['ordinary', 'companion']) {
+      for (const depth of [1, 2, 3]) {
+        const taskId = `st_${root}_${depth}`;
+        const parentSessionId = depth === 1 ? root : `${root}-owner-${depth - 1}`;
+        const token = `Bearer ${taskId}`;
+        const calls = [];
+        const state = { runner, model, effort: 'low', status: 'running', controllable: true, canSetModel: true };
+        const url = await loopback(t, (body, req) => {
+          calls.push(body);
+          if (req.method !== 'POST' || req.url !== '/control' || req.headers.authorization !== token
+              || req.headers['content-type'] !== 'application/json' || body.taskId !== taskId) return { status: 401 };
+          if (body.action === 'liveMessage') return { body: { state,
+            message: { role: 'assistant', content: [{ type: 'text', text: `${taskId} writing` }] } } };
+          if (body.action === 'setModel') {
+            if (body.model === other) return { body: { kind: 'incompatible_runner', reason: 'Wrong runner.' } };
+            state.pendingModel = body.model;
+            state.pendingEffort = body.effort;
+            return { body: { state, model: body.model, effort: body.effort, pending: true } };
+          }
+          return { body: { state, kind: { send: 'steered', stop: 'cancelled' }[body.action] } };
+        });
+        await register(taskId, { url, token, parentSessionId });
+        await writeRecord(taskId, { depth, root_session_id: root, parent_session_id: parentSessionId, model, status: 'idle' });
+        const target = { taskId, cwd };
+        const first = await service.handle('transcript', { ...target, threadId: root, live: true });
+        assert.equal(first.controllable, true);
+        assert.deepEqual(first.control, state);
+        assert.equal(first.writing?.[0].text, `${taskId} writing`);
+        assert.deepEqual(await service.handle('send', { ...target, message: '  Look here ' }), { outcome: 'steered', control: state });
+        assert.deepEqual(await service.handle('setModel', { ...target, model: ` ${next} `, effort: 'high' }),
+          { outcome: 'updated', model: next, effort: 'high', pending: true, control: state });
+        const again = await service.handle('transcript', { ...target, version: first.version });
+        assert.equal(again.unchanged, true);
+        assert.equal(again.writing, undefined);
+        assert.deepEqual(again.control, state);
+        const refused = await handleAgentsRequest(service, request('setModel', { ...target, model: other }));
+        assert.equal(refused.status, 409);
+        assert.deepEqual(await refused.json(), { error: { code: 'incompatible_runner', message: 'Wrong runner.' } });
+        assert.deepEqual(await service.handle('stop', target), { outcome: 'cancelled', control: state });
+        assert.deepEqual(calls, [
+          { taskId, action: 'liveMessage' }, { taskId, action: 'send', message: 'Look here' },
+          { taskId, action: 'setModel', model: next, effort: 'high' }, { taskId, action: 'state' },
+          { taskId, action: 'setModel', model: other }, { taskId, action: 'stop' },
+        ]);
+      }
+    }
+  });
+}
+
+test('a live lead never controls children of a dead or stale nested owner', async (t) => {
+  const { cwd, controlDir, stateDir, register, writeRecord } = await controlFixture(t);
+  const bridge = {
+    controlsAgents: () => true,
+    agentParentSessionId: () => 'lead-session',
+    controlAgent: () => assert.fail('not the lead’s child'),
+    taskControl: () => assert.fail('not the lead’s child'),
+  };
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir, bridge: () => bridge });
+  for (const [index, record] of [
+    { depth: 2 }, { parent_task_id: 'st_owner' }, { parent_session_id: 'owner-session' },
+    { parent_session_id: 'owner-session', root_session_id: 'lead-session' },
+  ].entries()) {
+    const taskId = `st_nested_${index}`;
+    const target = { taskId, cwd, threadId: 'lead-thread' };
+    await writeRecord(taskId, { ...record, model: 'agy/gemini-4-neon', resolved_model: { reasoning: 'high' }, status: 'idle' });
+    if (index > 0) {
+      const url = await loopback(t, () => ({ status: index === 1 ? 401 : 404 }));
+      await register(taskId, { url, token: 'stale', ...(index === 3 ? { pid: -1 } : {}) });
+    }
+    const result = await service.handle('transcript', { ...target, live: true });
+    assert.equal(result.controllable, false);
+    assert.deepEqual(result.control, { model: 'agy/gemini-4-neon', runner: 'agy', status: 'idle', effort: 'high',
+      controllable: false, canSetModel: false });
+    for (const action of ['send', 'stop', 'setModel']) {
+      const response = await handleAgentsRequest(service, request(action, { ...target, message: 'hello', model: 'agy/gemini-4-carbon' }));
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).error.code, 'unavailable');
+    }
+  }
+});
+
+test('connection refused on a stale owner does not route to the lead even when its task record is missing', async (t) => {
+  const { cwd, controlDir, stateDir, register } = await controlFixture(t);
+  const taskId = 'st_gone';
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await new Promise((resolve) => server.close(resolve));
+  await register(taskId, { url, token: 'stale', parentSessionId: 'owner' });
+  const service = createAgentsService({ controlDir, resolveStateDir: () => stateDir,
+    bridge: () => ({ controlsAgents: () => true, agentParentSessionId: () => 'lead' }) });
+  const result = await service.handle('transcript', { taskId, cwd, threadId: 'thread' });
+  assert.equal(result.controllable, false);
+});
+
+test('setModel validates the target and model and uses task_control for a legacy direct Pi child', async (t) => {
+  const { RubatoPiBridge } = await import('../src/bridge.mjs');
+  const bridge = new RubatoPiBridge({ descriptorPath: '/nonexistent/connection.json', instanceId: 'rubato' });
+  t.after(async () => { bridge.rpcConnections.clear(); await bridge.close(); });
+  const commands = [];
+  bridge.rpcConnections.add({ threadId: 't', sessionId: 's', closed: false,
+    async command(command) { commands.push(command); return { kind: 'updated', model: command.model }; } });
+  const service = createAgentsService({ bridge: () => bridge });
+  for (const invalid of [{ model: 'test/target' }, { threadId: 't', model: ' ' }, { threadId: 't', model: 2 }]) {
+    const response = await handleAgentsRequest(service, request('setModel', { taskId: 'st_x', ...invalid }));
+    assert.equal(response.status, 400);
+  }
+  assert.deepEqual(await service.handle('setModel', { taskId: 'st_x', threadId: 't', model: 'test/target' }),
+    { outcome: 'updated', model: 'test/target' });
+  assert.deepEqual(commands, [{ type: 'task_control', taskId: 'st_x', action: 'setModel', model: 'test/target' }]);
+});
+
 test('stop and send go to the thread session; a refusal comes back with its reason', async () => {
   const calls = [];
   const bridge = {
@@ -290,6 +498,34 @@ test('a child with no conversation file falls back to its record and the task lo
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('an AGY lead without a registry entry can still expose its child state and model control', async (t) => {
+  const { createAgyLeadControlServer } = await import('../agy-native-tools.mjs');
+  const { controlDir, stateDir, cwd } = await controlFixture(t);
+  const state = { model: 'agy/gemini-4-carbon', runner: 'agy', status: 'running', controllable: true, canSetModel: true };
+  const actions = [];
+  const rpcHandlers = new Map([['rubato.task.control', (body) => {
+    actions.push(body.action);
+    if (body.action === 'setModel') return { kind: 'updated', model: body.model, state: { ...state, model: body.model } };
+    return { state, message: { role: 'assistant', content: [{ type: 'text', text: 'Working' }] } };
+  }]]);
+  const server = await createAgyLeadControlServer({ extensionRunner: { extensions: [{ rpcHandlers }] } });
+  t.after(() => server.close());
+  const target = { threadId: 'agy-lead', taskId: 'st_direct', cwd };
+  writeAgyControlEndpoint(controlDir, target.threadId, server);
+  const service = createAgentsService({ bridge: () => undefined, controlDir, agyStateDir: controlDir, resolveStateDir: () => stateDir });
+  const read = await service.handle('transcript', target);
+  assert.deepEqual(read.control, state);
+  assert.equal(read.writing, undefined);
+  const live = await service.handle('transcript', { ...target, live: true });
+  assert.deepEqual(live.control, state);
+  assert.equal(live.writing[0].text, 'Working');
+  const model = 'agy/gemini-4-argon';
+  assert.deepEqual(await service.handle('setModel', { ...target, model }), { outcome: 'updated', model, control: { ...state, model } });
+  assert.deepEqual(actions, ['state', 'liveMessage', 'setModel']);
+  rpcHandlers.clear();
+  assert.equal((await service.handle('transcript', target)).controllable, true, 'an older extension still supports send/stop');
 });
 
 test('createAgentsService falls back to AGY lead control endpoint for live writing, stop, and send', async () => {

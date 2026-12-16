@@ -80,6 +80,8 @@ export type InterruptOutcome =
 
 export type CancelOptions = {
   readonly abort?: "request" | "skip"
+  // The parent's turn watch saw a resident wake that the manager could not adopt.
+  readonly activeTurn?: boolean
 }
 
 export type CancelOutcome =

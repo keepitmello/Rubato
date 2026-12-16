@@ -25,7 +25,7 @@ export function agyControlEndpointFile(stateDir, threadId) {
   return path.join(stateDir, `agy-control-${safe}.json`);
 }
 
-function pidIsAlive(pid) {
+export function pidIsAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);

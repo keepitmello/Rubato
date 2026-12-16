@@ -13,6 +13,7 @@ import { wireTaskRpcBridge } from "./task-rpc-bridge"
 import type { TeamBoardRpcBridge } from "./team-board-rpc-bridge"
 
 type EventBridgeState = {
+  readonly env?: NodeJS.ProcessEnv
   readonly reconcileTeamMailbox: () => Promise<void>
   readonly leadPollers: Pick<LeadPollerLifecycle, "tick" | "shutdown">
   readonly resumptionChannels: Pick<ResumptionChannelEmitter, "emitSessionStart" | "emitShutdown">
@@ -39,7 +40,7 @@ export function wireEventBridge(
   transitions: SessionTransitionBridge,
   state: EventBridgeState,
 ): void {
-  const taskRpc = wireTaskRpcBridge(pi, engine, ctx.idleCoordinator)
+  const taskRpc = wireTaskRpcBridge(pi, engine, ctx.idleCoordinator, state.env)
   const unsubscribeTaskSnapshots = engine.onStoreMutation(() => taskRpc.sync())
   wireReloadGuard(pi, engine.manager)
 
@@ -82,7 +83,7 @@ export function wireEventBridge(
     await tickLeadPollersBestEffort(ctx, state)
     await evaluateTeamBatchBestEffort(ctx, state)
     statusUi.scheduleSync()
-    taskRpc.attach()
+    await taskRpc.attach()
     state.teamBoard?.attach()
   })
 

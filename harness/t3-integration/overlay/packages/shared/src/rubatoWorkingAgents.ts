@@ -8,7 +8,7 @@
 export interface WorkingAgent {
   /** The agent's task id, which its thread's agent view opens. */
   readonly id: string;
-  /** The Pi session of the conversation that started it. */
+  /** The lead session whose app thread hosts this tree, including nested agents. */
   readonly hostSessionId: string;
   /** Its name in its team; null for a plain subagent. */
   readonly name: string | null;
@@ -42,6 +42,8 @@ export interface WorkingAgentBoard {
     readonly lead?: { readonly role?: string | null; readonly open?: BoardTarget | null };
     readonly members: ReadonlyArray<{
       readonly role?: string | null;
+      readonly sessionId?: string | null;
+      readonly parentSessionId?: string | null;
       readonly startedAt?: number | null;
       readonly name?: string | null;
       readonly model: string | null;
@@ -66,23 +68,35 @@ const TERMINAL_ERROR_STATUS = new Set(["failed", "error", "stopped", "cancelled"
  */
 export function workingAgentsBySession(board: WorkingAgentBoard | null): ReadonlyMap<string, readonly WorkingAgent[]> {
   const bySession = new Map<string, WorkingAgent[]>();
-  // The board is newest-first, so children usually arrive before their member. Use the
-  // member's open target, not its display name or the order of groups, to join the two.
-  const byMember = new Map<string, WorkingAgent[]>();
-  const key = (agent: WorkingAgent, id: string) => JSON.stringify([agent.cwd, agent.hostSessionId, id]);
-  for (const group of board?.groups ?? []) {
+  const groups = board?.groups ?? [];
+  // A member's group names its parent task explicitly. Deeper groups can instead
+  // name its session, and the board can return children before their parents.
+  const key = (cwd: string | null | undefined, id: string) => JSON.stringify([cwd ?? null, id]);
+  const sessionOwner = new Map<string, string>();
+  for (const group of groups) {
+    for (const node of group.members) {
+      if (node.sessionId && node.open?.agentId) sessionOwner.set(key(group.cwd, node.sessionId), node.open.agentId);
+    }
+  }
+  const roots: WorkingAgent[] = [];
+  const byParent = new Map<string, WorkingAgent[]>();
+  const nested = new Set<string>();
+  for (const group of groups) {
     const isTeam = group.kind === "team";
     if (isTeam && group.status != null && !LIVE_TEAM_STATUS.has(group.status)) continue;
-    const parent = !isTeam && group.lead?.role === "member" ? group.lead.open : null;
+    const parent = group.lead?.open;
     for (const node of group.members) {
-      const host = parent?.hostSessionId ?? node.open?.hostSessionId;
       const id = node.open?.agentId;
-      if (!host || !id || node.lifecycle !== "live") continue;
+      if (!id || node.lifecycle !== "live") continue;
       if (node.status != null && TERMINAL_ERROR_STATUS.has(node.status)) continue;
       if (!isTeam && !node.turnOpen) continue;
+      const host = node.open?.hostSessionId;
+      const parentSession = node.parentSessionId ?? host;
+      const parentId = parent?.agentId ?? (parentSession ? sessionOwner.get(key(group.cwd, parentSession)) : null);
+      if (!parentId && !host) continue;
       const agent: WorkingAgent = {
         id,
-        hostSessionId: host,
+        hostSessionId: host ?? parent?.hostSessionId ?? "",
         name: isTeam ? (node.name ?? null) : null,
         team: isTeam ? (group.name ?? "team") : null,
         model: node.model,
@@ -90,35 +104,51 @@ export function workingAgentsBySession(board: WorkingAgentBoard | null): Readonl
         cwd: group.cwd ?? null,
         working: node.turnOpen,
         ...(isTeam && node.role ? { role: node.role, task: node.task } : {}),
-        ...(parent ? { task: node.task, startedAt: node.startedAt ?? null } : {}),
+        ...(parentId ? { task: node.task, startedAt: node.startedAt ?? null } : {}),
       };
-      if (parent?.agentId) {
-        const memberKey = key(agent, parent.agentId);
-        const children = byMember.get(memberKey) ?? [];
-        if (!children.some((child) => child.id === id)) children.push(agent);
-        byMember.set(memberKey, children);
-        continue;
-      }
-      const list = bySession.get(host);
-      if (list) list.push(agent);
-      else bySession.set(host, [agent]);
+      if (parentId) {
+        const parentKey = key(group.cwd, parentId);
+        const children = byParent.get(parentKey) ?? [];
+        children.push(agent);
+        byParent.set(parentKey, children);
+        nested.add(key(group.cwd, id));
+      } else roots.push(agent);
     }
   }
-  if (byMember.size) {
-    for (const [session, agents] of bySession) {
-      bySession.set(session, agents.map((agent) => {
-        const children = agent.team !== null ? byMember.get(key(agent, agent.id)) : undefined;
-        return children ? { ...agent, children } : agent;
-      }));
+  const seen = new Set<string>();
+  function attach(agent: WorkingAgent, hostSessionId: string): WorkingAgent | undefined {
+    const identity = key(agent.cwd, agent.id);
+    if (seen.has(identity)) return undefined;
+    seen.add(identity);
+    const children: WorkingAgent[] = [];
+    for (const child of byParent.get(identity) ?? []) {
+      const linked = attach(child, hostSessionId);
+      if (linked) children.push(linked);
     }
+    return { ...agent, hostSessionId, ...(children.length ? { children } : {}) };
+  }
+  for (const root of roots) {
+    if (root.team === null && nested.has(key(root.cwd, root.id))) continue;
+    const linked = attach(root, root.hostSessionId);
+    if (!linked) continue;
+    const list = bySession.get(root.hostSessionId) ?? [];
+    list.push(linked);
+    bySession.set(root.hostSessionId, list);
   }
   return bySession;
 }
 
 /** Resolve the current answer, not the member as it was when tapped. Once its last job
  * settles, both the heading and the rows go back to the team. */
-export function workingMember(agents: readonly WorkingAgent[], id: string | null) {
-  return id ? agents.find((agent) => agent.id === id && agent.children?.length) : undefined;
+export function workingMember(agents: readonly WorkingAgent[], id: string | null): WorkingAgent | undefined {
+  if (!id) return undefined;
+  for (const agent of agents) {
+    if (!agent.children?.length) continue;
+    if (agent.id === id) return agent;
+    const nested = workingMember(agent.children, id);
+    if (nested) return nested;
+  }
+  return undefined;
 }
 
 /** A team's members at work, or the plain subagents, as the Working section shows them together. */

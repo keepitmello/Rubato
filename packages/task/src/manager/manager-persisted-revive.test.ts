@@ -6,9 +6,10 @@ import { join } from "node:path"
 import { createTaskRecord } from "../state"
 import { createTaskRecordStore } from "../store"
 import { runTaskSend } from "../tools/control/send"
+import type { ChildSetModelInput, RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import { makeHandle, settings, type FakeHandle } from "./__fixtures__/manager-fakes"
 import { createTaskManager } from "./manager"
-import type { ManagedRunner } from "./types"
+import type { ManagedRunner, ManagedStartSpec } from "./types"
 
 const MINUTE = 60_000
 
@@ -36,11 +37,12 @@ function writeChildSession(
   return file
 }
 
-function makeManagerHarness(nowMs: number) {
+function makeManagerHarness(nowMs: number, rpcRespawnRunner?: { start(spec: RpcRunnerSpec): Promise<RpcChildHandle> }) {
   const projectDir = mkdtempSync(join(tmpdir(), "rb-persisted-revive-"))
   const store = createTaskRecordStore({ project_dir: projectDir })
   const stateDir = store.stateDir
   const resumedPaths: string[] = []
+  const resumedSpecs: ManagedStartSpec[] = []
   const followUps: string[] = []
   const handles: FakeHandle[] = []
   const inProcessRunner: ManagedRunner = {
@@ -51,6 +53,7 @@ function makeManagerHarness(nowMs: number) {
     },
     resume: async (spec, sessionPath) => {
       resumedPaths.push(sessionPath)
+      resumedSpecs.push(spec)
       const fake = makeHandle(spec.taskId)
       const origFollowUp = fake.handle.followUp
       const wrapped = {
@@ -79,6 +82,7 @@ function makeManagerHarness(nowMs: number) {
       },
     }),
     runners: { "in-process": inProcessRunner, process: inProcessRunner },
+    rpcRespawnRunner,
   })
   return {
     projectDir,
@@ -86,6 +90,7 @@ function makeManagerHarness(nowMs: number) {
     store,
     manager,
     resumedPaths,
+    resumedSpecs,
     followUps,
     handles,
     cleanup: () => rmSync(projectDir, { recursive: true, force: true }),
@@ -93,6 +98,94 @@ function makeManagerHarness(nowMs: number) {
 }
 
 describe("AgentSend resume for cancelled, idle/disposed, and suspended children with cold-cache guard", () => {
+  test("the saved RPC selection is restored after switch_session and before AgentSend", async () => {
+    const calls: unknown[] = []
+    const target = { model: "openai/new", effort: "medium" }
+    const now = Date.now()
+    const h = makeManagerHarness(now, {
+      async start(spec) {
+        calls.push({ model: spec.model, effort: spec.variant })
+        return {
+          ...makeHandle(spec.task_id).handle,
+          async switchSession() { calls.push("switch"); return { cancelled: false } },
+          async setModel(input: ChildSetModelInput) { calls.push(input); return input },
+          async followUp(message: string) { calls.push(message) },
+          async waitForIdle() {}, async terminate() {}, lastSeen: () => undefined,
+          exitOutcome: () => undefined, waitForExit: () => new Promise(() => {}),
+        } as RpcChildHandle
+      },
+    })
+    try {
+      const base = createTaskRecord({
+        parent_session_id: "owner", root_session_id: "lead", depth: 2, execution_mode: "process",
+        model: "anthropic/old", notify_on_terminal: false,
+      })
+      h.store.save({
+        ...base, status: "completed", residency_state: "evicted",
+        spawn_spec: { version: 1, cwd: h.projectDir, prompt: "original review" },
+      })
+      writeChildSession(h.stateDir, base.task_id, { at: now, provider: "anthropic", model: "old", cacheRead: 0 })
+      expect((await h.manager.setChildModel(base.task_id, target, "owner")).kind).toBe("updated")
+      const sent = await runTaskSend(h.manager, { agentId: base.task_id, message: "continue" }, "owner")
+      expect(sent.details.kind).toBe("revived")
+      expect(calls).toEqual([target, "switch", target, "continue"])
+    } finally { h.cleanup() }
+  })
+
+  test("an evicted Pi child's updated model and effort survive reload and reach the next AgentSend", async () => {
+    const now = Date.now()
+    const h = makeManagerHarness(now)
+    try {
+      const base = createTaskRecord({
+        parent_session_id: "owner", root_session_id: "lead", depth: 2, execution_mode: "in-process",
+        model: "anthropic/old", notify_on_terminal: false,
+      })
+      h.store.save({
+        ...base, status: "completed", residency_state: "evicted",
+        spawn_spec: { version: 1, cwd: h.projectDir, prompt: "original review" },
+      })
+      writeChildSession(h.stateDir, base.task_id, { at: now, provider: "anthropic", model: "old", cacheRead: 0 })
+      const target = { model: "openai/new", effort: "high" }
+      expect((await h.manager.setChildModel(base.task_id, target, "lead")).kind).toBe("not_found")
+      expect((await h.manager.setChildModel(base.task_id, { model: "agy/main/gemini-4-neon" }, "owner")).kind).toBe("incompatible_runner")
+      expect(await h.manager.setChildModel(base.task_id, target, "owner")).toEqual({ kind: "updated", task_id: base.task_id, ...target })
+      expect(h.resumedSpecs).toHaveLength(0)
+      const resolved = {
+        provider: "openai", model_id: "new", display: target.model, source: "explicit", effortSource: "explicit",
+        reasoning: target.effort, reasoning_effort: target.effort, variant: target.effort,
+      } as const
+      expect(h.store.load(base.task_id)?.resolved_model).toEqual(resolved)
+      const sent = await runTaskSend(h.manager, { agentId: base.task_id, message: "continue" }, "owner")
+      expect(sent.details.kind).toBe("revived")
+      expect(h.resumedSpecs[0]).toMatchObject({ model: target.model, resolvedModel: resolved, variant: target.effort })
+      expect(h.followUps).toEqual(["continue"])
+    } finally { h.cleanup() }
+  })
+
+  test("a live handle serializes changes and a nonresident AGY child cannot be retargeted", async () => {
+    const h = makeManagerHarness(Date.now())
+    try {
+      const started = await h.manager.start({ parent_session_id: "owner", depth: 1, prompt: "work" })
+      if (started.kind !== "started") throw new Error("child missing")
+      const taskId = started.task_id
+      const handle = h.manager.getResidentHandle(taskId)!
+      const calls: string[] = []
+      handle.setModel = async (input) => {
+        calls.push(`start:${input.model}`)
+        await Promise.resolve()
+        calls.push(`end:${input.model}`)
+        return input
+      }
+      await Promise.all(["test/one", "test/two"].map((model) => h.manager.setChildModel(taskId, { model }, "owner")))
+      expect(calls).toEqual(["start:test/one", "end:test/one", "start:test/two", "end:test/two"])
+      expect(h.manager.get(taskId)?.model).toBe("test/two")
+      h.manager.forget(taskId)
+      h.store.mutate(taskId, (record) => ({ ...record, status: "completed", residency_state: "evicted", model: "agy/gemini-4-neon" }))
+      expect((await h.manager.setChildModel(taskId, { model: "agy/gemini-4-carbon" }, "owner")).kind).toBe("unavailable")
+      expect((await h.manager.setChildModel(taskId, { model: "test/one" }, "owner")).kind).toBe("incompatible_runner")
+    } finally { h.cleanup() }
+  })
+
   test("#given a cancelled disposed child with a warm persisted session #when AgentSend is called #then it resumes immediately without warning", async () => {
     const now = Date.parse("2026-12-06T08:00:00Z")
     const h = makeManagerHarness(now)

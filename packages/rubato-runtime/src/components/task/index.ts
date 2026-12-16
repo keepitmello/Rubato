@@ -165,6 +165,7 @@ export function createTaskComponent(options: TaskComponentOptions = {}): RubatoC
       const teamBoard = memberProcess ? undefined : wireTeamBoardRpcBridge(pi, ctx, engine, teamTools)
 
       wireEventBridge(pi, ctx, engine, statusUi, transitions, {
+        env: options.env,
         reconcileTeamMailbox: teamTools.reconcileTeamMailbox,
         leadPollers: teamTools.leadPollers,
         resumptionChannels,

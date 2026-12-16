@@ -62,6 +62,14 @@ describe("RubatoPanelComposer", () => {
     expect(disabledButton(html, "Submit message")).toBe(false);
   });
 
+  it("keeps the agent controls and hint beside the primary action", () => {
+    const html = renderToStaticMarkup(
+      <RubatoPanelComposer {...base} value="next" hint="Parent note"
+        controls={<button type="button">Change model</button>} />,
+    );
+    expect(html).toMatch(/Change model.*Parent note.*Submit message/);
+  });
+
   it("while the conversation runs it offers Stop, and the steer arrow beside it once the draft can go", () => {
     const stop = () => undefined;
     const held = renderToStaticMarkup(
