@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, test } from "bun:test"
 
+import { AGY_TRANSCRIPT_FILE, createAgyTranscript } from "../runners/agy/agy-transcript"
 import { COLD_SEND_TOKENS } from "../steering/cold-cache"
 import { childSessionDir } from "../tools/output/transcript/session-dir"
 import { formatTeamColdCacheWarning, inspectTeamMemberColdCache, TeamColdCacheError } from "./cold-cache-guard"
@@ -168,6 +169,30 @@ describe("inspectTeamMemberColdCache", () => {
         nowMs: baseTime + 90 * MINUTE,
       }),
     ).toBeUndefined()
+  })
+
+  test("AGY team mail uses the current ACP session's usage, not an old turn after compaction or restart", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "rb-team-cold-"))
+    cleanupRoots.push(stateDir)
+    const taskId = "st_00000001"
+    const file = join(stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
+    const transcript = createAgyTranscript(file, { sessionId: "first", cwd: stateDir })
+    const inspect = () => inspectTeamMemberColdCache({
+      stateDir, taskId, memberName: "alpha", status: "completed", model: "agy/gemini-4-neon", nowMs: Date.now(),
+    })
+
+    transcript.usage(125_000, 1_048_576)
+    transcript.text("Done")
+    transcript.endTurn("stop")
+    expect(inspect()).toMatchObject({ cacheState: "unknown", contextTokens: 125_000 })
+    transcript.resetContext()
+    expect(inspect()).toBeUndefined()
+    transcript.usage(COLD_SEND_TOKENS, 1_048_576)
+    expect(inspect()).toBeUndefined()
+    transcript.usage(COLD_SEND_TOKENS + 1, 1_048_576)
+    expect(inspect()?.contextTokens).toBe(COLD_SEND_TOKENS + 1)
+    createAgyTranscript(file, { sessionId: "second", cwd: stateDir })
+    expect(inspect()).toBeUndefined()
   })
 
   test("#given an opaque provider >100k session #when inspected #then returns unknown cache entry", () => {
