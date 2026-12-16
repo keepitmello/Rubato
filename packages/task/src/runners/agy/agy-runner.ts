@@ -253,6 +253,7 @@ async function createChildControlServer(
       readonly text: string
     }) => Promise<void>
     readonly onAwaiting: (items: readonly ChildAwaitedWake[], pendingCount: number, watchingCount: number) => void
+    readonly onMedia: (prompt: JsonRpcRecord[]) => Promise<boolean>
     readonly onNote: (text: string) => void
   },
 ): Promise<{
@@ -279,10 +280,12 @@ async function createChildControlServer(
   }
   const readJsonBody = async (req: import("node:http").IncomingMessage, maxBytes: number): Promise<unknown> => {
     let body = ""
+    let bytes = 0
     req.setEncoding("utf8")
     for await (const chunk of req) {
+      bytes += Buffer.byteLength(chunk, "utf8")
+      if (bytes > maxBytes) throw new Error("payload_too_large")
       body += chunk
-      if (Buffer.byteLength(body, "utf8") > maxBytes) throw new Error("payload_too_large")
     }
     return body.trim() ? JSON.parse(body) : {}
   }
@@ -313,6 +316,22 @@ async function createChildControlServer(
         }
       }
       res.writeHead(204)
+      res.end()
+      return
+    }
+    if (req.url === "/media") {
+      try {
+        // A 12 MiB read expands to 16 MiB of base64 plus the ACP envelope.
+        const prompt = await readJsonBody(req, 17 * 1024 * 1024)
+        if (!Array.isArray(prompt) || prompt.length < 2 || prompt[0]?.type !== "text" ||
+            !prompt.slice(1).every(block => isRecord(block) && ["audio", "resource", "image"].includes(String(block.type)))) {
+          res.writeHead(400)
+        } else {
+          res.writeHead(await handlers.onMedia(prompt) ? 204 : 409)
+        }
+      } catch (error) {
+        res.writeHead(error instanceof Error && error.message === "payload_too_large" ? 413 : 500)
+      }
       res.end()
       return
     }
@@ -471,6 +490,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #released = false
   #currentOutcome: Promise<RunnerOutcome> | undefined
   #steeredPrompts: Promise<unknown>[] = []
+  #latestPrompt?: Promise<unknown>
   #inboxPoller: AgyMemberInboxPoller | undefined
   #transcript: AgyTranscript | undefined
   readonly #toolNames = new Map<string, string>()
@@ -690,11 +710,13 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   // Synchronously validate and write the prompt frame so transport/write failures
   // reject immediately before any wake or inbox delivery is acknowledged.
   #sendPromptRequest(
-    promptText: string,
+    promptText: string | JsonRpcRecord[],
     options: { readonly recordInTranscript?: boolean } = {},
   ): Promise<unknown> {
     this.#assertTransportOpen()
-    const text = this.#parentNotes.length ? [...this.#parentNotes, promptText].join("\n\n") : promptText
+    const prompt = typeof promptText === "string"
+      ? [{ type: "text", text: [...this.#parentNotes, promptText].join("\n\n") }]
+      : promptText
     const id = this.#nextId++
     this.#write({
       jsonrpc: "2.0",
@@ -702,14 +724,17 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       method: "session/prompt",
       params: {
         sessionId: this.sessionId,
-        prompt: [{ type: "text", text }],
+        prompt,
       },
     })
-    this.#parentNotes.length = 0
-    if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
-    return new Promise((resolve, reject) => {
+    if (typeof promptText === "string") {
+      this.#parentNotes.length = 0
+      if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
+    }
+    this.#latestPrompt = new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
     })
+    return this.#latestPrompt
   }
 
   notify(method: string, params: Record<string, unknown>): void {
@@ -1136,7 +1161,25 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.startTurn(text, { tracked: true, ...options })
       return
     }
-    const next = this.#sendPromptRequest(text, options)
+    this.#queueSteer(this.#sendPromptRequest(text, options))
+  }
+
+  async deliverToolMedia(prompt: JsonRpcRecord[]): Promise<boolean> {
+    const previous = this.#latestPrompt
+    if (!this.#promptActive || this.#aborted || !previous) return false
+    this.#queueSteer(this.#sendPromptRequest(prompt))
+    // AGY resolves the previous request when it absorbs the steer. Never wait for
+    // the new request here: the model is still waiting on this very tool call.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([previous, new Promise(resolve => { timer = setTimeout(resolve, 10_000) })])
+      return true
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  #queueSteer(next: Promise<unknown>): void {
     // A later prompt may fail before an earlier one settles. The original
     // outcome above owns that failure; avoid an unhandled rejection meanwhile.
     next.catch(() => {})
@@ -1279,6 +1322,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       const effectiveChildEnv: Record<string, string> = {
         ...(spec.memberEnv ?? {}),
         RUBATO_PI_ROLE: childRole,
+        ...(isAgyAgentModel(spec.model) ? { RUBATO_AGY_MODEL: agyModelSlug(spec.model) } : {}),
         ...(isMember ? { [MEMBER_TOOLS_ONLY_ENV]: "1" } : {}),
       }
       const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
@@ -1299,6 +1343,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
               onAwaiting: (items, pendingCount, watchingCount) => {
                 liveHandle?.setAwaitingWakes(items, pendingCount, watchingCount)
               },
+              onMedia: async prompt => liveHandle?.deliverToolMedia(prompt) ?? false,
               onNote: (text) => {
                 if (!liveHandle) throw new Error("agy child handle is not ready")
                 liveHandle.queueParentNote(text)

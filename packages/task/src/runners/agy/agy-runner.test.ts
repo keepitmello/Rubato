@@ -55,6 +55,7 @@ writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({
   MCP_READY_URL: process.env.RUBATO_AGY_MCP_READY_URL ?? null,
   FILE_TOKEN_STORAGE: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
   TASK_MEMBER: process.env.RUBATO_TASK_MEMBER ?? null,
+  AGY_MODEL: process.env.RUBATO_AGY_MODEL ?? null,
   PI_ROLE: process.env.RUBATO_PI_ROLE ?? null,
   MEMBER_TOOLS_ONLY: process.env.RUBATO_MEMBER_TOOLS_ONLY ?? null,
   CHILD_WAKE_URL: process.env.RUBATO_AGY_CHILD_WAKE_URL ?? null,
@@ -358,6 +359,38 @@ test("an authenticated /note does not wake the AGY owner and prefixes exactly on
   } finally { await handle.dispose() }
 })
 
+test("tool media steers the active AGY child without waking an idle child or consuming parent notes", async () => {
+  const fake = makeFakeAgy({ delayPromptMs: 400, steerEndsPrevious: true })
+  const configDir = path.join(fake.home, ".gemini", "config")
+  mkdirSync(configDir, { recursive: true })
+  writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({
+    mcpServers: { "rubato-tools": { command: process.execPath, args: ["mcp.mjs"] } },
+  }))
+  const runner = createAgyManagedRunner({
+    env: { HOME: fake.home }, findBinary: () => fake.binPath, mcpReadyTimeoutMs: 20, mcpSettleMs: 0,
+  })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    const { CHILD_WAKE_URL, CHILD_WAKE_TOKEN } = fake.readEnv()
+    const post = (path: string, body: unknown, token = CHILD_WAKE_TOKEN) => fetch(new URL(path, CHILD_WAKE_URL), {
+      method: "POST", headers: { authorization: token }, body: JSON.stringify(body),
+    })
+    const media = [{ type: "text", text: "tool output" }, { type: "audio", mimeType: "audio/ogg", data: "A".repeat(200_000) }]
+    expect((await post("/media", media, "bad")).status).toBe(403)
+    expect((await post("/media", [media[0]])).status).toBe(400)
+    expect((await post("/note", { text: "pending note" })).status).toBe(204)
+    expect((await post("/media", media)).status).toBe(204)
+    expect((await handle.waitForOutcome()).status).toBe("completed")
+    expect((await post("/media", media)).status).toBe(409)
+    await handle.followUp("next")
+    await handle.waitForOutcome()
+    const prompts = fake.readLogs().filter(line => line.method === "session/prompt")
+    expect(prompts).toHaveLength(3)
+    expect(prompts[1].params.prompt).toEqual(media)
+    expect(prompts[2].params.prompt[0].text).toBe("pending note\n\nnext")
+  } finally { await handle.dispose() }
+})
+
 test("a live steer keeps the original outcome pending until all steered prompts finish", async () => {
   const fake = makeFakeAgy({ delayPromptMs: 500, steerEndsPrevious: true })
   const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
@@ -590,6 +623,7 @@ describe("createAgyManagedRunner", () => {
     const handle = await runner.start(
       makeSpec(fake.cwd, {
         taskId: "team-member-1",
+        model: AGY_AGENT_MODELS[1],
         memberEnv: {
           RUBATO_TASK_MEMBER: "team-1::verifier",
           RUBATO_PI_ROLE: "verifier",
@@ -601,6 +635,8 @@ describe("createAgyManagedRunner", () => {
 
     const envCaptured = fake.readEnv()
     expect(envCaptured.TASK_MEMBER).toBe("team-1::verifier")
+    const modelSlug = AGY_AGENT_MODELS[1].split("/")[1]
+    expect(envCaptured.AGY_MODEL).toBe(modelSlug)
     expect(envCaptured.PI_ROLE).toBe("verifier")
 
     const log = fake.readLogs()
@@ -612,6 +648,7 @@ describe("createAgyManagedRunner", () => {
     expect(mcpServer.env).toEqual(
       expect.arrayContaining([
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+        { name: "RUBATO_AGY_MODEL", value: modelSlug },
         { name: "RUBATO_TASK_MEMBER", value: "team-1::verifier" },
         { name: "RUBATO_PI_ROLE", value: "verifier" },
         { name: "RUBATO_MEMBER_TOOLS_ONLY", value: "1" },
@@ -679,6 +716,7 @@ describe("createAgyManagedRunner", () => {
     expect(mcp?.args).toEqual(["mcp.mjs"])
     expect((mcp?.env as Array<{ name: string }>).map((entry) => entry.name)).toEqual([
       "RUBATO_PI_ROLE",
+      "RUBATO_AGY_MODEL",
       "RUBATO_AGY_CHILD_WAKE_URL",
       "RUBATO_AGY_CHILD_WAKE_TOKEN",
       "RUBATO_AGY_CHILD_AWAITING_URL",

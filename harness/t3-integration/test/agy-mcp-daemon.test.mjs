@@ -33,6 +33,7 @@ test("sanitizeDaemonEnv strips every session/thread/member/child-wake variable",
     T3CODE_THREAD_ID: "thread-123",
     T3CODE_PROJECT_ID: "proj-1",
     RUBATO_AGY_WORKSPACE: "/tmp/ws-a",
+    RUBATO_AGY_MODEL: "gemini-4-neon",
     RUBATO_AGY_APPROVAL_URL: "http://127.0.0.1:4444/form",
     RUBATO_AGY_APPROVAL_TOKEN: "Bearer secret",
     RUBATO_AGY_CHILD_WAKE_URL: "http://127.0.0.1:5555/wake",
@@ -677,6 +678,7 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
     RUBATO_TASK_MEMBER_TASK_ID: "st_12345678",
     RUBATO_TASK_TEAM_CONFIG: teamConfig,
     RUBATO_PI_ROLE: "owner",
+    RUBATO_AGY_MODEL: "gemini-4-neon",
   });
 
   await Promise.all([
@@ -725,6 +727,11 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
   ]);
   assert.match(readA.result.content[0].text, /workspace-alpha-marker/);
   assert.match(readB.result.content[0].text, /workspace-beta-marker/);
+
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF\n");
+  await writeFile(path.join(wsMember, "sample.pdf"), pdf);
+  const media = await pMember.req("tools/call", { name: "read", arguments: { path: "sample.pdf" } });
+  assert.deepEqual(media.result.content[1], { type: "image", mimeType: "application/pdf", data: pdf.toString("base64") });
 
   // Exactly one shared daemon descriptor exists in daemonDir.
   const descFiles = (await import("node:fs")).readdirSync(daemonDir).filter((f) => f.startsWith("agy-mcp-daemon-") && f.endsWith(".json"));
