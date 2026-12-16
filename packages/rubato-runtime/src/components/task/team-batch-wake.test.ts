@@ -412,3 +412,81 @@ test("all resident members completing with open board tasks wakes lead once with
   expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "already-woken" })
   expect(await listUnreadMessages(teamRunId, "lead", config)).toHaveLength(1)
 })
+
+test("live watching resident or direct user chat turn does not trigger blocked lead wake while board task is open", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-team-batch-watching-"))
+  roots.push(root)
+  const stateDir = { project_dir: root }
+  const config = TeamModeConfigSchema.parse({ base_dir: teamStorageBaseDir(stateDir) })
+  const spec = TeamSpecSchema.parse({
+    name: "single-owner-watch",
+    members: [{ name: "v5-owner", kind: "owner", model: "agy/gemini-4-neon", prompt: "fixture" }],
+  })
+  const state = await createRuntimeState(spec, "lead-session", "project", config)
+  const teamRunId = state.teamRunId
+  await transitionRuntimeState(teamRunId, (current) => ({ ...current, status: "active" }), config)
+  const runtimeDir = resolveTeamRuntimeDirs(stateDir, teamRunId).runtimeDir
+  const map = { "v5-owner": "st_00000031" }
+  await writeMemberTaskMap(runtimeDir, map)
+  const store = createTaskRecordStore(stateDir)
+  store.save({
+    ...createTaskRecord({
+      parent_session_id: "lead-session",
+      root_session_id: "lead-session",
+      depth: 1,
+      name: `team:${teamRunId}:v5-owner`,
+      execution_mode: "process",
+      model: "agy/gemini-4-neon",
+      notify_on_terminal: true,
+    }),
+    task_id: map["v5-owner"],
+    status: "completed",
+    residency_state: "resident",
+    final_response: "answered user question",
+    notification: { run_epoch: 1, notified_epoch: 1 },
+  })
+  await createTeamTask({ teamRunId, config }, {
+    subject: "Phase 4-C", description: "long GPU run", status: "in_progress", owner: "v5-owner",
+  })
+
+  let watching = 1
+  const makeWake = () => {
+    const freshStore = createTaskRecordStore(stateDir)
+    const engine = {
+      stateDir: freshStore.stateDir,
+      store: freshStore,
+      manager: {
+        get: (id: string) => freshStore.load(id) ?? undefined,
+        getResidentHandle: (id: string) => id === map["v5-owner"]
+          ? { readTurnFacts: async () => (watching > 0 ? { watching } : {}) }
+          : undefined,
+      },
+    } as unknown as TaskEngine
+    return createRuntimeTeamBatchWake({
+      engine, stateDir, config,
+      sessionId: () => "lead-session",
+      listTeams: () => listActiveTeams(config),
+    })
+  }
+
+  // Active monitor watch keeps the lead quiet even while the owner is parked between turns.
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "member-watching:v5-owner" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toEqual([])
+
+  // Direct user chat turn on the same epoch also keeps the lead quiet even after watch drops.
+  watching = 0
+  store.mutate(map["v5-owner"], (record) => ({
+    ...record,
+    notification: { ...record.notification, user_direct_epoch: record.notification.run_epoch },
+  }))
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "wait", reason: "user-direct-turn:v5-owner" })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toEqual([])
+
+  // A subsequent non-user epoch that parks without a watch and leaves board work open wakes the lead.
+  store.mutate(map["v5-owner"], (record) => ({
+    ...record,
+    notification: { ...record.notification, run_epoch: record.notification.run_epoch + 1 },
+  }))
+  expect((await makeWake().evaluate())[0]).toEqual({ kind: "blocked", teamRunId, members: ["v5-owner"] })
+  expect(await listUnreadMessages(teamRunId, "lead", config)).toHaveLength(1)
+})

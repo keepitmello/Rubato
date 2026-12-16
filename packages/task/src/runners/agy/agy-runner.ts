@@ -252,7 +252,7 @@ async function createChildControlServer(
       readonly customType: string
       readonly text: string
     }) => Promise<void>
-    readonly onAwaiting: (items: readonly ChildAwaitedWake[], pendingCount: number) => void
+    readonly onAwaiting: (items: readonly ChildAwaitedWake[], pendingCount: number, watchingCount: number) => void
     readonly onNote: (text: string) => void
   },
 ): Promise<{
@@ -369,7 +369,10 @@ async function createChildControlServer(
         const undelivered = isRecord(parsed) && typeof parsed.undelivered === "number" && Number.isFinite(parsed.undelivered) && parsed.undelivered > 0
           ? Math.floor(parsed.undelivered)
           : 0
-        handlers.onAwaiting(items, Math.max(items.length, active + undelivered))
+        const watching = isRecord(parsed) && typeof parsed.watching === "number" && Number.isFinite(parsed.watching) && parsed.watching > 0
+          ? Math.floor(parsed.watching)
+          : 0
+        handlers.onAwaiting(items, Math.max(items.length, active + undelivered), watching)
         res.writeHead(204)
         res.end()
       } catch {
@@ -476,6 +479,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #controlClose: (() => void) | undefined
   #awaitingWakes: readonly ChildAwaitedWake[] = []
   #pendingWorkCount = 0
+  #watchingCount = 0
   #holdingPendingWork = false
   #pendingWaiter: ((resolution: PendingWorkResolution) => void) | undefined
 
@@ -1044,6 +1048,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         ? { lastAssistantText: this.#lastText }
         : {}),
       ...(this.#awaitingWakes.length > 0 ? { awaiting: this.#awaitingWakes } : {}),
+      ...(this.#watchingCount > 0 ? { watching: this.#watchingCount } : {}),
     })
   }
 
@@ -1056,9 +1061,10 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#controlClose = close
   }
 
-  setAwaitingWakes(items: readonly ChildAwaitedWake[], pendingCount = items.length): void {
+  setAwaitingWakes(items: readonly ChildAwaitedWake[], pendingCount = items.length, watchingCount = 0): void {
     this.#awaitingWakes = items
     this.#pendingWorkCount = Math.max(items.length, Number.isFinite(pendingCount) ? Math.max(0, Math.floor(pendingCount)) : 0)
+    this.#watchingCount = Number.isFinite(watchingCount) ? Math.max(0, Math.floor(watchingCount)) : 0
     this.#emit({ type: "awaited_wakes_updated", awaiting: items })
     if (this.#pendingWorkCount === 0 && this.#holdingPendingWork) {
       this.#resolvePendingWaiter({ kind: "cleared" })
@@ -1290,8 +1296,8 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
                 if (!liveHandle) throw new Error("agy child handle is not ready")
                 await liveHandle.deliverBackgroundWake(text, customType)
               },
-              onAwaiting: (items, pendingCount) => {
-                liveHandle?.setAwaitingWakes(items, pendingCount)
+              onAwaiting: (items, pendingCount, watchingCount) => {
+                liveHandle?.setAwaitingWakes(items, pendingCount, watchingCount)
               },
               onNote: (text) => {
                 if (!liveHandle) throw new Error("agy child handle is not ready")

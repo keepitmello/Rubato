@@ -142,6 +142,15 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
         }
       },
     } as unknown as TaskEngine["manager"],
+    store: {
+      mutate: (taskId: string, mutation: (current: TaskRecord) => TaskRecord) => {
+        const current = records[taskId]
+        if (current === undefined) return null
+        const next = mutation(current)
+        if (next !== current) records[taskId] = next
+        return next
+      },
+    } as unknown as TaskEngine["store"],
     notifier: {
       reconcileUnnotifiedNotifications: (input: { sessionId: string; parentState: unknown }) => {
         notifyCalls.push(input)

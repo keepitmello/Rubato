@@ -284,7 +284,7 @@ describe("event-bridge native task telemetry and controls", () => {
       parent_session_id: "other-session",
       root_session_id: "other-session",
     })
-    const { pi, invokeRpc } = wireHarness("parent-session", {
+    const { pi, invokeRpc, records } = wireHarness("parent-session", {
       records: { [current.task_id]: current, [foreign.task_id]: foreign },
       withRpc: true,
     })
@@ -304,6 +304,7 @@ describe("event-bridge native task telemetry and controls", () => {
     const content = String(pi.messages[0]?.message.content)
     expect(content).toContain("st_current (Review the draft)")
     expect(content).toContain("Skip Q3, focus on Q4")
+    expect(records[current.task_id]?.notification.user_direct_epoch).toBe(current.notification.run_epoch)
   })
 
   it("#given a child writing a message #when a panel asks for it #then it gets the partial message until the message ends", async () => {

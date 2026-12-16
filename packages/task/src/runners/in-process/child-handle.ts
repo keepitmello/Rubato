@@ -1,6 +1,6 @@
 import type { CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
 import { ChildModelError, piModelTarget } from "../child-model"
-import type { ChildModelControl, ChildSetModelInput } from "../types"
+import type { ChildModelControl, ChildSetModelInput, ChildTurnFacts } from "../types"
 import type { SenpiThinkingLevel } from "../../senpi/thinking-level"
 
 type SessionModel = NonNullable<CreateAgentSessionOptions["model"]>
@@ -24,6 +24,7 @@ export type ChildExtensionRunner = {
   hasHandlers(event: string): boolean
   emit(event: ChildSessionShutdownEvent): Promise<unknown>
   pendingWork?(): Promise<ChildPendingWork>
+  requestRpc?(name: string, data?: unknown): Promise<unknown>
 }
 
 // Structural subset of senpi's AgentSession that the handle drives. The default seam returns a
@@ -86,6 +87,7 @@ export type ChildHandle = ChildModelControl & {
   subscribe(listener: ChildSessionListener): () => void
   waitForIdle(): Promise<RunnerOutcome>
   lastAssistantText(): string | undefined
+  readTurnFacts?(): Promise<ChildTurnFacts>
   dispose(): Promise<void>
 }
 
@@ -450,6 +452,20 @@ function createTrackedChildHandle(
     subscribe: (listener) => session.subscribe(listener),
     waitForIdle: () => running,
     lastAssistantText: () => session.getLastAssistantText(),
+    readTurnFacts: async () => {
+      let watching: number | undefined
+      try {
+        const res = await session.extensionRunner?.requestRpc?.("rubato.terminal.pending-work", undefined)
+        const raw = isRecord(res) ? res.watching : undefined
+        if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) watching = Math.floor(raw)
+      } catch {
+        // Extension RPC handler may be absent in lightweight/test sessions.
+      }
+      return {
+        ...(session.isIdle !== undefined ? { streaming: !session.isIdle } : {}),
+        ...(watching !== undefined ? { watching } : {}),
+      }
+    },
     dispose: async () => {
       if (disposed) return
       disposed = true
