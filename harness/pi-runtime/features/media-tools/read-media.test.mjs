@@ -336,6 +336,18 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 	assert.equal(media.parts[1].inlineData.mimeType, VIDEO_MIME_TYPE);
 	assert.deepEqual(media.parts[1].mediaResolution, { level: "MEDIA_RESOLUTION_HIGH" });
 	assert.equal(contents.length, at + 2, "nothing follows the media turn");
+
+	// A request after switching to Codex must not relabel Gemini media as images.
+	const { convertResponsesMessages } = await import(pathToFileURL(join(staged["@earendil-works/pi-ai"].dir, "dist/api/openai-responses-shared.js")).href);
+	writeFileSync(join(dir, "sample.pdf"), "%PDF-1.4\n%%EOF\n");
+	const pdf = await read.execute("call-pdf", { path: "sample.pdf" }, undefined, undefined, { cwd: dir, model });
+	const followUp = { role: "user", content: [{ type: "text", text: "Compare this PDF" }, pdf.content[1]], timestamp: 5 };
+	const switched = convertResponsesMessages(codex(), { messages: [...context.messages, followUp] }, new Set(["openai-codex"]));
+	const outputs = switched.filter((item) => item.type === "function_call_output");
+	assert.deepEqual(outputs[0].output.map((part) => part.type), ["input_text", "input_text"]);
+	assert.match(outputs[1].output[1].image_url, /^data:image\/png;/);
+	assert.deepEqual(switched.at(-1).content.map((part) => part.type), ["input_text", "input_text"]);
+	assert.deepEqual(convertMessages(model, context), contents, "switching back still sends the original video");
 });
 
 test("PDF files are returned directly as application/pdf for Gemini models and rejected for non-Gemini", async (t) => {

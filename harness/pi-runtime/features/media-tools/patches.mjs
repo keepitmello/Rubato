@@ -15,8 +15,10 @@ function replaceOnce(source, before, after, label) {
 }
 
 // Re-evaluate the destination on every request: a transcript can outlive the model that read the file.
-const OPENAI_AUDIO_PART = `import { hearsAudio } from "../../../../../rubato-features/media-tools/src/read-media/index.mjs";
-function audioInputPart(model, block) {
+const OPENAI_MEDIA_PART = `import { hearsAudio, isNonImageMediaMimeType } from "../../../../../rubato-features/media-tools/src/read-media/index.mjs";
+function nonImageInputPart(model, block) {
+    if (!/^audio\\//i.test(block.mimeType))
+        return { type: "input_text", text: "(" + block.mimeType + " omitted: not an image)" };
     if (!hearsAudio(model))
         return { type: "input_text", text: "(audio omitted: model does not support audio)" };
     return { type: "input_audio", audio_url: \`data:\${block.mimeType};base64,\${block.data}\` };
@@ -49,8 +51,8 @@ export function patchOpenAiResponsesShared(source) {
         output.push({ type: "input_text", text: sanitizeSurrogates(textResult) });
     }
     for (const image of images) {
-        if (/^audio\\//i.test(String(image.mimeType))) {
-            output.push(audioInputPart(model, image));
+        if (isNonImageMediaMimeType(image.mimeType)) {
+            output.push(nonImageInputPart(model, image));
             continue;
         }
         if (!model.input.includes("image"))
@@ -61,7 +63,7 @@ export function patchOpenAiResponsesShared(source) {
             image_url: \`data:\${image.mimeType};base64,\${image.data}\`,
         });
     }`,
-		"openai-tool-result-audio",
+		"openai-tool-result-media",
 	);
 	next = replaceOnce(
 		next,
@@ -85,8 +87,8 @@ export function patchOpenAiResponsesShared(source) {
                             text: sanitizeSurrogates(item.text),
                         };
                     }
-                    if (/^audio\\//i.test(String(item.mimeType))) {
-                        return audioInputPart(model, item);
+                    if (isNonImageMediaMimeType(item.mimeType)) {
+                        return nonImageInputPart(model, item);
                     }
                     return {
                         type: "input_image",
@@ -94,7 +96,7 @@ export function patchOpenAiResponsesShared(source) {
                         image_url: \`data:\${item.mimeType};base64,\${item.data}\`,
                     };
                 });`,
-		"openai-user-audio",
+		"openai-user-media",
 	);
 	next = replaceOnce(
 		next,
@@ -305,7 +307,7 @@ export async function processResponsesStream(openaiStream, output, stream, model
 		"    const transformedMessages = transformMessages(normalizedContext.messages, model, normalizeToolCallId, options);",
 		"transform-messages-options",
 	);
-	return OPENAI_AUDIO_PART + next;
+	return OPENAI_MEDIA_PART + next;
 }
 
 export function patchPiAiTypes(source) {
