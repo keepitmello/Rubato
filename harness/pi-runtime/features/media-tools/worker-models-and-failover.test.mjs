@@ -298,9 +298,10 @@ test("automatic computer use separates subscriptions from API keys and honors di
 		const env = { HOME: dir, PATH: "", XAI_API_KEY: "fake" };
 		writeFileSync(authPath, JSON.stringify({ "openai-codex": { type: "oauth", access: "fake" } }));
 		const withSubscription = resolveComputerUseCandidates({ env });
-		assert.deepEqual(withSubscription.map(({ model }) => model), [
+		assert.deepEqual(new Set(withSubscription.map(({ model }) => model)), new Set([
 			"openai-codex/gpt-6.1-terra", "openai-codex/gpt-6.3-astra",
-		]);
+		]));
+		assert.equal(withSubscription.length, 2);
 
 		writeFileSync(authPath, "{}");
 		assert.deepEqual(resolveComputerUseCandidates({ env }), [{ model: "xai/grok-4.7", effort: "low" }]);

@@ -267,7 +267,7 @@ test("Daybreak 파생은 틀이 없으면 조용히 넘어가지 않는다", () 
 });
 
 const injectedById = (natives) => new Map(gpt6CodexModels(natives).map((model) => [model.id, model]));
-const ALL_GPT6_INJECTED = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"];
+const ALL_GPT6_INJECTED = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"];
 
 test("GPT-6.2 Sol·Astra 는 Codex 백엔드 창과 OpenAI 가격표 값으로 주입된다", () => {
   const rows = injectedById([{ id: "gpt-6.1-sol" }, { id: "gpt-6-astra" }]);
