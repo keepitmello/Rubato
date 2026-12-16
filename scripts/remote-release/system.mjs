@@ -10,9 +10,9 @@ import { LEGACY_HUB_LABEL, HUB_PORT_MAX, HUB_PORT_MIN, MINIMUM_NODE_MAJOR, REMOT
 import { readHubServiceSpec, writeHubServiceSpec } from "./hub-service.mjs"
 import { atomicSymlink, commandString, currentRelease, ensurePrivateDirectories, fileMode, isInside, parseJsonOutput, pathExists, readJson, redact, relativeTarget, run, sha256, uuidV7, writeJsonPrivate, writePrivate } from "./lib.mjs"
 
-export function assertMacOS() {
-  if (platform() !== "darwin") throw new Error("Rubato Remote supports macOS only")
-  if (!["arm64", "x64"].includes(arch())) throw new Error(`unsupported macOS architecture: ${arch()}`)
+export function assertMacOS(hostPlatform = platform(), hostArch = arch()) {
+  if (hostPlatform !== "darwin") throw new Error("Rubato Remote supports macOS only")
+  if (!["arm64", "x64"].includes(hostArch)) throw new Error(`unsupported macOS architecture: ${hostArch}`)
 }
 
 export function assertNodeVersion(version = process.versions.node) {

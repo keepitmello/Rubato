@@ -37,13 +37,13 @@ permissions:
 
 jobs:
   stock-pi:
-    name: Stock Pi (shard ${{ matrix.shard }}/4)
+    name: Stock Pi Linux (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -101,19 +101,61 @@ jobs:
         # These exercise real child processes, PTYs and stdio servers. Four at a
         # time contend for a shared runner and fail a different one each run, so
         # the hosted job trades wall time for a deterministic result.
+        # Native senpi-pty binaries ship for darwin-arm64 and win32-x64 only, so
+        # native PTY tests run in the dedicated lightweight macos-native-pty job.
         working-directory: harness/pi-runtime
         run: |
           node ../scripts/sweep-scratch.mjs
+          mapfile -t TESTS < <(find test features -name '*.test.mjs' \
+            ! -path 'features/terminal/terminal.test.mjs' \
+            ! -path 'features/terminal/terminal-native.test.mjs' \
+            ! -path 'features/terminal/terminal-backpressure.test.mjs' \
+            ! -path 'features/tui-input/paste-pty.test.mjs' \
+            ! -path 'features/tui-input/unicode-pty.test.mjs' \
+            ! -path 'features/session-picker/session-picker.test.mjs' \
+            | LC_ALL=C sort)
           env -u NODE_OPTIONS -u NODE_COMPILE_CACHE \
             node --test \
             --test-timeout=300000 \
             --test-concurrency=1 \
-            --test-shard=${{ matrix.shard }}/4 \
-            test/*.test.mjs \
-            features/*/*.test.mjs \
-            features/*/*/*.test.mjs
+            --test-shard=${{ matrix.shard }}/3 \
+            "${TESTS[@]}"
       - name: Stock engine patch seams
         # Lives in harness/rubato-pi but reads the vendored engine installed
         # above, so this is the only lane where it can actually run.
         if: matrix.shard == 1
         run: env -u NODE_OPTIONS node --test harness/rubato-pi/test/unit/stock-boot-handoff.test.mjs
+
+  macos-native-pty:
+    name: Stock Pi macOS (native PTY)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: stock-pi-pty-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json') }}
+          restore-keys: |
+            stock-pi-pty-npm-${{ runner.os }}-
+      - name: Install runtime and server dependencies
+        run: |
+          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+      - name: Run native senpi-pty tests on macOS
+        working-directory: harness/pi-runtime
+        run: |
+          env -u NODE_OPTIONS -u NODE_COMPILE_CACHE \
+            node --test \
+            --test-timeout=180000 \
+            --test-concurrency=1 \
+            features/terminal/terminal.test.mjs \
+            features/terminal/terminal-native.test.mjs \
+            features/terminal/terminal-backpressure.test.mjs \
+            features/tui-input/paste-pty.test.mjs \
+            features/tui-input/unicode-pty.test.mjs \
+            features/session-picker/session-picker.test.mjs
