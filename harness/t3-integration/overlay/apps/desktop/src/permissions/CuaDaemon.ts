@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
 // Bringing up the Cua Driver daemon, kept apart from Electron so its decisions can be tested.
 
 export interface CuaDaemonHost {
@@ -55,4 +58,87 @@ export async function repairRegistration(lockPath: string, confirm: () => Promis
     await repair();
     return true;
   } finally { db.close(); }
+}
+
+export interface CuaAutoUpdateHost {
+  readonly appVersion: string;
+  readonly statePath: string;
+  readonly lockPath: string;
+  installed(): Promise<boolean>;
+  checkUpdate(): Promise<{ updateAvailable: boolean } | null>;
+  applyUpdate(): Promise<void>;
+  ensureRunning(): Promise<void>;
+}
+
+export type CuaAutoUpdateOutcome =
+  | "not-installed"
+  | "already-synced"
+  | "check-failed"
+  | "up-to-date"
+  | "busy"
+  | "updated"
+  | "failed";
+
+function readSyncedVersion(statePath: string): string | null {
+  try {
+    const value = readFileSync(statePath, "utf8").trim();
+    return value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSyncedVersion(statePath: string, version: string) {
+  mkdirSync(path.dirname(statePath), { recursive: true, mode: 0o700 });
+  const temp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temp, `${version}\n`, { mode: 0o600 });
+  try {
+    renameSync(temp, statePath);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+// Keep an already-installed Cua Driver up to date once per Rubato app version upgrade,
+// without installing it for users who never opted in or interrupting a live desktop job.
+export async function syncCuaDriverWithAppUpdate(host: CuaAutoUpdateHost): Promise<CuaAutoUpdateOutcome> {
+  if (!await host.installed()) return "not-installed";
+  const version = host.appVersion.trim();
+  if (version && readSyncedVersion(host.statePath) === version) {
+    await host.ensureRunning();
+    return "already-synced";
+  }
+  const check = await host.checkUpdate().catch(() => null);
+  if (!check) {
+    await host.ensureRunning();
+    return "check-failed";
+  }
+  if (!check.updateAvailable) {
+    if (version) writeSyncedVersion(host.statePath, version);
+    await host.ensureRunning();
+    return "up-to-date";
+  }
+  mkdirSync(path.dirname(host.lockPath), { recursive: true, mode: 0o700 });
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(host.lockPath);
+  let locked = false;
+  let updated = false;
+  try {
+    try {
+      db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+      locked = true;
+    } catch {
+      return "busy";
+    }
+    await host.applyUpdate();
+    updated = true;
+  } catch {
+    return "failed";
+  } finally {
+    db.close();
+    if (locked && !updated) await host.ensureRunning().catch(() => undefined);
+  }
+  if (version) writeSyncedVersion(host.statePath, version);
+  await host.ensureRunning();
+  return "updated";
 }
