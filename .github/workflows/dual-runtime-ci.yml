@@ -38,44 +38,37 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Preserve exact source revision
-        run: |
-          mkdir -p "$RUNNER_TEMP/dual-runtime-checkpoint"
-          git archive --format=tar.gz HEAD > "$RUNNER_TEMP/dual-runtime-checkpoint/source.tar.gz"
-          git rev-parse HEAD > "$RUNNER_TEMP/dual-runtime-checkpoint/REVISION"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Cache npm packages
+        uses: actions/cache@v4
         with:
-          name: dual-runtime-source
-          path: ${{ runner.temp }}/dual-runtime-checkpoint/
-          retention-days: 30
+          path: ~/.npm
+          key: dual-runtime-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'harness/companion/call-agent/package.json', 'packages/rubato-config-core/package.json') }}
+          restore-keys: |
+            dual-runtime-npm-${{ runner.os }}-
       - name: Install isolated Pi server dependencies
         # pi-server loads Rubato's engine features from harness/pi-runtime (session titles,
         # providers), so their dependencies have to be there too.
         run: |
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false
-          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts
+          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           # The companion's call-stack test loads the LiveKit adapter.
-          npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false
+          npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           # The companion dream reads the user's rubato.jsonc with config-core's parser.
-          npm --prefix packages/rubato-config-core install --workspaces=false --ignore-scripts --no-save --no-package-lock
+          npm --prefix packages/rubato-config-core install --workspaces=false --ignore-scripts --no-save --no-package-lock --no-audit --no-fund --prefer-offline
       - name: Test isolated Pi server
         run: |
           set -o pipefail
           npm --prefix harness/pi-server test --workspaces=false 2>&1 | tee "$RUNNER_TEMP/pi-server-tests.log"
       - name: Test the companion's files and keeper
         run: npm --prefix harness/companion test
-      - name: Measure synthetic Pi lifecycle control path
-        run: node harness/pi-server/scripts/measure-lifecycle.mjs | tee "$RUNNER_TEMP/pi-lifecycle-measurement.json"
-      - name: Preserve validation logs
-        if: always()
+      - name: Preserve validation logs on failure
+        if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: dual-runtime-validation
-          path: |
-            ${{ runner.temp }}/*-tests.log
-            ${{ runner.temp }}/pi-lifecycle-measurement.json
+          path: ${{ runner.temp }}/*-tests.log
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7
 
   t3-integration:
     runs-on: ubuntu-latest
@@ -98,22 +91,40 @@ jobs:
           set -o pipefail
           T3_REVISION=$(node --input-type=module -e "import fs from 'node:fs'; console.log(JSON.parse(fs.readFileSync('harness/t3-integration/upstream.json')).upstreamCommit)")
           echo "T3_SOURCE=$RUNNER_TEMP/t3-source" >> "$GITHUB_ENV"
+          echo "T3_REVISION=$T3_REVISION" >> "$GITHUB_ENV"
           git init -q "$RUNNER_TEMP/t3-source"
           git -C "$RUNNER_TEMP/t3-source" fetch -q --depth 1 https://github.com/pingdotgg/t3code.git "$T3_REVISION"
           git -C "$RUNNER_TEMP/t3-source" checkout -q FETCH_HEAD
           PNPM_SPEC=$(node -p "(require(process.argv[1]).packageManager || 'pnpm@12.26.0').split('+')[0]" "$RUNNER_TEMP/t3-source/package.json")
-          npm install --prefix "$RUNNER_TEMP/t3-tools" --no-audit "$PNPM_SPEC"
-          echo "$RUNNER_TEMP/t3-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "PNPM_SPEC=$PNPM_SPEC" >> "$GITHUB_ENV"
+          echo "PNPM_STORE_DIR=$HOME/.cache/rubato-pnpm-store" >> "$GITHUB_ENV"
           echo "$T3_REVISION" > "$RUNNER_TEMP/t3-revision.log"
+      - name: Cache T3, npm, pnpm, and bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/rubato-pnpm-store
+            ~/.cache/rubato-t3-tools
+            ~/.npm
+            ~/.bun/install/cache
+          key: t3-integration-deps-${{ runner.os }}-${{ env.T3_REVISION }}-${{ env.PNPM_SPEC }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
+          restore-keys: |
+            t3-integration-deps-${{ runner.os }}-${{ env.T3_REVISION }}-
+            t3-integration-deps-${{ runner.os }}-
       - name: Apply guarded provider integration
         run: node harness/t3-integration/apply.mjs --t3 "$T3_SOURCE"
       - name: Install actual T3 workspace dependencies
         run: |
           set -o pipefail
-          pnpm --dir "$T3_SOURCE" install --frozen-lockfile --ignore-scripts 2>&1 | tee "$RUNNER_TEMP/t3-install.log"
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false
-          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts
-          npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false
+          if [[ ! -x "$HOME/.cache/rubato-t3-tools/node_modules/.bin/pnpm" ]]; then
+            npm install --prefix "$HOME/.cache/rubato-t3-tools" --no-audit --no-fund "$PNPM_SPEC"
+          fi
+          export PATH="$HOME/.cache/rubato-t3-tools/node_modules/.bin:$PATH"
+          echo "$HOME/.cache/rubato-t3-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          pnpm --dir "$T3_SOURCE" install --frozen-lockfile --ignore-scripts --store-dir "$PNPM_STORE_DIR" 2>&1 | tee "$RUNNER_TEMP/t3-install.log"
+          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
+          npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           bun install --frozen-lockfile
       - name: Run provider and inventory integration tests
         run: |
@@ -127,11 +138,11 @@ jobs:
         run: |
           set -o pipefail
           pnpm --dir "$T3_SOURCE" --filter t3 build:bundle 2>&1 | tee "$RUNNER_TEMP/t3-server-build.log"
-      - name: Preserve T3 validation records
-        if: always()
+      - name: Preserve T3 validation records on failure
+        if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: t3-integration-validation
           path: ${{ runner.temp }}/t3-*.log
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7
