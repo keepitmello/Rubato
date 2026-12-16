@@ -19,6 +19,7 @@ import {
   agentTurnItems,
   agentTurnOpen,
   clampAgentEffortForModel,
+  hierarchyChildren,
   isAgentControlWorking,
   normalizeAgentModelForRunner,
   withWriting,
@@ -29,7 +30,7 @@ import {
 } from "@t3tools/shared/rubatoAgentTranscript";
 import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 
@@ -45,6 +46,11 @@ import { AgentModelMark } from "./AgentModelMark";
 import { agentModelConfig, AgentModelSheet } from "./AgentModelSheet";
 import { sessionModelLabel } from "./sessionModelLabel";
 import { AppBar } from "../../components/ui/AppBar";
+import { Toolbar } from "../../components/ui/Toolbar";
+import { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
+import { buildWorkFlowMenu, hierarchyAgentActive, navigateToHierarchyNode } from "./agentHierarchyMenu";
+import { agentActivity, readAgentTranscript } from "./sessionActivity";
+import { openSessionActivity } from "./sessionActivityNavigation";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildThreadFeed, createThreadFeedCache, type ThreadFeedLatestRun } from "@t3tools/client-runtime/work-log/thread-feed";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -134,6 +140,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
   const environmentId = params.environmentId as EnvironmentId;
   const [transcript, setTranscript] = useState<readonly AgentTranscriptItem[] | null>(null);
+  const [{ contextUsage, hierarchy }, setActivity] = useState(() => agentActivity());
   const [authority, setAuthority] = useState<Pick<AgentTranscript, "controllable" | "control"> | null>(null);
   const control = authority?.control;
   const controllable = authority?.controllable ?? null;
@@ -150,26 +157,16 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     let version: string | undefined;
     return startRoomPoll(POLL_MS.working, async (signal) => {
       const revision = controlRevision.current;
-      const payload: Record<string, unknown> = {
-        threadId: params.threadId,
-        taskId: params.taskId,
-        live: true,
-      };
-      if (params.cwd) payload.cwd = params.cwd;
-      if (version) payload.version = version;
       let result: AgentTranscript;
       try {
-        result = await postRubato<AgentTranscript>(
-          environmentId, AGENTS_ROUTE, "transcript",
-          payload,
-          { signal, timeoutMs: 8_000 },
-        );
+        result = await readAgentTranscript(params, version, signal);
       } catch {
         if (!signal.aborted) setFailed(true);
         return;
       }
       if (signal.aborted) return false;
       version = result.version;
+      setActivity((previous) => agentActivity(previous, result));
       if (!result.unchanged) saved = result.items ?? NO_ITEMS;
       const next = withWriting(saved, result.writing);
       setTranscript(next);
@@ -181,7 +178,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       setFailed(false);
       return (isAgentControlWorking(result.control) ?? agentTurnOpen(next)) ? POLL_MS.working : POLL_MS.waiting;
     });
-  }, [focused, environmentId, params.threadId, params.taskId, params.cwd, sent]);
+  }, [focused, params, sent]);
 
   const items = transcript ?? NO_ITEMS;
   const live = isAgentControlWorking(control)
@@ -319,10 +316,41 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const subtitle = [
     sessionModelLabel(model, effort), serverConfig?.environment.label, live ? l("작업 중", "Working") : null,
   ].filter(Boolean).join(" · ");
+  const source = { environmentId, rootThreadId: params.threadId, cwd: params.cwd, hierarchy };
+  const workFlowMenu = buildWorkFlowMenu({
+    ...source,
+    onJump: (node) => navigateToHierarchyNode(navigation, { ...source, node }),
+  });
+  const count = hierarchyChildren(hierarchy, `agent:${params.taskId}`).filter(hierarchyAgentActive).length;
+  const label = l("활동", "Activity");
+  const ring = {
+    environmentId, threadId: params.threadId, usage: contextUsage, activeCount: count,
+    accessibilityLabel: count > 0 ? `${label}, ${count}` : label,
+  };
+  const contextRingNative = useRubatoContextRingIcon(ring);
+  const openActivity = () => {
+    Keyboard.dismiss();
+    navigation.dispatch(openSessionActivity({
+      environmentId, threadId: params.threadId, ...(params.cwd ? { cwd: params.cwd } : {}),
+      taskId: params.taskId, title: params.title, contextUsage, hierarchy,
+    }));
+  };
+  const contextRingTrailing = Platform.OS === "ios" ? (
+    <Toolbar.Button icon={contextRingNative.icon} accessibilityLabel={contextRingNative.accessibilityLabel} onPress={openActivity} />
+  ) : (
+    <RubatoContextRingButton {...ring} onPress={openActivity} />
+  );
 
   return (
     <View className="flex-1 bg-screen">
-      <AppBar title={params.title} subtitle={subtitle} onBack={() => navigation.goBack()} hideBottomBorder />
+      <AppBar
+        title={params.title}
+        subtitle={subtitle}
+        menus={workFlowMenu ? [workFlowMenu] : undefined}
+        trailing={contextRingTrailing}
+        onBack={() => navigation.goBack()}
+        hideBottomBorder
+      />
       <NestedAgentCardContext.Provider value={renderLaunch}>
         <ThreadFeed
           environmentId={environmentId}

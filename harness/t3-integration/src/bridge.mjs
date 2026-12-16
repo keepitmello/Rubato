@@ -432,6 +432,7 @@ export class RubatoPiBridge {
       this.inventoryClient = await new SessionClient({ ...this.descriptor, onError: this.onError }).connect();
       let seenRequestsRevision = null;
       this.inventoryClient.subscribeDirectory?.((state) => {
+        if (Array.isArray(state?.sessions)) this.directorySessions = state.sessions;
         const revision = state?.threadRequestsRevision;
         if (typeof revision !== 'number') return;
         if (seenRequestsRevision === null) { seenRequestsRevision = revision; return; }
@@ -704,6 +705,7 @@ export class RubatoPiBridge {
   // 앱에 실어 보내는 목록. 앱이 만든 세션은 정책과 무관하게 앱의 것이다.
   async inventory() {
     const sessions = await this.viaInventory((client) => client.list());
+    this.directorySessions = sessions;
     // A side chat belongs to the thread it was opened from, never to the sidebar: its thread is
     // made by /rubato/side-chat, so the inventory must not import a second one.
     return sessions.filter((entry) => !entry.sideChatOf && (this.claimed.has(entry.sessionId) || this.shows(entry)));
@@ -1916,6 +1918,26 @@ export class RubatoPiBridge {
   }
   agentParentSessionId(threadId) {
     return this.rpcFor(threadId)?.sessionId ?? this.sessions.get(threadId)?.sessionId;
+  }
+  /** Read from the directory we already follow; polling an agent must not attach a sleeping thread. */
+  async agentThreadMetadata(threadId) {
+    const rpc = this.rpcFor(threadId);
+    const context = this.sessions.get(threadId);
+    let sessionId = rpc?.sessionId ?? context?.sessionId ?? this.knownState(threadId)?.sessionId;
+    if (!sessionId) {
+      try { sessionId = (await this.boundSession?.(threadId))?.sessionId; } catch { return null; }
+    }
+    if (!sessionId) return null;
+    const row = this.directorySessions?.find((item) => item.sessionId === sessionId);
+    const creator = row?.companionSessionId;
+    let companionThreadId;
+    if (creator) {
+      companionThreadId = [...this.sessionStates].find(([, fold]) => fold.sessionId === creator)?.[0];
+      const serverId = row.serverId ?? this.descriptor?.serverId;
+      if (!companionThreadId && serverId) companionThreadId = `import:${this.instanceId}:${serverId}:${creator}`;
+    }
+    return { ...row, sessionId, companionThreadId, cwd: rpc?.cwd ?? row?.cwd ?? context?.session?.cwd,
+      model: context?.session?.model ?? row?.agyModel ?? row?.model };
   }
   taskControl(threadId, request) {
     return this.agentCommand(threadId, { ...request, type: 'task_control' });

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync } from "node:fs"
+import { appendFileSync, mkdirSync } from "node:fs"
 import path from "node:path"
 
 /**
@@ -25,6 +25,8 @@ export interface AgyTranscript {
   user(text: string): void
   thought(delta: string): void
   text(delta: string): void
+  usage(used: number, size?: number): void
+  resetContext(reason?: string): void
   toolCall(id: string, name: string, args: unknown): void
   toolResult(id: string, output: unknown, isError: boolean): void
   /** The turn ended; whatever the model said since its last tool call lands as one message. */
@@ -65,7 +67,7 @@ export function acpOutputText(value: unknown): string {
 
 const entryId = () => randomBytes(4).toString("hex")
 
-/** Appends to `file`, starting it with a session header when it is new. Write failures never reach the ACP transport. */
+/** A restart reuses the file but starts a fresh ACP session. Write failures never reach the transport. */
 export function createAgyTranscript(
   file: string,
   session: { readonly sessionId: string; readonly cwd: string },
@@ -86,9 +88,7 @@ export function createAgyTranscript(
   }
   try {
     mkdirSync(path.dirname(file), { recursive: true })
-    if (!existsSync(file)) {
-      append({ type: "session", version: 3, id: session.sessionId, timestamp: new Date(now()).toISOString(), cwd: session.cwd })
-    }
+    append({ type: "session", version: 3, id: session.sessionId, timestamp: new Date(now()).toISOString(), cwd: session.cwd })
   } catch {
     broken = true
   }
@@ -127,6 +127,17 @@ export function createAgyTranscript(
     },
     text(delta) {
       grow("text", delta)
+    },
+    usage(used, size) {
+      if (!Number.isFinite(used) || used <= 0) return
+      append({
+        type: "usage", used,
+        ...(size !== undefined && Number.isFinite(size) && size > 0 ? { size } : {}),
+        timestamp: new Date(now()).toISOString(),
+      })
+    },
+    resetContext(reason) {
+      append({ type: "compaction", summary: reason ?? "", timestamp: new Date(now()).toISOString() })
     },
     toolCall(id, name, args) {
       names.set(id, name)

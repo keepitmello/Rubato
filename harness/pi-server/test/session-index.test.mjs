@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { SessionFiles } from '../src/session-files.mjs';
+import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -218,6 +219,18 @@ test('a file that grows is read from where the last scan stopped, and lists as a
   assert.equal(ranges[0], 0);
   assert.equal(ranges.length, 6, 'one read per scan of a changed file');
   assert.ok(ranges.slice(1).every((start) => start >= grown), `later reads started at ${ranges.slice(1)}, before the 4MB already read`);
+});
+
+test('a lead keeps the companion that created it, not a later sender', async (t) => {
+  const { put, store } = await fixture(t);
+  const handoff = (kind, id) => ({ type: 'custom_message', customType: SESSION_MESSAGE_TYPE, timestamp,
+    details: { kind, from: { companion: true, companionId: id, sessionId: `${id}-session`, title: id.toUpperCase() } } });
+  const file = await put('lead.jsonl', [header('lead'), handoff('create', 'roo')]);
+  assert.equal((await store.resolve('lead')).companionLead, true);
+  await appendFile(file, jsonl([handoff('message', 'segno')]));
+  const row = await store.resolve('lead');
+  assert.deepEqual([row.companionId, row.companionSessionId, row.companionTitle], ['roo', 'roo-session', 'ROO']);
+  assert.equal(row.companion, undefined);
 });
 
 test('a file Pi rewrote in place is read again from its start', async (t) => {

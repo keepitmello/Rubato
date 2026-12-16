@@ -7,12 +7,53 @@ import {
   agentTurnOpen,
   agyChildEffortLevels,
   clampAgentEffortForModel,
+  flattenAgentHierarchy,
+  hierarchyAncestors,
+  hierarchyChildren,
+  hierarchySiblings,
   isAgentControlWorking,
   isAgyAgentModelSlug,
   normalizeAgentModelForRunner,
+  type AgentHierarchy,
   type AgentTranscriptItem,
 } from "./rubatoAgentTranscript.ts";
 import { workingAgentsBySession, workingMember } from "./rubatoWorkingAgents.ts";
+
+describe("conversation hierarchy", () => {
+  const flow: AgentHierarchy = {
+    currentId: "agent:a",
+    nodes: [
+      { id: "companion:c", parentId: null, kind: "companion", label: "C" },
+      { id: "lead:l", parentId: "companion:c", kind: "lead", label: "L" },
+      { id: "agent:a", parentId: "lead:l", kind: "agent", label: "A" },
+      { id: "agent:b", parentId: "lead:l", kind: "agent", label: "B" },
+      { id: "agent:d", parentId: "agent:a", kind: "agent", label: "D" },
+    ],
+  };
+  it("includes the target and preserves sibling order while traversing depth first", () => {
+    const [c, l, a, b, d] = flow.nodes;
+    expect(hierarchyAncestors(flow)).toEqual([c, l, a]);
+    expect(hierarchyAncestors(flow, "agent:d")).toEqual([c, l, a, d]);
+    expect(hierarchyChildren(flow, "lead:l")).toEqual([a, b]);
+    expect(hierarchySiblings(flow)).toEqual([a, b]);
+    expect(hierarchySiblings(flow, "companion:c")).toEqual([c]);
+    expect(flattenAgentHierarchy(flow).map(({ node, depth, isCurrent }) => [node.label, depth, isCurrent])).toEqual([
+      ["C", 0, false], ["L", 1, false], ["A", 2, true], ["D", 3, false], ["B", 2, false],
+    ]);
+  });
+  it("stops on missing links and cycles", () => {
+    const cycle: AgentHierarchy = {
+      ...flow,
+      nodes: [...flow.nodes, { id: "agent:a", parentId: "agent:d", kind: "agent", label: "A" }],
+    };
+    expect(hierarchyAncestors(cycle).map((node) => node.label)).toEqual(["D", "A"]);
+    expect(flattenAgentHierarchy(cycle)).toEqual(flattenAgentHierarchy(flow));
+    expect(hierarchyAncestors(flow, "missing")).toEqual([]);
+    expect(hierarchyChildren(null, "missing")).toEqual([]);
+    expect(hierarchySiblings(flow, "missing")).toEqual([]);
+    expect(flattenAgentHierarchy(undefined)).toEqual([]);
+  });
+});
 
 describe("agent controls", () => {
   it("normalizes only supported models within the running family", () => {

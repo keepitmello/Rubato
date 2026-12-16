@@ -1,37 +1,77 @@
 // @vitest-environment jsdom
+import { inflateSync } from "node:zlib";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { AGY_CHILD_MODEL_SLUGS, type AgentControlState, type AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
+import { AGY_CHILD_MODEL_SLUGS, type AgentControlState, type AgentHierarchy, type AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import type { AppBarProps } from "../../components/ui/AppBar.types";
+import { getContextRingImageSource } from "../rubato-cache/contextRingImage";
+import type { ContextRingNativeIcon } from "../rubato-cache/RubatoContextRingButton";
 import { AgentConversationScreen, type AgentConversationParams } from "./AgentConversationScreen";
+import { SessionActivityScreen } from "./SessionActivityScreen";
+import type { SessionActivityParams } from "./sessionActivityNavigation";
 
 const state = vi.hoisted(() => ({
   post: vi.fn(), alert: vi.fn(), dispatch: vi.fn(), feed: vi.fn(), composer: vi.fn(),
+  appBar: vi.fn(), thread: vi.fn(), cache: vi.fn(), fetch: vi.fn(), platform: "ios",
+  nativeIcon: vi.fn(),
+  theme: { "--color-foreground": "black", "--color-border": "white", "--color-primary": "rgb(23, 75, 119)" },
+  sheet: null as SessionActivityParams | null,
+  routes: [] as { name: string; params?: object }[],
   poll: vi.fn(), inset: 0, locale: "en", params: {} as AgentConversationParams,
 }));
 vi.mock("@react-navigation/native", () => ({
-  useRoute: () => ({ params: state.params }),
+  useRoute: () => ({ params: state.sheet ?? state.params }),
   useIsFocused: () => true,
-  useNavigation: () => ({ dispatch: state.dispatch }),
-  StackActions: { push: (name: string, params: object) => ({ name, params }) },
+  useNavigation: () => ({
+    dispatch: state.dispatch,
+    getState: () => ({ index: state.routes.length - 1, routes: state.routes }),
+  }),
+  StackActions: {
+    push: (name: string, params: object) => ({ type: "PUSH", name, params }),
+    replace: (name: string, params: object) => ({ type: "REPLACE", name, params }),
+    pop: (count: number) => ({ type: "POP", count }),
+  },
 }));
 vi.mock("react-native", () => ({
+  Platform: { get OS() { return state.platform; } },
+  ScrollView: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+  Switch: () => <input type="checkbox" />,
   Keyboard: { dismiss: vi.fn() },
   StyleSheet: { hairlineWidth: 0.5 },
-  View: ({ children, onLayout, style }: {
-    children: ReactNode; onLayout?: (event: unknown) => void; style?: object;
+  View: ({ children, onLayout, style, className }: {
+    children: ReactNode; onLayout?: (event: unknown) => void; style?: object; className?: string;
   }) => (
-    <div style={style} data-bottom={onLayout ? "" : undefined}
+    <div style={style} className={className} data-bottom={onLayout ? "" : undefined}
       onClick={onLayout ? (event) => {
         if (event.target === event.currentTarget) onLayout({ nativeEvent: { layout: { height: event.detail } } });
       } : undefined}>
       {children}
     </div>
   ),
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) =>
-    <button type="button" onClick={onPress}>{children}</button>,
+  Pressable: ({ children, onPress, accessibilityLabel }: { children: ReactNode; onPress: () => void; accessibilityLabel?: string }) =>
+    <button type="button" aria-label={accessibilityLabel} onClick={onPress}>{children}</button>,
 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("react-native-svg", () => ({ default: "svg", Circle: () => <circle /> }));
+vi.mock("../../state/threads", async () => {
+  const Option = await import("effect/Option");
+  return { useEnvironmentThread: (...args: unknown[]) => { state.thread(...args); return { data: Option.none() }; } };
+});
+vi.mock("@t3tools/client-runtime/state/context-window", () => ({
+  deriveLatestContextWindowSnapshot: () => ({ usedTokens: 190_000, maxTokens: 200_000, usedPercentage: 95 }),
+  latestProviderTurnTokenUsage: () => null,
+}));
+vi.mock("../rubato-cache/coldCacheGuard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../rubato-cache/coldCacheGuard")>(), readMobileThreadCache: state.cache,
+}));
+vi.mock("../../lib/mobileTheme", () => ({ themeColorWithAlpha: () => "" }));
+vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: "section" }));
+vi.mock("../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({ startOpeningDetail: vi.fn() }));
+vi.mock("./RoomLeadsSheet", () => ({ RoomWorkList: ({ header }: { header: ReactNode }) => header }));
+vi.mock("./roomLaunches", () => ({ useRoomLaunches: () => ({ ids: new Set(), launches: [] }) }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardStickyView: "div" }));
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
@@ -48,7 +88,20 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: ({ subtitle }: { subtitle: string }) => <header>{subtitle}</header> }));
+vi.mock("../../components/ui/AppBar", () => ({
+  AppBar: (props: AppBarProps) => {
+    state.appBar(props);
+    return <><h1>{props.title}</h1><header>{props.subtitle}</header>{props.trailing}</>;
+  },
+}));
+vi.mock("../../components/ui/Toolbar", () => ({ Toolbar: {
+  Button: ({ accessibilityLabel, onPress, icon }: {
+    accessibilityLabel: string; onPress: () => void; icon: ContextRingNativeIcon;
+  }) => {
+    state.nativeIcon(icon);
+    return <button type="button" data-native-ring="" aria-label={accessibilityLabel} onClick={onPress} />;
+  },
+} }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: state.alert }));
 vi.mock("../../components/ui/Sheet", () => ({ Sheet: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({
@@ -61,7 +114,7 @@ vi.mock("../../components/ui/ListChoiceRow", () => ({
     label: string; disabled: boolean; selected: boolean; onPress: () => void;
   }) => <button type="button" aria-pressed={selected} disabled={disabled} onClick={onPress}>{label}</button>,
 }));
-vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => state.theme }));
 vi.mock("../../native/native-glass", () => ({ NATIVE_LIQUID_GLASS_SUPPORTED: true }));
 vi.mock("../../state/entities", () => ({ useThreadShell: () => lead }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
@@ -95,7 +148,9 @@ vi.mock("../threads/ThreadFeed", async () => {
 });
 vi.mock("./AgentModelMark", () => ({ AgentModelMark: () => null }));
 vi.mock("./copy", () => ({ phoneLocale: () => state.locale }));
-vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
+vi.mock("./rubatoHttp", () => ({
+  postRubato: state.post, awaitPrepared: async () => ({ httpBaseUrl: "http://test" }), rubatoFetch: state.fetch,
+}));
 vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) => { state.poll.mockImplementation(poll); } }));
 
 const pi = "openai-codex/gpt-6.2-sol";
@@ -150,6 +205,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.params = { environmentId: "mac", ...target, title: "Child", model: other, live: false };
+  state.routes = [{ name: "RubatoAgentConversation", params: state.params }];
+  state.platform = "ios";
+  state.sheet = null;
+  state.cache.mockResolvedValue(null);
   state.inset = 0;
   state.locale = "en";
   host = document.createElement("div");
@@ -158,6 +217,184 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   vi.unstubAllGlobals();
+});
+
+const contextUsage = { usedTokens: 84_000, contextWindow: 200_000, percent: 42 };
+const hierarchy: AgentHierarchy = {
+  currentId: "agent:child",
+  nodes: [
+    { id: "room", parentId: null, kind: "companion", label: "Segno", companionId: "segno", threadId: "room-thread" },
+    { id: "lead", parentId: "room", kind: "lead", label: "Project", threadId: target.threadId },
+    { id: "agent:child", parentId: "lead", kind: "agent", label: "Child", taskId: "child", role: "owner", status: "running" },
+    { id: "agent:peer", parentId: "lead", kind: "agent", label: "Peer", taskId: "peer", status: "running" },
+    { id: "agent:one", parentId: "agent:child", kind: "agent", label: "Research", taskId: "one", model: pi, effort: "high", status: "pending" },
+    { id: "agent:two", parentId: "agent:child", kind: "agent", label: "Design", taskId: "two", status: "completed" },
+    { id: "agent:three", parentId: "agent:one", kind: "agent", label: "Notes", taskId: "three", status: "running" },
+  ],
+};
+const bar = () => state.appBar.mock.lastCall![0] as AppBarProps;
+async function renderSheet(params: SessionActivityParams) {
+  state.sheet = params;
+  await act(async () => root.render(<SessionActivityScreen route={{ params }} />));
+}
+
+it("keeps the title clean and offers a single native, checked work flow menu across every depth", async () => {
+  state.locale = "ko";
+  act(render);
+  expect(bar().menus).toBeUndefined();
+  await poll({ hierarchy });
+  expect(host.querySelector("h1")?.textContent).toBe("Child");
+  expect(bar().titleContent).toBeUndefined();
+  expect(header()).toBe("6.2 sol high · Mac · 작업 중");
+  const menu = bar().menus![0]!;
+  expect(menu).toMatchObject({ id: "rubato-workflow", title: "작업 흐름", icon: "flowchart", separateBackground: true });
+  expect(menu.items.map((item) => item.title)).toEqual([
+    "Segno", "↳ Project", "  ↳ Child", "    ↳ Research", "      ↳ Notes", "    ↳ Design", "  ↳ Peer",
+  ]);
+  expect(menu.items.filter((item) => "selected" in item && item.selected))
+    .toMatchObject([{ id: hierarchy.currentId, subtitle: "오너 · 작업 중" }]);
+  const jump = (id: string) => {
+    const row = menu.items.find((item) => item.id === id);
+    if (!row || !("onPress" in row)) throw new Error("Expected a direct action");
+    row.onPress();
+    return state.dispatch.mock.lastCall?.[0];
+  };
+  expect(jump(hierarchy.currentId)).toBeUndefined();
+  expect(jump("room")).toMatchObject({ name: "CompanionRoom", params: { environmentId: "mac", companionId: "segno", threadId: "room-thread" } });
+  expect(jump("lead")).toMatchObject({ name: "Thread", params: { environmentId: "mac", threadId: "lead" } });
+  expect(jump("agent:peer")).toMatchObject({ type: "REPLACE", name: "RubatoAgentConversation", params: { ...target, taskId: "peer" } });
+  expect(jump("agent:three")).toMatchObject({ type: "PUSH", name: "RubatoAgentConversation", params: { ...target, taskId: "three" } });
+});
+
+function ringImage(count?: number) {
+  return getContextRingImageSource(contextUsage.percent, state.theme["--color-foreground"],
+    state.theme["--color-border"], count, state.theme["--color-primary"]);
+}
+
+it("adds visible, antialiased count pixels to the right of the unchanged native ring", () => {
+  const bare = ringImage();
+  expect(bare).toMatchObject({ width: 20, height: 20, scale: 3 });
+  expect(ringImage(0)).toBe(bare);
+  const counted = ringImage(2);
+  expect(counted.width).toBeGreaterThan(bare.width);
+  expect(counted.height).toBe(bare.height);
+  expect(counted.scale).toBe(bare.scale);
+  expect(ringImage(12).width).toBeGreaterThan(counted.width);
+  expect(ringImage(100).width).toBeGreaterThan(ringImage(99).width);
+  expect(ringImage(101)).toBe(ringImage(100));
+
+  const decode = ({ uri, width, height, scale }: typeof bare) => {
+    const png = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+    expect(png.readUInt32BE(16)).toBe(width * scale);
+    expect(png.readUInt32BE(20)).toBe(height * scale);
+    // The ring encoder writes one IDAT immediately after IHDR and unfiltered RGBA rows.
+    expect(png.toString("ascii", 37, 41)).toBe("IDAT");
+    const data = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    const stride = width * scale * 4 + 1;
+    return Array.from({ length: height * scale }, (_, row) => data.subarray(row * stride + 1, (row + 1) * stride));
+  };
+  const pixels = decode(counted);
+  const ringBytes = bare.width * bare.scale * 4;
+  expect(pixels.map((row) => row.subarray(0, ringBytes))).toEqual(decode(bare));
+  const extra = Buffer.concat(pixels.map((row) => row.subarray(ringBytes)));
+  expect(extra.some((alpha, i) => i % 4 === 3 && alpha === 255)).toBe(true);
+  expect(extra.some((alpha, i) => i % 4 === 3 && alpha > 0 && alpha < 255)).toBe(true);
+});
+
+it.each(["ios", "android"])("shows two active children beside the ring on %s and removes the count at zero", async (platform) => {
+  state.platform = platform;
+  act(render);
+  const nodes = hierarchy.nodes.map((node) => node.taskId === "two" ? { ...node, status: "running" } : node);
+  await poll({ contextUsage, hierarchy: { ...hierarchy, nodes } });
+  const ring = host.querySelector('[aria-label="Activity, 2, 42%"]');
+  expect(ring).not.toBeNull();
+  if (platform === "android") {
+    expect(ring?.querySelector("svg + .tabular-nums")?.textContent).toBe("2");
+  } else {
+    expect(state.nativeIcon.mock.lastCall![0].source).toBe(ringImage(2));
+  }
+  await poll({ unchanged: true, hierarchy: { ...hierarchy, nodes: nodes.filter((node) => node.parentId !== hierarchy.currentId) } });
+  const empty = host.querySelector('[aria-label="Activity, 42%"]');
+  expect(empty).not.toBeNull();
+  if (platform === "android") {
+    expect(empty?.querySelector("svg")).not.toBeNull();
+    expect(empty?.textContent).toBe("");
+  } else {
+    expect(state.nativeIcon.mock.lastCall![0].source).toBe(ringImage(0));
+  }
+});
+
+it.each(["ios", "android"])("uses the agent's reading and direct work count on %s, including unchanged polls", async (platform) => {
+  state.platform = platform;
+  state.locale = "ko";
+  act(render);
+  expect(host.querySelector('[aria-label="활동"]')).not.toBeNull();
+  await poll({ hierarchy, contextUsage: { ...contextUsage, percent: 12 } });
+  await poll({ unchanged: true, contextUsage });
+  await poll({ unchanged: true });
+  expect(state.thread.mock.calls.every(([env, id]) => env === null && id === null)).toBe(true);
+  const ring = host.querySelector<HTMLButtonElement>('[aria-label="활동, 1, 42%"]')!;
+  expect(ring.hasAttribute("data-native-ring")).toBe(platform === "ios");
+  expect(ring.querySelectorAll("circle")).toHaveLength(platform === "android" ? 2 : 0);
+  await act(async () => ring.click());
+  const action = state.dispatch.mock.lastCall![0];
+  expect(action).toEqual({ type: "PUSH", name: "RubatoSessionActivity", params: {
+    environmentId: "mac", ...target, title: "Child", contextUsage, hierarchy,
+  } });
+  await renderSheet(action.params);
+  const line = host.querySelector("main .tabular-nums");
+  expect(line?.textContent).toBe("컨텍스트 42% · 84,000 / 200,000");
+  expect(host.querySelector(".bg-grouped-card, .h-1")).toBeNull();
+  expect(host.textContent).toMatch(/지금 작업 중Research.*최근 내역Design/);
+  expect(host.textContent).not.toMatch(/Peer|Notes|Project|Segno/);
+  const updated = { ...hierarchy, nodes: hierarchy.nodes.filter((node) => node.taskId !== "two") };
+  await poll({ unchanged: true, contextUsage: null, hierarchy: updated });
+  expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "transcript", { ...target, live: true }, expect.anything());
+  expect(host.textContent).toContain("컨텍스트 사용량 정보 없음");
+  expect(host.textContent).not.toContain("Design");
+  expect(state.fetch).not.toHaveBeenCalled();
+  expect(state.cache).not.toHaveBeenCalled();
+  await click("Research");
+  expect(state.dispatch.mock.lastCall![0]).toEqual({ type: "REPLACE", name: "RubatoAgentConversation", params: {
+    environmentId: "mac", ...target, taskId: "one", title: "Research", model: pi, effort: "high", live: true,
+  } });
+});
+
+it("shows only the lead's direct reports above capability-gated controls and uses the lead's reading", async () => {
+  state.cache.mockResolvedValue({ sessionId: "s", state: "unknown", autoCompact: { enabled: true } });
+  await renderSheet({ environmentId: "mac", threadId: "lead", cwd: target.cwd });
+  state.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+    hierarchy: { ...hierarchy, currentId: "lead" },
+    agents: [
+      { taskId: "child", label: "Owner", status: "running", activity: "Reading files" },
+      { taskId: "one", label: "Research", status: "running" },
+    ],
+  }) });
+  await act(async () => { await state.poll(new AbortController().signal); });
+  expect(state.fetch.mock.lastCall![1]).toContain("threadId=lead&cwd=%2Fproject");
+  expect(host.textContent).toMatch(/Context 95% · 190,000 \/ 200,000In progressOwner.*Reading files.*Auto-compact/);
+  expect(host.textContent).toContain("Peer");
+  expect(host.textContent).not.toMatch(/Research|Prompt Cache/);
+  expect(host.querySelectorAll(".bg-grouped-card")).toHaveLength(1);
+  state.routes = [
+    { name: "Working" },
+    { name: "RubatoAgentConversation", params: state.params },
+    { name: "Thread", params: { environmentId: "mac", threadId: target.threadId } },
+    { name: "RubatoSessionActivity", params: state.sheet! },
+  ];
+  await click("Owner");
+  expect(state.dispatch.mock.lastCall![0]).toEqual({ type: "POP", count: 2 });
+  await click("Peer");
+  expect(state.dispatch.mock.lastCall![0]).toMatchObject({
+    type: "REPLACE", name: "RubatoAgentConversation", params: { ...target, taskId: "peer" },
+  });
+});
+
+it("leaves no empty context card or controls in a companion without cache capabilities", async () => {
+  state.cache.mockResolvedValue({ sessionId: "s", state: "unknown", warming: { supported: false } });
+  await renderSheet({ environmentId: "mac", threadId: "room-thread", companionId: "segno" });
+  expect(host.textContent).toBe("Context 95% · 190,000 / 200,000");
+  expect(host.querySelector(".bg-grouped-card, .h-1, input")).toBeNull();
 });
 
 describe.each([0, 34])("bottom safe area %ipt", (inset) => {

@@ -785,6 +785,18 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
+    if (kind === "usage_update" || kind === "compaction_update" || kind === "compaction") {
+      if (params.sessionId !== undefined && params.sessionId !== this.sessionId) return
+      if (kind !== "usage_update") {
+        this.#transcript?.resetContext(typeof update.summary === "string" ? update.summary : undefined)
+        return
+      }
+      const { used, size } = update
+      if (typeof used === "number" && Number.isFinite(used) && used > 0) {
+        this.#transcript?.usage(used, typeof size === "number" && Number.isFinite(size) && size > 0 ? size : undefined)
+      }
+      return
+    }
     if (kind === "config_option_update") {
       if ((params.sessionId === undefined || params.sessionId === this.sessionId) && Array.isArray(update.configOptions)) {
         this.#configOptions = update.configOptions

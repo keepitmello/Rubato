@@ -6,7 +6,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId, type ServerProvider } from "@t3tools/contracts";
-import { AGY_CHILD_MODEL_SLUGS, type AgentControlState } from "@t3tools/shared/rubatoAgentTranscript";
+import {
+  AGY_CHILD_MODEL_SLUGS, type AgentControlState, type AgentHierarchyNode,
+} from "@t3tools/shared/rubatoAgentTranscript";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -26,7 +28,7 @@ import { __setSessionThreadsForTests } from "../../state/rubatoWorkingAgents";
 import { messageAgent, readAgentTranscript, setAgentModel, stopAgent } from "../../state/rubatoAgents";
 import { IDLE_REFRESH_MS, LIVE_REFRESH_MS, useAgentTranscript } from "../RubatoAgentSession";
 import { RubatoAgentsPanel } from "../RubatoAgentsPanel";
-import { deriveAgentPanelModel, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
+import { deriveAgentPanelModel, memberLaunchAgent, rubatoAgentsFromSessionState } from "../rubatoAgentPanelModel";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
 import type { Project } from "../../types";
 import Sidebar from "../Sidebar";
@@ -519,6 +521,92 @@ it("controls a nested agent from the panel or a launch card and drills back with
     expect(button('[aria-label="Open Check iOS startup"]').getBoundingClientRect().height).toBeGreaterThan(0);
     await userEvent.click(button('[aria-label="Back to agents"]'));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    setOpenedInPanel("agents", key, null);
+    await screen[Symbol.asyncDispose]();
+  }
+}, 20_000);
+
+it.each([300, 368])("navigates the work flow without leaving hidden conversations at %ipx", async (width) => {
+  await page.viewport(1120, 800);
+  const threadId = ThreadId.make(`flow-${width}`);
+  const key = scopedThreadKey(scopeThreadRef(ENV, threadId));
+  const owner = memberLaunchAgent({ id: "st_owner", task: "Mobile links", status: "running", model: piModel });
+  const nodes: AgentHierarchyNode[] = [
+    { id: "home", parentId: null, kind: "companion", label: "Segno", threadId: "home-thread" },
+    { id: "lead", parentId: "home", kind: "lead", label: "Lead", threadId },
+    { id: "owner", parentId: "lead", kind: "agent", label: "Mina", role: "owner", taskId: owner.id },
+    { id: "ios", parentId: "owner", kind: "agent", label: "Check iOS startup", taskId: "st_ios" },
+    { id: "android", parentId: "owner", kind: "agent", label: "Trace Android links", taskId: "st_android" },
+    { id: "deep", parentId: "ios", kind: "agent", label: "Audit cold start", taskId: "st_deep", model: piModel, status: "completed" },
+  ];
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(ENV);
+  vi.mocked(useProjects).mockReturnValue([project]);
+  vi.mocked(useStatusBoard).mockReturnValue(BOARD);
+  vi.mocked(readAgentTranscript).mockImplementation(async ({ taskId }) => ({
+    version: taskId, found: true, controllable: false,
+    contextUsage: { usedTokens: 7300, contextWindow: 10000, percent: 73 },
+    hierarchy: { currentId: nodes.find((node) => node.taskId === taskId)!.id, nodes },
+    items: taskId === owner.id ? [
+      { kind: "user", text: "Trace notification links", at: NOW - 100_000 },
+      { kind: "tool", id: "call", name: "Agent", title: "Agent", itemType: "dynamic_tool_call",
+        input: "{}", output: "started", message: 0, at: NOW - 85_000,
+        child: { id: "st_ios", task: "Check iOS startup", model: null, status: "running" } },
+    ] : [{ kind: "user", text: `Conversation for ${taskId}`, at: NOW - 80_000 }],
+  }));
+  const screen = await render(
+    <div style={{ width, height: 620 }} className="bg-background text-foreground">
+      <RubatoAgentsPanel model={deriveAgentPanelModel({ agents: [owner] })}
+        environmentId={ENV} threadId={threadId} cwd={project.workspaceRoot} />
+    </div>,
+  );
+  const panel = screen.container.firstElementChild as HTMLElement;
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const flow = button("Work flow");
+  const checkBounds = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    const bounds = panel.getBoundingClientRect();
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.left).toBeGreaterThanOrEqual(bounds.left - 1);
+    expect(box.right).toBeLessThanOrEqual(bounds.right + 1);
+  };
+  try {
+    const row = page.getByRole("button", { name: /^Mobile links: open conversation/ });
+    await row.click();
+    await button("Open Check iOS startup").click();
+    await expect.element(button("Mina")).toBeVisible();
+    // The same owner is still the panel's root. This jump must dismiss its recursive child.
+    await button("Mina").click();
+    await expect.element(button("Open Check iOS startup")).toBeVisible();
+    expect(panel.querySelector('[aria-label="Back to member conversation"]')).toBeNull();
+    await button("Open Check iOS startup").click();
+    await expect.element(button("Next sibling")).toBeVisible();
+    const header = flow.element().parentElement!;
+    expect(header.textContent).toContain("MinaCheck iOS startup");
+    expect(header.textContent).toContain("1/2");
+    for (const name of ["Mina", "Previous sibling", "Next sibling", "Work flow"]) {
+      checkBounds(button(name).element());
+    }
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    expect(panel.textContent).not.toMatch(/context usage|73%|7,?300/i);
+    await button("Next sibling").click();
+    await expect.element(page.getByText("Conversation for st_android")).toBeVisible();
+    expect(flow.element().parentElement!.textContent).toContain("2/2");
+    expect(panel.querySelector('[aria-label="Back to member conversation"]')).toBeNull();
+    await flow.click();
+    const dialog = page.getByRole("dialog", { name: "Work flow" });
+    await expect.element(dialog).toBeVisible();
+    checkBounds(dialog.element());
+    expect(dialog.element().querySelector('[aria-current="true"]')?.textContent).toContain("Trace Android links");
+    expect(dialog.element().textContent).not.toMatch(/context usage|73%|7,?300/i);
+    await dialog.getByRole("button", { name: /Audit cold start/ }).click();
+    await expect.element(page.getByText("Conversation for st_deep")).toBeVisible();
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(button("Check iOS startup")).toBeVisible();
+    await flow.click();
+    await dialog.getByRole("button", { name: /^Lead/ }).click();
+    await expect.element(row).toBeVisible();
+    expect(panel.querySelector('[aria-label="Work flow"]')).toBeNull();
   } finally {
     setOpenedInPanel("agents", key, null);
     await screen[Symbol.asyncDispose]();

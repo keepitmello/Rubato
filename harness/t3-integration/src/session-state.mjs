@@ -10,6 +10,7 @@
 // the same engine records and its task events are folded into rows.
 import { EventProjection, cacheFrom } from './events.mjs';
 import { defaultAgySpeedStateDir, readAgyThreadSpeed } from './agy-speed.mjs';
+import { buildAgentHierarchy } from './agents/hierarchy.mjs';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -288,9 +289,13 @@ export { cacheFrom };
 /** GET /rubato/session-state?threadId=… (RubatoServiceRoute.ts hands authenticated requests here). */
 export function createSessionStateService({ bridge, agySpeedDir = defaultAgySpeedStateDir() }) {
   return {
+    hierarchy(threadId, { snapshot, ...options } = {}) {
+      return buildAgentHierarchy({ ...options, threadId, bridge: threadId ? bridge() : null,
+        snapshot: snapshot === undefined && threadId ? this.read(threadId) : snapshot });
+    },
     read(threadId) {
       const live = bridge();
-      const nativeOwns = live
+      const nativeOwns = live?.sessionState
         ? (typeof live.hasThreadState === 'function' ? live.hasThreadState(threadId) : true)
         : false;
       const nativeState = nativeOwns ? live.sessionState(threadId) : null;
@@ -317,5 +322,7 @@ export async function handleSessionStateRequest(service, request) {
   if (request.method !== 'GET') return Response.json({ error: { code: 'method', message: 'Use GET.' } }, { status: 405 });
   const threadId = new URL(request.url).searchParams.get('threadId');
   if (!threadId) return Response.json({ error: { code: 'invalid', message: 'threadId is required' } }, { status: 400 });
-  return Response.json(service.read(threadId) ?? { speedIndex: null, agents: [], teams: [], cache: null });
+  const snapshot = service.read(threadId) ?? { speedIndex: null, agents: [], teams: [], cache: null };
+  const hierarchy = await service.hierarchy?.(threadId, { snapshot });
+  return Response.json(hierarchy?.nodes.length > 1 ? { ...snapshot, hierarchy } : snapshot);
 }

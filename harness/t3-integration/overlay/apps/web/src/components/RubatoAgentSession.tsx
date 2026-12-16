@@ -14,13 +14,18 @@ import {
   agentModelRunner,
   agyChildEffortLevels,
   clampAgentEffortForModel,
+  flattenAgentHierarchy,
+  hierarchyAncestors,
+  hierarchySiblings,
   isAgentControlWorking,
   normalizeAgentModelForRunner,
+  type AgentHierarchy,
+  type AgentHierarchyNode,
   type AgentRunnerFamily,
 } from "@t3tools/shared/rubatoAgentTranscript";
 
 import type { LegendListRef } from "@legendapp/list/react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, ListTree } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -31,6 +36,7 @@ import {
 } from "react";
 
 import { Button } from "~/components/ui/button";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
 import { useTheme } from "~/hooks/useTheme";
 import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
@@ -80,6 +86,7 @@ interface TranscriptState {
   readonly found: boolean;
   readonly controllable: boolean;
   readonly control?: AgentControlState | undefined;
+  readonly hierarchy: AgentHierarchy | null;
   readonly loaded: boolean;
   readonly error: string | null;
 }
@@ -91,6 +98,7 @@ const EMPTY: TranscriptState = {
   version: "",
   found: false,
   controllable: false,
+  hierarchy: null,
   loaded: false,
   error: null,
 };
@@ -135,6 +143,9 @@ export function useAgentTranscript(target: AgentTarget | null, live: boolean, re
           found: answer.found,
           controllable: answer.controllable,
           control: answer.control,
+          // The tree can change independently of this agent's transcript version.
+          hierarchy: answer.hierarchy !== undefined ? answer.hierarchy
+            : previous.key === asked ? previous.hierarchy : null,
           loaded: true,
           error: null,
         };
@@ -307,11 +318,103 @@ function RubatoAgentModelPicker({
   );
 }
 
+type SelectNode = (node: AgentHierarchyNode) => void;
+
+function nodeLabel(node: AgentHierarchyNode) {
+  return node.kind === "lead" && node.label === "Lead" ? uiText("Lead") : node.label;
+}
+
+function nodeDetail(node: AgentHierarchyNode) {
+  const label = (part: string) => uiText(part.charAt(0).toUpperCase() + part.slice(1));
+  const role = label(node.role || (node.kind === "agent" ? "Subagent" : node.kind));
+  const status = node.status === "running" ? uiText("Working")
+    : node.status === "interrupted" ? uiText("Stopped")
+    : node.status ? label(node.status) : null;
+  return [role === nodeLabel(node) ? null : role, node.team, status].filter(Boolean).join(" · ");
+}
+
+function AgentNavigation({ hierarchy, onSelectNode }: {
+  hierarchy: AgentHierarchy;
+  onSelectNode: SelectNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const parent = hierarchyAncestors(hierarchy).at(-2);
+  const siblings = hierarchySiblings(hierarchy);
+  const index = siblings.findIndex((node) => node.id === hierarchy.currentId);
+  const current = siblings[index];
+  const step = (by: number) => onSelectNode(siblings[(index + by + siblings.length) % siblings.length]!);
+  const title = uiText("Work flow");
+  return (
+    <>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 text-[11px] text-muted-foreground">
+        {parent && current ? (
+          <>
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              className="min-w-0 max-w-1/2 shrink px-1 text-[11px]"
+              title={nodeLabel(parent)}
+              onClick={() => onSelectNode(parent)}
+            >
+              <span className="truncate" translate="no">{nodeLabel(parent)}</span>
+            </Button>
+            <ChevronRight aria-hidden className="size-3 shrink-0" />
+            <span className="truncate" title={nodeLabel(current)} translate="no">{nodeLabel(current)}</span>
+          </>
+        ) : null}
+      </div>
+      {siblings.length > 1 && current ? (
+        <div className="flex shrink-0 items-center">
+          <Button variant="ghost-muted" size="icon-xs" aria-label={uiText("Previous sibling")} onClick={() => step(-1)}>
+            <ChevronLeft aria-hidden />
+          </Button>
+          <span className="text-[11px] text-muted-foreground tabular-nums">{index + 1}/{siblings.length}</span>
+          <Button variant="ghost-muted" size="icon-xs" aria-label={uiText("Next sibling")} onClick={() => step(1)}>
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      ) : null}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<Button variant="ghost-muted" size="icon-sm" aria-label={title} title={title} />}>
+          <ListTree aria-hidden />
+        </PopoverTrigger>
+        <PopoverPopup side="bottom" align="end" className="w-70 max-w-[calc(100vw-16px)] p-1">
+          <PopoverTitle className="px-2 py-1.5 text-[13px] font-semibold">{title}</PopoverTitle>
+          <div className="max-h-[min(60vh,24rem)] overflow-y-auto">
+            {open && flattenAgentHierarchy(hierarchy).map(({ node, depth, isCurrent }) => (
+              <div key={node.id} style={{ paddingLeft: `min(${depth * 14}px, 40%)` }}>
+                <Button
+                  variant="ghost-muted"
+                  aria-current={isCurrent ? "true" : undefined}
+                  className="h-auto w-full justify-start gap-2 px-2 py-1 text-left aria-[current=true]:bg-accent"
+                  title={nodeLabel(node)}
+                  onClick={() => {
+                    setOpen(false);
+                    if (!isCurrent) onSelectNode(node);
+                  }}
+                >
+                  {depth > 0 ? <span aria-hidden className="h-5 shrink-0 border-l-[0.5px] border-border" /> : null}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-foreground" translate="no">{nodeLabel(node)}</span>
+                    <span className="block truncate text-[11px] font-normal text-muted-foreground">{nodeDetail(node)}</span>
+                  </span>
+                  {isCurrent ? <Check aria-hidden className="size-4 shrink-0 text-primary" /> : null}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </PopoverPopup>
+      </Popover>
+    </>
+  );
+}
+
 export function RubatoAgentSession({
   target,
   agent,
   inTeam = false,
   onBack,
+  onSelectNode,
   childrenById,
   backLabel = "Back to agents",
 }: {
@@ -320,6 +423,7 @@ export function RubatoAgentSession({
   agent: RubatoSubagent;
   inTeam?: boolean;
   onBack: () => void;
+  onSelectNode?: SelectNode | undefined;
   childrenById?: ReadonlyMap<string, RubatoSubagent> | undefined;
   backLabel?: string;
 }) {
@@ -409,6 +513,8 @@ export function RubatoAgentSession({
     ) : null;
   }, [childFor]);
   const child = opened && (childFor(opened.id) ?? opened);
+  const hierarchy = transcript.hierarchy;
+  const showNavigation = hierarchy !== null && hierarchy.nodes.length > 1 && onSelectNode !== undefined;
 
   return (
     <>
@@ -420,20 +526,26 @@ export function RubatoAgentSession({
           childrenById={childrenById}
           backLabel="Back to member conversation"
           onBack={() => setOpened(null)}
+          onSelectNode={onSelectNode && ((node) => {
+            // A jump to the already-open panel root won't change its key. Uncover it too.
+            setOpened(null);
+            onSelectNode(node);
+          })}
         />
       ) : null}
       <div className={child ? "hidden" : "flex h-full min-h-0 flex-col"}>
-        <div className="flex shrink-0 items-start gap-1 border-b-[0.5px] border-border/60 px-1.5 py-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-1 border-b-[0.5px] border-border/60 px-1.5 py-1">
           <Button
             variant="ghost-muted"
             size="icon-sm"
             aria-label={backLabel}
             onClick={onBack}
-            className="shrink-0"
+            className="shrink-0 self-start"
           >
             <ArrowLeft aria-hidden />
           </Button>
-          <div className="min-w-0 flex-1">
+          {showNavigation ? <AgentNavigation hierarchy={hierarchy} onSelectNode={onSelectNode} /> : null}
+          <div className={showNavigation ? "min-w-0 basis-full px-1.5" : "min-w-0 flex-1"}>
             <AgentSessionHeader agent={agent} inTeam={inTeam} control={control} />
           </div>
         </div>

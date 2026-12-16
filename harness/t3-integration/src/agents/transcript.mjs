@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { spawnedTaskId, toolPresentation } from '../events.mjs';
+import { contextTokensOf, spawnedTaskId, toolPresentation, usageModelIdentity } from '../events.mjs';
 import { agentTranscriptFiles } from '../../../pi-server/src/session-inspect.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -151,20 +151,55 @@ export function writingItems(message) {
  * injected notices and bookkeeping entries are not part of the conversation.
  */
 export function transcriptItems(text) {
+  return scanTranscript(text, {});
+}
+
+// With links alone, skip rendering and only decode records that can identify a session or spawn.
+function scanTranscript(text, { facts = {}, links, linksOnly = false }) {
   const items = [];
   const tools = new Map();
   let messages = 0;
   for (const line of text.split('\n')) {
+    if (linksOnly && !line.includes('"toolCall"') && !line.includes('"toolResult"') && !line.includes('"session"')) continue;
     if (!line.trim()) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type === 'session') {
+      if (typeof entry.id === 'string') links?.sessions.add(entry.id);
+      facts.lastUsage = null;
+      tools.clear();
+      continue;
+    }
+    if (linksOnly && entry?.type !== 'message') continue;
     const at = timeOf(entry);
     if (entry?.type === 'compaction') {
+      facts.lastUsage = null;
       items.push({ kind: 'compaction', text: bounded(String(entry.summary ?? ''), LIMITS.thinking), ...(at ? { at } : {}) });
+      continue;
+    }
+    if (entry?.type === 'usage' && Number.isFinite(entry.used) && entry.used > 0) {
+      facts.lastUsage = { usedTokens: Math.trunc(entry.used),
+        ...(Number.isFinite(entry.size) && entry.size > 0 ? { contextWindow: Math.trunc(entry.size) } : {}) };
       continue;
     }
     if (entry?.type !== 'message' || !entry.message) continue;
     const message = entry.message;
+    if (linksOnly && message.role !== 'toolResult') {
+      if (message.role === 'assistant' && Array.isArray(message.content)) {
+        for (const part of message.content) if (part?.type === 'toolCall' && part.id) tools.set(String(part.id), { tool: part });
+      }
+      continue;
+    }
+    if (message.role === 'assistant' && message.stopReason !== 'error' && message.stopReason !== 'aborted') {
+      const usedTokens = contextTokensOf(message.usage);
+      if (usedTokens > 0) {
+        const model = usageModelIdentity({ messages: [message] });
+        const window = [message.usage.contextWindow, message.contextWindow, message.model?.contextWindow]
+          .find((value) => Number.isFinite(value) && value > 0);
+        facts.lastUsage = { usedTokens, ...(window ? { contextWindow: Math.trunc(window) } : {}),
+          ...(model ? { model } : {}), ...(typeof message.provider === 'string' ? { provider: message.provider } : {}) };
+      }
+    }
     if (message.role === 'user') {
       const body = briefOf(textOf(message.content));
       if (body.trim()) items.push({ kind: 'user', text: bounded(body, LIMITS.text), ...(at ? { at } : {}) });
@@ -172,11 +207,12 @@ export function transcriptItems(text) {
       items.push(...assistantItems(message, { message: messages++, ...(at ? { at } : {}) }, tools));
     } else if (message.role === 'toolResult') {
       const call = tools.get(String(message.toolCallId ?? ''));
-      if (!call) continue;
+      const id = spawnedTaskId(call?.tool.name ?? message.toolName, message);
+      if (id) links?.children.add(id);
+      if (!call || linksOnly) continue;
       const { tool, args } = call;
       // A spawn's row names the task, which its result may carry.
       Object.assign(tool, toolPresentation(tool.name, args, { content: message.content, details: message.details }));
-      const id = spawnedTaskId(tool.name, message);
       if (id) tool.child = {
         id,
         task: typeof args?.summary === 'string' ? args.summary : tool.detail ?? null,
@@ -260,8 +296,32 @@ async function readTaskLogTranscript(stateDir, taskId, version) {
 }
 
 // A launch acknowledgement finishes the tool, not the child. Keep only the dependency
-// ids (not the conversation) so an unchanged poll can check them without reparsing JSONL.
+// ids and usage (not the conversation) so an unchanged poll need not reparse JSONL.
 const dependencies = new Map();
+const emptyLinks = () => ({ sessions: new Set(), children: new Set() });
+const remember = (key, value) => {
+  dependencies.set(key, value);
+  if (dependencies.size > 256) dependencies.delete(dependencies.keys().next().value);
+};
+
+async function childFiles(stateDir, taskId) {
+  const paths = await agentTranscriptFiles(stateDir, taskId);
+  const files = await Promise.all(paths.map(async (file) => ({ file, info: await stat(file) })));
+  const current = files.map(({ file, info }) => `${path.basename(file)}:${info.size}:${info.mtimeMs}`).join('|');
+  return { files, key: paths[0], current };
+}
+
+/** The hierarchy only needs session headers and spawn links, not the full rendered conversation. */
+export async function readChildLinks(stateDir, taskId) {
+  const { files, key, current } = await childFiles(stateDir, taskId);
+  const held = dependencies.get(key);
+  if (held?.version === current) return held.links;
+  const links = emptyLinks();
+  if (!key) return links;
+  for (const { file } of files) scanTranscript(await readFile(file, 'utf8'), { links, linksOnly: true });
+  remember(key, { version: current, links });
+  return links;
+}
 const taskFile = (root, id) => path.join(root, 'tasks', `${id}.json`);
 async function childVersion(root, ids) {
   const stamps = await Promise.all(ids.map(async (id) => {
@@ -297,22 +357,20 @@ export async function readChildTranscript({ cwd, taskId, version, home, stateDir
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw Object.assign(new Error('cwd must be an absolute path'), { status: 400 });
   if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw Object.assign(new Error('Unknown agent id'), { status: 400 });
   stateDir ??= await taskStateDir(cwd, { home });
-  const paths = await agentTranscriptFiles(stateDir, taskId);
-  if (paths.length === 0) return readTaskLogTranscript(stateDir, taskId, version);
-  const files = await Promise.all(paths.map(async (file) => ({ file, info: await stat(file) })));
-  const current = files.map(({ file, info }) => `${path.basename(file)}:${info.size}:${Math.trunc(info.mtimeMs)}`).join('|');
-  const key = paths[0];
+  const { files, key, current } = await childFiles(stateDir, taskId);
+  if (!key) return readTaskLogTranscript(stateDir, taskId, version);
   const held = dependencies.get(key);
-  if (version && held?.version === current && version === current + await childVersion(stateDir, held.ids)) {
-    return { found: true, version, unchanged: true };
+  if (version && held?.facts && held.version === current && version === current + await childVersion(stateDir, held.ids)) {
+    return { found: true, version, unchanged: true, ...held.facts };
   }
   const items = [];
-  for (const { file } of files) items.push(...transcriptItems(await readFile(file, 'utf8')));
+  const facts = {};
+  const links = emptyLinks();
+  for (const { file } of files) items.push(...scanTranscript(await readFile(file, 'utf8'), { facts, links }));
   const children = items.filter((item) => item.child);
   const ids = [...new Set(children.map((item) => item.child.id))];
-  dependencies.set(key, { version: current, ids });
-  if (dependencies.size > 256) dependencies.delete(dependencies.keys().next().value);
+  remember(key, { version: current, ids, facts, links });
   const revision = current + await childVersion(stateDir, ids);
   await Promise.all(children.map((item) => enrichChild(stateDir, item)));
-  return { found: true, version: revision, items };
+  return { found: true, version: revision, items, ...facts };
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -150,6 +150,53 @@ test('the route answers a thread it has never seen with an empty state', async (
   assert.equal(bad.status, 400);
 });
 
+test('the session route includes a creator without agents and omits a lone lead', async (t) => {
+  const live = new RubatoPiBridge({ descriptorPath: '/unused', instanceId: 'rubato' });
+  t.after(() => live.close());
+  live.boundSession = async (threadId) => ({ sessionId: `${threadId}-session` });
+  live.stateFor('companion-thread', 'segno-session');
+  live.directorySessions = [
+    { sessionId: 'assigned-session', title: 'Assigned', companionLead: true, companionSessionId: 'segno-session', companionTitle: 'Segno' },
+    { sessionId: 'personal-session', title: 'Personal' },
+  ];
+  const service = createSessionStateService({ bridge: () => live });
+  const read = async (threadId) => (await handleSessionStateRequest(service,
+    new Request(`http://t3/rubato/session-state?threadId=${threadId}`))).json();
+  assert.deepEqual((await read('assigned')).hierarchy, { currentId: 'lead:assigned', nodes: [
+    { id: 'companion:segno', parentId: null, label: 'Segno', kind: 'companion', companionId: 'segno', threadId: 'companion-thread' },
+    { id: 'lead:assigned', parentId: 'companion:segno', label: 'Assigned', kind: 'lead', threadId: 'assigned' },
+  ] });
+  assert.equal('hierarchy' in await read('personal'), false);
+});
+
+test('a detached ACP lead finds nested launches in the workspace named by its bridge session', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'rb-agy-flow-'));
+  const previous = process.env.RUBATO_PI_CODING_AGENT_DIR;
+  process.env.RUBATO_PI_CODING_AGENT_DIR = root;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.RUBATO_PI_CODING_AGENT_DIR;
+    else process.env.RUBATO_PI_CODING_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const threadId = 'detached';
+  const fold = new SessionStateFold({ threadId, sessionId: threadId });
+  tick(fold, { task_id: 'st_owner', status: 'running' });
+  assert.equal(writeAgySessionState(root, threadId, fold), true);
+  const bridgeDir = path.join(root, 'agy-bridge-sessions');
+  await mkdir(bridgeDir);
+  await writeFile(path.join(bridgeDir, `${threadId}.jsonl`), JSON.stringify({ type: 'session', id: threadId, cwd: root }));
+  const child = path.join(root, '.rubato', 'task', 'children', 'st_owner');
+  await mkdir(child, { recursive: true });
+  await writeFile(path.join(child, 'acp-transcript.jsonl'), JSON.stringify({ type: 'message',
+    message: { role: 'toolResult', toolName: 'Agent', content: 'Started agent Check (st_nested, running)' } }));
+  const service = createSessionStateService({ bridge: () => null, agySpeedDir: root });
+  const response = await handleSessionStateRequest(service, new Request(`http://t3/rubato/session-state?threadId=${threadId}`));
+  const { hierarchy } = await response.json();
+  assert.deepEqual(hierarchy.nodes.map((node) => [node.id, node.parentId]), [
+    ['lead:detached', null], ['agent:st_owner', 'lead:detached'], ['agent:st_nested', 'agent:st_owner'],
+  ]);
+});
+
 test('a thread bound to another session shows nothing of the previous one', () => {
   const fold = new SessionStateFold({ threadId: 't1', sessionId: 's-before' });
   fold.feed({ type: 'extension_event', name: 'rubato.task.updated', data: { tasks: [{ task_id: 'st_a', status: 'running' }] } });
@@ -248,6 +295,12 @@ test('createSessionStateService serves persisted AGY team/agent/board state when
     assert.equal(state.teams[0].runtimeTeamRunId, 'team-agy-1');
     assert.equal(state.teams[0].board.tasks[0].subject, 'Audit Windows');
     assert.equal(state.agents.length, 2);
+    const response = await handleSessionStateRequest(service, new Request('http://t3/rubato/session-state?threadId=agy-thread-1'));
+    const { hierarchy } = await response.json();
+    assert.equal(hierarchy.currentId, 'lead:agy-thread-1');
+    assert.deepEqual(hierarchy.nodes.map((node) => [node.kind, node.parentId, node.team]), [
+      ['lead', null, undefined], ['agent', hierarchy.currentId, 'win-e2e'], ['agent', hierarchy.currentId, 'win-e2e'],
+    ]);
 
     // Even when a live native RubatoPiBridge is running, it does not own an AGY thread
     // and must fall through to the persisted AGY team/agent/board state.
