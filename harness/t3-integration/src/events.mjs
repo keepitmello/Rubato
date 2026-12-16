@@ -23,6 +23,18 @@ export const SESSION_MESSAGE_ID_PREFIX = 'rubato-session:';
 const CONTEXT_LABEL_MAX = 200;
 export const isSessionMessage = (message) => message?.role === 'custom'
   && message.customType === SESSION_MESSAGE_TYPE && message.display !== false;
+/**
+ * Single visibility gate for Pi `role: "custom"` messages crossing into upstream T3's Pi adapter.
+ * Upstream renders any `display: true` custom message as a raw `system_notice` containing its
+ * model-facing `content` envelope. Session messages already have their own bubble via
+ * `sessionMessageFrom`, and user-facing extension warnings already arrive via `ctx.ui.notify`
+ * (`extension_ui_request`). Every internal custom message (peer messages, completions, context
+ * transitions, research completions, loop notices/escalations, future types) stays hidden by
+ * default unless explicitly allowlisted here.
+ */
+export const DISPLAYED_CUSTOM_TYPES = Object.freeze(new Set());
+export const isVisibleCustomMessage = (message) => message?.role !== 'custom'
+  || (typeof message.customType === 'string' && DISPLAYED_CUSTOM_TYPES.has(message.customType));
 /** The prompt T3 sends a turn the app restart cut (T3 orchestration-v2 RestartContinuation.ts). */
 export const T3_RESTART_CONTINUE_TEXT = 'Continue where you left off.';
 /** What the model reads before T3's continuation when it reaches an idle session (rpc-connection.mjs). */

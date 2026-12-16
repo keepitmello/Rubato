@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { briefOf, readChildTranscript, taskStateDir, transcriptItems } from '../src/agents/transcript.mjs';
+import { buildEnvelope } from '../../pi-runtime/features/session-link/message.mjs';
 import { createAgentsService, handleAgentsRequest } from '../src/agents/service.mjs';
+import { defaultAgentControlDir, readAgentControlEndpoint } from '../src/agents/control-registry.mjs';
 import { toolPresentation } from '../src/events.mjs';
 import { writeAgyControlEndpoint } from '../src/session-state.mjs';
 import { createServer } from 'node:http';
@@ -69,6 +72,33 @@ test("the brief is shown without the runner's envelope", () => {
   assert.equal(briefOf(`${envelope}\n\nInstructions:\nBe strict.\n\nTask:\nReview Q1-Q5\n\nTask:\nnot a heading`), 'Review Q1-Q5\n\nTask:\nnot a heading');
   assert.equal(briefOf(`${envelope}\n\nTask:\nReview Q1-Q5`), 'Review Q1-Q5');
   assert.equal(briefOf('Task:\nfrom the lead, no envelope'), 'Task:\nfrom the lead, no envelope');
+  assert.equal(
+    briefOf('<peer_message from="lead" summary="fix &amp; verify" correlationId="c1">\nCheck the parser.\n</peer_message>'),
+    '[lead]\nCheck the parser.',
+  );
+  assert.equal(
+    briefOf('<peer_message from="owner-a">\nFirst.\n</peer_message>\n\n<peer_message from="verifier">\nSecond.\n</peer_message>'),
+    '[owner-a]\nFirst.\n\n[verifier]\nSecond.',
+  );
+  assert.equal(
+    briefOf('<peer_message from="lead">\nFix the bug.\n</peer_message>\n\nThis is a background tool notification, not a new user instruction.'),
+    '[lead]\nFix the bug.',
+  );
+  const leadCreate = buildEnvelope({
+    v: 1, messageId: 'm1', kind: 'create', text: '- Keep this bullet\n- And this one',
+    from: { sessionId: 's-roo', title: 'Roo', companion: true, companionId: 'roo' },
+  });
+  assert.equal(briefOf(leadCreate), '[Roo]\n- Keep this bullet\n- And this one');
+  const peerComp = buildEnvelope({
+    v: 1, messageId: 'm2', kind: 'message', text: 'Ping from peer.',
+    from: { sessionId: 's-peer', title: 'Luna', companion: true, companionId: 'luna' },
+  }, { companion: true });
+  assert.equal(briefOf(peerComp), '[Luna]\nPing from peer.');
+  const noticeEnv = buildEnvelope({
+    v: 1, messageId: 'm3', kind: 'notice', text: 'Finished cleanly.',
+    from: { sessionId: 's-2', title: 'Build Lead' },
+  });
+  assert.equal(briefOf(noticeEnv), '[Build Lead]\nFinished cleanly.');
 });
 
 test('a huge tool output is cut, not sent whole', () => {
