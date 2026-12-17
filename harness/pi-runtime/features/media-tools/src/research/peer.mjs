@@ -1,0 +1,169 @@
+// Deferred linked-environment peer delegation tools (`exposure: "search"` -> zero idle token cost).
+// Calls Rubato GUI's local T3 bridge (`/rubato/peer/*`) so both Native Rubato (Pi) and AGY ACP
+// sessions (leads and companions) can list linked machines, inspect capabilities, delegate tasks
+// with automatic parent wake-up on completion, and read/message remote threads.
+import { Type } from "typebox";
+import { defineTool } from "../host-sdk.mjs";
+
+let cachedCallPeerBridge;
+async function callPeerBridge(...args) {
+	if (cachedCallPeerBridge === undefined) {
+		try {
+			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
+			cachedCallPeerBridge = typeof mod.callPeerBridge === "function" ? mod.callPeerBridge : null;
+		} catch {
+			cachedCallPeerBridge = null;
+		}
+	}
+	if (!cachedCallPeerBridge) {
+		throw new Error("Peer bridge is unavailable in standalone engine mode.");
+	}
+	return cachedCallPeerBridge(...args);
+}
+
+const optionalString = (description) => Type.Optional(Type.String({ minLength: 1, maxLength: 512, description }));
+
+const linksParams = Type.Object({
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const capabilitiesParams = Type.Object({
+	environmentId: optionalString("Target linked environment ID from peer_links (omit for this machine)."),
+	search: optionalString("Optional search term to filter models."),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const delegateParams = Type.Object({
+	environmentId: Type.String({
+		minLength: 1,
+		maxLength: 512,
+		description: "Target linked environment ID from peer_links (the other Rubato machine).",
+	}),
+	task: Type.String({
+		minLength: 1,
+		maxLength: 32000,
+		description: "Self-contained task brief for the remote Rubato agent (no parent history is carried).",
+	}),
+	title: optionalString("Short title for the remote child thread."),
+	model: optionalString("Optional model ID from peer_capabilities on the target machine."),
+	providerInstanceId: optionalString("Optional provider instance ID from peer_capabilities on the target machine."),
+	driverKind: optionalString("Optional driver kind from peer_capabilities on the target machine."),
+	projectId: optionalString("Optional project ID on the target machine."),
+	background: Type.Optional(Type.Boolean({
+		description: "Run asynchronously and wake this agent automatically when the remote task finishes (default: true).",
+	})),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const statusParams = Type.Object({
+	taskId: Type.String({ minLength: 1, maxLength: 512, description: "Delegated task ID returned by peer_delegate." }),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const cancelParams = Type.Object({
+	taskId: Type.String({ minLength: 1, maxLength: 512, description: "Delegated task ID returned by peer_delegate." }),
+	reason: optionalString("Optional cancellation reason."),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const readThreadParams = Type.Object({
+	environmentId: optionalString("Linked environment ID where the thread lives (omit for this machine)."),
+	remoteThreadId: Type.String({ minLength: 1, maxLength: 512, description: "Thread ID to read on the target machine." }),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Maximum number of recent messages/items to read." })),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const sendThreadParams = Type.Object({
+	environmentId: optionalString("Linked environment ID where the thread lives (omit for this machine)."),
+	remoteThreadId: Type.String({ minLength: 1, maxLength: 512, description: "Thread ID to message on the target machine." }),
+	message: Type.String({ minLength: 1, maxLength: 32000, description: "Follow-up message or instruction for the remote thread." }),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+function formatPeerResult(toolName, result) {
+	if (!result.ok) {
+		return {
+			content: [{ type: "text", text: `${toolName} failed: ${result.error}` }],
+			details: { toolName, ...result },
+			isError: true,
+		};
+	}
+	return {
+		content: [{ type: "text", text: JSON.stringify(result.data ?? {}, null, 2) }],
+		details: result.data ?? {},
+	};
+}
+
+export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
+	const register = (toolName, action, label, description, parameters, transformParams) => {
+		pi.registerTool(defineTool({
+			name: toolName,
+			label,
+			description,
+			parameters,
+			exposure: "search",
+			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+				const sessionFile = typeof ctx?.sessionManager?.getSessionFile === "function"
+					? ctx.sessionManager.getSessionFile()
+					: undefined;
+				const raw = transformParams ? transformParams(params ?? {}) : (params ?? {});
+				const payload = sessionFile && !raw.threadId
+					? { ...raw, sessionFile }
+					: raw;
+				const result = await callBridge(action, payload, { signal });
+				return formatPeerResult(toolName, result);
+			},
+		}));
+	};
+
+	register(
+		"peer_links",
+		"links",
+		"Peer Linked Environments",
+		"List linked Rubato machines (T3 Linked Environments) and whether each machine is currently reachable. Call this first to get an environmentId.",
+		linksParams,
+	);
+	register(
+		"peer_capabilities",
+		"capabilities",
+		"Peer Capabilities",
+		"List available providers, models, and runtime modes on a linked Rubato machine before calling peer_delegate.",
+		capabilitiesParams,
+	);
+	register(
+		"peer_delegate",
+		"delegate",
+		"Peer Delegate Task",
+		"Delegate a task to a linked Rubato machine (e.g. Windows desktop for computer_use or local apps). Launches a child agent there and wakes this agent automatically when the result arrives.",
+		delegateParams,
+		(p) => ({ background: true, ...p }),
+	);
+	register(
+		"peer_task_status",
+		"status",
+		"Peer Task Status",
+		"Check the status or read the final result of a delegated peer task by taskId.",
+		statusParams,
+	);
+	register(
+		"peer_task_cancel",
+		"cancel",
+		"Peer Task Cancel",
+		"Cancel a running delegated peer task by taskId.",
+		cancelParams,
+	);
+	register(
+		"peer_thread_read",
+		"read_thread",
+		"Peer Thread Read",
+		"Read messages and current state of a thread on a linked Rubato machine.",
+		readThreadParams,
+	);
+	register(
+		"peer_thread_send",
+		"send_thread",
+		"Peer Thread Send",
+		"Send a follow-up message or instruction to an existing thread on a linked Rubato machine.",
+		sendThreadParams,
+	);
+}

@@ -62,6 +62,10 @@ export function callDeviceBridge(action, input = {}, options = {}) {
   return callLocalT3Bridge(`/rubato/device/${action}`, input, options);
 }
 
+export function callPeerBridge(action, input = {}, options = {}) {
+  return callLocalT3Bridge(`/rubato/peer/${action}`, input, options);
+}
+
 export function callBrowserMirrorBridge(action, input = {}, options = {}) {
   return callLocalT3Bridge(`/rubato/browser-mirror/${action}`, input, options);
 }
