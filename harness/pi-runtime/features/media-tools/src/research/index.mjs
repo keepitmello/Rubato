@@ -4,6 +4,7 @@ import { defineTool } from "../host-sdk.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
 import { UNCONFIRMED_SHUTDOWN } from "./worker-control.mjs";
 import { registerDeviceTools } from "./device.mjs";
+import { registerPeerTools } from "./peer.mjs";
 
 const string = (description) => Type.String({ minLength: 1, maxLength: 2_048, description });
 const optionalString = (description) => Type.Optional(string(description));
@@ -214,4 +215,5 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		"Delegate an asynchronous task to macOS Gemini.app Task mode via gemini-task-bridge, using the user's Google AI Ultra (Gemini Apps) quota instead of Antigravity. Supports Carbon, Neon, and Hydrogen, optional connected local folders for file edits and shell commands, and parallel runs. Read the `gemini-task` skill for folder and model guidance.",
 		geminiTaskParameters));
 	registerDeviceTools(pi);
+	registerPeerTools(pi);
 }

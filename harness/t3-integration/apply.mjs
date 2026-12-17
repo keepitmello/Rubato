@@ -88,6 +88,7 @@ import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-e
 import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
 import { t3InstructionsEdits, t3InstructionsOverlays } from './t3-instructions-edits.mjs';
 import { deviceBridgeEdits, deviceBridgeOverlays } from './device-bridge-edits.mjs';
+import { peerBridgeEdits, peerBridgeOverlays } from './peer-bridge-edits.mjs';
 import { browserMirrorEdits, browserMirrorOverlays } from './browser-mirror-edits.mjs';
 import { brandingEdits, brandingOverlays } from './branding-edits.mjs';
 import { statusBoardEdits, statusBoardOverlays } from './status-board-edits.mjs';
@@ -1238,6 +1239,11 @@ for (const [relative, changes] of Object.entries(t3InstructionsEdits)) {
 // Local /rubato/device/* bridge so deferred Rubato tools can open simulators in the Device panel (device-bridge-edits.mjs).
 overlays.push(...deviceBridgeOverlays);
 for (const [relative, changes] of Object.entries(deviceBridgeEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+// Local /rubato/peer/* bridge so deferred Rubato tools can use T3's Linked Environments & Remote Delegation (peer-bridge-edits.mjs).
+overlays.push(...peerBridgeOverlays);
+for (const [relative, changes] of Object.entries(peerBridgeEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 overlays.push(...browserMirrorOverlays);
