@@ -155,7 +155,7 @@ vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) 
 
 const pi = "openai-codex/gpt-6.2-sol";
 const other = "anthropic/claude-opus-4-6";
-const [neon, carbon, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
+const [neon, carbon, helium, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
 const lead = { id: "lead", projectId: "project", modelSelection: { instanceId: "rubato", model: other } };
 const config = {
   environment: { label: "Mac" },
@@ -529,7 +529,7 @@ it("offers each AGY child model once, clamps incompatible effort, and keeps pend
   const agy = { ...running, runner: "agy", model: neon, effort: "xhigh" } as const;
   await poll({ control: agy });
   await click("Settings");
-  expect(rows("Model")).toEqual(["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Hydrogen", "Gemini 4 Argon"]);
+  expect(rows("Model")).toEqual(["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini Helium", "Gemini 4 Hydrogen", "Gemini 4 Argon"]);
   expect(rows("Reasoning")).toEqual(["Low", "Medium", "High", "Extra High"]);
   state.post.mockResolvedValueOnce({ model: carbon, effort: "high", pending: true });
   await click("Gemini 4 Carbon");

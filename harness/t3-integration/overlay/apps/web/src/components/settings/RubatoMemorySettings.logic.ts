@@ -84,9 +84,12 @@ const FIND_RULES: readonly ProviderRecommendationRule[] = [
     providerLabel: "Gemini",
     reasoning: "low",
     match: (slug) =>
-      slug === "agy/main/gemini-4-hydrogen" ? 1
-      : slug === "agy/gemini-4-hydrogen" ? 2
-      : slug.startsWith("agy/") && slug.endsWith("/gemini-4-hydrogen") ? 3
+      slug === "agy/main/gemini-helium" ? 1
+      : slug === "agy/gemini-helium" ? 2
+      : slug.startsWith("agy/") && slug.endsWith("/gemini-helium") ? 3
+      : slug === "agy/main/gemini-4-hydrogen" ? 4
+      : slug === "agy/gemini-4-hydrogen" ? 5
+      : slug.startsWith("agy/") && slug.endsWith("/gemini-4-hydrogen") ? 6
       : 0,
   },
   {

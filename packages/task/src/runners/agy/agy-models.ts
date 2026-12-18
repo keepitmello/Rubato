@@ -9,12 +9,13 @@ export const AGY_PROVIDER_ID = "agy"
 export const AGY_AGENT_MODELS = Object.freeze([
   `${AGY_PROVIDER_ID}/gemini-4-neon`,
   `${AGY_PROVIDER_ID}/gemini-4-carbon`,
+  `${AGY_PROVIDER_ID}/gemini-helium`,
   `${AGY_PROVIDER_ID}/gemini-4-hydrogen`,
   `${AGY_PROVIDER_ID}/gemini-4-argon`,
 ] as const)
 
 const AGY_MODEL_SET = new Set<string>(AGY_AGENT_MODELS)
-export const AGY_XHIGH_SLUGS: ReadonlySet<string> = new Set(["gemini-4-neon", "gemini-4-hydrogen"])
+export const AGY_XHIGH_SLUGS: ReadonlySet<string> = new Set(["gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"])
 
 export function isAgyAgentModel(model: string | undefined): model is string {
   return typeof model === "string" && AGY_MODEL_SET.has(model.trim().toLowerCase())

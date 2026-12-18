@@ -646,7 +646,7 @@ function CompanionStrip({
 
 const COMPANION_AGY_EFFORTS = ["low", "medium", "high"] as const;
 const COMPANION_AGY_XHIGH_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
-const COMPANION_AGY_XHIGH_MODELS = new Set(["gemini-4-neon", "gemini-4-hydrogen"]);
+const COMPANION_AGY_XHIGH_MODELS = new Set(["gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"]);
 const COMPANION_AGY_EFFORT_LABELS: Record<string, string> = {
   low: "Low",
   medium: "Medium",

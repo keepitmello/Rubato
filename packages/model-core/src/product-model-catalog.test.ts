@@ -210,6 +210,8 @@ describe("product model catalog", () => {
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-carbon" })).toBe("Carbon 4 [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-argon" })).toBe("Argon 4")
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-argon" })).toBe("Argon 4 [sub]")
+    expect(productCatalogLabel({ provider: "agy", id: "main/gemini-helium" })).toBe("Helium")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-helium" })).toBe("Helium [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-hydrogen" })).toBe("Hydrogen 4")
     expect(productCatalogLabel({
       provider: "agy",
@@ -218,6 +220,8 @@ describe("product model catalog", () => {
     })).toBe("Neon 4 [회사]")
     expect(isProductCatalogSlug("agy/main/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/main/gemini-4-carbon")).toBe(true)
+    expect(isProductCatalogSlug("agy/main/gemini-helium")).toBe(true)
+    expect(isProductCatalogSlug("agy/gemini-helium")).toBe(true)
     expect(isProductCatalogSlug("agy/sub/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/gemini-4-carbon")).toBe(true)
@@ -228,6 +232,7 @@ describe("product model catalog", () => {
       { provider: "agy", id: "sub/gemini-4-argon" },
       { provider: "anthropic", id: `${OPUS}-sub` },
       { provider: "agy", id: "main/gemini-4-hydrogen" },
+      { provider: "agy", id: "main/gemini-helium" },
       { provider: "agy", id: "sub/gemini-4-neon" },
       { provider: "agy", id: "main/gemini-4-carbon" },
       { provider: "agy", id: "main/gemini-4-neon" },
@@ -238,6 +243,7 @@ describe("product model catalog", () => {
       `anthropic/${OPUS}`,
       "agy/main/gemini-4-neon",
       "agy/main/gemini-4-carbon",
+      "agy/main/gemini-helium",
       "agy/main/gemini-4-hydrogen",
       `anthropic/${OPUS}-sub`,
       "agy/sub/gemini-4-neon",

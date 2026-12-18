@@ -277,11 +277,11 @@ test("AGY streams only unflushed text across a tool call but retains the full ou
   } finally { await handle.dispose() }
 })
 
-test("only Neon and Hydrogen support xhigh on a live AGY child", async () => {
-  const [neon, carbon, hydrogen, argon] = AGY_AGENT_MODELS
-  for (const model of [neon, hydrogen, carbon, argon]) {
+test("only Neon, Helium, and Hydrogen support xhigh on a live AGY child", async () => {
+  const [neon, carbon, helium, hydrogen, argon] = AGY_AGENT_MODELS
+  for (const model of [neon, helium, hydrogen, carbon, argon]) {
     for (const effort of ["low", "medium", "high"]) expect(isAgyEffort(model, effort)).toBe(true)
-    expect(isAgyEffort(model, "xhigh")).toBe(model === neon || model === hydrogen)
+    expect(isAgyEffort(model, "xhigh")).toBe(model === neon || model === helium || model === hydrogen)
     expect(isAgyEffort(model, "max")).toBe(false)
   }
   const fake = makeFakeAgy()
@@ -289,7 +289,7 @@ test("only Neon and Hydrogen support xhigh on a live AGY child", async () => {
   const handle = await runner.start(makeSpec(fake.cwd, { model: neon, variant: "xhigh" }))
   try {
     await handle.waitForOutcome()
-    for (const model of [hydrogen, neon]) {
+    for (const model of [helium, hydrogen, neon]) {
       const target = { model, effort: "xhigh" }
       expect(await handle.setModel!(target)).toEqual(target)
     }

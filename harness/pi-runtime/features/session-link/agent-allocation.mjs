@@ -14,9 +14,9 @@ import { dirname, join } from "node:path";
 
 export const ALLOCATION_VERSION = 1;
 /** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
-export const DEFAULTS_VERSION = 5;
+export const DEFAULTS_VERSION = 6;
 export const DEFAULTS_UPDATE_SUMMARY =
-  "Simplified agent allocation to Primary models, Light models, Browser & Desktop, and standing notes so leads and Segno pick the right pool for each job.";
+  "Switched Antigravity Light and Browser & Desktop defaults from Neon Low to Gemini Helium Medium (faster at lower cost), and ultra-light utilities to Gemini Helium Low.";
 
 /** Seats in page order. A seat with nothing stored follows the one named here. */
 export const SEAT_IDS = Object.freeze([
@@ -125,8 +125,8 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-4-neon",
-    effort: "low",
+    model: "agy/main/gemini-helium",
+    effort: "medium",
     singleReserve: null,
   },
   {
@@ -158,8 +158,8 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-4-neon",
-    effort: "low",
+    model: "agy/main/gemini-helium",
+    effort: "medium",
     singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" },
   },
   {
@@ -191,8 +191,8 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-4-neon",
-    effort: "low",
+    model: "agy/main/gemini-helium",
+    effort: "medium",
     singleReserve: null,
   },
   {

@@ -581,6 +581,11 @@ const edits = {
     ],
     ['  const hasExplicitFastMode = modelOptions?.some((selection) => selection.id === "fastMode");',
       '  modelOptions = withImplicitServiceTierDefault(caps, modelOptions);\n  const hasExplicitFastMode = modelOptions?.some((selection) => selection.id === "fastMode");', 'replace'],
+    [
+      '  if (!/^(claude-(opus|sonnet|haiku|fable)|gemini|grok|composer)-\\d/i.test(name)) return slug;',
+      '  if (!/^(?:(?:claude-(?:opus|sonnet|haiku|fable)|gemini|grok|composer)-\\d|gemini-helium(?:[.-]|$))/i.test(name)) return slug;',
+      'replace',
+    ],
   ],
   // The composer's trait button reads a Codex speed select as "High Ultrafast", and as plain
   // "High" on Normal. Rubato's Ultrafast models send the same select (model-catalog-order.mjs),

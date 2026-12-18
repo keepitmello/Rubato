@@ -130,6 +130,7 @@ export interface AgentControlState {
 export const AGY_CHILD_MODEL_SLUGS = [
   "agy/gemini-4-neon",
   "agy/gemini-4-carbon",
+  "agy/gemini-helium",
   "agy/gemini-4-hydrogen",
   "agy/gemini-4-argon",
 ] as const;
@@ -155,7 +156,7 @@ export function normalizeAgentModelForRunner(model: string, runner: AgentRunnerF
 
 export function agyChildEffortLevels(model: string): readonly ("low" | "medium" | "high" | "xhigh")[] {
   const slug = model.trim().split("/").at(-1);
-  return slug === "gemini-4-neon" || slug === "gemini-4-hydrogen"
+  return slug === "gemini-4-neon" || slug === "gemini-helium" || slug === "gemini-4-hydrogen"
     ? ["low", "medium", "high", "xhigh"]
     : ["low", "medium", "high"];
 }

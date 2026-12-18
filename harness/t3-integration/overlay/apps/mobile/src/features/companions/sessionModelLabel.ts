@@ -5,9 +5,9 @@ export function sessionModelLabel(model: string | null | undefined, effort?: str
   const bare = model?.trim().split("/").at(-1);
   if (!bare) return "";
   const formatted = formatModelSlugName(bare);
-  const compact = /^(?:gpt|gemini)[ -]+(\d+(?:\.\d+)?)[ -]+(sol|astra|luna|neon|carbon|argon|hydrogen)(?:[ -]+(minimal|low|medium|high|xhigh|max))?$/i.exec(formatted);
+  const compact = /^(?:gpt|gemini)[ -]+(?:(\d+(?:\.\d+)?)[ -]+(sol|astra|luna|neon|carbon|argon|hydrogen)|(helium))(?:[ -]+(minimal|low|medium|high|xhigh|max))?$/i.exec(formatted);
   const level = effort?.trim().toLowerCase();
-  if (compact) return [compact[1], compact[2]?.toLowerCase(), level || compact[3]?.toLowerCase()].filter(Boolean).join(" ");
+  if (compact) return [compact[1], (compact[2] ?? compact[3])?.toLowerCase(), level || compact[4]?.toLowerCase()].filter(Boolean).join(" ");
   return level && !formatted.toLowerCase().endsWith(` ${level}`)
     ? `${formatted} ${level}` : formatted;
 }
