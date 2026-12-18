@@ -29,12 +29,15 @@ when the user adds or corrects something. history_list_windows, history_list_ite
 history_search_contents and history_read_item recover the original record.`;
 
 const NEW_WINDOW_TEXT = `The new window contains stable instructions, window IDs and a small list of note paths.
-Read relevant notes first and follow their references into history when needed. Scope
-and permissions come from the original user messages. Notes and history here are scoped
-to this session and its current branch. A new window continues the same session:
-filesystem state, jobs and pending user inputs remain. Work carries across windows
-through notes and history only. Surface a storage, checkpoint or transition failure and
-keep the old window.`;
+A note is an index, not the full record: when continuing work in a new window, read
+${CHECKPOINT_NOTE} first and inspect the relevant original messages from the previous window
+(recent user instructions, active constraints, and referenced items) with
+history_list_items / history_read_item so nuance, scope, and permissions come from the
+original record rather than a summary alone. Notes and history here are scoped to this
+session and its current branch. A new window continues the same session: filesystem
+state, jobs and pending user inputs remain. Work carries across windows through notes
+and history only. Surface a storage, checkpoint or transition failure and keep the old
+window.`;
 
 // Guidance text is part of every session's cached prefix: it must be stable between requests of
 // one build. Changing it in a release costs one cache miss per resumed session, not per request.
@@ -622,7 +625,7 @@ export class ContextNotesController {
   continueInNewWindow() {
     this.pi.sendMessage({ customType: "rubato-context-continue", display: true,
       details: { windowId: this.window.windowId },
-      content: "이전 창이 가득 차서 모델을 부르지 않고 새 창으로 넘어왔어요. 창 첫머리의 안내와 작업 노트를 읽고, 마지막 요청을 이어서 진행해 주세요." },
+      content: "이전 창이 가득 차서 모델을 부르지 않고 새 창으로 넘어왔어요. 창 첫머리의 안내와 작업 노트, 직전 창의 마지막 요청 원문을 확인하고 이어서 진행해 주세요." },
     { triggerTurn: true, deliverAs: "steer" });
   }
 
@@ -652,7 +655,7 @@ export class ContextNotesController {
     this.transitioning = true;
     try {
       const window = nextWindow(old);
-      const summary = encodeBootstrap(window, note ? this.store.hint() : this.carryOverHint(old));
+      const summary = encodeBootstrap(window, note ? this.store.hint({ previousWindowId: old.windowId }) : this.carryOverHint(old));
       this.pi.appendEntry(PREPARE_ENTRY, { window, source: SOURCE });
       this.refresh(ctx, true);
       const marker = this.store.branch.findLast((e) => e.customType === PREPARE_ENTRY && e.data?.window?.windowId === window.windowId);
@@ -724,8 +727,9 @@ export class ContextNotesController {
         return;
       }
       if (ctx.signal?.aborted || ["aborted", "error"].includes(_event?.message?.stopReason)) {
+        const hadPending = Boolean(this.pending);
         this.pending = null;
-        this.record("transition_cancelled");
+        if (hadPending) this.record("transition_cancelled");
         if (ctx.signal?.aborted || _event?.message?.stopReason === "aborted") {
           this.checkpointRequested = false;
           return;

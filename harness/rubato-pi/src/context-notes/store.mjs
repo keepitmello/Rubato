@@ -379,14 +379,28 @@ export class ContextNotesStore {
     return { files: result, truncated: false, next_after_path: null };
   }
 
-  hint({ maxBytes = 4000, maxFiles = 5 } = {}) {
+  hint({ maxBytes = 4000, maxFiles = 5, previousWindowId = null } = {}) {
+    const historyLine = previousWindowId
+      ? `Previous window ${previousWindowId} holds the original record: after reading ${CHECKPOINT_NOTE}, inspect recent user/assistant messages and referenced item_ids with history_list_items / history_read_item before continuing.`
+      : "";
     const lines = ["Recent notes (read with notes_read_file; paths are virtual):"];
     for (const note of [...this.noteVersions.values()].sort((a, b) => b.ordinal - a.ordinal).slice(0, maxFiles)) {
       const line = `- ${JSON.stringify(note.path)} (${Buffer.byteLength(note.text)} UTF-8 bytes)`;
-      if (Buffer.byteLength([...lines, line].join("\n")) > maxBytes) break;
+      const candidate = historyLine ? [...lines, line, historyLine] : [...lines, line];
+      if (Buffer.byteLength(candidate.join("\n")) > maxBytes) break;
       lines.push(line);
     }
-    return lines.length > 1 ? lines.join("\n") : "No notes yet. Preserve working state with notes_write_file before new_context.";
+    if (lines.length === 1) {
+      const fallback = "No notes yet. Preserve working state with notes_write_file before new_context.";
+      if (historyLine && Buffer.byteLength(`${fallback}\n${historyLine}`) <= maxBytes) {
+        return `${fallback}\n${historyLine}`;
+      }
+      return fallback;
+    }
+    if (historyLine && Buffer.byteLength([...lines, historyLine].join("\n")) <= maxBytes) {
+      lines.push(historyLine);
+    }
+    return lines.join("\n");
   }
 
   listWindows({ limit = 20, recent_first = true, agent_name, after_window_id } = {}) {
