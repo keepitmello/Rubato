@@ -4,10 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
+import { bridgeModuleOf, bridgeSettingsResponse, isLocalBridgeAuthorized, serviceRequest, tryBridge } from "./RubatoServiceRoute.ts";
 import * as ServerSettings from "./serverSettings.ts";
+
+export { bridgeModuleOf, RubatoBridgeError, tryBridge } from "./RubatoServiceRoute.ts";
 
 // Settings > 기억. The work happens in the Rubato checkout's memory service,
 // found next to the bridge module the Rubato provider is wired to: the same
@@ -18,32 +20,6 @@ interface MemoryModule {
   handleMemoryRequest(service: unknown, request: Request): Promise<Response>;
 }
 const modules = new Map<string, Promise<MemoryModule>>();
-
-export function bridgeModuleOf(
-  settings: { readonly providerInstances?: unknown },
-  path: Path.Path,
-): string | undefined {
-  const instances = settings.providerInstances;
-  if (!instances || typeof instances !== "object") return undefined;
-  for (const instance of Object.values(instances as Record<string, unknown>)) {
-    if (!instance || typeof instance !== "object") continue;
-    const { driver, config } = instance as { driver?: unknown; config?: unknown };
-    if (driver !== "rubato-pi" || !config || typeof config !== "object") continue;
-    const bridge = (config as { bridgeModule?: unknown }).bridgeModule;
-    if (typeof bridge === "string" && path.isAbsolute(bridge)) return bridge;
-  }
-  return undefined;
-}
-
-/** A call into the Rubato checkout's modules failed; `cause` is what it threw. */
-export class RubatoBridgeError extends Schema.TaggedError<RubatoBridgeError>()("RubatoBridgeError", {
-  operation: Schema.String,
-  cause: Schema.Defect(),
-}) {}
-
-/** Awaits a promise of the Rubato checkout's modules; a rejection fails with what it threw. */
-export const tryBridge = <A>(operation: string, run: () => PromiseLike<A>) =>
-  Effect.tryPromise({ try: run, catch: (cause) => new RubatoBridgeError({ operation, cause }) });
 
 function loadMemoryModule(file: string): Promise<MemoryModule> {
   let loaded = modules.get(file);
@@ -87,9 +63,12 @@ function handle(
 ) {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
-    if (Option.isNone(session)) return HttpServerResponse.empty({ status: 401 });
-    if (!canManageMemory(session.value.scopes)) return HttpServerResponse.empty({ status: 403 });
+    const local = isLocalBridgeAuthorized(request);
+    if (!local) {
+      const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
+      if (Option.isNone(session)) return HttpServerResponse.empty({ status: 401 });
+      if (!canManageMemory(session.value.scopes)) return HttpServerResponse.empty({ status: 403 });
+    }
     const settings = yield* serverSettings.getSettings.pipe(Effect.option);
     const bridgeModule = Option.isSome(settings) ? bridgeModuleOf(settings.value, path) : undefined;
     if (!bridgeModule)
@@ -102,12 +81,13 @@ function handle(
         },
         { status: 503 },
       );
-    const webRequest = yield* HttpServerRequest.toWeb(request);
+    const webRequest = yield* serviceRequest(request);
     const response = yield* tryBridge("memory", async () => {
       const module = await loadMemoryModule(
         path.join(path.dirname(bridgeModule), "memory", "service.mjs"),
       );
-      return module.handleMemoryRequest(module.memoryService(), webRequest);
+      const result = await module.handleMemoryRequest(module.memoryService(), webRequest);
+      return local ? bridgeSettingsResponse(result) : result;
     }).pipe(
       Effect.orElseSucceed(() =>
         Response.json(

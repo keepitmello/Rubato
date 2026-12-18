@@ -28,7 +28,6 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as Project from "./project/ProjectService.ts";
-import { isLocalBridgeAuthorized } from "./RubatoDeviceRoute.ts";
 import { authorized } from "./RubatoServiceRoute.ts";
 
 export const PEER_BRIDGE_ACTIONS = [
@@ -325,7 +324,7 @@ function formatFailure(error: unknown): { readonly status: number; readonly erro
   return { status: 500, error: message };
 }
 
-const peerRouteCoreLayer = Layer.unwrap(
+export const peerRouteCoreLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -353,7 +352,7 @@ const peerRouteCoreLayer = Layer.unwrap(
       "/rubato/peer/:action",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const ok = isLocalBridgeAuthorized(request) || (yield* authorized(auth, request));
+        const ok = yield* authorized(auth, request);
         if (!ok) return HttpServerResponse.empty({ status: 401 });
 
         const url = Option.getOrUndefined(HttpServerRequest.toURL(request));

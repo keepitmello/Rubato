@@ -9,7 +9,7 @@ import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import { ServerConfig } from "./config.ts";
 import { ServerEnvironment } from "./environment/ServerEnvironment.ts";
 import { bridgeModuleOf } from "./RubatoMemory.ts";
-import { authorized } from "./RubatoServiceRoute.ts";
+import { authorized, serviceRequest } from "./RubatoServiceRoute.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
 import { makeExternalQueue } from "./RubatoExternalQueue.ts";
 import { makeExternalLeads } from "./RubatoExternalLeads.ts";
@@ -92,7 +92,8 @@ export const rubatoExternalCompanionRouteLayer = Layer.unwrap(
           { status: 401, headers: { "cache-control": "no-store" } },
         );
       }
-      const web = yield* HttpServerRequest.toWeb(request);
+      // MCP and signal use independent, profile-bound credentials.
+      const web = yield* (management ? serviceRequest(request) : HttpServerRequest.toWeb(request));
       const response = yield* Effect.tryPromise({ try: async () => (await load()).gateway.handle(web, io, management), catch: () => "Service unavailable" });
       return HttpServerResponse.fromWeb(response);
     }, Effect.orElseSucceed(() => HttpServerResponse.jsonUnsafe(

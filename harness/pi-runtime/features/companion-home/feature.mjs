@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { PI_VERSION as VERSION } from "../../pi-version.mjs";
-// `home.mjs`, `inbox.mjs`, `world.mjs`, `schedule.mjs`, and `reply-targets.mjs` live canonically in
+// The modules in COMPANION_RUNTIME_FILES live canonically in
 // `harness/companion/`. They are staged directly from `harness/companion/` via `sourcePath` (with
 // regular 1-line ESM re-export files beside this module for direct source-tree imports) so zero git
 // symlinks are needed on Windows, macOS, or Linux.
@@ -14,6 +14,7 @@ const LOCAL_RUNTIME_FILES = Object.freeze([
   "source-clues.mjs",
 ]);
 const COMPANION_RUNTIME_FILES = Object.freeze([
+  "registry.mjs",
   "home.mjs",
   "inbox.mjs",
   "world.mjs",

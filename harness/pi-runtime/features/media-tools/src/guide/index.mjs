@@ -13,7 +13,7 @@ const guideParameters = Type.Object({
 	model: Type.Optional(Type.String({
 		minLength: 1,
 		maxLength: 256,
-		description: "Optional provider/model ID to answer the guide query. Defaults to a connected fast model.",
+		description: "Optional provider/model ID. Defaults to the Guide setting or a connected Primary model.",
 	})),
 });
 
@@ -22,7 +22,7 @@ export function registerRubatoGuideTool(pi, { runner = runRubatoGuide } = {}) {
 		name: RUBATO_GUIDE,
 		label: "Rubato Guide",
 		description:
-			"Ask Rubato Guide how Rubato works, where a setting lives, how to configure features (browser agent, onboarding, memory search, Segno, computer use, voice, phone pairing, shortcuts), or how to troubleshoot Rubato setup. Works from any workspace without cloning the Rubato repo.",
+			"Ask about Rubato features or diagnose live setup and connections from any workspace. Read-only; use rubato_control to make changes. Never include credentials in the question.",
 		parameters: guideParameters,
 		exposure: "search",
 		async execute(_toolCallId, params, signal) {

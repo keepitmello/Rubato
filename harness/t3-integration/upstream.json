@@ -10,6 +10,7 @@
     "packages/ssh/src/tunnel.ts": "1f6baddc071272278b5d79f81b77ee5225c1cd990497814ab3a922a6e6663754",
     "apps/desktop/src/app/DesktopClerk.ts": "8e8ae5978c986b6b81da79fb0a7ca6b8404f33f68a16aa41ce06e86fc95769f8",
     "apps/desktop/src/app/DesktopApp.ts": "fd2c3282897b024679067c93b11b6071775649e0f9c19e6322c4d21cb8e18591",
+    "apps/desktop/src/app/DesktopApp.test.ts": "ec02178da8c7b213cd555591e81a4dbc244afbfbb9be950a7efcddf77269ca6a",
     "apps/desktop/src/window/DesktopWindow.ts": "55fc828844c0da40156486903fce05b1256036c02f8c2ddf3b1479f1de2af963",
     "apps/desktop/src/window/DesktopApplicationMenu.ts": "f0ea997de3291666f8ca3580df0f4445f2f7bd985504fba7a8c8c7120174863d",
     "apps/desktop/src/preload.ts": "e95b1c2f68fbb23060a53c5982c2e65e55c983f17828d830fa0e305d9d2aafc1",

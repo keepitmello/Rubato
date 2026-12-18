@@ -365,6 +365,7 @@ export async function syncCliShims({
   binDir = join(home, ".rubato", "bin"),
 } = {}) {
   const entries = [
+    { name: "rubato-control", script: join(harnessDir, "scripts", "rubato-control.mjs") },
     { name: "rubato-onboard", script: join(harnessDir, "scripts", "rubato-onboard.mjs") },
     { name: "rubato-auth", script: join(harnessDir, "scripts", "rubato-auth.mjs") },
     { name: "msearch", script: join(harnessDir, "msearch", "msearch.mjs") },

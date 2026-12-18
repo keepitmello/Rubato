@@ -620,10 +620,10 @@ test("check hands the provider refresh a real signal, renews the slot and lifts 
   assert.equal(state.failureCount, 0);
 });
 
-test("auth usage ends with every seat from Settings › Models in the order to use now", () => {
+test("auth usage ends with every seat from Settings › Models in quota-aware order when enabled", () => {
   const home = mkdtempSync(join(tmpdir(), "rubato-auth-alloc-"));
   const config = join(home, "agent-allocation.json");
-  writeFileSync(config, JSON.stringify({ version: 1,
+  writeFileSync(config, JSON.stringify({ version: 1, considerQuota: true,
     seats: {
       leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }, { model: "agy/main/gemini-4-neon", effort: "medium" }], reserve: [] },
       leadLight: { usual: [{ model: "anthropic/claude-sonnet-5-5", effort: "high" }], reserve: [] },
@@ -647,7 +647,7 @@ test("auth usage ends with every seat from Settings › Models in the order to u
   ].join("\n"));
 });
 
-test("auth usage orders seat pool models by quota headroom even for legacy configs with spreadQuota: false", () => {
+test("auth usage follows the global quota toggle, not a legacy seat's spreadQuota", () => {
   const home = mkdtempSync(join(tmpdir(), "rubato-auth-nospread-"));
   const config = join(home, "agent-allocation.json");
   writeFileSync(config, JSON.stringify({
@@ -670,6 +670,8 @@ test("auth usage orders seat pool models by quota headroom even for legacy confi
       { provider: "google-antigravity", account: "agy", accountLabel: "main", usageLimits: { windows: [{ label: "Gemini · Weekly", kind: "weekly", usedPercent: 5 }] } },
     ],
   };
-  const out = formatAllocationNow(usage, { HOME: home, RUBATO_AGENT_ALLOCATION_CONFIG: config });
-  assert.match(out, /Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)/);
+  const env = { HOME: home, RUBATO_AGENT_ALLOCATION_CONFIG: config };
+  assert.match(formatAllocationNow(usage, env), /Lead main → anthropic\/claude-opus-5-5 \(high\) > agy\/main\/gemini-4-neon \(medium\)/);
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), considerQuota: true }));
+  assert.match(formatAllocationNow(usage, env), /Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)/);
 });

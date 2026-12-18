@@ -144,14 +144,14 @@ async function writeRegistry(places, prompts) {
 }
 
 /** `[{ path, label }]` as saved; a missing registry is filled once from the old places. */
-async function readRegistry(places) {
+async function readRegistry(places, { initialize = true } = {}) {
   let raw;
   try { raw = await readFile(places.registry, 'utf8'); }
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     const prompts = [];
     for (const file of await seedFiles(places)) prompts.push({ path: file, label: await defaultLabel(file) });
-    await writeRegistry(places, prompts);
+    if (initialize) await writeRegistry(places, prompts);
     return prompts;
   }
   let parsed;
@@ -165,9 +165,9 @@ async function readRegistry(places) {
  * `[{ id, label, source, missing? }]` in the order they were registered. `missing` marks a file
  * that is no longer there: the picker leaves it out, settings offers to remove it.
  */
-export async function listSessionPrompts(places = sessionPromptPlaces()) {
+export async function listSessionPrompts(places = sessionPromptPlaces(), options) {
   const entries = [];
-  for (const item of await withRegistry(() => readRegistry(places))) {
+  for (const item of await withRegistry(() => readRegistry(places, options))) {
     const entry = { id: idOf(item.path), label: item.label, source: item.path };
     entries.push(await isFile(item.path) ? entry : { ...entry, missing: true });
   }
@@ -223,9 +223,9 @@ export async function renameSessionPrompt(id, label, places = sessionPromptPlace
  * legacy AGY thread's saved prompt). Answers `{ text, label, source? }`, pi-server's create
  * `systemPrompt`.
  */
-export async function resolveSessionPrompt(choice, places = sessionPromptPlaces()) {
+export async function resolveSessionPrompt(choice, places = sessionPromptPlaces(), options) {
   if (typeof choice?.id === 'string') {
-    const entry = (await listSessionPrompts(places)).find((item) => item.id === choice.id);
+    const entry = (await listSessionPrompts(places, options)).find((item) => item.id === choice.id);
     if (!entry) throw new SessionPromptError('not-found', 'That prompt is no longer registered.');
     if (entry.missing) throw new SessionPromptError('not-found', `${entry.source} is no longer there.`);
     return { text: checked(await promptTextOf(entry.source)), label: entry.label, source: entry.source };

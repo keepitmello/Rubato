@@ -480,7 +480,7 @@ export function attachRubatoPermissions(
     },
     applyUpdate: async () => {
       await cuaAction("cua-update");
-      cuaLatestCache = null;
+      cuaLatestCache = undefined;
     },
     ensureRunning: async () => {
       if (!/daemon is running/.test(await cuaText(["status"]))) await startCua();

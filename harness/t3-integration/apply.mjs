@@ -183,6 +183,10 @@ const edits = {
     ['  if (settings.wslOnly === true && settings.wslBackendEnabled === true) {\n    yield* desktopWindow.showConnectingSplash;\n  }',
       '  // Rubato: native launches show progress even before the server is ready.\n  yield* desktopWindow.showConnectingSplash;', 'replace'],
   ],
+  'apps/desktop/src/app/DesktopApp.test.ts': [
+    ['        Effect.provideService(DesktopWindow.DesktopWindow, {\n          ensureMain: stub',
+      '        Effect.provideService(DesktopWindow.DesktopWindow, {\n          showConnectingSplash: Effect.void,\n          ensureMain: stub', 'replace'],
+  ],
   'apps/desktop/src/window/DesktopWindow.ts': [
     ['    : "Connecting to WSL…";', '    : "Rubato를 여는 중…";', 'replace'],
     // macOS 권한 설정 화면(permission-edits.mjs)의 IPC 도 여기서 건다.
@@ -1265,6 +1269,11 @@ for (const [relative, changes] of Object.entries(brandingEdits)) {
 import { workLocationEdits, workLocationOverlays } from './work-location-edits.mjs';
 overlays.push(...workLocationOverlays);
 for (const [relative, changes] of Object.entries(workLocationEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+import { clientSettingsEdits, clientSettingsOverlays } from "./client-settings-edits.mjs";
+overlays.push(...clientSettingsOverlays);
+for (const [relative, changes] of Object.entries(clientSettingsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */

@@ -1,0 +1,156 @@
+import { dirname } from "node:path";
+import { VALID_SEARCH_ROUTES } from "../../msearch/src/config.mjs";
+import {
+  MIN_AUTO_COMPACT_NUDGE_PERCENT, MAX_AUTO_COMPACT_NUDGE_PERCENT,
+  MIN_PRE_EXPIRY_MIN_TOKENS, MAX_PRE_EXPIRY_MIN_TOKENS, normalizeAutoCompactSettings,
+} from "../../pi-runtime/features/compaction/auto-compact.mjs";
+import { DAY_NAMES, INTERVAL_HOURS, INTERVAL_MINUTES, SCHEDULE_KINDS } from "../../../packages/schedule-core/src/schedule.mjs";
+
+const post = (service) => (ctx, operation, body) =>
+  ctx.request(`/rubato/${service}/${operation}`, { method: "POST", body });
+
+const auth = {
+  description: "Provider logins, API keys, accounts, load balancing and custom models. Show with {job} for login progress or {usage:true} for quotas.",
+  operations: {
+    "set-key": "Store {provider,apiKey} through rubato-auth. Use a secret reference.",
+    "set-setup-token": "Store Anthropic {setupToken} via a secret reference.",
+    login: "Start {provider,method}; show with {job:id} for the next prompt.",
+    answer: "Answer {job,prompt,value} via a secret reference.", cancel: "Cancel {job}.",
+    pin: "Pin {provider,account}; null account unpins.", enabled: "Toggle {provider,enabled}.",
+    check: "Verify {provider,account}.", remove: "Disconnect {provider,account}.",
+    "load-balancing": "Toggle Anthropic {provider,enabled}.",
+    "add-custom-model": "Clone {provider,baseId,id,name?}.", "remove-custom-model": "Remove {provider,id}.",
+    "prepare-agy": "Detect AGY and sync its Rubato agent, skills and MCP tools.",
+  },
+  async show(ctx, input) {
+    if (input.job) return { values: await ctx.request(`/rubato/auth/login-state?job=${encodeURIComponent(input.job)}`), choices: {} };
+    if (input.usage === true) return { values: await ctx.request("/rubato/auth/usage"), choices: {} };
+    const [status, custom] = await Promise.all([ctx.request("/rubato/auth/status"), ctx.request("/rubato/auth/custom-models")]);
+    return {
+      values: { ...status, customModels: custom.providers },
+      choices: { providers: status.providers.map(({ id, methods, accounts }) => ({ id, methods, accounts: accounts.map(a => a.name) })) },
+    };
+  },
+  async change(ctx, operation, input) {
+    if (operation !== "set-key" && operation !== "set-setup-token") return post("auth")(ctx, operation, input);
+    const { PROVIDERS, runSetKeyDirect, runSetSetupTokenDirect } = await import("../rubato-auth.mjs");
+    const options = { env: ctx.env, home: dirname(ctx.home) };
+    // No secrets on the command line, or in a login job's state.
+    if (operation === "set-key") {
+      if (!PROVIDERS.some(provider => provider.id === input.provider && provider.methods.includes("api_key"))) {
+        throw new Error("Choose a provider supporting api_key from show auth.");
+      }
+      return runSetKeyDirect(input.provider, ["--key-stdin"], { ...options, stdin: [input.apiKey ?? ""] });
+    }
+    return runSetSetupTokenDirect(["--token-stdin"], { ...options, stdin: [input.setupToken ?? ""] });
+  },
+};
+
+const onboarding = {
+  description: "Live onboarding checklist: providers, browser, computer use and OS permissions, Segno. See auth, browser and companions to configure each step.",
+  operations: {
+    "install-ego": "Download the browser installer, optionally {downloadOnly:true}.",
+    "apply-browser-soul": "Apply bundled browser instructions with {target:auto|aside|ego}.",
+    "enable-segno": "Enable the default companion.",
+  },
+  async show(ctx) {
+    const values = await ctx.request("/rubato/onboarding/status");
+    return { values, choices: { steps: Object.keys(values.steps) } };
+  },
+  change: post("onboarding"),
+};
+
+const browser = {
+  description: "Browser agent backend and installed browsers. Worker pools are in models.",
+  operations: { update: "Set {backend} or null to restore the platform default." },
+  async show(ctx) {
+    const values = await ctx.request("/rubato/browser-agent/status");
+    return { values, choices: { backend: values.validBackends } };
+  },
+  async change(ctx, operation, input) {
+    if (!Object.hasOwn(input, "backend") || Object.keys(input).length !== 1) throw new Error("Expected {backend}.");
+    return post("browser-agent")(ctx, operation, input);
+  },
+};
+
+const memory = {
+  description: "Memory search route, reranking, dream stores and user rules. Show {view:'status'|'self'|'user-view'} for dream, personality or user memory.",
+  operations: {
+    config: "Set {searchRoute?,searchRerank?,searchOpenaiApiKey?} (null clears key), or {store,enabled} for dreams.",
+    dream: "Start a dream for {store}.",
+    "self-save": "Save personality {content,summary?}.",
+    "user-rule": "Set {path,blob,load} from user-view.", "user-ask": "Request a memory change {text,focus?}.",
+    "user-reforget": "Retry a forget request with {id}.",
+  },
+  async show(ctx, { view = "search-config" }) {
+    const views = ["search-config", "status", "self", "user-view"];
+    if (!views.includes(view)) throw new Error("Unknown memory view.");
+    return { values: await ctx.request(`/rubato/memory/${view}`), choices: { view: views, searchRoute: VALID_SEARCH_ROUTES } };
+  },
+  change: post("memory"),
+};
+
+const schedules = {
+  description: "Scheduled tasks and scheduler state. Show {taskId,limit?} for runs, or {schedule} to preview.",
+  operations: {
+    create: "Create {task} using the schedule tool's task schema.",
+    update: "Edit {taskId,patch}.", "set-enabled": "Set {taskId,enabled}.", delete: "Remove {taskId}.",
+    "run-now": "Run {taskId,fromRunId?}.", "start-scheduler": "Start the scheduler.",
+    "test-condition": "Evaluate a command condition {taskId} or {condition,cwd?}.",
+  },
+  async show(ctx, input) {
+    return {
+      values: await post("schedule")(ctx, input.taskId ? "runs" : input.schedule ? "preview" : "list", input),
+      choices: { kinds: SCHEDULE_KINDS, days: DAY_NAMES, intervalMinutes: INTERVAL_MINUTES, intervalHours: INTERVAL_HOURS },
+    };
+  },
+  change: post("schedule"),
+};
+
+const app = {
+  description: "Desktop version, release and updater status.",
+  operations: { "restart-app": "Restart desktop.", "update-app": "Install the available update.", "restart-now": "Complete the pending restart." },
+  async show(ctx, { view = "version" }) {
+    const views = ["version", "check", "restart-status", "update-status"];
+    if (!views.includes(view)) throw new Error("Unknown app view.");
+    return { values: await ctx.request(`/rubato/app/${view}`), choices: { view: views } };
+  },
+  change: post("app"),
+};
+
+const context = {
+  description: "Auto-compaction thresholds and active thread cache warming. Show with optional {threadId} to check cache expiry.",
+  operations: {
+    thresholds: "Set {nudgePercent?,preExpiryMinTokens?}.",
+    compact: "Toggle auto-compaction with {sessionId,enabled}.",
+    warm: "Change cache warming with {sessionId,enabled?,hours?}.",
+  },
+  async show(ctx, { threadId }) {
+    const suffix = threadId ? `?threadId=${encodeURIComponent(threadId)}` : "";
+    const [{ settings }, cache] = await Promise.all([ctx.request("/rubato/auto-compact"), ctx.request(`/rubato/cache-warming${suffix}`)]);
+    return {
+      values: { settings, ...cache },
+      choices: {
+        nudgePercent: { min: MIN_AUTO_COMPACT_NUDGE_PERCENT, max: MAX_AUTO_COMPACT_NUDGE_PERCENT },
+        preExpiryMinTokens: { min: MIN_PRE_EXPIRY_MIN_TOKENS, max: MAX_PRE_EXPIRY_MIN_TOKENS },
+        activeSessions: Object.values(cache.threads).map(t => t.sessionId),
+      },
+    };
+  },
+  async change(ctx, operation, input) {
+    if (operation === "thresholds") {
+      const normalized = normalizeAutoCompactSettings({ ...input, autoNudgePercent: input.nudgePercent });
+      if (!Object.keys(input).length || Object.keys(input).some(key => !Object.hasOwn(normalized, key) || normalized[key] !== input[key])) {
+        throw new Error("Use integer thresholds within the ranges in show context.");
+      }
+    } else if (!input.sessionId || typeof input.sessionId !== "string" ||
+      (input.enabled !== undefined && typeof input.enabled !== "boolean") ||
+      (operation === "compact" && typeof input.enabled !== "boolean") ||
+      (operation === "warm" && input.enabled === undefined && input.hours === undefined)) {
+      throw new Error("Provide a sessionId and a valid change.");
+    }
+    return ctx.request(operation === "warm" ? "/rubato/cache-warming" : "/rubato/auto-compact", { method: "POST", body: input });
+  },
+};
+
+export const domains = { onboarding, auth, browser, memory, schedules, app, context };

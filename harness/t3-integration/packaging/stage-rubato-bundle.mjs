@@ -511,6 +511,7 @@ const IMPORT_SPECIFIER_RE =
   /(?:import|export)\s[^'"`]*?from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm;
 
 export const BUNDLE_CLOSURE_ENTRIES = [
+  "harness/scripts/rubato-control.mjs",
   "harness/pi-server/src/cli.mjs",
   "harness/t3-integration/src/bridge.mjs",
   "harness/t3-integration/src/app/service.mjs",
@@ -545,7 +546,8 @@ const PATH_LOADED_RUNTIME_FILES = [
   "harness/t3-integration/agy-mcp-client.mjs",
 ];
 
-const MEMORY_CLI_BUNDLES = [
+const NODE_CLI_BUNDLES = [
+  { dir: "harness/scripts/control", entry: "config-worker.ts", out: "config-worker.bundled.mjs" },
   { dir: "packages/rubato-runtime/src/dream", entry: "cli.ts", out: "cli.bundled.mjs" },
   { dir: "packages/rubato-runtime/src/user-memory", entry: "cli.ts", out: "cli.bundled.mjs" },
 ];
@@ -563,10 +565,12 @@ function findStagingBun(env = process.env, platform = process.platform) {
   return binName;
 }
 
-async function bundleMemoryClis({ resolvedRepo, resolvedOutput, stats }) {
+async function bundleNodeClis({ resolvedRepo, resolvedOutput, stats }) {
   const bunBin = findStagingBun();
-  const workspaceMarker = path.join(resolvedRepo, "node_modules", "@rubato", "config-core");
-  if (!existsSync(workspaceMarker) && existsSync(path.join(resolvedRepo, "bun.lock"))) {
+  // Bun can use isolated workspace installs instead of a hoisted @rubato/config-core.
+  const installed = ["node_modules/@rubato/config-core", "packages/rubato-config-core/node_modules/zod"]
+    .some(rel => existsSync(path.join(resolvedRepo, rel)));
+  if (!installed && existsSync(path.join(resolvedRepo, "bun.lock"))) {
     const install = spawnSync(
       bunBin,
       ["install", "--frozen-lockfile", "--ignore-scripts"],
@@ -574,10 +578,10 @@ async function bundleMemoryClis({ resolvedRepo, resolvedOutput, stats }) {
     );
     if (install.status !== 0) {
       const detail = (install.stderr || install.stdout || install.error?.message || "unknown error").trim();
-      throw new Error(`Failed to install Rubato workspace dependencies for memory CLI bundling: ${detail}`);
+      throw new Error(`Failed to install Rubato workspace dependencies for CLI bundling: ${detail}`);
     }
   }
-  for (const spec of MEMORY_CLI_BUNDLES) {
+  for (const spec of NODE_CLI_BUNDLES) {
     const srcDir = path.join(resolvedRepo, spec.dir);
     const srcEntry = path.join(srcDir, spec.entry);
     if (!existsSync(srcEntry)) continue;
@@ -721,6 +725,7 @@ async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlat
     path.join(resolvedRepo, "harness/companion/call-agent/node_modules"),
     path.join(resolvedRepo, "harness/companion/node_modules"),
     path.join(resolvedRepo, "harness/node_modules"),
+    path.join(resolvedRepo, "packages/rubato-live-cli/node_modules"),
     path.join(resolvedRepo, "node_modules"),
   ].filter((d) => existsSync(d));
 
@@ -728,6 +733,8 @@ async function pullRuntimeNpmPackages({ resolvedRepo, resolvedOutput, targetPlat
   const seenFiles = new Set();
   const fileStack = BUNDLE_CLOSURE_ENTRIES.map((e) => path.join(resolvedOutput, e));
   const pkgQueue = [];
+  // The pairing encoder shares the live CLI's CommonJS QR implementation.
+  if (existsSync(path.join(resolvedOutput, "harness/scripts/control/connections-qr.mjs"))) pkgQueue.push("qrcode-terminal");
   while (fileStack.length > 0) {
     const file = fileStack.pop();
     if (seenFiles.has(file) || !existsSync(file)) continue;
@@ -1076,9 +1083,8 @@ export async function stageRubatoBundle({
     stats.bytes += info.size;
   }
 
-  // 2b2. Bundle Dream & User Memory CLIs as standalone Node ESM so Settings > Memory
-  // works in packaged apps on Windows and macOS without requiring Bun at runtime.
-  await bundleMemoryClis({ resolvedRepo, resolvedOutput, stats });
+  // 2b2. Package the config schema/writer and memory CLIs without requiring Bun at runtime.
+  await bundleNodeClis({ resolvedRepo, resolvedOutput, stats });
 
   // 2c. Pull full transitive local import closure + required runtime npm packages
   await pullTransitiveLocalImports({
