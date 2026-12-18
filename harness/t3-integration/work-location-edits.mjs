@@ -136,8 +136,8 @@ export * from "./rubatoWorkLocations.ts";
 `],
   ],
   'apps/web/src/routes/__root.tsx': [
-    ['import { AddProjectToMachineDialogHost }', 'import { RubatoWorkLocationsHost } from "../components/RubatoWorkLocations";\n'],
-    ['      <AddProjectToMachineDialogHost />', '      <RubatoWorkLocationsHost />\n'],
+    ['import { AddProjectToMachineDialogHost }', 'import { RubatoWorkLocationsHost, RubatoWorkLocationCommandRelay } from "../components/RubatoWorkLocations";\n'],
+    ['      <AddProjectToMachineDialogHost />', '      <RubatoWorkLocationsHost />\n      <RubatoWorkLocationCommandRelay />\n'],
   ],
   'apps/web/src/components/AddProjectToMachineDialog.tsx': [
     ['    void handleNewThread(targetRef);', '    void handleNewThread(targetRef, { exactLocation: true });', 'replace'],

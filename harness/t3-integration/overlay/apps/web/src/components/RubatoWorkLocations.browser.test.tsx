@@ -5,7 +5,7 @@ import { it, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { openWorkLocations } from "../lib/rubatoWorkLocation";
-import { RubatoWorkLocationsHost } from "./RubatoWorkLocations";
+import { RubatoWorkLocationsHost, executeWorkLocationCommand } from "./RubatoWorkLocations";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { applyThemePalette } from "../themePalette";
 import { setUiLanguage } from "../rubatoI18n";
@@ -209,4 +209,70 @@ it("registers an unlisted folder only if it exists on the selected host", async 
       workspaceRoot: "/srv/existing folder", createWorkspaceRootIfMissing: false,
     }),
   });
+});
+
+it("executes agent work-location commands to list, auto-register/link with memory sync, and reset without GUI clicks", async () => {
+  fixtures.devices[1]!.connection.phase = "connected";
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  fixtures.post.mockClear();
+  fixtures.create.mockClear();
+  fixtures.create.mockResolvedValue({ _tag: "Success" });
+  const deps = {
+    primaryEnvironmentId: () => "mac",
+    environments: () => fixtures.devices,
+    projects: () => fixtures.projects as never,
+    createProject: (args: Parameters<typeof fixtures.create>[0]) => fixtures.create(args),
+    waitForProject: async () => {
+      const call = fixtures.create.mock.calls.at(-1)![0];
+      const created = {
+        id: call.input.projectId,
+        environmentId: call.environmentId,
+        title: call.input.title,
+        workspaceRoot: call.input.workspaceRoot,
+        isScratch: false,
+        archivedAt: null,
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        scripts: [],
+      };
+      fixtures.projects = [...fixtures.projects, created as never];
+      return created as never;
+    },
+    canOperate: () => true,
+  };
+  const original = fixtures.projects;
+  try {
+    const listed = await executeWorkLocationCommand({ kind: "list_work_locations" }, deps) as {
+      primaryEnvironmentId: string;
+      environments: Array<{ environmentId: string; label: string }>;
+      projects: Array<{ projectId: string }>;
+    };
+    expect(listed.primaryEnvironmentId).toBe("mac");
+    expect(listed.environments.map((e) => e.environmentId)).toEqual(["mac", "linux"]);
+    expect(listed.projects.some((p) => p.projectId === fixtures.projects[0]!.id)).toBe(true);
+
+    const linked = await executeWorkLocationCommand({
+      kind: "link_work_location",
+      sourceWorkspaceRoot: fixtures.projects[0]!.workspaceRoot,
+      targetEnvironmentId: fixtures.devices[1]!.label,
+      targetWorkspaceRoot: "/srv/book-remote",
+    }, deps) as { createdRemoteProject: boolean; memorySynced: boolean; target: { workspaceRoot: string } };
+    expect(linked.createdRemoteProject).toBe(true);
+    expect(linked.memorySynced).toBe(true);
+    expect(linked.target.workspaceRoot).toBe("/srv/book-remote");
+    expect(fixtures.settings?.rubatoWorkLocations[0]?.preferred.environmentId).toBe("linux");
+    expect(fixtures.post.mock.calls.slice(-2).map(([env, , action]) => [env, action])).toEqual([
+      ["mac", "work-link"],
+      ["linux", "work-link"],
+    ]);
+
+    const reset = await executeWorkLocationCommand({
+      kind: "reset_work_location",
+      sourceWorkspaceRoot: fixtures.projects[0]!.workspaceRoot,
+    }, deps) as { reset: boolean; memorySynced: boolean };
+    expect(reset).toMatchObject({ reset: true, memorySynced: true });
+    expect(fixtures.settings?.rubatoWorkLocations).toEqual([]);
+  } finally {
+    fixtures.projects = original;
+  }
 });

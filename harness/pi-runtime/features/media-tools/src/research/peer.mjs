@@ -81,6 +81,40 @@ const sendThreadParams = Type.Object({
 	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
+const projectsParams = Type.Object({
+	environmentId: optionalString("Optional environment ID or label to filter projects (omit to list all connected machines, their projects, and current work-location/memory links)."),
+	includeWorkLocations: Type.Optional(Type.Boolean({
+		description: "Include all connected environments (including SSH WSL) and current work-location links from the desktop app (default: true).",
+	})),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: "Optional max projects per page when querying a linked environment directly." })),
+	cursor: Type.Optional(Type.Integer({ minimum: 0, description: "Optional pagination cursor." })),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
+const workLocationParams = Type.Object({
+	operation: Type.Optional(Type.Union([
+		Type.Literal("link"),
+		Type.Literal("create_project"),
+		Type.Literal("reset"),
+	], {
+		description: "\"link\" (default): link a source project to a folder/project on another connected machine (auto-registering the remote folder, merging them in the sidebar, and syncing project + user memory automatically). \"create_project\": register a folder as a project on a machine without linking. \"reset\": unlink a project's work location and clear its shared memory route.",
+	})),
+	sourceEnvironmentId: optionalString("Source machine environmentId or label (defaults to the primary/local machine)."),
+	sourceProjectId: optionalString("Source project ID from peer_projects (or pass sourceWorkspaceRoot)."),
+	sourceWorkspaceRoot: optionalString("Absolute folder path of the source project (alternative to sourceProjectId)."),
+	targetEnvironmentId: optionalString("Target machine environmentId or label (e.g. WY-DESKTOP or SSH WSL machine)."),
+	targetProjectId: optionalString("Existing project ID on the target machine (alternative to targetWorkspaceRoot for operation=\"link\")."),
+	targetWorkspaceRoot: optionalString("Absolute folder path on the target machine (e.g. /home/user/code/app or C:\\Users\\...\\app). Auto-registered if not yet a project."),
+	targetTitle: optionalString("Optional display title when creating/registering the target project."),
+	createWorkspaceRootIfMissing: Type.Optional(Type.Boolean({
+		description: "Create the folder on disk if it does not exist yet (default: false; only registers an existing folder).",
+	})),
+	setAsDefault: Type.Optional(Type.Boolean({
+		description: "Make the linked target machine the default work location for new chats (default: true).",
+	})),
+	threadId: optionalString("Optional local T3 thread ID."),
+}, { additionalProperties: false });
+
 function formatPeerResult(toolName, result) {
 	if (!result.ok) {
 		return {
@@ -96,7 +130,7 @@ function formatPeerResult(toolName, result) {
 }
 
 export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
-	const register = (toolName, action, label, description, parameters, { transformParams, searchKeywords } = {}) => {
+	const register = (toolName, action, label, description, parameters, { transformParams, searchKeywords, annotations } = {}) => {
 		pi.registerTool(defineTool({
 			name: toolName,
 			label,
@@ -105,6 +139,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 			exposure: "search",
 			searchGroup: "peer",
 			searchKeywords,
+			...(annotations ? { annotations } : {}),
 			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 				const sessionFile = typeof ctx?.sessionManager?.getSessionFile === "function"
 					? ctx.sessionManager.getSessionFile()
@@ -123,9 +158,12 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_links",
 		"links",
 		"Peer Linked Environments",
-		"List linked Rubato machines (for example a Windows desktop or Mac) and whether each machine is reachable. Call this first to get an environmentId, then use peer_delegate to start a task there, peer_task_status or peer_task_cancel to inspect or stop it, peer_thread_read or peer_thread_send to inspect or continue a remote thread, and peer_capabilities to check available models.",
+		"List linked Rubato machines (for example a Windows desktop or Mac) and whether each machine is reachable. Call this first to get an environmentId, or call peer_projects to see all connected machines (including SSH WSL), projects, and work-location links. Then use peer_work_location to register/link a project with automatic memory sync, peer_delegate to start a task there, peer_task_status or peer_task_cancel to inspect or stop it, peer_thread_read or peer_thread_send to inspect or continue a remote thread, and peer_capabilities to check available models.",
 		linksParams,
-		{ searchKeywords: ["peer", "linked", "machine", "device", "windows", "mac", "remote", "environment", "list"] },
+		{
+			searchKeywords: ["peer", "linked", "machine", "device", "windows", "mac", "remote", "environment", "list"],
+			annotations: { readOnlyHint: true },
+		},
 	);
 	register(
 		"peer_capabilities",
@@ -177,5 +215,27 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"Send a follow-up message or instruction to an existing thread on a linked Rubato machine.",
 		sendThreadParams,
 		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "send", "message", "follow", "thread", "session"] },
+	);
+	register(
+		"peer_projects",
+		"projects",
+		"Peer Projects & Work Locations",
+		"List connected machines (local, linked Rubato machines, and SSH WSL), their projects with IDs and folder paths, and current work-location/memory links. Call this before peer_work_location or peer_delegate when you need a projectId or environmentId.",
+		projectsParams,
+		{
+			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "projects", "folder", "work", "location", "memory", "list"],
+			annotations: { readOnlyHint: true },
+		},
+	);
+	register(
+		"peer_work_location",
+		"work_location",
+		"Peer Work Location & Memory Link",
+		"Register a project folder on a connected machine, link a source project to a remote folder/project so it shares the sidebar entry and automatically syncs project + user memory across both machines, or reset an existing work-location link — without GUI clicks.",
+		workLocationParams,
+		{
+			transformParams: (p) => ({ operation: "link", ...p }),
+			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "register", "create", "add", "work", "location", "link", "memory", "sync", "share"],
+		},
 	);
 }

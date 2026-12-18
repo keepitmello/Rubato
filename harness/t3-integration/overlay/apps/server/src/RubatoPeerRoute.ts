@@ -2,6 +2,9 @@
 // Lets Rubato's deferred tools (tool_search in both Pi and AGY ACP, leads and companions)
 // list linked machines, inspect capabilities, delegate tasks with parent wake-up, and
 // read/message remote threads without attaching the 50-tool t3-code MCP.
+// @effect-diagnostics nodeBuiltinImport:off
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import {
   EnvironmentId,
   OrchestratorMcpFailure,
@@ -17,12 +20,14 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import type * as McpInvocationContext from "./mcp/McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./mcp/OrchestratorMcpService.ts";
 import { OrchestratorToolkit } from "./mcp/toolkits/orchestrator/tools.ts";
+import { ProjectToolkit } from "./mcp/toolkits/project/tools.ts";
 import * as OrchestratorV2 from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
+import * as Project from "./project/ProjectService.ts";
 import { isLocalBridgeAuthorized } from "./RubatoDeviceRoute.ts";
 import { authorized } from "./RubatoServiceRoute.ts";
 
@@ -34,6 +39,11 @@ export const PEER_BRIDGE_ACTIONS = [
   "cancel",
   "read_thread",
   "send_thread",
+  "projects",
+  "create_project",
+  "work_location",
+  "client_poll",
+  "client_reply",
 ] as const;
 
 export type PeerBridgeAction = (typeof PEER_BRIDGE_ACTIONS)[number];
@@ -46,6 +56,170 @@ export function isPeerBridgeAction(value: string): value is PeerBridgeAction {
 
 function optionalNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+export interface ClientBridgeCommand {
+  readonly kind:
+    | "list_work_locations"
+    | "create_project"
+    | "link_work_location"
+    | "reset_work_location";
+  readonly [key: string]: unknown;
+}
+
+export interface ClientBridgeRequest {
+  readonly id: string;
+  readonly command: ClientBridgeCommand;
+}
+
+export interface ClientCommandRelay {
+  readonly hasActiveClient: (graceMs?: number) => boolean;
+  readonly poll: (pollTimeoutMs?: number) => Promise<{ readonly request: ClientBridgeRequest | null }>;
+  readonly reply: (input: {
+    readonly id: string;
+    readonly ok: boolean;
+    readonly data?: unknown;
+    readonly error?: string | undefined;
+  }) => { readonly delivered: boolean };
+  readonly dispatch: (command: ClientBridgeCommand, timeoutMs?: number) => Promise<unknown>;
+}
+
+export function createClientCommandRelay(options?: {
+  readonly pollTimeoutMs?: number;
+  readonly waitForClientMs?: number;
+  readonly activeGraceMs?: number;
+  readonly now?: () => number;
+}): ClientCommandRelay {
+  const defaultPollTimeoutMs = options?.pollTimeoutMs ?? 15_000;
+  const waitForClientMs = options?.waitForClientMs ?? 1_500;
+  const activeGraceMs = options?.activeGraceMs ?? 20_000;
+  const now = options?.now ?? Date.now;
+
+  const queue: ClientBridgeRequest[] = [];
+  const pollWaiters: Array<(request: ClientBridgeRequest | null) => void> = [];
+  const clientConnectedWaiters: Array<() => void> = [];
+  const inflight = new Map<
+    string,
+    {
+      readonly resolve: (value: unknown) => void;
+      readonly reject: (reason: unknown) => void;
+      readonly timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  let lastPollAt = 0;
+
+  const markClientAlive = () => {
+    lastPollAt = now();
+    while (clientConnectedWaiters.length > 0) {
+      clientConnectedWaiters.shift()?.();
+    }
+  };
+
+  const hasActiveClient = (graceMs = activeGraceMs): boolean =>
+    pollWaiters.length > 0 || (lastPollAt > 0 && now() - lastPollAt <= graceMs);
+
+  const poll = (pollTimeoutMs = defaultPollTimeoutMs): Promise<{ readonly request: ClientBridgeRequest | null }> => {
+    markClientAlive();
+    const immediate = queue.shift();
+    if (immediate) {
+      return Promise.resolve({ request: immediate });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (request: ClientBridgeRequest | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const index = pollWaiters.indexOf(finish);
+        if (index !== -1) pollWaiters.splice(index, 1);
+        resolve({ request });
+      };
+      const timer = setTimeout(() => finish(null), pollTimeoutMs);
+      timer.unref?.();
+      pollWaiters.push(finish);
+    });
+  };
+
+  const reply = (input: {
+    readonly id: string;
+    readonly ok: boolean;
+    readonly data?: unknown;
+    readonly error?: string | undefined;
+  }): { readonly delivered: boolean } => {
+    markClientAlive();
+    const entry = inflight.get(input.id);
+    if (!entry) return { delivered: false };
+    inflight.delete(input.id);
+    clearTimeout(entry.timer);
+    if (input.ok) {
+      entry.resolve(input.data ?? {});
+    } else {
+      entry.reject(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: input.error || "Work location command failed.",
+        }),
+      );
+    }
+    return { delivered: true };
+  };
+
+  const dispatch = async (command: ClientBridgeCommand, timeoutMs = 25_000): Promise<unknown> => {
+    if (!hasActiveClient()) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          const idx = clientConnectedWaiters.indexOf(done);
+          if (idx !== -1) clientConnectedWaiters.splice(idx, 1);
+          resolve();
+        };
+        const timer = setTimeout(done, waitForClientMs);
+        timer.unref?.();
+        clientConnectedWaiters.push(done);
+      });
+    }
+    if (!hasActiveClient()) {
+      throw new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "No open Rubato desktop window is connected to manage work locations. Open the Rubato app window and retry.",
+      });
+    }
+    const id = randomUUID();
+    const request: ClientBridgeRequest = { id, command };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        inflight.delete(id);
+        const idx = queue.findIndex((item) => item.id === id);
+        if (idx !== -1) queue.splice(idx, 1);
+        reject(
+          new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Timed out waiting for the Rubato desktop app to complete the work-location command.",
+          }),
+        );
+      }, timeoutMs);
+      timer.unref?.();
+      inflight.set(id, { resolve, reject, timer });
+      const waiter = pollWaiters.shift();
+      if (waiter) {
+        waiter(request);
+      } else {
+        queue.push(request);
+      }
+    });
+  };
+
+  return { hasActiveClient, poll, reply, dispatch };
+}
+
+function inferProjectTitle(workspaceRoot: string): string {
+  const normalized = workspaceRoot.replace(/[\\/]+$/, "");
+  const name = path.basename(normalized);
+  return name || workspaceRoot;
 }
 
 export function buildPeerInvocationScope(input: {
@@ -160,6 +334,19 @@ const peerRouteCoreLayer = Layer.unwrap(
     const orchestratorMcp = yield* OrchestratorMcpService.OrchestratorMcpService;
     const orchestrator = yield* OrchestratorV2.OrchestratorV2;
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const projects = yield* Project.ProjectService;
+    const clientRelay = createClientCommandRelay();
+    const dispatchRelay = (command: ClientBridgeCommand) =>
+      Effect.tryPromise({
+        try: () => clientRelay.dispatch(command),
+        catch: (error) =>
+          error instanceof OrchestratorMcpFailure
+            ? error
+            : new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: error instanceof Error ? error.message : String(error),
+              }),
+      });
 
     return HttpRouter.add(
       "POST",
@@ -182,6 +369,30 @@ const peerRouteCoreLayer = Layer.unwrap(
           string,
           unknown
         >;
+
+        if (action === "client_poll") {
+          const pollTimeoutMs =
+            typeof body.timeoutMs === "number" && body.timeoutMs >= 100 && body.timeoutMs <= 25_000
+              ? body.timeoutMs
+              : undefined;
+          const polled = yield* Effect.tryPromise(() => clientRelay.poll(pollTimeoutMs));
+          return yield* HttpServerResponse.json(polled);
+        }
+
+        if (action === "client_reply") {
+          const id = optionalNonEmptyString(body.id);
+          if (!id) {
+            return yield* HttpServerResponse.json({ error: "Missing reply id." }, { status: 400 });
+          }
+          const delivered = clientRelay.reply({
+            id,
+            ok: body.ok === true,
+            data: body.data,
+            error: optionalNonEmptyString(body.error),
+          });
+          return yield* HttpServerResponse.json(delivered);
+        }
+
         const environmentId = yield* serverEnvironment.getEnvironmentId;
         const callerThread = yield* resolveCallerThread(
           optionalNonEmptyString(body.threadId),
@@ -335,6 +546,167 @@ const peerRouteCoreLayer = Layer.unwrap(
                   );
               }
               return orchestratorMcp.sendToThread(scope, input as never);
+            }
+
+            case "projects": {
+              const targetEnvRaw = optionalNonEmptyString(body.environmentId);
+              const targetEnvId = targetEnvRaw ? EnvironmentId.make(targetEnvRaw) : undefined;
+              const remoteEnvId = PeerForwarding.remoteTarget(scope, targetEnvId);
+              const includeWorkLocations = body.includeWorkLocations !== false;
+              const limit =
+                typeof body.limit === "number" && body.limit >= 1 && body.limit <= 100
+                  ? Math.floor(body.limit)
+                  : undefined;
+              const cursor =
+                typeof body.cursor === "number" && body.cursor >= 0
+                  ? Math.floor(body.cursor)
+                  : undefined;
+
+              if (targetEnvId === undefined && includeWorkLocations && clientRelay.hasActiveClient()) {
+                return dispatchRelay({ kind: "list_work_locations" });
+              }
+              if (remoteEnvId !== undefined) {
+                return peerForwarding
+                  .call(scope, ProjectToolkit.tools.t3_project_list, remoteEnvId, {
+                    environmentId: targetEnvId,
+                    ...(limit !== undefined ? { limit } : {}),
+                    ...(cursor !== undefined ? { cursor } : {}),
+                  } as never)
+                  .pipe(
+                    Effect.catch((error) => {
+                      if (clientRelay.hasActiveClient()) {
+                        return dispatchRelay({
+                          kind: "list_work_locations",
+                          environmentId: targetEnvRaw,
+                        });
+                      }
+                      return Effect.fail(error);
+                    }),
+                  ) as Effect.Effect<unknown, unknown>;
+              }
+              return projects.listPage({ cursor: cursor ?? 0, limit: limit ?? 100 }).pipe(
+                Effect.map((page) => ({
+                  environmentId,
+                  projects: page.projects
+                    .map((project) => ({
+                      environmentId,
+                      projectId: project.id,
+                      title: project.title,
+                      workspaceRoot: project.workspaceRoot,
+                    })),
+                })),
+              );
+            }
+
+            case "create_project": {
+              const workspaceRoot = optionalNonEmptyString(body.workspaceRoot);
+              if (!workspaceRoot) {
+                return Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "Missing required `workspaceRoot` path.",
+                  }),
+                );
+              }
+              const title = optionalNonEmptyString(body.title) ?? inferProjectTitle(workspaceRoot);
+              const createWorkspaceRootIfMissing = body.createWorkspaceRootIfMissing === true;
+              const targetEnvRaw = optionalNonEmptyString(body.environmentId);
+              const targetEnvId = targetEnvRaw ? EnvironmentId.make(targetEnvRaw) : undefined;
+              const remoteEnvId = PeerForwarding.remoteTarget(scope, targetEnvId);
+              if (remoteEnvId !== undefined) {
+                return peerForwarding
+                  .call(scope, ProjectToolkit.tools.t3_project_create, remoteEnvId, {
+                    environmentId: targetEnvId,
+                    title,
+                    workspaceRoot,
+                    createWorkspaceRootIfMissing,
+                  } as never)
+                  .pipe(
+                    Effect.catch((error) => {
+                      if (clientRelay.hasActiveClient()) {
+                        return dispatchRelay({
+                          kind: "create_project",
+                          environmentId: targetEnvRaw,
+                          title,
+                          workspaceRoot,
+                          createWorkspaceRootIfMissing,
+                        });
+                      }
+                      return Effect.fail(error);
+                    }),
+                  ) as Effect.Effect<unknown, unknown>;
+              }
+              return dispatchRelay({
+                kind: "create_project",
+                environmentId: targetEnvRaw ?? environmentId,
+                title,
+                workspaceRoot,
+                createWorkspaceRootIfMissing,
+              });
+            }
+
+            case "work_location": {
+              const operation = optionalNonEmptyString(body.operation) ?? "link";
+              if (operation === "create_project") {
+                const workspaceRoot = optionalNonEmptyString(body.targetWorkspaceRoot ?? body.workspaceRoot);
+                if (!workspaceRoot) {
+                  return Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "Missing required `targetWorkspaceRoot` path.",
+                    }),
+                  );
+                }
+                const title =
+                  optionalNonEmptyString(body.targetTitle ?? body.title) ?? inferProjectTitle(workspaceRoot);
+                const createWorkspaceRootIfMissing = body.createWorkspaceRootIfMissing === true;
+                const targetEnvRaw = optionalNonEmptyString(body.targetEnvironmentId ?? body.environmentId);
+                const targetEnvId = targetEnvRaw ? EnvironmentId.make(targetEnvRaw) : undefined;
+                const remoteEnvId = PeerForwarding.remoteTarget(scope, targetEnvId);
+                if (remoteEnvId !== undefined && !clientRelay.hasActiveClient()) {
+                  return peerForwarding.call(scope, ProjectToolkit.tools.t3_project_create, remoteEnvId, {
+                    environmentId: targetEnvId,
+                    title,
+                    workspaceRoot,
+                    createWorkspaceRootIfMissing,
+                  } as never) as Effect.Effect<unknown, unknown>;
+                }
+                return dispatchRelay({
+                  kind: "create_project",
+                  environmentId: targetEnvRaw ?? environmentId,
+                  title,
+                  workspaceRoot,
+                  createWorkspaceRootIfMissing,
+                });
+              }
+              if (operation === "reset") {
+                return dispatchRelay({
+                  kind: "reset_work_location",
+                  sourceEnvironmentId: optionalNonEmptyString(body.sourceEnvironmentId),
+                  sourceProjectId: optionalNonEmptyString(body.sourceProjectId),
+                  sourceWorkspaceRoot: optionalNonEmptyString(body.sourceWorkspaceRoot),
+                });
+              }
+              if (operation !== "link") {
+                return Effect.fail(
+                  new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `Unsupported work_location operation: ${operation}. Expected "link", "create_project", or "reset".`,
+                  }),
+                );
+              }
+              return dispatchRelay({
+                kind: "link_work_location",
+                sourceEnvironmentId: optionalNonEmptyString(body.sourceEnvironmentId),
+                sourceProjectId: optionalNonEmptyString(body.sourceProjectId),
+                sourceWorkspaceRoot: optionalNonEmptyString(body.sourceWorkspaceRoot),
+                targetEnvironmentId: optionalNonEmptyString(body.targetEnvironmentId ?? body.environmentId),
+                targetProjectId: optionalNonEmptyString(body.targetProjectId),
+                targetWorkspaceRoot: optionalNonEmptyString(body.targetWorkspaceRoot ?? body.workspaceRoot),
+                targetTitle: optionalNonEmptyString(body.targetTitle ?? body.title),
+                createWorkspaceRootIfMissing: body.createWorkspaceRootIfMissing === true,
+                setAsDefault: body.setAsDefault !== false,
+              });
             }
           }
         };
