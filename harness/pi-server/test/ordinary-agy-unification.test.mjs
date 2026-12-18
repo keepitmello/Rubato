@@ -665,6 +665,14 @@ test('listConfiguredAgyModels and createOrdinaryAgyDispatcher handle multi-accou
     { low: 'low', medium: 'medium', high: 'high' },
   );
 
+  // Every model in the picker must pass the same account resolution used by set_model.
+  for (const row of models) {
+    const selected = parseOrdinaryAgyModel(row.provider, row.id);
+    assert.ok(selected, row.id);
+    const account = await resolveCompanionAgy(selected.selection, env);
+    assert.equal(account.model, row.id.split('/').at(-1));
+  }
+
   // Resolving aliases including rubatoAccountNames works cleanly
   const resolvedSub = await resolveCompanionAgy(scheduledAgy('agy/sub/gemini-4-neon'), env);
   const resolvedMain = await resolveCompanionAgy(scheduledAgy('agy/main/gemini-4-neon'), env);
