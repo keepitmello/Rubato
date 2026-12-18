@@ -23,8 +23,7 @@ import { RubatoThreadImporter, nextTurnItemOrdinal } from "./provider/RubatoThre
 import { ProjectStoreV2 } from "./orchestration-v2/ProjectStore.ts";
 import { ServerRuntimeStartup } from "./serverRuntimeStartup.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
-import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
-import { authorized } from "./RubatoServiceRoute.ts";
+import { authorized, bridgeModuleOf, bridgeSettingsResponse, isLocalBridgeAuthorized, serviceRequest, tryBridge } from "./RubatoServiceRoute.ts";
 
 // The Mac's voice service (`/rubato/voice/*`, harness/t3-integration/voice-input.md).
 // The work lives in the Rubato checkout's voice module, found next to the bridge
@@ -201,13 +200,16 @@ export const rubatoVoiceRouteLayer = Layer.unwrap(Effect.gen(function* () {
   return HttpRouter.add("*", "/rubato/voice/*", Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const runtime = yield* Effect.promise(loadRuntime);
-    const webRequest = yield* HttpServerRequest.toWeb(request);
-    // Settings: this Mac's signed-in window only, never the phone's voice token.
+    const webRequest = yield* serviceRequest(request);
+    // Settings: desktop session or local bridge, never the phone's voice token.
     if (new URL(webRequest.url).pathname.startsWith("/rubato/voice/settings/")) {
       if (!(yield* authorized(auth, request))) return HttpServerResponse.empty({ status: 401 });
       const handleSettings = runtime?.handleSettings;
       if (!runtime || !handleSettings) return unavailable("voice-unavailable");
-      const response = yield* tryBridge("voice settings", () => handleSettings(webRequest)).pipe(
+      const response = yield* tryBridge("voice settings", async () => {
+        const result = await handleSettings(webRequest);
+        return isLocalBridgeAuthorized(request) ? bridgeSettingsResponse(result) : result;
+      }).pipe(
         Effect.orElseSucceed(() => Response.json({ error: { code: "voice-settings-failed" } }, { status: 500 })),
       );
       return HttpServerResponse.fromWeb(response);

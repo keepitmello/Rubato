@@ -196,7 +196,7 @@ test('the setting is a client setting the desktop window is made from', { skip: 
   assert.match(window, /attachRubatoWindowMaterial\(window, windowMaterial\.active,/);
   assert.match(window, /rubatoWindowBackgroundColor\(window, getInitialWindowBackgroundColor\(shouldUseDarkColors\)\)/);
   const ipc = await applied('apps/desktop/src/ipc/methods/clientSettings.ts');
-  assert.match(ipc, /yield\* clientSettings\.set\(settings\);\n\s*applyRubatoSidebarMaterial\(settings\.sidebarMaterial\);/);
+  assert.match(ipc, /const settings = yield\* patchRubatoClient\(clientSettingsPath,[^;]+\);\s*applyRubatoSidebarMaterial\(settings\.sidebarMaterial\);/);
   assert.match(await applied('apps/desktop/src/preload.ts'), /^import "\.\/rubatoWindowMaterialPreload\.ts";$/m);
 });
 

@@ -230,6 +230,19 @@ test('one runtime path resolver honours RUBATO_BUNDLE_DIR', () => {
 const SHIPPED_ENTRIES = ['harness/pi-server/src/cli.mjs', 'harness/t3-integration/src/bridge.mjs', 'harness/t3-integration/src/app/service.mjs',
   'harness/companion/settings.mjs', 'harness/rubato-pi/src/runtime-paths.mjs'];
 
+test('packaged Rubato control has its live catalog, config writer and QR encoder without a checkout', { timeout: 300_000 }, async () => {
+  const { dir } = await shippedBundle();
+  const home = scratch('rb-control-');
+  const env = { HOME: home, USERPROFILE: home, PATH: '', RUBATO_BUNDLE_DIR: dir };
+  const cli = path.join(dir, 'harness/scripts/rubato-control.mjs');
+  const invoke = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args], { cwd: home, env, encoding: 'utf8' }));
+  assert.ok(invoke('show').domains.phone.operations.pair);
+  invoke('change', 'config', 'set', JSON.stringify({ path: ['language'], value: 'ko' }));
+  assert.equal(invoke('show', 'config').values.language, 'ko');
+  const qr = await import(pathToFileURL(path.join(dir, 'harness/scripts/control/connections-qr.mjs')));
+  assert.equal(qr.loadQrEncoder()('test').toString('ascii', 1, 4), 'PNG');
+});
+
 test('the shipped bundle is import-closed: every module the engine and bridge load ships with it', { timeout: 300_000 }, async () => {
   const { dir } = await shippedBundle();
   const info = JSON.parse(readFileSync(path.join(dir, 'bundle.json'), 'utf8'));

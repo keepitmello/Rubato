@@ -2,10 +2,11 @@
 // Audio capture, STT, synthesis and playback remain the caller's capability. This bridge runs
 // on the companion's own Pi conversation and emits ONLY explicit call tools, never monologue.
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { companionHomeFor, landsInside, localDate, localTime, renewCapability, clearCapability, noteCompanionActivity } from "./home.mjs";
+import { listCompanions } from "./registry.mjs";
 import { buildEnvelope, SESSION_MESSAGE_TYPE } from "../session-link/message.mjs";
 
 export const CALL_SAY_TOOL = "call_say";
@@ -100,7 +101,10 @@ export function stableSentenceCut(value) {
 }
 
 export function callConfig(env = process.env) {
-  const config = JSON.parse(env.RUBATO_COMPANION_CALL || "{}");
+  return normalizeCall(JSON.parse(env.RUBATO_COMPANION_CALL || "{}"));
+}
+
+function normalizeCall(config = {}) {
   if (!config.enabled) return { enabled: false };
   const host = config.host ?? "127.0.0.1";
   const port = config.port;
@@ -110,12 +114,20 @@ export function callConfig(env = process.env) {
 }
 
 /** Every stateful object lives in this factory, never in a shared module-global singleton. */
-export function createCompanionCall(pi, { env = process.env, config = callConfig(env), onError = () => {} } = {}) {
+export function createCompanionCall(pi, { env = process.env, config = callConfig(env), onError = () => {}, registry } = {}) {
+  // Direct transport callers historically supply just host and port.
+  if (config.enabled === undefined) config = { ...config, enabled: true };
   const home = companionHomeFor(env);
   const bootId = randomUUID();
-  const stateDir = path.join(home, config.stateDir ?? "call");
-  const transcriptDir = path.join(home, config.transcriptDir ?? "call/transcripts");
-  const timeoutMs = Math.max(1000, config.turnTimeoutMs ?? 180_000);
+  let stateDir, transcriptDir, timeoutMs, effortFile;
+  function configure(next) {
+    config = next;
+    stateDir = path.join(home, config.stateDir ?? "call");
+    transcriptDir = path.join(home, config.transcriptDir ?? "call/transcripts");
+    timeoutMs = Math.max(1000, config.turnTimeoutMs ?? 180_000);
+    effortFile = path.join(stateDir, "effort.json");
+  }
+  configure(config);
   let server, ctx, active, call, starting, closed = false, briefed = false, admission = Promise.resolve();
   let briefTransport = null;
   let aborting = Promise.resolve();
@@ -148,7 +160,6 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   const ledgerFile = id => path.join(stateDir, "turns", `${createHash("sha256").update(id).digest("hex")}.json`);
   // The level the conversation had before a call lowered it. It is on disk so an engine that stops
   // mid-call puts the level back when this conversation starts again.
-  const effortFile = path.join(stateDir, "effort.json");
   function callEffort() {
     try {
       const effort = JSON.parse(readFileSync(path.join(home, "settings.json"), "utf8"))?.call?.effort;
@@ -286,6 +297,8 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         ctx?.isIdle?.() === false ? { deliverAs: "nextTurn" } : {});
     } catch (error) { onError(error); }
     current.response.end();
+    // Finish the HTTP acknowledgement before closing the old port.
+    if (registry && !closed) setImmediate(refresh);
     return true;
   }
   /** The sentences of a growing call_say text that are new and stable; all the rest when final. */
@@ -512,8 +525,9 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       else response.end();
     }
   }
+  const tools = [];
   function register(name, properties, required, description) {
-    pi.registerTool({ name, label: name === CALL_SAY_TOOL ? "Speak on the call" : "Yield the call",
+    tools.push({ name, label: name === CALL_SAY_TOOL ? "Speak on the call" : "Yield the call",
       exposure: "direct", description,
       parameters: { type: "object", additionalProperties: false, properties, required },
       async execute(id, args) {
@@ -557,12 +571,13 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     declined: "They declined the call.",
     missed: "No answer. The call was missed.",
   };
-  pi.registerTool({ name: CALL_USER_TOOL, label: "Call the person",
+  tools.push({ name: CALL_USER_TOOL, label: "Call the person",
     searchKeywords: ["call", "phone", "ring", "voice", "전화", "통화", "걸기"],
     description: "Ring the person for a live voice call, on their phone and desktop at once. Call whenever a voice call is what you want; the timing is yours. Waits while it rings and returns whether they picked up, declined or missed it. When they pick up you speak first.",
     parameters: { type: "object", additionalProperties: false, required: ["reason"],
       properties: { reason: { type: "string", minLength: 1, description: "Why you are calling, for your own opening line." } } },
     async execute(_id, args, signal) {
+      if (!config.enabled || closed) return { isError: true, content: [text("Calls are disabled.")] };
       const companion = env.RUBATO_COMPANION_ID || "segno";
       let answer;
       try {
@@ -577,28 +592,89 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       // Ending the turn on a pickup frees the conversation for the opening the call worker asks for.
       return { ...(answer.status === "active" ? { terminate: true } : {}), content: [text(result)] };
     } });
+  let registered = false;
+  function installTools() {
+    if (registered) return;
+    for (const tool of tools) pi.registerTool(tool);
+    registered = true;
+  }
+  if (config.enabled) installTools();
+  let polling, revision, bindError, admitting = 0;
+  function listen() {
+    if (!config.enabled || server?.listening || starting || closed) return starting;
+    starting = new Promise(resolve => {
+      server = createServer((request, response) => {
+        response.on("error", onError);
+        if (request.method === "POST") {
+          admitting++;
+          admission = admission.then(() => handle(request, response)).catch(onError).finally(() => { admitting--; });
+        }
+        else void handle(request, response);
+      });
+      server.on("error", error => {
+        // Another listener may still be finishing a call on this port. Retry without repeating alerts.
+        if (bindError !== error.message) {
+          bindError = error.message;
+          onError(error);
+          ctx?.ui?.notify?.(`Call bridge: ${error.message}`, "error");
+        }
+        resolve();
+      });
+      server.listen(config.port, config.host, () => { bindError = undefined; resolve(); });
+    }).finally(() => { starting = undefined; });
+    return starting;
+  }
+  async function dropListener() {
+    if (server?.listening) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+  }
+  // A registry write replaces the file. Keep a call on its original port and credentials until
+  // its watch stream and the last in-flight turn are both done. Never restart its Pi conversation.
+  let updating;
+  async function reconcile() {
+    if (!registry || !ctx || closed || starting || call || active || admitting || abortingGhost) return;
+    const stat = statSync(registry, { throwIfNoEntry: false });
+    const stamp = stat ? `${stat.ino}:${stat.ctimeMs}:${stat.size}` : "missing";
+    if (stamp !== revision) {
+      const profile = listCompanions(env).find(p => p.id === env.RUBATO_COMPANION_ID && p.home === home);
+      const next = normalizeCall(profile?.call);
+      if (next.host !== config.host || next.port !== config.port) await dropListener();
+      if (closed) return;
+      const toggle = next.enabled !== config.enabled;
+      configure(next);
+      if (toggle) {
+        if (config.enabled) installTools();
+        // Registration refreshes Pi's tool registry. Keep the user's other tools untouched.
+        if (pi.getActiveTools && pi.setActiveTools) {
+          const others = pi.getActiveTools().filter(name => !tools.some(tool => tool.name === name));
+          pi.setActiveTools(config.enabled ? [...others, ...CALL_TOOLS] : others);
+        }
+      }
+      revision = stamp;
+    }
+    await listen();
+  }
+  function refresh() {
+    return updating ??= reconcile().catch(() => {
+      // A JSON parse error can quote a token. Leave the last valid config intact and retry.
+      onError(new Error("Cannot refresh companion call settings."));
+    }).finally(() => { updating = undefined; });
+  }
   async function start(context) {
     ctx = context; briefed = false; briefTransport = null;
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     abortingGhost = false; sawBeforeAgentStart = false;
     activeTools.clear();
     // A call that was open when the engine stopped left its lowered level behind.
-    if (!call) restoreEffort();
-    if (server?.listening || starting || closed) return starting;
-    starting = new Promise(resolve => {
-      server = createServer((request, response) => {
-        response.on("error", onError);
-        if (request.method === "POST") admission = admission.then(() => handle(request, response)).catch(onError);
-        else void handle(request, response);
-      });
-      server.on("error", error => { onError(error); ctx?.ui?.notify?.(`Call bridge: ${error.message}`, "error"); resolve(); });
-      server.listen(config.port, config.host, resolve);
-    }).finally(() => { starting = undefined; });
-    return starting;
+    if (!call && config.enabled) restoreEffort();
+    if (!registry || closed) return listen();
+    polling ??= setInterval(refresh, 1500);
+    polling.unref();
+    return refresh();
   }
   async function close() {
     if (closed) return;
     closed = true;
+    clearInterval(polling);
     if (active) finish(active, "companion session is closing", "interrupted");
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     abortingGhost = false;
@@ -607,7 +683,9 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     endCall();
     for (const timer of timers) clearTimeout(timer);
     timers.clear(); completed.clear();
-    if (server?.listening) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+    await updating;
+    await starting;
+    await dropListener();
   }
   pi.on("session_start", (_event, context) => start(context));
   pi.on("session_shutdown", close);
@@ -703,10 +781,11 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     for (const [index, held] of turn.seen) commit(turn, index, held.latest, true);
     finish(turn);
   });
-  return { start, close, address: () => server?.address(), get active() { return active; } };
+  return { start, close, refresh, address: () => server?.address(), get active() { return active; } };
 }
 
 export function createCompanionCallFactories({ env = process.env } = {}) {
   const config = callConfig(env);
-  return config.enabled ? [{ name: "companion-call", factory: pi => { createCompanionCall(pi, { env, config }); } }] : [];
+  const registry = env.RUBATO_COMPANION_ID && env.RUBATO_COMPANIONS_FILE;
+  return config.enabled || registry ? [{ name: "companion-call", factory: pi => { createCompanionCall(pi, { env, config, registry }); } }] : [];
 }

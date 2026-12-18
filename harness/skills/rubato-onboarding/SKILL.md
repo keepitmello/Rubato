@@ -5,7 +5,7 @@ description: Complete Rubato's 4-step onboarding (models/auth, browser agent, co
 
 # Rubato Headless Onboarding
 
-Complete all 4 Rubato onboarding steps through the cross-platform `rubato-onboard` CLI — no GUI clicks required. (Memory search works out of the box with built-in Node SQLite + Rubato's AI gateway, so no setup step is needed.)
+Start with `rubato_control` action `doctor` (CLI: `rubato-control doctor`). Use `show` on the suggested domain for live values and choices, `change` for the operation, then verify. For credentials use `{"$env":"NAME"}` or `{"$file":"/private/file"}`, not literal values. The cross-platform `rubato-onboard` CLI below also handles the four onboarding steps. Memory search is not a separate step.
 
 ## 1. Locate the CLI
 
@@ -86,25 +86,21 @@ Exits `0` when all 4 steps pass (`1` with remaining items otherwise). To verify 
 <onboard> verify --require models,browser,segno --json
 ```
 
-## 5. Mobile App & Phone Pairing (Android APK + Tailscale)
+## 5. Mobile App & Phone Pairing (Android APK / TestFlight + Tailscale)
 
 When a user asks for the Rubato mobile app or help pairing their phone:
 
 - **Never direct users to T3 Connect, Clerk login, or the upstream T3 Code App Store / Google Play apps.** Rubato does not use T3 Connect; it uses Rubato's own mobile app paired over Tailscale HTTPS.
-- **Android APK (ready now)**:
-  - Direct download link: `https://github.com/keepitmello/Rubato/releases/latest/download/Rubato.apk`
-  - In the desktop app, the QR code for `Rubato.apk` is in **Settings → About** and at the top of **Settings → Connections & Devices**.
-- **iPhone (TestFlight)**:
-  - Public TestFlight invite link is not live yet. Tell the user Android APK works now and iOS TestFlight public link is coming soon — never suggest installing T3 Code from the App Store.
+- Run `rubato-control show phone`. Give Android users `values.apk.downloadUrl`. For iPhone, use `values.testflightUrl` only if present; otherwise this installation has no public invitation to share.
 - **Tailscale is mandatory** (so the phone keeps reaching the desktop away from home; do not set up a Wi-Fi-only pairing):
-  1. Install Tailscale on this desktop (`https://pkgs.tailscale.com/stable/Tailscale-latest-macos.pkg` on macOS, `https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe` on Windows, or via the one-click button in **Settings → Connections & Devices**) and sign in.
-  2. Install Tailscale on the Android phone (`https://play.google.com/store/apps/details?id=com.tailscale.ipn`) and sign in with the **same account**.
+  1. Run `rubato-control show tailscale`. Use `rubato-control change tailscale install` or `rubato-control change tailscale open` as needed. The user signs in.
+  2. Install Tailscale on the phone and sign in to the same tailnet.
   3. If MagicDNS / HTTPS Certificates are not enabled on the user's tailnet yet, enable them once at `https://login.tailscale.com/admin/dns`.
-  4. Open **Settings → Connections & Devices** in Rubato desktop: once step 2 shows Tailscale HTTPS ready, click **Create pairing QR** and scan it inside the Rubato Android app (**Add environment → Scan QR code**).
+  4. Once `show phone` reports ready, run `rubato-control change phone pair`. Present the private `result.qrFile` image directly to the owner for scanning inside Rubato (**Add environment → Scan QR code**). Do not transcribe the link, log the QR payload or reuse an expired grant.
 
 ## 6. External Companion Setup (Meta Muse / Generic MCP)
 
-When a user asks to connect Meta Muse, GrokBot, OpenClaw, or another external MCP companion to Rubato, complete the Rubato side headlessly via `<onboard> external-companion` — no Settings clicks or app restarts required (the running Rubato server picks up the new entry immediately):
+For Meta Muse, GrokBot, OpenClaw or another external MCP companion, prefer `rubato_control` with domain `external-companions`. Use `create` with `title` and a listed `preset`, then `show` with `id` for the setup URLs and prompt. Credentials are saved in a private file. The compatible `<onboard> external-companion` flow below prints single-use credentials on creation or rotation; redirect that output into a private file, not chat or logs.
 
 1. **Check Tailscale HTTPS Serve readiness & existing entries:**
    ```bash

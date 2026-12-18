@@ -1,0 +1,48 @@
+import { createContext, redact, resolveInput } from "./context.mjs";
+import { doctor } from "./doctor.mjs";
+import { domains as config } from "./config.mjs";
+import { domains as connections } from "./connections.mjs";
+import { domains as desktop } from "./desktop.mjs";
+import { domains as services } from "./services.mjs";
+import { domains as workflow } from "./workflow.mjs";
+import { sessionPrompts } from "./session-prompts.mjs";
+
+const domains = { ...services, ...config, ...desktop, ...workflow, sessionPrompts, ...connections };
+
+export function catalog() {
+  return Object.fromEntries(Object.entries(domains).map(([name, { description, operations }]) =>
+    [name, { description, operations: { ...operations } }]));
+}
+
+export async function control({ action, domain, operation, input = {} }, options = {}) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("input must be an object.");
+  if (action === "show" && domain === undefined) {
+    return {
+      domains: catalog(),
+      usage: "Show a domain for values and choices. Change with domain, operation and input. Use doctor to check setup.",
+      secrets: 'Never paste credentials. In change input use {"$env":"NAME"} or {"$file":"/private/file"} in place of a secret.',
+    };
+  }
+  const ctx = createContext(options);
+  ctx.signal?.throwIfAborted();
+  if (action === "doctor") return redact(await doctor(ctx, domains));
+  if (typeof domain !== "string" || !Object.hasOwn(domains, domain)) throw new Error("Unknown domain. Use show for the catalog.");
+  const owner = domains[domain];
+  const sensitive = [];
+  try {
+    if (action === "show") {
+      const { description, operations } = owner;
+      return { domain, description, operations, ...redact(await owner.show(ctx, input)) };
+    }
+    if (action !== "change" || typeof operation !== "string" || !Object.hasOwn(owner.operations, operation)) {
+      throw new Error(`Use show ${domain} for supported operations.`);
+    }
+    const payload = await resolveInput(input, ctx, sensitive);
+    const result = await owner.change(ctx, operation, payload);
+    return { domain, operation, result: redact(result, sensitive) };
+  } catch (error) {
+    // A JSON parser may quote the contents of a malformed secrets file.
+    if (error instanceof SyntaxError) throw new Error(`Invalid ${domain} configuration.`);
+    throw new Error(redact(error.message || `Could not ${action} ${domain}.`, sensitive));
+  }
+}

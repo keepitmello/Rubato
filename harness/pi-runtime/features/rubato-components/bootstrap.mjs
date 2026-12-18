@@ -11,6 +11,7 @@ import { ToolSearchService, createToolSearchExtension } from "../tool-search/ind
 import { createServiceTierFeature } from "../service-tier/extension.mjs";
 import terminal from "../terminal/src/index.ts";
 import mediaTools from "../media-tools/src/index.mjs";
+import { importHarnessModule } from "../media-tools/src/harness-root.mjs";
 import { loopGuardExtension, registerApplyPatchExtension, toolPairGuardExtension } from "../tool-guards/index.mjs";
 import { createBashTimeoutExtension, createGuiCommandGuardExtension, createHooksExtension, createPermissionExtension } from "../tool-policy/index.mjs";
 import { createProvidersExtension } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/providers/extension.mjs";
@@ -58,6 +59,15 @@ export async function validateRubatoBundleAssets() {
     });
   }
   return validatedAssetsPromise;
+}
+
+function sessionMcpFactory(options, cwd, env) {
+  const extension = createMcpExtension(options);
+  return async (pi) => {
+    const user = await importHarnessModule("scripts/control/workflow-mcp.mjs", { env });
+    user?.registerUserMcpServers(options.servers, { cwd, env });
+    return extension(pi);
+  };
 }
 
 /** Explicit stock ExtensionFactory assembly; no session/agent-loop replacement.
@@ -108,11 +118,11 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
       { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
       { name: "terminal", factory: (pi) => terminal(pi, { ...terminalOptions, createSettingsManager: () => settings }) },
-      { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
+      { name: "media-tools", factory: (pi) => mediaTools(pi, { cwd, env, createSettingsManager: () => settings }) },
       { name: "codemode", factory: (pi) => codemode(pi, codemodeOptions) },
       { name: "tool-search", factory: createToolSearchExtension(toolSearch) },
       { name: "rubato-components", factory: withRemovedToolHints(componentFactory) },
-      { name: "mcp", factory: createMcpExtension({ ...mcpOptions, agentDir, servers, toolSearchService: toolSearch }) },
+      { name: "mcp", factory: sessionMcpFactory({ ...mcpOptions, agentDir, servers, toolSearchService: toolSearch }, cwd, env) },
     ];
     const toggles = applyFeatureToggles(bridgeFactories, readDisabledFeatures({ agentDir, env }));
     return { extensionFactories: toggles.extensionFactories, disabledFeatures: toggles.disabled, unknownDisabledFeatures: toggles.unknown,
@@ -178,11 +188,11 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     // The companion gets no watch tool either: it learns of other conversations from their messages.
     { name: "terminal", factory: (pi) => terminal(env.RUBATO_PI_ROLE === "companion" ? withoutTools(pi, COMPANION_WITHHELD_TERMINAL_TOOLS) : pi,
       { ...terminalOptions, createSettingsManager: () => settings }) },
-    { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
+    { name: "media-tools", factory: (pi) => mediaTools(pi, { cwd, env, createSettingsManager: () => settings }) },
     { name: "codemode", factory: (pi) => codemode(pi, codemodeOptions) },
     { name: "tool-search", factory: createToolSearchExtension(toolSearch) },
     { name: "rubato-components", factory: withRemovedToolHints(componentFactory) },
-    { name: "mcp", factory: createMcpExtension({ ...mcpOptions, agentDir, servers, toolSearchService: toolSearch }) },
+    { name: "mcp", factory: sessionMcpFactory({ ...mcpOptions, agentDir, servers, toolSearchService: toolSearch }, cwd, env) },
     { name: "rubato-tool-pair-guard", factory: toolPairGuardExtension },
     { name: "service-tier-consumers", factory: (pi) => {
       let unsubscribe;
@@ -261,11 +271,11 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
     { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
     { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
     { name: "terminal", factory: (pi) => terminal(pi, { createSettingsManager: () => settings }) },
-    { name: "media-tools", factory: (pi) => mediaTools(pi, { createSettingsManager: () => settings }) },
+    { name: "media-tools", factory: (pi) => mediaTools(pi, { cwd, env, createSettingsManager: () => settings }) },
     { name: "codemode", factory: (pi) => codemode(pi) },
     { name: "tool-search", factory: createToolSearchExtension(toolSearch) },
     { name: "rubato-components", factory: withRemovedToolHints(componentFactory) },
-    { name: "mcp", factory: createMcpExtension({ agentDir, servers, toolSearchService: toolSearch }) },
+    { name: "mcp", factory: sessionMcpFactory({ agentDir, servers, toolSearchService: toolSearch }, cwd, env) },
   ];
   // A feature the user turned off stays off in the lead's children too.
   return applyFeatureToggles(extensionFactories, readDisabledFeatures({ agentDir, env })).extensionFactories;

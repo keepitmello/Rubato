@@ -1,9 +1,9 @@
-// Rubato: local bridge to T3's DeviceService (`/rubato/device/<list|open|screenshot|close>`).
+// Rubato: local bridge to T3's DeviceService and one-use phone pairing.
 // Lets Rubato's deferred tools (tool_search in both Pi and AGY ACP) open iOS Simulators and
 // Android Emulators in the right-hand Device panel without attaching the 50-tool t3-code MCP.
 // @effect-diagnostics nodeBuiltinImport:off
-import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -14,6 +14,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,29 +25,21 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { agentDeviceQuickStart, pngDimensions, resolveHostId } from "./mcp/toolkits/device/handlers.ts";
 import * as OrchestratorV2 from "./orchestration-v2/Orchestrator.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
-import { authorized } from "./RubatoServiceRoute.ts";
-
-const LOCAL_BRIDGE_TOKEN = randomBytes(24).toString("hex");
-
-export function rubatoLocalBridgeToken(): string {
-  return LOCAL_BRIDGE_TOKEN;
-}
-
-export function isLocalBridgeAuthorized(request: HttpServerRequest.HttpServerRequest): boolean {
-  const header = request.headers["authorization"];
-  return typeof header === "string" && header === `Bearer ${LOCAL_BRIDGE_TOKEN}`;
-}
+import { authorized, isLocalBridgeAuthorized, rubatoLocalBridgeToken } from "./RubatoServiceRoute.ts";
+export { isLocalBridgeAuthorized, rubatoLocalBridgeToken } from "./RubatoServiceRoute.ts";
 
 export function writeLocalBridgeFile(port: number): void {
   try {
     const dir = path.join(os.homedir(), ".rubato");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, "t3-local-bridge.json");
+    const temp = `${file}.${randomUUID()}.tmp`;
     writeFileSync(
-      file,
-      `${JSON.stringify({ url: `http://127.0.0.1:${port}`, token: LOCAL_BRIDGE_TOKEN, pid: process.pid })}\n`,
-      { mode: 0o600 },
+      temp,
+      `${JSON.stringify({ url: `http://127.0.0.1:${port}`, token: rubatoLocalBridgeToken(), pid: process.pid })}\n`,
+      { mode: 0o600, flag: "wx" },
     );
+    renameSync(temp, file);
   } catch {
     // Best-effort local discovery file; never fail server startup.
   }
@@ -110,7 +103,7 @@ export const rubatoDeviceRouteLayer = Layer.unwrap(
       "/rubato/device/:action",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const ok = isLocalBridgeAuthorized(request) || (yield* authorized(auth, request));
+        const ok = yield* authorized(auth, request);
         if (!ok) return HttpServerResponse.empty({ status: 401 });
 
         const url = Option.getOrUndefined(HttpServerRequest.toURL(request));
@@ -119,6 +112,20 @@ export const rubatoDeviceRouteLayer = Layer.unwrap(
           string,
           unknown
         >;
+        // Pairing a real phone is independent of simulator support. A normal
+        // orchestration session cannot mint a grant through the device bridge.
+        if (action === "pair") {
+          if (!isLocalBridgeAuthorized(request)) return HttpServerResponse.empty({ status: 403 });
+          const label = typeof body?.label === "string" ? body.label.trim() : "";
+          if (!label) return HttpServerResponse.empty({ status: 400 });
+          return yield* auth.issuePairingCredential({ label }).pipe(
+            Effect.map(({ id, credential, expiresAt }) => HttpServerResponse.jsonUnsafe(
+              { id, credential, expiresAt: DateTime.formatIso(expiresAt) },
+              { headers: { "cache-control": "no-store" } },
+            )),
+            Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 })),
+          );
+        }
         const hostIdInput = typeof body.hostId === "string" ? body.hostId : undefined;
         const deviceIdInput = typeof body.deviceId === "string" ? body.deviceId : undefined;
         const platformInput =

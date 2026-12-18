@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -11,6 +11,9 @@ import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "./candidate-main.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, WORKER_STOP } from "../media-tools/src/research/jobs.mjs";
 import { createSessionMcpTools, listSessionMcpTools } from "../provider-execution/session-mcp.mjs";
+import { RUBATO_CONTROL } from "../media-tools/src/control.mjs";
+import { RUBATO_GUIDE } from "../media-tools/src/guide/index.mjs";
+import { COMPANION_ALWAYS_LOAD, SESSION_ALWAYS_LOAD } from "../../../pi-server/src/companion-agy.mjs";
 
 // The app-hosted server runs every session in one process and hands each worker its
 // own copy of the environment (hosted-runtime.mjs createUiScope). The compaction
@@ -69,15 +72,79 @@ async function openHostedRuntime({ env, name, recordedMode, externalBridge = fal
   if (recordedMode) sessionManager.appendCustomEntry("rubato.context-mode.v1", { mode: recordedMode });
   const { session } = await sdk.createAgentSession({ cwd, agentDir, settingsManager, resourceLoader, modelRuntime, sessionManager, model: claude });
   await session.bindExtensions({ mode: "rpc", uiContext: { notify() {}, setStatus() {}, confirm: async () => false } });
-  if (inspect) await inspect(session);
-  const verdict = await session.extensionRunner.emit({ type: "session_before_compact", reason: "threshold",
-    preparation: {}, branchEntries: [], signal: new AbortController().signal });
-  await session.extensionRunner.emit({ type: "session_shutdown", reason: "unload" });
-  session.dispose();
-  return verdict;
+  try {
+    if (inspect) await inspect(session);
+    return await session.extensionRunner.emit({ type: "session_before_compact", reason: "threshold",
+      preparation: {}, branchEntries: [], signal: new AbortController().signal });
+  } finally {
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "unload" });
+    session.dispose();
+  }
 }
 
 for (const route of ["native", "agy"]) for (const role of ["ordinary", "companion"]) {
+  test(`${route} ${role} discovers and executes Rubato control and Guide through its session`, async () => {
+    const home = join(scratch, `profile-${route}-${role}`);
+    const cli = join(home, "guide-fixture.mjs");
+    mkdirSync(join(home, ".rubato"), { recursive: true });
+    writeFileSync(join(home, ".rubato", "mcp.json"), JSON.stringify({ mcpServers: { fixture: {
+      command: process.execPath, args: [join(sourceRoot, "features/mcp/fake-server.mjs")],
+      env: { HOME: home, RUBATO_MCP_TEST_MARKER: join(home, "mcp-events") }, exposure: "search",
+    } } }));
+    // Only the model boundary is simulated. Require the live prompt and control catalog.
+    writeFileSync(cli, `
+      import { readFileSync } from "node:fs";
+      const prompt = readFileSync(process.argv[process.argv.indexOf("--system-prompt") + 1], "utf8");
+      if (!prompt.includes("telegram-set-token") || !prompt.includes("rubato_control")) process.exit(1);
+      const { question: text } = JSON.parse(readFileSync(0, "utf8"));
+      console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",stopReason:"stop",content:[{type:"text",text}]}]}));
+    `);
+    await openHostedRuntime({
+      name: `tools-${route}-${role}`,
+      env: {
+        PI_OFFLINE: "1", HOME: home, RUBATO_HARNESS: dirname(sourceRoot), RUBATO_PI_BIN: cli,
+        ...(role === "companion" ? { RUBATO_PI_ROLE: "companion" } : {}),
+      },
+      externalBridge: route === "agy" && role === "ordinary",
+      inspect: async session => {
+        await session.extensionRunner.emit({ type: "before_agent_start", prompt: "test", systemPrompt: "", systemPromptOptions: {} });
+        const executeTool = (name, args, options) => session.executeTool(name, args, options);
+        const mcp = createSessionMcpTools({
+          listTools: () => listSessionMcpTools(session), executeTool, deferredInvoker: true,
+          alwaysLoad: role === "ordinary" ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
+        });
+        const invoke = async (name, args) => {
+          const result = route === "agy"
+            ? await mcp.call("call_tool", { name, arguments: args })
+            : await executeTool(name, args, { activateInactiveTool: true });
+          assert.ok(!result.isError, JSON.stringify(result.content));
+          return result.content[0].text;
+        };
+        const echo = "mcp__fixture_echo";
+        for (const name of [RUBATO_CONTROL, RUBATO_GUIDE]) {
+          assert.equal(session.getAllTools().find(tool => tool.name === name)?.exposure, "search");
+          assert.ok(!mcp.list().some(tool => tool.name === name));
+          const found = route === "agy"
+            ? await mcp.call("tool_search", { query: name })
+            : await executeTool("tool_search", { query: name }, {});
+          assert.ok(JSON.stringify(found.content).includes(name));
+        }
+        // MCP owns its search feed separately from Pi's extension exposure.
+        assert.ok(session.getAllTools().some(tool => tool.name === echo));
+        assert.ok(!session.getActiveToolNames().includes(echo));
+        const discovered = await executeTool("tool_search", { query: echo }, {});
+        assert.ok(JSON.stringify(discovered.content).includes(echo));
+        assert.equal(await invoke(echo, { value: "ready" }), "echo:ready");
+        assert.ok(JSON.parse(await invoke(RUBATO_CONTROL, { action: "show" })).domains.companions);
+        await invoke(RUBATO_CONTROL, { action: "change", domain: "browser", operation: "update", input: { backend: "ego" } });
+        const current = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "browser" }));
+        assert.equal(current.values.backend, "ego");
+        assert.equal(current.values.configPath, join(home, ".rubato", "browser-agent.json"));
+        assert.equal(await invoke(RUBATO_GUIDE, { model: "local/guide", question: "setup" }), "setup");
+      },
+    });
+  });
+
   test(`${route} ${role} exposes and executes the one-shot worker stop tool`, async () => {
     await openHostedRuntime({
       name: `worker-${route}-${role}`,

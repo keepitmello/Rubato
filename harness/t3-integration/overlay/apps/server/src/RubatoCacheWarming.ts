@@ -1,12 +1,11 @@
 import { pathToFileURL } from "node:url";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
-import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
+import { authorized, bridgeModuleOf, serviceRequest, tryBridge } from "./RubatoServiceRoute.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
 // The warmer switch in the context ring's popover. The bridge module the Rubato
@@ -45,9 +44,7 @@ function handle(
 ) {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
-    if (Option.isNone(session) || !session.value.scopes.includes(AuthOrchestrationOperateScope))
-      return HttpServerResponse.empty({ status: 401 });
+    if (!(yield* authorized(auth, request))) return HttpServerResponse.empty({ status: 401 });
     const settings = yield* serverSettings.getSettings.pipe(Effect.option);
     const bridgeModule = Option.isSome(settings) ? bridgeModuleOf(settings.value, path) : undefined;
     if (!bridgeModule)
@@ -55,7 +52,7 @@ function handle(
         { error: { code: "not-configured", message: "The Rubato provider is not configured on this Mac." } },
         { status: 503 },
       );
-    const webRequest = yield* HttpServerRequest.toWeb(request);
+    const webRequest = yield* serviceRequest(request);
     const response = yield* tryBridge(kind === "auto-compact" ? "auto compact" : "cache warming", async () => {
       const mod = await loadBridge(bridgeModule);
       if (kind === "auto-compact") {

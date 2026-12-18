@@ -134,6 +134,7 @@ export function piSupportEnv() {
   const bundledDream = join(here, "..", "..", "..", "packages", "rubato-runtime", "src", "dream", "cli.bundled.mjs");
   const sourceDream = join(here, "..", "..", "..", "packages", "rubato-runtime", "src", "dream", "cli.ts");
   return {
+    RUBATO_HARNESS: join(here, "..", ".."),
     RUBATO_BOOT_CHROME_HREF: pathToFileURL(join(here, "boot-chrome.mjs")).href,
     RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(here, "system-prompt.mjs")).href,
     RUBATO_ROLE_CONTRACT_MODULE: pathToFileURL(join(here, "role-contract.mjs")).href,

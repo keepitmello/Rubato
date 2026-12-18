@@ -122,7 +122,7 @@ test('syncCliShims installs msearch.cmd alongside rubato-onboard.cmd and rubato-
     platform: 'win32',
   });
   const names = res.written.map((file) => path.basename(file)).sort();
-  assert.deepEqual(names, ['msearch.cmd', 'rubato-auth.cmd', 'rubato-onboard.cmd']);
+  assert.deepEqual(names, ['msearch.cmd', 'rubato-auth.cmd', 'rubato-control.cmd', 'rubato-onboard.cmd']);
 });
 
 test('app service packaged manifest mode refuses the checkout update and leaves restart to the app', async (t) => {

@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
   AuthEnvironmentMaintainScope,
@@ -10,10 +12,49 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
-import { bridgeModuleOf, tryBridge } from "./RubatoMemory.ts";
 import * as ServerSettings from "./serverSettings.ts";
+
+// One process-local capability, published by writeLocalBridgeFile at server startup.
+const bridgeToken = randomBytes(24).toString("hex");
+const bridgeHeader = Buffer.from(`Bearer ${bridgeToken}`);
+
+export function rubatoLocalBridgeToken(): string {
+  return bridgeToken;
+}
+
+export function isLocalBridgeAuthorized(request: HttpServerRequest.HttpServerRequest): boolean {
+  const header = request.headers.authorization;
+  if (typeof header !== "string" || header.length !== bridgeHeader.length) return false;
+  const supplied = Buffer.from(header);
+  return supplied.length === bridgeHeader.length && timingSafeEqual(supplied, bridgeHeader);
+}
+
+export function bridgeModuleOf(
+  settings: { readonly providerInstances?: unknown },
+  path: Path.Path,
+): string | undefined {
+  const instances = settings.providerInstances;
+  if (!instances || typeof instances !== "object") return undefined;
+  for (const instance of Object.values(instances as Record<string, unknown>)) {
+    if (!instance || typeof instance !== "object") continue;
+    const { driver, config } = instance as { driver?: unknown; config?: unknown };
+    if (driver !== "rubato-pi" || !config || typeof config !== "object") continue;
+    const bridge = (config as { bridgeModule?: unknown }).bridgeModule;
+    if (typeof bridge === "string" && path.isAbsolute(bridge)) return bridge;
+  }
+  return undefined;
+}
+
+export class RubatoBridgeError extends Schema.TaggedError<RubatoBridgeError>()("RubatoBridgeError", {
+  operation: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+export const tryBridge = <A>(operation: string, run: () => PromiseLike<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new RubatoBridgeError({ operation, cause }) });
 
 // Settings pages that talk to the Rubato checkout: Providers (`rubato auth`),
 // General (version, update check, restart) and Scheduled Tasks (RubatoSchedule.ts), Stats, and
@@ -106,17 +147,56 @@ function handle(
   });
 }
 
-/** Whether the request carries a session allowed to operate this environment. */
+/** The local capability is independent of T3 sessions; never widen their scopes. */
 export function authorized(
   auth: EnvironmentAuth["Service"],
   request: HttpServerRequest.HttpServerRequest,
   scopes: ReadonlyArray<AuthEnvironmentScope> = [AuthOrchestrationOperateScope],
 ) {
+  if (isLocalBridgeAuthorized(request)) return Effect.succeed(true);
   return auth.authenticateHttpRequest(request).pipe(
     Effect.option,
     Effect.map((session) => Option.isSome(session) &&
       scopes.some((scope) => session.value.scopes.includes(scope))),
   );
+}
+
+/** Keep the bridge bearer out of checkout modules, including their error reports. */
+export function serviceRequest(request: HttpServerRequest.HttpServerRequest) {
+  return HttpServerRequest.toWeb(request).pipe(Effect.map((web) => {
+    if (!isLocalBridgeAuthorized(request)) return web;
+    const headers = new Headers(web.headers);
+    headers.delete("authorization");
+    headers.delete("cookie");
+    return new Request(web, { headers });
+  }));
+}
+
+// Telegram and Voice expose copyable credentials to Settings. Agent reads and
+// write acknowledgements need presence only. Preserve nulls, masked preview
+// objects and pairing codes. Job IDs and single-use call tickets aren't secrets
+// from the settings stores, so leave those protocols alone.
+const credential = /(?:api[_-]?key|fishKey|token|secret|password|authorization|cookie|private[_-]?key|^access|^refresh)$/i;
+
+export async function bridgeSettingsResponse(response: Response, ticket?: "call" | "app"): Promise<Response> {
+  const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (!response.body || (type !== "application/json" && !type?.endsWith("+json"))) return response;
+  const data: unknown = await response.json();
+  const app = ticket === "app" ? data as { job?: unknown; result?: unknown } | null : null;
+  const body = JSON.stringify(data, function (key, value: unknown) {
+    if (typeof value !== "string") return value;
+    const issue = ticket && key === "token" && (this === data || this === app?.job || this === app?.result);
+    if (!issue && credential.test(key) && value) return "[redacted]";
+    return value
+      .replaceAll(bridgeToken, "[redacted]")
+      .replace(/Bearer\s+[\w.~+/=-]+|\b\d{5,}:[\w-]{20,}|\bsk-[\w-]{12,}|\bya29\.[\w.-]+/gi, "[redacted]")
+      .replace(/((?:api[_-]?key|(?:access|refresh|bot|setup)[_-]?token|fishKey|password|client[_-]?secret)["']?\s*[:=]\s*["']?)[^\s,"'&}]+/gi, "$1[redacted]")
+      .replace(/(https?:\/\/)[^/\s@]+@/g, "$1[redacted]@");
+  });
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.set("cache-control", "no-store");
+  return new Response(body, { status: response.status, headers });
 }
 
 /** Hands an authenticated request to the spec's module in the Rubato checkout. */
@@ -139,14 +219,19 @@ export function answerFromService(
         },
         { status: 503 },
       );
-    const webRequest = yield* HttpServerRequest.toWeb(request);
+    const webRequest = yield* serviceRequest(request);
     const response = yield* tryBridge(spec.file, async () => {
       const module = await loadModule(path.join(path.dirname(bridgeModule), spec.file), spec);
       const service = (module[spec.service] as () => unknown)();
-      return (module[spec.handler] as (service: unknown, request: Request) => Promise<Response>)(
+      const result = await (module[spec.handler] as (service: unknown, request: Request) => Promise<Response>)(
         service,
         webRequest,
       );
+      if (!isLocalBridgeAuthorized(request)) return result;
+      const action = new URL(webRequest.url).pathname.split("/").filter(Boolean).at(-1);
+      const ticket = spec.route === "/rubato/app" ? "app" :
+        spec.route === "/rubato/call" && (action === "dial" || action === "answer") ? "call" : undefined;
+      return bridgeSettingsResponse(result, ticket);
     }).pipe(
       Effect.orElseSucceed(() =>
         Response.json(

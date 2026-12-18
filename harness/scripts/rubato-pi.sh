@@ -23,14 +23,15 @@ if [ "${1-}" = "auth" ]; then
   shift
   exec "$HERE/rubato-auth.sh" "$@"
 fi
-if [ "${1-}" = "onboard" ]; then
+if [ "${1-}" = "onboard" ] || [ "${1-}" = "control" ]; then
+  command="$1"
   shift
   . "$HERE/find-node.sh"
   if ! NODE="$(rubato_find_node)"; then
-    echo "rubato onboard needs Node.js 24+ already installed." >&2
+    echo "rubato $command needs Node.js 24+ already installed." >&2
     exit 2
   fi
-  exec "$NODE" "$HERE/rubato-onboard.mjs" "$@"
+  exec "$NODE" "$HERE/rubato-$command.mjs" "$@"
 fi
 if [ "${1-}" = "update" ]; then
   shift

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { PIECES, composeCompanionPrompt, readState, stageArtFile, writeSettings } from '../companion.mjs';
-import { commitOwned, ensureSegnoHome, record, segnoSearchEnv } from '../home.mjs';
+import { clearCapability, commitOwned, ensureSegnoHome, record, renewCapability, segnoSearchEnv } from '../home.mjs';
 import { DEFAULT_COMPANION_ID, companionEnv, formatCompanionTarget, listCompanions, resolveCompanionProfile } from '../registry.mjs';
 import { workerEnv } from '../../pi-server/src/hosted-runtime.mjs';
-import { companionReconciler, residentServices } from '../../pi-server/src/resident-services.mjs';
+import { CALL_SERVICE, companionReconciler, newCompanionServices, residentServices } from '../../pi-server/src/resident-services.mjs';
 import { replaceSystemPrompt } from '../../rubato-pi/src/system-prompt.mjs';
 
 const defaultsDir = path.resolve(import.meta.dirname, '../../prompts/companion');
@@ -227,4 +227,44 @@ test('disabled profiles have no workers and rapid toggles never overlap home cla
   assert.deepEqual(starts, ['companion', 'companion-dream']);
   assert.equal(active.has('companion'), false);
   assert.ok(active.has('companion:other') && active.has('companion-dream:other'));
+});
+
+test('first call opt-in starts one shared service; changes and sibling opt-outs leave existing calls alone', async t => {
+  const { env, profile } = box(t);
+  writeSettings({ enabled: true }, companionEnv(profile.id, env));
+  const active = new Map(residentServices(env).map(spec => [spec.name, spec]));
+  const initial = new Map(active);
+  const changes = [];
+  const has = name => active.has(name);
+  const pass = companionReconciler({
+    has,
+    companionEntries: () => [...active.values()].filter(spec => spec.options?.claim),
+    add(spec) { changes.push(['add', spec.name]); active.set(spec.name, spec); },
+    async remove(name) { changes.push(['remove', name]); active.delete(name); },
+  }, env);
+  const configure = (builtin, other) => writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({
+    default: { call: builtin }, companions: [{ ...profile, call: other }],
+  }));
+  const first = { enabled: true, port: 18765 }, second = { enabled: true, port: 18766 };
+  assert.ok(!has(CALL_SERVICE.name));
+  configure(first);
+  assert.deepEqual(newCompanionServices(has, env), [CALL_SERVICE]);
+  await Promise.all([pass(), pass()]);
+  assert.ok(has(CALL_SERVICE.name));
+  configure(first, second);
+  await pass();
+  configure({ ...first, port: 18767 }, second);
+  await pass();
+  configure({ enabled: false }, second);
+  await pass();
+  assert.deepEqual(changes, [['add', CALL_SERVICE.name]]);
+  const own = companionEnv(profile.id, env);
+  renewCapability('call', 'current', { env: own });
+  configure({ enabled: false }, { enabled: false });
+  await pass();
+  assert.ok(has(CALL_SERVICE.name), 'last opt-out waits for the ongoing conversation');
+  clearCapability('call', 'current', own);
+  await pass();
+  assert.deepEqual(changes, [['add', CALL_SERVICE.name], ['remove', CALL_SERVICE.name]]);
+  assert.deepEqual(active, initial);
 });

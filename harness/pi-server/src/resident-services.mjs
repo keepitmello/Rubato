@@ -25,6 +25,7 @@ import { spawn as spawnProcess } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import { readSettings } from '../../companion/companion.mjs';
+import { capabilityActive } from '../../companion/home.mjs';
 import { TELEGRAM_ENABLED } from '../../companion/messenger/store.mjs';
 import { companionEnv, companionServiceName, listCompanions } from '../../companion/registry.mjs';
 import { withOperation } from './perf-log.mjs';
@@ -51,21 +52,26 @@ export const CALL_SERVICE = Object.freeze({ name: 'call', module: path.resolve(h
 /** How often the person's engine looks for a companion registered while it runs (profile-server.mjs). */
 export const REGISTRY_POLL_MS = 3000;
 
-/**
- * The companion services `residentServices` lists now that `running` lacks: a companion registered
- * since the engine started. Only companion services join later; the shared ones started with the engine.
- */
+// The call stack is shared, but its lifetime follows the first and last call-enabled profile.
+// Never cycle it for an individual port, token, or voice change: it serves every ongoing call.
+const followsRegistry = spec => spec.options?.claim || spec.name === CALL_SERVICE.name;
+
+/** Companion services the running engine lacks, including the first shared call stack. */
 export function newCompanionServices(running, env = process.env) {
-  return residentServices(env).filter((spec) => spec.options?.claim && !running(spec.name));
+  return residentServices(env).filter((spec) => followsRegistry(spec) && !running(spec.name));
 }
 
 /** Serialize passes: removal drops the map entry before its worker releases the home. */
 export function companionReconciler(residents, env = process.env) {
   let pending;
   async function reconcile() {
-    const desired = residentServices(env).filter(spec => spec.options?.claim);
+    const desired = residentServices(env).filter(followsRegistry);
     const names = new Set(desired.map(spec => spec.name));
     const stale = residents.companionEntries().filter(entry => !names.has(entry.name));
+    // The last listener keeps its original settings while its watch stream is open.
+    if (!names.has(CALL_SERVICE.name) && residents.has(CALL_SERVICE.name) &&
+        !listCompanions(env).some(profile => capabilityActive('call', { env: { RUBATO_COMPANION_HOME: profile.home } })))
+      stale.push(CALL_SERVICE);
     await Promise.all(stale.map(entry => residents.remove(entry.name)));
     for (const spec of desired) if (!residents.has(spec.name)) residents.add(spec);
   }

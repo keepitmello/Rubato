@@ -4,13 +4,16 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
 import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
-import { CALL_PASS_TOOL, CALL_SAY_TOOL, createCompanionCall } from "./call.mjs";
+import { CALL_PASS_TOOL, CALL_SAY_TOOL, CALL_USER_TOOL, createCompanionCall, createCompanionCallFactories } from "./call.mjs";
+import { companionEnv } from "./registry.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "rubato-call-overlap-"));
@@ -22,7 +25,7 @@ const { runtime: { codingAgentDir: packageDir } } = await stagePiRuntime({
 const wait = (ms = 10) => new Promise((done) => setTimeout(done, ms));
 const eventsOf = async (response) => (await response.text()).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
 
-async function liveCall(t, name) {
+async function liveCall(t, name, { registry = false } = {}) {
   const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } =
     await import(pathToFileURL(join(packageDir, "dist/index.js")).href);
   const { AssistantMessageEventStream } = await import(
@@ -46,7 +49,18 @@ async function liveCall(t, name) {
       return { content: [{ type: "text", text: look.aborted ? "aborted" : "형님 메시지 40줄" }] };
     } });
   let bridge;
+  const file = join(root, "companions.json");
+  const configure = call => writeFileSync(file, JSON.stringify({ companions: [
+    { id: "other", title: "Other", memoryAgent: "other", home, call },
+  ] }));
   const callBridge = (pi) => {
+    if (registry) {
+      configure({ enabled: false });
+      const env = companionEnv("other", { HOME: root, RUBATO_COMPANIONS_FILE: file });
+      assert.equal(createCompanionCallFactories({ env }).length, 1);
+      bridge = createCompanionCall(pi, { env, registry: file });
+      return;
+    }
     bridge = createCompanionCall(pi, { env: { HOME: home, RUBATO_COMPANION_HOME: home },
       config: { enabled: true, host: "127.0.0.1", port: 0, turnTimeoutMs: 10_000, recordTranscripts: false } });
   };
@@ -60,7 +74,7 @@ async function liveCall(t, name) {
   await session.bindExtensions({});
   t.after(async () => { for (const look of looks) look.release?.(); await bridge.close(); session.dispose?.(); });
   await wait(50);
-  const base = `http://127.0.0.1:${bridge.address().port}`;
+  const base = registry ? null : `http://127.0.0.1:${bridge.address().port}`;
 
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const assistant = (content, stopReason) => ({ role: "assistant", content, api: "openai-completions",
@@ -113,8 +127,66 @@ async function liveCall(t, name) {
     })();
     return { items, close: () => response.body.cancel().catch(() => {}) };
   };
-  return { session, bridge, looks, requests, step, turn, watch, setScript: (steps) => { script = steps; } };
+  return { session, bridge, configure, looks, requests, step, turn, watch, setScript: (steps) => { script = steps; } };
 }
+
+async function freePort() {
+  const socket = createServer();
+  await new Promise((resolve, reject) => socket.once("error", reject).listen(0, "127.0.0.1", resolve));
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  return port;
+}
+
+test("a running Pi conversation enables, rebinds and disables calls without interrupting a live watch", async t => {
+  const { session, bridge, configure } = await liveCall(t, "registry", { registry: true });
+  const tools = () => session.getActiveToolNames();
+  const initial = tools();
+  assert.ok(!bridge.address() && !initial.includes(CALL_SAY_TOOL));
+  const first = { enabled: true, port: await freePort(), token: randomUUID() };
+  configure(first);
+  // Exercise automatic discovery, not just the deterministic refresh hook.
+  for (let i = 0; i < 100 && !bridge.address(); i++) await wait(50);
+  assert.equal(bridge.address()?.port, first.port);
+  assert.ok(tools().includes(CALL_SAY_TOOL) && tools().includes(CALL_PASS_TOOL));
+  const request = ({ port, token }, route = "health", options = {}) => fetch(`http://127.0.0.1:${port}/call/${route}`,
+    { headers: { authorization: `Bearer ${token}` }, ...options });
+  const watch = await request(first, "health?watch=1&callId=active");
+  assert.equal(watch.status, 200);
+  const second = { enabled: true, port: await freePort(), token: randomUUID() };
+  configure(second);
+  await bridge.refresh();
+  assert.equal(bridge.address().port, first.port);
+  assert.ok((await request(first)).ok);
+  const end = credentials => request(credentials, "end", { method: "POST", body: JSON.stringify({ callId: "active" }) });
+  assert.equal((await (await end(first)).json()).ended, true);
+  assert.match(await watch.text(), /"callId":"active"/);
+  await bridge.refresh();
+  assert.equal(bridge.address().port, second.port);
+  assert.equal((await request({ ...second, token: first.token })).status, 401);
+  assert.ok((await request(second)).ok);
+  const rotated = { ...second, token: randomUUID() };
+  configure(rotated);
+  await bridge.refresh();
+  assert.equal((await request(second)).status, 401);
+  const held = await request(rotated, "health?watch=1&callId=active");
+  configure({ enabled: false });
+  await bridge.refresh();
+  assert.ok(bridge.address());
+  assert.equal((await (await end(rotated)).json()).ended, true);
+  await held.text();
+  await bridge.refresh();
+  assert.ok(!bridge.address());
+  assert.deepEqual(tools(), initial);
+  assert.ok(!tools().includes(CALL_USER_TOOL));
+  configure(first);
+  await bridge.refresh();
+  assert.ok((await request(first)).ok);
+  assert.equal(tools().filter(name => name === CALL_SAY_TOOL).length, 1);
+  await bridge.close();
+  await bridge.refresh();
+  assert.ok(!bridge.address());
+});
 
 test("a simultaneous report follows the human prompt and only a persisted report survives Stop as delivered", async (t) => {
   const { session, requests } = await liveCall(t, "report-race");
