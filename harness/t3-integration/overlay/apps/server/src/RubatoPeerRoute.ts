@@ -441,22 +441,22 @@ export const peerRouteCoreLayer = Layer.unwrap(
               const providerInstanceId = optionalNonEmptyString(body.providerInstanceId);
               const driverKind = optionalNonEmptyString(body.driverKind);
               const model = optionalNonEmptyString(body.model);
+              const projectId = optionalNonEmptyString(body.projectId);
               const target =
-                targetEnvRaw || providerInstanceId || driverKind || model
+                targetEnvRaw || providerInstanceId || driverKind || model || projectId
                   ? {
                       ...(targetEnvRaw ? { environmentId: EnvironmentId.make(targetEnvRaw) } : {}),
                       ...(providerInstanceId ? { providerInstanceId } : {}),
                       ...(driverKind ? { driverKind } : {}),
                       ...(model ? { model } : {}),
+                      ...(projectId ? { projectId } : {}),
                     }
                   : undefined;
               const title = optionalNonEmptyString(body.title);
-              const projectId = optionalNonEmptyString(body.projectId);
               const input = {
                 task,
                 ...(title ? { title } : {}),
                 ...(typeof body.background === "boolean" ? { background: body.background } : {}),
-                ...(projectId ? { projectId } : {}),
                 ...(target ? { target } : {}),
               };
               return orchestratorMcp.delegateTask(scope, input as never);
