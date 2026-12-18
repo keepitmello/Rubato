@@ -49,7 +49,6 @@ export const MEDIA_SHORT_SIDE = 1080;
 /** Video frame-bundle defaults for OpenAI Codex Astra 6.3+ (timestamped JPEG frames + stereo audio). */
 export const ASTRA_VIDEO_SHORT_SIDE = 768;
 export const ASTRA_VIDEO_DEFAULT_WINDOW = 16;
-export const ASTRA_VIDEO_MAX_FRAMES = 20;
 export const ASTRA_VIDEO_JPEG_QUALITY = 4;
 export const VIDEO_CRF = 26;
 export const AUDIO_BITRATE = "192k";
@@ -154,28 +153,45 @@ export function supportsMediaKind(model, kind) {
 	return false;
 }
 
-/** Adaptive sampling rate for frame+audio video reads (higher fps on short zoomed-in ranges). */
-export function frameVideoFps(sliceSeconds) {
-	if (sliceSeconds <= 1.5) return 12;
-	if (sliceSeconds <= 3) return 6;
-	if (sliceSeconds <= 8) return 2.5;
-	if (sliceSeconds <= ASTRA_VIDEO_MAX_FRAMES) return 1;
-	return Math.max(0.1, Number((ASTRA_VIDEO_MAX_FRAMES / sliceSeconds).toFixed(3)));
+/** Parse ffprobe r_frame_rate / avg_frame_rate strings such as "60/1" or "60000/1001". */
+export function parseFrameRate(rate) {
+	if (typeof rate === "number" && Number.isFinite(rate) && rate > 0) return rate;
+	if (typeof rate !== "string") return undefined;
+	const parts = rate.trim().split("/");
+	if (parts.length === 2) {
+		const num = Number.parseFloat(parts[0]);
+		const den = Number.parseFloat(parts[1]);
+		if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) return num / den;
+	}
+	const single = Number.parseFloat(rate);
+	return Number.isFinite(single) && single > 0 ? single : undefined;
 }
 
-export function frameEncodeArgs({ input, outputPattern, start, duration, fps, maxFrames = ASTRA_VIDEO_MAX_FRAMES }) {
+/** Adaptive sampling rate for frame+audio video reads when the model does not specify `fps`. */
+export function frameVideoFps(sliceSeconds, sourceFps) {
+	const cap = (target) => (sourceFps && sourceFps > 0 ? Math.min(target, sourceFps) : target);
+	if (sliceSeconds <= 1) return Number(cap(60).toFixed(3));
+	if (sliceSeconds <= 2) return Number(cap(15).toFixed(3));
+	if (sliceSeconds <= 4) return Number(cap(6).toFixed(3));
+	if (sliceSeconds <= 10) return Number(cap(2).toFixed(3));
+	return Number(cap(1).toFixed(3));
+}
+
+export function frameEncodeArgs({ input, outputPattern, start, duration, fps, nativeFps = false }) {
 	const side = ASTRA_VIDEO_SHORT_SIDE;
+	const scale = `scale='if(lt(iw,ih),min(${side},iw),-2)':'if(lt(iw,ih),-2,min(${side},ih))'`;
+	const vf = nativeFps ? scale : `fps=${fps}:start_time=0,${scale}`;
 	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
 	if (start > 0) args.push("-ss", String(start));
 	args.push(
 		"-i", input,
 		"-t", String(duration),
 		"-an",
-		"-vf", `fps=${fps}:start_time=0,scale='if(lt(iw,ih),min(${side},iw),-2)':'if(lt(iw,ih),-2,min(${side},ih))'`,
+		"-vf", vf,
 		"-q:v", String(ASTRA_VIDEO_JPEG_QUALITY),
-		"-frames:v", String(maxFrames),
-		outputPattern,
 	);
+	if (nativeFps) args.push("-vsync", "0");
+	args.push(outputPattern);
 	return args;
 }
 
@@ -254,7 +270,7 @@ function text(value) {
  * Returns undefined for files that are not video or audio, so `read` goes on as before.
  * Otherwise returns `{ content }` for the tool result. `offset` and `limit` are seconds.
  */
-export async function readMediaFile(path, model, { offset, limit, signal, exec = run } = {}) {
+export async function readMediaFile(path, model, { offset, limit, fps: requestedFps, signal, exec = run } = {}) {
 	const kind = mediaKind(path);
 	if (!kind) return undefined;
 	const name = basename(path);
@@ -315,9 +331,10 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 	const useFrameVideo = kind === "video" && watchesVideoViaFrames(model);
 	let duration;
 	let hasAudio = true;
+	let sourceFps;
 	try {
 		const probeArgs = useFrameVideo
-			? ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path]
+			? ["-v", "error", "-show_entries", "format=duration:stream=codec_type,r_frame_rate,avg_frame_rate", "-of", "json", path]
 			: ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path];
 		const probed = await exec("ffprobe", probeArgs, signal);
 		if (useFrameVideo) {
@@ -326,6 +343,8 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 				duration = Number.parseFloat(parsed?.format?.duration);
 				if (Array.isArray(parsed?.streams)) {
 					hasAudio = parsed.streams.some((s) => s?.codec_type === "audio");
+					const vStream = parsed.streams.find((s) => s?.codec_type === "video");
+					sourceFps = parseFrameRate(vStream?.avg_frame_rate) ?? parseFrameRate(vStream?.r_frame_rate);
 				}
 			} catch {
 				duration = Number.parseFloat(probed.trim());
@@ -349,12 +368,15 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 
 	if (useFrameVideo) {
 		const slice = end - start;
-		const fps = frameVideoFps(slice);
+		const explicitFps = Number.isFinite(Number(requestedFps)) && Number(requestedFps) > 0 ? Number(requestedFps) : undefined;
+		const fps = explicitFps ?? frameVideoFps(slice, sourceFps);
+		const nativeFps = Boolean(sourceFps && fps >= sourceFps - 0.05);
+		const effectiveFps = nativeFps ? Number(sourceFps.toFixed(3)) : fps;
 		const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
 		try {
-			const framePattern = join(directory, "frame_%03d.jpg");
+			const framePattern = join(directory, "frame_%05d.jpg");
 			try {
-				await exec("ffmpeg", frameEncodeArgs({ input: path, outputPattern: framePattern, start, duration: slice, fps }), signal);
+				await exec("ffmpeg", frameEncodeArgs({ input: path, outputPattern: framePattern, start, duration: slice, fps: effectiveFps, nativeFps }), signal);
 			} catch (error) {
 				if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
 				throw new Error(`ffmpeg could not extract frames from ${name}: ${String(error?.stderr || error?.message).trim()}`);
@@ -381,10 +403,11 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 					content: [text(`${name} ${range} decodes to ${formatMegabytes(totalBytes)}, over the ${formatMegabytes(MEDIA_BYTE_LIMIT)} limit for one read. Read about ${fits} seconds at a time: offset=${Math.floor(start)} limit=${fits}.`)],
 				};
 			}
-			const stampList = frameBuffers.map((_, i) => `#${i + 1}=${formatTime(Math.min(end, start + i / fps), { precise: true })}`).join(", ");
+			const stampList = frameBuffers.map((_, i) => `#${i + 1}=${formatTime(Math.min(end, start + i / effectiveFps), { precise: true })}`).join(", ");
+			const fpsLabel = nativeFps ? `${effectiveFps} fps native` : `${effectiveFps} fps${sourceFps ? ` of ${Number(sourceFps.toFixed(3))} fps source` : ""}`;
 			const audioNote = audioBytes ? `+ ${AUDIO_BITRATE}bps stereo audio` : "(no audio track)";
 			const lines = [
-				`Read video file [frames+audio] ${name}: ${range}, ${frameBuffers.length} JPEG frames (${fps} fps, short side up to ${ASTRA_VIDEO_SHORT_SIDE}px) ${audioNote} (${formatMegabytes(totalBytes)}).`,
+				`Read video file [frames+audio] ${name}: ${range}, ${frameBuffers.length} JPEG frames (${fpsLabel}, short side up to ${ASTRA_VIDEO_SHORT_SIDE}px) ${audioNote} (${formatMegabytes(totalBytes)}).`,
 				`Frames in order: ${stampList}.`,
 			];
 			if (audioBytes && start > 0) {
@@ -392,9 +415,9 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 			}
 			if (end < duration) {
 				const nextOffset = Number(end.toFixed(3));
-				lines.push(`More follows. Use offset=${nextOffset} to continue; offset and limit are seconds (shorter limit <=1.5s samples at 12 fps, <=3s at 6 fps for fine motion).`);
-			} else if (fps < 12 && duration > 0.5) {
-				lines.push(`Tip: pass a shorter offset/limit (<=1.5s for 12 fps, <=3s for 6 fps) to zoom in for fine motion.`);
+				lines.push(`More follows. Use offset=${nextOffset} to continue; pass offset, limit, and optional fps (up to full source fps, e.g. 60) as needed.`);
+			} else if (!nativeFps && duration > 0.5) {
+				lines.push(`Tip: pass offset, limit, and optional fps (up to full source fps${sourceFps ? `, ${Number(sourceFps.toFixed(3))} fps` : ""}) to inspect any segment at full frame rate.`);
 			}
 			const content = [
 				text(lines.join("\n")),
