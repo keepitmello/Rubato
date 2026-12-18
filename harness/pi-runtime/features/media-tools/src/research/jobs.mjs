@@ -18,12 +18,13 @@ import {
 	resolveEgoCandidates,
 	resolveWorkerNode,
 } from "./browser-agent-config.mjs";
+import { importHarnessModule } from "../harness-root.mjs";
 let cachedNotifyBrowserMirror;
 async function notifyBrowserMirror(...args) {
 	if (cachedNotifyBrowserMirror === undefined) {
 		try {
-			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
-			cachedNotifyBrowserMirror = typeof mod.notifyBrowserMirror === "function" ? mod.notifyBrowserMirror : null;
+			const mod = await importHarnessModule("t3-integration/src/device-client.mjs");
+			cachedNotifyBrowserMirror = typeof mod?.notifyBrowserMirror === "function" ? mod.notifyBrowserMirror : null;
 		} catch {
 			cachedNotifyBrowserMirror = null;
 		}
@@ -35,10 +36,10 @@ async function defaultReadWorkerPools(env = process.env) {
 	if (cachedQuotaLoader === undefined) {
 		try {
 			const [quotaMod, usageMod] = await Promise.all([
-				import("../../../../../companion/quota.mjs"),
-				import("../../../../../scripts/rubato-usage.mjs"),
+				importHarnessModule("companion/quota.mjs", { env }),
+				importHarnessModule("scripts/rubato-usage.mjs", { env }),
 			]);
-			cachedQuotaLoader = typeof quotaMod.readQuotaLine === "function" && typeof usageMod.leadPoolStates === "function"
+			cachedQuotaLoader = typeof quotaMod?.readQuotaLine === "function" && typeof usageMod?.leadPoolStates === "function"
 				? { readQuotaLine: quotaMod.readQuotaLine, leadPoolStates: usageMod.leadPoolStates }
 				: null;
 		} catch {

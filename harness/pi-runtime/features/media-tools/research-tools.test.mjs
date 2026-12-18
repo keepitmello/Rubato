@@ -9,6 +9,7 @@ import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
+import { importHarnessModule, resolveHarnessRoot } from "./src/harness-root.mjs";
 import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, WORKER_STOP, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
 const asideId = "OKVEKoXp6OTEmbpS";
@@ -85,7 +86,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 	const search = new ToolSearchService();
 	search.bindRuntime({
 		getAllTools: () => [...tools.values()].map((tool) => ({
-			...tool, sourceInfo: { path: "research/index.mjs" }, searchKeywords: [], allowLazyActivation: true,
+			...tool, sourceInfo: { path: "research/index.mjs" }, searchKeywords: tool.searchKeywords ?? [], allowLazyActivation: true,
 		})),
 		getActiveTools: () => [],
 	});
@@ -376,4 +377,54 @@ test("gemini_task reports needs_attention as an actionable error without hanging
 	const result = await pending;
 	assert.equal(result.isError, true);
 	assert.match(result.content[0].text, /needs_attention|manual confirmation/);
+});
+
+test("resolveHarnessRoot and importHarnessModule find harness modules in both dev checkout and packaged app layouts", async (t) => {
+	// 1. Real dev checkout resolves harness/t3-integration/src/device-client.mjs.
+	const devRoot = resolveHarnessRoot();
+	assert.ok(devRoot, "dev checkout must resolve harness root");
+	const devClient = await importHarnessModule("t3-integration/src/device-client.mjs");
+	assert.equal(typeof devClient?.callPeerBridge, "function");
+	assert.equal(typeof devClient?.callDeviceBridge, "function");
+
+	// 2. Packaged app layout: <bundle>/engine/pi/rubato-features/media-tools/src -> <bundle>/harness/...
+	const bundle = realpathSync(mkdtempSync(join(tmpdir(), "rubato-packaged-harness-")));
+	t.after(() => rmSync(bundle, { recursive: true, force: true }));
+	const packagedSrc = join(bundle, "engine", "pi", "rubato-features", "media-tools", "src");
+	const packagedResearch = join(packagedSrc, "research");
+	const packagedHarness = join(bundle, "harness");
+	const packagedClientDir = join(packagedHarness, "t3-integration", "src");
+	mkdirSync(packagedResearch, { recursive: true });
+	mkdirSync(packagedClientDir, { recursive: true });
+	writeFileSync(
+		join(packagedClientDir, "device-client.mjs"),
+		"export async function callPeerBridge() { return { ok: true, from: 'packaged' }; }\n",
+	);
+
+	assert.equal(resolveHarnessRoot(packagedSrc, {}), packagedHarness);
+	assert.equal(resolveHarnessRoot(packagedResearch, {}), packagedHarness);
+	const packagedClient = await importHarnessModule("t3-integration/src/device-client.mjs", { fromDir: packagedSrc, env: {} });
+	assert.deepEqual(await packagedClient?.callPeerBridge(), { ok: true, from: "packaged" });
+});
+
+test("peer tools are discoverable via natural Windows/remote-session tool_search queries", (t) => {
+	const { jobHarness } = fixture(t);
+	const tools = new Map();
+	registerResearchTools({
+		on() {},
+		registerTool: (value) => tools.set(value.name, value),
+		rpc: { handle() {} },
+		sendMessage() {},
+	}, jobHarness());
+	const search = new ToolSearchService();
+	search.bindRuntime({
+		getAllTools: () => [...tools.values()].map((tool) => ({
+			...tool, sourceInfo: { path: "research/index.mjs" }, searchKeywords: tool.searchKeywords ?? [], allowLazyActivation: true,
+		})),
+		getActiveTools: () => [],
+	});
+	const launchMatches = search.search("start task on linked windows rubato machine", 5);
+	assert.ok(launchMatches.slice(0, 3).some((m) => m.name === "peer_delegate" || m.name === "peer_links"), JSON.stringify(launchMatches.map((m) => m.name)));
+	const checkMatches = search.search("check remote windows session thread messages", 5);
+	assert.ok(checkMatches.slice(0, 3).some((m) => m.name === "peer_thread_read" || m.name === "peer_task_status"), JSON.stringify(checkMatches.map((m) => m.name)));
 });
