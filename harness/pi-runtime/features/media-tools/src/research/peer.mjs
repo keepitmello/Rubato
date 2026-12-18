@@ -4,13 +4,14 @@
 // with automatic parent wake-up on completion, and read/message remote threads.
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
+import { importHarnessModule } from "../harness-root.mjs";
 
 let cachedCallPeerBridge;
 async function callPeerBridge(...args) {
 	if (cachedCallPeerBridge === undefined) {
 		try {
-			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
-			cachedCallPeerBridge = typeof mod.callPeerBridge === "function" ? mod.callPeerBridge : null;
+			const mod = await importHarnessModule("t3-integration/src/device-client.mjs");
+			cachedCallPeerBridge = typeof mod?.callPeerBridge === "function" ? mod.callPeerBridge : null;
 		} catch {
 			cachedCallPeerBridge = null;
 		}
@@ -95,13 +96,15 @@ function formatPeerResult(toolName, result) {
 }
 
 export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
-	const register = (toolName, action, label, description, parameters, transformParams) => {
+	const register = (toolName, action, label, description, parameters, { transformParams, searchKeywords } = {}) => {
 		pi.registerTool(defineTool({
 			name: toolName,
 			label,
 			description,
 			parameters,
 			exposure: "search",
+			searchGroup: "peer",
+			searchKeywords,
 			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 				const sessionFile = typeof ctx?.sessionManager?.getSessionFile === "function"
 					? ctx.sessionManager.getSessionFile()
@@ -120,8 +123,9 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_links",
 		"links",
 		"Peer Linked Environments",
-		"List linked Rubato machines (T3 Linked Environments) and whether each machine is currently reachable. Call this first to get an environmentId.",
+		"List linked Rubato machines (for example a Windows desktop or Mac) and whether each machine is reachable. Call this first to get an environmentId, then use peer_delegate to start a task there, peer_task_status or peer_task_cancel to inspect or stop it, peer_thread_read or peer_thread_send to inspect or continue a remote thread, and peer_capabilities to check available models.",
 		linksParams,
+		{ searchKeywords: ["peer", "linked", "machine", "device", "windows", "mac", "remote", "environment", "list"] },
 	);
 	register(
 		"peer_capabilities",
@@ -129,14 +133,18 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"Peer Capabilities",
 		"List available providers, models, and runtime modes on a linked Rubato machine before calling peer_delegate.",
 		capabilitiesParams,
+		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "models", "providers", "capabilities"] },
 	);
 	register(
 		"peer_delegate",
 		"delegate",
 		"Peer Delegate Task",
-		"Delegate a task to a linked Rubato machine (e.g. Windows desktop for computer_use or local apps). Launches a child agent there and wakes this agent automatically when the result arrives.",
+		"Delegate a task to a linked Rubato machine (e.g. Windows desktop or Mac). Launches a child agent there, returns taskId and remoteThreadId, and wakes this agent automatically when the result arrives. Check progress with peer_task_status, stop with peer_task_cancel, or follow up via peer_thread_read / peer_thread_send.",
 		delegateParams,
-		(p) => ({ background: true, ...p }),
+		{
+			transformParams: (p) => ({ background: true, ...p }),
+			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "delegate", "launch", "start", "run", "task", "session", "agent"],
+		},
 	);
 	register(
 		"peer_task_status",
@@ -144,6 +152,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"Peer Task Status",
 		"Check the status or read the final result of a delegated peer task by taskId.",
 		statusParams,
+		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "status", "check", "progress", "result", "task"] },
 	);
 	register(
 		"peer_task_cancel",
@@ -151,13 +160,15 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"Peer Task Cancel",
 		"Cancel a running delegated peer task by taskId.",
 		cancelParams,
+		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "cancel", "stop", "task"] },
 	);
 	register(
 		"peer_thread_read",
 		"read_thread",
 		"Peer Thread Read",
-		"Read messages and current state of a thread on a linked Rubato machine.",
+		"Read messages and current state of a thread on a linked Rubato machine. Pair with peer_thread_send for follow-up instructions.",
 		readThreadParams,
+		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "read", "check", "thread", "session", "messages"] },
 	);
 	register(
 		"peer_thread_send",
@@ -165,5 +176,6 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"Peer Thread Send",
 		"Send a follow-up message or instruction to an existing thread on a linked Rubato machine.",
 		sendThreadParams,
+		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "send", "message", "follow", "thread", "session"] },
 	);
 }

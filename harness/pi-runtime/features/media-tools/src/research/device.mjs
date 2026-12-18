@@ -3,12 +3,13 @@
 // inside the right-hand Device panel in both Rubato native and AGY ACP sessions.
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
+import { importHarnessModule } from "../harness-root.mjs";
 let cachedCallDeviceBridge;
 async function callDeviceBridge(...args) {
 	if (cachedCallDeviceBridge === undefined) {
 		try {
-			const mod = await import("../../../../../t3-integration/src/device-client.mjs");
-			cachedCallDeviceBridge = typeof mod.callDeviceBridge === "function" ? mod.callDeviceBridge : null;
+			const mod = await importHarnessModule("t3-integration/src/device-client.mjs");
+			cachedCallDeviceBridge = typeof mod?.callDeviceBridge === "function" ? mod.callDeviceBridge : null;
 		} catch {
 			cachedCallDeviceBridge = null;
 		}

@@ -13,25 +13,14 @@ import { resolveRubatoProviderOverlayPath } from "../research/worker-models.mjs"
 import { parseAgySettings, primaryAgyInstance } from "../model-core/agy-accounts.mjs";
 import { isAgyModelId, runAgyAcpTurn } from "../model-core/agy-acp-run.mjs";
 import { readGuideSettings } from "./guide-config.mjs";
+import { resolveHarnessRoot as resolveSharedHarnessRoot } from "../harness-root.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const GUIDE_DOC_PATH = join(HERE, "rubato-guide.md");
 const DEFAULT_TIMEOUT_MS = 90_000;
 
 export function resolveHarnessRoot() {
-	const candidates = [
-		// Dev repo layout: harness/pi-runtime/features/media-tools/src/guide -> harness
-		resolve(HERE, "../../../../.."),
-		// Packaged bundle layout: Resources/rubato/engine/pi/rubato-features/media-tools/src/guide -> Resources/rubato/harness
-		resolve(HERE, "../../../../../../harness"),
-		resolve(HERE, "../../../../../../../harness"),
-	];
-	for (const candidate of candidates) {
-		if (existsSync(join(candidate, "t3-integration")) || existsSync(join(candidate, "companion"))) {
-			return candidate;
-		}
-	}
-	return null;
+	return resolveSharedHarnessRoot(HERE);
 }
 
 // Ordered preference of fast, capable models when the caller doesn't pass an explicit model.
