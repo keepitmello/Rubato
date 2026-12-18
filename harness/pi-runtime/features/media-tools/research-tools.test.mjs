@@ -81,7 +81,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 			entries.push({ type: "custom_message", ...message });
 		},
 	}, jobHarness());
-	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close", "peer_links", "peer_capabilities", "peer_delegate", "peer_task_status", "peer_task_cancel", "peer_thread_read", "peer_thread_send"]);
+	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close", "peer_links", "peer_capabilities", "peer_delegate", "peer_task_status", "peer_task_cancel", "peer_thread_read", "peer_thread_send", "peer_projects", "peer_work_location"]);
 	assert.ok([...tools.values()].every((tool) => tool.exposure === "search"));
 	const search = new ToolSearchService();
 	search.bindRuntime({
@@ -427,4 +427,6 @@ test("peer tools are discoverable via natural Windows/remote-session tool_search
 	assert.ok(launchMatches.slice(0, 3).some((m) => m.name === "peer_delegate" || m.name === "peer_links"), JSON.stringify(launchMatches.map((m) => m.name)));
 	const checkMatches = search.search("check remote windows session thread messages", 5);
 	assert.ok(checkMatches.slice(0, 3).some((m) => m.name === "peer_thread_read" || m.name === "peer_task_status"), JSON.stringify(checkMatches.map((m) => m.name)));
+	const linkMatches = search.search("register project folder on windows and link work location memory", 5);
+	assert.ok(linkMatches.slice(0, 3).some((m) => m.name === "peer_work_location" || m.name === "peer_projects"), JSON.stringify(linkMatches.map((m) => m.name)));
 });

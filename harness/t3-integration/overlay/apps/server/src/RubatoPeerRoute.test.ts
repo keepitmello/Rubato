@@ -3,11 +3,12 @@ import { EnvironmentId, type ProviderInstanceId, type ThreadId } from "@t3tools/
 import {
   PEER_BRIDGE_ACTIONS,
   buildPeerInvocationScope,
+  createClientCommandRelay,
   isPeerBridgeAction,
 } from "./RubatoPeerRoute.ts";
 
 describe("RubatoPeerRoute", () => {
-  it("recognizes all 7 supported peer bridge actions and rejects unknown ones", () => {
+  it("recognizes all 12 supported peer bridge actions and rejects unknown ones", () => {
     expect([...PEER_BRIDGE_ACTIONS]).toEqual([
       "links",
       "capabilities",
@@ -16,6 +17,11 @@ describe("RubatoPeerRoute", () => {
       "cancel",
       "read_thread",
       "send_thread",
+      "projects",
+      "create_project",
+      "work_location",
+      "client_poll",
+      "client_reply",
     ]);
     for (const action of PEER_BRIDGE_ACTIONS) {
       expect(isPeerBridgeAction(action)).toBe(true);
@@ -52,5 +58,35 @@ describe("RubatoPeerRoute", () => {
       label: "Rubato Peer Bridge",
       access: "full-access",
     });
+  });
+
+  it("relays work-location commands to a polling desktop client and returns replies or errors", async () => {
+    const relay = createClientCommandRelay({ pollTimeoutMs: 500, waitForClientMs: 50 });
+    expect(relay.hasActiveClient()).toBe(false);
+    await expect(relay.dispatch({ kind: "list_work_locations" }, 500)).rejects.toThrow(
+      /No open Rubato desktop window/,
+    );
+
+    const pollPromise = relay.poll(500);
+    expect(relay.hasActiveClient()).toBe(true);
+    const dispatchPromise = relay.dispatch(
+      { kind: "link_work_location", targetEnvironmentId: "WY-DESKTOP", targetWorkspaceRoot: "/home/keepi/code/app" },
+      500,
+    );
+    const polled = await pollPromise;
+    expect(polled.request?.command.kind).toBe("link_work_location");
+    const delivered = relay.reply({
+      id: polled.request!.id,
+      ok: true,
+      data: { memorySynced: true, createdRemoteProject: true },
+    });
+    expect(delivered).toEqual({ delivered: true });
+    await expect(dispatchPromise).resolves.toEqual({ memorySynced: true, createdRemoteProject: true });
+
+    const pollErr = relay.poll(500);
+    const dispatchErr = relay.dispatch({ kind: "reset_work_location" }, 500);
+    const polledErr = await pollErr;
+    relay.reply({ id: polledErr.request!.id, ok: false, error: "Target device is offline." });
+    await expect(dispatchErr).rejects.toThrow(/Target device is offline/);
   });
 });

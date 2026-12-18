@@ -29,7 +29,7 @@ test('peer-bridge client sends bearer-authenticated POST requests to /rubato/pee
   }
 });
 
-test('registerPeerTools registers 7 deferred (exposure: search) tools, defaults background:true, and passes sessionFile', async () => {
+test('registerPeerTools registers 9 deferred (exposure: search) tools, defaults background:true/operation:link, and passes sessionFile', async () => {
   const registered = [];
   const pi = { registerTool: (tool) => registered.push(tool) };
   const calls = [];
@@ -38,6 +38,9 @@ test('registerPeerTools registers 7 deferred (exposure: search) tools, defaults 
       calls.push({ action, params });
       if (action === 'delegate') {
         return { ok: true, data: { taskId: 'task-1', status: 'running', childThreadId: 'remote-thread-1' } };
+      }
+      if (action === 'work_location') {
+        return { ok: true, data: { key: 'proj-1', createdRemoteProject: true, memorySynced: true } };
       }
       if (action === 'cancel') {
         return { ok: false, error: 'Task already finished' };
@@ -56,6 +59,8 @@ test('registerPeerTools registers 7 deferred (exposure: search) tools, defaults 
       'peer_task_cancel',
       'peer_thread_read',
       'peer_thread_send',
+      'peer_projects',
+      'peer_work_location',
     ],
   );
   for (const tool of registered) {
@@ -84,4 +89,23 @@ test('registerPeerTools registers 7 deferred (exposure: search) tools, defaults 
   const cancelRes = await cancelTool.execute('call-2', { taskId: 'task-1' }, undefined, undefined, ctx);
   assert.equal(cancelRes.isError, true);
   assert.match(cancelRes.content[0].text, /peer_task_cancel failed: Task already finished/);
+
+  const workLocTool = registered.find((t) => t.name === 'peer_work_location');
+  const linkRes = await workLocTool.execute('call-3', {
+    sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
+    targetEnvironmentId: 'WY-DESKTOP',
+    targetWorkspaceRoot: '/home/keepi/code/demo',
+  }, undefined, undefined, ctx);
+  assert.equal(linkRes.isError, undefined);
+  assert.match(linkRes.content[0].text, /"memorySynced": true/);
+  assert.deepEqual(calls.at(-1), {
+    action: 'work_location',
+    params: {
+      operation: 'link',
+      sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
+      targetEnvironmentId: 'WY-DESKTOP',
+      targetWorkspaceRoot: '/home/keepi/code/demo',
+      sessionFile: '/tmp/session-abc.jsonl',
+    },
+  });
 });
