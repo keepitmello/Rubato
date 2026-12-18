@@ -71,12 +71,16 @@ Rubato is a multi-model agent app that combines the user's own model subscriptio
 - **Undo a bad turn or try a different branch**: use **Step Rewind** on a message to roll back conversation/files, or **Thread Fork** to branch into a new thread from that point.
 - **Switch browser backend (Aside ↔ ego lite) or change ego worker model**: backend in `Settings › Browser`, worker model/effort in `Settings › Models` (or edit `~/.rubato/browser-agent.json`).
 - **Chat column is too narrow/wide, or want to change theme/vibrancy**: `Settings › Display & Sidebar` → **Chat width**, **Themes**, **Sidebar material**.
+- **Run new chats on another computer (e.g. Windows WSL) while keeping Mac history & memory**: connect the machine in `Settings › Connections & Devices`, then open the project's composer machine selector (or project settings) → **Manage work locations…** → link the remote folder as default.
 
 ---
 
 ## 3. Core Capabilities & Tools
 
 - **Multi-model Teams & Subagents**: `Agent` (single child), `team_create` (multi-agent team with owners + independent verifier). Guided by `agent-taskforce`, `dispatching`, and `model-guide` skills.
+- **Linked Machines (Work Locations & Peer Delegation)**:
+  - **Work locations** (`docs/work-locations.md`): link an existing project folder on another connected machine (e.g. Mac ↔ Windows WSL) so new chats run there while preserving existing conversation history and automatically sharing project + user memory (no separate sharing settings).
+  - **Peer delegation** (`peer_links`, `peer_delegate`, `peer_task_status`, `peer_task_cancel`, `peer_thread_read`, `peer_thread_send`, `peer_capabilities`, discovered via `tool_search`): launch, check, cancel, or follow up on agent tasks directly on any linked Rubato machine, with automatic parent wake-up on completion.
 - **Browser Agent (`browser_agent`)**: delegates web research and signed-in site work to `Aside` (macOS + Windows) or `ego (lite)` (macOS + Windows lightweight worker with zero thread-list clutter).
 - **Deep Research (`deep_research`)**: submits deep analysis/synthesis to ChatGPT Pro via `outpost`.
 - **Gemini Task (`gemini_task`)**: macOS-only async delegation to Gemini.app Task mode via `gemini-task-bridge`.
