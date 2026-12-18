@@ -1,6 +1,8 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
+import { USER_STORE_ID } from "@rubato/memory-core"
+
 import type { SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
 
@@ -63,6 +65,7 @@ function buildMemoryFilesystemPolicy(context: MemoryIdentityContext): Filesystem
   const agentsRoot = dirname(ownRoot)
   const ownRoots = stableRoots([ownRoot])
   const agentsRoots = stableRoots([agentsRoot])
+  const sharedUserRepoRoots = stableRoots([join(agentsRoot, USER_STORE_ID, "repo")])
   const deniedRoots = foreignIdentityRoots(agentsRoot, context.identity)
 
   return {
@@ -70,6 +73,9 @@ function buildMemoryFilesystemPolicy(context: MemoryIdentityContext): Filesystem
     check(request: Readonly<FilesystemPolicyRequest>): FilesystemPolicyDecision {
       const target = resolve(request.canonicalPath)
       if (ownRoots.some((root) => isWithin(root, target))) return { allow: true }
+      if (request.operation === "read" && sharedUserRepoRoots.some((root) => isWithin(root, target))) {
+        return { allow: true }
+      }
       if (agentsRoots.some((root) => isWithin(root, target))) {
         return {
           allow: false,
@@ -84,7 +90,16 @@ function buildMemoryFilesystemPolicy(context: MemoryIdentityContext): Filesystem
 function foreignIdentityRoots(agentsRoot: string, ownIdentity: string): string[] {
   try {
     const entries = readdirSync(agentsRoot, { withFileTypes: true })
-    return stableRoots(entries.filter((entry) => entry.name !== ownIdentity).map((entry) => join(agentsRoot, entry.name)))
+    const denied: string[] = []
+    for (const entry of entries) {
+      if (entry.name === ownIdentity) continue
+      if (entry.name === USER_STORE_ID) {
+        denied.push(join(agentsRoot, entry.name, "runtime"))
+        continue
+      }
+      denied.push(join(agentsRoot, entry.name))
+    }
+    return stableRoots(denied)
   } catch (error) {
     if (isMissingPathError(error)) return []
     throw error

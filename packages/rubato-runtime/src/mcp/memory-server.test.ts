@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { rmSyncEfaultTolerant } from "../components/memory/teardown.test-support"
 
-import { GitMemoryRepo, buildIdentityPaths, parseMemoryFile } from "@rubato/memory-core"
+import { GitMemoryRepo, STORE_FILE, USER_STORE_ID, buildIdentityPaths, parseMemoryFile, userStorePaths } from "@rubato/memory-core"
 
 import { MEMORY_UNBOUND_MESSAGE } from "../components/memory/tool-metadata"
 import { handleMemoryMcpRequest } from "./memory-server"
@@ -73,5 +73,43 @@ describe("rubato-memory MCP server", () => {
     expect(payload?.isError).toBe(true)
     expect(payload?.content?.[0]?.text).toContain(MEMORY_UNBOUND_MESSAGE)
     expect(existsSync(join(root, "memory-home"))).toBe(false)
+  })
+
+  test("#given scope='user' over MCP #when memory create and memory_apply_patch run #then they commit to user.shared without writing store.json", async () => {
+    const { root, provenance } = fixture()
+    const userPaths = userStorePaths(join(root, "memory-home"))
+
+    const created = await call(6, "memory", {
+      command: "create",
+      scope: "user",
+      reason: "Record user fact via MCP",
+      file_path: "background/mcp-user.md",
+      description: "User fact via MCP",
+      file_text: "- prefers direct answers",
+      provenance,
+    })
+    expect((created?.result as { isError?: boolean } | undefined)?.isError).toBeFalsy()
+
+    const patched = await call(7, "memory_apply_patch", {
+      scope: "user",
+      reason: "Refine user fact via MCP",
+      input: [
+        "*** Begin Patch",
+        "*** Update File: background/mcp-user.md",
+        "@@",
+        "-- prefers direct answers",
+        "+- prefers short direct answers",
+        "*** End Patch",
+      ].join("\n"),
+      provenance,
+    })
+    expect((patched?.result as { isError?: boolean } | undefined)?.isError).toBeFalsy()
+
+    const file = parseMemoryFile(readFileSync(join(userPaths.repo, "background/mcp-user.md"), "utf8"))
+    expect(file.body.trim()).toBe("- prefers short direct answers")
+    expect(existsSync(join(userPaths.root, STORE_FILE))).toBe(false)
+    const log = await new GitMemoryRepo({ dir: userPaths.repo, agentId: USER_STORE_ID }).log({ limit: 2 })
+    expect(log.map((entry) => entry.subject)).toEqual(["Refine user fact via MCP", "Record user fact via MCP"])
+    expect(log[0]?.trailers["Rubato-Session"]).toBe("session-1")
   })
 })

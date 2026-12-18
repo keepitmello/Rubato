@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { rmSyncEfaultTolerant } from "./teardown.test-support"
 
-import { buildIdentityPaths } from "@rubato/memory-core"
+import { USER_STORE_ID, buildIdentityPaths } from "@rubato/memory-core"
 
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
 import { createMemoryIdentityContext, type MemoryIdentityContext } from "./context"
@@ -234,5 +234,37 @@ describe("memory filesystem policy guard", () => {
     expect(runtimeSenpiImports).toEqual([])
     expect(source).not.toContain("require(")
     expect(source).not.toContain("as any")
+  })
+
+  test("#given the shared user store exists #when policy checks user.shared/repo vs runtime #then repo reads are allowed while writes, enumerations, and runtime reads are denied", async () => {
+    const setup = fixture()
+    const userPaths = buildIdentityPaths(setup.memoryRoot, USER_STORE_ID)
+    const userRepoFile = join(userPaths.repo, "background", "environment.md")
+    const userRuntimeFile = join(userPaths.runtime, "forgotten.json")
+    mkdirSync(dirname(userRepoFile), { recursive: true })
+    mkdirSync(dirname(userRuntimeFile), { recursive: true })
+    writeFileSync(userRepoFile, "env")
+    writeFileSync(userRuntimeFile, "{}")
+
+    registerMemoryFilesystemPolicy(setup.pi, setup.own)
+    const policy = registeredPolicy(setup)
+    const repoCanonical = canonical(userRepoFile)
+    const runtimeCanonical = canonical(userRuntimeFile)
+
+    expect(policy.deniedRoots ?? []).toContain(canonical(userPaths.runtime))
+    expect(policy.deniedRoots ?? []).not.toContain(canonical(userPaths.root))
+    expect(await check(policy, "read", repoCanonical)).toEqual({ allow: true })
+    expect(await check(policy, "write", repoCanonical, "write")).toEqual({
+      allow: false,
+      reason: `cross-identity memory access denied: write ${repoCanonical}`,
+    })
+    expect(await check(policy, "enumerate", canonical(userPaths.repo), "ls")).toEqual({
+      allow: false,
+      reason: `cross-identity memory access denied: enumerate ${canonical(userPaths.repo)}`,
+    })
+    expect(await check(policy, "read", runtimeCanonical)).toEqual({
+      allow: false,
+      reason: `cross-identity memory access denied: read ${runtimeCanonical}`,
+    })
   })
 })

@@ -21,7 +21,7 @@ export const MEMORY_UNBOUND_MESSAGE =
   "memory is off in this folder: it is not inside a git repository or the home directory, and its config names no memory store. To turn it on, run the session inside a git repository, or set `memory.agent` in `<folder>/.rubato/rubato.jsonc` (for example `{ \"memory\": { \"agent\": \"<store-name>\" } }`), then start a new session."
 
 export const MEMORY_TOOL_DESCRIPTION = [
-  "Edits this project's Rubato memory store and commits each change with the reason you give.",
+  "Edits a Rubato memory store (this project's store by default, or the shared user store with scope=\"user\" when the user explicitly asks to record a cross-project fact or preference) and commits each change with the reason you give.",
   "",
   "Before writing, read Skill(memory-discipline): it decides whether something is worth keeping and which file owns it. In short: write when a thread of work closes, only the why git cannot answer, and keep one current answer per file (overwrite or delete; never append corrections beside it).",
   "",
@@ -67,13 +67,15 @@ export const MEMORY_TOOL_DESCRIPTION = [
 ].join("\n")
 
 export const MEMORY_APPLY_PATCH_DESCRIPTION = [
-  "Apply a codex-style patch to files in this project's Rubato memory store, then commit the change. Use it to merge two files that answer one question, or to fix several files a finding invalidated.",
+  "Apply a codex-style patch to files in a Rubato memory store (this project's store by default, or the shared user store with scope=\"user\" when the user explicitly asks), then commit the change. Use it to merge two files that answer one question, or to fix several files a finding invalidated.",
   "",
   "This is similar to `apply_patch`, but scoped to the memory repo and with memory-aware guardrails.",
   "",
   "- Required args:",
   "  - `reason` — git commit message for the memory change",
   "  - `input` — patch text using the standard apply_patch format",
+  "- Optional args:",
+  "  - `scope` — `\"project\"` (default) or `\"user\"` (shared user memory, only when explicitly requested by the user)",
   "",
   "Patch format:",
   "- `*** Begin Patch`",

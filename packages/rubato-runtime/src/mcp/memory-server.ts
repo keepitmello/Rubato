@@ -21,9 +21,11 @@ import {
   MemoryPatchHunkError,
   MemoryPatchParseError,
   MemoryToolError,
+  USER_STORE_ID,
   buildIdentityPaths,
   runMemoryApplyPatch,
   runMemoryTool,
+  userStorePaths,
   type MemoryToolParams,
 } from "@rubato/memory-core"
 
@@ -48,6 +50,11 @@ const MEMORY_INPUT_SCHEMA = {
       description: "The memory operation to perform.",
     },
     reason: { type: "string", description: "Git commit message recorded for this memory change." },
+    scope: {
+      type: "string",
+      enum: ["project", "user"],
+      description: "Target memory store: \"project\" (default, this project's memory) or \"user\" (shared user memory, when the user explicitly asks to record a cross-project fact or preference).",
+    },
     file_path: { type: "string", description: "Target memory file: relative to the memory repo, or absolute inside it. Required by create, str_replace, insert, delete, and update_description." },
     old_path: { type: "string", description: "Current path of the memory file. Required by rename." },
     new_path: { type: "string", description: "Destination path of the memory file. Required by rename." },
@@ -67,6 +74,11 @@ const APPLY_PATCH_INPUT_SCHEMA = {
   properties: {
     reason: { type: "string", description: "Git commit message recorded for this memory change." },
     input: { type: "string", description: "Patch text in the standard apply_patch format (*** Begin Patch ... *** End Patch)." },
+    scope: {
+      type: "string",
+      enum: ["project", "user"],
+      description: "Target memory store: \"project\" (default, this project's memory) or \"user\" (shared user memory, when the user explicitly asks to record a cross-project fact or preference).",
+    },
   },
   required: ["reason", "input"],
   additionalProperties: false,
@@ -115,19 +127,25 @@ async function callMemoryTool(
   try {
     const provenance = readMcpProvenance(args)
     if (provenance === undefined) return toolText(id, `${name}: ${MEMORY_UNBOUND_MESSAGE}`, true)
-    const identity = {
-      id: provenance.identityId,
-      paths: buildIdentityPaths(dirname(dirname(dirname(provenance.repoPath))), provenance.identityId),
-    }
-    const session = await prepareMemoryEngineSession(identity.id, identity.paths, {
-      origin: { ...(provenance.root === undefined ? {} : { root: provenance.root }), home: provenance.home },
-    })
+    const memoryRoot = dirname(dirname(dirname(provenance.repoPath)))
+    const isUserScope = args.scope === "user" || provenance.identityId === USER_STORE_ID
+    const identity = isUserScope
+      ? { id: USER_STORE_ID, paths: userStorePaths(memoryRoot) }
+      : { id: provenance.identityId, paths: buildIdentityPaths(memoryRoot, provenance.identityId) }
+    const session = await prepareMemoryEngineSession(
+      identity.id,
+      identity.paths,
+      isUserScope
+        ? {}
+        : { origin: { ...(provenance.root === undefined ? {} : { root: provenance.root }), home: provenance.home } },
+    )
     const toolProvenance = { sessionId: provenance.sessionId }
     if (name === MEMORY_TOOL_NAME) {
       // Field-level validation lives in runMemoryTool's required() guards, so the MCP argument record
       // is asserted straight into the core param shape rather than re-validated here.
+      const { scope: _scope, ...toolArgs } = args
       const params = {
-        ...args,
+        ...toolArgs,
         author: session.author,
         provenance: toolProvenance,
       } as MemoryToolParams
