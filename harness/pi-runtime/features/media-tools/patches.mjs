@@ -566,13 +566,13 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		'    offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),\n    limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),',
-		'    offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed); for video and audio, the start in seconds" })),\n    limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read; for video and audio, the length in seconds" })),\n    fps: Type.Optional(Type.Number({ description: "For video on Astra 6.3+, frames per second to sample (omit for adaptive default; pass source fps such as 60 for native lossless frame rate)" })),',
+		'    offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed); for video and audio, the start in seconds" })),\n    limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read; for video and audio, the length in seconds" })),\n    fps: Type.Optional(Type.Number({ description: "For video, frames per second to sample (omit for default; pass e.g. 4–60 on Astra 6.3+ or Gemini to read timestamped frames + stereo audio at full requested fps up to native source rate)" })),',
 		"read-media-schema",
 	);
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: video as timestamped frames+stereo audio, and native audio). For video and audio, offset/limit support fractional seconds (Astra 6.3+ chooses offset, limit, and optional fps freely up to full native source fps (e.g. 60 fps) with no artificial frame-rate cap) and stereo/original audio quality is preserved.",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: video as timestamped frames+stereo audio, and native audio). For video and audio, offset/limit support fractional seconds (both Gemini and Astra 6.3+ choose offset, limit, and optional fps freely up to full native source fps (e.g. 60 fps) with stereo audio and no artificial frame-rate cap) and stereo/original audio quality is preserved.",
 		"read-media-description",
 	);
 	next = replaceOnce(
