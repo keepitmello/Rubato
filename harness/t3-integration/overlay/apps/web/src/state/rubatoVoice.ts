@@ -190,10 +190,12 @@ export function createRubatoLiveDictation(
   onRecorderStatus: (status: VoiceRecorderStatus) => void,
   onDictated?: (text: string) => void,
   readContext?: () => string,
+  readKeyterms?: () => ReadonlyArray<string>,
 ) {
   const live = createLiveDictation(
     {
       readContext,
+      readKeyterms,
       mint: async (signal) => {
         const connection = await resolveVoiceConnection(readEnvironmentId());
         const response = await fetch(`${connection.baseUrl}${LIVE_ROUTE}`, {

@@ -10,8 +10,8 @@ import { handleVoiceRequest } from '../src/voice/http.mjs';
 import { LIVE_TRANSCRIPTION_DELAY } from '../src/voice/live.mjs';
 import { createVoiceRuntime } from '../src/voice/runtime.mjs';
 import {
-  correctionsPath, DICTATION_HINTS_MAX, dictationHints, dictationTermsPath, frequentCorrections, parseDictationTerms,
-  recentTermsPath, recordCorrections,
+  correctionsPath, DICTATION_HINTS_MAX, dictationHints, dictationTermsPath, ELEVENLABS_LIVE_HINTS_MAX,
+  frequentCorrections, parseDictationTerms, recentTermsPath, recordCorrections,
 } from '../src/voice/vocabulary.mjs';
 import { fixture } from './voice-fixture.mjs';
 
@@ -65,6 +65,9 @@ test('parseDictationTerms orders newest evidence first and dictationHints drops 
   assert.equal(hints[0], '루바토');
   assert.equal(hints[1], '쿠아드라이버');
   assert.equal(hints.includes('솔'), false);
+  const expandedHints = dictationHints(env, ['Claude'], Date.now, { max: ELEVENLABS_LIVE_HINTS_MAX });
+  assert.equal(expandedHints.length, 45);
+  assert.equal(expandedHints.includes('Claude'), true);
 });
 
 test('frequentCorrections keeps only genuinely repeated pairs and filters interleaved bursts and 1-char edits', (t) => {

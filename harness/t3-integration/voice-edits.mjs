@@ -70,15 +70,17 @@ export const voiceEdits = {
   // useRubatoVoiceInput.ts. A GitHub issue comment is read by people, not a model, so it opts out.
   'apps/mobile/src/features/voice-input/useVoiceInputController.ts': [
     ['import { appAtomRegistry } from "../../state/atom-registry";',
-      'import type { ScopedThreadRef } from "@t3tools/contracts";\nimport { environmentThreadDetails } from "../../state/threads";\nimport { dictationContext } from "@t3tools/shared/rubatoLiveDictation";\n'],
+      'import type { ScopedThreadRef } from "@t3tools/contracts";\nimport { environmentThreadDetails } from "../../state/threads";\nimport { dictationContext, dictationKeyterms } from "@t3tools/shared/rubatoLiveDictation";\n'],
     ['  readonly ownerKey: string | null;\n  readonly label: string;',
       '  readonly dictationThread?: ScopedThreadRef | null;\n'],
     ['    void session.start({\n',
       `    const ref = captured.dictationThread;
+    const projection = ref && !captured.recordingHandler
+      ? appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection
+      : undefined;
     void session.start({
-      dictationContext: ref && !captured.recordingHandler
-        ? dictationContext(ref.threadId, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection)
-        : "",
+      dictationContext: ref && projection ? dictationContext(ref.threadId, projection) : "",
+      dictationKeyterms: ref && projection ? dictationKeyterms(ref.threadId, projection) : [],
 `, 'replace'],
     ['import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";\n',
       'import { withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";\n'],
@@ -101,9 +103,9 @@ export const voiceEdits = {
   // changed while recording without overwriting edits. Refusing any text mismatch in mobile's
   // VoiceInputSession discards the whole recording (e.g. on Korean IME commit or a paste).
   'apps/mobile/src/features/voice-input/voiceInputSession.ts': [
-    ['export type VoiceInputTarget = {\n', 'export type VoiceInputTarget = {\n  readonly dictationContext?: string;\n', 'replace'],
+    ['export type VoiceInputTarget = {\n', 'export type VoiceInputTarget = {\n  readonly dictationContext?: string;\n  readonly dictationKeyterms?: ReadonlyArray<string>;\n', 'replace'],
     ['  get label(): string | null {\n',
-      '  get dictationContext(): string {\n    return this.target?.dictationContext ?? "";\n  }\n\n'],
+      '  get dictationContext(): string {\n    return this.target?.dictationContext ?? "";\n  }\n\n  get dictationKeyterms(): ReadonlyArray<string> {\n    return this.target?.dictationKeyterms ?? [];\n  }\n\n'],
     ['      // The target\'s selection is fixed at start, so a draft changed since refuses the transcript.\n      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        return draft?.text === this.startText ? draft : null;\n      },\n',
       '      // Rubato: pass the live draft through so resolveTranscriptCommit merges edits instead of discarding the transcript.\n      readDraft: () => this.target?.readDraft() ?? null,\n', 'replace'],
   ],
@@ -114,12 +116,14 @@ export const voiceEdits = {
   it("keeps dictation context with the recording target and clears it for an unrelated composer", async () => {
     const { session } = createSession();
     const target = (key: string) => createVoiceInputTarget(key, () => "", vi.fn(), { start: 0, end: 0 });
-    await session.start({ ...target("thread"), dictationContext: "Rubato. 받아쓰기" });
-    await session.start({ ...target("other"), dictationContext: "other" });
+    await session.start({ ...target("thread"), dictationContext: "Rubato. 받아쓰기", dictationKeyterms: ["채보", "Arcaea"] });
+    await session.start({ ...target("other"), dictationContext: "other", dictationKeyterms: ["other"] });
     expect(session.dictationContext).toBe("Rubato. 받아쓰기");
+    expect(session.dictationKeyterms).toEqual(["채보", "Arcaea"]);
     await session.controller.stop();
     await session.start(target("issue"));
     expect(session.dictationContext).toBe("");
+    expect(session.dictationKeyterms).toEqual([]);
     await session.controller.stop();
   });
 `, 'replace'],

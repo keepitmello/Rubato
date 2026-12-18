@@ -3,7 +3,9 @@ import { createSessionStore } from './sessions.mjs';
 import { createSubmitter } from './submit.mjs';
 import { createVoiceService } from './service.mjs';
 import { DEFAULT_HINTS, transcribeAudio } from './transcribe.mjs';
-import { dictationHints, dictationTerms, frequentCorrections, learnTerms, recordCorrections } from './vocabulary.mjs';
+import {
+  dictationHints, dictationTerms, ELEVENLABS_LIVE_HINTS_MAX, frequentCorrections, learnTerms, recordCorrections,
+} from './vocabulary.mjs';
 import { createTermClassifier } from './term-classifier.mjs';
 import { cleanupTranscript, DEFAULT_CLEANUP_MODEL } from './cleanup.mjs';
 import { mintLiveTranscription } from './live.mjs';
@@ -22,8 +24,8 @@ import { resolveAiGatewayUrl, resolveVoiceDeviceId } from './gateway.mjs';
  * Without a usable file the routes answer 503 and only `/settings/*` works.
  * A fixed `config` is the older call shape (an app built before `configPath`).
  */
-/** 1차 음성 인식 힌트: 개인 용어(최근 우선) + 기본 힌트를 희석되지 않는 40개 선으로 묶는다. */
-const hintsFor = (env) => dictationHints(env, DEFAULT_HINTS);
+/** 1차 음성 인식 힌트: 개인 용어(최근 우선) + 기본 힌트. 실시간 ElevenLabs는 100개까지, OpenAI는 live.mjs가 40개로 자른다. */
+const hintsFor = (env, max = ELEVENLABS_LIVE_HINTS_MAX) => dictationHints(env, DEFAULT_HINTS, Date.now, { max });
 
 export function createVoiceRuntime({ config, configPath, statePath, env = process.env, classifyTerm, ...t3 }) {
   // A fix the person made teaches its term at once (vocabulary.mjs learnTerms), one fix after another.

@@ -356,6 +356,34 @@ describe('rubato-ai-gateway: /v1/voice/live-token', () => {
     const fbBody = await fbRes.json();
     assert.equal(fbBody.provider, 'openai');
     assert.equal(fbBody.clientSecret, 'ek_fallback');
+
+    // ElevenLabs accepts up to 100 hints; OpenAI fallback slices to 40 keywords.
+    const hundredHints = Array.from({ length: 100 }, (_, i) => `Hint${i}`);
+    const res100 = await handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: ['elevenlabs', 'openai'], languages: ['ko', 'en'], hints: hundredHints }),
+    }));
+    assert.equal(res100.status, 200);
+    const body100 = await res100.json();
+    assert.equal(body100.provider, 'elevenlabs');
+    assert.equal(body100.keyterms.length, 100);
+
+    let fallbackKeywords = [];
+    const { handle: fb100Handle } = makeGateway({
+      env: { ELEVENLABS_API_KEY: 'sk_el_test_secret_1234567890' },
+      fetch: async (url, init) => {
+        if (url.endsWith('/single-use-token/realtime_scribe')) return new Response('quota', { status: 429 });
+        const parsed = JSON.parse(init.body);
+        fallbackKeywords = parsed.session.audio.input.transcription.keywords;
+        return Response.json({ value: 'ek_fb100', expires_at: 1800000000, session: parsed.session });
+      },
+    });
+    const fb100Res = await fb100Handle(req('/v1/voice/live-token', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: ['elevenlabs', 'openai'], languages: ['ko', 'en'], hints: hundredHints }),
+    }));
+    assert.equal(fb100Res.status, 200);
+    assert.equal(fallbackKeywords.length, 40);
   });
 });
 

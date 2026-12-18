@@ -15,10 +15,12 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFil
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-/** 힌트로 보낼 용어의 상한. 너무 많으면 비슷한 소리를 그 낱말로 끌어당긴다. */
-export const DICTATION_TERMS_MAX = 80;
-/** 실시간 1차 전사에 실을 힌트 상한. 80~100개까지 늘리면 희석되므로 핵심·최근 40개만 보낸다. */
+/** 힌트로 보낼 용어의 상한. 일레븐랩스 실시간 100개 상한에 맞춘다. */
+export const DICTATION_TERMS_MAX = 100;
+/** OpenAI 실시간 전사 keywords 상한. */
 export const DICTATION_HINTS_MAX = 40;
+/** ElevenLabs Scribe v3 실시간 update_keyterms 상한 (100개 수락, 101개 거절). */
+export const ELEVENLABS_LIVE_HINTS_MAX = 100;
 /** 고친 기록 파일이 이 줄 수를 넘으면 오래된 쪽을 덜어 낸다. */
 const CORRECTIONS_MAX_LINES = 2000;
 /** 후처리에 넘길 오인식 짝 상한. */
@@ -115,12 +117,12 @@ export function dictationTerms(env = process.env, now = Date.now) {
 
 /**
  * 1차 음성 인식에 보낼 힌트: 개인 용어(최근 용어 최우선)를 앞에 두고 기본 힌트를 채워
- * 1음절 소리 자석을 걸러낸 뒤 DICTATION_HINTS_MAX 까지만 자른다.
+ * 1음절 소리 자석을 걸러낸 뒤 상한(기본 DICTATION_HINTS_MAX, ElevenLabs 실시간은 ELEVENLABS_LIVE_HINTS_MAX)까지만 자른다.
  */
-export function dictationHints(env = process.env, defaults = [], now = Date.now) {
+export function dictationHints(env = process.env, defaults = [], now = Date.now, { max = DICTATION_HINTS_MAX } = {}) {
   return [...new Set([...dictationTerms(env, now), ...(defaults ?? [])])]
     .filter(isLiveHintSafe)
-    .slice(0, DICTATION_HINTS_MAX);
+    .slice(0, max);
 }
 
 /**
