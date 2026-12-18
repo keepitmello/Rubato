@@ -101,6 +101,7 @@ const dependencies = Layer.mergeAll(
   Layer.succeed(HttpServer.HttpServer, { address: { port: 12345 } } as never),
   Layer.succeed(DeviceService, { list: Effect.succeed({ hostStatus: "disabled" }) } as never),
   Layer.succeed(ThreadManagementService, {
+    getThreadRecords: () => Effect.succeed({ runs: [], thread: { modelSelection: { instanceId: "rubato-pi" } } }),
     streamDomainEvents: Stream.empty, getShellSnapshot: () => Effect.succeed({ threads: [] }),
   } as never),
   Layer.succeed(ProjectService, { snapshot: Effect.succeed({ projects: [] }) } as never),
@@ -108,7 +109,9 @@ const dependencies = Layer.mergeAll(
   Layer.succeed(CheckpointStore, {} as never), Layer.succeed(OrchestratorV2, {} as never),
   Layer.succeed(ProjectStoreV2, {} as never), Layer.succeed(SqlClient.SqlClient, {} as never),
   Layer.succeed(ProviderInstanceRegistry, {} as never), Layer.succeed(RubatoThreadImporter, {} as never),
-  Layer.succeed(OrchestratorMcpService, {} as never), Layer.succeed(PeerForwarding, {} as never),
+  Layer.succeed(OrchestratorMcpService, {
+    delegateTask: (_scope: unknown, input: unknown) => Effect.succeed(input),
+  } as never), Layer.succeed(PeerForwarding, {} as never),
   Layer.succeed(RemoteDelegation, {} as never),
 );
 function createRouter() {
@@ -184,6 +187,17 @@ it("publishes current bridge discovery despite a stale temporary file from the s
   writeLocalBridgeFile(43210);
   expect(JSON.parse(readFileSync(file, "utf8")).url).toBe("http://127.0.0.1:43210");
   expect(readFileSync(stale, "utf8")).toBe("stale");
+});
+
+it("passes the explicitly selected remote project to the delegation target", async () => {
+  const response = await router.handler(new Request("http://fixture/rubato/peer/delegate", {
+    method: "POST", headers: { authorization, "content-type": "application/json" },
+    body: JSON.stringify({ threadId: "local-thread", environmentId: "remote", projectId: "chosen-project", task: "Run the tests" }),
+  }));
+  expect(response.status).toBe(200);
+  const input = await response.json();
+  expect(input).toHaveProperty("target", { environmentId: "remote", projectId: "chosen-project" });
+  expect(input).not.toHaveProperty("projectId");
 });
 
 it("issues one-use phone links only to the bridge even when simulator support is disabled", async () => {
