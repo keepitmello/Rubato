@@ -54,11 +54,13 @@ test("Claude has no Rubato line; its only line is the server-compaction safety l
   assert.equal(opus.safetyLine, hardSafetyLine(OPUS));
   assert.equal(opus.nudgeTokens, 200000);
   assert.equal(windowBudget({ ...OPUS, id: "claude-opus-5-5-sub2" }, contextNotesConfig({})).strategy, "server-compaction");
+  const HAIKU = { provider: "anthropic", id: "claude-haiku-5-5", contextWindow: 200000, maxTokens: 64000 };
+  assert.equal(windowBudget(HAIKU, contextNotesConfig({})).strategy, "server-compaction");
 });
 
 test("DeepSeek, Gemini and other models only have a computed hard safety line", () => {
-  const HAIKU = { provider: "anthropic", id: "claude-haiku-5-5", contextWindow: 200000, maxTokens: 64000 };
-  for (const model of [DEEPSEEK, GEMINI, HAIKU]) {
+  const OTHER = { provider: "custom", id: "other-model", contextWindow: 200000, maxTokens: 64000 };
+  for (const model of [DEEPSEEK, GEMINI, OTHER]) {
     const budget = windowBudget(model, contextNotesConfig({}));
     assert.equal(budget.strategy, "hard-safety");
     assert.equal(budget.hard, hardSafetyLine(model));

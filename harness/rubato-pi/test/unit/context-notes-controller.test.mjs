@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertStorageAvailable, ContextNotesController } from "../../src/context-notes/controller.mjs";
+import { assertStorageAvailable, ContextNotesController, GUIDANCE } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { CHECKPOINT_NOTE, NOTE_ENTRY, SOURCE, decodeBootstrap, messageText } from "../../src/context-notes/protocol.mjs";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
@@ -465,4 +465,35 @@ test("incremental refresh matches a full rebuild as a branch grows", (t)=>{
   f.c.refresh(f.ctx,true);
   assert.deepEqual([...f.c.referenceById.keys()],incrementalKeys);
   assert.equal(f.c.lastUser,incrementalLastUser);
+});
+
+test("new-window bootstrap hint directs reading previous-window original items and GUIDANCE avoids when-needed escape", async (t)=>{
+  const f=setup(t);
+  const oldWindowId=f.c.window.windowId;
+  save(f,"# State\n- Ref: window "+oldWindowId);
+  f.c.requestWindow(f.ctx);
+  await f.c.turnEnd({},f.ctx);
+
+  assert.equal(f.c.window.number,1);
+  const compaction=f.entries.findLast(e=>e.type==="compaction");
+  const bootstrap=decodeBootstrap(compaction.summary);
+  assert.equal(bootstrap.previousWindowId,oldWindowId);
+  assert.match(bootstrap.hint,new RegExp(oldWindowId));
+  assert.match(bootstrap.hint,/history_list_items/);
+  assert.match(bootstrap.hint,/history_read_item/);
+  assert.doesNotMatch(GUIDANCE,/when needed/i);
+  assert.match(GUIDANCE,/not the full record/i);
+});
+
+test("transition_cancelled is recorded only when a pending transition was actually cancelled", async (t)=>{
+  const f=setup(t);
+  await f.c.turnEnd({message:{stopReason:"error"}},f.ctx);
+  let cancels=f.c.store.diagnostics().filter(e=>e.event==="transition_cancelled").length;
+  assert.equal(cancels,0);
+
+  save(f,"# Ready to roll");
+  f.c.requestWindow(f.ctx);
+  await f.c.turnEnd({message:{stopReason:"aborted"}},f.ctx);
+  cancels=f.c.store.diagnostics().filter(e=>e.event==="transition_cancelled").length;
+  assert.equal(cancels,1);
 });
