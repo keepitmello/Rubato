@@ -611,7 +611,7 @@ export async function waitForAgents(taskStateDir, ids, { timeoutMs, signal, poll
 // Tools that only look things up. A plain MCP client such as Gemini.app treats an unannotated
 // tool as destructive and asks the user before every new one; these say they change nothing.
 export const READ_ONLY_TOOL_NAMES = new Set([
-  BACKGROUND_WAIT_TOOL_NAME, 'tool_search', 'rubato_guide', 'memory_search', 'read', 'look_at', 'webfetch',
+  BACKGROUND_WAIT_TOOL_NAME, 'tool_search', 'rubato_guide', 'memory_search', 'memory_read', 'read', 'look_at', 'webfetch',
   'lsp_diagnostics', 'lsp_find_references', 'lsp_goto_definition', 'lsp_prepare_rename', 'lsp_symbols',
   'session_list', 'session_read', 'session_search', 'session_wait', 'bash_output',
   'team_task_get', 'team_task_list', 'device_list',

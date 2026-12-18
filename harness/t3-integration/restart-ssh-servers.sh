@@ -28,14 +28,15 @@ SERVER_BUNDLE="$T3_DIR/apps/server/dist/bin.mjs"
 PIDS=""
 for pid_file in "$LAUNCH_DIR"/*/pid; do
   [ -f "$pid_file" ] || continue
+  [ "$(cat "${pid_file%/*}/managed" 2>/dev/null || true)" = managed ] || continue
   pid="$(cat "$pid_file" 2>/dev/null || true)"
-  case "$pid" in ''|*[!0-9]*) continue ;; esac
+  case "$pid" in ''|0*|1|*[!0-9]*) continue ;; esac
   kill -0 "$pid" 2>/dev/null || continue
-  args="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+  args="$(ps -ww -p "$pid" -o args= 2>/dev/null || true)"
   # 진입점은 원격 실행기가 $HOME 기준 상대경로로 넘기므로 파일 이름으로 본다.
   # execve 로 갈아탄 뒤에는 서버 번들 경로가 인자에 남는다.
   case "$args" in
-    *t3-remote-server.mjs*|*"$SERVER_BUNDLE"*) PIDS="$PIDS $pid" ;;
+    *"t3-remote-server.mjs serve --host 127.0.0.1 --port "[0-9]*|*" $SERVER_BUNDLE serve --host 127.0.0.1 --port "[0-9]*) PIDS="$PIDS $pid" ;;
   esac
 done
 [ -n "$PIDS" ] || exit 2

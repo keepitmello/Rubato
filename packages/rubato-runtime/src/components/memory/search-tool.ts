@@ -62,6 +62,19 @@ export function msearchChildEnv(
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const merged: NodeJS.ProcessEnv = { ...process.env, ...env, PYTHONUTF8: "1" }
+  // When a caller explicitly selects RUBATO_MEMORY_HOME without overriding MSEARCH_ROOT,
+  // clear any inherited MSEARCH_* root/state overrides so isolated memory homes stay self-contained.
+  if (Object.hasOwn(env, "RUBATO_MEMORY_HOME") && !Object.hasOwn(env, "MSEARCH_ROOT")) {
+    delete merged.MSEARCH_ROOT
+    delete merged.ROO_MEMORY_ROOT
+    if (!Object.hasOwn(env, "MSEARCH_STATE_DIR")) {
+      delete merged.MSEARCH_STATE_DIR
+      delete merged.ROO_STATE_DIR
+    }
+    if (!Object.hasOwn(env, "MSEARCH_DB")) {
+      delete merged.MSEARCH_DB
+    }
+  }
   if (platform !== "win32") {
     const home = merged.HOME || homedir()
     const extraDirs = [
@@ -131,16 +144,51 @@ export function formatMsearchResult(run: MsearchRun): MemoryToolExecutionResult 
   const err = run.stderr.trim()
   if (run.error !== null) {
     const detail = [err, out, run.error].filter(Boolean).join("\n")
+    const isSharedUnavailable = /Shared memory is unavailable|access denied/i.test(detail)
+    const message = isSharedUnavailable || detail.includes("msearch --doctor")
+      ? `memory search failed: ${detail}`
+      : `memory search failed: ${detail}\nRun \`msearch --doctor\` to check the search backend.`
     return {
-      content: [{ type: "text", text: `memory search failed: ${detail}` }],
-      details: { ok: false, error: run.error },
+      content: [{ type: "text", text: message }],
+      details: { message },
       isError: true,
     }
   }
   const text = [out, err].filter(Boolean).join("\n") || "NO RELEVANT MEMORY"
   return {
     content: [{ type: "text", text }],
-    details: { ok: true },
+    details: { message: text },
+  }
+}
+
+export function createMemorySearchTool(
+  target: { readonly cwd?: string } = {},
+  options: MemorySearchToolOptions = {},
+) {
+  const env = options.env ?? process.env
+  const resolveCwd = target.cwd !== undefined
+    ? () => target.cwd as string
+    : (options.resolveCwd ?? (() => process.cwd()))
+  const run = options.run ?? ((file, args, cwd) => runMsearch(file, args, cwd, env))
+
+  return {
+    name: MEMORY_SEARCH_TOOL_NAME,
+    label: "Memory Search",
+    description: MEMORY_SEARCH_DESCRIPTION,
+    exposure: "direct" as const,
+    parameters: MemorySearchParams,
+    async execute(_toolCallId: string, params: MemorySearchInput): Promise<MemoryToolExecutionResult> {
+      const query = params.query.trim()
+      if (!query) {
+        const message = "memory search requires a non-empty query"
+        return {
+          content: [{ type: "text", text: message }],
+          details: { message },
+          isError: true,
+        }
+      }
+      return formatMsearchResult(await run(msearchBinary(env), msearchArgs({ ...params, query }), resolveCwd()))
+    },
   }
 }
 
@@ -148,26 +196,5 @@ export function registerMemorySearchTool(
   pi: Pick<SenpiExtensionAPI, "registerTool">,
   options: MemorySearchToolOptions = {},
 ): void {
-  const env = options.env ?? process.env
-  const resolveCwd = options.resolveCwd ?? (() => process.cwd())
-  const run = options.run ?? ((file, args, cwd) => runMsearch(file, args, cwd, env))
-
-  pi.registerTool({
-    name: MEMORY_SEARCH_TOOL_NAME,
-    label: "Memory Search",
-    description: MEMORY_SEARCH_DESCRIPTION,
-    exposure: "direct",
-    parameters: MemorySearchParams,
-    async execute(_toolCallId, params: MemorySearchInput) {
-      const query = params.query.trim()
-      if (!query) {
-        return {
-          content: [{ type: "text", text: "memory search requires a non-empty query" }],
-          details: { ok: false, error: "empty_query" },
-          isError: true,
-        }
-      }
-      return formatMsearchResult(await run(msearchBinary(env), msearchArgs({ ...params, query }), resolveCwd()))
-    },
-  })
+  pi.registerTool({ ...createMemorySearchTool({}, options) })
 }

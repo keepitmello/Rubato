@@ -264,7 +264,7 @@ export function useSidebarCompanionWork<T extends {
       ]);
       if (signal.aborted) return false;
       let nextLaunches: Map<string, ReadonlySet<string>> | undefined;
-      let nextOrigins: Map<string, Map<string, string>> | undefined;
+      let nextOrigins: Map<string, ReadonlyMap<string, string>> | undefined;
       let nextPlacements: Map<string, CompanionThreadPlacements> | undefined;
       for (const result of launchResults) {
         if (result.status !== "fulfilled") continue;

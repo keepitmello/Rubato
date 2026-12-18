@@ -63,15 +63,23 @@ export function registerMemoryFilesystemPolicy(
 function buildMemoryFilesystemPolicy(context: MemoryIdentityContext): FilesystemPolicy {
   const ownRoot = resolve(context.identityPaths.root)
   const agentsRoot = dirname(ownRoot)
+  const sharingRoot = join(dirname(agentsRoot), "sharing")
   const ownRoots = stableRoots([ownRoot])
   const agentsRoots = stableRoots([agentsRoot])
+  const sharingRoots = stableRoots([sharingRoot])
   const sharedUserRepoRoots = stableRoots([join(agentsRoot, USER_STORE_ID, "repo")])
-  const deniedRoots = foreignIdentityRoots(agentsRoot, context.identity)
+  const deniedRoots = uniquePaths([...foreignIdentityRoots(agentsRoot, context.identity), ...sharingRoots])
 
   return {
     deniedRoots,
     check(request: Readonly<FilesystemPolicyRequest>): FilesystemPolicyDecision {
       const target = resolve(request.canonicalPath)
+      if (sharingRoots.some((root) => isWithin(root, target))) {
+        return {
+          allow: false,
+          reason: `shared memory metadata access denied: ${request.operation} ${request.canonicalPath}`,
+        }
+      }
       if (ownRoots.some((root) => isWithin(root, target))) return { allow: true }
       if (request.operation === "read" && sharedUserRepoRoots.some((root) => isWithin(root, target))) {
         return { allow: true }

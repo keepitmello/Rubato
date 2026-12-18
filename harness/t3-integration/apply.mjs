@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { sshAuthEdits } from './ssh-auth-edits.mjs';
 import { memoryEdits, memoryOverlays } from './memory-edits.mjs';
 import { cacheEdits, cacheOverlays } from './cache-edits.mjs';
 import { voiceEdits, voiceOverlays } from './voice-edits.mjs';
@@ -83,6 +84,7 @@ import { goatPerfEdits, goatPerfOverlays } from './goat-perf-edits.mjs';
 import { startupPerfEdits, startupPerfOverlays } from './startup-perf-edits.mjs';
 import { agyBackgroundEdits, agyBackgroundOverlays } from './agy-background-edits.mjs';
 import { agyIdleEdits, agyIdleOverlays } from './agy-idle-edits.mjs';
+import { wslEngineEdits } from './wsl-engine-edits.mjs';
 import { bundledRuntimeEdits, bundledRuntimeOverlays } from './bundled-runtime-edits.mjs';
 import { desktopReleaseEdits, desktopReleaseOverlays } from './desktop-release-edits.mjs';
 import { providerBadgeEdits, providerBadgeOverlays } from './provider-badge-edits.mjs';
@@ -164,6 +166,7 @@ const edits = {
       'replace',
     ],
   ],
+  ...sshAuthEdits,
   // macOS 에서도 단일 인스턴스 잠금을 잡는다. Clerk 는 macOS 에서 잠금을 건너뛴다 —
   // LaunchServices 가 번들당 앱 하나를 지켜 주기 때문이다. 그런데 start-gui.sh 는
   // Electron 바이너리를 직접 켜서 LaunchServices 를 지나지 않고, 그렇게 켠 앱과
@@ -1217,6 +1220,10 @@ for (const [relative, changes] of Object.entries(agyIdleEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // The packaged app owns its bundled engine: boot, quit drain, tray residency, legacy launchd cleanup (bundled-runtime-edits.mjs).
+overlays.push('apps/server/src/provider/RubatoWslEngine.ts', 'apps/server/src/provider/RubatoWslEngine.test.ts');
+for (const [relative, changes] of Object.entries(wslEngineEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
 overlays.push(...bundledRuntimeOverlays);
 for (const [relative, changes] of Object.entries(bundledRuntimeEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
@@ -1253,6 +1260,11 @@ for (const [relative, changes] of Object.entries(browserMirrorEdits)) {
 // User-facing product branding ("T3 Code" → "Rubato") for literals, props, and non-i18n errors (branding-edits.mjs).
 overlays.push(...brandingOverlays);
 for (const [relative, changes] of Object.entries(brandingEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+import { workLocationEdits, workLocationOverlays } from './work-location-edits.mjs';
+overlays.push(...workLocationOverlays);
+for (const [relative, changes] of Object.entries(workLocationEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 /** The full edit and overlay tables, for checks that apply part of them. */

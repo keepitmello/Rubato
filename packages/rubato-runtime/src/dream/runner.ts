@@ -17,7 +17,8 @@ import { isAgyModelId, launchProductModel, runAgyAcpTurn } from "@rubato/model-c
 
 import { OBSERVATIONS_FILE, OBSERVATIONS_OUT, normalizeObservations } from "../user-memory/observations"
 import { condenseSession, type CondensedSession } from "./transcript"
-import { runCapture } from "./capture"
+import { captureReport, runCapture } from "./capture"
+import { captureShared, SharedDreamUnavailable, type SharedProject } from "./shared"
 import type { JobUsage, SpawnJob } from "./job"
 import { consolidationGuide } from "./consolidation"
 import { ARCHIVE_DIR, companionsOfRefused, countRecords, landingGate, refusedSection, storeChanges, type GateVerdict } from "./gate"
@@ -83,7 +84,7 @@ export type SpawnChild = (input: {
   readonly timeoutMs: number
 }) => Promise<ChildResult>
 
-export type DreamStatus = "merged" | "noop" | "failed" | "busy" | "trial"
+export type DreamStatus = "merged" | "noop" | "failed" | "busy" | "trial" | "queued"
 
 export interface DreamRunRecord {
   readonly runId: string
@@ -129,6 +130,8 @@ export interface DreamState {
 export interface RunDreamOptions {
   readonly store: string
   readonly paths: MemoryIdentityPaths
+  /** When linked, paths hold only this device's cursors and logs. There is no local project repo. */
+  readonly shared?: SharedProject
   readonly sessions: readonly SessionFile[]
   readonly ladder: readonly DreamRung[]
   readonly launch: ChildLaunchInput
@@ -218,8 +221,10 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
   const picked = options.trial?.replayDir === undefined
     ? pickSessions(options.sessions, sinceOf, options.transcriptBudgetChars ?? DEFAULT_TRANSCRIPT_BUDGET_CHARS)
     : replaySessions(options.trial.replayDir)
-  await Promise.all(picked.map((session, index) =>
-    writeFile(join(transcriptsDir, `${String(index + 1).padStart(2, "0")}-${session.header.id}.md`), session.markdown, "utf8")))
+  await Promise.all(picked.map((session, index) => {
+    const fileId = session.header.id.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 160)
+    return writeFile(join(transcriptsDir, `${String(index + 1).padStart(2, "0")}-${fileId}.md`), session.markdown, "utf8")
+  }))
   const oldestRead = Math.min(now(), ...options.sessions.map((session) => sinceOf(session.id)))
 
   const base = {
@@ -247,14 +252,14 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     const next: DreamState = { last_dream_at: startedAt, lastRunId: runId, cursors }
     await writeFile(join(dreamDir(options.paths), "state.json"), `${JSON.stringify(next, null, 2)}\n`, "utf8")
   }
-  const finish = async (status: DreamStatus, extra: Partial<DreamRunRecord> = {}): Promise<DreamRunRecord> => {
+  const finish = async (status: DreamStatus, extra: Partial<DreamRunRecord> = {}, retryOnReconnect = false): Promise<DreamRunRecord> => {
     const result: DreamRunRecord = { ...base, finishedAt: new Date(now()).toISOString(), status, commits: [], ...extra }
     await writeFile(join(runDir, "run.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8")
     if (!options.trial) {
       if (status === "merged" || status === "noop") await consume()
       if (status === "failed") {
         const next: DreamState = {
-          ...state, failed_at: result.finishedAt, lastRunId: runId,
+          ...state, failed_at: retryOnReconnect ? undefined : result.finishedAt, lastRunId: runId,
           ...(state.last_dream_at ? {} : { unread_since: state.unread_since ?? new Date(Date.parse(startedAt) - FIRST_DREAM_LOOKBACK_MS).toISOString() }),
         }
         await writeFile(join(dreamDir(options.paths), "state.json"), `${JSON.stringify(next, null, 2)}\n`, "utf8")
@@ -263,6 +268,14 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     return result
   }
 
+  if (options.shared) {
+    try {
+      const result = await captureShared(options.shared, options, picked, runDir, outDir, runId, startedAt)
+      return finish(result.status, result)
+    } catch (error) {
+      return finish("failed", { reason: error instanceof Error ? error.message : "Shared memory unavailable" }, error instanceof SharedDreamUnavailable)
+    }
+  }
   const exec = createNodeGitExec()
   const git: Git = async (cwd, argv) => exec.run(argv, { cwd, timeoutMs: 60_000, env: options.env })
   const repo = new GitMemoryRepo({ dir: options.paths.repo, agentId: options.store, exec })
@@ -670,18 +683,6 @@ async function describeChanges(git: Git, repos: readonly string[], sinceMs: numb
     sections.push(`## ${repo}\n\n${clipped.join("\n").trim() || "(no commits)"}\n`)
   }
   return sections.join("\n")
-}
-
-/** The report of a job run, written by the runner from what each integration said. */
-function captureReport(sessions: number, capture: { readonly candidates: number; readonly changed: readonly string[]; readonly reportLines: readonly string[]; readonly leftOut: readonly string[] }): string {
-  return [
-    "## Summary",
-    `Read ${sessions} session(s); ${capture.candidates} candidate(s), ${capture.changed.length} record(s) written.`,
-    "## Changed",
-    ...capture.reportLines,
-    ...(capture.leftOut.length === 0 ? [] : ["## Left out", ...capture.leftOut.slice(0, 5).map((line) => `- ${line}`)]),
-    "",
-  ].join("\n")
 }
 
 /** Condensed transcripts an earlier run kept, as that run read them (`NN-<session id>.md`). */

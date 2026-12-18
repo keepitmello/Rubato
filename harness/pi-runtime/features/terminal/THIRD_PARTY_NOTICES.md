@@ -44,3 +44,9 @@ the win32-x64 artifact from Actions run 35078498005 (head
 the pinned package's `native/prebuilds/win32-x64/` at session start and never
 replaces an already-present host prebuild. npm's Darwin arm64 bytes stay untouched;
 Rubato's terminal feature selects its own patched Darwin build instead.
+
+For Windows-managed WSL, the Linux x64 runtime builds `libsenpi_pty.so` from
+that same pinned MIT-licensed crate and nonblocking-input patch on Linux, with
+`cargo build --locked --release -p senpi-pty`. The `build-wsl` job stages the
+result at `native/prebuilds/linux-x64/senpi_pty.linux-x64.node` and exercises
+the packaged terminal before creating the runtime archive.

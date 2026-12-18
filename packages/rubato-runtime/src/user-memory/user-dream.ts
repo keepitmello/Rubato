@@ -12,6 +12,7 @@ import { dirname, join } from "node:path"
 import { GitMemoryRepo, LockContentionError, createLockRecord, createNodeGitExec, withLock } from "@rubato/memory-core"
 import { isAgyModelId, runAgyAcpTurn } from "@rubato/model-core"
 
+import { requestSharedMemory, shareRoute } from "../../../../harness/msearch/src/authority.mjs"
 import {
   AS_DREAM,
   childArgs,
@@ -70,6 +71,19 @@ export interface UserDreamRecord extends DreamRunRecord {
 export async function runUserDream(options: RunUserDreamOptions): Promise<UserDreamRecord> {
   const now = options.now ?? Date.now
   const store = userStore(options.memoryRoot)
+  // Do not even collect local pending inputs on a client: they may include
+  // legacy user.md, dictation corrections or observations from unlinked stores.
+  if (shareRoute(options.memoryRoot, options.memoryRoot)?.mode === "client") {
+    const startedAt = new Date(now()).toISOString()
+    const base = { runId: "", store: store.id, startedAt, sessions: [], commits: [] }
+    try {
+      const result = await requestSharedMemory(options.memoryRoot, options.memoryRoot, { op: "dream-user", force: options.force === true })
+      if (result.status !== "queued" && result.status !== "noop") throw new Error("Invalid user dream response.")
+      return { ...base, finishedAt: new Date(now()).toISOString(), status: result.status }
+    } catch (error) {
+      return { ...base, finishedAt: new Date(now()).toISOString(), status: "failed", reason: error instanceof Error ? error.message : "Shared memory unavailable" }
+    }
+  }
   await mkdir(store.paths.locks, { recursive: true })
   const record = await createLockRecord(`dream (${store.id})`)
   try {

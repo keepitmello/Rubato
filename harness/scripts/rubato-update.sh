@@ -84,7 +84,18 @@ sync_ssh_remotes() {
       continue
     fi
     printf '  %s원격 %s 업데이트 중…%s\n' "$DIM" "$alias" "$RST"
-    if ssh "$@" "$dest" 'RUBATO_UPDATE_NO_REMOTES=1 sh -lc "rubato update --yes"' </dev/null >"$remote_log" 2>&1; then
+    # The Windows desktop, not a visiting SSH client, owns its WSL bundle
+    # and engine. This also applies while the desktop is between launches.
+    if ssh "$@" "$dest" 'RUBATO_UPDATE_NO_REMOTES=1 sh -l -s' >"$remote_log" 2>&1 <<'REMOTE_UPDATE'
+home="$HOME/.t3"
+case "${T3CODE_HOME:-}" in /*) home="$T3CODE_HOME" ;; esac
+if [ -d "$home/wsl-runtime" ] || [ -f "$home/userdata/server-runtime.json" ]; then
+  echo '원격 서버는 해당 기기에서 업데이트합니다.'
+  exit 0
+fi
+rubato update --yes </dev/null
+REMOTE_UPDATE
+    then
       last="$(sed "s/$(printf '\033')\[[0-9;]*[A-Za-z]//g" "$remote_log" | grep -v '^[[:space:]]*$' | tail -n 1 | sed 's/^[[:space:]]*//')"
       ok "원격 $alias — ${last:-업데이트를 마쳤습니다}"
     else

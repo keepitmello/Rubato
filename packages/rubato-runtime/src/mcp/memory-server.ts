@@ -31,8 +31,18 @@ import {
 
 import { prepareMemoryEngineSession } from "../components/memory/engine-session"
 import {
+  MemoryAuthorityError,
+  getShareRoute,
+  normalizePatchForRemoteMemoryTool,
+  normalizePathForRemoteMemoryTool,
+  sendAuthorityOperation,
+  shouldRouteToHost,
+  type AuthorityTransport,
+} from "../components/memory/shared-authority"
+import {
   MEMORY_APPLY_PATCH_DESCRIPTION,
   MEMORY_APPLY_PATCH_TOOL_NAME,
+  MEMORY_SHARED_SESSION_CHANGED_MESSAGE,
   MEMORY_TOOL_DESCRIPTION,
   MEMORY_TOOL_NAME,
   MEMORY_UNBOUND_MESSAGE,
@@ -91,6 +101,7 @@ const TOOLS = [
 
 export async function handleMemoryMcpRequest(
   input: unknown,
+  transport?: AuthorityTransport,
 ): Promise<JsonRpcResponse | undefined> {
   if (!isPlainRecord(input)) return errorResponse(null, -32600, "Invalid Request")
   const id = jsonRpcId(input["id"])
@@ -110,7 +121,7 @@ export async function handleMemoryMcpRequest(
     const params = isPlainRecord(input["params"]) ? input["params"] : {}
     const name = typeof params["name"] === "string" ? params["name"] : ""
     const args = isPlainRecord(params["arguments"]) ? params["arguments"] : {}
-    return callMemoryTool(id, name, args)
+    return callMemoryTool(id, name, args, transport)
   }
 
   return errorResponse(id, -32601, "Method not found")
@@ -120,6 +131,7 @@ async function callMemoryTool(
   id: string | number | null,
   name: string,
   args: Record<string, unknown>,
+  transport?: AuthorityTransport,
 ): Promise<JsonRpcResponse> {
   if (name !== MEMORY_TOOL_NAME && name !== MEMORY_APPLY_PATCH_TOOL_NAME) {
     return toolText(id, `Unknown ${SERVER_NAME} tool: ${name}`, true)
@@ -128,10 +140,69 @@ async function callMemoryTool(
     const provenance = readMcpProvenance(args)
     if (provenance === undefined) return toolText(id, `${name}: ${MEMORY_UNBOUND_MESSAGE}`, true)
     const memoryRoot = dirname(dirname(dirname(provenance.repoPath)))
+    const cwd = provenance.cwd ?? provenance.root ?? process.cwd()
     const isUserScope = args.scope === "user" || provenance.identityId === USER_STORE_ID
+    const requestedScope: "project" | "user" = isUserScope ? "user" : "project"
+
+    const route = getShareRoute(memoryRoot, cwd, transport)
+    // Never let a stale remote-client provenance fall through to a local store of the same name
+    // if sharing stopped or the project link changed mid-session.
+    if (provenance.remoteShared) {
+      const stillValidRemote = isUserScope
+        ? route?.mode === "client"
+        : route?.mode === "client" && route.project === provenance.identityId
+      if (!stillValidRemote) {
+        return toolText(id, `${name}: ${MEMORY_SHARED_SESSION_CHANGED_MESSAGE}`, true)
+      }
+    }
+    if (shouldRouteToHost(route, requestedScope)) {
+      const targetStore = isUserScope ? USER_STORE_ID : route?.project
+      if (!targetStore) return toolText(id, `${name}: ${MEMORY_UNBOUND_MESSAGE}`, true)
+      if (name === MEMORY_TOOL_NAME) {
+        const operation: Record<string, unknown> = {
+          op: "memory",
+          command: args.command,
+          reason: args.reason,
+          scope: requestedScope,
+          ...(typeof args.file_path === "string" ? { file_path: normalizePathForRemoteMemoryTool(args.file_path, memoryRoot, targetStore) } : {}),
+          ...(typeof args.old_path === "string" ? { old_path: normalizePathForRemoteMemoryTool(args.old_path, memoryRoot, targetStore) } : {}),
+          ...(typeof args.new_path === "string" ? { new_path: normalizePathForRemoteMemoryTool(args.new_path, memoryRoot, targetStore) } : {}),
+          ...(typeof args.old_string === "string" ? { old_string: args.old_string } : {}),
+          ...(typeof args.new_string === "string" ? { new_string: args.new_string } : {}),
+          ...(typeof args.insert_line === "number" ? { insert_line: args.insert_line } : {}),
+          ...(typeof args.insert_text === "string" ? { insert_text: args.insert_text } : {}),
+          ...(typeof args.description === "string" ? { description: args.description } : {}),
+          ...(typeof args.file_text === "string" ? { file_text: args.file_text } : {}),
+          sessionId: provenance.sessionId,
+        }
+        const raw = await sendAuthorityOperation(memoryRoot, cwd, operation, transport)
+        const message = isPlainRecord(raw) && typeof raw.message === "string" ? raw.message : ""
+        if (!message) throw new MemoryAuthorityError("invalid shared memory write response")
+        return toolText(id, message)
+      }
+      const rawInput = typeof args.input === "string" ? args.input : ""
+      const normalizedInput = normalizePatchForRemoteMemoryTool(rawInput, memoryRoot, targetStore)
+      const raw = await sendAuthorityOperation(
+        memoryRoot,
+        cwd,
+        {
+          op: "patch",
+          reason: typeof args.reason === "string" ? args.reason : "",
+          input: normalizedInput,
+          scope: requestedScope,
+          sessionId: provenance.sessionId,
+        },
+        transport,
+      )
+      const message = isPlainRecord(raw) && typeof raw.message === "string" ? raw.message : ""
+      if (!message) throw new MemoryAuthorityError("invalid shared memory write response")
+      return toolText(id, message)
+    }
+
+    const localProjectId = route?.mode === "host" && route.project !== undefined ? route.project : provenance.identityId
     const identity = isUserScope
       ? { id: USER_STORE_ID, paths: userStorePaths(memoryRoot) }
-      : { id: provenance.identityId, paths: buildIdentityPaths(memoryRoot, provenance.identityId) }
+      : { id: localProjectId, paths: buildIdentityPaths(memoryRoot, localProjectId) }
     const session = await prepareMemoryEngineSession(
       identity.id,
       identity.paths,
@@ -169,7 +240,11 @@ async function callMemoryTool(
       || error instanceof MemoryApplyPatchError
       || error instanceof MemoryPatchParseError
       || error instanceof MemoryPatchHunkError
+      || error instanceof MemoryAuthorityError
     ) {
+      return toolText(id, error.message, true)
+    }
+    if (error instanceof Error) {
       return toolText(id, error.message, true)
     }
     throw error
@@ -182,7 +257,11 @@ interface McpMemoryProvenance {
   readonly repoPath: string
   /** Project root the session bound from; recorded in store.json on write. */
   readonly root?: string
+  /** Working directory of the calling session for shared-memory route checks. */
+  readonly cwd?: string
   readonly home: boolean
+  /** True when provenance was bound to a remote shared-client grant at session_start. */
+  readonly remoteShared?: boolean
 }
 
 function readMcpProvenance(args: Record<string, unknown>): McpMemoryProvenance | undefined {
@@ -201,7 +280,9 @@ function readMcpProvenance(args: Record<string, unknown>): McpMemoryProvenance |
     identityId: value.identityId,
     repoPath: resolve(value.repoPath),
     ...(typeof value.root === "string" && value.root.length > 0 ? { root: resolve(value.root) } : {}),
+    ...(typeof value.cwd === "string" && value.cwd.length > 0 ? { cwd: resolve(value.cwd) } : {}),
     home: value.home === true,
+    ...(value.remoteShared === true ? { remoteShared: true } : {}),
   }
 }
 

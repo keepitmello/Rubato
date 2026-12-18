@@ -19,6 +19,7 @@ import {
   type UserMemoryView,
   USER_STORE,
 } from "../../state/rubatoMemory";
+import { useWorkMemoryLinks } from "../../state/rubatoWorkMemory";
 import { answerText, changeRequestText, rubatoSegnoMemory, useCompanionSender, type SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -197,9 +198,16 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
 }
 
 export function RubatoMemoryPage() {
+  // A different work location must never inherit a pending read or an edit
+  // from the previous store. The page address already retains its open view.
+  const environmentId = useReadyEnvironmentId();
+  const links = useWorkMemoryLinks().filter(link => link.client === environmentId || link.host === environmentId);
+  return <MemoryPage key={JSON.stringify([environmentId, links])} environmentId={environmentId} />;
+}
+
+function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
   // A language switch draws the page again, so times and model summaries follow it.
   useSyncExternalStore(subscribeUiLanguage, uiLanguage);
-  const environmentId = useReadyEnvironmentId();
   const navigate = useNavigate();
   const search = useSearch({ strict: false });
   const [initial] = useState(() => memoryAddress(memorySearch(search)));

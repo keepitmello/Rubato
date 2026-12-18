@@ -41,7 +41,9 @@ import type { DraftId } from "~/composerDraftStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { hasExplicitComposerModelSelection } from "~/lib/chatThreadActions";
-import { useClientSettings } from "~/hooks/useSettings";
+import { getClientSettings, useClientSettings } from "~/hooks/useSettings";
+import { newWorkProject } from "~/lib/rubatoWorkLocation";
+import { readProjects } from "~/state/entities";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { buildSidebarProjectPickerEntries, type SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
@@ -88,6 +90,9 @@ function useSelectDraftProject(draftId: DraftId | null) {
         void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
         return;
       }
+      const target = newWorkProject(getClientSettings(), project, readProjects());
+      if (!target) return;
+      project = target;
       setLogicalProjectDraftThreadId(
         logicalProjectKey,
         scopeProjectRef(project.environmentId, project.id),

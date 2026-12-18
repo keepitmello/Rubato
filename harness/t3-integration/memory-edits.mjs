@@ -3,7 +3,11 @@
 // the route in the generated tree, and the HTTP route on the server.
 export const memoryOverlays = [
   'apps/server/src/RubatoMemory.ts',
+  'apps/server/src/RubatoMemory.test.ts',
   'apps/web/src/state/rubatoMemory.ts',
+  'apps/web/src/state/rubatoWorkMemory.ts',
+  'apps/web/src/components/RubatoMemoryRelay.tsx',
+  'apps/web/src/components/RubatoMemoryRelay.test.tsx',
   // A companion's own records, read for the memory page and Segno's room panel; sends go through its conversation.
   'apps/web/src/state/rubatoSegnoMemory.ts',
   // Auth for fetches to Rubato routes; the voice client uses it too.
@@ -34,8 +38,8 @@ export const memoryEdits = {
   // The one-time dream introduction sits with the app's other root dialogs.
   'apps/web/src/routes/__root.tsx': [
     ['import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";',
-      'import { RubatoMemoryIntro } from "../components/settings/RubatoMemoryIntro";\n'],
-    ['      <SshPasswordPromptDialog />', '      <RubatoMemoryIntro />\n'],
+      'import { RubatoMemoryIntro } from "../components/settings/RubatoMemoryIntro";\nimport { RubatoMemoryRelay } from "../components/RubatoMemoryRelay";\n'],
+    ['      <SshPasswordPromptDialog />', '      <RubatoMemoryIntro />\n      <RubatoMemoryRelay />\n'],
   ],
   'apps/server/src/server.ts': [
     ['import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";', 'import { rubatoMemoryRouteLayer } from "./RubatoMemory.ts";\n'],

@@ -921,7 +921,10 @@ export async function stageRubatoBundle({
   if (!outputDir) throw new Error("stageRubatoBundle requires outputDir");
   const resolvedOutput = path.resolve(outputDir);
   const resolvedRepo = path.resolve(repoRoot);
-  const parsedTarget = parseTarget(target);
+  // Linux is a WSL backend payload, not an Electron desktop target.
+  const parsedTarget = target === "wsl-x64"
+    ? { platform: "linux", arch: "x64", key: target }
+    : parseTarget(target);
 
   const resolvedVersion = version || process.env.RUBATO_RELEASE_VERSION || (await readDefaultVersion(resolvedRepo));
   const resolvedCommit = commit || process.env.GITHUB_SHA || readGitCommit(resolvedRepo);

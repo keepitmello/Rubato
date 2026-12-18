@@ -5,7 +5,8 @@
 // Safety: refuses to run directly against ~/.rubato/t3-source so the live checkout is never mutated.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -71,7 +72,7 @@ export function sanitizeBuilderEnv(baseEnv, targetPlatform) {
   return env;
 }
 
-function assertIsolatedT3Dir(t3Dir) {
+export function assertIsolatedT3Dir(t3Dir) {
   const resolved = path.resolve(t3Dir);
   const liveSource = path.resolve(homedir(), ".rubato", "t3-source");
   if (resolved === liveSource) {
@@ -357,6 +358,8 @@ export async function selectT3RuntimeExternalDeps(
       if (typeof fffVersion === "string" && fffVersion.trim()) {
         if (platform === "darwin") {
           selectedServer[`@ff-labs/fff-bin-darwin-${arch}`] = fffVersion;
+        } else if (platform === "linux") {
+          selectedServer[`@ff-labs/fff-bin-linux-${arch}-gnu`] = fffVersion;
         } else if (platform === "win32") {
           selectedServer[`@ff-labs/fff-bin-win32-${arch}`] = fffVersion;
         }
@@ -405,6 +408,26 @@ async function installHoistedProdDeps(
       includeWsl,
     });
   }
+}
+
+export async function stageWslServer(resolvedT3, runtime, version) {
+  assertIsolatedT3Dir(resolvedT3);
+  const workspace = await readFile(path.join(resolvedT3, "pnpm-workspace.yaml"), "utf8");
+  const server = JSON.parse(await readFile(path.join(resolvedT3, "apps/server/package.json"), "utf8"));
+  const { selectedServer } = await selectT3RuntimeExternalDeps(resolvedT3, {
+    serverDeps: server.dependencies, platform: "linux", arch: "x64",
+  });
+  await cp(path.join(resolvedT3, "apps/server/dist"), path.join(runtime, "apps/server/dist"), {
+    recursive: true, dereference: true,
+  });
+  const dependencies = buildStagedPackageDeps(selectedServer, parsePnpmCatalog(workspace));
+  await writeFile(path.join(runtime, "package.json"), JSON.stringify({
+    name: "rubato-wsl-server", version, private: true, type: "module", dependencies,
+  }));
+  await installHoistedProdDeps(runtime, {
+    pnpmBin: "pnpm", cleanEnv: process.env, allowBuildsYaml: extractAllowBuildsBlock(workspace),
+    platform: "linux", arch: "x64",
+  });
 }
 
 async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform, arch, pnpmBin, cleanEnv }) {
@@ -504,6 +527,17 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
   return { appRootDir, serverAsarPath, serverAsarUnpackedPath };
 }
 
+export async function wslRuntimeResources(dir) {
+  if (!dir) throw new Error("Windows packaging requires RUBATO_WSL_RUNTIME_DIR from build-wsl-runtime.mjs");
+  const name = "wsl-runtime.tar.gz";
+  const archive = path.resolve(dir, name);
+  const expected = (await readFile(`${archive}.sha256`, "utf8")).trim();
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(archive)) digest.update(chunk);
+  if (expected !== digest.digest("hex")) throw new Error("WSL runtime SHA-256 mismatch");
+  return [name, `${name}.sha256`].map(to => ({ from: path.resolve(dir, to), to }));
+}
+
 export async function buildDesktopRelease({
   t3Dir,
   target = `${process.platform}-${process.arch}`,
@@ -536,6 +570,7 @@ export async function buildDesktopRelease({
     JSON.parse(await readFile(path.join(resolvedRepo, "package.json"), "utf8")).version;
 
   const cleanEnv = sanitizeBuilderEnv(env, parsed.platform);
+  const extraResources = parsed.platform === "win32" ? await wslRuntimeResources(env.RUBATO_WSL_RUNTIME_DIR) : [];
 
   if (applyOverlay) {
     runCommand(process.execPath, [path.join(resolvedRepo, "harness/t3-integration/apply.mjs"), "--t3", resolvedT3], {
@@ -598,6 +633,7 @@ export async function buildDesktopRelease({
   const { config } = await writeRubatoBuilderConfig(builderConfigPath, {
     target: parsed.key,
     stagedRubatoDir,
+    extraResources,
     rubatoArchiveDir,
     serverAsarPath,
     serverAsarUnpackedPath,
@@ -629,6 +665,7 @@ export async function buildDesktopRelease({
 
   const unpackedAppPath = resolveUnpackedAppPath(resolvedOutput, parsed.platform, parsed.arch);
   if (parsed.platform === "win32") {
+    await wslRuntimeResources(path.join(unpackedAppPath, "resources"));
     const packagedAppAsar = path.join(unpackedAppPath, "resources", "app.asar");
     if (existsSync(packagedAppAsar)) {
       await normalizeAsarHeaderLinks(packagedAppAsar);

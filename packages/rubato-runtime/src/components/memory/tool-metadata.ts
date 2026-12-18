@@ -5,9 +5,13 @@
 export const MEMORY_TOOL_NAME = "memory"
 export const MEMORY_APPLY_PATCH_TOOL_NAME = "memory_apply_patch"
 export const MEMORY_SEARCH_TOOL_NAME = "memory_search"
+export const MEMORY_READ_TOOL_NAME = "memory_read"
 
 export const MEMORY_SEARCH_DESCRIPTION =
-  "Search memory written in earlier sessions: why past decisions were made, reference facts, what is known about the user, and agreed intents. Use it before grepping or listing ~/.rubato/memory, and before writing memory, to find the file that already owns the question. Each result names its file as a [path] line; read that file for the whole answer. NO RELEVANT MEMORY means nothing matched."
+  "Search memory written in earlier sessions: why past decisions were made, reference facts, what is known about the user, and agreed intents. Use it before grepping or listing ~/.rubato/memory, and before writing memory, to find the file that already owns the question. Each result names its file as a [path] line; read that file with memory_read for the whole answer. NO RELEVANT MEMORY means nothing matched."
+
+export const MEMORY_READ_DESCRIPTION =
+  "Read a memory file from the current project store or shared user memory. Pass the [path] line returned by memory_search (such as '<store>/repo/file.md' or 'user.shared/repo/file.md'), or a repo-relative path with scope. Works across local and shared-host memory while enforcing store access boundaries."
 
 // MCP surface identity. Rubato's Claude-compatible MCP adapter names catalog tools
 // `mcp__<server>_<tool>` with non-alphanumerics (except dash/underscore) sanitized, so the
@@ -15,10 +19,15 @@ export const MEMORY_SEARCH_DESCRIPTION =
 export const MEMORY_MCP_SERVER_NAME = "rubato-memory"
 export const MEMORY_MCP_TOOL_NAME = `mcp__${MEMORY_MCP_SERVER_NAME}_${MEMORY_TOOL_NAME}`
 export const MEMORY_MCP_APPLY_PATCH_TOOL_NAME = `mcp__${MEMORY_MCP_SERVER_NAME}_${MEMORY_APPLY_PATCH_TOOL_NAME}`
+export const MEMORY_MCP_READ_TOOL_NAME = `mcp__${MEMORY_MCP_SERVER_NAME}_${MEMORY_READ_TOOL_NAME}`
 
 /** What a memory tool says in a folder that has no store, and how to turn memory on there. */
 export const MEMORY_UNBOUND_MESSAGE =
   "memory is off in this folder: it is not inside a git repository or the home directory, and its config names no memory store. To turn it on, run the session inside a git repository, or set `memory.agent` in `<folder>/.rubato/rubato.jsonc` (for example `{ \"memory\": { \"agent\": \"<store-name>\" } }`), then start a new session."
+
+/** Shown when a live session bound to shared client memory loses or changes its work location mid-session. */
+export const MEMORY_SHARED_SESSION_CHANGED_MESSAGE =
+  "the work location for this session changed; start a new session before accessing memory."
 
 export const MEMORY_TOOL_DESCRIPTION = [
   "Edits a Rubato memory store (this project's store by default, or the shared user store with scope=\"user\" when the user explicitly asks to record a cross-project fact or preference) and commits each change with the reason you give.",

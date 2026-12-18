@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthAccessWriteScope, AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -73,6 +73,13 @@ export const rubatoMemoryRouteLayer = Layer.unwrap(
   }),
 );
 
+// A restricted operator must not bypass the sharing policy by calling the
+// ordinary Settings APIs (which may themselves read the authority).
+export function canManageMemory(scopes: readonly string[]) {
+  return scopes.includes(AuthOrchestrationOperateScope) &&
+    scopes.includes(AuthSettingsWriteScope) && scopes.includes(AuthAccessWriteScope);
+}
+
 function handle(
   auth: EnvironmentAuth["Service"],
   serverSettings: ServerSettings.ServerSettingsService["Service"],
@@ -81,8 +88,8 @@ function handle(
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
-    if (Option.isNone(session) || !session.value.scopes.includes(AuthOrchestrationOperateScope))
-      return HttpServerResponse.empty({ status: 401 });
+    if (Option.isNone(session)) return HttpServerResponse.empty({ status: 401 });
+    if (!canManageMemory(session.value.scopes)) return HttpServerResponse.empty({ status: 403 });
     const settings = yield* serverSettings.getSettings.pipe(Effect.option);
     const bridgeModule = Option.isSome(settings) ? bridgeModuleOf(settings.value, path) : undefined;
     if (!bridgeModule)
@@ -90,7 +97,7 @@ function handle(
         {
           error: {
             code: "memory-not-configured",
-            message: "The Rubato provider is not configured on this Mac.",
+            message: "The Rubato provider is not configured on this device.",
           },
         },
         { status: 503 },

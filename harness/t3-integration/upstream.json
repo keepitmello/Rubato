@@ -1,9 +1,13 @@
 {
   "upstreamCommit": "e305ce735b1616446523182d6b9b661a346db173",
   "targets": {
+    "apps/desktop/src/backend/DesktopBackendConfiguration.ts": "5a9d04e0e61157af4a1816db66aa397687fe4e8d7ed4b90e958f5ebfbee9335c",
+    "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts": "4876dd00fd35a0be063e9f1e19438953e3f674c0ff11aeb6e5f48c4f84917be8",
+    "apps/server/src/serverSettings.ts": "ffa64a6b73a63028fecae8a420557332b0f5fe97b4bf805fed38be365242206c",
     "apps/web/src/environments/primary/auth.ts": "e44671f0955e17caf773e1895f4938db8d002f6e69767876c1bd5422bc2e47ad",
     "apps/desktop/src/app/DesktopConnectionCatalogStore.ts": "c6a2d7fb3890b5855887ba1210ce9d74932b4bac251cfefece8226ee8e330847",
     "apps/desktop/src/ssh/DesktopSshEnvironment.ts": "6243550d30249c54819ac3bf8e7ca76615df2f6722a74c330f40aac900a2fbfd",
+    "packages/ssh/src/tunnel.ts": "1f6baddc071272278b5d79f81b77ee5225c1cd990497814ab3a922a6e6663754",
     "apps/desktop/src/app/DesktopClerk.ts": "8e8ae5978c986b6b81da79fb0a7ca6b8404f33f68a16aa41ce06e86fc95769f8",
     "apps/desktop/src/app/DesktopApp.ts": "fd2c3282897b024679067c93b11b6071775649e0f9c19e6322c4d21cb8e18591",
     "apps/desktop/src/window/DesktopWindow.ts": "55fc828844c0da40156486903fce05b1256036c02f8c2ddf3b1479f1de2af963",
@@ -358,6 +362,16 @@
     "apps/desktop/src/app/DesktopStartupRecovery.ts": "6f5e45106881bae577bc5db83a1b16e0f95e10cdd1dfc3c9243b80adb3255bdc",
     "packages/contracts/src/managedPolicy.ts": "f150d113061d26144bed41618041ad497e75b16c4091e32ce532ebcda17e3d3a",
     "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx": "8f1fef50cea68a9db8d5ac452bd65c6d4ad164ffbb4e09ca691eec46f42327b4",
-    "apps/web/src/components/settings/ThemeImportDialog.tsx": "27a63fe98813f1ecda9c02fb500a28d96e61cfdb5c62b9080dc22a3032a79d54"
+    "apps/web/src/components/settings/ThemeImportDialog.tsx": "27a63fe98813f1ecda9c02fb500a28d96e61cfdb5c62b9080dc22a3032a79d54",
+    "packages/client-runtime/src/state/projectGrouping.ts": "9c4c13d201ab4c9e8b997e7a1a66e26c6b9c8be4e7187bf5f26e332b19166c5d",
+    "apps/web/src/hooks/useOpenLocalWorkspace.ts": "fdc55f76943df2e61fcce468d6d6dcad5ad19105b99dab4c2c369d1107fe7e7e",
+    "apps/web/src/components/AddProjectToMachineDialog.tsx": "ab8f927fd0ae2effebcc323dc310e681c0ba02926b86a39aac4656e83bf21140",
+    "apps/web/src/lib/moveDraftToProject.ts": "a572d73f1b2b8051dd78cb4cdbd67eaebc2b072bd09336f1024dcec445267914",
+    "apps/web/src/components/settings/ProjectSettingsPanel.tsx": "f9f42d9cdc8e694f94141e2ff101f344205f181c297538089ee347731c1b764d",
+    "apps/web/src/components/settings/useSettingsProjectGroups.ts": "edcc1ea436ccfa44ea6cae75e4822a53aaffc65d2a478277a12e4f572ab6a1cc",
+    "apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx": "7ae2e309c242445aeae1ea0e908345d711919d123dd5ba2ac5bd8f48a5419ce3",
+    "apps/web/src/hooks/useLogicalProjectEnvironments.ts": "96f56b7a4459464d93fcc368c8b4ccc5eaad55458f0e5dc41c69b84f57a287fd",
+    "apps/web/src/components/BranchToolbarEnvironmentSelector.tsx": "3bf4fdda2d687e19b6793f943d0f237cf1e1544effd8f11d7dd0993f8fc8cd0e",
+    "apps/web/src/components/BranchToolbarEnvironmentSelector.browser.test.tsx": "343676d8f695c282338f57428fa933392faf4530a79651358c1c627c4e165da7"
   }
 }

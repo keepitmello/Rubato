@@ -192,12 +192,12 @@ export function chatPrompt(
   store: Pick<MemoryStoreSummary, "store" | "repo">,
   about: { readonly file?: string; readonly run?: Pick<DreamRunDetail, "runId" | "sources"> } = {},
 ): string {
-  const lines = [`About the \`${store.store}\` memory (\`${store.repo}\`). Change it with the memory tools, so every edit is committed with its reason.`];
+  const lines = [`About the \`${store.store}\` memory${store.repo ? ` (\`${store.repo}\`)` : ""}. Change it with the memory tools, so every edit is committed with its reason.`];
   if (about.file) lines.push(`- The file: \`${about.file}\``);
   if (about.run) {
     lines.push(`- The dream run \`${about.run.runId}\``);
     if (about.run.sources.report) lines.push(`- Its report: ${about.run.sources.report}`);
-    if (about.run.sources.range)
+    if (store.repo && about.run.sources.range)
       lines.push(`- What it changed: \`git -C ${store.repo} diff ${about.run.sources.range.base} ${about.run.sources.range.head}\``);
   }
   return `${lines.join("\n")}\n\n`;

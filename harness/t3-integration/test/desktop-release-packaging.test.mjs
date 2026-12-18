@@ -32,6 +32,7 @@ import {
   normalizeAsarHeaderLinks,
   sanitizeBuilderEnv,
   stampReleasePackageJsons,
+  wslRuntimeResources,
 } from "../packaging/build-desktop-release.mjs";
 import {
   desktopReleaseEdits,
@@ -808,7 +809,7 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
     for (const pkg of ["harness/pi-server", "harness/companion/call-agent"]) {
       const re = new RegExp(`npm install --prefix ${pkg.replace(/\//g, "\\/")}[^\\n]+`, "g");
       const matches = text.match(re) ?? [];
-      assert.equal(matches.length, 2, `${label} should install ${pkg} on both macOS and Windows`);
+      assert.equal(matches.length, text === yml ? 3 : 2, `${label} should install ${pkg} for each runtime`);
       for (const cmd of matches) {
         assert.ok(cmd.includes("--prefer-online"), `${label} ${pkg} install must use --prefer-online: ${cmd}`);
       }
@@ -1266,4 +1267,18 @@ test("Windows single-archive builder config ships only rubato-bundle.tar.zst + r
     false,
     "macOS build must stay unpacked for codesign --deep and notarization",
   );
+});
+
+
+test("WSL runtime resources ship as a checked pair, never a bare or mismatched server", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "wsl-payload-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const name = "wsl-runtime.tar.gz";
+  const archive = path.join(dir, name);
+  await writeFile(archive, "runtime");
+  await assert.rejects(wslRuntimeResources(dir), /ENOENT/);
+  await writeFile(`${archive}.sha256`, createHash("sha256").update("runtime").digest("hex") + "\n");
+  assert.deepEqual((await wslRuntimeResources(dir)).map(resource => resource.to), [name, `${name}.sha256`]);
+  await writeFile(archive, "broken");
+  await assert.rejects(wslRuntimeResources(dir), /SHA-256 mismatch/);
 });

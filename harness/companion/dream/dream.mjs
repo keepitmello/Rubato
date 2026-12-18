@@ -40,6 +40,7 @@ import { usesProductTexts } from '../registry.mjs';
 import { REPLY_TOOL, SAY_TOOL, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { recordComponentHealth } from '../health.mjs';
 import { resolveMsearchExec } from '../../msearch/msearch.mjs';
+import { requestSharedMemory, shareRoute } from '../../msearch/src/authority.mjs';
 
 /** Re-indexes Segno's memory for its search (home.mjs searchSegnoMemory); the engine's service passes it. */
 export const reindexSegnoMemory = (env) => searchSegnoMemory('', { index: true, env });
@@ -595,7 +596,8 @@ function describe(entry, outcomes) {
  * The terms the dream noticed in the user's own words (dream.md, after the dream) go to the shared
  * user memory's inbox (`<memory root>/agents/user.shared/runtime/inbox/<companion>-<run>.json`), in
  * the shape a project dream's observations take; the user dream keeps them in its dictation
- * vocabulary (packages/rubato-runtime src/user-memory). Returns how many went, or 0.
+ * vocabulary (packages/rubato-runtime src/user-memory). The local write stays synchronous;
+ * a shared write resolves only after the host has received it.
  */
 export function forwardDictationTerms(file, { env = process.env, runId, at = new Date() } = {}) {
   const text = readText(file);
@@ -613,7 +615,14 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
     if (found.length >= 30) break;
   }
   if (!found.length) return 0;
-  const root = env.RUBATO_MEMORY_HOME?.trim() ? path.resolve(env.RUBATO_MEMORY_HOME) : path.join(env.HOME || homedir(), '.rubato', 'memory');
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const root = env.RUBATO_MEMORY_HOME?.trim() ? path.resolve(home, env.RUBATO_MEMORY_HOME) : path.join(home, '.rubato', 'memory');
+  if (shareRoute(root, root)?.mode === 'client') {
+    // Only vocabulary leaves the companion. Not the quote from its conversation,
+    // profile name, run path, resident memory, private journal or any of its files.
+    return requestSharedMemory(root, root, { op: 'dream-terms', terms: found.map(({ term }) => ({ term })) })
+      .then(result => result.count);
+  }
   const inbox = path.join(root, 'agents', 'user.shared', 'runtime', 'inbox');
   mkdirSync(inbox, { recursive: true, mode: 0o700 });
   writeFileSync(path.join(inbox, `${companion}-${runId}.json`), JSON.stringify(found, null, 2) + '\n', { mode: 0o600 });
@@ -1182,7 +1191,15 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // failed compaction instead: the night counts, the piece stays as it was, and the run says why.
     // A file the dream wrote but the home could not take (locked) is not done either.
     const locked = guarded.filter((item) => String(item.reason).startsWith('locked')).map((item) => item.path);
-    const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0;
+    let terms = 0, sharedError;
+    try {
+      terms = await forwardDictationTerms(path.join(outDir, 'dictation-terms.jsonl'), { env, runId, at });
+    } catch (error) {
+      // Private work is home, but leave this input unread for the next dream.
+      // Never substitute a local user inbox for the selected host.
+      sharedError = String(error?.message ?? error);
+    }
+    const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0 || Boolean(sharedError);
     if (!held) advance(env, { at, plan, blocks, result, transcript: plan.transcriptFor === 'selfReview' ? transcript : undefined });
     if (applied.includes(resident)) ratchetResident(env, home, snapped.residentBefore ?? undefined);
     if (existsSync(checksFile) && ![...conflicts, ...refused, ...locked].includes(plan.layout.held)) {
@@ -1195,11 +1212,10 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
     const searchHealth = plan.sunday ? weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env) : undefined;
     if (searchHealth) writeJson(paths.state, { ...readDreamState(env), weeklySearch: { at: localIso(at), ...searchHealth } });
-    // The user's words for dictation go to the shared user memory's inbox, which the user dream takes.
-    const terms = forwardDictationTerms(path.join(outDir, 'dictation-terms.jsonl'), { env, runId, at });
     appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
       .filter(Boolean).join('\n'), runId);
-    record = { ...base, status: partial ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
+    record = { ...base, status: partial || held ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
+      ...(sharedError ? { reason: sharedError } : {}),
       ...(refused.length ? { refused } : {}), ...(conflicts.length ? { conflicts } : {}), ...(guarded.length ? { guarded } : {}),
       ...(held ? { watermarks: 'held' } : {}), ...(index === undefined ? {} : { index }), ...(searchHealth ? { searchHealth } : {}),
       ...(terms ? { dictationTerms: terms } : {}),

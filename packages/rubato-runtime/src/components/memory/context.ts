@@ -12,6 +12,8 @@ export interface MemoryIdentityContext {
   readonly root?: string
   /** True for the home-directory store. */
   readonly home?: boolean
+  /** True when this binding came from a remote shared-client project grant, never a local store. */
+  readonly remoteShared?: boolean
 }
 
 export function createMemoryIdentityContext(input: {
@@ -20,6 +22,7 @@ export function createMemoryIdentityContext(input: {
   readonly binding: MemorySessionBinding
   readonly root?: string
   readonly home?: boolean
+  readonly remoteShared?: boolean
 }): MemoryIdentityContext {
   return {
     identity: input.identity,
@@ -27,6 +30,7 @@ export function createMemoryIdentityContext(input: {
     binding: input.binding,
     ...(input.root === undefined ? {} : { root: input.root }),
     ...(input.home === true ? { home: true } : {}),
+    ...(input.remoteShared === true ? { remoteShared: true } : {}),
   }
 }
 
