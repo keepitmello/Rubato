@@ -302,7 +302,7 @@ function StoreDetail({
           <span>Daily dream</span>
           <Muted>Once a day it reads the new sessions and tidies this memory.</Muted>
         </MemoryRow>
-        <MemoryRow
+        {!store.shared && <MemoryRow
           actions={
             <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
               <Trash2Icon className="size-3" />
@@ -312,7 +312,7 @@ function StoreDetail({
         >
           <span>Delete this memory</span>
           <Muted>A backup copy is saved before deleting.</Muted>
-        </MemoryRow>
+        </MemoryRow>}
       </MemoryCard>
     </>
   );
@@ -341,7 +341,7 @@ function QuestionDetail({
     const ok = await confirmAction(`Delete ${entry.path} from ${store.store}? The deletion is committed, so the history keeps the old version.`, true);
     if (!ok) return;
     try {
-      await rubatoMemory.deleteFile(data.environmentId, store.store, entry.path);
+      await rubatoMemory.deleteFile(data.environmentId, store.store, entry.path, entry.revision);
       toastManager.add({ type: "success", title: `Deleted ${entry.path}` });
       onDeleted();
     } catch (cause) {

@@ -1,8 +1,10 @@
 // 검색 명령: 인자 읽기 → 색인 따라잡기 → 범위 정하기 → 원문·영어로 찾기 → 합의 기록 → 출력.
 
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
 
 import { createAiClient } from './ai.mjs';
+import { requestSharedMemory, shareRoute } from './authority.mjs';
 import { cpSlice } from './chunk.mjs';
 import { loadConfig, statePath } from './config.mjs';
 import { isStale, runIndex } from './indexer.mjs';
@@ -210,9 +212,133 @@ export async function ensureIndexFresh({ config, store, ai, stderr, quiet = true
   return true;
 }
 
+/** List currently indexed scopes in the local store (auto-indexing if stale). */
+export async function listLocalIndexedScopes({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const config = loadConfig(env);
+  const store = await openStore(config);
+  try {
+    const ai = createAiClient(config, { fetchImpl });
+    const warnings = [];
+    await ensureIndexFresh({
+      config,
+      store,
+      ai,
+      stderr: { write: (line) => warnings.push(String(line).trim()) },
+      quiet: true,
+    });
+    return {
+      scopes: store.indexedScopes(),
+      ...(warnings.filter(Boolean).length ? { warning: warnings.filter(Boolean).join('\n') } : {}),
+    };
+  } finally {
+    store.close();
+  }
+}
+
+/**
+ * Run a local msearch query restricted to `scopes` (Set<string> | null) and return sanitized
+ * structured items plus rendered text. Used by both the CLI and host authority dispatch.
+ */
+export async function executeLocalSearch({
+  query,
+  scopes,
+  limit,
+  json = false,
+  includeIntents = false,
+  cwd = process.cwd(),
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  notice = null,
+  caller = 'cli',
+}) {
+  const config = loadConfig(env);
+  const effectiveLimit = Number.isInteger(limit) && limit >= 0 ? limit : config.returnK;
+  const store = await openStore(config);
+  try {
+    const ai = createAiClient(config, { fetchImpl });
+    const warnings = [];
+    await ensureIndexFresh({
+      config,
+      store,
+      ai,
+      stderr: { write: (line) => warnings.push(String(line).trim()) },
+      quiet: true,
+    });
+    const indexedScopes = store.indexedScopes();
+    const context = createSearchContext({ config, store, ai });
+    const english = englishQuery(query, {
+      env,
+      cachePath: statePath(config, 'query-translations.json'),
+      translate: (text, model) => ai.translate(text, model),
+    });
+    void context.queryVector(query);
+    const intentScope = includeIntents ? projectScope(scopes) : '';
+    const [memories, intents] = await Promise.all([
+      searchResults(context, query, english, effectiveLimit, scopes),
+      !includeIntents || json || intentScope === '' ? [] : searchIntentsAnyLanguage(context, query, english, intentScope),
+    ]);
+    const filtered = scopeFilter(memories, scopes);
+    logRecall(config, query, filtered, caller);
+    const warning = warnings.filter(Boolean).join('\n') || undefined;
+    if (!filtered.length) {
+      const empty = notice === null ? 'NO RELEVANT MEMORY' : `NO RELEVANT MEMORY\n\n${SCOPE_NOTICES[notice]}`;
+      return {
+        text: includeIntents ? intent.render(empty, intents, cwd) : empty,
+        items: [],
+        intents,
+        indexedScopes,
+        notice,
+        ...(warning ? { warning } : {}),
+      };
+    }
+    const answered = answerSymptomHits(filtered, config.memoryRoot);
+    const items = JSON.parse(jsonContext(answered));
+    let rendered = formatContext(answered, true);
+    if (notice !== null) rendered = `${rendered}\n\n${SCOPE_NOTICES[notice]}`;
+    return {
+      text: includeIntents ? intent.render(rendered, intents, cwd) : rendered,
+      items,
+      intents,
+      indexedScopes,
+      notice,
+      ...(warning ? { warning } : {}),
+    };
+  } finally {
+    store.close();
+  }
+}
+
+function writeRemoteSearchOutput(res, { json, stdout, stderr }) {
+  if (typeof res?.warning === 'string' && res.warning.trim()) stderr.write(`${res.warning.trim()}\n`);
+  if (json) {
+    const items = Array.isArray(res?.items) ? res.items : [];
+    stdout.write(`${JSON.stringify(items, null, 2)}\n`);
+    return;
+  }
+  const text = typeof res?.text === 'string' && res.text.trim() ? res.text : 'NO RELEVANT MEMORY';
+  stdout.write(`${text}\n`);
+}
+
+function mergeClientItems(localItems, remoteItems, limit) {
+  const byPath = new Map();
+  for (const item of [...localItems, ...remoteItems]) {
+    if (!item || typeof item !== 'object') continue;
+    const rel = String(item.rel_path ?? '');
+    if (!rel) continue;
+    const score = Number(item.score ?? item.rank_score ?? 0);
+    const prev = byPath.get(rel);
+    if (!prev || score > Number(prev.score ?? prev.rank_score ?? 0)) {
+      byPath.set(rel, item);
+    }
+  }
+  const sorted = [...byPath.values()].sort((a, b) => Number(b.score ?? b.rank_score ?? 0) - Number(a.score ?? a.rank_score ?? 0));
+  return limit >= 0 ? sorted.slice(0, limit) : sorted;
+}
+
 /** `msearch [query]` 한 번. 종료 코드를 돌린다. */
 export async function runSearchCli(argv, {
   env = process.env, cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, fetchImpl = globalThis.fetch,
+  shareRouteImpl = shareRoute, requestSharedMemoryImpl = requestSharedMemory,
 } = {}) {
   const config = loadConfig(env);
   let args;
@@ -223,10 +349,208 @@ export async function runSearchCli(argv, {
     stderr.write(`${USAGE}\nmsearch: error: ${error.message}\n`);
     return 2;
   }
+
+  let route;
+  try {
+    route = shareRouteImpl(config.sharingRoot, cwd);
+  } catch (error) {
+    stderr.write(`msearch: ${error?.message ?? error}\n`);
+    return 1;
+  }
+
+  if (route?.mode === 'client') {
+    const localRaw = route.project ? null : resolveStore(cwd, config.memoryRoot, config.home);
+    const localProject = localRaw && localRaw !== USER_STORE ? localRaw : null;
+
+    if (args.listScopes) {
+      let remote;
+      try {
+        remote = await requestSharedMemoryImpl(config.sharingRoot, cwd, { op: 'search', listScopes: true });
+      } catch (error) {
+        stderr.write(`msearch: ${error?.message ?? error}\n`);
+        return 1;
+      }
+      const remoteScopes = Array.isArray(remote?.scopes) ? remote.scopes.filter((s) => typeof s === 'string') : [];
+      let scopes;
+      let here;
+      if (route.project) {
+        const allowed = new Set([route.project, USER_STORE]);
+        scopes = remoteScopes.filter((s) => allowed.has(s));
+        here = route.project;
+      } else {
+        let localHasProject = false;
+        if (localProject) {
+          const localListed = await listLocalIndexedScopes({ env, fetchImpl });
+          localHasProject = localListed.scopes.includes(localProject);
+        }
+        scopes = [...new Set([
+          ...(localHasProject && localProject ? [localProject] : []),
+          ...remoteScopes.filter((s) => s === USER_STORE),
+        ])].sort();
+        here = localProject;
+      }
+      if (!scopes.length) {
+        stdout.write('(색인된 저장소 없음 — msearch --index 를 먼저)\n');
+        return 1;
+      }
+      for (const scope of scopes) {
+        const note = scope === USER_STORE ? '  (사용자에 대한 기억, 기본 검색에 늘 포함)' : '';
+        stdout.write(`${scope === here ? '* ' : '  '}${scope}${note}\n`);
+      }
+      return 0;
+    }
+
+    const query = args.query.join(' ').trim();
+    if (!query) {
+      stderr.write('query is required\n');
+      return 2;
+    }
+
+    // Linked client project: route all allowed searches to the host.
+    if (route.project) {
+      if (args.scope && args.scope !== USER_STORE && args.scope !== route.project) {
+        stderr.write(`msearch: access denied: store '${args.scope}' is not granted for this shared memory session\n`);
+        return 1;
+      }
+      let remote;
+      try {
+        remote = await requestSharedMemoryImpl(config.sharingRoot, cwd, {
+          op: 'search',
+          query,
+          scope: args.user ? 'user' : args.all ? 'all' : 'project',
+          limit: args.limit,
+          json: args.json,
+          ...(args.scope ? { scopeId: args.scope } : {}),
+        });
+      } catch (error) {
+        stderr.write(`msearch: ${error?.message ?? error}\n`);
+        return 1;
+      }
+      writeRemoteSearchOutput(remote, { json: args.json, stdout, stderr });
+      return 0;
+    }
+
+    // Unlinked client project: user.shared comes from the host; local project stays local;
+    // unrelated projects (local or host) are never searched or leaked, even with -a.
+    if (args.scope) {
+      if (args.scope === USER_STORE) {
+        let remote;
+        try {
+          remote = await requestSharedMemoryImpl(config.sharingRoot, cwd, {
+            op: 'search',
+            query,
+            scope: 'user',
+            scopeId: USER_STORE,
+            limit: args.limit,
+            json: args.json,
+          });
+        } catch (error) {
+          stderr.write(`msearch: ${error?.message ?? error}\n`);
+          return 1;
+        }
+        writeRemoteSearchOutput(remote, { json: args.json, stdout, stderr });
+        return 0;
+      }
+      if (localProject && args.scope === localProject) {
+        const localRes = await executeLocalSearch({
+          query,
+          scopes: new Set([localProject]),
+          limit: args.limit,
+          json: args.json,
+          includeIntents: !args.json,
+          cwd,
+          env,
+          fetchImpl,
+        });
+        writeRemoteSearchOutput(localRes, { json: args.json, stdout, stderr });
+        return 0;
+      }
+      stderr.write(`msearch: access denied: store '${args.scope}' is not granted for this folder\n`);
+      return 1;
+    }
+
+    if (args.user) {
+      let remote;
+      try {
+        remote = await requestSharedMemoryImpl(config.sharingRoot, cwd, {
+          op: 'search',
+          query,
+          scope: 'user',
+          limit: args.limit,
+          json: args.json,
+        });
+      } catch (error) {
+        stderr.write(`msearch: ${error?.message ?? error}\n`);
+        return 1;
+      }
+      writeRemoteSearchOutput(remote, { json: args.json, stdout, stderr });
+      return 0;
+    }
+
+    // Unlinked default or -a: host user.shared (mandatory — no fallback on failure) + local project only.
+    let remote;
+    try {
+      remote = await requestSharedMemoryImpl(config.sharingRoot, cwd, {
+        op: 'search',
+        query,
+        scope: 'user',
+        limit: args.limit,
+        json: args.json,
+      });
+    } catch (error) {
+      stderr.write(`msearch: ${error?.message ?? error}\n`);
+      return 1;
+    }
+    const remoteItems = scopeFilter(Array.isArray(remote?.items) ? remote.items : [], new Set([USER_STORE]));
+    if (typeof remote?.warning === 'string' && remote.warning.trim()) stderr.write(`${remote.warning.trim()}\n`);
+
+    if (!localProject) {
+      if (args.json) {
+        stdout.write(`${JSON.stringify(remoteItems, null, 2)}\n`);
+        return 0;
+      }
+      const notice = args.all ? null : NO_STORE;
+      let rendered = remoteItems.length ? formatContext(remoteItems, true) : 'NO RELEVANT MEMORY';
+      if (notice !== null) rendered = `${rendered}\n\n${SCOPE_NOTICES[notice]}`;
+      stdout.write(`${rendered}\n`);
+      return 0;
+    }
+
+    const hasLocalStoreDir = existsSync(path.join(config.memoryRoot, localProject));
+    const localRes = hasLocalStoreDir
+      ? await executeLocalSearch({
+          query,
+          scopes: new Set([localProject]),
+          limit: args.limit,
+          json: args.json,
+          includeIntents: !args.json,
+          cwd,
+          env,
+          fetchImpl,
+        })
+      : { items: [], intents: [], indexedScopes: [], warning: undefined };
+    if (localRes.warning) stderr.write(`${localRes.warning}\n`);
+    const merged = mergeClientItems(
+      scopeFilter(localRes.items, new Set([localProject])),
+      remoteItems,
+      args.limit,
+    );
+    if (args.json) {
+      stdout.write(`${JSON.stringify(merged, null, 2)}\n`);
+      return 0;
+    }
+    const notice = args.all || localRes.indexedScopes.includes(localProject) ? null : EMPTY_PROJECT;
+    let rendered = merged.length ? formatContext(merged, true) : 'NO RELEVANT MEMORY';
+    if (notice !== null) rendered = `${rendered}\n\n${SCOPE_NOTICES[notice]}`;
+    stdout.write(`${intent.render(rendered, localRes.intents, cwd)}\n`);
+    return 0;
+  }
+
   const store = await openStore(config);
   try {
     const ai = createAiClient(config, { fetchImpl });
-    const current = () => resolveStore(cwd, config.memoryRoot, config.home);
+    // Host mode never routes back to clients; mapped host roots (including non-git) bind directly.
+    const current = () => (route?.mode === 'host' && route.project ? route.project : resolveStore(cwd, config.memoryRoot, config.home));
     if (args.listScopes) {
       const scopes = store.indexedScopes();
       if (!scopes.length) {

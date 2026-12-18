@@ -8,6 +8,7 @@ import {
   MemoryPatchParseError,
   MemoryToolError,
   USER_STORE_ID,
+  buildIdentityPaths,
   runMemoryApplyPatch,
   runMemoryTool,
   userStorePaths,
@@ -17,6 +18,15 @@ import {
 import { Type, type Static, type TSchema } from "typebox"
 
 import { prepareMemoryEngineSession } from "./engine-session"
+import {
+  MemoryAuthorityError,
+  getShareRoute,
+  normalizePatchForRemoteMemoryTool,
+  normalizePathForRemoteMemoryTool,
+  sendAuthorityOperation,
+  shouldRouteToHost,
+  type AuthorityTransport,
+} from "./shared-authority"
 
 import type { SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
@@ -25,6 +35,7 @@ import {
   MEMORY_APPLY_PATCH_DESCRIPTION,
   MEMORY_APPLY_PATCH_TOOL_NAME,
   MEMORY_MCP_SERVER_NAME,
+  MEMORY_SHARED_SESSION_CHANGED_MESSAGE,
   MEMORY_TOOL_DESCRIPTION,
   MEMORY_TOOL_NAME,
   MEMORY_UNBOUND_MESSAGE,
@@ -88,6 +99,10 @@ export type MemoryToolDefinition<TParams extends TSchema> = Omit<ToolDefinition<
 export interface MemoryToolsOptions {
   /** Memory root directory; enables scope="user" even in sessions without a bound project store. */
   readonly memoryRoot?: string
+  /** Working directory for shared-memory route resolution. */
+  readonly resolveCwd?: () => string
+  /** Optional authority transport overrides for tests. */
+  readonly transport?: AuthorityTransport
   /** Writer-lock wait budget before contention is reported; defaults to 5000ms. */
   readonly lockWaitTimeoutMs?: number
   /** Writer-lock retry cadence while waiting; defaults to the memory-core default (25ms). */
@@ -159,7 +174,58 @@ function createMemoryTool(
     execute: async (_toolCallId, params) => {
       const context = resolveContext()
       const { scope, ...toolParams } = params
-      const target = resolveEngineTarget(scope, context, options)
+      const requestedScope: "project" | "user" = scope === "user" ? "user" : "project"
+      const memoryRoot = resolveEffectiveMemoryRoot(context, options)
+      const cwd = options.resolveCwd?.() ?? context?.root ?? process.cwd()
+
+      let route
+      if (memoryRoot !== undefined) {
+        try {
+          route = getShareRoute(memoryRoot, cwd, options.transport)
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      if (memoryRoot !== undefined && shouldRouteToHost(route, requestedScope)) {
+        if (requestedScope === "project" && context?.remoteShared === true && route?.project !== context.identity) {
+          return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_SHARED_SESSION_CHANGED_MESSAGE}`)
+        }
+        try {
+          const targetStore = requestedScope === "user" ? USER_STORE_ID : route?.project
+          if (!targetStore) return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
+          const provenance = readToolProvenance(toolParams)
+          const operation: Record<string, unknown> = {
+            op: "memory",
+            command: toolParams.command,
+            reason: toolParams.reason,
+            scope: requestedScope,
+            ...(toolParams.file_path === undefined ? {} : { file_path: normalizePathForRemoteMemoryTool(toolParams.file_path, memoryRoot, targetStore) }),
+            ...(toolParams.old_path === undefined ? {} : { old_path: normalizePathForRemoteMemoryTool(toolParams.old_path, memoryRoot, targetStore) }),
+            ...(toolParams.new_path === undefined ? {} : { new_path: normalizePathForRemoteMemoryTool(toolParams.new_path, memoryRoot, targetStore) }),
+            ...(toolParams.old_string === undefined ? {} : { old_string: toolParams.old_string }),
+            ...(toolParams.new_string === undefined ? {} : { new_string: toolParams.new_string }),
+            ...(toolParams.insert_line === undefined ? {} : { insert_line: toolParams.insert_line }),
+            ...(toolParams.insert_text === undefined ? {} : { insert_text: toolParams.insert_text }),
+            ...(toolParams.description === undefined ? {} : { description: toolParams.description }),
+            ...(toolParams.file_text === undefined ? {} : { file_text: toolParams.file_text }),
+            ...(provenance === undefined ? {} : { sessionId: provenance.sessionId }),
+          }
+          const raw = await sendAuthorityOperation(memoryRoot, cwd, operation, options.transport)
+          const remote = parseRemoteWriteResult(raw)
+          if (remote.commit !== undefined) options.onCommit?.(remote.commit)
+          return okResult(remote.message)
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      // Do not switch to a local store if the project was unlinked mid-session.
+      if (context?.remoteShared === true) {
+        return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_SHARED_SESSION_CHANGED_MESSAGE}`)
+      }
+
+      const target = resolveEngineTarget(scope, context, options, route?.mode === "host" ? route.project : undefined)
       if (target === undefined) return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
       try {
         const { repo, lock, author } = await prepareEngine(target, options)
@@ -197,7 +263,54 @@ function createMemoryApplyPatchTool(
     execute: async (_toolCallId, params) => {
       const context = resolveContext()
       const { scope, ...patchParams } = params
-      const target = resolveEngineTarget(scope, context, options)
+      const requestedScope: "project" | "user" = scope === "user" ? "user" : "project"
+      const memoryRoot = resolveEffectiveMemoryRoot(context, options)
+      const cwd = options.resolveCwd?.() ?? context?.root ?? process.cwd()
+
+      let route
+      if (memoryRoot !== undefined) {
+        try {
+          route = getShareRoute(memoryRoot, cwd, options.transport)
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      if (memoryRoot !== undefined && shouldRouteToHost(route, requestedScope)) {
+        if (requestedScope === "project" && context?.remoteShared === true && route?.project !== context.identity) {
+          return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_SHARED_SESSION_CHANGED_MESSAGE}`)
+        }
+        try {
+          const targetStore = requestedScope === "user" ? USER_STORE_ID : route?.project
+          if (!targetStore) return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
+          const provenance = readToolProvenance(patchParams)
+          const normalizedInput = normalizePatchForRemoteMemoryTool(patchParams.input, memoryRoot, targetStore)
+          const raw = await sendAuthorityOperation(
+            memoryRoot,
+            cwd,
+            {
+              op: "patch",
+              reason: patchParams.reason,
+              input: normalizedInput,
+              scope: requestedScope,
+              ...(provenance === undefined ? {} : { sessionId: provenance.sessionId }),
+            },
+            options.transport,
+          )
+          const remote = parseRemoteWriteResult(raw)
+          if (remote.commit !== undefined) options.onCommit?.(remote.commit)
+          return okResult(remote.message)
+        } catch (error) {
+          return errorResult(error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      // Do not switch to a local store if the project was unlinked mid-session.
+      if (context?.remoteShared === true) {
+        return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_SHARED_SESSION_CHANGED_MESSAGE}`)
+      }
+
+      const target = resolveEngineTarget(scope, context, options, route?.mode === "host" ? route.project : undefined)
       if (target === undefined) return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
       try {
         const { repo, lock, author } = await prepareEngine(target, options)
@@ -225,23 +338,49 @@ function createMemoryApplyPatchTool(
 
 type EngineTarget =
   | { readonly kind: "project"; readonly context: MemoryIdentityContext }
+  | { readonly kind: "host-project"; readonly memoryRoot: string; readonly identity: string; readonly root?: string }
   | { readonly kind: "user"; readonly memoryRoot: string }
+
+function resolveEffectiveMemoryRoot(
+  context: MemoryIdentityContext | undefined,
+  options: MemoryToolsOptions,
+): string | undefined {
+  return options.memoryRoot ?? (context === undefined ? undefined : dirname(dirname(context.identityPaths.root)))
+}
 
 function resolveEngineTarget(
   scope: "project" | "user" | undefined,
   context: MemoryIdentityContext | undefined,
   options: MemoryToolsOptions,
+  hostMappedProject?: string,
 ): EngineTarget | undefined {
   if (scope === "user") {
-    const memoryRoot = options.memoryRoot ?? (context === undefined ? undefined : dirname(dirname(context.identityPaths.root)))
+    const memoryRoot = resolveEffectiveMemoryRoot(context, options)
     return memoryRoot === undefined ? undefined : { kind: "user", memoryRoot }
   }
-  return context === undefined ? undefined : { kind: "project", context }
+  // Host mapped project always wins over a stale local session context.
+  if (hostMappedProject !== undefined) {
+    const memoryRoot = resolveEffectiveMemoryRoot(context, options)
+    if (memoryRoot !== undefined) {
+      if (context !== undefined && !context.remoteShared && context.identity === hostMappedProject) {
+        return { kind: "project", context }
+      }
+      return { kind: "host-project", memoryRoot, identity: hostMappedProject, root: options.resolveCwd?.() }
+    }
+  }
+  if (context !== undefined && !context.remoteShared) return { kind: "project", context }
+  return undefined
 }
 
 async function prepareEngine(target: EngineTarget, options: MemoryToolsOptions) {
   if (target.kind === "user") {
     return prepareMemoryEngineSession(USER_STORE_ID, userStorePaths(target.memoryRoot), options)
+  }
+  if (target.kind === "host-project") {
+    return prepareMemoryEngineSession(target.identity, buildIdentityPaths(target.memoryRoot, target.identity), {
+      ...options,
+      origin: target.root === undefined ? {} : { root: target.root, home: false },
+    })
   }
   return prepareMemoryEngineSession(target.context.identity, target.context.identityPaths, {
     ...options,
@@ -250,6 +389,20 @@ async function prepareEngine(target: EngineTarget, options: MemoryToolsOptions) 
       home: target.context.home === true,
     },
   })
+}
+
+function parseRemoteWriteResult(value: unknown): { readonly message: string; readonly commit?: MemoryToolCommit } {
+  if (!isRecord(value) || typeof value.message !== "string") {
+    throw new MemoryAuthorityError("invalid shared memory write response")
+  }
+  let commit: MemoryToolCommit | undefined
+  if (isRecord(value.commit) && typeof value.commit.sha === "string" && typeof value.commit.subject === "string") {
+    const affectedPaths = Array.isArray(value.commit.affectedPaths)
+      ? value.commit.affectedPaths.filter((p): p is string => typeof p === "string")
+      : []
+    commit = { sha: value.commit.sha, subject: value.commit.subject, affectedPaths }
+  }
+  return { message: value.message, ...(commit === undefined ? {} : { commit }) }
 }
 
 function readToolProvenance(value: unknown): MemoryToolProvenance | undefined {

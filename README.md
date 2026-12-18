@@ -109,6 +109,7 @@ Rubato가 왜 이렇게 일하는지 궁금하다면 아래 글에서 자세한 
   - [Chief of Staff와 세뇨](docs/philosophy/segno.md)
   - [가볍게 오래 쓰는 하네스](docs/philosophy/lightweight-harness.md)
 - [외부 컴패니언 연결 안내](docs/external-companion.md) — Meta Muse 등 MCP 에이전트를 루바토에 연결하는 방법
+- [여러 기기에서 같은 프로젝트로 작업하기](docs/work-locations.md) — 기존 폴더 연결, 새 대화의 작업 위치, 원래 메모리 이어 쓰기
 - [하네스 운영 가이드](harness/README.md) — 계정·권한·예약 작업·기억 상세 설정
 
 ## 로컬 소스 실행 (기여자용)

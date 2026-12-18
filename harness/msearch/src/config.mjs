@@ -147,7 +147,16 @@ export function readRubatoSearchConfig(home, env = process.env) {
 /** Every path and name msearch uses, resolved once from the environment. */
 export function loadConfig(env = process.env) {
   const home = homeOf(env);
-  const memoryRoot = path.resolve(expandUser(pick(env, 'MSEARCH_ROOT', 'ROO_MEMORY_ROOT', path.join(home, '.rubato', 'memory', 'agents')), home));
+  const explicitRoot = pick(env, 'MSEARCH_ROOT', 'ROO_MEMORY_ROOT', null);
+  const explicitMemoryHome = typeof env.RUBATO_MEMORY_HOME === 'string' && env.RUBATO_MEMORY_HOME.trim() !== ''
+    ? path.resolve(expandUser(env.RUBATO_MEMORY_HOME.trim(), home))
+    : null;
+  const memoryRoot = explicitRoot !== null
+    ? path.resolve(expandUser(explicitRoot, home))
+    : path.join(explicitMemoryHome ?? path.join(home, '.rubato', 'memory'), 'agents');
+  const sharingRoot = explicitRoot !== null
+    ? path.dirname(memoryRoot)
+    : (explicitMemoryHome ?? path.join(home, '.rubato', 'memory'));
   const stateDir = path.resolve(expandUser(pick(env, 'MSEARCH_STATE_DIR', 'ROO_STATE_DIR', path.join(path.dirname(memoryRoot), 'msearch-state')), home));
   const include = relativePaths(env, 'MSEARCH_INCLUDE');
   const channel = pick(env, 'MSEARCH_CHANNEL', 'ROO_MEMORY_CHANNEL', 'rubato');
@@ -161,6 +170,7 @@ export function loadConfig(env = process.env) {
     env,
     home,
     memoryRoot,
+    sharingRoot,
     stateDir,
     dbPath: path.resolve(expandUser(pick(env, 'MSEARCH_DB', null, path.join(stateDir, `msearch-${key}.sqlite`)), home)),
     include,

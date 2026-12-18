@@ -251,6 +251,18 @@ export interface CaptureResult {
   readonly candidates: number
 }
 
+/** The report of a job run, written by the runner from what each integration said. */
+export function captureReport(sessions: number, capture: CaptureResult): string {
+  return [
+    "## Summary",
+    `Read ${sessions} session(s); ${capture.candidates} candidate(s), ${capture.changed.length} record(s) written.`,
+    "## Changed",
+    ...capture.reportLines,
+    ...(capture.leftOut.length === 0 ? [] : ["## Left out", ...capture.leftOut.slice(0, 5).map((line) => `- ${line}`)]),
+    "",
+  ].join("\n")
+}
+
 export async function runCapture(options: CaptureOptions): Promise<CaptureResult> {
   let usage = NO_USAGE
   const attempts: DreamAttempt[] = []

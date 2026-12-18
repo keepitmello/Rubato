@@ -150,7 +150,7 @@ describe("stores are named only", () => {
   })
 
   test("#given an unnamed folder #when a memory call passes scope='user' #then the bridge injects user.shared provenance and commits to user.shared", async () => {
-    const { pi, session, memoryHome } = setup()
+    const { cwd, pi, session, memoryHome } = setup()
     await pi.dispatch("session_start", {}, session)
     const input: Record<string, unknown> = {
       command: "create",
@@ -167,6 +167,7 @@ describe("stores are named only", () => {
       sessionId: "session-1",
       identityId: USER_STORE_ID,
       repoPath: join(memoryHome, "agents", USER_STORE_ID, "repo"),
+      cwd,
       home: false,
     })
 

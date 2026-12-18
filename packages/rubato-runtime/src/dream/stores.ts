@@ -48,6 +48,8 @@ export interface StoreScan {
 /** Groups session files by the store their folder writes to. */
 export function scanStoreSessions(options: {
   readonly sessionsRoot: string
+  /** A linked project can also have conversation records in the AGY bridge directory. */
+  readonly bridge?: { readonly root: string; readonly stores: ReadonlySet<string> }
   readonly sinceMs: (store: string, sessionId: string) => number
   readonly resolveStore: StoreNameResolver
   /** Folders whose sessions belong to another dream (the companion's); they count for no store. */
@@ -57,13 +59,20 @@ export function scanStoreSessions(options: {
 }): StoreScan {
   const sessions = new Map<string, SessionFile[]>()
   const folders = new Map<string, Set<string>>()
-  for (const path of sessionFiles(options.sessionsRoot)) {
+  const seen = new Set<string>()
+  const bridge = options.bridge
+  const paths = sessionFiles(options.sessionsRoot)
+  const primary = paths.length
+  if (bridge) paths.push(...sessionFiles(bridge.root))
+  for (const [index, path] of paths.entries()) {
     const header = readSessionHeader(path)
     if (header === undefined) continue
     if (options.skipFolder?.(header.cwd) === true) continue
     if (options.skipSession?.(header.id) === true) continue
     const store = options.resolveStore(header.cwd)
     if (store === undefined) continue
+    if (index >= primary && (!bridge?.stores.has(store) || seen.has(header.id))) continue
+    seen.add(header.id)
     const known = folders.get(store) ?? new Set<string>()
     known.add(header.cwd)
     folders.set(store, known)

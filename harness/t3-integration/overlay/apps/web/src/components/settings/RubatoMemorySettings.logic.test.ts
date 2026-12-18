@@ -69,6 +69,7 @@ describe("chatPrompt", () => {
     const prompt = chatPrompt(store, { run });
     expect(prompt).toContain("/m/runs/dream-1/out/report.md");
     expect(prompt).toContain("git -C /m/agents/rubato/repo diff abc123 def456");
+    expect(chatPrompt({ store: "shared.rubato", repo: "" }, { run })).not.toContain("git -C");
   });
 });
 

@@ -1,5 +1,5 @@
 import { RubatoMemorySettingsSchema, type RubatoMemorySettings } from "@rubato/config-core"
-import { USER_STORE_ID, recordStoreRoot, resolveMemoryRoot, resolveProjectStore, userStorePaths } from "@rubato/memory-core"
+import { USER_STORE_ID, buildIdentityPaths, recordStoreRoot, resolveMemoryRoot, resolveProjectStore, userStorePaths } from "@rubato/memory-core"
 
 import type { ComponentContext, RubatoComponent, SenpiExtensionAPI } from "../../extension/types"
 import { loadSenpiRubatoConfig, type SenpiRubatoConfigResult } from "../config-resolution"
@@ -28,8 +28,11 @@ import {
   MEMORY_APPLY_PATCH_TOOL_NAME,
   MEMORY_MCP_APPLY_PATCH_TOOL_NAME,
   MEMORY_MCP_TOOL_NAME,
+  MEMORY_SHARED_SESSION_CHANGED_MESSAGE,
   MEMORY_TOOL_NAME,
 } from "./tool-metadata"
+import { registerMemoryReadTool } from "./read-tool"
+import { findMatchingProjectRoot, getShareRoute, type AuthorityTransport } from "./shared-authority"
 import { registerMemoryToolSurface } from "./tools"
 import { registerMemorySearchTool } from "./search-tool"
 import { isRecord, sessionIdFrom } from "./wiring-context"
@@ -46,6 +49,8 @@ export interface MemoryComponentOptions {
   readonly resolveCwd?: () => string
   /** Starts `rubato dream --due` in the background; tests inject a recorder. */
   readonly dreamLauncher?: DreamLauncher
+  /** Optional authority transport overrides for tests. */
+  readonly transport?: AuthorityTransport
 }
 
 type SessionUi = { notify(message: string, level: "error" | "warning"): void }
@@ -58,6 +63,7 @@ type SessionSurface = {
 type SessionState = {
   context?: MemoryIdentityContext
   resident?: ResidentSnapshot
+  startedInClientMode?: boolean
 }
 
 export { MEMORY_BINDING_CUSTOM_TYPE } from "./binding"
@@ -109,9 +115,21 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
       pi.registerEntryRenderer(RESIDENT_ENTRY_TYPE, renderMemoryBindingEntry)
 
       // Boot snapshot: tool registration must not re-read config.
-      registerMemoryToolSurface(pi, activeContext, { exposure: bootConfig.tool_exposure, memoryRoot })
+      registerMemoryToolSurface(pi, activeContext, {
+        exposure: bootConfig.tool_exposure,
+        memoryRoot,
+        resolveCwd,
+        ...(options.transport === undefined ? {} : { transport: options.transport }),
+      })
       // Search does not need a bound store: msearch falls back to the memory about the user.
       registerMemorySearchTool(pi, { env, resolveCwd })
+      registerMemoryReadTool(pi, activeContext, {
+        memoryRoot,
+        resolveCwd,
+        env,
+        ...(options.transport === undefined ? {} : { transport: options.transport }),
+        isClientSession: () => (activeSession === undefined ? false : sessions.get(activeSession)?.startedInClientMode === true),
+      })
       pi.on("tool_call", (payload, eventCtx) => {
         if (!isRecord(payload) || !isMemoryToolName(payload.toolName) || !isRecord(payload.input)) return
         const sessionId = sessionIdFrom(eventCtx)
@@ -119,16 +137,56 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
           delete payload.input.provenance
           return
         }
+        const callCwd = resolveCwd()
+        let share
+        try {
+          share = getShareRoute(memoryRoot, callCwd, options.transport)
+        } catch (error) {
+          // Fail closed when sharing metadata is unreadable/malformed: never fall back to local.
+          delete payload.input.provenance
+          return {
+            block: true,
+            reason: error instanceof Error ? error.message : String(error),
+          }
+        }
+        const state = sessions.get(sessionId)
+        const context = contextFor(eventCtx)
+        // A work location may have been removed or remapped mid-session.
+        if (state?.startedInClientMode === true && share?.mode !== "client") {
+          delete payload.input.provenance
+          return { block: true, reason: MEMORY_SHARED_SESSION_CHANGED_MESSAGE }
+        }
+        if (
+          payload.input.scope !== "user"
+          && context?.remoteShared === true
+          && (share?.mode !== "client" || share.project !== context.identity)
+        ) {
+          delete payload.input.provenance
+          return { block: true, reason: MEMORY_SHARED_SESSION_CHANGED_MESSAGE }
+        }
         if (payload.input.scope === "user") {
           payload.input.provenance = {
             sessionId,
             identityId: USER_STORE_ID,
             repoPath: userStorePaths(memoryRoot).repo,
+            cwd: callCwd,
+            home: false,
+            ...(state?.startedInClientMode === true ? { remoteShared: true } : {}),
+          }
+          return
+        }
+        // On host mode, a live mapped project always wins over a stale local session context.
+        if (share?.mode === "host" && share.project !== undefined) {
+          payload.input.provenance = {
+            sessionId,
+            identityId: share.project,
+            repoPath: buildIdentityPaths(memoryRoot, share.project).repo,
+            cwd: callCwd,
+            root: findMatchingProjectRoot(share, callCwd) ?? callCwd,
             home: false,
           }
           return
         }
-        const context = contextFor(eventCtx)
         if (context === undefined) {
           // Never trust model-supplied provenance: it would pick the store the write lands in.
           delete payload.input.provenance
@@ -138,11 +196,19 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
           sessionId,
           identityId: context.identity,
           repoPath: context.identityPaths.repo,
+          cwd: callCwd,
           ...(context.root === undefined ? {} : { root: context.root }),
           home: context.home === true,
+          ...(context.remoteShared === true ? { remoteShared: true } : {}),
         }
       })
-      registerMemoryGuard(pi, ctx, { getContext: contextFor, resolveCwd, env })
+      registerMemoryGuard(pi, ctx, {
+        getContext: contextFor,
+        resolveCwd,
+        env,
+        memoryRoot,
+        ...(options.transport === undefined ? {} : { transport: options.transport }),
+      })
       registerMemoryRepositoryCommand(pi, { contextForSession: (sessionId) => sessions.get(sessionId)?.context })
 
       pi.on("system_prompt", (payload, eventCtx) => {
@@ -173,7 +239,32 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
 
         // Named by config, by the git project root, or the home directory; anywhere else there is no
         // store. Binding creates nothing: the store directory appears with the first memory write.
-        const identity = resolveProjectStore(sessionConfig.agent, cwd, { env })
+        // When shared memory maps this folder (including non-git host or linked client folders),
+        // bind directly to the mapped store id.
+        // When sharing/authority.json is unreadable or malformed, fail closed without falling back
+        // to a local store binding.
+        let share
+        try {
+          share = getShareRoute(memoryRoot, cwd, options.transport)
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          ctx.logger.warn("shared memory metadata is unreadable; skipping local memory binding", { reason })
+          surface.ui?.notify(`shared memory unavailable: ${reason}`, "error")
+          return
+        }
+        if (share?.mode === "client") {
+          state.startedInClientMode = true
+        }
+        const mappedIdentity = share?.project !== undefined
+          ? {
+              id: share.project,
+              paths: buildIdentityPaths(memoryRoot, share.project),
+              root: findMatchingProjectRoot(share, cwd) ?? cwd,
+              home: false,
+              remoteShared: share.mode === "client",
+            }
+          : undefined
+        const identity = mappedIdentity ?? resolveProjectStore(sessionConfig.agent, cwd, { env })
         if (identity === undefined) return
         const previous = findLatestMemoryBinding(surface.entries)
         if (previous !== undefined && previous.identity !== identity.id) {
@@ -190,12 +281,16 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
           binding,
           ...(identity.root === undefined ? {} : { root: identity.root }),
           home: identity.home,
+          ...(mappedIdentity?.remoteShared === true ? { remoteShared: true } : {}),
         })
         // An existing store learns a root it is now used from; a new one waits for its first write.
-        try {
-          recordStoreRoot(identity)
-        } catch (error) {
-          ctx.logger.warn("memory store.json could not be updated", { error: String(error) })
+        // In client mode for a host-mapped project, never mutate local store.json.
+        if (!(share?.mode === "client" && share.project !== undefined)) {
+          try {
+            recordStoreRoot(identity)
+          } catch (error) {
+            ctx.logger.warn("memory store.json could not be updated", { error: String(error) })
+          }
         }
         pi.appendEntry(MEMORY_BINDING_CUSTOM_TYPE, binding)
         registerMemoryFilesystemPolicy(pi, state.context)

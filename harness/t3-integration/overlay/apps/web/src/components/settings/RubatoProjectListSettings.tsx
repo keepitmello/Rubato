@@ -41,6 +41,7 @@ import { activityLabel } from "../sidebar/RubatoProjectPicker";
 import { useRubatoProjectList } from "../sidebar/rubatoProjectList";
 import { useRubatoRemoveProject } from "../sidebar/rubatoRemoveProject";
 import { Button } from "../ui/button";
+import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { RubatoHomeProjectsSettingsRow } from "./RubatoHomeProjectsSetting";
 import { RUBATO_PROJECT_LIST_ANCHOR } from "./rubatoSettingsSurface";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -143,9 +144,16 @@ function ProjectListRow(props: {
 }
 
 export function RubatoProjectListSettings() {
-  const { list, lastActivity, remove, add, move, reset, edited } = useRubatoProjectList();
+  const { list: all, lastActivity, remove, add, move, reset, edited } = useRubatoProjectList();
   const removeProject = useRubatoRemoveProject();
-  const { selectScope } = useSettingsScope();
+  const { selectScope, search } = useSettingsScope();
+  // Keep the shared order but never display or remove another machine's checkout
+  // while this settings page is scoped to just one machine.
+  const scoped = (groups: readonly SidebarProjectSnapshot[]) => groups.flatMap((group) => {
+    const members = group.memberProjects.filter((member) => member.environmentId === search.machine);
+    return members.length ? [scopeProjectSettingsGroup(group, members)] : [];
+  });
+  const list = search.machine == null ? all : { listed: scoped(all.listed), quiet: scoped(all.quiet) };
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -161,7 +169,7 @@ export function RubatoProjectListSettings() {
       group={group}
       listed={listed}
       activity={activityLabel(lastActivity.get(group.projectKey))}
-      onOpen={() => selectScope({ project: group.projectKey })}
+      onOpen={() => selectScope({ ...search, project: group.projectKey, checkout: undefined })}
       onToggleListed={() => (listed ? remove(group.projectKey) : add(group.projectKey))}
       onRemove={() => void removeProject(group)}
     />

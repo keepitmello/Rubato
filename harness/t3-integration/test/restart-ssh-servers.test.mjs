@@ -43,12 +43,19 @@ test('stops only servers launched through the Rubato remote entry', async (t) =>
   });
   const entry = join(home, 't3-remote-server.mjs');
   writeFileSync(entry, 'setInterval(() => {}, 1000);\n');
-  const ours = detached([process.execPath, entry, 'serve']);
+  const serve = [process.execPath, entry, 'serve', '--host', '127.0.0.1', '--port', '12345'];
+  const ours = detached(serve);
+  const borrowed = detached(serve);
+  const bundle = join(home, 't3-source/apps/server/dist/bin.mjs');
+  mkdirSync(join(home, 't3-source/apps/server/dist'), { recursive: true });
+  writeFileSync(bundle, 'setInterval(() => {}, 1000);\n');
+  const desktop = detached([process.execPath, bundle, '--bootstrap-fd', '0']);
   const foreign = detached([process.execPath, '-e', 'setInterval(() => {}, 1000)']);
-  pids.push(ours, foreign);
-  for (const [key, pid] of [['ours', ours], ['foreign', foreign]]) {
+  pids.push(ours, foreign, borrowed, desktop);
+  for (const [key, pid] of [['ours', ours], ['foreign', foreign], ['external', borrowed], ['stale', desktop]]) {
     mkdirSync(join(home, '.t3/ssh-launch', key), { recursive: true });
     writeFileSync(join(home, '.t3/ssh-launch', key, 'pid'), `${pid}\n`);
+    writeFileSync(join(home, '.t3/ssh-launch', key, 'managed'), key === 'external' ? 'external\n' : 'managed\n');
   }
 
   const result = run(home);
@@ -56,6 +63,8 @@ test('stops only servers launched through the Rubato remote entry', async (t) =>
   assert.match(result.stdout, /SSH 원격 서버 1개/);
   assert.equal(await gone(ours), true);
   assert.equal(alive(foreign), true);
+  assert.equal(alive(borrowed), true);
+  assert.equal(alive(desktop), true);
 });
 
 test('reports nothing to do without launched servers', (t) => {

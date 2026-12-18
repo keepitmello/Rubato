@@ -29,6 +29,7 @@ export interface MemoryStoreStatus {
 /** One store as its directory shows it; fast, no session scan. */
 export interface MemoryStoreSummary {
   readonly store: string;
+  readonly shared?: boolean;
   /** The store's git working tree on this Mac. */
   readonly repo: string;
   /** Project folders the store belongs to; null when the store predates store.json. */
@@ -63,6 +64,7 @@ export type MemoryWriter = "dream" | "session" | "you";
 /** One file of a store: one question's current answer. */
 export interface MemoryFileEntry {
   readonly path: string;
+  readonly revision?: string;
   readonly description: string | null;
   /** Its `# ` heading: the question it answers. */
   readonly title?: string | null;
@@ -447,22 +449,24 @@ export const rubatoMemory = {
   files: (env: EnvironmentId | null, store: string) =>
     call<{ store: string; files: MemoryFileEntry[]; truncated: boolean }>(env, "files", { store }),
   file: (env: EnvironmentId | null, store: string, path: string) =>
-    call<{ store: string; path: string; content: string; truncated: boolean }>(env, "file", {
+    call<{ store: string; path: string; content: string; truncated: boolean; revision?: string }>(env, "file", {
       store,
       path,
     }),
   /** Writes the whole file and commits it; the commit is null when nothing changed. */
-  saveFile: (env: EnvironmentId | null, store: string, path: string, content: string, message?: string) =>
-    call<{ store: string; path: string; content: string; commit: string | null }>(env, "save-file", {
+  saveFile: (env: EnvironmentId | null, store: string, path: string, content: string, message?: string, revision?: string) =>
+    call<{ store: string; path: string; content: string; commit: string | null; revision?: string }>(env, "save-file", {
       store,
       path,
       content,
+      revision,
       ...(message ? { message } : {}),
     }),
-  deleteFile: (env: EnvironmentId | null, store: string, path: string) =>
+  deleteFile: (env: EnvironmentId | null, store: string, path: string, revision?: string) =>
     call<{ store: string; path: string; commit: string | null }>(env, "delete-file", {
       store,
       path,
+      revision,
     }),
   deleteStore: (env: EnvironmentId | null, store: string) =>
     call<{ store: string; archive: string }>(env, "delete-store", { store, confirm: store }),

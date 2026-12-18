@@ -1,0 +1,212 @@
+import "~/index.css";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, type ClientSettings } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { it, expect, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { act, render } from "../../test/render";
+import { openWorkLocations } from "../lib/rubatoWorkLocation";
+import { RubatoWorkLocationsHost } from "./RubatoWorkLocations";
+import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import { applyThemePalette } from "../themePalette";
+import { setUiLanguage } from "../rubatoI18n";
+
+const fixtures = vi.hoisted(() => ({
+  projects: [
+    { environmentId: "mac", id: "book", title: "Writing", workspaceRoot: "/Users/reader/Writing", repositoryIdentity: null },
+    { environmentId: "linux", id: "notes", title: "Writing", workspaceRoot: "/home/reader/Writing", repositoryIdentity: null },
+  ],
+  devices: [
+    { environmentId: "mac", label: "MacBook", connection: { phase: "connected" },
+      serverConfig: { environment: { platform: { machine: "laptop", os: "darwin" }, capabilities: {} } } },
+    { environmentId: "linux", label: "Studio", connection: { phase: "connected" },
+      serverConfig: { environment: { platform: { machine: "linux", os: "linux" }, capabilities: { windowsDrivePaths: true } } } },
+  ],
+  settings: null as ClientSettings | null,
+  persist: vi.fn(),
+  create: vi.fn(),
+  post: vi.fn().mockResolvedValue({ route: "test-route" }),
+}));
+vi.mock("../state/rubatoHttp", async (original) => ({ ...(await original<Record<string, unknown>>()), postRubato: fixtures.post }));
+vi.mock("../state/entities", async (original) => ({ ...(await original<Record<string, unknown>>()),
+  useProjects: () => fixtures.projects, readProjects: () => fixtures.projects,
+  waitForProject: async ({ projectId }: { projectId: string }) => {
+    const { workspaceRoot } = fixtures.create.mock.calls.at(-1)![0].input;
+    fixtures.projects.push({ ...fixtures.projects[1]!, id: projectId, workspaceRoot });
+    return fixtures.projects.at(-1);
+  },
+}));
+vi.mock("../state/environments", async (original) => ({ ...(await original<Record<string, unknown>>()), useEnvironments: () => ({ environments: fixtures.devices }),
+  readPrimaryEnvironmentId: () => "mac",
+  readEnvironment: (id: string) => fixtures.devices.find((device) => device.environmentId === id) }));
+vi.mock("../state/shell", async (original) => ({ ...(await original<Record<string, unknown>>()), useEnvironmentShellHasSnapshot: () => true }));
+vi.mock("../state/session", async (original) => ({ ...(await original<Record<string, unknown>>()), readEnvironmentScope: () => true,
+  readPreparedConnection: (id: string) => fixtures.devices.find(d => d.environmentId === id)?.connection.phase === "connected" ?
+    { httpAuthorization: { _tag: "Bearer", token: id } } : null,
+}));
+vi.mock("../state/rubatoCompanion", async (original) => ({ ...(await original<Record<string, unknown>>()), useWithoutCompanionProjects: (projects: unknown) => projects }));
+vi.mock("../state/projects", async (original) => ({ ...(await original<Record<string, unknown>>()), projectEnvironment: { create: {} } }));
+vi.mock("../state/use-atom-command", async (original) => ({ ...(await original<Record<string, unknown>>()), useAtomCommand: () => fixtures.create }));
+vi.mock("../state/filesystem", async (original) => ({ ...(await original<Record<string, unknown>>()), useFilesystemReadAccess: () => ({ canReadFiles: true }),
+  filesystemEnvironment: { browse: (request: unknown) => request } }));
+vi.mock("../state/queries", async (original) => ({ ...(await original<Record<string, unknown>>()), useDebouncedValue: (value: unknown) => value }));
+vi.mock("../state/query", async (original) => ({ ...(await original<Record<string, unknown>>()), useEnvironmentQuery: (request: { input: { partialPath: string } } | null) => {
+  const root = request?.input.partialPath.replace(/\/$/, "");
+  return { data: root ? { parentPath: root } : null, isSuccess: !!root && root !== "/missing", error: root === "/missing" };
+} }));
+vi.mock("../hooks/useSettings", async (original) => ({ ...(await original<Record<string, unknown>>()),
+  useClientSettings: () => fixtures.settings,
+  getClientSettings: () => fixtures.settings,
+  persistClientSettingsUpdate: async (update: (value: ClientSettings) => ClientSettings) => {
+    await fixtures.persist();
+    fixtures.settings = update(fixtures.settings!);
+  },
+}));
+
+const local = scopeProjectRef(EnvironmentId.make("mac"), ProjectId.make("book"));
+const remote = scopeProjectRef(EnvironmentId.make("linux"), ProjectId.make("notes"));
+
+it("links an existing folder without cloning, selects the default, and keeps the draft override separate", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  fixtures.post.mockClear();
+  const choose = vi.fn();
+  const reopenEmptyDraft = vi.fn();
+  const screenFor = (linked: boolean) => <>
+    <BranchToolbarEnvironmentSelector environmentId={linked ? remote.environmentId : local.environmentId} envLocked={false}
+      manageLocations={() => openWorkLocations(local, reopenEmptyDraft)} onEnvironmentChange={choose}
+      availableEnvironments={[
+        { ...local, label: "MacBook", machine: "laptop", isPrimary: true },
+        ...(linked ? [{ ...remote, label: "Studio · WSL", machine: "linux" as const, isPrimary: false }] : []),
+      ]} />
+    <RubatoWorkLocationsHost />
+  </>;
+  await using screen = await render(screenFor(false), { router: false });
+  const trigger = screen.getByRole("combobox", { name: "Run on" });
+  await trigger.click();
+  await page.getByRole("option", { name: "Manage work locations…" }).click();
+  await page.getByRole("button", { name: "/home/reader/Writing" }).click();
+  await expect.element(page.getByRole("button", { name: "Link as default" })).toBeEnabled();
+  await setUiLanguage("ko");
+  await expect.element(page.getByRole("button", { name: "기본 위치로 연결하기" })).toBeEnabled();
+  await expect.element(page.getByRole("dialog")).toHaveAccessibleDescription("Writing");
+  if (import.meta.env.VITE_RUBATO_LOCATION_CAPTURE) {
+    for (const [theme, appearance, width] of [["ocean", "light", 700], ["ocean", "dark", 700], ["dusk", "dark", 375]] as const) {
+      document.documentElement.classList.toggle("dark", appearance === "dark");
+      applyThemePalette(theme, appearance);
+      await page.viewport(width, 620);
+      await expect.element(page.getByText("기존 폴더 연결")).toBeVisible();
+      await page.screenshot({ path: `rb-location-${theme}-${appearance}.png` });
+    }
+  }
+  await setUiLanguage("en");
+  await page.getByRole("button", { name: "Link as default" }).click();
+  await expect.poll(() => fixtures.settings?.rubatoWorkLocations[0]?.preferred).toEqual(remote);
+  const id = fixtures.settings.rubatoWorkLocations[0]!.key;
+  expect(fixtures.post.mock.calls.map(([env, , action, body]) => [env, action, body.projects])).toEqual([
+    ["mac", "work-link", [{ id, cwd: "/Users/reader/Writing" }]],
+    ["linux", "work-link", [{ id, cwd: "/home/reader/Writing" }]],
+  ]);
+  expect(fixtures.settings.rubatoWorkLocations[0]?.members).toEqual([local, remote]);
+  expect(reopenEmptyDraft).toHaveBeenCalledWith(remote);
+  expect(fixtures.create).not.toHaveBeenCalled();
+  await screen.rerender(screenFor(true));
+  await trigger.click();
+  await expect.element(page.getByRole("option", { name: /Studio/ })).toBeVisible();
+  if (import.meta.env.VITE_RUBATO_LOCATION_CAPTURE) {
+    await setUiLanguage("ko");
+    await expect.element(page.getByText("작업 위치 관리하기…")).toBeVisible();
+    await page.screenshot({ path: "rb-location-draft.png" });
+    await setUiLanguage("en");
+  }
+  await page.getByRole("option", { name: /MacBook/ }).click();
+  expect(choose).toHaveBeenCalledWith(local.environmentId);
+  expect(fixtures.settings.rubatoWorkLocations[0]?.preferred).toEqual(remote);
+  await act(() => openWorkLocations(local));
+  await expect.element(page.getByRole("button", { name: /Studio/ })).toHaveAttribute("aria-pressed", "true");
+  if (import.meta.env.VITE_RUBATO_LOCATION_CAPTURE) {
+    await page.viewport(700, 620);
+    await setUiLanguage("ko");
+    await expect.element(page.getByText("새 대화 기본 위치")).toBeVisible();
+    await page.screenshot({ path: "rb-location-default.png" });
+    await setUiLanguage("en");
+  }
+  await act(() => openWorkLocations(null));
+  fixtures.devices[1]!.connection.phase = "disconnected";
+  await act(() => openWorkLocations(local));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Studio/ })).toBeDisabled();
+  await setUiLanguage("ko");
+  await expect.element(page.getByText("기본 작업 위치를 사용할 수 없습니다.")).toBeVisible();
+  await expect.element(page.getByText("기기를 다시 연결하거나 다른 기본 위치를 선택하세요.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "연결 초기화하기" })).toBeVisible();
+  if (import.meta.env.VITE_RUBATO_LOCATION_CAPTURE) {
+    await page.screenshot({ path: "rb-location-offline.png" });
+  }
+  await setUiLanguage("en");
+  await page.getByRole("button", { name: /MacBook/ }).click();
+  await expect.poll(() => fixtures.settings?.rubatoWorkLocations[0]?.preferred).toEqual(local);
+  expect(fixtures.post).toHaveBeenCalledTimes(2);
+  const linked = fixtures.settings.rubatoWorkLocations;
+  expect(linked[0]?.members).toEqual([local, remote]);
+  await act(() => openWorkLocations(local));
+  await page.getByRole("button", { name: "Reset links" }).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Check the folder and device connection.");
+  expect(fixtures.settings.rubatoWorkLocations).toEqual(linked);
+  expect(fixtures.post).toHaveBeenCalledTimes(2);
+  fixtures.devices[1]!.connection.phase = "connected";
+  await page.getByRole("button", { name: "Reset links" }).click();
+  await expect.poll(() => fixtures.settings?.rubatoWorkLocations).toEqual([]);
+  expect(fixtures.post.mock.calls.slice(-2).map(([env, , , body]) => [env, body.projects])).toEqual([["mac", []], ["linux", []]]);
+});
+
+it("a Git match alone shares nothing; selecting an explicit default links only that checkout", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  fixtures.post.mockClear();
+  const original = fixtures.projects;
+  const git = { canonicalKey: "github.com/example/book", provider: "github", owner: "example", name: "book" };
+  fixtures.projects = [original[1]!, { ...original[1]!, environmentId: "other" }, original[0]!]
+    .map((project) => ({ ...project, repositoryIdentity: git })) as unknown as typeof original;
+  try {
+    const opened = vi.fn();
+    await using screen = await render(<RubatoWorkLocationsHost />, { router: false });
+    await act(() => openWorkLocations(local, opened));
+    const studio = page.getByRole("button", { name: /Studio/ });
+    await expect.element(studio).toBeEnabled();
+    expect(fixtures.post).not.toHaveBeenCalled();
+    fixtures.persist.mockRejectedValueOnce(new Error("Project settings changed. Try again."));
+    await studio.click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Project settings changed. Try again.");
+    expect(fixtures.settings.rubatoWorkLocations).toEqual([]);
+    expect(opened).not.toHaveBeenCalled();
+    expect(fixtures.post.mock.calls.map(([, , , body]) => body.projects.length)).toEqual([1, 1, 0, 0]);
+    await studio.click();
+    await expect.poll(() => opened.mock.calls.length).toBe(1);
+    expect(fixtures.settings.rubatoWorkLocations[0]?.members).toEqual([local, remote]);
+    expect(fixtures.post.mock.calls.slice(-2).map(([env]) => env)).toEqual(["mac", "linux"]);
+  } finally {
+    fixtures.projects = original;
+    await act(() => openWorkLocations(null));
+  }
+});
+
+it("registers an unlisted folder only if it exists on the selected host", async () => {
+  fixtures.devices[1]!.connection.phase = "connected";
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  fixtures.create.mockResolvedValue({ _tag: "Success" });
+  await using screen = await render(<RubatoWorkLocationsHost />, { router: false });
+  await act(() => openWorkLocations(local));
+  const input = page.getByRole("textbox", { name: "Folder path on this device" });
+  const link = page.getByRole("button", { name: "Link as default" });
+  await input.fill("/missing");
+  await expect.element(link).toBeDisabled();
+  await setUiLanguage("ko");
+  await expect.element(page.getByText("기존 폴더의 전체 경로를 입력하세요.")).toBeVisible();
+  await setUiLanguage("en");
+  await input.fill("/srv/existing folder");
+  await link.click();
+  await expect.poll(() => fixtures.settings?.rubatoWorkLocations[0]?.preferred.environmentId).toBe(remote.environmentId);
+  expect(fixtures.create).toHaveBeenCalledWith({
+    environmentId: remote.environmentId, input: expect.objectContaining({
+      workspaceRoot: "/srv/existing folder", createWorkspaceRootIfMissing: false,
+    }),
+  });
+});

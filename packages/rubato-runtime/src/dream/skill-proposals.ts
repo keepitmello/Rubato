@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { DEFAULT_JOB_MODEL, addUsage, confinedEnv, NO_USAGE, runJob, type JobUsage, type SpawnJob } from "./job"
-import type { ChildLaunch, DreamRung } from "./runner"
+import type { ChildLaunchInput, DreamRung } from "./runner"
 import { collectVerifiedSkillInputs, type VerifiedSessionBundle } from "./skill-evidence"
 import { evaluateSkillProposalGate } from "./skill-gate"
 import {
@@ -65,7 +65,7 @@ export interface SkillProposalPassOptions {
   readonly memoryRoot: string
   readonly sessionPaths: readonly string[]
   readonly sinceMs: (sessionId: string) => number
-  readonly launch: ChildLaunch
+  readonly launch: ChildLaunchInput
   /** Higher-capability model ladder used for Stage 2 harness-engineering drafting. */
   readonly draftLadder: readonly DreamRung[]
   /** Lightweight ladder used for Stage 1 triage (defaults to DEFAULT_JOB_MODEL first, then draftLadder). */

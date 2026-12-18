@@ -12,8 +12,9 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { RubatoMemorySettingsSchema } from "@rubato/config-core"
-import { resolveMemoryRoot } from "@rubato/memory-core"
+import { buildIdentityPaths, recordStoreRoot, resolveMemoryRoot } from "@rubato/memory-core"
 
+import { requestSharedMemory, shareRoute } from "../../../../harness/msearch/src/authority.mjs"
 import { loadSenpiRubatoConfig } from "../components/config-resolution"
 import { childEnv } from "../dream/child-env"
 import { dreamLadder } from "../dream/ladder"
@@ -30,6 +31,40 @@ async function main(argv: readonly string[]): Promise<number> {
   const env = process.env
   const [command, id] = argv.filter((arg) => !arg.startsWith("--"))
   const memoryRoot = resolveMemoryRoot(env, homedir())
+  const route = shareRoute(memoryRoot, homedir())
+  if (command === "authority") {
+    const verdict = liveMemoryVerdict({ env, home: homedir(), cliPath: join(here, "..", "dream", "cli.ts") })
+    if (!verdict.allowed || route?.mode !== "host") throw new Error("This device is not the memory host.")
+    // Private input pipe, never argv (a query or record would show up in ps).
+    const { store, operation } = JSON.parse(readFileSync(0, "utf8"))
+    if (store !== null && !route.projects.some(project => project.store === store)) throw new Error("Unknown shared project.")
+    const value = operation.op === "page-edit"
+      ? await (await import("./shared-edit")).editSharedRecord(memoryRoot, store, operation)
+      : operation.op.startsWith("dream-")
+        ? await (await import("../dream/authority")).runAuthorityDream(memoryRoot, store, operation)
+        : await (await import("./authority")).runAuthorityOperation(memoryRoot, store, operation)
+    // A remote agent may be the first writer. Remember the *host's* folder
+    // just as a local agent would; revoking and rejoining must not fork it.
+    if (store && ["memory", "patch", "dream-land", "dream-context"].includes(operation.op)) {
+      for (const project of route.projects) {
+        if (project.store === store)
+          recordStoreRoot({ paths: buildIdentityPaths(memoryRoot, store), root: project.cwd, home: false })
+      }
+    }
+    process.stdout.write(`${JSON.stringify(value)}\n`)
+    return 0
+  }
+  if (route?.mode === "client") {
+    if (command === "view") {
+      const view = await requestSharedMemory(memoryRoot, homedir(), { op: "user-view" })
+      process.stdout.write(`${JSON.stringify(view)}\n`)
+      return 0
+    }
+    // A client's former local rules must not survive a correction or forget.
+    // Only the host chooses which records are resident on the host.
+    if (command === "rule-block") return 0
+    throw new Error("Manage shared user memory in Settings > Memory or on the memory host.")
+  }
   if (command === "rule-block") {
     const lines = await confirmedRuleLines(memoryRoot)
     if (lines.length) process.stdout.write(`<confirmed_user_rules>\n${lines.map((line) => `- ${line}`).join("\n")}\n</confirmed_user_rules>`)

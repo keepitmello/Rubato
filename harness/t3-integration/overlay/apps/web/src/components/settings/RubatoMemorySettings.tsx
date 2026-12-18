@@ -352,7 +352,7 @@ export function FileViewer({
   /** Whether the file can be edited here (false when it is too large). */
   onEditable?: (editable: boolean) => void;
 }) {
-  const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
+  const [content, setContent] = useState<{ text: string; truncated: boolean; revision: string | undefined } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -373,7 +373,7 @@ export function FileViewer({
     rubatoMemory
       .file(environmentId, store, path)
       .then((result) => {
-        if (!cancelled) setContent({ text: result.content, truncated: result.truncated });
+        if (!cancelled) setContent({ text: result.content, truncated: result.truncated, revision: result.revision });
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -387,9 +387,9 @@ export function FileViewer({
     if (draft === null) return;
     setSaving(true);
     try {
-      const result = await rubatoMemory.saveFile(environmentId, store, path, draft, message.trim() || undefined);
+      const result = await rubatoMemory.saveFile(environmentId, store, path, draft, message.trim() || undefined, content?.revision);
       toastManager.add({ type: "success", title: result.commit ? `Saved ${path}` : `No changes to ${path}` });
-      setContent({ text: result.content, truncated: false });
+      setContent({ text: result.content, truncated: false, revision: result.revision });
       stopEditing();
       setMessage("");
       onSaved();

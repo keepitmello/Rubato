@@ -86,7 +86,7 @@ export interface InputsLedger {
 export function normalizeObservations(
   jsonl: string,
   sessions: readonly CondensedSession[],
-  source: { readonly project: string; readonly runId: string; readonly seenAt: string },
+  source: { readonly project: string; readonly runId: string; readonly seenAt: string; readonly includeTurnExcerpt?: boolean },
 ): Observation[] {
   const found: Observation[] = []
   for (const line of jsonl.split("\n")) {
@@ -109,7 +109,7 @@ export function normalizeObservations(
     // If a project child omits the situation, keep what the user actually said around the quote.
     // Unknown context is surfaced as unknown by the user dream, never inferred from the claim.
     const situation = typeof value.situation === "string" && value.situation.trim() !== "" ? value.situation.trim()
-      : term === undefined ? turn?.context : undefined
+      : term === undefined && source.includeTurnExcerpt !== false ? turn?.context : undefined
     found.push({
       claim: value.claim.trim(),
       ...(situation === undefined ? {} : { situation }),

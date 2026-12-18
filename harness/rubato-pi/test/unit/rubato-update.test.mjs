@@ -332,7 +332,8 @@ function fakePath(fixture, commands) {
 // ssh 대역: 호출을 적고, sleeping-box 는 꺼진 기계처럼 접속부터 실패한다.
 function sshPath(fixture) {
   return fakePath(fixture, {
-    ssh: 'printf \'ssh %s\\n\' "$*" >> "$RUBATO_TEST_TRACE"\ncase "$*" in *sleeping-box*) exit 255 ;; esac\ncase "$*" in *"rubato update"*) echo "  ✓ 이미 최신입니다." ;; esac\nexit 0',
+    ssh: 'printf \'ssh %s\\n\' "$*" >> "$RUBATO_TEST_TRACE"\ncase "$*" in *sleeping-box*) exit 255 ;; esac\ncase "$*" in *"sh -l -s") exec sh -s ;; esac\nexit 0',
+    rubato: 'echo "ran $*" >> "$RUBATO_TEST_TRACE"\necho "  ✓ 이미 최신입니다."',
   });
 }
 
@@ -342,13 +343,24 @@ test("update also updates enabled desktop SSH environments and skips unreachable
     const result = runUpdate(fixture, { path: sshPath(fixture) });
     assert.equal(result.status, 0, result.stderr + result.stdout);
     const trace = readFileSync(fixture.trace, "utf8");
-    assert.match(trace, /ssh -o BatchMode=yes -o ConnectTimeout=5 wy-wsl RUBATO_UPDATE_NO_REMOTES=1 sh -lc "rubato update --yes"/);
+    assert.match(trace, /ssh -o BatchMode=yes -o ConnectTimeout=5 wy-wsl RUBATO_UPDATE_NO_REMOTES=1 sh -l -s/);
+    assert.match(trace, /ran update --yes/);
     assert.match(trace, /-p 2200 me@sleeping-box true/);
     assert.doesNotMatch(trace, /sleeping-box RUBATO_UPDATE/);
     assert.doesNotMatch(trace, /disabled-box/);
     assert.match(result.stdout, /원격 wy-wsl — ✓ 이미 최신입니다\./);
     assert.match(result.stdout, /원격 sleeping-box — 연결되지 않아 건너뜁니다/);
   }
+});
+
+test("SSH updates leave the desktop-owned WSL runtime alone even during restart", () => {
+  const fixture = setupFixture({ sshRemotes: true, remoteChange: false });
+  const data = join(fixture.root, "custom home");
+  mkdirSync(join(data, "wsl-runtime"), { recursive: true });
+  const result = runUpdate(fixture, { path: sshPath(fixture), env: { T3CODE_HOME: data } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /해당 기기에서 업데이트합니다/);
+  assert.doesNotMatch(readFileSync(fixture.trace, "utf8"), /ran update/);
 });
 
 test("a remote-side update does not fan out again, and checks never touch remotes", () => {

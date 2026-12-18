@@ -346,9 +346,61 @@ jobs:
             ${{ runner.temp }}/release-macos/latest-mac.yml
           if-no-files-found: error
 
+  build-wsl:
+    name: Build Windows WSL runtime (Linux x64)
+    needs: [preflight]
+    if: ${{ needs.preflight.outputs.run_windows == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.14.0'
+      - uses: oven-sh/setup-bun@v2
+      - name: Build the Linux PTY from the pinned ABI-1 source
+        run: |
+          NATIVE="$PWD/harness/pi-runtime/features/terminal/native"
+          SOURCE="$RUNNER_TEMP/senpi"
+          PIN=$(node -p 'require(process.argv[1]).source.commit' "$NATIVE/darwin-provenance.json")
+          git init -q "$SOURCE"
+          git -C "$SOURCE" fetch --depth=1 https://github.com/code-yeongyu/senpi.git "$PIN"
+          git -C "$SOURCE" checkout --detach "$PIN"
+          git -C "$SOURCE" apply "$NATIVE/nonblocking-input.patch"
+          (cd "$SOURCE" && cargo build --locked --release -p senpi-pty)
+          mkdir -p "$NATIVE/prebuilds/linux-x64"
+          cp "$SOURCE/target/release/libsenpi_pty.so" "$NATIVE/prebuilds/linux-x64/senpi_pty.linux-x64.node"
+      - name: Build and exercise the Linux engine with the same T3 overlay
+        env:
+          T3_PIN: ${{ needs.preflight.outputs.t3_pin }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          T3_DIR="$RUNNER_TEMP/t3-build"
+          git init -q "$T3_DIR"
+          git -C "$T3_DIR" fetch --depth=1 "$T3_UPSTREAM_REPO" "$T3_PIN"
+          git -C "$T3_DIR" checkout --detach "$T3_PIN"
+          bun install --frozen-lockfile --ignore-scripts
+          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
+          npm ci --prefix harness/pi-runtime --workspaces=false
+          npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
+          node harness/t3-integration/apply.mjs --t3 "$T3_DIR"
+          pnpm --dir "$T3_DIR" install --frozen-lockfile
+          node harness/t3-integration/packaging/build-wsl-runtime.mjs "$T3_DIR" "$RUNNER_TEMP/wsl" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-wsl-runtime
+          path: ${{ runner.temp }}/wsl/wsl-runtime.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+
   build-windows:
     name: Build Windows (x64)
-    needs: [preflight]
+    needs: [preflight, build-wsl]
     if: ${{ needs.preflight.outputs.run_windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 55
@@ -441,9 +493,15 @@ jobs:
           pnpm --dir "${T3_DIR}" install --frozen-lockfile --prefer-offline
           echo "[timing] T3 pnpm install took $(( $(date +%s) - T0 ))s (cache-hit=${{ steps.restore-pnpm.outputs.cache-hit }})"
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-wsl-runtime
+          path: ${{ runner.temp }}/wsl
+
       - name: Build, optionally sign, and verify Windows NSIS package
         shell: bash
         env:
+          RUBATO_WSL_RUNTIME_DIR: ${{ runner.temp }}/wsl
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}

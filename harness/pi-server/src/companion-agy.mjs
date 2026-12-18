@@ -128,13 +128,13 @@ function clampOrdinaryAgyEffort(requested, offeredValues) {
 // Deterministic alwaysLoad prefixes keep prompt cache stable across session/new and session/resume.
 // All 11 context-notes tools stay directly loaded (never hidden behind tool_search).
 export const COMPANION_ALWAYS_LOAD = Object.freeze([
-  'reply', 'tool_search', 'memory_search', 'read', 'edit', 'write', 'bash',
+  'reply', 'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'bash',
   'session_create', 'session_send', 'session_list', 'session_read', 'session_stop',
   'companion_commit', 'companion_settings',
   ...CONTEXT_NOTES_TOOL_NAMES,
 ]);
 export const SESSION_ALWAYS_LOAD = Object.freeze([
-  'tool_search', 'memory_search', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
+  'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
   'grep', 'find', 'ls', 'webfetch', 'Agent', 'TaskOutput', 'team_create', 'todo',
   ...CONTEXT_NOTES_TOOL_NAMES,
 ]);

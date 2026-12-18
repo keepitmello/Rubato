@@ -5,6 +5,7 @@
 // rpc-connection.mjs applySelection). The bridge here is a stub module that records what the
 // adapter sends.
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   NodeId,
@@ -26,7 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
@@ -83,7 +84,7 @@ afterEach(() => {
 });
 
 const layer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)));
+  TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer))).pipe(Layer.provideMerge(NodeCrypto.layer));
 
 const instanceFor = () => Effect.gen(function* () {
   const folder = mkdtempSync(join(tmpdir(), "rubato-driver-"));
@@ -94,14 +95,15 @@ const instanceFor = () => Effect.gen(function* () {
   return { instance, folder };
 });
 
-const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean }> | undefined, model = "stub/model") => Effect.gen(function* () {
-  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-"));
-  const bridgeModule = join(folder, "bridge.mjs");
-  writeFileSync(bridgeModule, BRIDGE);
+const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean }> | undefined, model = "stub/model",
+  staged?: { cwd: string; bridgeModule: string; descriptorPath: string }) => Effect.gen(function* () {
+  const folder = staged?.cwd ?? mkdtempSync(join(tmpdir(), "rubato-driver-"));
+  const bridgeModule = staged?.bridgeModule ?? join(folder, "bridge.mjs");
+  if (!staged) writeFileSync(bridgeModule, BRIDGE);
   const instanceId = ProviderInstanceId.make("rubato-test");
   const threadId = ThreadId.make("driver-test-thread");
   const instance = yield* RubatoPiDriver.create({ instanceId, enabled: true, environment: [], displayName: "Rubato",
-    config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder } });
+    config: { bridgeModule, descriptorPath: staged?.descriptorPath ?? join(folder, "descriptor.json"), catalogueCwd: folder } });
   const selection = { instanceId, model, ...(options ? { options } : {}) };
   const runtimePolicy = { runtimeMode: "full-access", interactionMode: "default", cwd: folder } as const;
   const runtime = yield* instance.orchestrationAdapter!.openSession({
@@ -119,6 +121,18 @@ const startTurn = (options: ReadonlyArray<{ id: string; value: string | boolean 
   yield* Effect.yieldNow;
   return records();
 });
+
+// wsl-engine-smoke.mjs owns the isolated profile, model endpoint and engine.
+if (process.env.RUBATO_WSL_SMOKE_CWD && process.env.RUBATO_WSL_DESCRIPTOR && process.env.RUBATO_BRIDGE_MODULE) {
+  const staged = { cwd: process.env.RUBATO_WSL_SMOKE_CWD, descriptorPath: process.env.RUBATO_WSL_DESCRIPTOR,
+    bridgeModule: process.env.RUBATO_BRIDGE_MODULE };
+  it.live("runs a build through the packaged WSL adapter", () => Effect.gen(function* () {
+    yield* startTurn(undefined, "fixture/local", staged);
+    const built = join(staged.cwd, "built");
+    for (let n = 0; n < 300 && !existsSync(built); n++) yield* Effect.sleep("100 millis");
+    assert.strictEqual(readFileSync(built, "utf8"), staged.cwd);
+  }).pipe(Effect.scoped, Effect.provide(layer)), 45_000);
+}
 
 it.effect("the picker's reasoning effort and Fast reach the bridge after the model, before the prompt", () => Effect.gen(function* () {
   const options = [{ id: "reasoningEffort", value: "high" }, { id: "fastMode", value: true }];

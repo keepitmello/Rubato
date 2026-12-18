@@ -36,8 +36,10 @@ import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { migrateUserConfigDreamModels, RubatoMemorySettingsSchema } from "@rubato/config-core"
-import { buildIdentityPaths, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
+import { buildIdentityPaths, GitMemoryRepo, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
 
+import { shareRoute } from "../../../../harness/msearch/src/authority.mjs"
+import type { SharedProject } from "./shared"
 import { loadSenpiRubatoConfig } from "../components/config-resolution"
 import { detectConnectedDreamProviders, dreamLadder, resolveDefaultDreamModels } from "./ladder"
 import {
@@ -104,7 +106,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const env = process.env
   const now = Date.now()
   const revertStore = optionValue(argv, "--revert")
-  const writes = due || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow || cleanupStore !== undefined || argv.includes("--forget") || argv.includes("--restore")
+  const authority = argv.includes("--authority")
+  const writes = authority || due || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow || cleanupStore !== undefined || argv.includes("--forget") || argv.includes("--restore")
 
   // Only the installed Rubato on the default profile touches the default memory root (live-guard.ts).
   // Any other copy may still read the status; it writes nothing, the user config included.
@@ -117,7 +120,7 @@ async function main(argv: readonly string[]): Promise<number> {
   // Moves the old category ladder into memory.dream.models and drops the category keys, once,
   // with a backup. Sessions start `dream --due`, so every install passes here. A failure only
   // means the old keys stay; loading already ignores them.
-  if (verdict.allowed) {
+  if (verdict.allowed && !authority) {
     try {
       migrateUserConfigDreamModels({ env: {
         ...(env.HOME ? { HOME: env.HOME } : {}),
@@ -145,10 +148,62 @@ async function main(argv: readonly string[]): Promise<number> {
       ? connectedDefaults
       : dreamLadder(dream.models)
   const memoryRoot = resolveMemoryRoot(env, homedir())
-  const pathsOf = (store: string) => buildIdentityPaths(memoryRoot, store)
+  const route = shareRoute(memoryRoot, homedir())
+  const minGapMs = dream.min_hours_between * 60 * 60_000
+  const userOptions = {
+    memoryRoot, ladder: models, launch: () => resolveLaunch(env),
+    systemPrompt: readFileSync(join(here, "..", "user-memory", "user-dream-persona.md"), "utf8"),
+    env: childEnv(env), force: userNow, retryGapMs: minGapMs,
+  }
+  if (authority) {
+    // A request from a trusted device may trigger the user curator, never a
+    // sweep of other projects, sessions or companion skill proposals.
+    if (route?.mode !== "host") throw new Error("This device is no longer the memory host.")
+    const store = optionValue(argv, "--forget")
+    if (store) {
+      if (!route.projects.some(project => project.store === store)) throw new Error("This project is no longer shared.")
+      if (dream.stores[store]?.enabled === false) return 0
+      const result = await runForgetting({
+        store, paths: buildIdentityPaths(memoryRoot, store), ladder: models, launch: userOptions.launch,
+        env: childEnv(env), systemPrompt: readFileSync(join(here, "tidy.md"), "utf8"), archiveOnly: true,
+      })
+      return result.status === "failed" ? 1 : 0
+    }
+    return (await runUserDream(userOptions)).status === "failed" ? 1 : 0
+  }
+
+  const localStore = createStoreNameResolver((cwd) => loadSenpiRubatoConfig({ cwd, env }).config.memory?.agent, env)
+  const local = new Set(listExistingStores(memoryRoot))
+  const shared = new Map<string, SharedProject>()
+  const names = new Map<string, string>()
+  for (const project of route?.projects ?? []) {
+    const old = localStore(project.cwd)
+    if (old && (route?.mode === "client" || old !== project.store)) local.delete(old)
+    const name = route?.mode === "client" ? `shared.${project.store}` : project.store
+    names.set(project.store, name)
+    if (route?.mode === "client") shared.set(name, { ...project, memoryRoot })
+  }
+  // A removed checkout may not resolve locally anymore. Do not let the
+  // scheduled migration or an explicit maintenance run revive its old store.
+  if (route?.mode === "client") {
+    for (const store of local) {
+      const roots = readStoreRecord(buildIdentityPaths(memoryRoot, store).root)?.roots
+      if (roots?.length && roots.every(cwd => shareRoute(memoryRoot, cwd)?.project)) local.delete(store)
+    }
+  }
+  const resolveStore = (cwd: string) => {
+    const binding = route && shareRoute(memoryRoot, cwd)?.project
+    return binding ? names.get(binding) : localStore(cwd)
+  }
+  const pathsOf = (store: string) => buildIdentityPaths(shared.has(store) ? join(memoryRoot, "shared-dream") : memoryRoot, store)
 
   const states = new Map<string, DreamState>()
-  for (const store of listExistingStores(memoryRoot)) states.set(store, await readDreamState(pathsOf(store)))
+  for (const store of new Set([...local, ...names.values()])) states.set(store, await readDreamState(pathsOf(store)))
+  const maintenance = [revertStore, migrateStore, cleanupStore, optionValue(argv, "--forget"), optionValue(argv, "--restore")]
+  if (maintenance.some(store => store && shared.has(store)) || ((trial || argv.includes("--engine")) && named.some(store => shared.has(store)))) {
+    process.stderr.write("rubato dream: run maintenance, trials and engine dreams on the memory host\n")
+    return 2
+  }
 
   if (revertStore !== undefined) {
     const runId = argv[argv.indexOf("--revert") + 2]
@@ -296,9 +351,9 @@ async function main(argv: readonly string[]): Promise<number> {
   // (harness/companion/dream), in its voice; this one would read them as coding sessions.
   const companions = await companionProfiles(env)
   const scheduled = scheduledSessionIds(env)
-  const resolveStore = createStoreNameResolver((cwd) => loadSenpiRubatoConfig({ cwd, env }).config.memory?.agent, env)
   const scan = scanStoreSessions({
     sessionsRoot: join(agentDir(env), "sessions"),
+    ...(names.size ? { bridge: { root: join(agentDir(env), "agy-bridge-sessions"), stores: new Set(names.values()) } } : {}),
     sinceMs: (store, sessionId) => trialSinceMs ?? sessionSinceMs(states.get(store) ?? {}, sessionId, now),
     resolveStore,
     skipFolder: (cwd) => companions.some(profile => sameFolder(cwd, profile.home)),
@@ -316,10 +371,9 @@ async function main(argv: readonly string[]): Promise<number> {
     states.delete(companionStore)
   }
   const sessionsByStore = scan.sessions
-  const minGapMs = dream.min_hours_between * 60 * 60_000
   const statuses: StoreStatus[] = []
   const migrationDue = new Map<string, boolean>()
-  for (const store of states.keys()) migrationDue.set(store, await languageMigrationDue(pathsOf(store), now, minGapMs))
+  for (const store of local) if (states.has(store)) migrationDue.set(store, await languageMigrationDue(pathsOf(store), now, minGapMs))
   for (const [store, state] of states) {
     const record = readStoreRecord(pathsOf(store).root)
     const enabled = dream.stores[store]?.enabled !== false
@@ -331,7 +385,7 @@ async function main(argv: readonly string[]): Promise<number> {
       ...(state.lastRunId === undefined ? {} : { lastRunId: state.lastRunId }),
       newSessions,
       due: enabled && newSessions > 0 && dreamWindowOpen(state, now, minGapMs),
-      roots: record?.roots ?? [],
+      roots: record?.roots ?? route?.projects.filter(p => names.get(p.store) === store).map(p => p.cwd) ?? [],
       home: record?.home === true,
       files: countStoreFiles(pathsOf(store).repo),
       migrationDue: migrationDue.get(store) === true,
@@ -369,7 +423,9 @@ async function main(argv: readonly string[]): Promise<number> {
   // The user dream follows project dreams (they are what notice things about the person), on --due and
   // after named runs, whenever something waits; `--user` runs it now. Never on trials or migrations.
   const userDream = userNow ? "now" : !trial && migrateStore === undefined && (due || named.length > 0) ? "if-due" : "no"
-  const userWaiting = userDream === "if-due" && await userDreamDue(memoryRoot, now, minGapMs)
+  // A client has no local user curator. Check with the host *after* running
+  // projects, so losing the link never stops an unrelated local project.
+  const userWaiting = userDream === "if-due" && (route?.mode === "client" || await userDreamDue(memoryRoot, now, minGapMs))
   // Nothing due is the common answer to the session-start/end ask: finish before touching the engine.
   if (targets.length === 0 && migrations.length === 0 && userDream !== "now" && !userWaiting) {
     if (json) process.stdout.write(`${JSON.stringify({ runs: [] }, null, 2)}\n`)
@@ -398,9 +454,14 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   for (const store of targets) {
     if (!json) process.stderr.write(`dream: ${store} …\n`)
+    if (route?.mode === "host" && !local.has(store)) {
+      const paths = pathsOf(store)
+      await underWriterLock(paths, store, "initialize linked project", () => new GitMemoryRepo({ dir: paths.repo, agentId: store }).init())
+    }
     const record = await runDream({
       store,
       paths: pathsOf(store),
+      shared: shared.get(store),
       sessions: sessionsByStore.get(store) ?? ([] as SessionFile[]),
       ladder: ladderFor,
       launch,
@@ -419,7 +480,7 @@ async function main(argv: readonly string[]): Promise<number> {
     records.push(record)
     // Forgetting follows each store's dream once a day: records unused for 60 days go to the archive
     // unless a model names the decision they change. Never on trials.
-    if (!trial && (record.status === "merged" || record.status === "noop") && record.runId !== "") {
+    if (!shared.has(store) && !trial && (record.status === "merged" || record.status === "noop") && record.runId !== "") {
       const forgot = await runForgetting({
         store, paths: pathsOf(store), ladder: ladderFor, launch, systemPrompt: readFileSync(join(here, "tidy.md"), "utf8"),
         env: childEnv(env), archiveOnly: true,
@@ -463,19 +524,12 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (userDream === "now" || (userDream === "if-due" && (userWaiting || await userDreamDue(memoryRoot, now, minGapMs)))) {
     if (!json) process.stderr.write("dream: user memory …\n")
-    const record = await runUserDream({
-      memoryRoot,
-      ladder: models,
-      launch,
-      systemPrompt: readFileSync(join(here, "..", "user-memory", "user-dream-persona.md"), "utf8"),
-      env: childEnv(env),
-      force: userDream === "now",
-      retryGapMs: minGapMs,
-    })
-    if (record.runId !== "" || userDream === "now") records.push(record)
+    if (shareRoute(memoryRoot, homedir())?.mode !== route?.mode) throw new Error("Memory sharing changed; run the dream again.")
+    const record = await runUserDream({ ...userOptions, launch })
+    if (record.runId !== "" || userDream === "now" || record.status !== "noop") records.push(record)
     if (!json) process.stderr.write(`dream: user memory ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)\n`)
     // Also scan companion (Segno) sessions — both native and AGY — so all 4 thread combinations feed skill proposals.
-    if (!trial && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
+    if (!trial && record.status !== "failed" && (route?.mode !== "client" || record.status === "queued") && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
       try {
         const lookbackMs = now - 7 * 24 * 60 * 60_000
         const companionRoots = [join(agentDir(env), "sessions"), join(agentDir(env), "agy-bridge-sessions")]

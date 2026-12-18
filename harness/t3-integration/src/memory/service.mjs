@@ -25,10 +25,13 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { languageName, resolveDefaultTitleModels, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
+import { workMemoryActions } from './work-memory.mjs';
+import { readSharing, requestSharedMemory } from '../../../msearch/src/authority.mjs';
+import { readStoreRecord, resolveStore } from '../../../msearch/src/scope.mjs';
 import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveAgentDir, withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 import { createSkillProposalsService, SkillProposalError } from './skill-proposals.mjs';
@@ -116,7 +119,9 @@ export function createMemoryService(options = {}) {
   const cacheDir = path.join(home, '.rubato', 'cache', 'memory-page');
 
   const storePaths = (store) => {
-    const root = path.join(memoryRoot, 'agents', store);
+    const base = store.startsWith('shared.') && client()?.projects.some(p => `shared.${p.store}` === store)
+      ? path.join(memoryRoot, 'shared-dream') : memoryRoot;
+    const root = path.join(base, 'agents', store);
     const dream = path.join(root, 'runtime', 'dream');
     return { root, repo: path.join(root, 'repo'), dream, runs: path.join(dream, 'runs'), gui: path.join(dream, 'gui') };
   };
@@ -127,9 +132,9 @@ export function createMemoryService(options = {}) {
     return !existsSync(jsoncPath) && existsSync(jsonPath) ? jsonPath : jsoncPath;
   };
 
-  function run(argv, { cwd, env: overrideEnv, shell = false, timeoutMs = 120_000, maxBuffer = 16 * 1024 * 1024 } = {}) {
+  function run(argv, { cwd, env: overrideEnv, shell = false, timeoutMs = 120_000, maxBuffer = 16 * 1024 * 1024, stdin } = {}) {
     return new Promise((resolve) => {
-      execFile(argv[0], argv.slice(1), {
+      const child = execFile(argv[0], argv.slice(1), {
         cwd,
         env: overrideEnv ?? childEnv,
         timeout: timeoutMs,
@@ -139,6 +144,10 @@ export function createMemoryService(options = {}) {
       }, (error, stdout, stderr) => {
         resolve({ code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: String(stdout), stderr: String(stderr), error });
       });
+      if (stdin !== undefined) {
+        child.stdin?.on('error', () => {});
+        child.stdin?.end(stdin);
+      }
     });
   }
   const git = (cwd, args, options) => run(['git', '-C', cwd, ...args], options);
@@ -159,6 +168,7 @@ export function createMemoryService(options = {}) {
   // A store is what the CLI would list: a directory under agents/ holding a git repo.
   function assertStore(store) {
     if (typeof store !== 'string' || !STORE_NAME.test(store)) throw bad('Store name is not valid.');
+    if (store.startsWith('shared.') && client()?.projects.some(p => `shared.${p.store}` === store)) return store;
     if (!existsSync(path.join(storePaths(store).repo, '.git'))) throw new MemoryRequestError(404, 'no-store', `No memory store named ${store}.`);
     return store;
   }
@@ -613,8 +623,15 @@ export function createMemoryService(options = {}) {
   // --- The shared memory about the user.
 
   const userRuntime = path.join(memoryRoot, 'agents', USER_STORE, 'runtime');
+  const client = () => {
+    const state = readSharing(memoryRoot);
+    return state?.mode === 'client' ? state.grants[0] : undefined;
+  };
+  const remote = (operation, cwd = home) => requestSharedMemory(memoryRoot, cwd, operation);
 
   async function userView() {
+    const grant = client();
+    if (grant) return shared(`user-view:${grant.id}`, () => remote({ op: 'user-view' }));
     return shared('user-view', () => cli(['view', '--json'], 60_000, 'memory'));
   }
 
@@ -647,7 +664,7 @@ export function createMemoryService(options = {}) {
 
   // A request about the user memory: written where the CLI reads it, then handed to a detached
   // `rubato memory ask`. The page follows it through `user-view` until result.json appears.
-  async function userAsk({ text, focus }) {
+  async function userAsk({ text, focus }, source) {
     if (typeof text !== 'string' || text.trim() === '') throw bad('Write what you want to ask or change.');
     if (text.length > ASK_TEXT_MAX) throw bad(`Keep it under ${ASK_TEXT_MAX} characters.`);
     let target = null;
@@ -663,7 +680,7 @@ export function createMemoryService(options = {}) {
     const id = `ask-${createdAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 6)}`;
     const dir = path.join(userRuntime, 'asks', id);
     await mkdir(dir, { recursive: true });
-    await atomicWrite(path.join(dir, 'request.json'), `${JSON.stringify({ id, text: text.trim(), focus: target, createdAt }, null, 2)}\n`);
+    await atomicWrite(path.join(dir, 'request.json'), `${JSON.stringify({ id, text: text.trim(), focus: target, createdAt, source }, null, 2)}\n`);
     const out = openSync(path.join(dir, 'stdout.json'), 'w');
     const err = openSync(path.join(dir, 'log.txt'), 'w');
     let child;
@@ -682,10 +699,29 @@ export function createMemoryService(options = {}) {
 
   // --- Stores as the user sees them: which project each belongs to, what is in it.
 
+  // Keep a former local checkout's stores out of the editor even after its
+  // .git or .rubato directory disappears. A stale tab can't write them either.
+  function hiddenStores(grant, names) {
+    const hidden = new Set();
+    if (!grant?.projects.length) return hidden;
+    const agents = path.join(memoryRoot, 'agents');
+    for (const project of grant.projects) {
+      const store = project.localStore ?? resolveStore(project.cwd, agents, home);
+      if (store) hidden.add(store);
+    }
+    for (const name of names) {
+      if (!STORE_NAME.test(name)) continue;
+      const roots = readStoreRecord(path.join(agents, name))?.roots;
+      if (roots?.length && roots.every(cwd => grant.projects.some(p => p.cwd === cwd))) hidden.add(name);
+    }
+    return hidden;
+  }
+
   async function listStores() {
     let names = [];
     try { names = await readdir(path.join(memoryRoot, 'agents')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    return names.filter((name) => name !== USER_STORE && STORE_NAME.test(name) && existsSync(path.join(storePaths(name).repo, '.git'))).sort();
+    const hidden = hiddenStores(client(), names);
+    return names.filter((name) => name !== USER_STORE && !hidden.has(name) && STORE_NAME.test(name) && existsSync(path.join(storePaths(name).repo, '.git'))).sort();
   }
 
   // Everything in the store's working tree but git's own directory. Symlinks are
@@ -795,6 +831,14 @@ export function createMemoryService(options = {}) {
   // Without it (not installed, index down) the page falls back to matching names, descriptions and text.
   async function search({ query }) {
     if (typeof query !== 'string' || query.trim() === '' || query.length > 200) throw bad('Type something to search for.');
+    const grant = client();
+    if (grant) {
+      const hits = await Promise.all([undefined, ...grant.projects].map(async p => {
+        const results = await remote({ op: 'page-search', query }, p?.cwd);
+        return results.map(hit => ({ ...hit, store: p ? `shared.${p.store}` : USER_STORE }));
+      }));
+      return { engine: 'plain', results: uniqueHits([...hits.flat(), ...await plainSearch(query.trim().toLowerCase(), await listStores())]) };
+    }
     const execSpec = resolveMsearchExec(msearchBin, ['-a', '--json', '-k', String(SEARCH_MAX), query.trim()], { env: childEnv });
     const msearch = await run([execSpec.command, ...execSpec.args], { cwd: home, env: execSpec.env, shell: execSpec.shell, timeoutMs: 30_000 });
     if (msearch.code === 0) {
@@ -811,13 +855,13 @@ export function createMemoryService(options = {}) {
     return { engine: 'plain', results: await plainSearch(query.trim().toLowerCase()) };
   }
 
-  async function plainSearch(needle) {
+  async function plainSearch(needle, scope) {
     const results = [];
     const userRepo = existsSync(path.join(storePaths(USER_STORE).repo, '.git')) ? [USER_STORE] : [];
-    for (const store of [...await listStores(), ...userRepo]) {
+    for (const store of scope ?? [...await listStores(), ...userRepo]) {
       const paths = storePaths(store);
       for (const file of await walk(paths.repo)) {
-        if (!file.endsWith('.md')) continue;
+        if (!file.endsWith('.md') || (scope && !RECORD_PATH.test(file))) continue;
         const text = (await readText(path.join(paths.repo, file))) ?? '';
         if (!`${file}\n${text}`.toLowerCase().includes(needle)) continue;
         results.push({ store, path: file, description: descriptionOf(text), preview: previewOf(text) });
@@ -831,6 +875,18 @@ export function createMemoryService(options = {}) {
   async function stores() {
     const config = parseConfig((await readConfigText()).text);
     const list = await Promise.all((await listStores()).map((store) => storeSummary(store, config)));
+    const grant = client();
+    if (grant) {
+      const projects = [...new Map(grant.projects.map(project => [project.store, project])).values()];
+      const summaries = await Promise.all(projects.map(async project => {
+        const summary = await remote({ op: 'page-store' }, project.cwd);
+        const store = `shared.${project.store}`;
+        const roots = grant.projects.filter(p => p.store === project.store).map(p => p.cwd);
+        return { ...summary, store, repo: '', roots, home: false, shared: true,
+          enabled: config.memory?.dream?.stores?.[store]?.enabled !== false, running: await runningState(store) };
+      }));
+      list.push(...summaries);
+    }
     list.sort((a, b) => String(b.lastChangeAt ?? '').localeCompare(String(a.lastChangeAt ?? '')) || a.store.localeCompare(b.store));
     return { memoryRoot, stores: list };
   }
@@ -846,6 +902,10 @@ export function createMemoryService(options = {}) {
 
   async function files({ store }) {
     const paths = storePaths(assertStore(store));
+    // Capture the revision before reading titles. An edit during the list
+    // operation may invalidate a delete, never authorize deleting unseen work.
+    const revision = readSharing(memoryRoot)?.grants.some(g => g.projects.some(p => p.store === store))
+      ? (await git(paths.repo, ['rev-parse', 'HEAD'])).stdout.trim() : undefined;
     const list = await walk(paths.repo);
     const touched = await lastTouched(paths);
     const entries = await Promise.all(list.map(async (file) => {
@@ -859,7 +919,7 @@ export function createMemoryService(options = {}) {
       const last = touched.get(file);
       return { path: file, description, title, kind: kindOf(file), changedAt: last?.at ?? null, writer: last?.writer ?? null };
     }));
-    return { store, files: entries, truncated: list.length >= 5000 };
+    return { store, files: revision ? entries.map(entry => ({ ...entry, revision })) : entries, truncated: list.length >= 5000 };
   }
 
   // The newest commit that touched each file, from one walk over the recent history.
@@ -1116,7 +1176,7 @@ export function createMemoryService(options = {}) {
     const file = await storeFile(store, relative);
     const limit = 1024 * 1024;
     const text = file.size > limit ? await readHead(file.full, limit) : await readFile(file.full, 'utf8');
-    return { store, path: file.relative, content: text, truncated: file.size > limit };
+    return { store, path: file.relative, content: text, truncated: file.size > limit, revision: createHash('sha256').update(text).digest('hex') };
   }
 
   async function identityArgs(repo) {
@@ -1179,12 +1239,104 @@ export function createMemoryService(options = {}) {
     return { store, archive };
   }
 
+  async function authorityCli(store, operation) {
+    const result = await run([...rubato, 'memory', 'authority'], {
+      cwd: home, stdin: JSON.stringify({ store, operation }),
+    });
+    if (result.code !== 0) throw new MemoryRequestError(502, 'authority-failed', 'The memory host could not complete this operation.');
+    return JSON.parse(result.stdout);
+  }
+
+  // Do not forward general service requests: those can read companion files,
+  // configure providers, view logs and delete whole repos. Pin all data access
+  // to the authenticated grant, never a store supplied in operation.input.
+  const pageReads = { files, file: readStoreFile, 'file-history': fileHistory, 'file-diff': fileDiff };
+  const pageEdit = (input, remove) => ({
+    op: 'page-edit', path: input.path, content: input.content, message: input.message, revision: input.revision, remove,
+  });
+  const workMemory = workMemoryActions({
+    root: memoryRoot, home, env,
+    async dispatch(store, operation, grant) {
+      const { op, input = {} } = operation;
+      const ownAsk = async id => typeof id === 'string' && RUN_ID.test(id)
+        && (await readJson(path.join(userRuntime, 'asks', id, 'request.json')))?.source === grant.id;
+      if (op === 'user-view') {
+        const view = await userView();
+        const asks = [];
+        for (const ask of view.asks) {
+          if (!await ownAsk(ask.id)) continue;
+          // A failed local provider may have printed host paths or credentials
+          // into its log. Only the outcome, not diagnostics, belongs on a peer.
+          const result = ask.result;
+          asks.push({ ...ask, result: result && {
+            ...result, attempts: [], reason: result.reason ? 'Check this request on the memory host.' : undefined,
+          } });
+        }
+        return { ...view, legacyProfile: 'none', asks, topics: view.topics.map(topic => ({
+          ...topic, items: topic.items.map(item => ({ ...item, rule: null })),
+        })) };
+      }
+      if (op === 'user-ask') return userAsk(input, grant.id);
+      if (op === 'user-reforget' && await ownAsk(input.id)) return userReforget(input);
+      if (op === 'page-search' && typeof operation.query === 'string' && operation.query.trim() && operation.query.length <= 200)
+        return plainSearch(operation.query.trim().toLowerCase(), [store ?? USER_STORE]);
+      if (store && op === 'page-store') {
+        const summary = await storeSummary(store, parseConfig((await readConfigText()).text));
+        return { files: summary.files, empty: summary.empty, lastChangeAt: summary.lastChangeAt,
+          enabled: summary.enabled, lastRun: null, running: summary.running };
+      }
+      if (store && op === 'page-read' && Object.hasOwn(pageReads, operation.action)) {
+        if (operation.action !== 'files' && (typeof input.path !== 'string' || !RECORD_PATH.test(input.path))) throw bad('Invalid shared file.');
+        const result = await pageReads[operation.action]({ store, path: input.path, sha: input.sha });
+        if (result.files) result.files = result.files.filter(file => RECORD_PATH.test(file.path));
+        return result;
+      }
+      if (store && op === 'page-edit') return authorityCli(store, operation);
+      if (typeof op === 'string' && (['memory', 'patch', 'read', 'search'].includes(op) || op.startsWith('dream-')))
+        return authorityCli(store, operation);
+      throw bad('Not a shared memory operation.');
+    },
+  });
+
+  async function sharedAction(action, input, handler) {
+    const state = readSharing(memoryRoot);
+    const grant = state?.mode === 'client' ? state.grants[0] : undefined;
+    const isEdit = action === 'save-file' || action === 'delete-file';
+    const checked = result => {
+      if (result?.conflict) throw new MemoryRequestError(409, 'memory-conflict', 'This memory changed on another device. Reopen it before editing.');
+      return result;
+    };
+    if (grant && (action === 'user-ask' || action === 'user-reforget')) return remote({ op: action, input });
+    if (grant && input.store === USER_STORE) throw bad('Manage shared user memory through the Me page.');
+    if (isEdit && state?.mode === 'host' && state.grants.some(g => g.projects.some(p => p.store === input.store)))
+      return checked(await authorityCli(input.store, pageEdit(input, action === 'delete-file')));
+    if (grant && typeof input.store === 'string') {
+      const project = grant.projects.find(p => `shared.${p.store}` === input.store);
+      if (project) {
+        if (['dream', 'config', 'runs', 'run'].includes(action)) return handler(input);
+        if (Object.hasOwn(pageReads, action) || isEdit) {
+          const operation = isEdit ? pageEdit(input, action === 'delete-file') : { op: 'page-read', action, input };
+          const result = checked(await remote(operation, project.cwd));
+          return { ...result, store: input.store };
+        }
+        throw bad('Manage this project on the memory host.');
+      }
+      if ((isEdit || action === 'delete-store' || Object.hasOwn(pageReads, action))
+          && hiddenStores(grant, [input.store]).has(input.store))
+        throw bad('This project now uses shared memory. Reopen it before editing.');
+    }
+    if (action === 'delete-store' && state?.grants.some(g => g.projects.some(p => p.store === input.store)))
+      throw bad('Unlink this work location before deleting its project memory.');
+    return handler(input);
+  }
+
   const WRITE_ACTIONS = new Set([
     'save-file', 'delete-file', 'delete-store', 'dream', 'config', 'self-save',
     'user-rule', 'user-ask', 'user-reforget', 'companion-sent',
     'skill-proposal-approve', 'skill-proposal-reject',
   ]);
   const actions = {
+    ...workMemory,
     status: () => status(),
     stores: () => stores(),
     files: (input) => files(input),
@@ -1230,9 +1382,14 @@ export function createMemoryService(options = {}) {
     async handle(action, input) {
       const handler = Object.hasOwn(actions, action) ? actions[action] : undefined;
       if (!handler) throw new MemoryRequestError(404, 'no-action', `Unknown memory action ${action}.`);
-      if (!WRITE_ACTIONS.has(action)) return handler(input && typeof input === 'object' ? input : {});
+      const body = input && typeof input === 'object' ? input : {};
+      if (Object.hasOwn(workMemory, action)) {
+        try { return await handler(body); }
+        catch { throw new MemoryRequestError(403, 'work-memory-unavailable', 'Memory is unavailable for this work location.'); }
+      }
+      if (!WRITE_ACTIONS.has(action)) return sharedAction(action, body, handler);
       writes += 1;
-      try { return await handler(input && typeof input === 'object' ? input : {}); }
+      try { return await sharedAction(action, body, handler); }
       finally { writes += 1; }
     },
   };
@@ -1344,6 +1501,8 @@ function splitDiff(diff) {
 export async function handleMemoryRequest(service, request) {
   const action = new URL(request.url).pathname.split('/').filter(Boolean).at(-1) ?? '';
   let input = {};
+  if (action.startsWith('work-') && (request.method !== 'POST' || !/^application\/json(?:;|$)/i.test(request.headers.get('content-type') ?? '')))
+    return Response.json({ error: { code: 'bad-request', message: 'Use a JSON POST.' } }, { status: 400 });
   if (request.method === 'POST') {
     try { input = await request.json(); } catch { return Response.json({ error: { code: 'bad-request', message: 'Request body must be JSON.' } }, { status: 400 }); }
   } else if (request.method !== 'GET') {
