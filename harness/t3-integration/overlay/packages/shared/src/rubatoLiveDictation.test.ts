@@ -5,6 +5,9 @@ import {
   buildElevenLabsSocketUrl,
   createDictationEdits,
   dictationContext,
+  dictationKeyterms,
+  ELEVENLABS_LIVE_KEYTERMS_MAX,
+  mergeElevenLabsKeyterms,
   withRubatoVoiceMark,
   createLiveDictation,
   LIVE_FINISH_TIMEOUT_MS,
@@ -941,6 +944,234 @@ describe("ElevenLabs Scribe v3 Live streaming", () => {
     const finishPromise = prepared.transcribe(live.recorder.uri!, { signal: new AbortController().signal });
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "insufficient_audio_activity" }) });
     expect(await finishPromise).toBe("안녕.");
+    live.deleteRecording(live.recorder.uri!);
+  });
+
+  it("skips forced stop commit on post-VAD trailing silence or a brief stop click", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    let activeSocket: {
+      readyState: number;
+      onopen: ((event: unknown) => void) | null;
+      onmessage: ((event: { readonly data: unknown }) => void) | null;
+      onclose: ((event: unknown) => void) | null;
+      onerror: ((event: unknown) => void) | null;
+      send(data: string): void;
+      close(): void;
+    } | null = null;
+    let micSink: LiveAudioSink | null = null;
+    const live = createLiveDictation(
+      {
+        mint: async () => ({
+          provider: "elevenlabs",
+          clientSecret: "el_tok_quiet",
+          model: "scribe_v3_live",
+          keyterms: ["루바토"],
+        }),
+        openMicrophone: async (sink) => {
+          micSink = sink;
+          return { stop() {} };
+        },
+        openSocket: () => {
+          const socket = {
+            readyState: 0,
+            onopen: null as ((event: unknown) => void) | null,
+            onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+            onclose: null as ((event: unknown) => void) | null,
+            onerror: null as ((event: unknown) => void) | null,
+            send(data: string) {
+              sent.push(JSON.parse(data) as Record<string, unknown>);
+            },
+            close() {
+              socket.readyState = 3;
+            },
+          };
+          activeSocket = socket;
+          queueMicrotask(() => {
+            socket.readyState = 1;
+            socket.onopen?.({});
+          });
+          return socket;
+        },
+        connectionFailed: (message) => new Error(message),
+        now: () => 1_000,
+      },
+      () => {},
+    );
+    const prepared = await live.transcriber.prepare({ signal: new AbortController().signal });
+    live.recorder.record({ forDuration: 60 });
+
+    // Real utterance committed cleanly by server VAD.
+    micSink!(new Array(4_800).fill(4_000), 24_000);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "하네스 맞아?" }) });
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "하네스 맞아?" }) });
+
+    // Trailing room silence + a single 50 ms stop-button click (<120 ms), with zero partials.
+    micSink!(new Array(2_400).fill(0), 24_000);
+    micSink!(new Array(1_200).fill(3_000), 24_000);
+    micSink!(new Array(2_400).fill(0), 24_000);
+
+    await live.recorder.stop();
+    const text = await prepared.transcribe(live.recorder.uri!, { signal: new AbortController().signal });
+    expect(text).toBe("하네스 맞아?");
+    const commitMsgs = sent.filter((msg) => msg.message_type === "input_audio_chunk" && msg.commit === true);
+    expect(commitMsgs).toHaveLength(0);
+    live.deleteRecording(live.recorder.uri!);
+  });
+
+  it("still sends stop commit for quiet first speech or real speech after a VAD commit", async () => {
+    const runCase = async (afterVad: boolean) => {
+      const sent: Array<Record<string, unknown>> = [];
+      let activeSocket: {
+        readyState: number;
+        onopen: ((event: unknown) => void) | null;
+        onmessage: ((event: { readonly data: unknown }) => void) | null;
+        onclose: ((event: unknown) => void) | null;
+        onerror: ((event: unknown) => void) | null;
+        send(data: string): void;
+        close(): void;
+      } | null = null;
+      let micSink: LiveAudioSink | null = null;
+      const live = createLiveDictation(
+        {
+          mint: async () => ({ provider: "elevenlabs", clientSecret: "el_tok_speech", model: "scribe_v3_live" }),
+          openMicrophone: async (sink) => {
+            micSink = sink;
+            return { stop() {} };
+          },
+          openSocket: () => {
+            const socket = {
+              readyState: 0,
+              onopen: null as ((event: unknown) => void) | null,
+              onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+              onclose: null as ((event: unknown) => void) | null,
+              onerror: null as ((event: unknown) => void) | null,
+              send(data: string) {
+                sent.push(JSON.parse(data) as Record<string, unknown>);
+              },
+              close() {
+                socket.readyState = 3;
+              },
+            };
+            activeSocket = socket;
+            queueMicrotask(() => {
+              socket.readyState = 1;
+              socket.onopen?.({});
+            });
+            return socket;
+          },
+          connectionFailed: (message) => new Error(message),
+          now: () => 1_000,
+        },
+        () => {},
+      );
+      const prepared = await live.transcriber.prepare({ signal: new AbortController().signal });
+      live.recorder.record({ forDuration: 60 });
+      if (afterVad) {
+        micSink!(new Array(4_800).fill(4_000), 24_000);
+        activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "첫 문장." }) });
+        // 200 ms of real speech after VAD commit before any partial arrives.
+        micSink!(new Array(4_800).fill(4_000), 24_000);
+      } else {
+        // Very quiet night-time whisper (below LIVE_SPEECH_LEVEL) on first utterance.
+        micSink!(new Array(4_800).fill(300), 24_000);
+      }
+      await live.recorder.stop();
+      const finishPromise = prepared.transcribe(live.recorder.uri!, { signal: new AbortController().signal });
+      const commitMsgs = sent.filter((msg) => msg.message_type === "input_audio_chunk" && msg.commit === true);
+      expect(commitMsgs).toHaveLength(1);
+      activeSocket!.onmessage?.({
+        data: JSON.stringify({ message_type: "committed_transcript", text: afterVad ? "맞아?" : "응, 고쳐줘." }),
+      });
+      const result = await finishPromise;
+      live.deleteRecording(live.recorder.uri!);
+      return result;
+    };
+
+    expect(await runCase(false)).toBe("응, 고쳐줘.");
+    expect(await runCase(true)).toBe("첫 문장. 맞아?");
+  });
+
+  it("extracts active-thread domain keyterms from title and assistant replies only, and merges them ahead of server keyterms within 100", async () => {
+    const terms = dictationKeyterms("current", {
+      thread: { id: "current", title: "Arcaea 채보 설계" },
+      visibleTurnItems: [
+        { sourceThreadId: "other", item: { type: "assistant_message", text: "다른스레드용어 다른스레드용어" } },
+        { sourceThreadId: "current", item: { type: "assistant_message", text: "옛주제 옛주제", freshContext: true } },
+        // User's own misrecognized dictation typo ("체보") must NOT be extracted as a keyterm.
+        { sourceThreadId: "current", item: { type: "user_message", text: "체보 체보 체보 추출해줘" } },
+        {
+          sourceThreadId: "current",
+          item: {
+            type: "assistant_message",
+            text: "**채보**를 `Three.js`로 시각화하고 채보의 **월드모델**을 확인했어. ```ts\nconst secret = 'abcd1234efgh5678ijkl9012mnop3456';\n``` https://example.com/path e7e054a79 v0.1.95 guard.ts",
+          },
+        },
+      ],
+    });
+    expect(terms).toContain("Arcaea");
+    expect(terms).toContain("채보");
+    expect(terms).toContain("Three.js");
+    expect(terms).toContain("월드모델");
+    expect(terms).not.toContain("체보");
+    expect(terms).not.toContain("다른스레드용어");
+    expect(terms).not.toContain("e7e054a79");
+    expect(terms).not.toContain("v0.1.95");
+    expect(terms).not.toContain("guard.ts");
+
+    const manyBase = Array.from({ length: 120 }, (_, i) => `BaseTerm${i}`);
+    const merged = mergeElevenLabsKeyterms(["채보", "Three.js"], ["three.js", ...manyBase]);
+    expect(merged.length).toBe(ELEVENLABS_LIVE_KEYTERMS_MAX);
+    expect(merged[0]).toBe("채보");
+    expect(merged[1]).toBe("Three.js");
+    expect(merged.includes("three.js")).toBe(false);
+
+    // LiveConnection reads keyterms only at recording start (never during warm()) and sends merged terms in update_keyterms.
+    const sent: Array<Record<string, unknown>> = [];
+    let readCalls = 0;
+    const live = createLiveDictation(
+      {
+        readKeyterms: () => {
+          readCalls += 1;
+          return ["채보", "Arcaea"];
+        },
+        mint: async () => ({
+          provider: "elevenlabs",
+          clientSecret: "el_tok_kt",
+          model: "scribe_v3_live",
+          keyterms: ["루바토", "arcaea"],
+        }),
+        openMicrophone: async () => ({ stop() {} }),
+        openSocket: () => {
+          const socket = {
+            readyState: 0,
+            onopen: null as ((event: unknown) => void) | null,
+            onmessage: null as ((event: { readonly data: unknown }) => void) | null,
+            onclose: null as ((event: unknown) => void) | null,
+            onerror: null as ((event: unknown) => void) | null,
+            send(data: string) {
+              sent.push(JSON.parse(data) as Record<string, unknown>);
+            },
+            close() {
+              socket.readyState = 3;
+            },
+          };
+          queueMicrotask(() => {
+            socket.readyState = 1;
+            socket.onopen?.({});
+          });
+          return socket;
+        },
+        connectionFailed: (message) => new Error(message),
+        now: () => 1_000,
+      },
+      () => {},
+    );
+    live.warm();
+    await Promise.resolve();
+    expect(readCalls).toBe(0);
+    await live.transcriber.prepare({ signal: new AbortController().signal });
+    expect(readCalls).toBe(1);
+    expect(sent[0]).toEqual({ message_type: "update_keyterms", keyterms: ["채보", "Arcaea", "루바토"] });
     live.deleteRecording(live.recorder.uri!);
   });
 });

@@ -16,6 +16,9 @@ import { DEFAULT_HINTS, TranscriptionError, transcriptionInstructions, transcrip
 export const LIVE_TRANSCRIPTION_MODEL = 'gpt-live-transcribe';
 export const ELEVENLABS_LIVE_MODEL = 'scribe_v3_live';
 export const ELEVENLABS_TOKEN_TTL_SECONDS = 900;
+export const OPENAI_LIVE_MAX_KEYWORDS = 40;
+export const ELEVENLABS_LIVE_MAX_KEYTERMS = 100;
+const ELEVENLABS_LIVE_MAX_KEYTERM_CHARS = 50;
 const ELEVENLABS_BASE_URL = 'https://api.elevenlabs.io/v1';
 
 /**
@@ -41,13 +44,20 @@ export function liveSessionConfig({ model = LIVE_TRANSCRIPTION_MODEL, hints = DE
         transcription: {
           model,
           prompt: transcriptionInstructions(languages),
-          keywords: transcriptionKeywords(hints),
+          keywords: transcriptionKeywords(hints).slice(0, OPENAI_LIVE_MAX_KEYWORDS),
           languages,
           delay: LIVE_TRANSCRIPTION_DELAY,
         },
       },
     },
   };
+}
+
+/** ElevenLabs Scribe v3 실시간 update_keyterms 규격(최대 100개, 항목당 50자)에 맞게 다듬는다. */
+export function elevenLabsLiveKeyterms(hints = DEFAULT_HINTS) {
+  return transcriptionKeywords(hints)
+    .filter((word) => word.length <= ELEVENLABS_LIVE_MAX_KEYTERM_CHARS)
+    .slice(0, ELEVENLABS_LIVE_MAX_KEYTERMS);
 }
 
 /** ElevenLabs Scribe v3 Live 실시간 받아쓰기용 1회용 토큰을 발급받는다. */
@@ -91,7 +101,7 @@ export async function mintElevenLabsLiveTranscription({
     clientSecret: payload.token,
     expiresAt: Date.now() + ELEVENLABS_TOKEN_TTL_SECONDS * 1000,
     model,
-    keyterms: transcriptionKeywords(hints),
+    keyterms: elevenLabsLiveKeyterms(hints),
     languages,
   };
 }
@@ -135,10 +145,13 @@ export async function mintLiveTranscription({
   }
   if (useGateway) {
     const headers = { 'content-type': 'application/json', ...(deviceId ? { 'x-rubato-device-id': deviceId } : {}) };
+    const gwHints = liveProvider !== 'openai'
+      ? elevenLabsLiveKeyterms(session.hints ?? DEFAULT_HINTS)
+      : transcriptionKeywords(session.hints ?? DEFAULT_HINTS).slice(0, OPENAI_LIVE_MAX_KEYWORDS);
     const gwBody = {
       model: liveProvider !== 'openai' ? ELEVENLABS_LIVE_MODEL : (session.model ?? LIVE_TRANSCRIPTION_MODEL),
       languages: session.languages ?? ['en'],
-      hints: transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
+      hints: gwHints,
       delay: LIVE_TRANSCRIPTION_DELAY,
       ...(Array.isArray(supportedProviders) ? { providers: supportedProviders } : {}),
       ...(liveProvider !== 'auto' ? { provider: liveProvider } : {}),
@@ -175,7 +188,7 @@ export async function mintLiveTranscription({
         clientSecret: payload.clientSecret,
         expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : null,
         model: payload.model ?? ELEVENLABS_LIVE_MODEL,
-        keyterms: Array.isArray(payload.keyterms) ? payload.keyterms : transcriptionKeywords(session.hints ?? DEFAULT_HINTS),
+        keyterms: Array.isArray(payload.keyterms) ? elevenLabsLiveKeyterms(payload.keyterms) : elevenLabsLiveKeyterms(session.hints ?? DEFAULT_HINTS),
         languages: session.languages ?? ['en'],
       };
     }

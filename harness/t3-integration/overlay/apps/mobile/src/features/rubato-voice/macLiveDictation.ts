@@ -239,11 +239,13 @@ export function createMacLiveDictation(
   readConnections: () => ReadonlyArray<SavedRemoteConnection>,
   onRecorderStatus: (status: VoiceRecorderStatus) => void,
   readContext: () => string,
+  readKeyterms?: () => ReadonlyArray<string>,
 ) {
   connectionsReader = readConnections;
   const live = createLiveDictation(
     {
       readContext,
+      readKeyterms,
       mint: async (signal) => {
         const mac = pickMac(readConnections());
         if (!mac) throw nonRetryableFailed("Pair this phone with your Mac first: Threads › Add environment.");

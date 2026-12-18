@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleVoiceRequest } from '../src/voice/http.mjs';
 import {
-  ELEVENLABS_LIVE_MODEL, LIVE_CALLS_URL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_DELAY, LIVE_TRANSCRIPTION_MODEL,
+  ELEVENLABS_LIVE_MAX_KEYTERMS, ELEVENLABS_LIVE_MODEL, LIVE_CALLS_URL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_DELAY,
+  LIVE_TRANSCRIPTION_MODEL, OPENAI_LIVE_MAX_KEYWORDS,
   mintLiveTranscription,
 } from '../src/voice/live.mjs';
 import { transcriptionInstructions } from '../src/voice/transcribe.mjs';
@@ -139,4 +140,30 @@ test('a personal ElevenLabs key does not disable built-in OpenAI dictation', asy
   assert.equal(seen[1].body.provider, 'openai');
   await assert.rejects(mintLiveTranscription({ ...options, provider: 'elevenlabs' }), { code: 'rate-limited' });
   await assert.rejects(mintLiveTranscription({ ...options, gatewayUrl: null }), { code: 'rate-limited' });
+});
+
+test('live mint caps ElevenLabs keyterms at 100 (<=50 chars) and OpenAI keywords at 40', async () => {
+  const manyHints = [
+    ...Array.from({ length: 115 }, (_, i) => `Term${i}`),
+    'x'.repeat(55),
+  ];
+  const elMinted = await mintLiveTranscription({
+    elevenlabsApiKey: 'sk_el_test',
+    supportedProviders: ['elevenlabs', 'openai'],
+    hints: manyHints,
+    fetchImpl: async () => Response.json({ token: 'el_tok_100' }),
+  });
+  assert.equal(elMinted.provider, 'elevenlabs');
+  assert.equal(elMinted.keyterms.length, ELEVENLABS_LIVE_MAX_KEYTERMS);
+  assert.equal(elMinted.keyterms.every((w) => w.length <= 50), true);
+
+  const openaiSeen = [];
+  await mintLiveTranscription({
+    apiKey: 'sk_oa_test',
+    provider: 'openai',
+    supportedProviders: ['elevenlabs', 'openai'],
+    hints: manyHints,
+    fetchImpl: okSecret(openaiSeen),
+  });
+  assert.equal(openaiSeen[0].body.session.audio.input.transcription.keywords.length, OPENAI_LIVE_MAX_KEYWORDS);
 });

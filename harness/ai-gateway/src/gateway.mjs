@@ -63,7 +63,7 @@ export const LIMITS = Object.freeze({
   transcribeBodyBytes: 10 * 1024 * 1024 + 512 * 1024, // 10 MB audio + multipart overhead
   transcribeMaxAudioBytes: 10 * 1024 * 1024,
   transcribeMaxPromptChars: 1_000,
-  transcribeMaxKeywords: 50,
+  transcribeMaxKeywords: 100,
   transcribeMaxKeywordChars: 64,
 
   liveTokenBodyBytes: 8_192,
@@ -734,7 +734,7 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
           clientSecret: token,
           expiresAt: now() + ELEVENLABS_TOKEN_TTL_SECONDS * 1000,
           model: MODELS.voiceLiveElevenLabs,
-          keyterms: keywords,
+          keyterms: keywords.filter((word) => word.length <= 50).slice(0, 100),
         }, 200, cors);
       } catch (error) {
         // Automatically fall back to OpenAI when ElevenLabs is unavailable or out of quota unless strictly forced.
@@ -747,7 +747,7 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     const transcriptionConfig = {
       model: openaiModel,
       prompt: transcriptionInstructions(languages),
-      keywords,
+      keywords: keywords.slice(0, 40),
       languages,
       ...(openaiModel === MODELS.voiceLive ? { delay } : {}),
     };

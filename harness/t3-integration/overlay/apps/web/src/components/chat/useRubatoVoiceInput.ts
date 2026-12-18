@@ -50,6 +50,7 @@ export function useRubatoVoiceInput(input: {
   readonly ownerKey: string | null;
   readonly environmentId: EnvironmentId | null;
   readonly readContext: () => string;
+  readonly readKeyterms?: () => ReadonlyArray<string>;
   readonly readDraft: () => RubatoVoiceDraft | null;
   readonly commitDraft: (text: string, cursor: number) => void;
   /** The draft as it is now: when it goes out, a dictation the person changed is reported. */
@@ -68,6 +69,7 @@ export function useRubatoVoiceInput(input: {
   const readySubmitTextRef = useRef<string | null>(null);
   const edits = useRef(createDictationEdits());
   const recordingContext = useRef("");
+  const recordingKeyterms = useRef<ReadonlyArray<string>>([]);
 
   if (!controllerRef.current) {
     const live = createRubatoLiveDictation(
@@ -78,6 +80,7 @@ export function useRubatoVoiceInput(input: {
       (status) => controllerRef.current?.handleRecorderStatus(status),
       (text) => edits.current.dictated(text),
       () => recordingContext.current,
+      () => recordingKeyterms.current,
     );
     liveRef.current = live;
     controllerRef.current = new VoiceInputController({
@@ -283,6 +286,7 @@ export function useRubatoVoiceInput(input: {
       const phase = controllerRef.current?.currentState.phase;
       if (phase === "idle" || phase === "error" || phase === undefined) {
         recordingContext.current = latest.current.readContext();
+        recordingKeyterms.current = latest.current.readKeyterms?.() ?? [];
         setLiveDraft(latest.current.readDraft());
       }
       void controllerRef.current?.start();

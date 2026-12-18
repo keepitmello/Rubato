@@ -1,13 +1,16 @@
 import type { RefObject } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { dictationContext } from "@t3tools/shared/rubatoLiveDictation";
+import { dictationContext, dictationKeyterms } from "@t3tools/shared/rubatoLiveDictation";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { useRubatoVoiceInput } from "./useRubatoVoiceInput";
 
-type Input = Omit<Parameters<typeof useRubatoVoiceInput>[0], "readDraft" | "commitDraft" | "readContext"> & {
+type Input = Omit<
+  Parameters<typeof useRubatoVoiceInput>[0],
+  "readDraft" | "commitDraft" | "readContext" | "readKeyterms"
+> & {
   threadRef: ScopedThreadRef | null;
   composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   hiddenThreadRef: RefObject<boolean>;
@@ -29,6 +32,11 @@ export function useRubatoComposerVoice(input: Input) {
       const ref = input.threadRef;
       if (!ref || hiddenThreadRef.current || ref.environmentId !== input.environmentId) return "";
       return dictationContext(ref.threadId, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection);
+    },
+    readKeyterms: () => {
+      const ref = input.threadRef;
+      if (!ref || hiddenThreadRef.current || ref.environmentId !== input.environmentId) return [];
+      return dictationKeyterms(ref.threadId, appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection);
     },
     readDraft: () => {
       const snapshot = input.readComposerSnapshot();

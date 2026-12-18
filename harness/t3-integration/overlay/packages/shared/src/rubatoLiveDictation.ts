@@ -122,6 +122,161 @@ export function dictationContext(
   return parts.join(" ");
 }
 
+/** ElevenLabs Scribe v3 realtime `update_keyterms` hard cap (live-verified: 100 accepted, 101 rejected). */
+export const ELEVENLABS_LIVE_KEYTERMS_MAX = 100;
+/** Per-entry length limit for ElevenLabs keyterms. */
+export const ELEVENLABS_LIVE_KEYTERM_MAX_CHARS = 50;
+/** Maximum active-thread domain terms prepended to ElevenLabs keyterms. */
+export const ELEVENLABS_THREAD_KEYTERMS_MAX = 15;
+
+const KO_PARTICLE_SUFFIX = /(?:에서는|에서도|에서|으로는|으로도|으로서|으로써|으로|에게서|에게|한테서|한테|까지는|까지|부터는|부터|처럼|보다|이랑|하고|이나|이며|이면|이라|라는|라고|들의|들이|들을|들은|들도|들에|들로|들과|들|은|는|이|가|을|를|의|에|로|와|과|도|만|야|요)$/;
+const KO_KEYTERM_STOPWORDS = new Set([
+  "그냥","지금","여기","저기","거기","이거","저거","그거","이것","저것","그것","무슨","어떤","어떻게","왜냐하면",
+  "그래서","그런데","하지만","그리고","그러면","그러나","또는","아니면","때문","경우","정도","부분","내용","기준",
+  "방식","결과","상태","문제","이유","가능","필요","확인","진행","작업","사용","설정","변경","추가","수정","삭제",
+  "처리","실행","생성","반환","지원","적용","유지","제거","전체","현재","기존","이전","다음","처음","마지막","먼저",
+  "바로","계속","다시","이미","아직","거의","매우","조금","많이","전혀","실제","직접","자동","기본","공통","관련",
+  "이상","이하","미만","초과","전부","모두","하나","둘","셋","가지","단계","항목","목록","요약","정리","설명","질문",
+  "답변","생각","느낌","방향","목표","조건","규칙","원칙","구조","흐름","위치","경로","파일","폴더","코드","문서",
+  "기록","정보","시간","날짜","숫자","개수","비율","차이","비교","선택","결정","추천","제안","요청","응답","오늘",
+  "내일","어제","가장","나중","후보","출발","통과","실패","원인","내가","너가","우리","본인","그대","채로","이어서",
+  "있는","없는","하는","되는","같은","다른","좋은","나쁜","많은","적은","작은","새로운","중요한","필요한","가능한",
+  "하면","되면","있으면","없으면","해서","돼서","하고","되고","해야","돼야","할지","될지","인지","건지","거야","거지",
+  "같아","같애","맞아","아냐","아니","진짜","솔직히","어쨌든","일단","사실","물론","아마","혹시","결국","대신","따로",
+  "함께","같이","서로","각각","자체","위해","대한","통해","따라","관한","대해","없이","있고","없고","했고","됐고",
+  "있어","없어","됐어","했어","봐서","보고","와서","가고","주고","받고","넣고","빼고","깔끔하게","정확하게","단순하게",
+]);
+const EN_KEYTERM_STOPWORDS = new Set([
+  "the","and","for","with","from","that","this","have","has","had","not","but","are","was","were","will","can",
+  "could","would","should","about","into","only","just","more","most","some","such","than","then","when","where",
+  "what","which","while","your","their","there","here","also","been","being","both","each","other","over","under",
+  "true","false","null","undefined","string","number","boolean","const","return","async","await","export","import",
+  "function","class","type","interface","error","warning","info","debug","default","value","index","item","items",
+  "list","name","path","file","line","lines","text","data","json","http","https","localhost","todo","note","done",
+]);
+const KEYTERM_NOISE_RE = /^(?:[0-9a-f]{7,}|[vV]\d+\.\d+.*|\d{4}[-.]\d{2}.*|\d+(?:[가-힣]{1,2})?|\.[a-z0-9]+|[a-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|md|json|jsonc|yaml|yml|toml|sh|css|html|dylib|so|dll|exe|sql|sqlite|log)|.*\.(?:ts|tsx|jsx|mjs|cjs|py|md|json|jsonc|yaml|yml|toml|sh|css|html|dylib|so|dll|exe|sql|sqlite|log))$/;
+const KEYTERM_SECRET_RE = /(?:api[_ -]?key|password|token|secret)\s*[:=]|[a-z0-9_-]{32,}/i;
+
+function isSafeKeyterm(term: string): boolean {
+  const trimmed = term.trim();
+  const chars = Array.from(trimmed).length;
+  return chars >= 2 && chars <= ELEVENLABS_LIVE_KEYTERM_MAX_CHARS && !/[<>\r\n]/.test(trimmed);
+}
+
+/**
+ * Extracts high-signal domain terms from the active thread's title and recent assistant replies
+ * (never from the user's own previous dictated messages, so prior ASR typos do not reinforce
+ * themselves). Safe against code blocks, URLs, paths, hashes, and secrets.
+ */
+export function dictationKeyterms(
+  threadId: string,
+  projection: {
+    readonly thread: { readonly id: string; readonly title: string };
+    readonly visibleTurnItems: readonly DictationRow[];
+  } | undefined,
+  max = ELEVENLABS_THREAD_KEYTERMS_MAX,
+): string[] {
+  if (!projection || projection.thread.id !== threadId || max <= 0) return [];
+  const scores = new Map<string, { term: string; score: number; count: number; fromTitle: boolean }>();
+  const bump = (raw: string, weight: number, fromTitle: boolean) => {
+    let term = raw.trim().replace(/^["'`(\[{<*#~]+|["'`)\]}>.,!?;:*#~]+$/g, "");
+    if (!term || !/\p{L}/u.test(term) || term.length > 32) return;
+    if (/^https?:\/\//i.test(term) || /[\/\\<>|\r\n]/.test(term) || KEYTERM_SECRET_RE.test(term)) return;
+    if (KEYTERM_NOISE_RE.test(term)) return;
+    if (/^[가-힣]+$/.test(term)) {
+      const stripped = term.replace(KO_PARTICLE_SUFFIX, "");
+      if (Array.from(stripped).length >= 2) term = stripped;
+      const len = Array.from(term).length;
+      if (len < 2 || len > 10 || KO_KEYTERM_STOPWORDS.has(term)) return;
+      if (!fromTitle && /(?:었어|았어|겠어|했어|됐어|해서|돼서|하게|되게)$/.test(term)) return;
+    } else if (/^[a-zA-Z0-9._+-]+$/.test(term)) {
+      if (term.length < 2 || EN_KEYTERM_STOPWORDS.has(term.toLowerCase())) return;
+      // Require technical/proper shape for pure ASCII unless explicitly emphasized or in the title.
+      if (/^[a-z]+$/.test(term) && weight < 2.5) return;
+    } else if (/[가-힣]/.test(term) && /[a-zA-Z0-9]/.test(term)) {
+      const stripped = term.replace(KO_PARTICLE_SUFFIX, "");
+      if (Array.from(stripped).length >= 2) term = stripped;
+      if (Array.from(term).length < 2 || Array.from(term).length > 20 || KEYTERM_NOISE_RE.test(term)) return;
+    } else {
+      return;
+    }
+    if (!isSafeKeyterm(term)) return;
+    const key = /^[a-zA-Z0-9._+-]+$/.test(term) ? term.toLowerCase() : term;
+    const prev = scores.get(key);
+    if (prev) {
+      prev.score += weight;
+      prev.count += 1;
+      prev.fromTitle ||= fromTitle;
+      if (/[A-Z]/.test(term) && !/[A-Z]/.test(prev.term)) prev.term = term;
+    } else {
+      scores.set(key, { term, score: weight, count: 1, fromTitle });
+    }
+  };
+
+  // Skip verbose auto-generated sentence titles that copy the user's first prompt verbatim.
+  const rawTitle = projection.thread.title.trim();
+  if (rawTitle && Array.from(rawTitle).length <= 48 && !nonProse.test(rawTitle)) {
+    for (const token of rawTitle.split(/[\s,·/|:()\[\]{}"'“”‘’]+/)) bump(token, 6, true);
+  }
+
+  const rows = projection.visibleTurnItems;
+  const replies: string[] = [];
+  for (let i = rows.length - 1; i >= 0 && replies.length < 8; i--) {
+    const row = rows[i]!;
+    if (row.sourceThreadId !== threadId) continue;
+    const item = row.item;
+    if (item.type === "assistant_message" && item.status !== "pending" && item.status !== "cancelled" && !item.streaming && item.text) {
+      replies.push(item.text);
+    }
+    if (item.freshContext) break;
+  }
+
+  for (const text of replies) {
+    const cleaned = text
+      .slice(0, 4000)
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/https?:\/\/\S+/g, " ");
+    for (const match of cleaned.matchAll(/\*\*([^*\n]{2,24})\*\*/g)) {
+      for (const token of match[1]!.split(/[\s,·/|:()]+/)) bump(token, 2.5, false);
+    }
+    for (const match of cleaned.matchAll(/`([^`\n]{2,24})`/g)) {
+      const inner = match[1]!.trim();
+      if (!/[\s\/\\=<>()[\]{};,]/.test(inner)) bump(inner, 3, false);
+    }
+    const prose = cleaned.replace(/`[^`\n]*`/g, " ");
+    for (const token of prose.split(/[\s,·/|:()\[\]{}"'“”‘’*#~!?]+/)) bump(token, 1, false);
+  }
+
+  return [...scores.values()]
+    .filter((entry) => entry.fromTitle || entry.score >= 3)
+    .sort((a, b) => (b.score - a.score) || (b.count - a.count))
+    .slice(0, max)
+    .map((entry) => entry.term);
+}
+
+/** Merges active-thread keyterms ahead of server hints within ElevenLabs' 100-term cap. */
+export function mergeElevenLabsKeyterms(
+  contextTerms: ReadonlyArray<string>,
+  baseTerms: ReadonlyArray<string>,
+  max = ELEVENLABS_LIVE_KEYTERMS_MAX,
+): string[] {
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const list of [contextTerms, baseTerms]) {
+    for (const raw of list) {
+      if (typeof raw !== "string") continue;
+      const term = raw.trim();
+      if (!isSafeKeyterm(term)) continue;
+      const key = /^[a-zA-Z0-9._+-]+$/.test(term) ? term.toLowerCase() : term;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(term);
+      if (merged.length >= max) return merged;
+    }
+  }
+  return merged;
+}
+
 export interface LiveDictationKey {
   readonly clientSecret: string;
   readonly provider?: LiveDictationProvider;
@@ -233,6 +388,8 @@ function connectLiveSocket(
 export interface LiveDictationPlatform {
   /** Snapshot for this recording only, never fetched by warm(). */
   readonly readContext?: (() => string) | undefined;
+  /** High-signal domain terms from the active thread, never fetched by warm(). */
+  readonly readKeyterms?: (() => ReadonlyArray<string>) | undefined;
   /** Asks the Mac for a key. Rejects with the error the composer should show. */
   readonly mint: (signal: AbortSignal) => Promise<LiveDictationKey>;
   /** Starts capturing at once and hands every piece of audio to `sink` as it comes. */
@@ -275,6 +432,10 @@ export function liveDictationTint(age: number): { readonly visible: number; read
 export const LIVE_FINISH_TIMEOUT_MS = 6_000;
 /** Peak level (0…1) above which a chunk counts as speech rather than room quiet. */
 export const LIVE_SPEECH_LEVEL = 0.025;
+/** Minimum speech-level audio after an ElevenLabs VAD commit before stop forces another commit.
+ * Prevents trailing silence or a stop-button click (~15–50 ms) from triggering an empty commit
+ * that makes Scribe v3 hallucinate "응." / "음." / "아.". */
+export const ELEVENLABS_STOP_COMMIT_MIN_SPEECH_MS = 120;
 /** Speech sent without any server transcription event before treating the socket as stalled. */
 export const LIVE_STALL_SPEECH_MS = 2_500;
 /** Wall-clock silence from OpenAI during active speech before reconnecting automatically. */
@@ -492,6 +653,7 @@ export const liveDictationStore = {
 /** One connection: the microphone streaming to OpenAI, words collected as they come. */
 class LiveConnection {
   private readonly context: string;
+  private readonly contextKeyterms: ReadonlyArray<string>;
   private firstAudio = true;
   private readonly items = new Map<string, Item>();
   private readonly resample = createLiveResampler();
@@ -511,6 +673,7 @@ class LiveConnection {
   /** Uncommitted samples sent to the current socket since the last commit (for natural-pause turn commits). */
   private uncommittedSamples = 0;
   private turnHadSpeech = false;
+  private turnSpeechMs = 0;
   private quietAudioMs = 0;
   private pauseCommitted = false;
   private unacknowledgedPauseCommits = 0;
@@ -553,6 +716,7 @@ class LiveConnection {
   ) {
     this.platform = platform;
     this.context = platform.readContext?.() ?? "";
+    this.contextKeyterms = platform.readKeyterms?.() ?? [];
     this.onChange = onChange;
     this.freshConnect = freshConnect;
     this.onSpeechActivity = onSpeechActivity;
@@ -617,12 +781,16 @@ class LiveConnection {
     this.socket = socket;
     this.firstAudio = true;
     this.provider = key.provider ?? "openai";
-    this.keyterms = key.keyterms ?? [];
+    this.keyterms =
+      this.provider === "elevenlabs"
+        ? mergeElevenLabsKeyterms(this.contextKeyterms, key.keyterms ?? [])
+        : (key.keyterms ?? []);
     this.unansweredSpeechMs = 0;
     this.firstUnansweredSpeechAt = null;
     this.lastSpeechAt = null;
     this.uncommittedSamples = 0;
     this.turnHadSpeech = false;
+    this.turnSpeechMs = 0;
     this.quietAudioMs = 0;
     this.pauseCommitted = false;
     this.unacknowledgedPauseCommits = 0;
@@ -686,6 +854,7 @@ class LiveConnection {
       this.onSpeechActivity();
       this.lastSpeechAt = ts;
       this.turnHadSpeech = true;
+      this.turnSpeechMs += chunkMs;
       this.quietAudioMs = 0;
       if (this.socket?.readyState === 1 && !this.reconnecting && !this.committed) {
         this.firstUnansweredSpeechAt ??= ts;
@@ -725,6 +894,7 @@ class LiveConnection {
       if (this.socket?.readyState === 1 && this.uncommittedSamples > 0 && this.sendCommit()) {
         this.uncommittedSamples = 0;
         this.turnHadSpeech = false;
+        this.turnSpeechMs = 0;
         this.quietAudioMs = 0;
         this.pauseCommitted = true;
         this.unacknowledgedPauseCommits += 1;
@@ -795,6 +965,19 @@ class LiveConnection {
     return liveDictationText(this.snapshot()).length > 0;
   }
 
+  private shouldSkipElevenLabsStopCommit(): boolean {
+    if (this.provider !== "elevenlabs") return false;
+    const activeOpenItem = this.items.get(this.itemKey(undefined));
+    const hasOpenPartial = Boolean(
+      activeOpenItem && activeOpenItem.final === null && activeOpenItem.pieces.length > 0,
+    );
+    if (hasOpenPartial) return false;
+    if (this.uncommittedSamples === 0) return true;
+    // After VAD already committed speech, trailing silence or a brief click/tap before Stop
+    // must not force an empty commit — Scribe v3 hallucinates "응." / "음." / "아." on it.
+    return this.hasTranscript() && this.turnSpeechMs < ELEVENLABS_STOP_COMMIT_MIN_SPEECH_MS;
+  }
+
   private replayUnacknowledged(): void {
     if (this.sentAudio.length === 0) return;
     const replay = this.sentAudio.map((entry) => entry.pcm);
@@ -863,7 +1046,12 @@ class LiveConnection {
         this.send(true);
         if (this.socket?.readyState === 1) {
           this.committed = true;
-          this.sendCommit();
+          if (this.shouldSkipElevenLabsStopCommit()) {
+            this.settledAfterCommit = true;
+          } else {
+            this.uncommittedSamples = 0;
+            this.sendCommit();
+          }
         }
       } else {
         this.send(true);
@@ -937,12 +1125,7 @@ class LiveConnection {
       this.send(true);
       if (this.socket?.readyState === 1) {
         this.committed = true;
-        const activeOpenItem = this.items.get(this.itemKey(undefined));
-        const elevenLabsAlreadySettled =
-          this.provider === "elevenlabs" &&
-          this.uncommittedSamples === 0 &&
-          (!activeOpenItem || (activeOpenItem.final !== null || activeOpenItem.pieces.length === 0));
-        if ((this.pauseCommitted && this.uncommittedSamples === 0) || elevenLabsAlreadySettled) {
+        if ((this.pauseCommitted && this.uncommittedSamples === 0) || this.shouldSkipElevenLabsStopCommit()) {
           // Everything was already committed on a natural pause or VAD segment.
           this.settledAfterCommit = true;
         } else {
@@ -1183,6 +1366,7 @@ class LiveConnection {
         }
         this.uncommittedSamples = 0;
         this.turnHadSpeech = false;
+        this.turnSpeechMs = 0;
         if (this.committed) this.settledAfterCommit = true;
         break;
       }
@@ -1200,6 +1384,7 @@ class LiveConnection {
         }
         this.uncommittedSamples = 0;
         this.turnHadSpeech = false;
+        this.turnSpeechMs = 0;
         if (this.committed) this.settledAfterCommit = true;
         break;
       }
