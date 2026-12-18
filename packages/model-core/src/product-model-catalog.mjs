@@ -100,7 +100,7 @@ const AGY_MODEL_LABELS = Object.freeze({
 });
 
 const AGY_ACCOUNT_SEGMENT = /^[\w.:-]+$/;
-const AGY_GEMINI_MODEL = /^gemini-(?:\d[\w.-]*|helium(?:[.-][\w.-]*)?)$/;
+export const AGY_GEMINI_MODEL = /^gemini-(?:\d[\w.-]*|helium(?:[.-][\w.-]*)?)$/;
 
 export function parseAgyCatalogId(id) {
   if (typeof id !== "string") return { account: null, model: "" };
