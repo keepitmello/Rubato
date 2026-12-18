@@ -17,6 +17,7 @@ import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
+export const HELIUM = 'gemini-helium-high';
 export const COMPANION_AGY_SESSION_ENTRY = 'rubato.companion-agy-session';
 export const COMPANION_MODEL_ENTRY = 'rubato.companion-model';
 /** Idle auto-sleep threshold for Antigravity ACP sessions (matches T3 RubatoAgyIdle.ts). */
@@ -73,7 +74,7 @@ const EMPTY_CATALOG_RETRY_MS = 500;
 const IMAGE_TOKEN_ESTIMATE = 1600;
 const AGY_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high' });
 const AGY_XHIGH_THINKING_LEVEL_MAP = Object.freeze({ low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh' });
-const AGY_XHIGH_MODELS = new Set(['gemini-4-neon', 'gemini-4-hydrogen']);
+const AGY_XHIGH_MODELS = new Set(['gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen']);
 const ORDINARY_EFFORT_ORDER = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const CONTEXT_NOTES_REMINDER_TAG = /^<(context_notes_nudge|context_window_reminder|context_request_bytes_reminder)>[\s\S]*<\/\1>$/;
 const CONTEXT_NOTES_BOOTSTRAP_PREFIX = '<rubato_context_window_v1>\n';
@@ -480,7 +481,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
 /** Unified Pi catalog rows for every configured AGY Google account and Gemini model. */
 export async function listConfiguredAgyModels(env = process.env) {
   const accounts = await listConfiguredAgyAccounts(env);
-  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen'];
+  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-helium', 'gemini-4-hydrogen'];
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const rows = [];
   for (const account of accounts) {
@@ -505,10 +506,10 @@ export async function listConfiguredAgyModels(env = process.env) {
         api: 'rubato-ordinary-acp',
         reasoning: true,
         thinkingLevelMap: agyThinkingLevelMap(geminiModel),
-        startThinkingLevel: geminiModel === 'gemini-4-neon' ? 'high' : 'medium',
+        startThinkingLevel: (geminiModel === 'gemini-4-neon' || geminiModel === 'gemini-helium') ? 'high' : 'medium',
         input: ['text', 'image'],
         contextWindow: 1_048_576,
-        maxTokens: 65_536,
+        maxTokens: geminiModel === 'gemini-helium' ? 131_072 : 65_536,
         cost,
         agyAccount,
       });
@@ -807,9 +808,12 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
   }
   const model = options.includes(requested) || current === requested ? requested
     : options.includes(base) ? base
+    : base === 'gemini-helium' && options.includes(HELIUM) ? HELIUM
     : base === 'gemini-4-hydrogen' && options.includes(HYDROGEN) ? HYDROGEN : null;
   if (!model) throw new Error(`The selected Antigravity account does not offer ${requested}.`);
-  const effort = model === base ? (wantedEffort ?? effortSuffix?.[2] ?? (base === 'gemini-4-hydrogen' ? 'medium' : undefined)) : undefined;
+  const effort = model === base
+    ? (wantedEffort ?? effortSuffix?.[2] ?? (base === 'gemini-helium' ? 'high' : base === 'gemini-4-hydrogen' ? 'medium' : undefined))
+    : undefined;
   return { model, current, config, effort };
 }
 

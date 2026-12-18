@@ -22,7 +22,7 @@ export const DEFAULT_TITLE_CANDIDATES = Object.freeze([
   Object.freeze({ provider: "b-ai", id: "deepseek-v4.1-flash" }),
   Object.freeze({ provider: "anthropic", id: "claude-haiku-5-5", reasoning: "off" }),
   Object.freeze({ provider: "xai", id: "grok-4.7", reasoning: "low" }),
-  Object.freeze({ provider: "agy", id: "main/gemini-4-hydrogen", reasoning: "low" }),
+  Object.freeze({ provider: "agy", id: "main/gemini-helium", reasoning: "low" }),
   Object.freeze({ provider: "openai-codex", id: "gpt-6-luna", reasoning: "low" }),
   Object.freeze({ provider: "google", id: "gemini-4-hydrogen", reasoning: "low" }),
   Object.freeze({ provider: "google-vertex", id: "gemini-4-argon", reasoning: "low" }),

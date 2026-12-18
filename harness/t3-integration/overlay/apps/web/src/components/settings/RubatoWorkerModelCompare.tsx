@@ -167,6 +167,20 @@ export const MODEL_BENCHMARKS: readonly ModelBenchmark[] = [
     outputPrice: 20,
   },
   {
+    match: "gemini-helium",
+    label: "Gemini Helium",
+    family: "gemini",
+    // AA Intelligence Index v5.1 (2026-12-19): High 50, Med 40, XHigh 55; OSWorld not yet indexed.
+    intelligence: 50,
+    intelligenceEffort: "High",
+    intelligenceAlt: { effort: "Med", score: 40 },
+    osworld: null,
+    speed: 251,
+    inputPrice: 1.5,
+    outputPrice: 7.5,
+    releaseTag: "1218",
+  },
+  {
     match: "gemini-4-hydrogen",
     label: "Gemini 4 Hydrogen",
     family: "gemini",

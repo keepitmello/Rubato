@@ -135,10 +135,11 @@ describe("RubatoAgentSession", () => {
       ]);
   });
 
-  it("keeps Neon xhigh for Hydrogen and sends high for Carbon and Argon", () => {
-    const [neon, carbon, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
+  it("keeps Neon xhigh for Helium and Hydrogen and sends high for Carbon and Argon", () => {
+    const [neon, carbon, helium, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
     const models = agentModelChoices("agy", []);
     const pick = (model: string) => agentModelSwitch(models, "agy", neon, model, "xhigh");
+    expect(pick(helium)).toEqual({ model: helium, effort: "xhigh" });
     expect(pick(hydrogen)).toEqual({ model: hydrogen, effort: "xhigh" });
     expect(pick(carbon)).toEqual({ model: carbon, effort: "high" });
     expect(pick(argon)).toEqual({ model: argon, effort: "high" });

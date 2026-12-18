@@ -2,7 +2,7 @@
 export const SCHEDULED_AGY_ENTRY = 'rubato.scheduled-agy';
 export const SCHEDULED_ACCOUNT_ERROR = 'Could not open scheduled Antigravity account';
 
-const GEMINI_SLUG = /^gemini-(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?$/;
+const GEMINI_SLUG = /^gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?|helium(?:[.-][\w.-]+)?)$/;
 /** The efforts an Antigravity route can be created at; the route keeps it for the session. */
 export const SCHEDULED_AGY_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'off']);
 const THINKING = new Set(SCHEDULED_AGY_EFFORTS);

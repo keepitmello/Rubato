@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createScheduleStore } from '../../../packages/schedule-core/src/index.mjs';
-import { HYDROGEN, acpModelSelection } from '../../pi-server/src/companion-agy.mjs';
+import { HELIUM, HYDROGEN, acpModelSelection } from '../../pi-server/src/companion-agy.mjs';
 import { serveProfile } from '../../pi-server/src/profile-server.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
@@ -15,11 +15,16 @@ const ref = `rubato-agy-cli/login/${HYDROGEN}`;
 test('scheduled model references pin both the login type and the exact catalog choice', () => {
   assert.equal(scheduledAgy('openai/example'), null);
   assert.equal(scheduledAgy(ref).isolated, false);
+  assert.equal(scheduledAgy('agy/gemini-helium', 'high').model, 'gemini-helium');
+  assert.equal(scheduledAgy('agy/main/gemini-helium-high').model, 'gemini-helium-high');
+  assert.equal(scheduledAgy(`rubato-agy-cli/login/${HELIUM}`).model, HELIUM);
   assert.throws(() => scheduledAgy(ref.replace('gemini-4', 'gemini-3')));
   const session = { models: { availableModels: [{ modelId: HYDROGEN }] } };
   assert.throws(() => acpModelSelection(session, HYDROGEN.replace('medium', 'low'), {}), /does not offer/);
   assert.throws(() => acpModelSelection(session, HYDROGEN, { thinking: 'low' }), /conflicts/);
   assert.equal(acpModelSelection(session, HYDROGEN, {}).model, HYDROGEN);
+  const heliumSession = { models: { availableModels: [{ modelId: HELIUM }] } };
+  assert.equal(acpModelSelection(heliumSession, 'gemini-helium').model, HELIUM);
 });
 
 const candidate = process.env.RUBATO_TEST_CANDIDATE;

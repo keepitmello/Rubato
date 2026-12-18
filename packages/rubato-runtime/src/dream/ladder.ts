@@ -21,7 +21,7 @@ export const DEFAULT_DREAM_CANDIDATES: readonly DefaultDreamCandidate[] = Object
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-eco", thinking: "low" },
   { provider: "xai", model: "xai/grok-4.7", thinking: "medium" },
   { provider: "anthropic", model: "anthropic/claude-haiku-5-5", thinking: "off" },
-  { provider: "agy", model: "agy/main/gemini-4-neon", thinking: "low" },
+  { provider: "agy", model: "agy/main/gemini-helium", thinking: "medium" },
   { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", thinking: "medium" },
   { provider: "google", model: "google/gemini-4-hydrogen", thinking: "medium" },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", thinking: "medium" },

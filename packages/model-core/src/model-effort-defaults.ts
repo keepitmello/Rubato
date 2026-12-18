@@ -63,6 +63,12 @@ function isGemini4Hydrogen(model: string): boolean {
   return (provider === "google" || provider === "google-antigravity" || provider === "agy") && id === "gemini-4-hydrogen"
 }
 
+/** Antigravity lists gemini-helium-high first in its catalog (low/medium/high/xhigh). */
+function isGeminiHelium(model: string): boolean {
+  const { provider, id } = providerAndId(model)
+  return (provider === "google" || provider === "google-antigravity" || provider === "agy") && id === "gemini-helium"
+}
+
 /**
  * Seeded model-owned effort. Callers omit effort unless they need a manual override.
  *
@@ -72,7 +78,7 @@ function isGemini4Hydrogen(model: string): boolean {
 export function configuredModelEffort(model: string): ConfiguredModelEffort | undefined {
   if (typeof model !== "string" || model.trim().length === 0) return undefined
   if (isSolModel(model) || isAntigravityFlash(model) || isGemini4Argon(model) || isGemini4Carbon(model) || isGemini4Hydrogen(model)) return "medium"
-  if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model)) return "high"
+  if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model) || isGeminiHelium(model)) return "high"
   return undefined
 }
 

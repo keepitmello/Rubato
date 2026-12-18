@@ -35,6 +35,7 @@ const OPUS_SUB = "anthropic/claude-opus-5-5-sub";
 const SONNET = "anthropic/claude-sonnet-5-5";
 const HAIKU = "anthropic/claude-haiku-5-5";
 const NEON = "agy/main/gemini-4-neon";
+const HELIUM = "agy/main/gemini-helium";
 const ASTRA = "openai-codex/gpt-6.3-astra";
 const SOL = "openai-codex/gpt-6.1-sol";
 const SOL62 = "openai-codex/gpt-6.2-sol";
@@ -113,10 +114,10 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
   });
   assert.deepEqual(all3.seats.leadLight, {
-    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }, { model: SOL62, effort: "medium" }],
+    models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: SOL62, effort: "medium" }],
   });
   assert.deepEqual(all3.seats.workerMain, {
-    models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }, { model: TERRA61, effort: "high" }],
+    models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: TERRA61, effort: "high" }],
   });
   assert.equal(all3.seats.workerLight, null);
 
@@ -134,16 +135,16 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.equal(claudeOnly.seats.workerLight, null);
   assert.deepEqual(claudeOnly.rules, []);
 
-  // 3. AGY-only (never uses Hydrogen in AGY agent seats)
+  // 3. AGY-only (never uses Hydrogen in AGY agent seats; uses Helium Medium for Light/Worker)
   const agyOnly = defaultAllocation(new Set(["agy"]));
   assert.deepEqual(agyOnly.seats.leadMain, {
     models: [{ model: NEON, effort: "high" }],
   });
   assert.deepEqual(agyOnly.seats.leadLight, {
-    models: [{ model: NEON, effort: "low" }],
+    models: [{ model: HELIUM, effort: "medium" }],
   });
   assert.deepEqual(agyOnly.seats.workerMain, {
-    models: [{ model: NEON, effort: "low" }],
+    models: [{ model: HELIUM, effort: "medium" }, { model: NEON, effort: "medium" }],
   });
   assert.equal(agyOnly.seats.workerLight, null);
 
@@ -163,7 +164,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   // 5. Claude + AGY
   const claudeAgy = defaultAllocation(new Set(["anthropic", "agy"]));
   assert.deepEqual(claudeAgy.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }]);
-  assert.deepEqual(claudeAgy.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }]);
+  assert.deepEqual(claudeAgy.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }]);
 
   // 6. Claude + Codex
   const claudeCodex = defaultAllocation(new Set(["anthropic", "openai-codex"]));
@@ -173,7 +174,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   // 7. AGY + Codex
   const agyCodex = defaultAllocation(new Set(["agy", "openai-codex"]));
   assert.deepEqual(agyCodex.seats.leadMain.models, [{ model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }]);
-  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: NEON, effort: "low" }, { model: TERRA61, effort: "high" }]);
+  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: HELIUM, effort: "medium" }, { model: TERRA61, effort: "high" }]);
 
   // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
   const apiMulti = defaultAllocation({ subscription: new Set(), api: new Set(["b-ai", "google", "xai", "nanogpt"]) });
@@ -277,7 +278,7 @@ test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota
   const mainChain = resolveWorkerCandidates({ tier: "main", allocation: all3 });
   assert.deepEqual(mainChain, [
     { model: SONNET, effort: "high" },
-    { model: NEON, effort: "low" },
+    { model: HELIUM, effort: "medium" },
     { model: TERRA61, effort: "high" },
   ]);
   const lightChain = resolveWorkerCandidates({ tier: "light", allocation: all3 });
@@ -290,12 +291,12 @@ test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota
       { label: "Neon", tier: 0, score: 90, out: false },
     ],
   });
-  assert.deepEqual(spreadChain.map((c) => c.model), [NEON, SONNET, TERRA61]);
+  assert.deepEqual(spreadChain.map((c) => c.model), [HELIUM, SONNET, TERRA61]);
   const withAvoid = {
     ...all3,
     rules: [{ kind: "avoid", seat: "workerMain", models: [SONNET] }],
   };
-  assert.deepEqual(resolveWorkerCandidates({ tier: "main", allocation: withAvoid }).map((c) => c.model), [NEON, TERRA61]);
+  assert.deepEqual(resolveWorkerCandidates({ tier: "main", allocation: withAvoid }).map((c) => c.model), [HELIUM, TERRA61]);
   assert.deepEqual(
     resolveWorkerCandidates({ tier: "main", allocation: all3, explicitModel: "xai/grok-4.7", explicitEffort: "low" }),
     [{ model: "xai/grok-4.7", effort: "low" }],

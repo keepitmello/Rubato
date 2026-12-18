@@ -77,6 +77,8 @@ describe("recommendedSkillModels", () => {
   const catalogue = [
     { slug: "agy/sub/gemini-4-hydrogen", name: "Hydrogen 4 [sub]" },
     { slug: "agy/main/gemini-4-hydrogen", name: "Hydrogen 4" },
+    { slug: "agy/sub/gemini-helium", name: "Helium [sub]" },
+    { slug: "agy/main/gemini-helium", name: "Helium" },
     { slug: "agy/main/gemini-4-neon", name: "Neon 4" },
     { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
     { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
@@ -84,9 +86,9 @@ describe("recommendedSkillModels", () => {
     { slug: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
   ];
 
-  it("picks Hydrogen/Luna/Haiku for finding and Neon/Sol/Opus for drafting per connected provider", () => {
+  it("picks Helium/Luna/Haiku for finding and Neon/Sol/Opus for drafting per connected provider", () => {
     expect(recommendedSkillModels(catalogue, "find")).toEqual([
-      { providerLabel: "Gemini", model: "agy/main/gemini-4-hydrogen", name: "Hydrogen 4", reasoning: "low" },
+      { providerLabel: "Gemini", model: "agy/main/gemini-helium", name: "Helium", reasoning: "low" },
       { providerLabel: "GPT", model: "openai-codex/gpt-6-luna", name: "GPT-6 Luna", reasoning: "low" },
       { providerLabel: "Claude", model: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5", reasoning: "low" },
     ]);

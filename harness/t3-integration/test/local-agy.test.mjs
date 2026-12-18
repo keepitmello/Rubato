@@ -41,11 +41,12 @@ test('do not accept missing profiles that agy itself silently falls back for', (
   assert.equal(hasLocalAgyAgent(listing, '내 에이전트'), true);
 });
 
-test('picker preserves the native model slug and name, and shows only Gemini 4+ models', () => {
+test('picker preserves the native model slug and name, and shows only Gemini 4+ and Helium models', () => {
   const neon = { slug: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', isDefault: true };
+  const helium = { slug: 'gemini-helium-high', name: 'Gemini Helium (High)' };
   const flash38 = { slug: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' };
   const other = { slug: 'claude-opus-5-5', name: 'Claude' };
-  assert.deepEqual(localAgyModels([neon, flash38, other], 'Antigravity'), [neon]);
+  assert.deepEqual(localAgyModels([neon, helium, flash38, other], 'Antigravity'), [neon, helium]);
   assert.deepEqual(localAgyModels([], 'Antigravity'), []);
 });
 
