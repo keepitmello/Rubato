@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { AGY_GEMINI_MODEL, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
@@ -376,7 +376,6 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 // Use the ordinary ACP lead's supported header, but expose only scoped Rubato
 // MCP tools. Including this contract in identities retires fallback sessions.
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
-const GEMINI = /^gemini-\d[\w.-]*$/;
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
@@ -432,7 +431,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
     const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
     const rawLabel = agyAccountRawLabel(instanceId, inst, accountNames);
     const customModels = Array.isArray(inst?.config?.customModels)
-      ? inst.config.customModels.filter((m) => typeof m === 'string' && GEMINI.test(m.trim())).map((m) => m.trim())
+      ? inst.config.customModels.filter((m) => typeof m === 'string' && AGY_GEMINI_MODEL.test(m.trim())).map((m) => m.trim())
       : [];
     const profile = agyInstanceProfile(instanceId, inst, state, home);
     const command = resolveAgyBinaryPath(inst, { env, stateDir: state }) ?? String(inst?.config?.binaryPath ?? '').trim();
@@ -557,7 +556,7 @@ function resolveAgyInstanceEntry(instances, selection, accountNames) {
 
 export async function resolveCompanionAgy(selection, env = process.env) {
   if (!selection || selection.model.includes('/')) return null;
-  if (!GEMINI.test(selection.model)) throw new Error('Choose a Gemini model from Antigravity.');
+  if (!AGY_GEMINI_MODEL.test(selection.model)) throw new Error('Choose a Gemini model from Antigravity.');
   const { home, state } = t3StateDirOf(env);
   const settings = JSON.parse(await readFile(path.join(state, 'settings.json'), 'utf8'));
   const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection, settings.rubatoAccountNames);
