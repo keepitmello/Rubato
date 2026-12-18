@@ -222,6 +222,25 @@ test("Astra 6.3 reads video with adaptive defaults and unrestricted native fps (
 	assert.ok(silentRes.content.filter((b) => b.mimeType === "image/jpeg").length >= 18);
 });
 
+test("Gemini video read keeps native 1fps mp4 by default and unlocks native 60fps frames + stereo audio when fps is passed", async (t) => {
+	const { dir, video } = fixtures(t);
+	const defRes = await readMediaFile(video, gemini());
+	assert.equal(defRes.content[1].mimeType, VIDEO_MIME_TYPE);
+	assert.match(defRes.content[0].text, /optional fps \(e\.g\. 4–60\)/);
+
+	const clip60 = join(dir, "gem60.mp4");
+	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ac", "2", "-shortest", "-c:v", "libx264", "-c:a", "aac", clip60]);
+	const hi = await readMediaFile(clip60, gemini(), { offset: 0.5, limit: 1, fps: 60 });
+	assert.match(hi.content[0].text, /Read video file \[frames\+audio\] gem60\.mp4: 0:00\.500–0:01\.500 of 0:02\.000, \d+ JPEG frames \(60 fps native/);
+	assert.match(hi.content[0].text, /\+ 192kbps stereo audio/);
+	const frames = hi.content.filter((b) => b.mimeType === "image/jpeg");
+	const audio = hi.content.filter((b) => b.mimeType === AUDIO_MIME_TYPE);
+	assert.ok(frames.length >= 55 && frames.length <= 63, `expected ~60 native frames for Gemini, got ${frames.length}`);
+	assert.equal(audio.length, 1);
+	const audioProbe = decode(audio[0], dir, "gem-vid-audio.mp3");
+	assert.equal(audioProbe.streams[0].channels, 2);
+});
+
 test("staged read + openai-responses-shared sends Astra video as input_text + input_image frames + input_audio", async (t) => {
 	const { dir } = fixtures(t);
 	const scratch = mkdtempSync(join(tmpdir(), "read-media-astra-video-stage-"));

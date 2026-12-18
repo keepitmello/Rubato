@@ -328,7 +328,8 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		}
 	}
 
-	const useFrameVideo = kind === "video" && watchesVideoViaFrames(model);
+	const explicitFps = Number.isFinite(Number(requestedFps)) && Number(requestedFps) > 0 ? Number(requestedFps) : undefined;
+	const useFrameVideo = kind === "video" && (watchesVideoViaFrames(model) || (watchesMedia(model) && explicitFps !== undefined));
 	let duration;
 	let hasAudio = true;
 	let sourceFps;
@@ -368,7 +369,6 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 
 	if (useFrameVideo) {
 		const slice = end - start;
-		const explicitFps = Number.isFinite(Number(requestedFps)) && Number(requestedFps) > 0 ? Number(requestedFps) : undefined;
 		const fps = explicitFps ?? frameVideoFps(slice, sourceFps);
 		const nativeFps = Boolean(sourceFps && fps >= sourceFps - 0.05);
 		const effectiveFps = nativeFps ? Number(sourceFps.toFixed(3)) : fps;
@@ -458,6 +458,9 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		if (end < duration) {
 			const nextOffset = precise ? Number(end.toFixed(3)) : Math.floor(end);
 			lines.push(`More follows. Use offset=${nextOffset} to continue; offset and limit are seconds for ${kind}.`);
+		}
+		if (kind === "video") {
+			lines.push(`Tip: pass offset, limit, and optional fps (e.g. 4–60) to inspect fast motion as timestamped frames + stereo audio without 1 fps downsampling.`);
 		}
 		return {
 			content: [text(lines.join("\n")), { type: "image", data: bytes.toString("base64"), mimeType }],
