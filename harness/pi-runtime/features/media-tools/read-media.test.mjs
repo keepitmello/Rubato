@@ -100,10 +100,12 @@ test("OpenAI Codex Astra 6.3+ reads video (frames+audio) and native audio, older
 	assert.equal(supportsMediaKind(codex("gpt-6.3-astra"), "video"), true);
 	assert.equal(supportsMediaKind(codex("gpt-6.3-astra"), "pdf"), false);
 	assert.equal(supportsMediaKind(codex("gpt-6.2-astra"), "video"), false);
-	assert.equal(frameVideoFps(1.2), 12);
-	assert.equal(frameVideoFps(2.5), 6);
-	assert.equal(frameVideoFps(6), 2.5);
-	assert.equal(frameVideoFps(16), 1);
+	assert.equal(frameVideoFps(0.8, 60), 60);
+	assert.equal(frameVideoFps(0.8, 30), 30);
+	assert.equal(frameVideoFps(1.5, 60), 15);
+	assert.equal(frameVideoFps(3, 60), 6);
+	assert.equal(frameVideoFps(6, 60), 2);
+	assert.equal(frameVideoFps(16, 60), 1);
 	assert.equal(hearsAudio(codex("gpt-6.4-astra")), true);
 	assert.equal(hearsAudio(codex("gpt-6-astra")), false);
 	assert.equal(hearsAudio(codex("gpt-6.2-astra")), false);
@@ -184,31 +186,32 @@ test("audio supports fractional-second slicing with millisecond timestamps in th
 	assert.ok(dur > 1.0 && dur < 1.5, `slice duration=${dur}s`);
 });
 
-test("Astra 6.3 reads video as timestamped JPEG frames plus stereo audio, zooming up to 12 fps on short slices", async (t) => {
+test("Astra 6.3 reads video with adaptive defaults and unrestricted native fps (up to 60 fps)", async (t) => {
 	const { dir, video } = fixtures(t);
-	// Full 4s clip -> 2 fps (8 frames) + 1 stereo MP3 audio block + 1 text header
+	// Full 4s 30fps clip -> adaptive 6 fps (24 frames, no 20-frame artificial throttle) + stereo MP3 audio
 	const full = await readMediaFile(video, codex("gpt-6.3-astra"));
-	assert.match(full.content[0].text, /^Read video file \[frames\+audio\] clip\.MOV: 0:00\.000–0:04\.000 of 0:04\.000, \d+ JPEG frames \(2\.5 fps/);
+	assert.match(full.content[0].text, /^Read video file \[frames\+audio\] clip\.MOV: 0:00\.000–0:04\.000 of 0:04\.000, \d+ JPEG frames \(6 fps of 30 fps source/);
 	assert.match(full.content[0].text, /\+ 192kbps stereo audio/);
 	const jpegBlocks = full.content.filter((b) => b.mimeType === "image/jpeg");
 	const audioBlocks = full.content.filter((b) => b.mimeType === AUDIO_MIME_TYPE);
-	assert.ok(jpegBlocks.length >= 9 && jpegBlocks.length <= 12, `expected ~10 frames, got ${jpegBlocks.length}`);
+	assert.ok(jpegBlocks.length >= 22 && jpegBlocks.length <= 26, `expected ~24 frames, got ${jpegBlocks.length}`);
 	assert.equal(audioBlocks.length, 1);
 	const audioProbe = decode(audioBlocks[0], dir, "astra-vid-audio.mp3");
 	assert.equal(audioProbe.streams[0].channels, 2);
 
-	// Short zoomed-in slice (<=3s) -> 6 fps + fractional offset/limit
-	const zoom = await readMediaFile(video, codex("gpt-6.3-astra"), { offset: 0.5, limit: 2 });
-	assert.match(zoom.content[0].text, /0:00\.500–0:02\.500 of 0:04\.000, \d+ JPEG frames \(6 fps/);
-	assert.match(zoom.content[0].text, /#1=0:00\.500/);
-	assert.match(zoom.content[0].text, /Use offset=2\.5 to continue/);
-	const zoomFrames = zoom.content.filter((b) => b.mimeType === "image/jpeg");
-	assert.ok(zoomFrames.length >= 11 && zoomFrames.length <= 14, `expected ~12 zoomed frames, got ${zoomFrames.length}`);
+	// Native 60fps clip with explicit fps=60 returns all ~60 frames for a 1s slice with zero downsampling
+	const clip60 = join(dir, "fast60.mp4");
+	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ac", "2", "-shortest", "-c:v", "libx264", "-c:a", "aac", clip60]);
+	const native60 = await readMediaFile(clip60, codex("gpt-6.3-astra"), { offset: 0.25, limit: 1, fps: 60 });
+	assert.match(native60.content[0].text, /0:00\.250–0:01\.250 of 0:02\.000, \d+ JPEG frames \(60 fps native/);
+	const frames60 = native60.content.filter((b) => b.mimeType === "image/jpeg");
+	assert.ok(frames60.length >= 55 && frames60.length <= 63, `expected ~60 native frames, got ${frames60.length}`);
 
-	// Ultra-short zoomed-in slice (<=1.5s) -> 12 fps
-	const fine = await readMediaFile(video, codex("gpt-6.3-astra"), { offset: 0.5, limit: 1.2 });
-	assert.match(fine.content[0].text, /0:00\.500–0:01\.700 of 0:04\.000, \d+ JPEG frames \(12 fps/);
-	assert.ok(fine.content.filter((b) => b.mimeType === "image/jpeg").length >= 12);
+	// Explicit low fps=2 lets the model skim cheaply when it wants
+	const skim = await readMediaFile(clip60, codex("gpt-6.3-astra"), { offset: 0, limit: 2, fps: 2 });
+	assert.match(skim.content[0].text, /2 fps of 60 fps source/);
+	const skimFrames = skim.content.filter((b) => b.mimeType === "image/jpeg");
+	assert.ok(skimFrames.length >= 3 && skimFrames.length <= 5, `expected ~4 skim frames, got ${skimFrames.length}`);
 
 	// Silent video omits audio block cleanly
 	const silent = join(dir, "silent.mp4");
@@ -216,7 +219,7 @@ test("Astra 6.3 reads video as timestamped JPEG frames plus stereo audio, zoomin
 	const silentRes = await readMediaFile(silent, codex("gpt-6.3-astra"));
 	assert.match(silentRes.content[0].text, /\(no audio track\)/);
 	assert.equal(silentRes.content.filter((b) => b.mimeType === AUDIO_MIME_TYPE).length, 0);
-	assert.ok(silentRes.content.filter((b) => b.mimeType === "image/jpeg").length >= 7);
+	assert.ok(silentRes.content.filter((b) => b.mimeType === "image/jpeg").length >= 18);
 });
 
 test("staged read + openai-responses-shared sends Astra video as input_text + input_image frames + input_audio", async (t) => {
@@ -231,7 +234,7 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 
 	const read = createReadToolDefinition(dir);
 	const model = codex("gpt-6.3-astra");
-	const watched = await read.execute("call-v", { path: "clip.MOV", offset: 1, limit: 2 }, undefined, undefined, { cwd: dir, model });
+	const watched = await read.execute("call-v", { path: "clip.MOV", offset: 1, limit: 2, fps: 5 }, undefined, undefined, { cwd: dir, model });
 	const context = {
 		messages: [
 			{ role: "user", content: [{ type: "text", text: "watch" }], timestamp: 1 },
@@ -248,7 +251,7 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 	assert.equal(toolOut.output[0].type, "input_text");
 	const imgParts = toolOut.output.filter((p) => p.type === "input_image");
 	const audParts = toolOut.output.filter((p) => p.type === "input_audio");
-	assert.ok(imgParts.length >= 7, `expected >=7 input_image parts, got ${imgParts.length}`);
+	assert.ok(imgParts.length >= 9 && imgParts.length <= 12, `expected ~10 input_image parts at fps=5, got ${imgParts.length}`);
 	assert.equal(audParts.length, 1);
 	assert.match(audParts[0].audio_url, /^data:audio\/mp3;base64,/);
 
