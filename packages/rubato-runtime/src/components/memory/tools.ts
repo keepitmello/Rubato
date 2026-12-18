@@ -7,8 +7,10 @@ import {
   MemoryPatchHunkError,
   MemoryPatchParseError,
   MemoryToolError,
+  USER_STORE_ID,
   runMemoryApplyPatch,
   runMemoryTool,
+  userStorePaths,
   type MemoryToolCommit,
   type MemoryToolProvenance,
 } from "@rubato/memory-core"
@@ -36,6 +38,13 @@ function memoryMcpBundleName(): string {
   return typeof RUBATO_MEMORY_MCP_BUNDLE !== "undefined" ? RUBATO_MEMORY_MCP_BUNDLE : "rubato-memory-mcp.js"
 }
 
+export const MemoryToolScope = Type.Union([
+  Type.Literal("project"),
+  Type.Literal("user"),
+], {
+  description: "Target memory store: \"project\" (default, this project's memory) or \"user\" (shared user memory, when the user explicitly asks to record a cross-project fact or preference).",
+})
+
 export const MemoryToolParams = Type.Object({
   command: Type.Union([
     Type.Literal("create"),
@@ -46,6 +55,7 @@ export const MemoryToolParams = Type.Object({
     Type.Literal("update_description"),
   ], { description: "The memory operation to perform." }),
   reason: Type.String({ description: "Git commit message recorded for this memory change." }),
+  scope: Type.Optional(MemoryToolScope),
   file_path: Type.Optional(Type.String({ description: "Target memory file: relative to the memory repo, or absolute inside it. Required by create, str_replace, insert, delete, and update_description." })),
   old_path: Type.Optional(Type.String({ description: "Current path of the memory file. Required by rename." })),
   new_path: Type.Optional(Type.String({ description: "Destination path of the memory file. Required by rename." })),
@@ -60,6 +70,7 @@ export const MemoryToolParams = Type.Object({
 export const MemoryApplyPatchParams = Type.Object({
   reason: Type.String({ description: "Git commit message recorded for this memory change." }),
   input: Type.String({ description: "Patch text in the standard apply_patch format (*** Begin Patch ... *** End Patch)." }),
+  scope: Type.Optional(MemoryToolScope),
 })
 
 export interface MemoryToolResultDetails {
@@ -75,6 +86,8 @@ export type MemoryToolDefinition<TParams extends TSchema> = Omit<ToolDefinition<
 }
 
 export interface MemoryToolsOptions {
+  /** Memory root directory; enables scope="user" even in sessions without a bound project store. */
+  readonly memoryRoot?: string
   /** Writer-lock wait budget before contention is reported; defaults to 5000ms. */
   readonly lockWaitTimeoutMs?: number
   /** Writer-lock retry cadence while waiting; defaults to the memory-core default (25ms). */
@@ -145,14 +158,16 @@ function createMemoryTool(
     executionMode: "sequential",
     execute: async (_toolCallId, params) => {
       const context = resolveContext()
-      if (context === undefined) return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
+      const { scope, ...toolParams } = params
+      const target = resolveEngineTarget(scope, context, options)
+      if (target === undefined) return errorResult(`${MEMORY_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
       try {
-        const { repo, lock, author } = await prepareEngine(context, options)
-        const provenance = readToolProvenance(params)
+        const { repo, lock, author } = await prepareEngine(target, options)
+        const provenance = readToolProvenance(toolParams)
         const result = await runMemoryTool({
           repo,
           lock,
-          params: { ...params, author, ...(provenance === undefined ? {} : { provenance }) },
+          params: { ...toolParams, author, ...(provenance === undefined ? {} : { provenance }) },
         })
         if (result.commit !== undefined) options.onCommit?.(result.commit)
         return okResult(result.message)
@@ -181,14 +196,16 @@ function createMemoryApplyPatchTool(
     executionMode: "sequential",
     execute: async (_toolCallId, params) => {
       const context = resolveContext()
-      if (context === undefined) return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
+      const { scope, ...patchParams } = params
+      const target = resolveEngineTarget(scope, context, options)
+      if (target === undefined) return errorResult(`${MEMORY_APPLY_PATCH_TOOL_NAME}: ${MEMORY_UNBOUND_MESSAGE}`)
       try {
-        const { repo, lock, author } = await prepareEngine(context, options)
-        const provenance = readToolProvenance(params)
+        const { repo, lock, author } = await prepareEngine(target, options)
+        const provenance = readToolProvenance(patchParams)
         const result = await runMemoryApplyPatch({
           repo,
           lock,
-          params: { ...params, author, ...(provenance === undefined ? {} : { provenance }) },
+          params: { ...patchParams, author, ...(provenance === undefined ? {} : { provenance }) },
         })
         if (result.commit !== undefined) options.onCommit?.(result.commit)
         return okResult(result.message)
@@ -206,10 +223,32 @@ function createMemoryApplyPatchTool(
   }
 }
 
-async function prepareEngine(context: MemoryIdentityContext, options: MemoryToolsOptions) {
-  return prepareMemoryEngineSession(context.identity, context.identityPaths, {
+type EngineTarget =
+  | { readonly kind: "project"; readonly context: MemoryIdentityContext }
+  | { readonly kind: "user"; readonly memoryRoot: string }
+
+function resolveEngineTarget(
+  scope: "project" | "user" | undefined,
+  context: MemoryIdentityContext | undefined,
+  options: MemoryToolsOptions,
+): EngineTarget | undefined {
+  if (scope === "user") {
+    const memoryRoot = options.memoryRoot ?? (context === undefined ? undefined : dirname(dirname(context.identityPaths.root)))
+    return memoryRoot === undefined ? undefined : { kind: "user", memoryRoot }
+  }
+  return context === undefined ? undefined : { kind: "project", context }
+}
+
+async function prepareEngine(target: EngineTarget, options: MemoryToolsOptions) {
+  if (target.kind === "user") {
+    return prepareMemoryEngineSession(USER_STORE_ID, userStorePaths(target.memoryRoot), options)
+  }
+  return prepareMemoryEngineSession(target.context.identity, target.context.identityPaths, {
     ...options,
-    origin: { ...(context.root === undefined ? {} : { root: context.root }), home: context.home === true },
+    origin: {
+      ...(target.context.root === undefined ? {} : { root: target.context.root }),
+      home: target.context.home === true,
+    },
   })
 }
 

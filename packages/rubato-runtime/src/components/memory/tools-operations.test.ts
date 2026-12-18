@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test"
+import { existsSync, realpathSync } from "node:fs"
 import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { GitMemoryRepo, buildIdentityPaths, parseMemoryFile } from "@rubato/memory-core"
+import { GitMemoryRepo, STORE_FILE, USER_STORE_ID, buildIdentityPaths, parseMemoryFile, userStorePaths } from "@rubato/memory-core"
 
 import { createMemoryBinding } from "./binding"
 import { createMemoryIdentityContext } from "./context"
 import { createMemoryTools } from "./tools"
 import { IDENTITY, boundFixture, git, roots, seedFile, textOf } from "./tools.test-support"
-import { realpathSync } from "node:fs"
 
 describe("memory tool execution", () => {
   test("#given a bound identity #when memory create executes #then the engine commits and reports the short sha", async () => {
@@ -134,5 +134,73 @@ describe("memory tool onCommit seam", () => {
     // then
     expect(result.isError).toBe(true)
     expect(commits).toHaveLength(0)
+  }, 30_000)
+})
+
+describe("memory tool shared user scope", () => {
+  test("#given a bound project #when memory and memory_apply_patch run with scope='user' #then writes commit to user.shared without polluting store.json or project store", async () => {
+    const fixture = await boundFixture()
+    const [memoryTool, patchTool] = createMemoryTools(() => fixture.context)
+    const memoryRoot = join(fixture.context.identityPaths.root, "..", "..")
+    const userPaths = userStorePaths(memoryRoot)
+
+    const created = await memoryTool.execute("call-u1", {
+      command: "create",
+      scope: "user",
+      reason: "Record workspace split",
+      file_path: "background/workspace-split.md",
+      description: "Mac and Windows workspace split",
+      file_text: "- MacBook Air stays stationary",
+    })
+    expect(created.isError).toBeUndefined()
+
+    const patched = await patchTool.execute("call-u2", {
+      scope: "user",
+      reason: "Add WSL2 detail",
+      input: [
+        "*** Begin Patch",
+        "*** Update File: background/workspace-split.md",
+        "@@",
+        "-- MacBook Air stays stationary",
+        "+- MacBook Air stays stationary; active repos live in WSL2",
+        "*** End Patch",
+      ].join("\n"),
+    })
+    expect(patched.isError).toBeUndefined()
+
+    const record = parseMemoryFile(await readFile(join(userPaths.repo, "background/workspace-split.md"), "utf8"))
+    expect(record.body.trim()).toBe("- MacBook Air stays stationary; active repos live in WSL2")
+    expect(existsSync(join(userPaths.root, STORE_FILE))).toBe(false)
+    expect(existsSync(join(fixture.context.identityPaths.repo, "background/workspace-split.md"))).toBe(false)
+  }, 30_000)
+
+  test("#given an unbound session with memoryRoot #when memory runs with scope='user' #then it still writes to user.shared while default scope stays unbound", async () => {
+    const memoryRoot = await mkdtemp(join(tmpdir(), "rubato-user-scope-unbound-"))
+    roots.push(memoryRoot)
+    const [memoryTool] = createMemoryTools(() => undefined, { memoryRoot })
+
+    const projResult = await memoryTool.execute("call-p", {
+      command: "create",
+      reason: "Should fail",
+      file_path: "decisions/nope.md",
+      description: "Nope",
+      file_text: "nope",
+    })
+    expect(projResult.isError).toBe(true)
+
+    const userResult = await memoryTool.execute("call-u", {
+      command: "create",
+      scope: "user",
+      reason: "Save global fact from unbound folder",
+      file_path: "background/global-fact.md",
+      description: "Global fact",
+      file_text: "- stays global",
+    })
+    expect(userResult.isError).toBeUndefined()
+    const userPaths = userStorePaths(memoryRoot)
+    expect(existsSync(join(userPaths.repo, "background/global-fact.md"))).toBe(true)
+    expect(existsSync(join(userPaths.root, STORE_FILE))).toBe(false)
+    const log = await new GitMemoryRepo({ dir: userPaths.repo, agentId: USER_STORE_ID }).log({ limit: 1 })
+    expect(log[0]?.subject).toBe("Save global fact from unbound folder")
   }, 30_000)
 })

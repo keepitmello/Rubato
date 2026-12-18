@@ -148,6 +148,35 @@ describe("stores are named only", () => {
 
     expect(input.provenance).toBeUndefined()
   })
+
+  test("#given an unnamed folder #when a memory call passes scope='user' #then the bridge injects user.shared provenance and commits to user.shared", async () => {
+    const { pi, session, memoryHome } = setup()
+    await pi.dispatch("session_start", {}, session)
+    const input: Record<string, unknown> = {
+      command: "create",
+      scope: "user",
+      reason: "Save global user fact",
+      file_path: "background/global.md",
+      description: "Global user fact",
+      file_text: "- remembered globally",
+      provenance: { identityId: "spoofed", repoPath: "/spoofed", sessionId: "spoofed" },
+    }
+
+    await pi.dispatch("tool_call", { toolName: "mcp__rubato-memory_memory", toolCallId: "c-u", input }, session)
+    expect(input.provenance).toEqual({
+      sessionId: "session-1",
+      identityId: USER_STORE_ID,
+      repoPath: join(memoryHome, "agents", USER_STORE_ID, "repo"),
+      home: false,
+    })
+
+    const result = await executeMemory(pi, session, input)
+    expect(result.isError).not.toBe(true)
+    const repo = new GitMemoryRepo({ dir: join(memoryHome, "agents", USER_STORE_ID, "repo"), agentId: USER_STORE_ID })
+    const log = await repo.log({ limit: 1 })
+    expect(log[0]?.subject).toBe("Save global user fact")
+    expect(log[0]?.trailers["Rubato-Session"]).toBe("session-1")
+  })
 })
 
 describe("resident soul.md; facts about the user stay out of the prompt", () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { rmSyncEfaultTolerant } from "./teardown.test-support"
 
-import { buildIdentityPaths } from "@rubato/memory-core"
+import { USER_STORE_ID, buildIdentityPaths } from "@rubato/memory-core"
 
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
 import { createMemoryIdentityContext, type MemoryIdentityContext } from "./context"
@@ -199,5 +199,35 @@ describe("memory cross-identity guard", () => {
       { sessionId: "session-a" },
       { sessionId: "session-b" },
     ])
+  })
+
+  test("#given the shared user store exists #when read targets user.shared/repo #then it is allowed, while write, enumerate, and runtime read stay blocked", async () => {
+    const setup = fixture()
+    const memoryRoot = dirname(setup.agentsRoot)
+    const userPaths = buildIdentityPaths(memoryRoot, USER_STORE_ID)
+    const userRepoFile = join(userPaths.repo, "background", "environment.md")
+    const userRuntimeFile = join(userPaths.runtime, "forgotten.json")
+    mkdirSync(dirname(userRepoFile), { recursive: true })
+    mkdirSync(dirname(userRuntimeFile), { recursive: true })
+    writeFileSync(userRepoFile, "---\ndescription: env\n---\n")
+    writeFileSync(userRuntimeFile, "{}")
+
+    expect(await dispatch(setup, "read", { path: userRepoFile })).toBeUndefined()
+    expect(await dispatch(setup, "write", { path: userRepoFile })).toEqual({
+      block: true,
+      reason: `cross-identity memory access denied: write to ${userRepoFile} belongs to another memory identity`,
+    })
+    expect(await dispatch(setup, "edit", { path: userRepoFile })).toEqual({
+      block: true,
+      reason: `cross-identity memory access denied: edit to ${userRepoFile} belongs to another memory identity`,
+    })
+    expect(await dispatch(setup, "ls", { path: userPaths.repo })).toEqual({
+      block: true,
+      reason: `cross-identity memory access denied: ls to ${userPaths.repo} belongs to another memory identity`,
+    })
+    expect(await dispatch(setup, "read", { path: userRuntimeFile })).toEqual({
+      block: true,
+      reason: `cross-identity memory access denied: read to ${userRuntimeFile} belongs to another memory identity`,
+    })
   })
 })

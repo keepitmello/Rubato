@@ -4,6 +4,7 @@ import { join } from "node:path"
 import {
   GitMemoryRepo,
   MemoryToolError,
+  USER_STORE_ID,
   createLockRecord,
   installHooks,
   memoryWriterLockPath,
@@ -40,10 +41,12 @@ export async function prepareMemoryEngineSession(
   // First-write seam: runtime dirs (including the locks directory) must exist before the writer
   // lock publishes into them; reads never create identity storage.
   await ensureIdentityRuntimeDirs(identityPaths)
-  recordStoreRoot(
-    { paths: identityPaths, home: options.origin?.home === true, ...(options.origin?.root === undefined ? {} : { root: options.origin.root }) },
-    { create: true },
-  )
+  if (identity !== USER_STORE_ID) {
+    recordStoreRoot(
+      { paths: identityPaths, home: options.origin?.home === true, ...(options.origin?.root === undefined ? {} : { root: options.origin.root }) },
+      { create: true },
+    )
+  }
   const repo = new GitMemoryRepo({ dir: identityPaths.repo, agentId: identity })
   const lock = createMemoryWriterLock(identity, identityPaths, options)
   if (!existsSync(join(identityPaths.repo, ".git"))) {

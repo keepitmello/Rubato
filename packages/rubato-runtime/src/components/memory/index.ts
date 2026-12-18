@@ -1,5 +1,5 @@
 import { RubatoMemorySettingsSchema, type RubatoMemorySettings } from "@rubato/config-core"
-import { recordStoreRoot, resolveMemoryRoot, resolveProjectStore } from "@rubato/memory-core"
+import { USER_STORE_ID, recordStoreRoot, resolveMemoryRoot, resolveProjectStore, userStorePaths } from "@rubato/memory-core"
 
 import type { ComponentContext, RubatoComponent, SenpiExtensionAPI } from "../../extension/types"
 import { loadSenpiRubatoConfig, type SenpiRubatoConfigResult } from "../config-resolution"
@@ -109,14 +109,27 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
       pi.registerEntryRenderer(RESIDENT_ENTRY_TYPE, renderMemoryBindingEntry)
 
       // Boot snapshot: tool registration must not re-read config.
-      registerMemoryToolSurface(pi, activeContext, { exposure: bootConfig.tool_exposure })
+      registerMemoryToolSurface(pi, activeContext, { exposure: bootConfig.tool_exposure, memoryRoot })
       // Search does not need a bound store: msearch falls back to the memory about the user.
       registerMemorySearchTool(pi, { env, resolveCwd })
       pi.on("tool_call", (payload, eventCtx) => {
         if (!isRecord(payload) || !isMemoryToolName(payload.toolName) || !isRecord(payload.input)) return
         const sessionId = sessionIdFrom(eventCtx)
+        if (sessionId === undefined) {
+          delete payload.input.provenance
+          return
+        }
+        if (payload.input.scope === "user") {
+          payload.input.provenance = {
+            sessionId,
+            identityId: USER_STORE_ID,
+            repoPath: userStorePaths(memoryRoot).repo,
+            home: false,
+          }
+          return
+        }
         const context = contextFor(eventCtx)
-        if (sessionId === undefined || context === undefined) {
+        if (context === undefined) {
           // Never trust model-supplied provenance: it would pick the store the write lands in.
           delete payload.input.provenance
           return

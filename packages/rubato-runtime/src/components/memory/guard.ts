@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 import type { ToolCallEventResult } from "@earendil-works/pi-coding-agent"
+import { USER_STORE_ID } from "@rubato/memory-core"
 
 import type { ComponentContext, SenpiExtensionAPI } from "../../extension/types"
 import type { MemoryIdentityContext } from "./context"
@@ -27,6 +28,7 @@ type ToolCall = {
 type GuardRoots = {
   readonly agentsRoot: string
   readonly ownRoot: string
+  readonly sharedUserRepoRoot: string
   readonly foreignRoots: readonly string[]
 }
 
@@ -65,7 +67,7 @@ export function registerMemoryGuard(
     const recursive = ENUMERATION_TOOL_NAMES.has(operation)
     const targetPaths = extractTargetPaths(event.input, operation === "patch")
     for (const rawPath of targetPaths) {
-      if (!isForbiddenTarget(rawPath, cwd, roots, recursive)) continue
+      if (!isForbiddenTarget(rawPath, cwd, roots, recursive, operation)) continue
       return {
         block: true,
         reason: `cross-identity memory access denied: ${event.toolName} to ${rawPath} belongs to another memory identity`,
@@ -164,6 +166,7 @@ function extractPatchDirectivePaths(patch: string): string[] {
 function resolveGuardRoots(context: MemoryIdentityContext): GuardRoots {
   const ownRoot = resolve(context.identityPaths.root)
   const agentsRoot = dirname(ownRoot)
+  const sharedUserRepoRoot = join(agentsRoot, USER_STORE_ID, "repo")
   const foreignRoots: string[] = []
 
   try {
@@ -175,19 +178,30 @@ function resolveGuardRoots(context: MemoryIdentityContext): GuardRoots {
     if (!isMissingPathError(error)) throw error
   }
 
-  return { agentsRoot, ownRoot, foreignRoots }
+  return { agentsRoot, ownRoot, sharedUserRepoRoot, foreignRoots }
 }
 
-function isForbiddenTarget(rawPath: string, cwd: string, roots: GuardRoots, recursive: boolean): boolean {
+function isForbiddenTarget(
+  rawPath: string,
+  cwd: string,
+  roots: GuardRoots,
+  recursive: boolean,
+  operation: string,
+): boolean {
   if (rawPath.includes("\0")) return false
   const lexical = resolve(cwd, rawPath)
   const candidates = uniquePaths([lexical, canonicalizeFromNearestExisting(lexical)])
   const agentsRoots = uniquePaths([roots.agentsRoot, canonicalizeFromNearestExisting(roots.agentsRoot)])
   const ownRoots = uniquePaths([roots.ownRoot, canonicalizeFromNearestExisting(roots.ownRoot)])
+  const sharedUserRepoRoots = uniquePaths([
+    roots.sharedUserRepoRoot,
+    canonicalizeFromNearestExisting(roots.sharedUserRepoRoot),
+  ])
   const foreignRoots = uniquePaths(roots.foreignRoots.flatMap((root) => [root, canonicalizeFromNearestExisting(root)]))
 
   for (const candidate of candidates) {
     if (ownRoots.some((root) => isWithin(root, candidate))) continue
+    if (operation === "read" && sharedUserRepoRoots.some((root) => isWithin(root, candidate))) continue
     if (agentsRoots.some((root) => candidate === root)) return true
     if (recursive && agentsRoots.some((root) => isWithin(candidate, root))) return true
     if (foreignRoots.some((root) => isWithin(root, candidate))) return true
