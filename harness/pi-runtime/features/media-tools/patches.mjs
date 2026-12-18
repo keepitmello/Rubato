@@ -572,7 +572,7 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: audio). For audio, offset/limit support fractional seconds and stereo/original quality is preserved.",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: video as timestamped frames+stereo audio, and native audio). For video and audio, offset/limit support fractional seconds (shorter video ranges <=1.5s sample at 12 fps and <=3s at 6 fps on Astra 6.3+) and stereo/original audio quality is preserved.",
 		"read-media-description",
 	);
 	return replaceOnce(
