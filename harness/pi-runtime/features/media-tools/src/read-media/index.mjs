@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 
@@ -46,6 +46,11 @@ const OPENAI_AUDIO_MODEL_RE = /^gpt-(?:6\.(?:[3-9]|\d{2,})|[7-9]\d*(?:\.\d+)?)-a
 export const MEDIA_FPS = 1;
 /** Short side of re-encoded video frames, in pixels. */
 export const MEDIA_SHORT_SIDE = 1080;
+/** Video frame-bundle defaults for OpenAI Codex Astra 6.3+ (timestamped JPEG frames + stereo audio). */
+export const ASTRA_VIDEO_SHORT_SIDE = 768;
+export const ASTRA_VIDEO_DEFAULT_WINDOW = 16;
+export const ASTRA_VIDEO_MAX_FRAMES = 20;
+export const ASTRA_VIDEO_JPEG_QUALITY = 4;
 export const VIDEO_CRF = 26;
 export const AUDIO_BITRATE = "192k";
 export const VIDEO_AUDIO_BITRATE = "32k";
@@ -137,10 +142,41 @@ export function hearsAudio(model) {
 	return OPENAI_AUDIO_MODEL_RE.test(String(model.id ?? ""));
 }
 
+export function watchesVideoViaFrames(model) {
+	if (watchesMedia(model) || !hearsAudio(model)) return false;
+	return !Array.isArray(model?.input) || model.input.includes("image");
+}
+
 export function supportsMediaKind(model, kind) {
 	if (kind === "audio") return hearsAudio(model);
-	if (kind === "video" || kind === "pdf") return watchesMedia(model);
+	if (kind === "video") return watchesMedia(model) || watchesVideoViaFrames(model);
+	if (kind === "pdf") return watchesMedia(model);
 	return false;
+}
+
+/** Adaptive sampling rate for frame+audio video reads (higher fps on short zoomed-in ranges). */
+export function frameVideoFps(sliceSeconds) {
+	if (sliceSeconds <= 1.5) return 12;
+	if (sliceSeconds <= 3) return 6;
+	if (sliceSeconds <= 8) return 2.5;
+	if (sliceSeconds <= ASTRA_VIDEO_MAX_FRAMES) return 1;
+	return Math.max(0.1, Number((ASTRA_VIDEO_MAX_FRAMES / sliceSeconds).toFixed(3)));
+}
+
+export function frameEncodeArgs({ input, outputPattern, start, duration, fps, maxFrames = ASTRA_VIDEO_MAX_FRAMES }) {
+	const side = ASTRA_VIDEO_SHORT_SIDE;
+	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
+	if (start > 0) args.push("-ss", String(start));
+	args.push(
+		"-i", input,
+		"-t", String(duration),
+		"-an",
+		"-vf", `fps=${fps}:start_time=0,scale='if(lt(iw,ih),min(${side},iw),-2)':'if(lt(iw,ih),-2,min(${side},ih))'`,
+		"-q:v", String(ASTRA_VIDEO_JPEG_QUALITY),
+		"-frames:v", String(maxFrames),
+		outputPattern,
+	);
+	return args;
 }
 
 export function isTimedMediaMimeType(mimeType) {
@@ -228,7 +264,7 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 			return { content: [text(`${name} is audio. ${who} cannot take audio input; Gemini models (Google AI Studio, Vertex AI, Antigravity) and OpenAI Codex Astra 6.3+ can.`)] };
 		}
 		if (kind === "video" && hearsAudio(model)) {
-			return { content: [text(`${name} is video. ${who} supports native audio input, not native video; Gemini models on Google AI Studio, Vertex AI or Antigravity can watch video.`)] };
+			return { content: [text(`${name} is video. ${who} does not accept image frames for video; Gemini models on Google AI Studio, Vertex AI or Antigravity can watch video.`)] };
 		}
 		const label = kind === "pdf" ? "a PDF" : kind;
 		const inputLabel = kind === "pdf" ? "PDF" : kind;
@@ -276,10 +312,27 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 		}
 	}
 
+	const useFrameVideo = kind === "video" && watchesVideoViaFrames(model);
 	let duration;
+	let hasAudio = true;
 	try {
-		const probed = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path], signal);
-		duration = Number.parseFloat(probed.trim());
+		const probeArgs = useFrameVideo
+			? ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", path]
+			: ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path];
+		const probed = await exec("ffprobe", probeArgs, signal);
+		if (useFrameVideo) {
+			try {
+				const parsed = JSON.parse(probed);
+				duration = Number.parseFloat(parsed?.format?.duration);
+				if (Array.isArray(parsed?.streams)) {
+					hasAudio = parsed.streams.some((s) => s?.codec_type === "audio");
+				}
+			} catch {
+				duration = Number.parseFloat(probed.trim());
+			}
+		} else {
+			duration = Number.parseFloat(probed.trim());
+		}
 	} catch (error) {
 		if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg and ffprobe on PATH (macOS: brew install ffmpeg).`)] };
 		throw new Error(`ffprobe could not read ${name}: ${String(error?.stderr || error?.message).trim()}`);
@@ -287,11 +340,74 @@ export async function readMediaFile(path, model, { offset, limit, signal, exec =
 	if (!Number.isFinite(duration) || duration <= 0) throw new Error(`ffprobe found no duration in ${name}`);
 
 	const start = Math.max(0, Number(offset) || 0);
-	const minLength = kind === "audio" ? 0.1 : 1;
-	const precise = kind === "audio" && (!isWholeFile || !Number.isInteger(start));
+	const minLength = kind === "audio" || useFrameVideo ? 0.1 : 1;
+	const precise = (kind === "audio" || useFrameVideo) && (!isWholeFile || !Number.isInteger(start) || (useFrameVideo && duration <= 8));
 	if (start >= duration) throw new Error(`Offset ${start}s is beyond the end of ${name} (${formatTime(duration, { precise })})`);
-	const length = limit === undefined ? duration - start : Math.max(minLength, Number(limit) || 0);
+	const defaultLength = useFrameVideo ? Math.min(duration - start, ASTRA_VIDEO_DEFAULT_WINDOW) : duration - start;
+	const length = limit === undefined ? defaultLength : Math.max(minLength, Number(limit) || 0);
 	const end = Math.min(duration, start + length);
+
+	if (useFrameVideo) {
+		const slice = end - start;
+		const fps = frameVideoFps(slice);
+		const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
+		try {
+			const framePattern = join(directory, "frame_%03d.jpg");
+			try {
+				await exec("ffmpeg", frameEncodeArgs({ input: path, outputPattern: framePattern, start, duration: slice, fps }), signal);
+			} catch (error) {
+				if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
+				throw new Error(`ffmpeg could not extract frames from ${name}: ${String(error?.stderr || error?.message).trim()}`);
+			}
+			const frameNames = (await readdir(directory)).filter((f) => /^frame_\d+\.jpg$/.test(f)).sort();
+			if (frameNames.length === 0) throw new Error(`ffmpeg extracted no frames from ${name}`);
+			const frameBuffers = await Promise.all(frameNames.map((f) => readFile(join(directory, f))));
+			let audioBytes;
+			if (hasAudio) {
+				const audioOut = join(directory, "audio.mp3");
+				try {
+					await exec("ffmpeg", encodeArgs({ input: path, output: audioOut, kind: "audio", start, duration: slice }), signal);
+					audioBytes = await readFile(audioOut);
+				} catch (error) {
+					if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
+					throw new Error(`ffmpeg could not extract audio from ${name}: ${String(error?.stderr || error?.message).trim()}`);
+				}
+			}
+			const totalBytes = frameBuffers.reduce((sum, b) => sum + b.byteLength, 0) + (audioBytes?.byteLength ?? 0);
+			const range = `${formatTime(start, { precise: true })}–${formatTime(end, { precise: true })} of ${formatTime(duration, { precise: true })}`;
+			if (totalBytes > MEDIA_BYTE_LIMIT) {
+				const fits = Math.max(1, Math.floor((slice * MEDIA_BYTE_LIMIT * 0.9) / totalBytes));
+				return {
+					content: [text(`${name} ${range} decodes to ${formatMegabytes(totalBytes)}, over the ${formatMegabytes(MEDIA_BYTE_LIMIT)} limit for one read. Read about ${fits} seconds at a time: offset=${Math.floor(start)} limit=${fits}.`)],
+				};
+			}
+			const stampList = frameBuffers.map((_, i) => `#${i + 1}=${formatTime(Math.min(end, start + i / fps), { precise: true })}`).join(", ");
+			const audioNote = audioBytes ? `+ ${AUDIO_BITRATE}bps stereo audio` : "(no audio track)";
+			const lines = [
+				`Read video file [frames+audio] ${name}: ${range}, ${frameBuffers.length} JPEG frames (${fps} fps, short side up to ${ASTRA_VIDEO_SHORT_SIDE}px) ${audioNote} (${formatMegabytes(totalBytes)}).`,
+				`Frames in order: ${stampList}.`,
+			];
+			if (audioBytes && start > 0) {
+				lines.push(`Audio timestamps start at 0:00.000, which is ${formatTime(start, { precise: true })} in the file.`);
+			}
+			if (end < duration) {
+				const nextOffset = Number(end.toFixed(3));
+				lines.push(`More follows. Use offset=${nextOffset} to continue; offset and limit are seconds (shorter limit <=1.5s samples at 12 fps, <=3s at 6 fps for fine motion).`);
+			} else if (fps < 12 && duration > 0.5) {
+				lines.push(`Tip: pass a shorter offset/limit (<=1.5s for 12 fps, <=3s for 6 fps) to zoom in for fine motion.`);
+			}
+			const content = [
+				text(lines.join("\n")),
+				...frameBuffers.map((buf) => ({ type: "image", data: buf.toString("base64"), mimeType: "image/jpeg" })),
+			];
+			if (audioBytes) {
+				content.push({ type: "image", data: audioBytes.toString("base64"), mimeType: AUDIO_MIME_TYPE });
+			}
+			return { content };
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
 
 	const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
 	try {
