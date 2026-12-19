@@ -1674,7 +1674,7 @@ export class RubatoPiBridge {
     return this.claimed.has(sessionId) || [...this.sessions.values()].some((context) => context.sessionId === sessionId);
   }
   async readThread(threadId) {
-    const context = this.require(threadId); const snapshot = await context.client.snapshot({ view: 'thread' });
+    const context = this.require(threadId); const snapshot = await context.client.snapshot();
     return { threadId, turns: [{ id: context.projection.turnId ?? `pi-history:${context.sessionId}`, items: snapshot.messages }] };
   }
   // T3 drops N completed turns from the end. Pi rewinds in place: the leaf moves
@@ -1708,7 +1708,7 @@ export class RubatoPiBridge {
           ? { type: 'rewind', step: plan.step }
           : { type: 'rewind', keep: plan.keep, skip: plan.skip });
         if (result?.cancelled) throw new Error('Rubato declined the rewind; see its notice in the conversation');
-        snapshot = await context.client.snapshot({ view: 'thread' });
+        snapshot = await context.client.snapshot();
         await this.afterRewind(context, snapshot);
       } catch (error) {
         this.release(context);

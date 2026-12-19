@@ -134,7 +134,7 @@ class RuntimeHandle {
     this.state = replicatedState({ sessionId: metadata.id, runtimeId: worker.id, status: 'starting',
       sequence: 0, events: [], pendingUi: [] });
     this.terminated = new Promise((resolve) => { this.finish = resolve; });
-    worker.on('event', (event, framed) => this.onEvent(event, framed));
+    worker.on('event', (event) => this.onEvent(event));
     worker.terminated.then((error) => {
       this.closed = true;
       clearTimeout(this.timer);
@@ -174,9 +174,9 @@ class RuntimeHandle {
     this.publish((draft) => { draft.sessionId = this.metadata.id; });
     this.scheduleUnload();
   }
-  onEvent(event, framed) {
+  onEvent(event) {
     if (this.closed) return;
-    framed ??= measure(event, EVENT_BUDGET);
+    const framed = measure(event, EVENT_BUDGET);
     this.eventBytes.push(framed.bytes);
     this.eventTotal += framed.bytes;
     if (event.type === 'agent_start' || event.type === 'auto_compaction_start' || event.type === 'auto_retry_start') {
@@ -510,7 +510,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       let worker;
       try {
         const metadata = await new SessionFiles(root).create({ cwd });
-        worker = workerFactory(metadata, undefined, true);
+        worker = workerFactory(metadata);
         const state = await worker.start();
         const [models, commands] = await Promise.all([
           worker.request({ type: 'get_available_models' }), worker.request({ type: 'get_commands' }),
@@ -563,14 +563,6 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       record.ready = (async () => {
         const stored = (await files.list()).filter(item => item.id === metadata.id);
         if (stored.some(item => item.file !== metadata.file)) throw new Error('Session ID already belongs to a different persisted file; fork it instead of importing a duplicate');
-        // A native terminal needs a local SDK, not an IPC proxy. Hand over
-        // only at rest, after the old writer has actually left.
-        if (active?.worker.child && creation?.createRuntime) {
-          const work = await active.pendingWorkDetails();
-          if (active.running || active.calls || active.pendingUi.size || work.streamBlocking || work.taskStatusUnknown)
-            throw new Error('Conversation is busy; wait for it to finish before attaching a CLI terminal');
-          await active.close();
-        }
       })();
       try { await record.ready; }
       catch (error) { if (prepared.get(metadata.id) === record) prepared.delete(metadata.id); throw error; }

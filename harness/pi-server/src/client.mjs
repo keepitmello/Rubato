@@ -41,6 +41,7 @@ export class SessionClient {
     let cursor, model, since;
     do {
       const page = await this.transcript(id, { ...options, view: 'thread', cursor });
+      if (!cursor && !page.next) return page;
       pages.push(page.messages);
       model ??= page.model;
       since = page.since;

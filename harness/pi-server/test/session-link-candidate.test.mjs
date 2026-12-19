@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os';
 import { serveProfile } from '../src/profile-server.mjs';
 import { loadHostedRuntime } from '../src/hosted-runtime.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { SessionWorker } from '../src/session-worker.mjs';
 import { createCompanion } from '../../companion/manage.mjs';
 import { ensureSessionDefaults, sessionDefaultsLookCurrent, settingsPath, modelsPath } from '../../rubato-pi/src/session-defaults.mjs';
 
@@ -110,18 +109,12 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
   client = await new SessionClient({ socketPath, serverId: engine.serverId, timeoutMs: 60000 }).connect();
   const sender = await client.create({ cwd, title: 'Sender bench' });
   const target = await client.create({ cwd, title: 'Target bench' });
-  // Inspect registration on the same hosted factory without reaching into
-  // another process. Release the writer before the app opens the file.
-  const metadata = await engine.host.resolveSession(target.sessionId);
-  const probe = new SessionWorker(metadata, (await hosted.createWorkerOptions())(metadata));
-  await probe.start();
-  const session = probe.runtime.session;
+  await client.attach(target.sessionId);
+  const session = engine.host.getSessionWorker(target.sessionId).runtime.session;
   const tools = session.getAllTools().filter((tool) => tool.name.startsWith('session_'));
   assert.deepEqual(tools.map((tool) => tool.name), ['session_list', 'session_read', 'session_search', 'session_wait', 'session_send', 'session_create', 'session_fork', 'session_cache_warming']);
   assert.ok(tools.every((tool) => tool.exposure === 'search'));
   assert.deepEqual(session.getActiveToolNames().filter((name) => name.startsWith('session_')), []);
-  await probe.stop();
-  await client.attach(target.sessionId);
   await client.command({ type: 'set_model', provider: 'fixture', modelId: 'local' });
   await client.detach();
 
@@ -156,27 +149,21 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
   const seen = messages.find((message) => message.customType === 'rubato-session-message');
   assert.equal(seen.role, 'custom');
   assert.equal(seen.details.text, 'Run the parser tests.');
+  // App sessions share the hosted SDK. A second room must not start another
+  // engine, nor replace the first room's live session.
   const neighbour = await new SessionClient({ socketPath, serverId: engine.serverId }).connect();
   try {
-    await neighbour.attach(sender.sessionId);
-    const original = engine.host.getSessionWorker(target.sessionId);
-    const other = engine.host.getSessionWorker(sender.sessionId);
-    assert.notEqual(original.child.pid, other.child.pid);
-    other.child.kill('SIGKILL');
-    assert.match((await other.terminated).message, /Session process exited/);
-    assert.equal((await client.command({ type: 'get_state' })).sessionId, target.sessionId);
-    assert.equal(engine.host.getSessionWorker(target.sessionId), original);
-    await neighbour.detach();
-    await neighbour.attach(sender.sessionId);
-    assert.equal((await neighbour.command({ type: 'get_state' })).sessionId, sender.sessionId);
-    await neighbour.detach();
     const companion = createCompanion({ defaultsDir: path.resolve(import.meta.dirname, '../../prompts/companion') });
     const room = await neighbour.create({ cwd: companion.home, companion: true, companionId: companion.id });
     await neighbour.attach(room.sessionId);
     const state = await neighbour.command({ type: 'get_state' });
     assert.equal(state.sessionId, room.sessionId);
     assert.equal(state.model.provider, 'fixture');
-    assert.notEqual(engine.host.getSessionWorker(room.sessionId).child.pid, original.child.pid);
+    const other = engine.host.getSessionWorker(room.sessionId).runtime.session;
+    assert.ok(other);
+    assert.notEqual(other, session);
+    assert.equal(engine.host.getSessionWorker(target.sessionId).runtime.session, session);
+    assert.equal((await client.command({ type: 'get_state' })).sessionId, target.sessionId);
   } finally { await neighbour.close(); }
   assert.equal(createHash('sha256').update(await readFile(settingsFile)).digest('hex'), settingsHash);
 });
