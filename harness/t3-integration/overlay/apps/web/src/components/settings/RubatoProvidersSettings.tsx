@@ -63,6 +63,7 @@ import { primaryServerProvidersAtom, serverEnvironment } from "../../state/serve
 import { usePreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
+import { RubatoOnboardingEntry } from "../onboarding/RubatoOnboardingEntry";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -233,6 +234,8 @@ export function RubatoProvidersSettingsPanel() {
     return fromSearch || null;
   });
   const [connectModal, setConnectModal] = useState<ConnectModalState | null>(null);
+  const [firstLogin, setFirstLogin] = useState<string | null>(null);
+  const firstAccount = useRef(false);
   const loadingRef = useRef(false);
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
   const sectionRef = useSettingsSearchTarget<HTMLElement>("rubato-providers");
@@ -291,6 +294,21 @@ export function RubatoProvidersSettingsPanel() {
   );
 
   const agyList = useMemo(() => agyAccounts(agyEntries, liveById), [agyEntries, liveById]);
+  const connect = (modal: ConnectModalState) => {
+    // Capture before opening the dialog: ACP reports a live account before
+    // its dialog finishes saving the display name.
+    firstAccount.current = status !== null &&
+      !status.providers.some(provider => !provider.disabled && provider.state === "connected") &&
+      !agyList.some(account => account.state === "connected");
+    setConnectModal(modal);
+  };
+  const finishConnection = () => {
+    if (firstAccount.current && connectModal) {
+      setFirstLogin(connectModal.kind === "antigravity" ? "agy" : connectModal.providerId);
+    }
+    setConnectModal(null);
+    onProviderChanged();
+  };
 
   const { connected, notConnected, allItems } = useMemo(() => {
     const list: ProviderNavItem[] = (status?.providers ?? []).map((provider) => ({
@@ -316,9 +334,9 @@ export function RubatoProvidersSettingsPanel() {
   const openConnect = (id: string) => {
     setSelectedId(id);
     if (id === ANTIGRAVITY_ACP_NAV_ID) {
-      setConnectModal({ kind: "antigravity" });
+      connect({ kind: "antigravity" });
     } else {
-      setConnectModal({ kind: "rubato", providerId: id });
+      connect({ kind: "rubato", providerId: id });
     }
   };
 
@@ -329,6 +347,9 @@ export function RubatoProvidersSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      {environmentId && firstLogin ? (
+        <RubatoOnboardingEntry environmentId={environmentId} connected={[firstLogin]} autoStart />
+      ) : null}
       <section id="rubato-providers" ref={sectionRef} tabIndex={-1} className="space-y-4">
         <div data-settings-scroll-target="" className="flex min-h-7 items-center justify-between gap-4">
           <h2 className="text-[13px] font-semibold text-foreground">Providers</h2>
@@ -430,7 +451,7 @@ export function RubatoProvidersSettingsPanel() {
                     effort={effort}
                     onChanged={onProviderChanged}
                     onOpenConnect={(existingInstanceId) =>
-                      setConnectModal({ kind: "antigravity", existingInstanceId })
+                      connect({ kind: "antigravity", existingInstanceId })
                     }
                   />
                 ) : (
@@ -440,7 +461,7 @@ export function RubatoProvidersSettingsPanel() {
                     effort={effort}
                     customModels={customModels}
                     onChanged={onProviderChanged}
-                    onOpenConnect={() => setConnectModal({ kind: "rubato", providerId: selectedItem.provider.id })}
+                    onOpenConnect={() => connect({ kind: "rubato", providerId: selectedItem.provider.id })}
                   />
                 )
               ) : null}
@@ -453,10 +474,7 @@ export function RubatoProvidersSettingsPanel() {
             environmentId={environmentId}
             provider={connectRubatoProvider}
             onClose={() => setConnectModal(null)}
-            onConnected={() => {
-              setConnectModal(null);
-              onProviderChanged();
-            }}
+            onConnected={finishConnection}
           />
         ) : null}
 
@@ -467,10 +485,7 @@ export function RubatoProvidersSettingsPanel() {
             liveById={liveById}
             existingInstanceId={connectModal.existingInstanceId}
             onClose={() => setConnectModal(null)}
-            onConnected={() => {
-              setConnectModal(null);
-              onProviderChanged();
-            }}
+            onConnected={finishConnection}
           />
         ) : null}
       </section>

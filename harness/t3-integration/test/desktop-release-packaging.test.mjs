@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   buildPromptsInto,
@@ -657,6 +657,13 @@ test("stage & verify: preserves rubato-pi-stage.json sealed files, stages schedu
     assert.ok(await readFile(path.join(rubatoDir, "engine/pi/rubato-features/terminal/native/prebuilds/win32-x64/senpi_pty.win32-x64.node"), "utf8"));
     assert.ok(await readFile(path.join(rubatoDir, "harness/scheduler/src/service.mjs"), "utf8"));
     assert.ok(await readFile(path.join(rubatoDir, "node_modules/jsonc-parser/package.json"), "utf8"));
+
+    // Resolve the scan service and the live skill in the staged
+    // desktop, with no source checkout dependencies or personal settings.
+    const { createOnboardingService } = await import(pathToFileURL(path.join(rubatoDir, "harness/t3-integration/src/onboarding/service.mjs")).href);
+    const env = { HOME: scratch, USERPROFILE: scratch };
+    assert.deepEqual((await createOnboardingService({ env }).handle("scan")).items, []);
+    assert.ok(await readFile(path.join(rubatoDir, "harness/skills/harness-engineering/SKILL.md"), "utf8"));
 
     // electron-builder config explicitly preserves rubato/node_modules via extraResources
     const ebConfig = createRubatoBuilderConfig({ target: "darwin-arm64", stagedRubatoDir: rubatoDir, repoRoot: REPO_ROOT });

@@ -19,6 +19,7 @@ import { ANTIGRAVITY_ACP_NAV_ID, COMPANY, DISPLAY_NAME, displayRank } from "../s
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
+import { RubatoOnboardingEntry } from "./RubatoOnboardingEntry";
 import {
   PRIMARY_AGENT_IDS,
   welcomeToolAction,
@@ -112,6 +113,7 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
     agy,
     connected,
     ready: agents.some((agent) => agent.state === "ready"),
+    loading,
     reload,
     statusError: status === null && attempt >= 2 ? statusError : null,
   };
@@ -126,17 +128,31 @@ const DETAIL: Partial<Record<RubatoAgentRowState, string>> = {
 export function RubatoWelcomeAgents({
   environmentId,
   agents,
+  firstRun = false,
+  onSkip,
 }: {
   readonly environmentId: EnvironmentId;
   readonly agents: ReturnType<typeof useRubatoWelcomeAgents>;
+  readonly firstRun?: boolean;
+  readonly onSkip?: () => void;
 }) {
   const [job, setJob] = useState<LoginJob | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [agyOpen, setAgyOpen] = useState(false);
+  const [awaitingLogin, setAwaitingLogin] = useState(false);
+  const [showProviders, setShowProviders] = useState(false);
   const [tools, setTools] = useState<Record<string, ProviderToolStatus>>({});
   const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const msg = (en: string, ko: string) => language === "ko" ? ko : en;
+
+  // A visit with an existing account offers one click. Only a real sign-in
+  // transition starts the conversation without another click.
+  useEffect(() => {
+    if (firstRun && !agents.loading && !agents.ready && agents.agy.state !== "checking") {
+      setAwaitingLogin(true);
+    }
+  }, [agents.loading, agents.ready, agents.agy.state, firstRun]);
 
   useEffect(() => {
     setTools({});
@@ -157,6 +173,7 @@ export function RubatoWelcomeAgents({
 
   const start = async (agent: RubatoWelcomeAgent, method: LoginMethod) => {
     try {
+      if (!agents.ready) setAwaitingLogin(true);
       setJob(await rubatoAuth.login(environmentId, agent.id, method));
     } catch (error) {
       fail(`Could not start ${agent.name} sign-in`, error);
@@ -166,6 +183,7 @@ export function RubatoWelcomeAgents({
   const turnOn = async (agent: RubatoWelcomeAgent) => {
     setBusy(agent.id);
     try {
+      if (!agents.ready) setAwaitingLogin(true);
       await rubatoAuth.setEnabled(environmentId, agent.id, true);
       await agents.reload();
     } catch (error) {
@@ -173,6 +191,11 @@ export function RubatoWelcomeAgents({
     } finally {
       setBusy(null);
     }
+  };
+
+  const connectAgy = () => {
+    if (!agents.ready) setAwaitingLogin(true);
+    setAgyOpen(true);
   };
 
   const prepare = async (agent: RubatoWelcomeAgent, signIn: boolean, checkOnly: boolean) => {
@@ -189,7 +212,7 @@ export function RubatoWelcomeAgents({
       } else if (!signIn) {
         toastManager.add({ type: "success", title: `${agent.name} ${tool.installedVersion}` });
       } else if (agent.id === ANTIGRAVITY_ACP_NAV_ID) {
-        setAgyOpen(true);
+        connectAgy();
       } else {
         await start(agent, "oauth");
       }
@@ -221,7 +244,7 @@ export function RubatoWelcomeAgents({
     const methods = agent.provider?.methods ?? [];
     if (agent.id === ANTIGRAVITY_ACP_NAV_ID) {
       return (
-        <Button size="xs" variant="outline" disabled={!agents.connected || busy !== null || job !== null} onClick={() => setAgyOpen(true)}>
+        <Button size="xs" variant="outline" disabled={!agents.connected || busy !== null || job !== null} onClick={connectAgy}>
           Set up
         </Button>
       );
@@ -307,8 +330,40 @@ export function RubatoWelcomeAgents({
   };
 
   const { shown, more } = splitWelcomeAgents(agents.agents);
+  const ready = agents.agents.filter(agent => agent.state === "ready");
+  const showEntry = firstRun && ready.length > 0 && !job && !agyOpen;
   return (
     <>
+      {firstRun ? (
+        <header className="mb-5 space-y-2" translate="no">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            {msg("Welcome to Rubato", "Rubato에 오신 걸 환영해요")}
+          </h1>
+          {showEntry ? null : <p className="text-[13px] text-muted-foreground">
+            {msg("Connect one account to start a guided conversation.", "계정을 하나 연결하면 설정을 도와드릴 대화가 열려요.")}
+          </p>}
+        </header>
+      ) : null}
+      {showEntry ? (
+        <div className="space-y-3" translate="no">
+          <RubatoOnboardingEntry
+            environmentId={environmentId}
+            connected={ready.map(agent => agent.id === ANTIGRAVITY_ACP_NAV_ID ? "agy" : agent.id)}
+            autoStart={awaitingLogin}
+            welcome
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
+            <span>{ready.map(agent => agent.name).join(", ")} · {msg("Connected", "연결됨")}</span>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="ghost" aria-expanded={showProviders} onClick={() => setShowProviders(!showProviders)}>
+                {msg("Other providers", "다른 계정 연결")}
+              </Button>
+              <Button size="xs" variant="ghost" onClick={onSkip}>{msg("Set up later", "나중에 설정")}</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {!showEntry || showProviders ? <>
       {agyOpen ? (
         <AntigravityConnectDialog
           environmentId={environmentId}
@@ -358,6 +413,12 @@ export function RubatoWelcomeAgents({
           {moreOpen ? <div className="pb-1">{more.map((agent) => row(agent, true))}</div> : null}
         </>
       ) : null}
+      {firstRun && !showEntry ? (
+        <Button className="mt-4 self-end" size="sm" variant="ghost" onClick={onSkip} disabled={!!job || agyOpen || !!busy}>
+          {msg("Set up later", "나중에 설정")}
+        </Button>
+      ) : null}
+      </> : null}
     </>
   );
 }

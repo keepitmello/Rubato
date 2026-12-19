@@ -9,7 +9,7 @@
 //   POST /rubato/prompts/open-agents  {}       -> { path }
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,15 +59,6 @@ async function removeIfExists(filePath) {
   }
 }
 
-async function fileExists(filePath) {
-  try {
-    await stat(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function readDefaultLeadPrompt(promptsDir) {
   const built = path.join(promptsDir, '.build', 'lead.pi.md');
   try {
@@ -106,9 +97,8 @@ export function createPromptsService(options = {}) {
   const leadPath = options.leadPath ?? (env.RUBATO_LEAD_PROMPT_FILE?.trim() || path.join(userRoot, 'lead-system-prompt.md'));
   const revealFile = options.revealFile ?? defaultRevealFile;
   const syncAgy = options.syncAgy ?? (async () => {
-    const leadAgentFile = path.join(home, '.gemini', 'config', 'agents', 'rubato-lead.md');
-    if (!(await fileExists(leadAgentFile))) return 'skipped';
     return installLeadAgent(home, promptsDir, {
+      installedOnly: true,
       env: { ...env, RUBATO_HOME: userRoot, RUBATO_USER_AGENTS_FILE: agentsPath, RUBATO_LEAD_PROMPT_FILE: leadPath },
       rubatoHome: userRoot,
     });

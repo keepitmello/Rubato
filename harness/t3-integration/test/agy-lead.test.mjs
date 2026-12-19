@@ -61,7 +61,7 @@ test('the agy lead names the Rubato route for browser, delegation and computer u
   for (const name of ['`browser_agent`', '`Agent`', '`cua-computer-use`', '`t3-code`', '`tool_search`', '`call_mcp_tool`', '`![](path)`']) {
     assert.ok(here.includes(name), `the agy paragraph names ${name}`);
   }
-  for (const skill of ['dispatching', 'model-guide', 'agent-taskforce', 'visual-delivery', 'cua-computer-use']) {
+  for (const skill of ['dispatching', 'model-guide', 'agent-taskforce', 'visual-delivery', 'cua-computer-use', 'rubato-onboarding', 'harness-engineering']) {
     assert.ok(AGY_SKILLS.includes(skill), `${skill} is linked into agy`);
   }
 });

@@ -12,6 +12,7 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { loadSkillEntries } from '../rubato-pi/src/skills-section.mjs';
 import { BROWSER_SKILL_NAMES, browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
@@ -50,6 +51,7 @@ export const AGY_SKILLS = Object.freeze([
   'outpost',
   'product-framing',
   'product-reframing',
+  'rubato-onboarding',
   'supabase-postgres-best-practices',
   'vercel-react-best-practices',
   'visual-delivery',
@@ -146,7 +148,8 @@ export async function leadSkillSources(home, { skillsDir = SKILLS, skills = AGY_
 
 export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, { home } = {}) {
   const entries = [];
-  for (const [name, dir] of await leadSkillSources(home, { skillsDir, skills })) {
+  const sources = await leadSkillSources(home, { skillsDir, skills });
+  for (const [name, dir] of sources) {
     let content;
     try {
       content = await readFile(path.join(dir, 'SKILL.md'), 'utf8');
@@ -156,6 +159,18 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
     const description = parseSkillDescription(content);
     const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
     entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
+  }
+  // Pi-only imports stay in Rubato's own directory. Advertise their real
+  // paths without feeding them into installLeadSkills or writing to Gemini.
+  if (home) {
+    const dir = path.join(home, '.rubato-pi', 'agent', 'skills');
+    const taken = new Set(sources.map(([name]) => name.toLowerCase()));
+    for (const skill of loadSkillEntries([{ dir, source: 'pi' }], { env: { HOME: home } })) {
+      if (skill.disableModelInvocation || taken.has(skill.name.toLowerCase())) continue;
+      const marker = path.join(path.dirname(skill.filePath), '.rubato-import');
+      if (!await lstat(marker).then(stat => stat.isFile(), () => false)) continue;
+      entries.push(`- ${skill.name} (\`${skill.filePath}\`): ${skill.description}`);
+    }
   }
   if (entries.length === 0) return '';
   return [
@@ -314,13 +329,19 @@ export function agyHome(env, platform = process.platform) {
   return env.HOME || (platform === 'win32' ? env.USERPROFILE : undefined) || undefined;
 }
 
-async function installGeneratedAgentFile(file, render) {
+async function installGeneratedAgentFile(file, render, installedOnly = false) {
+  if (installedOnly) {
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isFile() || info.nlink !== 1) return 'skipped';
+  }
   let current = null;
-  try { current = await readFile(file, 'utf8'); } catch { /* 처음 */ }
+  try { current = await readFile(file, 'utf8'); } catch {
+    if (installedOnly) return 'skipped';
+  }
   if (current !== null && !current.includes(GENERATED_MARK)) return 'kept';
   const next = await render();
   if (current === next) return 'unchanged';
-  await mkdir(path.dirname(file), { recursive: true });
+  if (!installedOnly) await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, next);
   return 'written';
 }
@@ -353,8 +374,16 @@ export async function installLeadAgent(home, promptsDir = PROMPTS, {
   env = process.env,
   rubatoHome,
   skillsDir = SKILLS,
+  installedOnly = false,
 } = {}) {
-  const file = path.join(home, '.gemini', 'config', 'agents', `${LEAD_AGENT}.md`);
+  // A prompt save or import refreshes existing Rubato snapshots only. Never
+  // provision Gemini here or follow a linked agent directory into a source.
+  let agentsDir = home;
+  for (const part of ['.gemini', 'config', 'agents']) {
+    agentsDir = path.join(agentsDir, part);
+    if (installedOnly && !await lstat(agentsDir).then(info => info.isDirectory(), () => false)) return 'skipped';
+  }
+  const file = path.join(agentsDir, `${LEAD_AGENT}.md`);
   const userRoot = rubatoHome || (env?.RUBATO_HOME?.trim() ? env.RUBATO_HOME.trim() : path.join(home, '.rubato'));
   const leadFile = env?.RUBATO_LEAD_PROMPT_FILE?.trim() || path.join(userRoot, 'lead-system-prompt.md');
   const agentsFile = env?.RUBATO_USER_AGENTS_FILE?.trim() || path.join(userRoot, 'AGENTS.md');
@@ -367,7 +396,8 @@ export async function installLeadAgent(home, promptsDir = PROMPTS, {
     leadOverride: leadOverride || null,
     userAgents,
     home,
-  }));
+  }), installedOnly);
+  if (installedOnly && (leadResult === 'skipped' || leadResult === 'kept')) return leadResult;
   // Also install the non-lead teammate and worker agents whenever their prompt pieces exist.
   for (const [agentName, pieceFile, renderFn] of [
     [TEAMMATE_AGENT, 'core-teammate.pi.md', renderTeammateAgent],
@@ -381,6 +411,7 @@ export async function installLeadAgent(home, promptsDir = PROMPTS, {
     await installGeneratedAgentFile(
       path.join(home, '.gemini', 'config', 'agents', `${agentName}.md`),
       () => renderFn(promptsDir, { skillsDir, userAgents, home }),
+      installedOnly,
     );
   }
   return leadResult;

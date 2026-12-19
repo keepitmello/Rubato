@@ -1,0 +1,28 @@
+[
+  {
+    "id": "first-login-import",
+    "aliases": [
+      "import",
+      "import settings",
+      "import projects",
+      "onboarding import",
+      "가져오기",
+      "가져오",
+      "가져와",
+      "불러오",
+      "이전 설정",
+      "옮기"
+    ],
+    "sources": [
+      "harness/skills/rubato-onboarding/SKILL.md",
+      "harness/t3-integration/src/onboarding/imports.mjs"
+    ],
+    "controls": [
+      "onboarding"
+    ],
+    "cases": [
+      "예전 설정은 어떻게 가져와?",
+      "Can I import my Codex rules?"
+    ]
+  }
+]

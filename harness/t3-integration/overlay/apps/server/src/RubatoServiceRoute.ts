@@ -352,7 +352,7 @@ export const rubatoComputerUseRouteLayer = serviceRouteLayer({
   name: "computer-use",
 });
 
-// Settings > Onboarding ("시작하기"): 5-item checklist status and one-click setup actions.
+// Shared setup and migration actions for the onboarding conversation and manual controls.
 export const rubatoOnboardingRouteLayer = serviceRouteLayer({
   route: "/rubato/onboarding",
   file: "onboarding/service.mjs",

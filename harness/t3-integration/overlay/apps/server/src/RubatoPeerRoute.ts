@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
+  CommandId,
   EnvironmentId,
   OrchestratorMcpFailure,
   ProjectId,
@@ -33,7 +34,7 @@ import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as Project from "./project/ProjectService.ts";
 import { appThreadOfSession } from "./provider/RubatoPiSessions.ts";
 import { isProjectSelectionError, peerDirectory, peerFailureMessage, projectSummary } from "./RubatoPeerDirectory.ts";
-import { authorized } from "./RubatoServiceRoute.ts";
+import { authorized, isLocalBridgeAuthorized } from "./RubatoServiceRoute.ts";
 
 export const PEER_BRIDGE_ACTIONS = [
   "links",
@@ -44,6 +45,8 @@ export const PEER_BRIDGE_ACTIONS = [
   "read_thread",
   "send_thread",
   "projects",
+  "local_project_paths",
+  "bootstrap_local_project",
   "create_project",
   "work_location",
   "client_poll",
@@ -344,6 +347,8 @@ export const peerRouteCoreLayer = Layer.unwrap(
             { status: 404 },
           );
         }
+        const localProject = action === "local_project_paths" || action === "bootstrap_local_project";
+        if (localProject && !isLocalBridgeAuthorized(request)) return HttpServerResponse.empty({ status: 403 });
 
         const body = (yield* request.json.pipe(Effect.orElseSucceed(() => ({})))) as Record<
           string,
@@ -374,7 +379,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
         }
 
         const environmentId = yield* serverEnvironment.getEnvironmentId;
-        const caller = yield* resolveCallerThread(body, action).pipe(
+        const caller = localProject ? undefined : yield* resolveCallerThread(body, action).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.provideService(ThreadManagement.ThreadManagementService, threads),
           Effect.catch((error) => Effect.succeed(error)),
@@ -547,6 +552,34 @@ export const peerRouteCoreLayer = Layer.unwrap(
               return orchestratorMcp.sendToThread(scope, input as never);
             }
 
+            // Onboarding targets this desktop only, never a linked environment or a
+            // renderer-selected work location. ProjectService publishes the shell update.
+            case "local_project_paths":
+              return projects.listShells().pipe(
+                Effect.map((shells) => ({ paths: shells.map((shell) => shell.workspaceRoot) })),
+              );
+            case "bootstrap_local_project": {
+              const workspaceRoot = optionalNonEmptyString(body.workspaceRoot);
+              if (!workspaceRoot || workspaceRoot !== body.workspaceRoot || !path.isAbsolute(workspaceRoot)) {
+                return Effect.fail(new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Expected an absolute project directory.",
+                }));
+              }
+              const id = randomUUID();
+              return projects.bootstrap({
+                commandId: CommandId.make(`onboarding:${id}`),
+                projectId: ProjectId.make(id),
+                title: path.basename(workspaceRoot).trim() || workspaceRoot,
+                workspaceRoot,
+                createWorkspaceRootIfMissing: false,
+              }).pipe(
+                Effect.map(({ created }) => ({ created })),
+                // A competing create can win between bootstrap's lookup and commit.
+                Effect.catchTags({ ProjectConflictError: () => Effect.succeed({ created: false }) }),
+              );
+            }
+
             case "projects": {
               const selector = optionalNonEmptyString(body.environmentId);
               const limit = typeof body.limit === "number" && body.limit >= 1 && body.limit <= 100
@@ -634,7 +667,7 @@ export const peerRouteCoreLayer = Layer.unwrap(
           Effect.catch((error) => Effect.gen(function* () {
             const formatted = formatFailure(error);
             const target = optionalNonEmptyString(body.targetEnvironmentId ?? body.environmentId);
-            const message = peerFailureMessage(formatted.error, target, formatted.code);
+            const message = localProject ? formatted.error : peerFailureMessage(formatted.error, target, formatted.code);
             const choices = action === "delegate" && target && isProjectSelectionError(formatted.error)
               ? yield* directory.listProjects(EnvironmentId.make(target), 0, 8).pipe(
                   Effect.map(({ projects, nextCursor }) => ` Projects: ${JSON.stringify(projects)}${nextCursor === null ? "" : `; next cursor: ${nextCursor}`}`),

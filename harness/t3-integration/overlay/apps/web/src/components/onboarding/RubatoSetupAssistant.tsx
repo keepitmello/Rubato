@@ -1,19 +1,57 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { rubatoOnboarding, useRubatoOnboarding, type PhoneChoice } from "../../state/rubatoOnboarding";
 import { RubatoPhoneConnectWizard } from "../settings/RubatoPhoneConnectWizard";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
+import { RubatoImportPicker } from "./RubatoImportPicker";
+import { RubatoOnboardingEntry } from "./RubatoOnboardingEntry";
 
-// Welcome has no project or thread yet. The resident service owns the run, so
-// choosing Start or closing Settings never interrupts downloads or model tests.
-export function RubatoSetupAssistant({ environmentId, welcome = false }: {
+function ManualSection({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger translate="no" className="group flex min-h-9 w-full items-center gap-2 px-4 text-left text-[13px] text-muted-foreground hover:text-foreground">
+        <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-aria-expanded:rotate-90" />
+        {title}
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="space-y-2.5 py-1">{children}</div>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+export function RubatoSetupAssistant({ environmentId, connected, children }: {
   readonly environmentId: EnvironmentId;
-  readonly welcome?: boolean;
+  readonly connected: readonly string[];
+  readonly children: ReactNode;
+}) {
+  const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  return (
+    <div className="space-y-2.5">
+      <RubatoOnboardingEntry environmentId={environmentId} connected={connected} />
+      <div>
+        <ManualSection title={language === "ko" ? "직접 설정" : "Set up manually"}>
+          <ManualSetup environmentId={environmentId} />
+          {children}
+        </ManualSection>
+        <ManualSection title={language === "ko" ? "가져올 목록 직접 보기" : "Browse items to import"}>
+          <RubatoImportPicker key={environmentId} environmentId={environmentId} language={language} />
+        </ManualSection>
+      </div>
+    </div>
+  );
+}
+
+// The resident job continues when someone closes the manual controls.
+function ManualSetup({ environmentId }: {
+  readonly environmentId: EnvironmentId;
 }) {
   const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const text = (en: string, ko: string) => language === "ko" ? ko : en;
@@ -37,8 +75,8 @@ export function RubatoSetupAssistant({ environmentId, welcome = false }: {
   };
 
   useEffect(() => {
-    if (welcome) void refresh();
-  }, [welcome, refresh]);
+    void refresh();
+  }, [refresh]);
 
   const phase = job?.active;
   const recheck = !running && (Boolean(mobile && !phone?.done && phone?.state !== "needs-testflight") ||
@@ -74,9 +112,7 @@ export function RubatoSetupAssistant({ environmentId, welcome = false }: {
   }
 
   if (!status) return <p className="px-4 py-3 text-xs text-muted-foreground">{actions.diagnosis}</p>;
-  if (!status.steps.models.done) return welcome ? (
-    <Button size="sm" variant="outline" onClick={() => void refresh()}>{text("Recheck connection", "연결 다시 확인")}</Button>
-  ) : null;
+  if (!status.steps.models.done) return null;
   const choosing = !selected || edit;
   const needsRestart = status.steps.computerUse.nextAction === "restart-cua-driver";
   const needsApproval = status.platform === "darwin" && status.steps.computerUse.running && !status.steps.computerUse.permissionsGranted;
@@ -104,7 +140,7 @@ export function RubatoSetupAssistant({ environmentId, welcome = false }: {
         <div aria-live="polite" className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
           {running ? <Spinner className="size-3.5" /> : null}
           {running ? actions[job?.active ?? "diagnosis"] : choosing
-            ? text("Set up Rubato with your agent", "에이전트와 한 번에 설정하기")
+            ? text("Computer and phone", "컴퓨터와 휴대폰")
             : status.allDone ? text("Computer setup complete", "컴퓨터 설정 완료")
             : text("Continue setup", "남은 설정 이어서 하기")}
         </div>
@@ -130,7 +166,7 @@ export function RubatoSetupAssistant({ environmentId, welcome = false }: {
           <div className="flex flex-wrap items-center gap-2">
             {!status.allDone ? <Button size="sm" disabled={starting} onClick={() => void start(selected)}>{needsRestart
               ? text("Restart Cua Driver and continue", "Cua Driver 재시작 후 계속")
-              : text("Finish with agent", "에이전트와 마저 설정")}</Button> : null}
+              : text("Continue setup", "남은 설정 이어서 하기")}</Button> : null}
             <Button size="sm" variant="outline" onClick={() => setEdit(true)}>{mobile ? text("Change phone choice", "휴대폰 선택 변경") : text("Connect a phone", "휴대폰 연결")}</Button>
           </div>
         ) : null}

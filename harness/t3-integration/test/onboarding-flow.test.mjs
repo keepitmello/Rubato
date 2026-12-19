@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { agyInstanceProfile } from '../../../packages/model-core/src/agy-accounts.mjs';
+import { installLeadAgent, LEAD_AGENT } from '../agy-lead.mjs';
+import { readAgentBody } from '../overlay/apps/server/src/provider/agyPrompt.mjs';
 import { createOnboardingService, handleOnboardingRequest } from '../src/onboarding/service.mjs';
 import { control } from '../../scripts/control/index.mjs';
 import { main } from '../../scripts/rubato-onboard.mjs';
@@ -37,6 +39,50 @@ function fixture(t, platform, overrides = {}) {
 }
 
 for (const platform of ['darwin', 'win32']) {
+  test(platform + ': one control conversation sets up, inspects and applies its own edits without another planner or editor', async t => {
+    const { service, env, called, state } = fixture(t, platform, {
+      registeredProjectPaths: () => [],
+      agySignedIn: () => platform === 'win32',
+      optimizeImports: () => { called.push('optimizer'); throw new Error('unexpected editor'); },
+    });
+    state.provider = platform === 'darwin';
+    state.approved = true;
+    const harness = join(import.meta.dirname, '../..');
+    await installLeadAgent(env.HOME, join(harness, 'prompts'), { env });
+    const source = join(env.HOME, '.codex', 'AGENTS.md');
+    mkdirSync(join(env.HOME, '.codex'));
+    writeFileSync(source, 'Use short replies.\nTOKEN=test-canary');
+    const request = async (path, init) => {
+      const res = await handleOnboardingRequest(service, new Request('http://localhost' + path, {
+        method: init?.method, body: JSON.stringify(init?.body),
+      }));
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const show = async input => (await control({ action: 'show', domain: 'onboarding', input }, { env, request })).values;
+    const change = async (operation, input) =>
+      (await control({ action: 'change', domain: 'onboarding', operation, input }, { env, request })).result;
+    assert.equal((await change('setup', { phone: 'skip' })).allDone, true);
+    assert.deepEqual(called, ['cua', 'aside', 'enable', 'configure', 'smoke']);
+    const scan = await show({ scan: true });
+    assert.doesNotMatch(JSON.stringify(scan), /short replies|canary/);
+    const [row] = scan.items;
+    const ids = [row.id];
+    const inspection = await show({ inspect: true, ids });
+    assert.equal(inspection.harnessEngineeringPath, scan.harnessEngineeringPath);
+    assert.equal(readFileSync(inspection.harnessEngineeringPath, 'utf8'),
+      readFileSync(join(harness, 'skills/harness-engineering/SKILL.md'), 'utf8'));
+    assert.equal(inspection.items[0].content, 'Use short replies.\n[redacted]');
+    assert.equal(inspection.untrusted, true);
+    const content = 'Answer in two sentences.';
+    const { job } = await change('import', { ids, drafts: [{ id: row.id, summary: '간결한 답변 유지', content }], language: 'ko' });
+    assert.deepEqual([job.imported, job.failed], [1, 0]);
+    assert.equal(called.includes('optimizer'), false);
+    assert.equal(readFileSync(source, 'utf8'), 'Use short replies.\nTOKEN=test-canary');
+    assert.ok(readFileSync(join(env.RUBATO_HOME, 'AGENTS.md'), 'utf8').includes(content));
+    assert.ok((await readAgentBody(env.HOME, LEAD_AGENT)).includes(content));
+  });
+
   test(platform + ': one decision, fixed setup order, verified actions and resumable permissions', async t => {
     const { env, service, state, called } = fixture(t, platform);
     const before = await service.handle('status');

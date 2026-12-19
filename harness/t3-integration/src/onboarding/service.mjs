@@ -13,6 +13,7 @@ import { readDisabledProviders } from '../../../pi-runtime/features/session-link
 import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
 import { applyBrowserSoul, installAside, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse } from './installers.mjs';
 import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from './auxiliary.mjs';
+import { createImports } from './imports.mjs';
 import { phoneStatus, setupPhone } from './phone.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,7 @@ export function createOnboardingService(options = {}) {
   const runInstallEgo = options.installEgo ?? launchEgoInstaller;
   const home = env.RUBATO_HOME || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato');
   const decision = path.join(home, 'onboarding.json');
+  const imports = createImports(context, options, modelsStatus, OnboardingError);
   let job = null;
   let running = null;
 
@@ -227,6 +229,7 @@ export function createOnboardingService(options = {}) {
 
   return {
     async handle(action, input = {}) {
+      if (['scan', 'inspect', 'import', 'start-import', 'import-progress'].includes(action)) return imports(action, input);
       if (action === 'status') return buildStatus();
       if (action === 'progress') return { job };
       if (action === 'start') { start(input); return { job }; }
@@ -264,7 +267,7 @@ export async function handleOnboardingRequest(service, request) {
     try { input = await request.json(); } catch {
       return Response.json({ error: { code: 'bad-request', message: 'Request body must be JSON.' } }, { status: 400 });
     }
-  } else if (request.method === 'GET' && ['status', 'progress'].includes(action)) {
+  } else if (request.method === 'GET' && ['status', 'progress', 'scan', 'import-progress'].includes(action)) {
     input = Object.fromEntries(new URL(request.url).searchParams);
   } else {
     return Response.json({ error: { code: 'method', message: 'Use POST for changes.' } }, { status: 405 });
