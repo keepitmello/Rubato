@@ -243,6 +243,68 @@ test('packaged Rubato control has its live catalog, config writer and QR encoder
   assert.equal(qr.loadQrEncoder()('test').toString('ascii', 1, 4), 'PNG');
 });
 
+test('the shipped library searches offline with only bundle read permission', { timeout: 300_000 }, async t => {
+  const { dir } = await shippedBundle();
+  const home = realpathSync(scratch('rb-library-empty-'));
+  const info = JSON.parse(readFileSync(path.join(dir, 'bundle.json'), 'utf8'));
+  const library = JSON.parse(readFileSync(path.join(dir, 'library.json'), 'utf8'));
+  assert.equal(library.version, info.version);
+  assert.equal(library.commit, info.commit);
+  assert.ok(library.articles.every(article => !('cases' in article)));
+  assert.equal(existsSync(path.join(dir, 'docs/library')), false);
+  const probes = [
+    ['꿈이 받아쓰기랑 상관없다던데 고친 단어는 어떻게 배워?', 'dictation-dream'],
+    ['Does Dream learn a corrected word for dictation?', 'dictation-dream'],
+    ['Why does Rubato keep the harness light?', 'lightweight-harness'],
+    ['혼자 개발하는데 굳이 여러 명이 같이 해야 돼?', 'team-choice'],
+    ['When would I use a team instead of a subagent?', 'team-choice'],
+    ['이 결정은 기억이랑 의도 기록 중 어디에 남겨?', 'memory-habits'],
+    ['폰에 깔았는데 컴퓨터랑 연결이 안 돼', 'phone-pairing'],
+    ['How do I know whether Dream found nothing new or actually failed?', 'dream-failure'],
+    ['어젯밤 드림이 실패했나?', 'dream-results'],
+    ['What does the Guide model setting control now?', 'ask-rubato'],
+    ['Can Rubato predict the stock market?', null],
+  ];
+  const entry = pathToFileURL(path.join(dir, 'harness/scripts/library.mjs')).href;
+  // No child process, network, HOME, source checkout or writable files in the search process.
+  const script = `
+    const started = performance.now();
+    const { searchLibrary } = await import(${JSON.stringify(entry)});
+    const times = [], samples = [];
+    for (const [question] of ${JSON.stringify(probes)}) {
+      const result = searchLibrary(question);
+      samples.push({ version: result.version, commit: result.commit, results: result.results });
+      if (samples.length === 1) times.push(performance.now() - started);
+      for (let i = 0; i < 10; i++) {
+        const before = performance.now();
+        searchLibrary(question);
+        times.push(performance.now() - before);
+      }
+    }
+    console.log(JSON.stringify({ samples, times }));`;
+  const { samples, times } = JSON.parse(execFileSync(process.execPath,
+    ['--permission', `--allow-fs-read=${dir}`, '--input-type=module', '-e', script],
+    { encoding: 'utf8', cwd: home, env: { HOME: home, USERPROFILE: home, PATH: '' } }));
+  const cold = times.shift();
+  const p95 = times.sort((a, b) => a - b)[Math.floor(times.length * 0.95)];
+  t.diagnostic(`Search cold: ${cold.toFixed(2)} ms; warm p95: ${p95.toFixed(2)} ms (${times.length} queries)`);
+  assert.ok(cold < 2000 && p95 < 100);
+  for (const [i, { version, commit, results }] of samples.entries()) {
+    const [question, id] = probes[i];
+    assert.equal(version, info.version);
+    assert.equal(commit, info.commit);
+    assert.ok(results.length <= 3);
+    if (!id) assert.deepEqual(results, []);
+    else {
+      const hit = results.find(article => article.id === id);
+      assert.ok(hit, `${question}: ${results.map(row => row.id)}`);
+      assert.ok(hit.sources.length);
+      assert.equal(hit.text, library.articles.find(article => article.id === id).text);
+      if (id === 'dictation-dream') assert.equal(results[0].id, id);
+    }
+  }
+});
+
 test('the shipped bundle is import-closed: every module the engine and bridge load ships with it', { timeout: 300_000 }, async () => {
   const { dir } = await shippedBundle();
   const info = JSON.parse(readFileSync(path.join(dir, 'bundle.json'), 'utf8'));

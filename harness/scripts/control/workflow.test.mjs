@@ -73,13 +73,14 @@ test("role patches use live pools, keep notes, do not pin unrelated defaults and
   assert.equal(readAllocation({ env: ctx.env }).stored, null);
 });
 
-test("Guide follows the service override, rejects unknown models and can return to auto", async t => {
+test("the local library has no role to configure and leaves legacy settings alone", async t => {
   const ctx = fixture(t);
-  await models.change(ctx, "guide", { model: primary });
-  await assert.rejects(models.change(ctx, "guide", { model: "unknown/invalid" }), /Unknown model/);
-  assert.equal((await models.show(ctx, { section: "guide" })).values.guide.effectiveModel, primary);
-  await models.change(ctx, "guide", { model: null });
-  assert.equal((await models.show(ctx, { section: "guide" })).values.guide.model, null);
+  const legacy = join(ctx.home, "guide.json");
+  writeFileSync(legacy, "legacy");
+  assert.equal(Object.hasOwn(catalog().models.operations, "guide"), false);
+  await assert.rejects(models.show(ctx, { section: "guide" }), /Choose/);
+  await assert.rejects(control({ action: "change", domain: "models", operation: "guide" }, ctx), /supported operations/);
+  assert.equal(readFileSync(legacy, "utf8"), "legacy");
 });
 
 test("thinking changes pass through the effort settings manager and clear individual overrides", async t => {

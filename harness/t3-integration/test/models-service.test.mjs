@@ -10,19 +10,11 @@ import { createModelsService, handleModelsRequest } from "../src/models/service.
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const SETTINGS_DIR = join(TEST_DIR, "../overlay/apps/web/src/components/settings");
 
-test("models service reads/writes guide model and resets to auto on null", async (t) => {
+test("neither the model service nor Settings offers a separate Guide model", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rubato-models-svc-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const configPath = join(dir, "guide.json");
-  const service = createModelsService({ configPath, env: { HOME: dir } });
-
-  const s0 = await service.handle("guide-status");
-  assert.equal(s0.model, null);
-  assert.equal(s0.effectiveModel, null);
-
-  const s1 = await service.handle("guide-update", { model: "openai-codex/gpt-6-luna" });
-  assert.equal(s1.model, "openai-codex/gpt-6-luna");
-  assert.equal(s1.effectiveModel, "openai-codex/gpt-6-luna");
+  const service = createModelsService({ env: { HOME: dir } });
+  await assert.rejects(service.handle("guide-status"), { code: "unknown-action" });
 
   const res = await handleModelsRequest(
     service,
@@ -31,9 +23,10 @@ test("models service reads/writes guide model and resets to auto on null", async
       body: JSON.stringify({ model: null }),
     }),
   );
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.model, null);
+  assert.equal(res.status, 404);
+  const page = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
+  assert.doesNotMatch(page, /rubatoGuide|Rubato Guide|guideStatus|rubato-worker-models/);
+  assert.match(page, /<RubatoTitleModelsSection[\s\S]*?<DreamModelsEditor[\s\S]*?rubato-other-models/);
 });
 
 test("models service reads, saves and resets the agent allocation", async (t) => {

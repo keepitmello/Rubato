@@ -67,7 +67,7 @@ const skills = {
     ], { env });
     const choices = { name: entries.map(entry => entry.name) };
     if (name === undefined) return { values: entries, choices };
-    // Never construct paths from a caller's name (including for read-only Guide).
+    // Never construct paths from a caller's name.
     const skill = entries.find(entry => entry.name === name);
     if (!skill) throw new Error("Unknown skill. Show skills without a name for available choices.");
     return { values: { ...skill, text: await readFile(skill.filePath, "utf8") }, choices };

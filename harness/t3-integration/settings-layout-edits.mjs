@@ -28,7 +28,6 @@ export const settingsLayoutOverlays = [
   'apps/web/src/state/rubatoOnboarding.ts',
   'apps/web/src/components/settings/RubatoOnboardingPage.tsx',
   'apps/web/src/routes/_chat.settings.onboarding.tsx',
-  'apps/web/src/state/rubatoGuideSettings.ts',
   'apps/web/src/state/rubatoAgentAllocation.ts',
   'apps/web/src/components/settings/RubatoAgentAllocation.tsx',
   'apps/web/src/components/settings/RubatoAgentAllocation.logic.ts',

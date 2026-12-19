@@ -1,0 +1,132 @@
+[
+  {
+    "id": "capabilities",
+    "aliases": ["What can Rubato do", "What can I do with Rubato", "features", "capabilities", "use cases", "first task", "things to try", "examples of tasks", "기능", "주요 기능", "가능한 작업", "할 수 있는 일", "뭐 할 수", "뭘 할 수", "활용법", "활용 예시"],
+    "sources": ["README.md", "harness/prompts/core-lead.pi.md", "harness/skills/aside/SKILL.md", "harness/skills/cua-computer-use/SKILL.md", "harness/skills/clarity/SKILL.md", "harness/pi-runtime/features/media-tools/src/imagegen/tool.js", "harness/t3-integration/src/voice/live.mjs", "harness/skills/rubato-onboarding/SKILL.md", "harness/skills/memory-discipline/SKILL.md", "harness/t3-integration/src/schedule/service.mjs", "docs/philosophy/segno.md"],
+    "controls": ["onboarding", "browser", "desktop", "voice", "memory", "schedules", "companions", "phone"],
+    "cases": ["루바토 기능 알려줘", "What can Rubato do?", "루바토에서 할 수 있는 일", "Which features can I try first?", "루바토로 뭘 할 수 있어?", "What are some practical use cases?"]
+  },
+  {
+    "id": "philosophy",
+    "aliases": ["Rubato", "design philosophy", "principles", "purpose", "exist", "what is this app for", "priorities", "tempo rubato", "name meaning", "behind name", "name origin", "agent management", "save time", "work differently", "workflow", "루바토란", "루바토는 어떤 앱", "철학", "추구", "설계 원칙", "작업 방식", "일하는 방식", "존재 이유", "이름 뜻", "이름 유래", "만들었", "에이전트 관리", "수고"],
+    "sources": ["docs/philosophy/README.md", "README.md"],
+    "cases": ["루바토가 추구하는 철학이 뭐야?", "What's the idea behind the name Rubato?", "루바토는 왜 만들었어?", "What are Rubato's design principles?", "루바토가 뭐야?", "What is Rubato?", "루바토 작업방식 좀 알려줘", "Why does Rubato exist?", "루바토의 작업 방식이 뭐야?", "What is this app for?"]
+  },
+  {
+    "id": "asking",
+    "aliases": ["ask for help", "first request", "describe a task", "give instructions", "prompt writing", "brief a lead", "diagnosis only", "example prompts", "how to delegate", "부탁", "요청", "맡기", "지시", "프롬프트 작성", "시켜", "예시", "원인만", "수정 없이", "어디까지 설명"],
+    "sources": ["docs/philosophy/README.md", "harness/prompts/core-lead.pi.md", "harness/skills/dispatching/SKILL.md", "harness/skills/rubato-onboarding/SKILL.md"],
+    "cases": ["리드한테 일을 처음 맡기려면 뭐라고 부탁해?", "How much detail should I give a lead in my first request?", "수정 없이 원인만 알아봐 달라고 할 수 있어?", "Can you show me an example prompt for a bug?"]
+  },
+  {
+    "id": "intent",
+    "aliases": ["intent", "agreement", "approve plan", "proposal", "approval", "project spec", "scope", "team approval", "인텐트", "작업 의도", "의도 기록", "합의", "승인", "계획 확인", "제안", "작업 범위", "명세", "동의"],
+    "sources": ["docs/philosophy/thinking.md", "harness/skills/work-intent/SKILL.md", "harness/skills/agent-taskforce/LEAD.md"],
+    "cases": ["작업 의도랑 팀 구성을 왜 같이 승인해?", "Why is the lead asking for approval of a plan?", "인텐트가 필요한 작업은 뭐야?", "Do we need an intent record for a tiny edit?"]
+  },
+  {
+    "id": "team-choice",
+    "aliases": ["team", "taskforce", "task force", "when to assemble", "solo", "alone", "single agent", "one owner", "subagent", "parallel work", "direct work", "team size", "team cost", "팀", "팀 꾸려", "팀 꾸리", "팀 구성", "혼자", "단독", "오너 한 명", "서브에이전트", "태스크포스", "분업", "병렬", "직접", "몇 명", "팀 비용", "팀 토큰"],
+    "sources": ["docs/philosophy/taskforce.md", "harness/skills/agent-taskforce/references/00-routing.md", "harness/skills/agent-taskforce/LEAD.md", "harness/skills/dispatching/SKILL.md"],
+    "cases": ["팀은 언제 꾸려?", "When is a team worth the cost?", "태스크포스랑 서브에이전트는 뭐가 달라?", "Should the lead work alone or bring in a subagent?", "오너 한 명으로도 팀이 돼?", "Can a taskforce have just one owner?"]
+  },
+  {
+    "id": "teamwork",
+    "aliases": ["team roles", "taskforce workflow", "owner", "lead", "responsibilities", "task board", "handoff", "integration", "team progress", "quiet lead", "team communication", "리드 오너", "역할 분담", "팀 진행", "리드 역할", "오너 역할", "담당자", "작업 보드", "진행 상황", "태스크포스 운영", "협업", "통합", "인계", "리드 조용", "대기", "조율", "팀 소통"],
+    "sources": ["docs/philosophy/taskforce.md", "harness/skills/agent-taskforce/LEAD.md", "harness/skills/agent-taskforce/teammate/workstream-owner.md", "harness/skills/agent-taskforce/runtimes/pi.md"],
+    "cases": ["리드랑 오너는 각각 무슨 역할이야?", "Who puts the owners' work together?", "팀이 작업 중인데 리드가 왜 이렇게 조용해?", "How do I follow team progress while I'm away?"]
+  },
+  {
+    "id": "verification",
+    "aliases": ["verifier", "verification", "independent review", "standing verifier", "one pass", "fresh review", "second opinion", "reviewer", "recheck", "acceptance criteria", "검증자", "검토자", "상주 검증", "독립 검증", "독립 리뷰", "확인 기준", "합격 기준", "검수", "재검증", "리뷰어", "처음부터 검증"],
+    "sources": ["docs/philosophy/taskforce.md", "harness/skills/agent-taskforce/LEAD.md", "harness/skills/agent-taskforce/teammate/independent-verifier.md"],
+    "cases": ["검증자를 팀에 언제 붙여야 해?", "When do I need a verifier?", "처음부터 독립 검증을 하면 뭐가 좋아?", "Is one fresh review at the end enough?"]
+  },
+  {
+    "id": "check-the-result",
+    "aliases": ["test results", "evidence", "prove", "reproduce", "regression", "bug fix", "before after", "test passes", "test passed", "재현", "테스트", "증거", "검증 근거", "확인 방법", "수정 전후", "제대로 고쳤", "고쳐졌", "수정 확인", "결과 확인", "회귀"],
+    "sources": ["docs/philosophy/taskforce.md", "harness/skills/agent-taskforce/teammate/independent-verifier.md", "harness/skills/agent-taskforce/references/09-regression-scenarios.md"],
+    "cases": ["테스트를 제대로 했는지 어떻게 믿지?", "What evidence can I ask for after a bug fix?", "정말 고쳐졌는지 확인하는 방법은?", "What if the test passes on the old version too?"]
+  },
+  {
+    "id": "klong",
+    "aliases": ["Klong", "continuing reviewer", "companion reviewer", "independent opinions", "blind comparison", "클롱이", "클롱", "동반 검토", "계속 검토", "같이갈 친구", "독립 의견", "블라인드 비교"],
+    "sources": ["harness/skills/agent-taskforce/teammate/klong.md", "harness/skills/agent-taskforce/references/02-team-patterns.md", "harness/skills/agent-taskforce/cases/roblox-game.md"],
+    "cases": ["클롱이는 뭐 하는 친구야?", "When should I ask Klong to keep reviewing a design?"]
+  },
+  {
+    "id": "team-models",
+    "aliases": ["model choice", "same agent", "same model", "different model", "fresh session", "review model", "model family", "continue agent", "다른 모델", "같은 모델", "모델 계열", "모델 선택", "새 시각", "기존 담당자", "같은 담당자", "같은 에이전트", "검증 모델", "새로 맡겨"],
+    "sources": ["docs/philosophy/thinking.md", "harness/skills/model-guide/SKILL.md", "harness/skills/dispatching/SKILL.md", "harness/skills/agent-taskforce/references/02-team-patterns.md"],
+    "controls": ["models"],
+    "cases": ["검증은 꼭 다른 모델한테 맡겨야 해?", "Do I need a different model family for review?", "수정도 같은 담당자한테 맡기는 이유가 뭐야?", "Should I keep the same agent for the fix?"]
+  },
+  {
+    "id": "thinking",
+    "aliases": ["thinking", "divergence", "convergence", "explore", "narrow down", "metaframe", "recurring problem", "hypothesis", "same bug", "unclear goal", "발산", "수렴", "사고 방식", "메타 프레임", "가설", "원인 좁히기", "관점", "반복 오류", "계속 깨져", "문제 정의", "탐색", "모호", "요구 애매"],
+    "sources": ["docs/philosophy/thinking.md", "harness/skills/metaframe/SKILL.md", "harness/prompts/core-lead.pi.md"],
+    "cases": ["발산이랑 수렴은 언제 바꿔?", "How do I narrow down the cause of a recurring problem?", "메타프레임은 어떤 때 써?", "What does convergence mean when the cause is still unknown?"]
+  },
+  {
+    "id": "framing",
+    "aliases": ["product framing", "product reframing", "product idea", "what to build", "product value", "experiment", "prototype", "test assumptions", "프레이밍", "리프레이밍", "제품 기획", "제품 가치", "아이디어", "가치 검증", "가설 검증", "실험", "만들지", "시제품", "프로토타입"],
+    "sources": ["docs/philosophy/thinking.md", "harness/skills/product-framing/SKILL.md", "harness/skills/product-reframing/SKILL.md"],
+    "controls": ["skills"],
+    "cases": ["제품 프레이밍이랑 리프레이밍은 어떻게 달라?", "How do I decide whether an idea is worth building?", "뭘 만들지 모를 때도 같이 기획해 줘?", "When should I ask for product reframing?"]
+  },
+  {
+    "id": "change-direction",
+    "aliases": ["change direction", "change scope", "change mind", "thinking out loud", "midway", "revised goal", "while working", "pause work", "expand scope", "방향 변경", "방향 바꾸", "목표 변경", "범위 변경", "요구사항 변경", "마음이 바뀌", "생각이 바뀌", "도중", "중간", "생각만", "말 바꾸", "작업 중에"],
+    "sources": ["docs/philosophy/thinking.md", "harness/prompts/core-lead.pi.md", "harness/skills/work-intent/SKILL.md", "harness/skills/agent-taskforce/LEAD.md"],
+    "cases": ["작업 도중에 방향을 바꾸고 싶어", "Can I change my mind while the team is working?", "팀을 꾸린 뒤에 요구사항이 바뀌면?", "Will thinking out loud redirect the team?"]
+  },
+  {
+    "id": "segno-role",
+    "aliases": ["chief of staff", "Segno role", "companion lead", "multiple leads", "priorities", "coordinate projects", "companion machines", "linked computers", "whom to ask", "세뇨 역할", "세뇨 리드", "컴패니언 역할", "참모장", "비서실장", "총괄", "치프 오브 스태프", "여러 리드", "여러 프로젝트", "세뇨 프로젝트", "세뇨 기기", "우선순위", "누구한테", "누구에게", "왜 세뇨", "세뇨 뜻"],
+    "sources": ["docs/philosophy/segno.md", "harness/prompts/companion/companion.pi.md", "docs/external-companion.md", "docs/work-locations.md", "harness/pi-runtime/features/media-tools/src/research/peer.mjs"],
+    "controls": ["companions", "external-companions"],
+    "cases": ["세뇨랑 리드는 뭐가 달라?", "When should I talk to Segno instead of a lead?", "여러 프로젝트 우선순위는 누구한테 맡기지?", "What does a Chief of Staff do?", "세뇨한테 부탁하는 거랑 프로젝트에서 직접 시키는 거랑 뭐가 달라?", "Can I ask the same companion about work on two machines?"]
+  },
+  {
+    "id": "delegation",
+    "aliases": ["delegate decisions", "companion approval", "decide for me", "permission", "approval limits", "on my behalf", "final say", "proactive", "chief of staff authority", "ask first", "위임", "결재", "대신 승인", "세뇨 권한", "세뇨 결정", "결정해야", "내 승인", "사용자 승인", "맡겨도", "먼저 챙겨", "먼저 물어볼", "능동성", "알아서", "어디까지 맡"],
+    "sources": ["docs/philosophy/README.md#roles", "docs/philosophy/segno.md", "harness/prompts/companion/companion.pi.md", "harness/companion/companion.mjs", "harness/companion/test/companion.test.mjs", "harness/companion/test/rhythm.test.mjs", "harness/companion/skills/companion-settings/SKILL.md"],
+    "controls": ["companions", "schedules"],
+    "cases": ["세뇨가 나 대신 승인해도 되는 건 뭐야?", "What can my companion approve on my behalf?", "내가 결정해야 하는 일은 뭐야?", "Which decisions can I delegate to Segno?"]
+  },
+  {
+    "id": "working-memory",
+    "aliases": ["working memory", "context window", "long conversation", "original messages", "working notes", "exact wording", "history notes", "pick up where left off", "작업 기억", "작업 노트", "원문", "긴 대화", "맥락", "문맥 창", "컨텍스트 창", "이어가", "전에 한 말", "처음 한 말"],
+    "sources": ["docs/philosophy/memory.md", "docs/context-notes.md", "harness/rubato-pi/src/context-notes/protocol.mjs", "harness/rubato-pi/src/context-notes/history-source.mjs"],
+    "controls": ["context"],
+    "cases": ["대화가 길어져도 처음 한 말의 원문을 다시 볼 수 있어?", "How do working notes help with a long conversation?", "작업기억은 새 창에서도 이어져?", "Can the agent recover my exact wording from an earlier context window?"]
+  },
+  {
+    "id": "memory-habits",
+    "aliases": ["long term memory", "remember", "project memory", "remember project", "save decisions", "what to keep", "memory habits", "git history", "intent memory", "decision rationale", "rejected approach", "reason for rejecting", "장기 기억", "기억 남겨", "기억 남기", "메모리 남겨", "기억 저장", "기억해야", "기억해", "기억할", "기억 습관", "결정 이유", "고른 방향", "버린 선택지", "기각 이유", "판단 근거", "깃", "깃 이력", "의도 기록 기억", "세 축"],
+    "sources": ["docs/philosophy/memory.md", "harness/skills/memory-discipline/SKILL.md", "harness/skills/work-intent/SKILL.md", "harness/README.md"],
+    "controls": ["memory"],
+    "cases": ["뭘 기억에 남겨?", "What should I ask Rubato to remember for the next project?", "깃이랑 의도 기록이 있는데 장기기억도 왜 필요해?", "How do Git history, memory and intent records fit together?", "새 대화에서도 전에 고른 방향이 기억나려면 뭘 남겨야 해?", "Where should the reason for rejecting an approach go?"]
+  },
+  {
+    "id": "preferences",
+    "aliases": ["personal preference", "one time request", "standing preference", "across projects", "lasting rules", "personal habit", "선호", "취향", "평소", "이번만", "한 번만", "매번", "이번 대화", "모든 프로젝트", "공통 규칙", "일하는 습관", "개인 규칙"],
+    "sources": ["docs/philosophy/memory.md", "harness/skills/memory-discipline/SKILL.md", "harness/README.md", "packages/rubato-runtime/src/user-memory/rule-choices.ts"],
+    "controls": ["memory"],
+    "cases": ["이번만 부탁한 거랑 내 평소 취향을 어떻게 구분해?", "How can I keep a one-time request from becoming a standing preference?", "모든 프로젝트에서 쓸 선호는 어떻게 말하지?", "Which personal habits should carry across projects?"]
+  },
+  {
+    "id": "lightweight-harness",
+    "aliases": ["lightweight", "harness", "Pi engine", "T3 Code", "prompt cache", "caching", "save tokens", "token cost", "context pollution", "하네스", "경량", "가벼운", "가볍", "프롬프트 캐시", "프롬프트 캐싱", "토큰 절약", "토큰 아끼", "맥락 오염", "엔진 구조", "파이 엔진"],
+    "sources": ["docs/philosophy/lightweight-harness.md", "docs/context-notes.md", "harness/rubato-pi/src/context-notes/reminder.mjs", "harness/README.md", "README.md"],
+    "controls": ["context"],
+    "cases": ["루바토의 하네스는 왜 가볍게 만들었어?", "What does lightweight mean in Rubato?", "프롬프트 캐시를 지키면 토큰이 절약돼?", "How does prompt caching help with token costs?"]
+  },
+  {
+    "id": "skills-in-practice",
+    "aliases": ["skill", "repeated task", "repeatable procedure", "recurring request", "skill or memory", "reusable instructions", "스킬", "반복 작업", "반복 요청", "절차", "스킬 만들", "스킬로", "같은 지시", "매번 설명", "지침 개선"],
+    "sources": ["docs/philosophy/lightweight-harness.md", "harness/skills/memory-discipline/SKILL.md", "harness/skills/harness-engineering/SKILL.md"],
+    "controls": ["skills"],
+    "cases": ["반복 작업을 스킬로 만드는 게 언제 좋아?", "Should a repeated request become a skill or a memory?", "같은 지시를 매번 설명해야 하는데 어떡해?", "How would I test a reusable procedure?"]
+  }
+]

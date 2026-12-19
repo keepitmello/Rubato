@@ -29,6 +29,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { languageName, resolveDefaultTitleModels, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
 import { createInsights } from './insights.mjs';
+import { dictationTermsPath } from '../voice/vocabulary.mjs';
 import { workMemoryActions } from './work-memory.mjs';
 import { readSharing, requestSharedMemory } from '../../../msearch/src/authority.mjs';
 import { readStoreRecord, resolveStore } from '../../../msearch/src/scope.mjs';
@@ -294,6 +295,67 @@ export function createMemoryService(options = {}) {
     const items = (await runRecords(paths)).map(([name, record]) => summarize(name, record));
     items.sort((a, b) => String(b.startedAt ?? b.runId).localeCompare(String(a.startedAt ?? a.runId)));
     return { store, runs: items };
+  }
+
+  // Diagnostics expose outcomes, never reports, memory text, provider errors or
+  // a model's attempted changes. A successful fallback is still a successful run.
+  async function recentDreams({ store }) {
+    const grant = client();
+    if (grant && store === USER_STORE) return { userHistory: 'on-memory-host', stores: [] };
+    const visible = [
+      ...(grant ? grant.projects.map(p => `shared.${p.store}`) : [USER_STORE]),
+      ...await listStores(),
+    ];
+    if (store !== undefined && !visible.includes(store)) throw bad('Choose a visible memory store.');
+    const stores = [];
+    for (const name of store === undefined ? visible : [store]) {
+      const paths = storePaths(name);
+      const records = (await runRecords(paths))
+        .map(([, record]) => record)
+        .filter(record => !record.kind && (!record.store || record.store === name))
+        .sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0));
+      const recent = [];
+      for (const record of records.slice(0, 3)) {
+        const attempts = Array.isArray(record.attempts) ? record.attempts : [];
+        const published = landed(record);
+        const run = {
+          startedAt: timeOf(record.startedAt), finishedAt: timeOf(record.finishedAt),
+          status: ['merged', 'noop', 'failed', 'busy', 'trial', 'queued'].includes(record.status) ? record.status : 'unknown',
+          landed: published, attempts: attempts.length, failedAttempts: attempts.filter(a => a?.ok === false).length,
+          ...reasonCode(record.reason),
+        };
+        if (name === USER_STORE) {
+          run.dictationVocabularyChanged = null;
+          // Only compare the actual run's committed revisions. No repository
+          // history, no Git, or no published range is different from no change.
+          const last = Array.isArray(record.commits) ? record.commits.at(-1) : null;
+          if (published && typeof record.baseRevision === 'string' && SHA.test(record.baseRevision)
+              && typeof last === 'string' && SHA.test(last)) {
+            const file = dictationTermsPath({ RUBATO_MEMORY_HOME: memoryRoot });
+            const result = await git(paths.repo, [...DIFF, '--quiet', record.baseRevision, last,
+              '--', path.relative(paths.repo, file)], { timeoutMs: 3000 });
+            if (result.code === 0 || result.error?.code === 1) run.dictationVocabularyChanged = result.code === 1;
+          }
+        }
+        recent.push(run);
+      }
+      stores.push({ store: name, running: Boolean(await runningState(name)), runs: recent });
+    }
+    return { userHistory: grant ? 'on-memory-host' : 'local', stores };
+  }
+
+  function timeOf(value) {
+    return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+  }
+
+  function reasonCode(reason) {
+    if (typeof reason !== 'string') return {};
+    if (reason === 'no new sessions' || reason === 'nothing new about the user') return { reason: 'no-new-input' };
+    if (reason === 'no model configured in memory.dream.models') return { reason: 'no-model' };
+    if (reason.startsWith('every model in the ladder failed')) return { reason: 'models-failed' };
+    if (reason.includes('wrote no report')) return { reason: 'missing-report' };
+    if (reason.includes('landing gate')) return { reason: 'publication-check' };
+    return {};
   }
 
   function rangeOf(record) {
@@ -1307,13 +1369,13 @@ export function createMemoryService(options = {}) {
       return result;
     };
     if (grant && (action === 'user-ask' || action === 'user-reforget')) return remote({ op: action, input });
-    if (grant && input.store === USER_STORE) throw bad('Manage shared user memory through the Me page.');
+    if (grant && input.store === USER_STORE && action !== 'recent') throw bad('Manage shared user memory through the Me page.');
     if (isEdit && state?.mode === 'host' && state.grants.some(g => g.projects.some(p => p.store === input.store)))
       return checked(await authorityCli(input.store, pageEdit(input, action === 'delete-file')));
     if (grant && typeof input.store === 'string') {
       const project = grant.projects.find(p => `shared.${p.store}` === input.store);
       if (project) {
-        if (['dream', 'config', 'runs', 'run'].includes(action)) return handler(input);
+        if (['dream', 'config', 'runs', 'recent', 'run'].includes(action)) return handler(input);
         if (Object.hasOwn(pageReads, action) || isEdit) {
           const operation = isEdit ? pageEdit(input, action === 'delete-file') : { op: 'page-read', action, input };
           const result = checked(await remote(operation, project.cwd));
@@ -1345,6 +1407,7 @@ export function createMemoryService(options = {}) {
     'delete-file': (input) => deleteStoreFile(input),
     'delete-store': (input) => deleteStore(input),
     runs: (input) => runs(input),
+    recent: (input) => recentDreams(input),
     run: (input) => runDetail(input),
     dream: (input) => startDream(input),
     config: (input) => setConfig(input),

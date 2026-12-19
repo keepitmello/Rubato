@@ -1,7 +1,7 @@
 // Settings > Models: unified home for all role-based model assignments. New conversations (default
 // model and thinking effort) opens the page; then agent allocation (including the unified Browser &
 // Computer use seat pair) with an on-demand model comparison sheet, and the background workers
-// (titles, memory dream, Rubato Guide), each folded to a one-line summary, with links to Companions
+// (titles, memory dream), each folded to a one-line summary, with links to Companions
 // and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
@@ -24,14 +24,11 @@ import {
   rubatoComputerUseSettings,
   type ComputerUseSettingsStatus,
 } from "../../state/rubatoComputerUseSettings";
-import { rubatoGuideSettings, type RubatoGuideModelStatus } from "../../state/rubatoGuideSettings";
 import { rubatoMemory, type DreamModel } from "../../state/rubatoMemory";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { iconForProviderModel } from "../chat/rubatoModelIcons";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
@@ -58,19 +55,12 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-const AUTO_MODEL = "__auto__";
-
 function reportError(title: string, error: unknown) {
   toastManager.add({
     type: "error",
     title,
     description: error instanceof Error ? error.message : String(error),
   });
-}
-
-function ModelIcon({ slug }: { readonly slug: string }) {
-  const Icon = iconForProviderModel("rubato-pi" as never, { slug });
-  return Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : null;
 }
 
 export function RubatoModelsPage() {
@@ -126,23 +116,19 @@ export function RubatoModelsPage() {
 
   const [browserStatus, setBrowserStatus] = useState<BrowserAgentSettingsStatus | null>(null);
   const [computerUseStatus, setComputerUseStatus] = useState<ComputerUseSettingsStatus | null>(null);
-  const [guideStatus, setGuideStatus] = useState<RubatoGuideModelStatus | null>(null);
   const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
   const [dreamModelsCustom, setDreamModelsCustom] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (environmentId === null) return;
-    const [b, c, g, m] = await Promise.all([
+    const [b, c, m] = await Promise.all([
       rubatoBrowserAgentSettings.status(environmentId).catch(() => null),
       rubatoComputerUseSettings.status(environmentId).catch(() => null),
-      rubatoGuideSettings.status(environmentId).catch(() => null),
       rubatoMemory.status(environmentId).catch(() => null),
     ]);
     if (b) setBrowserStatus(b);
     if (c) setComputerUseStatus(c);
-    if (g) setGuideStatus(g);
     if (m?.models) {
       setDreamModels(m.models);
       setDreamModelsCustom(Boolean(m.customModels));
@@ -153,41 +139,16 @@ export function RubatoModelsPage() {
     void loadAll();
   }, [loadAll]);
 
-  const modelOptions = useMemo(() => {
-    const items = catalogue.map((model) => ({ slug: model.slug, name: model.name }));
-    const extras = [
-      guideStatus?.model,
-      guideStatus?.defaultModel,
-    ];
-    for (const extra of extras) {
-      if (extra && !items.some((item) => item.slug === extra)) {
-        items.unshift({ slug: extra, name: extra });
-      }
-    }
-    return items;
-  }, [catalogue, guideStatus]);
-
   const effectiveDreamModels = useMemo(() => {
     if (!dreamModels) return null;
     return dreamModelsCustom ? dreamModels : filterDefaultLadderToCatalogue(dreamModels, catalogue);
   }, [dreamModels, dreamModelsCustom, catalogue]);
 
   const nameOf = (slug: string) => {
-    const direct = modelOptions.find((item) => item.slug === slug)?.name;
+    const direct = catalogue.find((item) => item.slug === slug)?.name;
     if (direct) return direct;
     const resolved = resolveDreamCatalogueSlug(slug, catalogue);
     return (resolved ? catalogue.find((item) => item.slug === resolved)?.name : undefined) ?? slug;
-  };
-
-  const updateGuideModel = async (next: string | null) => {
-    setSaving(true);
-    try {
-      setGuideStatus(await rubatoGuideSettings.update(environmentId, next));
-    } catch (error) {
-      reportError("Failed to save Rubato Guide model", error);
-    } finally {
-      setSaving(false);
-    }
   };
 
   const updateDreamModels = async (models: readonly DreamModel[]) => {
@@ -348,55 +309,6 @@ export function RubatoModelsPage() {
           </div>
         )}
       </FoldedSettingsSection>
-
-      {guideStatus ? (
-        <FoldedSettingsSection
-          id="rubato-worker-models"
-          title="Rubato Guide"
-          summary={guideStatus.model ? nameOf(guideStatus.model) : `Auto (${nameOf(guideStatus.defaultModel)})`}
-        >
-          <SettingsRow
-            title="Guide model"
-            description="Model that answers rubato_guide help queries."
-            control={
-              <Select
-                value={guideStatus.model ?? AUTO_MODEL}
-                disabled={saving}
-                onValueChange={(next) => {
-                  if (typeof next !== "string") return;
-                  void updateGuideModel(next === AUTO_MODEL ? null : next);
-                }}
-              >
-                <SelectTrigger size="sm" className="w-60 max-w-full">
-                  <SelectValue>
-                    <span className="flex items-center gap-2 truncate">
-                      {guideStatus.model || guideStatus.defaultModel ? (
-                        <ModelIcon slug={guideStatus.model ?? guideStatus.defaultModel} />
-                      ) : null}
-                      <span className="truncate">
-                        {guideStatus.model ? nameOf(guideStatus.model) : `Auto (${nameOf(guideStatus.defaultModel)})`}
-                      </span>
-                    </span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value={AUTO_MODEL}>
-                    <span>Auto ({nameOf(guideStatus.defaultModel)})</span>
-                  </SelectItem>
-                  {modelOptions.map((item) => (
-                    <SelectItem key={item.slug} value={item.slug}>
-                      <span className="flex items-center gap-2">
-                        <ModelIcon slug={item.slug} />
-                        <span>{item.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        </FoldedSettingsSection>
-      ) : null}
 
       <SettingsSection
         id="rubato-other-models"

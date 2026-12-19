@@ -11,7 +11,7 @@ import { renderLeadAgent } from "../t3-integration/agy-lead.mjs";
 function checkPointer(prompt) {
 	const lines = prompt.split("\n").filter((line) => /`rubato_(guide|control)`/.test(line));
 	assert.equal(lines.length, 1);
-	assert.match(lines[0], /`rubato_guide`.*`rubato_control`/);
+	assert.match(lines[0], /`rubato_guide`.*도서관.*사용자 언어.*실제 상태.*`rubato_control`/);
 }
 
 test("one Guide and control pointer survives the native prompt and ACP agent files for leads and companions", async (t) => {

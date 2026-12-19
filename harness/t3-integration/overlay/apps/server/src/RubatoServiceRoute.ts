@@ -361,7 +361,7 @@ export const rubatoOnboardingRouteLayer = serviceRouteLayer({
   name: "onboarding",
 });
 
-// Settings > Models: unified role-based model assignments (Rubato Guide model config).
+// Settings > Models: unified role-based model assignments.
 export const rubatoModelsRouteLayer = serviceRouteLayer({
   route: "/rubato/models",
   file: "models/service.mjs",

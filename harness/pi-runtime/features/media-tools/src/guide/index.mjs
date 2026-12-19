@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
-import { runRubatoGuide } from "./rubato-guide-run.mjs";
+import { importHarnessModule } from "../harness-root.mjs";
 
 export const RUBATO_GUIDE = "rubato_guide";
 
@@ -8,36 +8,34 @@ const guideParameters = Type.Object({
 	question: Type.String({
 		minLength: 1,
 		maxLength: 8000,
-		description: "Question about Rubato features, settings, shortcuts, configuration files, or troubleshooting.",
+		description: "A question or search terms in English or Korean. Omit credentials and private data.",
 	}),
-	model: Type.Optional(Type.String({
-		minLength: 1,
-		maxLength: 256,
-		description: "Optional provider/model ID. Defaults to the Guide setting or a connected Primary model.",
-	})),
-});
+}, { additionalProperties: false });
 
-export function registerRubatoGuideTool(pi, { runner = runRubatoGuide } = {}) {
+export function registerRubatoGuideTool(pi, { env = process.env } = {}) {
 	pi.registerTool(defineTool({
 		name: RUBATO_GUIDE,
-		label: "Rubato Guide",
+		label: "Rubato library",
 		description:
-			"Ask about Rubato features or diagnose live setup and connections from any workspace. Read-only; use rubato_control to make changes. Never include credentials in the question.",
+			"Search this release’s local English library about Rubato principles, workflows, features, settings and troubleshooting. Answer from relevant passages in the user’s language. Check live facts and make changes separately with rubato_control.",
 		parameters: guideParameters,
 		exposure: "search",
 		async execute(_toolCallId, params, signal) {
-			const res = await runner(params.question, { model: params.model, signal });
-			if (!res.ok) {
+			signal?.throwIfAborted();
+			try {
+				const library = await importHarnessModule("scripts/library.mjs", { env });
+				const result = library.searchLibrary(params.question);
 				return {
-					content: [{ type: "text", text: `rubato_guide failed: ${res.error}` }],
-					details: { status: "error", model: res.model },
+					content: [{ type: "text", text: JSON.stringify(result) }],
+					details: { status: result.results.length ? "ok" : "no-match", version: result.version },
+				};
+			} catch {
+				return {
+					content: [{ type: "text", text: "The matching Rubato library is unavailable. Use rubato_control for live checks." }],
+					details: { status: "error" },
 					isError: true,
 				};
 			}
-			return {
-				content: [{ type: "text", text: res.answer }],
-				details: { status: "ok", model: res.model, turns: res.turns, usage: res.usage },
-			};
 		},
 	}));
 }

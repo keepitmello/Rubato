@@ -1,0 +1,9 @@
+[
+  {
+    "id": "ask-rubato",
+    "aliases": ["guide", "guide model", "rubato_guide", "help", "user manual", "library", "가이드", "가이드 모델", "설명서", "도움말", "도서관", "사용법"],
+    "sources": ["harness/pi-runtime/features/media-tools/src/guide/index.mjs", "harness/scripts/library.mjs"],
+    "controls": ["models"],
+    "cases": ["가이드 모델 설정이 어디 갔어?", "Can I change the Guide model?"]
+  }
+]

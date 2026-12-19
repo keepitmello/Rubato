@@ -1,0 +1,338 @@
+[
+  {
+    "id": "dictation-dream",
+    "aliases": ["받아쓰기 사전", "꿈이 단어를 추가", "음성 인식 교정", "드림", "발음 오타", "받아쓰기 학습", "받아쓰기 꿈", "받아쓰기 고쳤어", "받아적", "개인 사전", "자동 수정", "dictation corrections", "voice input corrections", "speech recognition corrections", "personal dictionary", "vocabulary", "learn names", "꿈", "고친 단어", "음성 입력 교정", "corrected word", "Dream dictation", "STT", "오타 교정", "고치면", "학습", "수정한 단어", "dictionary correction", "spelling correction"],
+    "sources": ["harness/t3-integration/src/voice/vocabulary.mjs", "harness/t3-integration/src/voice/runtime.mjs", "packages/rubato-runtime/src/user-memory/user-dream-persona.md", "packages/rubato-runtime/src/user-memory/dictation-vocabulary.test.ts", "packages/rubato-runtime/src/user-memory/view.ts", "harness/t3-integration/src/memory/service.mjs", "harness/scripts/control/services.mjs", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryPage.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoUserMemory.tsx", "harness/t3-integration/src/voice/term-classifier.mjs"],
+    "controls": ["voice", "memory", "models"],
+    "cases": ["꿈이 방금 받아쓰기 사전에 단어를 추가한 거야?", "Does Dream learn words I correct in dictation?", "음성 입력에서 고친 단어를 드림이 기억해?", "Why is my corrected name in the dictionary already?", "드림이 잘못 받아적은 이름을 배워?", "Will voice input improve if I send corrections?"]
+  },
+  {
+    "id": "dictation-context",
+    "aliases": ["잘못 알아들어", "받아쓰기 오인식", "이름 틀려", "힌트", "이전 대화 문맥", "받아쓰기 개인정보", "speech recognition", "wrong name", "transcription errors", "context hints", "typo repeats", "받아쓸", "문맥", "대화 문맥"],
+    "sources": ["harness/README.md", "harness/t3-integration/src/voice/vocabulary.mjs", "harness/t3-integration/src/voice/live.mjs", "harness/t3-integration/overlay/packages/shared/src/rubatoLiveDictation.ts", "packages/rubato-runtime/src/user-memory/user-dream-persona.md"],
+    "controls": ["voice", "memory"],
+    "cases": ["받아쓸 때 대화 문맥도 보내?", "Why does speech recognition keep getting a saved name wrong?", "Speech recognition gets my name wrong every time. How do I fix it?"]
+  },
+  {
+    "id": "voice-input",
+    "aliases": ["마이크", "음성 입력", "받아쓰기 설정", "전사", "단축어", "실시간 자막", "일레븐랩스", "녹음", "dictation setup", "ElevenLabs", "OpenAI speech", "shortcut token", "no sound", "받아쓰기 언어", "실시간 받아쓰기", "받아쓰기", "받아쓰기 오류", "음성인식", "마이크 고장", "dictation not working"],
+    "sources": ["harness/scripts/control/connections.mjs", "harness/t3-integration/src/voice/settings.mjs", "harness/t3-integration/src/voice/live.mjs", "harness/t3-integration/overlay/packages/shared/src/rubatoLiveDictation.ts"],
+    "controls": ["voice", "desktop"],
+    "cases": ["실시간 받아쓰기 언어를 바꾸려면?", "My microphone says no sound. What do I check?"]
+  },
+  {
+    "id": "user-memory",
+    "aliases": ["나에 대한 기억", "사용자 기억", "세션 규칙", "자동 주입", "잊어", "기억 지우기", "성격", "About you", "saved preferences", "forget me", "personality", "session rules", "공유 기억", "컴패니언 기억 공유", "Me", "share memory", "취향", "새 채팅", "기억해 둔", "공통 규칙", "새 대화 규칙"],
+    "sources": ["harness/README.md", "packages/rubato-runtime/src/user-memory/view.ts", "packages/rubato-runtime/src/user-memory/rule-choices.ts", "harness/scripts/control/services.mjs", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryPage.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoUserMemory.tsx"],
+    "controls": ["memory"],
+    "cases": ["나에 대한 기억 하나만 잊어 줄래?", "How do I get a personal rule into every new session?"]
+  },
+  {
+    "id": "memory-search",
+    "aliases": ["메모리 검색", "기억 검색", "기억이 안 나", "프로젝트 기억", "메모리 저장소", "기억 색인", "인덱스", "msearch", "memory search", "missing memories", "search route", "rerank", "기억", "메모리", "기억 저장소", "메모리 위치", "저장돼", "저장된 기억", "기억 위치", "기억 저장돼", "내 기억 어디", "기억 폴더", "검색 범위", "기억 검색 범위", "refine matches"],
+    "sources": ["harness/README.md", "harness/msearch/src/config.mjs", "harness/scripts/control/services.mjs", "harness/scripts/control/doctor.mjs", "harness/msearch/src/scope.mjs", "harness/t3-integration/src/memory/service.mjs", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryDream.tsx"],
+    "controls": ["memory", "config"],
+    "cases": ["프로젝트 기억이 검색에 안 나와", "Why did memory search miss a decision from another project?"]
+  },
+  {
+    "id": "first-setup",
+    "aliases": ["시작하기", "온보딩", "처음 설치", "초기 설정", "설치 확인", "셋업", "설정 중단", "첫 로그인", "first run", "onboarding", "resume setup", "getting started", "smoke test", "처음", "시작", "뭐부터", "첫 설치"],
+    "sources": ["harness/skills/rubato-onboarding/SKILL.md", "harness/t3-integration/src/onboarding/service.mjs", "harness/scripts/control/services.mjs"],
+    "controls": ["onboarding", "auth"],
+    "cases": ["첫 로그인 후에 시작하기가 멈췄어", "Can I resume onboarding without starting over?"]
+  },
+  {
+    "id": "provider-login",
+    "aliases": ["계정", "로그인", "연결 해제", "인증", "API 키", "API키", "계정 고정", "프로바이더", "구글 로그인", "안티그래비티 로그인", "클로드 로그인", "코덱스 로그인", "provider sign in", "OAuth", "update CLI", "account", "API key", "Claude Code", "Codex", "Antigravity", "Gemini login"],
+    "sources": ["harness/skills/rubato-onboarding/SKILL.md", "harness/scripts/control/services.mjs", "harness/t3-integration/src/auth/service.mjs"],
+    "controls": ["auth", "onboarding"],
+    "cases": ["안티그래비티를 설치했는데 구글 로그인이 안 돼", "How do I connect a second provider account?"]
+  },
+  {
+    "id": "model-roles",
+    "aliases": ["모델", "모델 설정", "모델 배정", "기본 모델", "작업자 모델", "에이전트 모델", "로그인 모델", "모델로 돌아가", "모델 할당", "모델 풀", "워커", "추론", "사고 강도", "쿼터", "할당량", "모델이 안 보여", "제미나이", "model", "model missing", "worker model", "model pool", "role assignment", "default model", "thinking effort", "quota", "model selection"],
+    "sources": ["harness/scripts/control/workflow-models.mjs", "harness/pi-runtime/features/session-link/agent-allocation.mjs", "harness/scripts/control/connections-companions.mjs", "harness/pi-runtime/features/media-tools/src/research/jobs.mjs", "harness/skills/aside/SKILL.md", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoEffortScope.tsx"],
+    "controls": ["models", "server", "auth", "companions"],
+    "cases": ["로그인했는데 작업자 모델이 안 보여", "I signed in but my worker model is missing. What do I check?", "로그인 후에도 에이전트는 다른 모델로 돌아가는데?"]
+  },
+  {
+    "id": "titles",
+    "aliases": ["제목", "자동 제목", "요약 모델", "제목 언어", "대화 제목", "title generation", "summary model", "title language", "thread names"],
+    "sources": ["harness/scripts/control/workflow-models.mjs", "harness/t3-integration/src/memory/service.mjs", "harness/t3-integration/src/onboarding/service.mjs"],
+    "controls": ["models", "onboarding"],
+    "cases": ["대화 제목만 영어로 만들고 싶어", "Can automatic titles use a different model from this conversation?"]
+  },
+  {
+    "id": "settings-scope",
+    "aliases": ["설정 변경", "설정 확인", "설정 초기화", "설정창", "전체 설정", "프로젝트 설정", "설정이 안 바뀌어", "설정 오류", "진단", "로컬 브리지", "rubato_control", "doctor", "local bridge", "settings scope", "project override", "restore defaults", "configuration", "change settings", "preferences", "change preferences", "setting", "설정값", "내 설정", "환경설정"],
+    "sources": ["harness/scripts/control/desktop.mjs", "harness/scripts/control/config.mjs", "harness/scripts/control/index.mjs", "harness/scripts/control/doctor.mjs", "harness/scripts/control/context.mjs", "harness/scripts/control/config-worker.ts", "harness/scripts/control/workflow.mjs"],
+    "controls": ["config", "desktop", "server", "presets"],
+    "cases": ["프로젝트 설정만 초기화하고 싶어", "How can I change one setting without losing my other preferences?"]
+  },
+  {
+    "id": "desktop-shortcuts",
+    "aliases": ["단축키", "키 바인딩", "키보드", "단축키 충돌", "키 설정", "shortcut", "keyboard", "keybinding", "custom binding"],
+    "sources": ["harness/scripts/control/desktop.mjs", "harness/scripts/control/desktop.test.mjs"],
+    "controls": ["keybindings", "desktop"],
+    "cases": ["단축키를 지웠는데 왜 계속 작동하지?", "How can I tell which keyboard shortcut is active?"]
+  },
+  {
+    "id": "companion-profile",
+    "aliases": ["세뇨 설정", "세뇨 켜기", "컴패니언 추가", "컴패니언 만들기", "동반자", "프로필 사진", "아이콘", "말투", "이름 바꾸기", "컴패니언 모델", "Segno settings", "add companion", "profile picture", "companion model", "persona", "컴패니언", "컴패니언 설정", "새 컴패니언", "추가 컴패니언", "컴패니언 만들어", "컴패니언 더", "컴패니언 하나"],
+    "sources": ["harness/companion/skills/companion-settings/SKILL.md", "harness/scripts/control/connections-companions.mjs", "harness/companion/README.md"],
+    "controls": ["companions"],
+    "cases": ["컴패니언을 하나 더 만들어도 세뇨의 설정이 바뀌어?", "Can my second companion have a different model and picture?"]
+  },
+  {
+    "id": "companion-rhythm",
+    "aliases": ["하트비트", "먼저 말 걸", "자율 시간", "안부", "방해 금지", "아침 인사", "밤 인사", "일정 알림", "캘린더", "달력", "세뇨가 자꾸", "조용한 시간", "heartbeat", "quiet hours", "proactive", "greetings", "calendar", "Segno check in"],
+    "sources": ["harness/companion/skills/companion-settings/SKILL.md", "harness/scripts/control/connections-companions.mjs", "harness/companion/schedule.mjs"],
+    "controls": ["companions"],
+    "cases": ["세뇨가 밤에 먼저 말 안 걸고 아침 인사만 했으면 좋겠어", "Can I quiet the heartbeat but keep calendar reminders?"]
+  },
+  {
+    "id": "companion-dream",
+    "aliases": ["컴패니언 꿈", "세뇨 꿈", "문서 정리", "문서 관리", "문서 검토", "문서 브랜치", "companion Dream", "document upkeep", "documentation review", "report only"],
+    "sources": ["harness/companion/skills/companion-settings/SKILL.md", "harness/scripts/control/connections-companions.mjs", "harness/companion/dream/docs.mjs", "harness/companion/dream/dream.mjs"],
+    "controls": ["companions"],
+    "cases": ["세뇨가 꿈에서 문서를 고치지 말고 보고만 하게 할 수 있어?", "Where do the changes from companion document upkeep go?"]
+  },
+  {
+    "id": "telegram",
+    "aliases": ["텔레그램", "텔레그램 봇", "봇 토큰", "봇파더", "페어링 코드", "발송 승인", "답장이 안 와", "메신저", "Telegram bot", "BotFather", "pairing code", "outbound approval", "chat pairing"],
+    "sources": ["harness/scripts/control/connections-companions.mjs", "harness/companion/messenger/service.mjs", "harness/companion/messenger/store.mjs"],
+    "controls": ["companions"],
+    "cases": ["텔레그램 봇은 연결됐는데 세뇨가 답을 안 해", "My Telegram bot is configured. Why is there no reply?"]
+  },
+  {
+    "id": "companion-calls",
+    "aliases": ["통화", "전화", "전화 걸기", "피시 오디오", "목소리", "음성 답장", "음성 메시지", "통화 연결", "call", "call unavailable", "Fish Audio", "spoken replies", "voice note", "call voice", "live call"],
+    "sources": ["harness/scripts/control/connections.mjs", "harness/scripts/control/connections-companions.mjs", "harness/t3-integration/src/call/service.mjs", "harness/companion/messenger/service.mjs"],
+    "controls": ["calls", "companions", "voice"],
+    "cases": ["세뇨가 텔레그램에 글만 보내고 음성 답장은 안 와", "Why can I call my companion at my desk but not on my phone?"]
+  },
+  {
+    "id": "external-companion",
+    "aliases": ["외부 컴패니언", "외부 에이전트", "뮤즈", "그록봇", "연동 알림", "리드 팔로우", "external companion", "Meta Muse", "GrokBot", "OpenClaw", "signal token", "follow leads", "MCP connector", "뮤즈 연결", "완료 알림 연결"],
+    "sources": ["docs/external-companion.md", "harness/scripts/control/connections.mjs"],
+    "controls": ["external-companions", "tailscale"],
+    "cases": ["뮤즈에 연결했는데 작업 완료 알림이 안 와", "Can an external companion see leads it does not follow?"]
+  },
+  {
+    "id": "phone-pairing",
+    "aliases": ["핸드폰", "휴대폰", "폰 연결", "스마트폰", "모바일 앱", "아이폰", "안드로이드", "페어링", "QR 코드", "스캔", "큐알", "Android APK", "iPhone", "TestFlight", "QR code", "phone pairing", "mobile app"],
+    "sources": ["harness/skills/rubato-onboarding/SKILL.md", "harness/scripts/control/connections.mjs"],
+    "controls": ["phone", "tailscale", "onboarding"],
+    "cases": ["아이폰에 루바토 깔고 컴퓨터랑 연결하려면?", "How do I pair an Android phone after the QR code expires?"]
+  },
+  {
+    "id": "tailscale",
+    "aliases": ["테일스케일", "폰 접속", "모바일 연결 실패", "외부 접속", "네트워크", "기기 승인", "인증서", "같은 와이파이", "tailnet", "Tailscale Serve", "MagicDNS", "HTTPS", "phone offline", "cannot connect"],
+    "sources": ["harness/scripts/control/connections.mjs", "harness/t3-integration/src/app/mobile-setup.mjs"],
+    "controls": ["tailscale", "phone"],
+    "cases": ["테일스케일은 켜졌는데 모바일에서 접속이 안 돼", "Tailscale is connected. Why is HTTPS not ready?"]
+  },
+  {
+    "id": "work-locations",
+    "aliases": ["작업 위치", "기기 연결", "다른 컴퓨터", "원격 작업", "윈도우", "맥에서", "작업 기기", "폴더 연결", "메모리 동기화", "원격 위임", "work location", "linked machines", "remote project", "WSL", "SSH", "delegate remotely", "peer"],
+    "sources": ["docs/work-locations.md", "harness/pi-runtime/features/media-tools/src/research/peer.mjs", "harness/t3-integration/overlay/apps/web/src/components/RubatoWorkLocations.tsx"],
+    "controls": [],
+    "cases": ["맥에서 하던 프로젝트를 윈도우에서 이어갈 수 있어?", "If I link a work location, do old conversations move too?"]
+  },
+  {
+    "id": "dream-results",
+    "aliases": ["꿈", "꿈 실행", "꿈 결과", "드림", "드림 기록", "마지막 꿈", "기억 정리", "자는 사이", "밤사이", "최근 꿈", "꿈이 안 돌아", "사용자 꿈", "Dream status", "last Dream", "latest run", "ran overnight", "overnight run", "last night", "history", "recent outcomes", "project Dream", "user Dream", "꿈 돌", "어젯밤", "돌았", "꿈이 뭘 바꿨", "꿈이 돌", "드림 돌", "꿈 기록"],
+    "sources": ["harness/t3-integration/src/memory/service.mjs", "harness/scripts/control/services.mjs", "packages/rubato-runtime/src/dream/cli.ts", "packages/rubato-runtime/src/dream/runner.ts", "packages/rubato-runtime/src/user-memory/user-dream.ts", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryDream.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoUserMemory.tsx"],
+    "controls": ["memory", "models"],
+    "cases": ["어젯밤에 꿈 돌았어? 뭘 바꿨어?", "How can I tell whether Dream ran for my project?", "밤사이에 기억 정리가 끝났어?", "Did anything run overnight?"]
+  },
+  {
+    "id": "dream-failure",
+    "aliases": ["꿈 실패", "드림 실패", "꿈 오류", "꿈이 안 돌아", "꿈 모델", "드림 에러", "기억 정리 실패", "꿈이 멈췄", "failed Dream", "Dream failed", "Dream error", "fallback", "failed run", "no model", "retry Dream", "실패", "드림 실패한", "꿈 실패한", "드림 실패 원인", "꿈이 실패", "실패 이유", "꿈 재시도"],
+    "sources": ["harness/t3-integration/src/memory/service.mjs", "packages/rubato-runtime/src/dream/runner.ts", "packages/rubato-runtime/src/dream/cli.ts", "packages/rubato-runtime/src/dream/gate.ts", "harness/README.md", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryDream.tsx"],
+    "controls": ["memory", "models", "auth"],
+    "cases": ["어제 드림이 실패한 이유가 뭐야?", "Dream shows a failed attempt. Did I lose the whole run?", "꿈 실패한 거 다시 돌리면 돼?", "How do I diagnose a failed Dream run?"]
+  },
+  {
+    "id": "dream-process",
+    "aliases": ["프로젝트 꿈", "꿈 원리", "드림 주기", "꿈 끄기", "기억 정리 주기", "아카이브", "오래된 기억", "보관", "꿈 되돌리기", "memory consolidation", "what Dream reads", "automatic memory", "archive", "revert Dream", "disable Dream"],
+    "sources": ["harness/README.md", "packages/rubato-runtime/src/dream/transcript.ts", "packages/rubato-runtime/src/dream/gate.ts", "packages/rubato-runtime/src/dream/cli.ts", "packages/rubato-runtime/src/dream/tidy.ts"],
+    "controls": ["memory", "models", "proposals"],
+    "cases": ["프로젝트 꿈은 어떤 대화를 읽고 기억을 남겨?", "Does Dream delete old memories or archive them?"]
+  },
+  {
+    "id": "skill-proposals",
+    "aliases": ["스킬 제안", "스킬 승인", "스킬 거절", "스킬 충돌", "스킬 초안", "스킬 설치", "skill proposal", "suggested skill", "approve draft", "conflict", "reject skill"],
+    "sources": ["harness/scripts/control/workflow.mjs", "harness/t3-integration/src/memory/skill-proposals.mjs", "packages/rubato-runtime/src/dream/skill-proposals.ts", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoMemoryDream.tsx"],
+    "controls": ["skills", "proposals", "models"],
+    "cases": ["꿈이 제안한 스킬이 벌써 적용됐어?", "Why is my skill proposal marked as a conflict?"]
+  },
+  {
+    "id": "prompts-presets",
+    "aliases": ["시스템 프롬프트", "사용자 지침", "세션 프롬프트", "에이전트 프리셋", "프리셋", "리드 프롬프트", "기본 지침", "AGENTS.md", "prompt picker", "custom instructions", "preset", "system prompt", "prompt override"],
+    "sources": ["harness/scripts/control/workflow.mjs", "harness/scripts/control/session-prompts.mjs", "harness/t3-integration/src/session-prompts.mjs", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoSessionPrompt.tsx"],
+    "controls": ["prompts", "sessionPrompts", "presets", "config"],
+    "cases": ["다음 대화에만 쓸 시스템 프롬프트를 등록하려면?", "Can I choose a prompt for one thread and keep my default?"]
+  },
+  {
+    "id": "missing-tools",
+    "aliases": ["도구 검색", "도구가 안 보여", "MCP 서버", "엠시피", "도구 연결", "스킬 목록", "연결 오류", "missing tool", "tool_search", "MCP server", "stdio", "deferred tools", "installed skills", "MCP", "tool search"],
+    "sources": ["harness/scripts/control/workflow-mcp.mjs", "harness/scripts/control/workflow.mjs", "harness/scripts/control/doctor.mjs", "harness/pi-runtime/features/tool-search/index.mjs"],
+    "controls": ["mcp", "server", "skills"],
+    "cases": ["MCP 서버를 추가했는데 도구가 안 보여", "My MCP server is enabled but the tool is missing. What next?"]
+  },
+  {
+    "id": "scheduled-tasks",
+    "aliases": ["예약 작업", "스케줄", "스케줄러", "정기 실행", "반복 작업", "정기 보고", "리마인더", "매일", "평일", "한 번만", "자동화", "scheduled task", "reminder", "daily report", "recurring jobs", "cron", "schedule preview", "아침마다", "매주", "매일 아침", "자동으로", "주기적으로", "특정 시간"],
+    "sources": ["packages/schedule-core/src/schedule.mjs", "packages/schedule-core/src/store.mjs", "harness/t3-integration/src/schedule/service.mjs", "harness/scheduler/src/service.mjs"],
+    "controls": ["schedules"],
+    "cases": ["평일 아침 9시에 자동으로 보고서를 받으려면?", "Can I preview the next scheduled task before saving it?"]
+  },
+  {
+    "id": "schedule-failure",
+    "aliases": ["예약 작업 실패", "예약 실행 안 됨", "예약 누락", "건너뜀", "조건 검사", "스케줄 실패", "작업이 안 돌", "절전", "skipped task", "missed schedule", "failed job", "task history", "condition", "overlap", "sleep", "run now"],
+    "sources": ["packages/schedule-core/src/judge.mjs", "harness/scheduler/src/scheduler.mjs", "harness/t3-integration/src/schedule/service.mjs", "packages/schedule-core/src/store.mjs"],
+    "controls": ["schedules"],
+    "cases": ["예약 작업이 실행 안 되고 건너뜀으로 나와", "My scheduled report never arrived after sleep. Will it catch up?"]
+  },
+  {
+    "id": "browser-agent",
+    "aliases": ["브라우저", "브라우저 에이전트", "어사이드", "어사이드 로그인", "어사이드 모델", "에고", "웹 검색", "웹 자동화", "프로필", "Aside", "Aside model", "ego lite", "browser", "browser agent", "browser worker", "signed in pages", "signed in website", "web research", "browser profile", "브라우저 화면", "브라우저 녹화", "browser mirror", "browser recording"],
+    "sources": ["harness/t3-integration/src/browser-agent/service.mjs", "harness/pi-runtime/features/media-tools/src/research/jobs.mjs", "harness/pi-runtime/features/media-tools/src/research/browser-agent-config.mjs", "harness/skills/aside/SKILL.md", "harness/skills/rubato-onboarding/SKILL.md", "harness/t3-integration/overlay/apps/web/src/components/RubatoBrowserMirrorPanel.tsx", "harness/t3-integration/overlay/apps/web/src/components/rubatoSurfaceGroups.ts"],
+    "controls": ["browser", "onboarding", "models"],
+    "cases": ["어사이드에서 로그인해 둔 페이지를 못 찾아", "I changed the browser worker model but Aside still uses another one. Why?"]
+  },
+  {
+    "id": "computer-use",
+    "aliases": ["컴퓨터 사용", "컴퓨터 제어", "컴퓨터 유즈", "맥 앱", "윈도우 앱", "데스크톱 앱 조작", "화면 녹화", "화면 기록", "손쉬운 사용", "권한", "화면 캡처", "쿠아", "Cua Driver", "computer use", "Accessibility", "Screen Recording", "native apps", "screenshot"],
+    "sources": ["harness/skills/cua-computer-use/SKILL.md", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoPermissionsSettings.tsx", "harness/scripts/control/doctor.mjs", "harness/pi-runtime/features/media-tools/src/research/index.mjs"],
+    "controls": ["onboarding", "models"],
+    "cases": ["화면 기록 권한을 줬는데도 앱을 조작할 수가 없어", "I granted Rubato Accessibility. Why does Cua Driver still need it?", "웹에서 자료를 모아서 맥 앱에 입력할 수 있어?"]
+  },
+  {
+    "id": "desktop-updates",
+    "aliases": ["버전", "업데이트", "설치 실패", "재시작", "앱 재실행", "업그레이드", "출시", "버전 확인", "desktop release", "installed release", "app update", "restart", "installer", "version"],
+    "sources": ["harness/t3-integration/src/app/service.mjs", "harness/t3-integration/overlay/apps/desktop/src/updates/RubatoReleaseUpdater.ts", "harness/scripts/control/services.mjs"],
+    "controls": ["app"],
+    "cases": ["업데이트 후에도 같은 버전이야", "Rubato downloaded an update but still shows the old version. What happened?"]
+  },
+  {
+    "id": "sidebar",
+    "aliases": ["사이드바", "최근 목록", "대화가 사라", "작업 중", "스레드 숨기기", "섹션 순서", "세뇨가 만든 대화", "recent threads", "sidebar sections", "working cards", "hidden conversations", "companion threads"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/settings/RubatoSidebarSectionsSetting.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/rubatoSettingsRegistry.ts", "harness/pi-runtime/features/session-link/tools.mjs"],
+    "controls": ["desktop"],
+    "cases": ["세뇨가 만든 대화가 사이드바에 안 보여", "How do I get more conversations into Recent?"]
+  },
+  {
+    "id": "notifications",
+    "aliases": ["알림", "푸시", "폰 알림", "알림 소리", "효과음", "완료 알림", "알림이 안 와", "무음", "notification sound", "quiet phone", "push alerts", "completion chime", "mute mobile", "잠금 화면", "스레드 이름", "실시간 현황", "다이내믹 아일랜드", "잠금화면", "lock screen", "Live Activity", "Dynamic Island", "알림 숨기기", "이름 숨기기"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/settings/RubatoCompanionThreadNotifications.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/rubatoSettingsRegistry.ts", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoNotificationSoundSettings.tsx", "harness/t3-integration/overlay/apps/mobile/src/features/rubato-push/RubatoNotificationsSettings.tsx"],
+    "controls": ["desktop", "phone"],
+    "cases": ["컴퓨터를 쓰는 동안 폰 알림만 끌 수 있어?", "Why do mobile notifications stop when Rubato has focus?"]
+  },
+  {
+    "id": "agent-status",
+    "aliases": ["에이전트 패널", "팀원 상태", "작업 현황", "진행 상황", "멈춘 에이전트", "유실", "응답 없음", "팀원 복구", "상태판", "보드", "agents panel", "agent stuck", "lost teammate", "waiting", "task board", "activity"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/RubatoAgentsPanel.tsx", "harness/t3-integration/overlay/apps/web/src/components/rubatoLiveness.ts", "harness/skills/agent-taskforce/runtimes/pi.md", "harness/t3-integration/overlay/apps/web/src/components/rubatoAgentStatus.tsx"],
+    "controls": [],
+    "cases": ["팀원이 오래 조용한데 작업 중인지 멈춘 건지 어떻게 봐?", "An agent has gone quiet. How do I tell if it is lost?"]
+  },
+  {
+    "id": "usage-stats",
+    "aliases": ["통계", "사용량", "캐시 읽기", "토큰 사용량", "비용", "속도", "속도 지표", "쿼터 확인", "stats", "usage", "token share", "cache reads", "speed score", "quota remaining"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/RubatoStatsPage.tsx", "harness/t3-integration/src/stats/aggregate.mjs", "harness/scripts/control/services.mjs"],
+    "controls": ["auth"],
+    "cases": ["통계에 나온 토큰 사용량이 다 새 입력이야?", "Why is there no speed score for a model I just started using?"]
+  },
+  {
+    "id": "message-edits",
+    "aliases": ["메시지 수정", "편집", "보낸 메시지", "되돌리기", "되감기", "대화 분기", "포크", "파일 롤백", "edit message", "rewind", "fork thread", "undo", "attachments"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/chat/RubatoMessageEdit.tsx", "harness/pi-runtime/features/conversation-rewind/rewind.mjs"],
+    "controls": [],
+    "cases": ["보낸 메시지를 수정하면 파일도 원래대로 돌아가?", "If I edit an earlier message, what happens to later replies?"]
+  },
+  {
+    "id": "conversation-search",
+    "aliases": ["대화 검색", "이전 대화 찾기", "다른 대화", "다른 세션", "세션 검색", "옆 대화", "사이드 채팅", "사이드챗", "곁가지", "side chat", "search history", "transcript", "another thread", "session search"],
+    "sources": ["harness/pi-runtime/features/session-link/tools.mjs", "harness/pi-runtime/features/session-link/side-chat.mjs", "harness/t3-integration/overlay/apps/web/src/components/rubatoSurfaceGroups.ts", "harness/t3-integration/overlay/apps/web/src/components/RubatoPanelComposer.tsx"],
+    "controls": [],
+    "cases": ["옆 대화에서 정한 내용은 원래 대화도 알아?", "Can I find what Segno said in another conversation?"]
+  },
+  {
+    "id": "project-removal",
+    "aliases": ["프로젝트 삭제", "프로젝트 제거", "프로젝트 해제", "연결 초기화", "보관된 대화", "기록 삭제", "프로젝트 폴더", "remove project", "delete project", "unlink folder", "archived conversations"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/sidebar/rubatoRemoveProject.ts", "docs/work-locations.md", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoProjectListSettings.tsx"],
+    "controls": [],
+    "cases": ["프로젝트를 지우면 원래 폴더랑 대화도 사라져?", "How do I unlink a work location without deleting my threads?"]
+  },
+  {
+    "id": "context-settings",
+    "aliases": ["캐시 데우기", "캐시 유지", "캐시 만료", "캐시 워밍", "자동 압축", "자동 컴팩션", "컨텍스트 압축", "문맥 압축", "임계값", "cache warming", "prompt cache", "cache expiry", "automatic compaction", "context threshold", "캐시 데워", "캐시", "캐시 예열", "캐시 웜", "자동 압축 설정", "빨간색", "캐시 경고", "콜드 캐시", "cold cache warning", "send anyway", "red ring"],
+    "sources": ["harness/scripts/control/services.mjs", "harness/pi-runtime/features/cache-warming/patches.mjs", "harness/pi-runtime/features/compaction/auto-compact.mjs", "harness/pi-runtime/features/session-link/tools.mjs", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoAutoCompactSettings.tsx", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoColdCacheConfirm.tsx", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoCacheSection.tsx"],
+    "controls": ["context"],
+    "cases": ["캐시를 두 시간만 더 데워둘 수 있어?", "Why did automatic compaction start while the chat was idle?"]
+  },
+  {
+    "id": "goal-loop",
+    "aliases": ["목표 모드", "목표 설정", "목표 중지", "무한 반복", "자동 계속", "루프", "반복 확인", "goal mode", "/goal", "/loop", "repeat prompt", "pause goal", "blocked goal"],
+    "sources": ["harness/README.md", "harness/pi-runtime/features/user-commands-agent/goal/command.mjs", "harness/pi-runtime/features/user-commands-agent/goal/extension.mjs", "harness/pi-runtime/features/user-commands-agent/loop/parse.mjs", "harness/pi-runtime/features/user-commands-agent/loop/extension.mjs"],
+    "controls": ["schedules"],
+    "cases": ["목표를 줬는데 계속하다가 왜 멈췄어?", "Can I pause a loop without clearing the goal?"]
+  },
+  {
+    "id": "media-files",
+    "aliases": ["PDF 읽기", "첨부 파일", "동영상", "영상 분석", "오디오", "녹음 파일", "미디어", "모델 전환", "영상 프레임", "용량 초과", "영상 소리", "묶음 읽기", "텍스트만", "media files", "PDF", "audio", "video", "video frames", "model switch", "attachment too large", "native read", "batch file reads"],
+    "sources": ["harness/pi-runtime/features/media-tools/src/read-media/index.mjs", "harness/pi-runtime/features/media-tools/read-media.test.mjs", "harness/pi-server/test/ordinary-agy-unification.test.mjs", "harness/pi-server/src/companion-agy.mjs", "harness/pi-runtime/features/provider-execution/session-mcp.mjs", "harness/rubato-pi/src/context-notes/request-budget.mjs"],
+    "controls": ["models"],
+    "cases": ["모델을 바꾸니까 전에 읽은 PDF를 못 봐", "Can Rubato inspect a split second of a video with sound?", "제미나이한테 영상 여러 개 읽어달라 했는데 텍스트만 보여", "Gemini returned only text when I asked for files in a batch. Why?"]
+  },
+  {
+    "id": "image-edit",
+    "aliases": ["이미지 생성", "이미지 수정", "그림 그려", "이미지 편집", "시안", "그림 파일", "원본 이미지", "image generation", "image edit", "reference image", "generated images", "PNG", "ChatGPT Images", "그림", "그림 모델", "이미지 모델", "사진 편집"],
+    "sources": ["harness/pi-runtime/features/media-tools/src/imagegen/tool.js", "harness/pi-runtime/features/media-tools/src/imagegen/chain.js", "harness/pi-runtime/features/media-tools/src/imagegen/paths.js"],
+    "controls": ["auth"],
+    "cases": ["이미지 편집이 다른 버전에서 시작됐어", "Can I edit the first mockup instead of the most recent image?"]
+  },
+  {
+    "id": "step-rewind",
+    "aliases": ["단계 되돌리기", "도구 실행 취소", "작업 단계", "특정 단계", "여기서 다시", "파일 복원", "워크트리", "step rewind", "undo tool call", "worktree", "rewind and continue", "rewind and instruct"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/chat/RubatoStepRewind.tsx", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoMessageEdit.tsx"],
+    "controls": [],
+    "cases": ["도구 한 단계만 되돌리고 파일도 복원할 수 있어?", "What is the difference between Rewind & instruct and Rewind & continue?"]
+  },
+  {
+    "id": "research-recovery",
+    "aliases": ["딥 리서치", "딥리서치", "심층 조사", "심층 리서치", "아웃포스트", "리서치 결과", "조사 중단", "deep research", "ChatGPT Pro", "Outpost", "recover submission", "research files"],
+    "sources": ["harness/pi-runtime/features/media-tools/src/research/index.mjs", "harness/pi-runtime/features/media-tools/src/research/jobs.mjs", "harness/skills/outpost/SKILL.md"],
+    "controls": [],
+    "cases": ["딥리서치 결과가 안 왔는데 다시 보내야 돼?", "How do I recover deep research that may already have been submitted?"]
+  },
+  {
+    "id": "gemini-task",
+    "aliases": ["제미나이 태스크", "제미나이 앱", "제미니 태스크", "제미나이 할당량", "구글 울트라", "안티그래비티 한도", "Gemini Task", "Gemini app", "Google AI Ultra", "needs attention", "Antigravity quota"],
+    "sources": ["harness/skills/gemini-task/SKILL.md", "harness/pi-runtime/features/media-tools/src/research/index.mjs", "harness/pi-runtime/features/media-tools/src/research/jobs.mjs", "harness/skills/rubato-onboarding/SKILL.md"],
+    "controls": [],
+    "cases": ["제미나이 태스크도 안티그래비티 한도를 써?", "Why does Gemini Task need attention when my Gemini chat works?"]
+  },
+  {
+    "id": "preview",
+    "aliases": ["미리보기", "목업", "HTML", "HTML 미리보기", "HTML 코드", "코드만", "인터랙티브", "프로토타입", "html preview", "HTML code", "mockup", "interactive preview", "full screen"],
+    "sources": ["harness/t3-integration/overlay/apps/web/src/components/chat/RubatoHtmlPreview.tsx", "harness/t3-integration/overlay/apps/web/src/components/chat/RubatoCompanionHtmlCard.tsx", "harness/t3-integration/overlay/apps/web/src/components/rubatoSurfaceGroups.ts"],
+    "controls": [],
+    "cases": ["HTML이 코드로만 나오는데 화면으로 볼 수 있어?", "How can I try the buttons on a mockup in a companion chat?"]
+  },
+  {
+    "id": "writing-skills",
+    "aliases": ["클래리티", "영어 글쓰기", "영어 첨삭", "영어 교정", "영문 교정", "영어 편집", "영어 글", "영문 문서", "영어 어색", "글쓰기 스킬", "글쓰기", "한국어 글쓰기", "한글 윤문", "한국어 윤문", "문장 다듬기", "한국어 초안", "글 구조", "AI 티", "Clarity", "English writing", "proofread", "English edit", "awkward English", "improve writing", "writing", "Korean writing", "write-korean", "humanize-korean", "polish Korean", "prose review", "co-write", "rewrite a draft", "영어 초안", "영문 초안", "영어 검토"],
+    "sources": ["harness/skills/clarity/SKILL.md", "harness/skills/clarity/references/medium.md", "harness/skills/clarity/references/edit.md", "harness/skills/write-korean/SKILL.md", "harness/skills/humanize-korean/SKILL.md", "harness/scripts/control/workflow.mjs"],
+    "controls": ["skills"],
+    "cases": ["영어 초안을 고치기 전에 문제점만 봐줄 수 있어?", "What can the Clarity writing skill do for my draft?", "영어 이메일 첨삭도 돼?", "Could you proofread an email to a client?", "한국어 글쓰기 스킬 중에 문장만 다듬는 건 뭐야?", "Which skill can help me structure an article in Korean?", "영어 글이 어색한데 자연스럽게 고쳐 줄래?", "Can I improve my writing without changing my argument?"]
+  },
+  {
+    "id": "custom-models",
+    "aliases": ["커스텀 모델", "사용자 지정 모델", "모델 직접 추가", "모델 등록", "모델 복제", "모델 ID", "custom model", "model ID", "clone model", "provider catalog"],
+    "sources": ["harness/t3-integration/src/auth/custom-models.mjs", "harness/t3-integration/src/auth/service.mjs", "harness/scripts/control/workflow-models.mjs", "harness/rubato-pi/src/custom-models.mjs"],
+    "controls": ["auth", "models"],
+    "cases": ["기본 목록에 없는 모델을 직접 추가할 수 있어?", "How do I register a custom model with a provider I already use?"]
+  }
+]

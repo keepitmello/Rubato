@@ -72,7 +72,6 @@ async function changeAllocation(ctx, input, custom) {
 
 const reads = {
   allocation: "models/allocation-status",
-  guide: "models/guide-status",
   thinking: "auth/effort",
   title: "memory/title-models",
   dream: "memory/status",
@@ -80,12 +79,11 @@ const reads = {
 };
 
 export const models = {
-  description: "Model pools, role assignments, thinking, title, dream, Guide and shared browser/computer use. Show {section?} for one role. For the new conversation model use server.patch defaultModelSelection; for companions use companions.",
+  description: "Model pools, role assignments, thinking, title, dream and shared browser/computer use. Show {section?} for one role. For the new conversation model use server.patch defaultModelSelection; for companions use companions.",
   operations: {
     allocation: "Patch {seats?:{roleId:{models:[{model,effort?}]}|null},rules?:[rule],considerQuota?:boolean}. null follows defaults. Or {reset:true}, {adoptDefaults:true}, {dismissDefaultsUpdate:true}.",
     "computer-use": "Shared browser/desktop pool: {tier:'main'|'light',models:[{model,effort?}]|null}. null restores defaults.",
     thinking: "New conversations: {defaultLevel} or {model,level}; level:null clears that model's override.",
-    guide: "Set Guide with {model}; null restores automatic selection.",
     title: "Titles and summaries: {models?:[{model,reasoning?}]|null,language?:language code or name|null}. null resets.",
     dream: "Set ordered fallback lists: {models?,skillTriageModels?,skillDraftModels?}, each [{model,reasoning?}]. Set either skill list to null to reset.",
   },
@@ -133,10 +131,6 @@ export const models = {
         const id = workerSeatForTier(input.tier);
         return changeAllocation(ctx, { seats: { [id]: input.models === null ? null : { models: input.models } } }, custom);
       }
-      case "guide":
-        fields(input, ["model"]);
-        if (input.model !== null) checkModel(input.model, custom);
-        return post(ctx, "models/guide-update", input);
       case "thinking":
         fields(input, "defaultLevel" in input ? ["defaultLevel"] : ["model", "level"]);
         if ("model" in input) checkModel(input.model, custom);

@@ -423,7 +423,7 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
         title: "Models",
         to: "/settings/models",
         searchTerms: [
-          "models role task effort dream title guide browser worker 모델 역할 추론 강도 드림 제목 가이드 브라우저",
+          "models role task effort dream title browser worker 모델 역할 추론 강도 드림 제목 브라우저",
         ],
       },
       {
