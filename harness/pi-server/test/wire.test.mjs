@@ -190,4 +190,10 @@ test('a whole transcript larger than the asker allows is refused from its size, 
   await assert.rejects(client.transcript(created.id, { maxBytes: 4096 }));
   const recent = await client.transcript(created.id, { since: Date.now() - 60_000, maxBytes: 4096 });
   assert.equal(recent.messages.at(-1).content[0].text, 'newest');
+  await assert.rejects(client.threadTranscript(created.id, { maxBytes: 4096 }));
+  const whole = await client.threadTranscript(created.id);
+  const tail = await client.threadTranscript(created.id, { since: recent.since, maxBytes: 4096 });
+  assert.deepEqual(tail.messages, whole.messages);
+  assert.deepEqual(tail.messages.map(row => row.entryId), recent.messages.map(row => row.entryId));
+  assert.equal(tail.messages.at(-1).content[0].text, 'newest');
 });

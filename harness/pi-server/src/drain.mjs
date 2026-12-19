@@ -68,20 +68,13 @@ export async function drainForRestart({ host, gate, resumeFile, timeoutMs = DRAI
   quietMs = DRAIN_QUIET_MS, signal, now = Date.now, onError = () => {} }) {
   if (!gate) return { drained: false, sessions: [] };
   gate.begin();
-  for (const handle of host.liveRuntimes()) {
-    handle.worker?.beginDrain?.();
-    handle.publish((draft) => { draft.restarting = true; });
-  }
-  const quiet = () => gate.quiet && host.liveRuntimes().every(handle => {
-    handle.worker?.beginDrain?.();
-    return handle.worker?.quiet !== false;
-  });
+  for (const handle of host.liveRuntimes()) handle.publish((draft) => { draft.restarting = true; });
   const started = await sessionsToResume(host);
   await writeResumeFile(resumeFile, started, now).catch(onError);
   const deadline = now() + timeoutMs;
   let quietSince;
   while (!signal?.aborted && now() < deadline) {
-    if (!quiet()) quietSince = undefined;
+    if (!gate.quiet) quietSince = undefined;
     else if ((quietSince ??= now()) + quietMs <= now()) break;
     await delay(50);
   }
@@ -92,7 +85,7 @@ export async function drainForRestart({ host, gate, resumeFile, timeoutMs = DRAI
   const sessions = (await sessionsToResume(host)).map((item) => (running.has(item.sessionId) ? { ...item, continue: true } : item));
   for (const sessionId of running) if (!sessions.some((item) => item.sessionId === sessionId)) sessions.push({ sessionId, continue: true });
   await writeResumeFile(resumeFile, sessions, now).catch(onError);
-  return { drained: quiet(), sessions };
+  return { drained: gate.quiet, sessions };
 }
 
 /** Read and remove the file. Removed first: a resume that crashes the engine is not retried forever. */

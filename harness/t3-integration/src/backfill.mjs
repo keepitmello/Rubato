@@ -84,17 +84,19 @@ export function gapAnchor(messages, gaps, compared) {
   if (!gap) return;
   const before = Math.max(gap.from, compared ?? -Infinity);
   let anchor;
-  for (const message of messages ?? []) {
+  // Usually the last bubble wins. Older bubbles need no text normalization.
+  for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
+    const message = messages[i];
     const at = Date.parse(message.createdAt);
-    if (at <= before && (!anchor || at >= anchor.at) && sameWords(message.text)) anchor = { at, text: message.text };
+    if (at <= before && (!anchor || at > anchor.at) && sameWords(message.text)) anchor = { at, text: message.text };
   }
   return anchor;
 }
 
 export function containsAnchor(items, anchor) {
   const words = sameWords(anchor.text);
-  return items.flatMap(textByText).some(item => sameWords(item.text) === words &&
-    Math.abs(Date.parse(item.createdAt) - anchor.at) <= COMPANION_WINDOW_MS);
+  return items.some(item => Math.abs(Date.parse(item.createdAt) - anchor.at) <= COMPANION_WINDOW_MS &&
+    (item.parts?.length > 1 ? item.parts.some(text => sameWords(text) === words) : sameWords(item.text) === words));
 }
 
 /**

@@ -10,15 +10,24 @@ import { withOperation } from './perf-log.mjs';
 // that is far inside its token window can still cross it: 41 screenshots made a
 // 36MB history, and the thread could no longer be opened. Readers of the history
 // (the T3 bridge) use its text, so the oldest pixels give way first.
+const isMedia = part => part?.type === 'image' || part?.type === 'audio' || part?.type === 'video';
+function replayMessages(messages) {
+  let result = messages;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (!Array.isArray(message?.content) || !message.content.some(isMedia)) continue;
+    if (result === messages) result = messages.slice();
+    result[i] = { ...message, content: message.content.filter(part => !isMedia(part)) };
+  }
+  return result;
+}
 const trimHistoryImages = (value, thread) => {
   const data = value.data;
   const messages = Array.isArray(data) ? data : data?.messages;
   if (!Array.isArray(messages)) return value;
   // A live replay also needs usage, tool activity and message positions. Keep
   // those intact, but never encode pixels that the thread would discard.
-  const trimmed = thread ? messages.map(message => Array.isArray(message?.content)
-    ? { ...message, content: message.content.filter(part => part?.type !== 'image' && part?.type !== 'audio' && part?.type !== 'video') }
-    : message) : trimHistoryImagePixels(messages);
+  const trimmed = thread ? replayMessages(messages) : trimHistoryImagePixels(messages);
   if (trimmed === messages) return value;
   return { ...value, data: Array.isArray(data) ? trimmed : { ...data, messages: trimmed } };
 };
