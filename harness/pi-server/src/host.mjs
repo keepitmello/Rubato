@@ -134,7 +134,7 @@ class RuntimeHandle {
     this.state = replicatedState({ sessionId: metadata.id, runtimeId: worker.id, status: 'starting',
       sequence: 0, events: [], pendingUi: [] });
     this.terminated = new Promise((resolve) => { this.finish = resolve; });
-    worker.on('event', (event) => this.onEvent(event));
+    worker.on('event', (event, framed) => this.onEvent(event, framed));
     worker.terminated.then((error) => {
       this.closed = true;
       clearTimeout(this.timer);
@@ -174,9 +174,9 @@ class RuntimeHandle {
     this.publish((draft) => { draft.sessionId = this.metadata.id; });
     this.scheduleUnload();
   }
-  onEvent(event) {
+  onEvent(event, framed) {
     if (this.closed) return;
-    const framed = measure(event, EVENT_BUDGET);
+    framed ??= measure(event, EVENT_BUDGET);
     this.eventBytes.push(framed.bytes);
     this.eventTotal += framed.bytes;
     if (event.type === 'agent_start' || event.type === 'auto_compaction_start' || event.type === 'auto_retry_start') {
@@ -316,11 +316,12 @@ class RuntimeHandle {
       throw error instanceof PiCommandRejected ? invalid(error.message) : error;
     } finally { this.calls--; this.scheduleUnload(); }
   }
-  async snapshot() {
+  async snapshot(options) {
     this.calls++;
     try {
       const before = this.state.value.sequence;
-      const [state, messages] = await Promise.all([this.worker.request({ type: 'get_state' }), this.worker.request({ type: 'get_messages' }, { withBoundary: true })]);
+      const history = options?.view === 'thread' ? { type: 'get_messages', view: 'thread' } : { type: 'get_messages' };
+      const [state, messages] = await Promise.all([this.worker.request({ type: 'get_state' }), this.worker.request(history, { withBoundary: true })]);
       this.acceptState(state);
       return wire({ sessionId: this.metadata.id, runtimeId: this.worker.id, state, messages: messages.data.messages ?? messages.data,
         before, sequence: messages.eventSequence, pendingUi: [...this.pendingUi.values()] });
@@ -347,7 +348,7 @@ class RuntimeHandle {
     this.attachments++;
     clearTimeout(this.timer);
     const routed = endpoint([[Control, { state: this.state,
-      command: async (command) => this.command(command), snapshot: async () => this.snapshot(), reply: async (value) => this.reply(value) }]]);
+      command: async (command) => this.command(command), snapshot: async (options) => this.snapshot(options), reply: async (value) => this.reply(value) }]]);
     let released = false;
     this.changed();
     return { invokeService: routed.invokeService, release: () => {
@@ -509,7 +510,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       let worker;
       try {
         const metadata = await new SessionFiles(root).create({ cwd });
-        worker = workerFactory(metadata);
+        worker = workerFactory(metadata, undefined, true);
         const state = await worker.start();
         const [models, commands] = await Promise.all([
           worker.request({ type: 'get_available_models' }), worker.request({ type: 'get_commands' }),
@@ -562,6 +563,14 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       record.ready = (async () => {
         const stored = (await files.list()).filter(item => item.id === metadata.id);
         if (stored.some(item => item.file !== metadata.file)) throw new Error('Session ID already belongs to a different persisted file; fork it instead of importing a duplicate');
+        // A native terminal needs a local SDK, not an IPC proxy. Hand over
+        // only at rest, after the old writer has actually left.
+        if (active?.worker.child && creation?.createRuntime) {
+          const work = await active.pendingWorkDetails();
+          if (active.running || active.calls || active.pendingUi.size || work.streamBlocking || work.taskStatusUnknown)
+            throw new Error('Conversation is busy; wait for it to finish before attaching a CLI terminal');
+          await active.close();
+        }
       })();
       try { await record.ready; }
       catch (error) { if (prepared.get(metadata.id) === record) prepared.delete(metadata.id); throw error; }

@@ -5,6 +5,7 @@ import lockfile from 'proper-lockfile';
 import { startSessionServer } from './host.mjs';
 import { RpcWorker } from './rpc-worker.mjs';
 import { SessionWorker } from './session-worker.mjs';
+import { SessionProcess } from './session-process.mjs';
 import { readDescriptor } from './descriptor.mjs';
 import { drainForRestart, resumeAfterRestart, resumeFilePath, takeResumeFile } from './drain.mjs';
 import { ensureSessionDefaults, sessionDefaultsLookCurrent } from '../../rubato-pi/src/session-defaults.mjs';
@@ -69,7 +70,11 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       threadRequestsPath: path.join(serverDir, 'thread-requests.json'),
       serverId: previous?.serverId ?? randomUUID(), idleMs, onError, log, sessionLink: hosted?.sessionLink,
       onStopCompanionServices: async (companionId) => (residents ? await residents.removeCompanion(companionId) : []),
-      workerFactory: workerFactory ?? (hosted ? ((metadata, creation) => new SessionWorker(metadata, workerOptions(metadata, creation))) : ((metadata) => new RpcWorker(metadata, {
+      // Native terminals pass live UI callbacks; catalogue probes have no agent
+      // loop. App conversations own their SDK and media in a separate process.
+      workerFactory: workerFactory ?? (hosted ? ((metadata, creation, probe) => creation || probe
+        ? new SessionWorker(metadata, workerOptions(metadata, creation))
+        : new SessionProcess(metadata, { runtimeRoot, agentDir, link: hosted.sessionLink.api })) : ((metadata) => new RpcWorker(metadata, {
         env: { RUBATO_PI_CODING_AGENT_DIR: agentDir },
       }))),
     });

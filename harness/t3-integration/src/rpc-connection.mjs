@@ -1007,7 +1007,7 @@ export class RubatoRpcConnection {
       case 'get_messages': {
         // The adapter builds the thread's backfill from this list. Segno's thread gets only the
         // person's messages from it, as from the history import and the live stream.
-        const reply = await this.command(record);
+        const reply = await this.command({ ...record, view: 'thread' });
         if (!reply || !Array.isArray(reply.messages)) return reply;
         // What Segno said with reply or say belongs in the thread: the same item the live stream
         // appends (said-echo.mjs), under the same id, so a backfill after an engine restart brings it

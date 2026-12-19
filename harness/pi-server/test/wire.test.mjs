@@ -10,6 +10,7 @@ import { SessionFiles } from '../src/session-files.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
 import { startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
+import { PAGE_BYTES } from '../src/thread-history.mjs';
 import { wire, measure, FRAME_BUDGET, EVENTS_BUDGET, PayloadTooLargeError } from '../src/wire.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
@@ -78,6 +79,35 @@ test('a transcript larger than one frame opens, and the connection survives it',
   // The same connection still answers: nothing was torn down to deliver this.
   assert.ok((await client.list()).some((session) => session.sessionId === created.id));
   assert.deepEqual(env.errors.map((error) => error.message), []);
+});
+
+test('thread pages follow the live branch across equal timestamps without forwarding media or losing delivery receipts', async t => {
+  const env = await setup(t);
+  const created = await new SessionFiles(env.sessionsDir).create({ cwd: env.root });
+  const manager = SessionManager.open(created.file, env.sessionsDir);
+  const timestamp = Date.now();
+  const pixels = { type: 'image', mimeType: 'image/jpeg', data: 'A'.repeat(PAGE_BYTES + 1) };
+  const text = '가'.repeat(Math.floor(PAGE_BYTES / 5));
+  const first = manager.appendMessage({ role: 'user', timestamp, rubatoOrigin: 'person', rubatoAppText: text,
+    content: [{ type: 'text', text }, pixels] });
+  manager.appendMessage({ role: 'assistant', timestamp, content: [{ type: 'text', text: 'discarded' }] });
+  manager.branch(first);
+  manager.appendMessage({ role: 'toolResult', timestamp, toolName: 'read', content: [pixels] });
+  manager.appendMessage({ role: 'assistant', timestamp, content: [{ type: 'text', text },
+    { type: 'toolCall', id: 'sent', name: 'reply', arguments: { text: 'delivered' } }] });
+  manager.appendMessage({ role: 'toolResult', timestamp, toolName: 'reply', toolCallId: 'sent', content: [] });
+  const client = await env.client();
+  const page = await client.transcript(created.id, { view: 'thread' });
+  assert.ok(page.next);
+  const result = await client.threadTranscript(created.id);
+  assert.deepEqual(result.messages.map(m => m.role), ['user', 'assistant', 'toolResult']);
+  assert.deepEqual(result.messages[0].content, [{ type: 'text', text }]);
+  assert.equal(result.messages[0].rubatoOrigin, 'person');
+  assert.equal(result.messages[0].rubatoAppText, true);
+  assert.equal(result.messages[1].content[1].arguments.text, 'delivered');
+  assert.equal(result.messages[2].toolCallId, 'sent');
+  assert.equal(JSON.stringify(result).includes('image/jpeg'), false);
+  assert.equal(SessionManager.open(created.file, env.sessionsDir).getBranch().find(e => e.id === first).message.content[1].data.length, pixels.data.length);
 });
 
 test('a live turn with unencodable text and screenshot-sized events keeps its subscription', async (t) => {

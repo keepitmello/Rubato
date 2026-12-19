@@ -1,6 +1,6 @@
-// The profile engine hosts every conversation in one process: GUI actors, terminal
-// presentations and every extension they load. A `process.exit`, `process.abort` or a signal
-// sent to our own pid from any of them ends all conversations at once — on 2026-09-29 a
+// Terminal presentations share the router process. App sessions run in their own
+// children. In either host, an extension must not end the host via `process.exit`,
+// `process.abort` or a signal to our own pid — on 2026-09-29 a
 // throwaway test extension that exited after its `session_start` closed every open session.
 //
 // The engine itself never leaves that way: it closes on SIGINT/SIGTERM from outside

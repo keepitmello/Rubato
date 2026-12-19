@@ -76,6 +76,27 @@ const textByText = (item) => (Array.isArray(item.parts) && item.parts.length > 1
     turnStart: index === 0 ? item.turnStart : undefined }))
   : [item]);
 
+// Read back to a known bubble before the first unchecked gap. It supplies both
+// the run id and the preceding turn boundary, even after a long idle period.
+export function gapAnchor(messages, gaps, compared) {
+  if (!Array.isArray(gaps)) return;
+  const gap = gaps.find(({ to }) => !Number.isFinite(compared) || to >= compared);
+  if (!gap) return;
+  const before = Math.max(gap.from, compared ?? -Infinity);
+  let anchor;
+  for (const message of messages ?? []) {
+    const at = Date.parse(message.createdAt);
+    if (at <= before && (!anchor || at >= anchor.at) && sameWords(message.text)) anchor = { at, text: message.text };
+  }
+  return anchor;
+}
+
+export function containsAnchor(items, anchor) {
+  const words = sameWords(anchor.text);
+  return items.flatMap(textByText).some(item => sameWords(item.text) === words &&
+    Math.abs(Date.parse(item.createdAt) - anchor.at) <= COMPANION_WINDOW_MS);
+}
+
 /**
  * The projected session items the thread is missing, each with the run it goes into. Each thread
  * message is paired with the session message of the same words nearest to it in time; one left over is missing

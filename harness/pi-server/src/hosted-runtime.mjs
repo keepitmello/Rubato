@@ -261,7 +261,7 @@ export function workerEnv(metadata, creation, base = process.env) {
     : clearCompanionEnv(inherited);
 }
 
-export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
+export async function loadHostedRuntime({ runtimeRoot, agentDir, linkApi }) {
   if (!path.isAbsolute(runtimeRoot ?? '') || !path.isAbsolute(agentDir ?? '')) throw new TypeError('Hosted runtime requires absolute runtimeRoot and agentDir');
   const root = await realpath(runtimeRoot);
   agentDir = await realpath(agentDir);
@@ -436,7 +436,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
         },
         releaseHttp: http.releaseScopedHttpDispatcher,
         createExtensionFactories: ctx => createRubatoExtensionFactories({ ...ctx, env: context.uiProcess.env, hosted: true,
-          sessionLink: sessionLink.api }).extensionFactories };
+          sessionLink: linkApi ?? sessionLink.api }).extensionFactories };
     },
     async createRuntime(metadata) {
       runMigrations(metadata.cwd);

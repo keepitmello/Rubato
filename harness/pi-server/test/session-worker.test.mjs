@@ -107,6 +107,20 @@ test('malformed output closes only its own worker and preserves the failure', as
   }
 });
 
+test('a live thread replay skips even small media before encoding and keeps tool order, usage and the original', async t => {
+  const text = { type: 'text', text: 'caption' };
+  const image = { type: 'image', mimeType: 'image/jpeg', data: 'AAAA' };
+  const call = { role: 'assistant', usage: { output: 53 }, content: [{ type: 'toolCall', name: 'read', id: 'a' }] };
+  const messages = [call, { role: 'toolResult', toolCallId: 'a', content: [image, text] }];
+  const { worker } = answering('replay', { get_messages: { messages } });
+  t.after(() => worker.stop());
+  await worker.start();
+  const replay = await worker.request({ type: 'get_messages', view: 'thread' }, { withBoundary: true });
+  assert.deepEqual(replay.data.messages, [call, { role: 'toolResult', toolCallId: 'a', content: [text] }]);
+  assert.equal(replay.eventSequence, worker.eventSequence);
+  assert.deepEqual((await worker.request({ type: 'get_messages' })).messages[1].content, [image, text]);
+});
+
 test('history with more inline images than one frame holds keeps the newest and the session alive', async () => {
   // 3 x 16MB of base64 (12MB decoded each): 48MB encoded, over the 32MB frame limit.
   const image = (tag) => ({ type: 'image', mimeType: 'image/png', data: tag.repeat(16 * 1024 * 1024) });

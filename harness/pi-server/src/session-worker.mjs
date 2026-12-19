@@ -10,11 +10,15 @@ import { withOperation } from './perf-log.mjs';
 // that is far inside its token window can still cross it: 41 screenshots made a
 // 36MB history, and the thread could no longer be opened. Readers of the history
 // (the T3 bridge) use its text, so the oldest pixels give way first.
-const trimHistoryImages = (value) => {
+const trimHistoryImages = (value, thread) => {
   const data = value.data;
   const messages = Array.isArray(data) ? data : data?.messages;
   if (!Array.isArray(messages)) return value;
-  const trimmed = trimHistoryImagePixels(messages);
+  // A live replay also needs usage, tool activity and message positions. Keep
+  // those intact, but never encode pixels that the thread would discard.
+  const trimmed = thread ? messages.map(message => Array.isArray(message?.content)
+    ? { ...message, content: message.content.filter(part => part?.type !== 'image' && part?.type !== 'audio' && part?.type !== 'video') }
+    : message) : trimHistoryImagePixels(messages);
   if (trimmed === messages) return value;
   return { ...value, data: Array.isArray(data) ? trimmed : { ...data, messages: trimmed } };
 };
@@ -148,7 +152,7 @@ export class SessionWorker extends EventEmitter {
     let record;
     try {
       const answer = !pendingCall || !value.success ? withoutDuplicatePartial(value)
-        : pendingCall.type === 'get_messages' ? trimHistoryImages(value)
+        : pendingCall.type === 'get_messages' ? trimHistoryImages(value, pendingCall.thread)
         : pendingCall.type === 'get_entries' ? outlineEntries(value) : value;
       const encoded = encodeRecord(answer);
       if (Buffer.byteLength(encoded) > FRAME_LIMIT) throw new Error(`Pi RPC frame exceeds limit${pendingCall ? `: ${pendingCall.type}` : ''}`);
@@ -205,9 +209,11 @@ export class SessionWorker extends EventEmitter {
         this.pending.delete(id);
         reject(new Error(`Pi RPC timed out: ${command.type}; outcome may be unknown`));
       }, this.options.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer, withBoundary, type: command.type });
+      const thread = command.type === 'get_messages' && command.view === 'thread';
+      this.pending.set(id, { resolve, reject, timer, withBoundary, type: command.type, thread });
+      const request = thread ? { type: command.type } : command;
       withOperation({ op: `pi ${command.type}`, session: this.metadata.id },
-        () => Promise.resolve().then(() => this.controller.dispatch({ ...command, id }))).catch(error => {
+        () => Promise.resolve().then(() => this.controller.dispatch({ ...request, id }))).catch(error => {
         if (this.pending.delete(id)) { clearTimeout(timer); reject(error); }
       });
     });
