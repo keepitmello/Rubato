@@ -12,7 +12,6 @@
 // Windows too. If the app dies the channel closes and the engine drains and ends on its own.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -71,7 +70,6 @@ export interface EngineLifecycleDeps {
   readonly env: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly execPath: string;
-  readonly totalMemory?: () => number;
   readonly resourcesPath: string | undefined;
   readonly spawn: typeof NodeChildProcess.spawn;
   readonly loadResolver: (bundleDir: string) => Promise<RubatoRuntimePathsModule>;
@@ -155,9 +153,11 @@ export function engineLaunch(deps: EngineLifecycleDeps) {
     return { command: deps.execPath, flags, env };
   }
   delete env.ELECTRON_RUN_AS_NODE;
-  const heapMiB = Math.min(16_384, Math.floor((deps.totalMemory ?? NodeOS.totalmem)() / (3 * 2 ** 20)));
-  if (heapMiB > 4096 && !/--max[-_]old[-_]space[-_]size(?:[-_]percentage)?\b/.test(env.NODE_OPTIONS ?? "")) {
-    flags.push(`--max-old-space-size=${heapMiB}`);
+  // Node 24's V8 HeapSizeFromPhysicalMemory starts with RAM / 4 * (sizeof(void*) / 4)
+  // before capping old space at 4 GiB. Keep that x64 sizing rule without the cap.
+  // On Windows Node 24 uses total physical memory, not the free RAM at app launch.
+  if (!/--max[-_](?:old[-_]space|heap)[-_]size(?:[-_]percentage)?\b/.test(env.NODE_OPTIONS ?? "")) {
+    flags.push("--max-old-space-size-percentage=50");
   }
   return { command: node, flags, env };
 }
