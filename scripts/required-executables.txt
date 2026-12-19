@@ -20,6 +20,8 @@ harness/scripts/rubato-splash.sh
 harness/scripts/rubato-update.sh
 harness/scripts/session-transcript.py
 harness/scripts/skill-picker.py
+harness/skills/clarity/scripts/prose_stats.py
+harness/skills/clarity/scripts/strip_markdown.py
 harness/skills/cua-computer-use/scripts/doctor.sh
 harness/skills/frontend-ux-router/references/information-architecture/scripts/scaffold-tests.sh
 harness/skills/harness-engineering/scripts/lint_skill.py
