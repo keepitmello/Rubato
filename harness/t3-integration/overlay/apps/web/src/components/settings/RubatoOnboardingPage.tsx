@@ -349,7 +349,7 @@ export function RubatoOnboardingPage() {
     );
   }
 
-  if (!status) {
+  if (!status || !environmentId) {
     return (
       <SettingsPageContainer>
         <p className="text-xs text-muted-foreground">Couldn't load onboarding status.</p>
@@ -380,7 +380,7 @@ export function RubatoOnboardingPage() {
 
   return (
     <SettingsPageContainer>
-      {environmentId ? <RubatoSetupAssistant environmentId={environmentId} /> : null}
+      <RubatoSetupAssistant environmentId={environmentId} connected={models.connectedProviders}>
       <SettingsGroup>
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
           <div className="min-w-0 flex-1 basis-64">
@@ -665,6 +665,7 @@ export function RubatoOnboardingPage() {
           action={<Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>Open Models</Button>}
         />
       </div>
+      </RubatoSetupAssistant>
     </SettingsPageContainer>
   );
 }

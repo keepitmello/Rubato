@@ -7,6 +7,37 @@ const ONBOARDING_ROUTE = "/rubato/onboarding";
 const ONBOARDING_DISMISSED_KEY = "rubato:onboarding-dismissed";
 
 export type PhoneChoice = "skip" | "android" | "ios";
+export interface ImportItem {
+  readonly id: string;
+  readonly kind: "project" | "skill" | "instruction" | "preference" | "mcp";
+  readonly name: string;
+  readonly summary: string;
+  readonly sources: string[];
+  readonly recentAt?: string;
+  readonly conflict?: boolean;
+  readonly registered?: boolean;
+  readonly unavailable?: string;
+}
+
+export type ImportJob = {
+  readonly running: true;
+  readonly total: number;
+  readonly completed: number;
+  readonly phase: "projects" | "optimizing" | "applying";
+} | {
+  readonly running: false;
+  readonly imported: number;
+  readonly skipped: number;
+  readonly failed: number;
+  readonly results: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly status: "imported" | "skipped" | "failed";
+    readonly reason?: string;
+    readonly summary?: string;
+  }>;
+};
+
 export interface SetupJob {
   readonly running: boolean;
   readonly active: string | null;
@@ -155,6 +186,10 @@ function call<T = OnboardingStatus>(
 }
 
 export const rubatoOnboarding = {
+  scan: (env: EnvironmentId) => call<{ items: ImportItem[]; job: ImportJob | null }>(env, "scan"),
+  startImport: (env: EnvironmentId, ids: string[], language: string) =>
+    call<{ job: ImportJob }>(env, "start-import", { ids, language }),
+  importProgress: (env: EnvironmentId) => call<{ job: ImportJob | null }>(env, "import-progress"),
   async status(env: EnvironmentId | null): Promise<OnboardingStatus> {
     if (inFlightStatus) return inFlightStatus;
     inFlightStatus = call<OnboardingStatus>(env, "status")

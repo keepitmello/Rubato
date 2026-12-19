@@ -8,7 +8,7 @@ import {
 } from "./RubatoPeerRoute.ts";
 
 describe("RubatoPeerRoute", () => {
-  it("recognizes all 12 supported peer bridge actions and rejects unknown ones", () => {
+  it("recognizes supported peer bridge actions and rejects unknown ones", () => {
     expect([...PEER_BRIDGE_ACTIONS]).toEqual([
       "links",
       "capabilities",
@@ -18,6 +18,8 @@ describe("RubatoPeerRoute", () => {
       "read_thread",
       "send_thread",
       "projects",
+      "local_project_paths",
+      "bootstrap_local_project",
       "create_project",
       "work_location",
       "client_poll",

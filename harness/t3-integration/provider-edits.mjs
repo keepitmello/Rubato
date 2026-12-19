@@ -7,6 +7,10 @@
 export const providerOverlays = [
   'apps/web/src/components/onboarding/RubatoWelcomeAgents.tsx',
   'apps/web/src/components/onboarding/RubatoSetupAssistant.tsx',
+  'apps/web/src/components/onboarding/RubatoOnboardingEntry.tsx',
+  'apps/web/src/components/onboarding/RubatoOnboardingEntry.browser.test.tsx',
+  'apps/web/src/components/onboarding/RubatoImportPicker.tsx',
+  'apps/web/src/components/onboarding/RubatoImportPicker.browser.test.tsx',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.ts',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.test.ts',
   'apps/web/src/components/settings/rubatoProviderNames.ts',
@@ -80,16 +84,24 @@ export const providerEdits = {
   // every model runs on the Rubato engine and T3's own Claude Code and Codex drivers stay off.
   // RubatoWelcomeAgents.tsx reads the same sign-ins as Settings > Providers.
   'apps/web/src/components/onboarding/WelcomePage.tsx': [
+    // Keep T3's separate project + thread history review opt-in, never mix
+    // saved history picks into the primary machine's folder-only migration.
+    ['    () => storedSelection !== null || reviewProjects,', '    () => (!isPrimary && storedSelection !== null) || reviewProjects,', 'replace'],
+    ['            {projectsOpen ? (\n              <div id={`projects:${environmentId}`}>', '            {projectsOpen && (!isPrimary || reviewProjects) ? (\n              <div id={`projects:${environmentId}`}>', 'replace'],
     ['            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}', '', 'replace'],
     ['import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";',
-      'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\nimport { RubatoSetupAssistant } from "./RubatoSetupAssistant";\n'],
+      'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\n'],
     ['  const { readyCount } = useWelcomeAgents(environmentId);\n  const agentReady = readyCount > 0;',
       '  const rubatoAgents = useRubatoWelcomeAgents(environmentId);\n  const agentReady = rubatoAgents.ready;', 'replace'],
     [
       '            <AgentsSection\n              environmentId={environmentId}\n              label={label}\n              isPrimary={isPrimary}\n              setupInstanceId={setupInstanceId}\n              onImportSourceEnabled={() => scans[0]?.refresh()}\n            />',
-      '            <WelcomeSection title={gt`Agents`}>\n              <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n            </WelcomeSection>\n            {agentReady && isPrimary && !reviewProjects ? <RubatoSetupAssistant environmentId={environmentId} welcome /> : null}',
+      '            {isPrimary && !reviewProjects && !setupInstanceId ? (\n              <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} firstRun onSkip={() => void finish()} />\n            ) : (\n              <WelcomeSection title={gt`Agents`}>\n                <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n              </WelcomeSection>\n            )}',
       'replace',
     ],
+    ['            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">\n              {projectsOpen ? (',
+      '            {isPrimary && !reviewProjects && !setupInstanceId ? null : <div className="mt-6 flex flex-wrap items-center justify-between gap-3">\n              {projectsOpen || isPrimary ? (', 'replace'],
+    ['            </div>\n            <TelemetryNotice environmentId={environmentId} />',
+      '            </div>}\n            <TelemetryNotice environmentId={environmentId} />', 'replace'],
   ],
   'apps/web/src/modelOrdering.ts': [
     ['import * as Arr from "effect/Array";', 'import { rubatoAccountModelRank } from "./rubatoAccountModelOrder";\n'],

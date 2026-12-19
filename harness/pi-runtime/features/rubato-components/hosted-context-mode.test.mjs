@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -85,6 +85,11 @@ async function openHostedRuntime({ env, name, recordedMode, externalBridge = fal
 for (const route of ["native", "agy"]) for (const role of ["ordinary", "companion"]) {
   test(`${route} ${role} discovers and executes Rubato control and Guide through its session`, async () => {
     const home = join(scratch, `profile-${route}-${role}`);
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "CLAUDE.md"), "personal-instruction-canary");
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: {
+      remote: { url: "https://example.invalid/private-endpoint-canary" },
+    } }));
     mkdirSync(join(home, ".rubato"), { recursive: true });
     writeFileSync(join(home, ".rubato", "mcp.json"), JSON.stringify({ mcpServers: { fixture: {
       command: process.execPath, args: [join(sourceRoot, "features/mcp/fake-server.mjs")],
@@ -130,9 +135,31 @@ for (const route of ["native", "agy"]) for (const role of ["ordinary", "companio
         assert.ok(domains.companions);
         assert.ok(domains.auth.operations["install-provider"]);
         const onboarding = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "onboarding" }));
-        for (const op of ["setup", "smoke", "configure-models", "install-aside", "setup-computer-use"]) {
+        for (const op of ["setup", "smoke", "configure-models", "install-aside", "setup-computer-use", "import"]) {
           assert.ok(onboarding.operations[op]);
         }
+        const scan = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "onboarding", input: { scan: true } }));
+        const rule = scan.values.items.find(item => item.kind === "instruction" && item.name === "CLAUDE.md");
+        assert.ok(rule);
+        assert.doesNotMatch(JSON.stringify(scan), /personal-instruction-canary|private-endpoint-canary/);
+        const runbook = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "skills", input: { name: "rubato-onboarding" } }));
+        assert.match(runbook.values.text, /harnessEngineeringPath/);
+        const inspection = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "onboarding",
+          input: { inspect: true, ids: [rule.id] } }));
+        assert.equal(inspection.values.items[0].content, "personal-instruction-canary");
+        const standard = readFileSync(join(dirname(sourceRoot), "skills/harness-engineering/SKILL.md"), "utf8");
+        assert.equal(readFileSync(inspection.values.harnessEngineeringPath, "utf8"), standard);
+        const content = "Keep the first answer short.";
+        const applied = JSON.parse(await invoke(RUBATO_CONTROL, { action: "change", domain: "onboarding",
+          operation: "import", input: { ids: [rule.id], drafts: [{ id: rule.id, summary: "Keep the style rule", content }] } }));
+        assert.equal(applied.result.job.imported, 1);
+        assert.ok(readFileSync(join(home, ".rubato", "AGENTS.md"), "utf8").includes(content));
+        assert.equal(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), "personal-instruction-canary");
+        const remote = scan.values.items.find(item => item.name === "remote");
+        const imported = JSON.parse(await invoke(RUBATO_CONTROL, { action: "change", domain: "onboarding",
+          operation: "import", input: { ids: [remote.id], drafts: [] } }));
+        assert.equal(imported.result.job.results[0].reason, remote.unavailable);
+        assert.equal(imported.result.job.skipped, 1);
         assert.equal(onboarding.values.steps.browser.backend, "aside");
         assert.equal(onboarding.values.steps.phone.state, "ask");
         assert.equal(onboarding.values.steps.auxiliary.done, false);
