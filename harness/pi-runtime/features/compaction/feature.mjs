@@ -68,6 +68,7 @@ export const files = Object.freeze([
   Object.freeze({ ...runtimeFile("context-budget.mjs"), sourcePath: source(CONTEXT_BUDGET_SOURCE) }),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/context-budget.mjs", CONTEXT_BUDGET_SOURCE),
   packageFile("@earendil-works/pi-coding-agent", "dist/rubato-features/compaction/threshold.mjs", "./threshold.mjs"),
+  packageFile("@earendil-works/pi-coding-agent", "dist/rubato-features/compaction/request-budget.mjs", "../../../rubato-pi/src/context-notes/request-budget.mjs"),
   packageFile("@earendil-works/pi-coding-agent", "dist/rubato-features/compaction/guidance.mjs", "./guidance.mjs"),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/notes-flag.mjs", "./notes-flag.mjs"),
   packageFile("@earendil-works/pi-ai", "dist/rubato-features/compaction/guidance.mjs", "./guidance.mjs"),

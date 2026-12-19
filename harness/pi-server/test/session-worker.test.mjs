@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SessionWorker } from '../src/session-worker.mjs';
+import { FRAME_BUDGET } from '../src/wire.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
@@ -204,6 +205,37 @@ test('an answer too large for a frame fails only its request, an event that larg
   assert.equal((await f.worker.request({ type: 'get_state' })).sessionId, 'overflow');
   f.worker.output({ type: 'fixture_event', text: 'x'.repeat(33 * 1024 * 1024) });
   assert.match((await f.worker.terminated).message, /Pi RPC frame exceeds limit/);
+});
+
+test('a multi-clip turn crosses the presentation boundary without changing the original media or stopping the session', async t => {
+  const { worker } = fixture('clips');
+  await worker.start();
+  t.after(() => worker.stop());
+  const events = [];
+  worker.on('event', event => events.push(event));
+  const frame = { type: 'image', mimeType: 'image/jpeg', data: 'A'.repeat(120000) };
+  const audio = { type: 'image', mimeType: 'audio/mpeg', data: 'B'.repeat(800000) };
+  const toolResults = [0, 55, 115].map(start => ({
+    role: 'toolResult', toolName: 'read', toolCallId: `clip-${start}`,
+    content: [{ type: 'text', text: `start ${start}` }, ...Array(100).fill(frame), audio],
+  }));
+  const message = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done' }] };
+  worker.output({ type: 'turn_end', message, toolResults });
+  worker.output({ type: 'agent_end', messages: [message, ...toolResults] });
+  assert.equal(worker.closed, false);
+  assert.deepEqual(events.map(e => e.type), ['turn_end', 'agent_end']);
+  for (const event of events) {
+    assert.ok(Buffer.byteLength(JSON.stringify(event)) <= FRAME_BUDGET);
+    const results = event.toolResults ?? event.messages.slice(1);
+    assert.deepEqual(results.map(r => r.toolCallId), toolResults.map(r => r.toolCallId));
+    assert.equal(results[2].content[0].text, 'start 115');
+    assert.deepEqual(event.message ?? event.messages[0], message);
+  }
+  for (const result of toolResults) {
+    assert.equal(result.content[100].data.length, 120000);
+    assert.equal(result.content[101].data.length, 800000);
+  }
+  assert.equal((await worker.request({ type: 'get_state' })).sessionId, 'clips');
 });
 
 test('a streaming update leaves the engine with the reply once, not twice', async () => {

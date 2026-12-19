@@ -22,6 +22,35 @@ const trimHistoryImages = (value) => {
 /** One frame: what this boundary and the presentation transport carry (host.mjs maxFrameLength). */
 const FRAME_LIMIT = 32 * 1024 * 1024;
 
+// turn_end and agent_end repeat all the results already delivered individually.
+// A single aggregate can exceed the connection limit even when every result fit.
+// Only project the presentation copy, never the provider's blocks or the journal.
+function displayMedia(_key, block) {
+  if (block?.type === 'image' && typeof block.data === 'string') {
+    return { type: 'text', text: `[${block.mimeType ?? 'image'} omitted from display; original retained in session history]` };
+  }
+  return block;
+}
+
+function encodeRecord(answer) {
+  // Don't first allocate a JSON string as big as the entire collection of clips.
+  const batch = answer?.type === 'turn_end' ? answer.toolResults
+    : answer?.type === 'agent_end' ? answer.messages : undefined;
+  let bytes = 0;
+  if (Array.isArray(batch)) {
+    for (const message of batch) {
+      if (!Array.isArray(message?.content)) continue;
+      for (const part of message.content) {
+        if (part?.type === 'image') bytes += part.data?.length ?? 0;
+        if (bytes > FRAME_BUDGET) return JSON.stringify(answer, displayMedia);
+      }
+    }
+  }
+  const encoded = JSON.stringify(answer);
+  return answer?.type !== 'response' && Buffer.byteLength(encoded) > FRAME_BUDGET
+    ? JSON.stringify(answer, displayMedia) : encoded;
+}
+
 /**
  * A streaming update carries the reply written so far twice: as `message` and again as
  * `assistantMessageEvent.partial`. Every update is copied, measured, published and encoded
@@ -121,7 +150,7 @@ export class SessionWorker extends EventEmitter {
       const answer = !pendingCall || !value.success ? withoutDuplicatePartial(value)
         : pendingCall.type === 'get_messages' ? trimHistoryImages(value)
         : pendingCall.type === 'get_entries' ? outlineEntries(value) : value;
-      const encoded = JSON.stringify(answer);
+      const encoded = encodeRecord(answer);
       if (Buffer.byteLength(encoded) > FRAME_LIMIT) throw new Error(`Pi RPC frame exceeds limit${pendingCall ? `: ${pendingCall.type}` : ''}`);
       record = JSON.parse(encoded);
       if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.type !== 'string') {

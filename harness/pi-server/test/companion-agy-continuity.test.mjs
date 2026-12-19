@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { REQUEST_BYTE_REFUSAL, REQUEST_WIRE_BYTE_LIMIT } from '../../rubato-pi/src/context-notes/request-budget.mjs';
 import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, DRAINED_RESUME_PROMPT, HYDROGEN } from '../src/companion-agy.mjs';
 
 // Mirrors the session manager's branch/checkpoint ownership without a model call.
@@ -96,6 +97,27 @@ function fixture(t, options = {}) {
       return stream(this.messages());
     },
   };
+}
+
+for (const ordinary of [true, false]) {
+  test(`ACP ordinary=${ordinary}: only the outgoing prompt must fit, not the retained video`, async t => {
+    const f = fixture(t, { provider: { ordinary } });
+    const reply = await f.turn('Inspect the clip');
+    assert.equal(reply.stopReason, 'stop');
+    const clip = { type: 'image', mimeType: 'video/mp4', data: 'A'.repeat(REQUEST_WIRE_BYTE_LIMIT) };
+    f.sessionManager.message(reply);
+    f.sessionManager.message({ role: 'toolResult', toolCallId: 'clip', content: [clip] });
+    assert.equal((await f.turn('Which frame?')).stopReason, 'stop');
+    assert.equal(f.opened.length, 1);
+    assert.deepEqual(f.prompts.at(-1), [{ type: 'text', text: 'Which frame?' }]);
+    const ready = f.sessionManager.getBranch().at(-1);
+    f.sessionManager.user([clip]);
+    const rejected = await f.stream(f.messages());
+    assert.equal(rejected.stopReason, 'error');
+    assert.match(rejected.errorMessage, new RegExp(REQUEST_BYTE_REFUSAL));
+    assert.equal(f.prompts.length, 2);
+    assert.equal(f.sessionManager.getBranch().at(-2), ready, 'unsent input is not marked submitted');
+  });
 }
 
 test('ordinary companion turns and wakes keep one connection and one MCP, sending only new input', async t => {
