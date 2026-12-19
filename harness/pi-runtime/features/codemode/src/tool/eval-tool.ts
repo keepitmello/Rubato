@@ -55,9 +55,12 @@ export function createEvalTool(options: CreateEvalToolOptions): ToolDefinition<E
 			const record = args as Record<string, unknown>;
 			if (record.action === "peek" || record.action === "stop") return args as EvalToolRequest;
 			const summary = clampEvalSummary(record.summary);
-			if (summary === undefined) delete record.summary;
-			else record.summary = summary;
-			return args as EvalToolRequest;
+			// The assistant message in the session journal owns args. Normalize only the execution copy.
+			if (summary === record.summary) return args as EvalToolRequest;
+			const prepared = { ...record };
+			if (summary === undefined) delete prepared.summary;
+			else prepared.summary = summary;
+			return prepared as unknown as EvalToolRequest;
 		},
 		...(options.renderers?.renderCall === undefined ? {} : { renderCall: options.renderers.renderCall }),
 		...(options.renderers?.renderResult === undefined ? {} : { renderResult: options.renderers.renderResult }),

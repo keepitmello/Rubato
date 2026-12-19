@@ -98,6 +98,28 @@ function resultPage(items, requested, maxChars = 24_000) {
     next_after_item_id: result.length ? result.at(-1).item_id ?? null : null };
 }
 
+// Before eval stopped modifying its input, the journal could contain the original summary
+// while the archive held the execution form. Replay that historical transformation in one
+// direction only. Never normalize both sides or accept changes to any other field.
+function matchesLegacyEval(db, entry, raw, archived) {
+  if (entry.type !== "message" || entry.message.role !== "assistant" || !Array.isArray(entry.message.content)) return false;
+  const content = entry.message.content.map((block) => {
+    const args = block?.arguments;
+    if (block?.type !== "toolCall" || block.name !== "eval" || typeof args?.summary !== "string" ||
+        args.action === "peek" || args.action === "stop") return block;
+    const text = args.summary.trim().replace(/\s+/gu, " ");
+    const summary = text.length > 80 ? `${text.slice(0, 77)}...` : text || undefined;
+    return { ...block, arguments: { ...args, summary } };
+  });
+  if (JSON.stringify({ ...entry, message: { ...entry.message, content } }) !== archived.raw) return false;
+  // Truncation loses the suffix. Pin the complete journal on first recovery, in the sync
+  // transaction, so even a second change beyond character 80 is caught on the next open.
+  const digest = createHash("sha256").update(raw).digest("hex");
+  if (archived.digest) return archived.digest === digest;
+  db.prepare("INSERT INTO legacy_eval_journals VALUES (?, ?)").run(entry.id, digest);
+  return true;
+}
+
 export class ContextNotesStore {
   constructor(path, { maxNoteBytes = 1_000_000 } = {}) {
     this.path = path;
@@ -141,6 +163,8 @@ export class ContextNotesStore {
           raw TEXT NOT NULL, created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS items_window ON items(window_id, ordinal);
+        CREATE TABLE IF NOT EXISTS legacy_eval_range AS SELECT max(rowid) AS last_row FROM items;
+        CREATE TABLE IF NOT EXISTS legacy_eval_journals (id TEXT PRIMARY KEY, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notes (
           id TEXT PRIMARY KEY, path TEXT NOT NULL, text TEXT NOT NULL, window_id TEXT NOT NULL,
           through_user_id TEXT, ordinal INTEGER NOT NULL, operation_id TEXT
@@ -151,6 +175,8 @@ export class ContextNotesStore {
         CREATE TEMP TABLE active_items (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL);
         PRAGMA user_version=1;
       `);
+      // Freeze the migration boundary once. New databases keep the original single-index lookup.
+      this.legacyEvalEnd = this.db.prepare("SELECT last_row FROM legacy_eval_range").get().last_row ?? 0;
       if (path !== ":memory:") {
         for (const candidate of [path, `${path}-wal`, `${path}-shm`]) {
           try { chmodSync(candidate, 0o600); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -199,7 +225,9 @@ export class ContextNotesStore {
     const addedIds = [];
     const putWindow = this.db.prepare("INSERT OR IGNORE INTO windows VALUES (?, ?, ?, ?)");
     const putItem = this.db.prepare("INSERT OR IGNORE INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    const getItem = this.db.prepare("SELECT raw FROM items WHERE id=?");
+    const getItem = this.legacyEvalEnd
+      ? this.db.prepare("SELECT i.raw, i.rowid, j.digest FROM items i LEFT JOIN legacy_eval_journals j ON j.id=i.id WHERE i.id=?")
+      : this.db.prepare("SELECT raw FROM items WHERE id=?");
     const putActive = this.db.prepare("INSERT INTO active_items VALUES (?, ?)");
     const putNote = this.db.prepare("INSERT OR IGNORE INTO notes VALUES (?, ?, ?, ?, ?, ?, ?)");
     const getNote = this.db.prepare("SELECT * FROM notes WHERE id=?");
@@ -240,7 +268,12 @@ export class ContextNotesStore {
         }
         const raw = JSON.stringify(entry);
         const existing = getItem.get(entry.id);
-        if (existing && existing.raw !== raw) throw new Error(`기록 항목 ${entry.id}의 원문이 변경됐어요. 덮어쓰지 않고 멈췄어요.`);
+        if (existing && (existing.raw !== raw || existing.digest)) {
+          const legacy = this.legacyEvalEnd > 0 && existing.rowid <= this.legacyEvalEnd;
+          if (!legacy || !matchesLegacyEval(this.db, entry, raw, existing)) {
+            throw new Error(`기록 항목 ${entry.id}의 원문이 변경됐어요. 덮어쓰지 않고 멈췄어요.`);
+          }
+        }
         // An original the archive already holds, the same, is not written again (reopening a long conversation).
         if (!existing) {
           const role = message.role === "toolResult" ? "tool" : message.role ?? "unknown";
