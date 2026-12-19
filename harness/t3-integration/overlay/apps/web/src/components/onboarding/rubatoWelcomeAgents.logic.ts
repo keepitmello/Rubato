@@ -1,6 +1,6 @@
 import type { AgyAccount } from "@t3tools/shared/rubatoAgyAccounts";
 
-import type { ProviderStatus } from "../../state/rubatoAuth";
+import type { ProviderStatus, ProviderToolStatus } from "../../state/rubatoAuth";
 
 export type RubatoAgentRowState = "ready" | "checking" | "signIn" | "off" | "absent";
 
@@ -33,4 +33,11 @@ export function splitWelcomeAgents<A extends { readonly id: string; readonly sta
   const primary = new Set<string>(PRIMARY_AGENT_IDS);
   const shown = agents.filter((agent) => primary.has(agent.id) || agent.state !== "absent");
   return { shown, more: agents.filter((agent) => !shown.includes(agent)) };
+}
+
+/** A failed release check is not proof that a working CLI is outdated. */
+export function welcomeToolAction(tool: ProviderToolStatus | undefined) {
+  if (!tool?.supported || tool.state === "current") return null;
+  if (tool.state === "unknown") return "check";
+  return tool.state === "outdated" ? "update" : "install";
 }

@@ -94,7 +94,7 @@ function StepMarker({
   );
 }
 
-export function RubatoPhoneConnectWizard() {
+export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "ios" | "android" } = {}) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const prepared = usePreparedConnection(primaryEnvironmentId);
   const readyEnvironmentId = Option.isSome(prepared) ? primaryEnvironmentId : null;
@@ -247,7 +247,7 @@ export function RubatoPhoneConnectWizard() {
     setBusyAction("pair");
     const result = await createPairingCredential({
       environmentId: readyEnvironmentId,
-      input: { label: "Android phone", scopes },
+      input: { label: pairOnly === "ios" ? "iPhone" : "Android phone", scopes },
     });
     if (result._tag === "Success") {
       const parsedExpiry = DateTime.toEpochMillis(result.value.expiresAt);
@@ -516,6 +516,99 @@ export function RubatoPhoneConnectWizard() {
     );
   };
 
+  const pairingStep = (
+      <div className="px-4 py-3.5">
+        <div className="flex items-start gap-3">
+          {pairOnly ? null : <StepMarker step={3} done={false} muted={!tailscaleReady} />}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p
+                  className={
+                    tailscaleReady
+                      ? "text-[13px] font-medium text-foreground"
+                      : "text-[13px] font-medium text-muted-foreground"
+                  }
+                >
+                  Scan pairing QR in Rubato
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {tailscaleReady
+                    ? "Open Rubato on your phone, tap Add environment, and scan this QR code."
+                    : "Finish step 2 first. Pairing requires Tailscale so your phone stays connected away from home."}
+                </p>
+              </div>
+              {tailscaleReady && !activePairingUrl ? (
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleCreatePairingQr()}
+                >
+                  {busyAction === "pair" ? (
+                    <>
+                      <Spinner className="size-3.5" />
+                      Creating QR…
+                    </>
+                  ) : (
+                    <>
+                      <QrCodeIcon className="size-3.5" />
+                      {pairingExpired ? "Create new QR" : "Create pairing QR"}
+                    </>
+                  )}
+                </Button>
+              ) : null}
+            </div>
+
+            {tailscaleReady && pairingExpired ? (
+              <p className="mt-2 text-xs text-warning">
+                This pairing QR expired after 5 minutes. Create a new one to pair.
+              </p>
+            ) : null}
+
+            {tailscaleReady && activePairingUrl ? (
+              <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <div className="shrink-0 rounded-lg bg-white p-2">
+                  <QRCodeSvg
+                    value={activePairingUrl}
+                    size={160}
+                    level="M"
+                    marginSize={1}
+                    title="Rubato Tailscale pairing QR code"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app. Valid for 5 minutes.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => copyPairingUrl(activePairingUrl)}
+                    >
+                      <CopyIcon className="size-3" />
+                      {pairingCopied ? "Copied" : "Copy pairing link"}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleCreatePairingQr()}
+                    >
+                      <RefreshCwIcon className="size-3" />
+                      Create new QR
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+  );
+  if (pairOnly) return pairingStep;
+
   return (
     <RubatoSettingsGroupSection
       id="rubato-phone-connect"
@@ -636,96 +729,7 @@ export function RubatoPhoneConnectWizard() {
         </div>
       </div>
 
-      {/* Step 3: Create and scan Tailscale HTTPS pairing QR */}
-      <div className="px-4 py-3.5">
-        <div className="flex items-start gap-3">
-          <StepMarker step={3} done={false} muted={!tailscaleReady} />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p
-                  className={
-                    tailscaleReady
-                      ? "text-[13px] font-medium text-foreground"
-                      : "text-[13px] font-medium text-muted-foreground"
-                  }
-                >
-                  Scan pairing QR in Rubato
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {tailscaleReady
-                    ? "Open Rubato on your Android phone, tap Add environment, and scan this QR code."
-                    : "Finish step 2 first. Pairing requires Tailscale so your phone stays connected away from home."}
-                </p>
-              </div>
-              {tailscaleReady && !activePairingUrl ? (
-                <Button
-                  size="sm"
-                  variant="default"
-                  disabled={busyAction !== null}
-                  onClick={() => void handleCreatePairingQr()}
-                >
-                  {busyAction === "pair" ? (
-                    <>
-                      <Spinner className="size-3.5" />
-                      Creating QR…
-                    </>
-                  ) : (
-                    <>
-                      <QrCodeIcon className="size-3.5" />
-                      {pairingExpired ? "Create new QR" : "Create pairing QR"}
-                    </>
-                  )}
-                </Button>
-              ) : null}
-            </div>
-
-            {tailscaleReady && pairingExpired ? (
-              <p className="mt-2 text-xs text-warning">
-                This pairing QR expired after 5 minutes. Create a new one to pair.
-              </p>
-            ) : null}
-
-            {tailscaleReady && activePairingUrl ? (
-              <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                <div className="shrink-0 rounded-lg bg-white p-2">
-                  <QRCodeSvg
-                    value={activePairingUrl}
-                    size={160}
-                    level="M"
-                    marginSize={1}
-                    title="Rubato Tailscale pairing QR code"
-                  />
-                </div>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <p className="text-xs text-muted-foreground">
-                    Make sure Tailscale is turned on on your phone too, then scan this QR inside the Rubato app. Valid for 5 minutes.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => copyPairingUrl(activePairingUrl)}
-                    >
-                      <CopyIcon className="size-3" />
-                      {pairingCopied ? "Copied" : "Copy pairing link"}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleCreatePairingQr()}
-                    >
-                      <RefreshCwIcon className="size-3" />
-                      Create new QR
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      {pairingStep}
     </RubatoSettingsGroupSection>
   );
 }

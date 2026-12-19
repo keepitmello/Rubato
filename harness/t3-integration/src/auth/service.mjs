@@ -14,11 +14,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   agyHome as resolveAgyHome,
-  findAgy,
   installLeadAgent,
   installLeadMcp,
   installLeadSkills,
 } from '../../agy-lead.mjs';
+import { createProviderTools, providerToolIds } from './provider-tools.mjs';
 import { createEffortSettings, EffortRequestError } from './effort.mjs';
 import { createCustomModelStore, CustomModelRequestError } from './custom-models.mjs';
 import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
@@ -29,7 +29,7 @@ const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const PROVIDER = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const METHODS = new Set(['oauth', 'api_key', 'setup-token']);
-const READ_ONLY_ACTIONS = new Set(['status', 'effort', 'usage', 'login-state', 'custom-models']);
+const READ_ONLY_ACTIONS = new Set(['provider-status', 'status', 'effort', 'usage', 'login-state', 'custom-models']);
 const FINISHED_JOB_TTL_MS = 10 * 60_000;
 const CANCEL_GRACE_MS = 3_000;
 
@@ -52,7 +52,7 @@ export function buildAuthChildEnv(env, { runAsNode = false, platform = process.p
 }
 
 /**
- * @param {{ env?: NodeJS.ProcessEnv, auth?: readonly string[], effort?: ReturnType<typeof createEffortSettings> }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv, auth?: readonly string[], providerTools?: ReturnType<typeof createProviderTools>, effort?: ReturnType<typeof createEffortSettings> }} [options]
  *   `auth` is the argv prefix that runs `rubato auth`; default: this checkout's script.
  */
 export function createAuthService(options = {}) {
@@ -66,6 +66,15 @@ export function createAuthService(options = {}) {
   // and works inside packaged Electron apps via ELECTRON_RUN_AS_NODE=1.
   const childEnv = buildAuthChildEnv(env, { runAsNode: usesDefaultAuth && Boolean(process.versions.electron) });
   const jobs = new Map();
+  const tools = options.providerTools ?? createProviderTools({ env });
+  const verifiedDirs = new Map();
+
+  function loginEnv(provider) {
+    const dir = verifiedDirs.get(provider);
+    if (!dir) return childEnv;
+    const key = Object.keys(childEnv).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+    return { ...childEnv, [key]: [dir, childEnv[key]].filter(Boolean).join(path.delimiter) };
+  }
 
   function runJson(args, timeoutMs = 60_000) {
     return new Promise((resolve, reject) => {
@@ -142,7 +151,7 @@ export function createAuthService(options = {}) {
     // One login at a time: a second one would race the first for the same callback port.
     for (const job of jobs.values()) if (job.status === 'running') cancelJob(job);
     const child = spawn(auth[0], [...auth.slice(1), 'login', provider, method, '--json'], {
-      env: childEnv,
+      env: loginEnv(provider),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -239,8 +248,18 @@ export function createAuthService(options = {}) {
       cancelJob(job);
       return snapshot(job);
     }
+    if (action === 'provider-status' || action === 'install-provider') {
+      const provider = input?.provider;
+      if (!providerToolIds.includes(provider)) throw bad(`provider must be one of ${providerToolIds.join(', ')}.`);
+      if (action === 'provider-status') return tools.status(provider);
+      const verified = await tools.ensure(provider);
+      if (verified.binaryPath && !verified.binaryPath.endsWith('.js')) {
+        verifiedDirs.set(provider, path.dirname(verified.binaryPath));
+      }
+      return verified;
+    }
     if (action === 'prepare-agy') {
-      const detected = await findAgy(env);
+      const detected = await tools.locateAgy();
       const setupWarnings = [];
       const homeDir = resolveAgyHome(env);
       if (homeDir && path.isAbsolute(homeDir)) {

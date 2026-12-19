@@ -1,15 +1,20 @@
-// Settings > Onboarding ("시작하기"): aggregates real setup status across the 4 checklist items
-// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Segno)
-// and provides one-click local setup helpers for macOS and Windows.
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// A single diagnosis and execution path for Welcome, Settings, rubato_control and the CLI.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { authService } from '../auth/service.mjs';
-import { browserAgentService } from '../browser-agent/service.mjs';
-import { companionService } from '../companion/service.mjs';
-import { findAsideSoulTargets } from '../../../scripts/apply-browser-soul.mjs';
+import { createAuthService } from '../auth/service.mjs';
+import { createBrowserAgentService } from '../browser-agent/service.mjs';
+import { createCompanionService } from '../companion/service.mjs';
+import { companionEnv, DEFAULT_COMPANION_ID } from '../../../companion/registry.mjs';
+import { readDisabledProviders } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
+import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
+import { runRubatoGuide } from '../../../pi-runtime/features/media-tools/src/guide/rubato-guide-run.mjs';
+import { applyBrowserSoul, installAside, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse } from './installers.mjs';
+import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from './auxiliary.mjs';
+import { phoneStatus, setupPhone } from './phone.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS_DIR = path.resolve(HERE, '../../..');
@@ -25,111 +30,6 @@ export class OnboardingError extends Error {
     this.code = code;
     this.status = status;
   }
-}
-
-function hasExecutable(name, { platform = process.platform, env = process.env } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  if (platform !== 'win32') {
-    if (existsSync(path.join(home, '.local', 'bin', name))) return true;
-  } else {
-    const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    if (
-      existsSync(path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin', `${name}.exe`))
-      || existsSync(path.join(home, '.cua-driver', 'packages', 'current', `${name}.exe`))
-      || existsSync(path.join(localAppData, 'cua-driver', `${name}.exe`))
-    ) return true;
-  }
-  const checker = platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
-  return result.status === 0;
-}
-
-function resolveCuaDriverBin({ platform = process.platform, env = process.env } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  if (platform === 'darwin') {
-    const appBin = '/Applications/CuaDriver.app/Contents/MacOS/cua-driver';
-    if (existsSync(appBin)) return appBin;
-    const localBin = path.join(home, '.local', 'bin', 'cua-driver');
-    if (existsSync(localBin)) return localBin;
-    return 'cua-driver';
-  }
-  if (platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    for (const candidate of [
-      path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin', 'cua-driver.exe'),
-      path.join(home, '.cua-driver', 'packages', 'current', 'cua-driver.exe'),
-      path.join(localAppData, 'cua-driver', 'cua-driver.exe'),
-    ]) {
-      if (existsSync(candidate)) return candidate;
-    }
-    return 'cua-driver';
-  }
-  const localBin = path.join(home, '.local', 'bin', 'cua-driver');
-  return existsSync(localBin) ? localBin : 'cua-driver';
-}
-
-function probeBrowserSoul({ env = process.env, harnessDir = HARNESS_DIR } = {}) {
-  const bundlePath = path.join(harnessDir, 'prompts', 'browser-soul.md');
-  const scriptPath = path.join(harnessDir, 'scripts', 'apply-browser-soul.mjs');
-  const { targets } = findAsideSoulTargets({ env });
-  let applied = false;
-  if (existsSync(bundlePath) && targets.length > 0) {
-    try {
-      const expected = readFileSync(bundlePath, 'utf8');
-      applied = targets.some((dest) => existsSync(dest) && readFileSync(dest, 'utf8') === expected);
-    } catch {
-      applied = false;
-    }
-  }
-  return { applied, bundlePath, scriptPath, targets };
-}
-
-function probeComputerUse({ platform = process.platform, env = process.env } = {}) {
-  const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  const cuaBin = resolveCuaDriverBin({ platform, env });
-  if (platform === 'darwin') {
-    const appInstalled = existsSync('/Applications/CuaDriver.app') || hasExecutable('cua-driver', { platform, env });
-    let running = false;
-    let permissionsGranted = false;
-    if (appInstalled) {
-      const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-      running = st.status === 0 || /daemon is running/.test(`${st.stdout ?? ''}${st.stderr ?? ''}`);
-      if (running) {
-        const perm = spawnSync(cuaBin, ['permissions', 'status', '--json'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-        if (perm.status === 0) {
-          try {
-            const parsed = JSON.parse(perm.stdout || '{}');
-            const accessibility = parsed.accessibility === true || parsed.accessibility?.granted === true;
-            const screen = parsed.screen_recording === true || parsed.screenRecording === true || parsed.screen_recording?.granted === true;
-            permissionsGranted = Boolean(accessibility && screen);
-          } catch { /* ignore */ }
-        }
-      }
-    }
-    return {
-      done: Boolean(appInstalled && running && permissionsGranted),
-      installed: appInstalled,
-      running,
-      permissionsGranted,
-      platform,
-    };
-  }
-  // Windows / Linux: cua-driver CLI/daemon check
-  const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-  const installed = hasExecutable('cua-driver', { platform, env })
-    || existsSync(path.join(localAppData, 'cua-driver', 'cua-driver.exe'));
-  let running = false;
-  if (installed) {
-    const st = spawnSync(cuaBin, ['status'], { encoding: 'utf8', timeout: 3_000, env, windowsHide: true });
-    running = st.status === 0;
-  }
-  return {
-    done: Boolean(installed && running),
-    installed,
-    running,
-    permissionsGranted: installed,
-    platform,
-  };
 }
 
 export async function launchEgoInstaller({ platform = process.platform, downloadOnly = false } = {}) {
@@ -155,131 +55,222 @@ export async function launchEgoInstaller({ platform = process.platform, download
   return { launched: true, path: dest, url };
 }
 
-export function createOnboardingService({
-  platform = process.platform,
-  env = process.env,
-  harnessDir = HARNESS_DIR,
-  getAuthStatus,
-  getBrowserStatus,
-  getCompanionStatus,
-  enableCompanion,
-  checkComputerUse,
-  installEgo,
-} = {}) {
-  const readAuth = getAuthStatus ?? (async () => authService().handle('status'));
-  const readBrowser = getBrowserStatus ?? (async () => browserAgentService().handle('status'));
-  const readCompanion = getCompanionStatus ?? (async () => companionService().handle('status'));
-  const turnOnCompanion = enableCompanion ?? (async () => companionService().handle('save-settings', { patch: { enabled: true } }));
-  const readCua = checkComputerUse ?? (() => probeComputerUse({ platform, env }));
-  const runInstallEgo = installEgo ?? ((opts = {}) => launchEgoInstaller({ platform, ...opts }));
+const phoneChoices = new Set(['skip', 'android', 'ios']);
+const failed = error => ({ done: false, error: error instanceof Error ? error.message : String(error) });
+const probe = fn => Promise.resolve().then(fn).catch(failed);
 
-  async function buildStatus() {
-    let authError = null;
-    const [auth, browser, companion] = await Promise.all([
-      Promise.resolve().then(readAuth).catch((err) => {
-        authError = err instanceof Error ? err.message : String(err);
-        return { providers: [] };
-      }),
-      Promise.resolve().then(readBrowser).catch(() => ({
-        effectiveBackend: 'aside',
-        asideSupported: true,
-        installed: { aside: false, ego: false },
-      })),
-      Promise.resolve().then(readCompanion).catch(() => ({ settings: { enabled: false }, items: [] })),
+// T3 signs in to ACP separately from Rubato auth. A configured (but signed-out)
+// instance alone is not enough. Only test for presence; never read the OAuth file.
+function agySignedIn({ env, platform }) {
+  try {
+    const { binaryPath, isolated, profileArgs } = resolveAgyTarget('agy/main/check', env, platform);
+    if (!existsSync(binaryPath)) return false;
+    const home = env.HOME || env.USERPROFILE || homedir();
+    const profile = isolated ? path.join(profileArgs[1], 'antigravity-acp') : path.join(home, '.gemini', 'antigravity-cli');
+    if (existsSync(path.join(profile, 'antigravity-oauth-token'))) return true;
+    if (isolated) return false;
+    // Some local CLI installations store sign-in in the OS keychain.
+    const recent = JSON.parse(readFileSync(path.join(home, '.rubato', 'agy-usage.json'), 'utf8'));
+    return !recent.unavailable && Array.isArray(recent.windows) && Date.now() - Date.parse(recent.checkedAt) < 300_000;
+  } catch { return false; }
+}
+
+// Guide is read-only. It sees only diagnostic flags and can prioritize eligible
+// work, never add operations, supply arguments or waive a required verification.
+async function planSetup({ env, platform, steps, pending }) {
+  const { browser, computerUse, phone } = steps;
+  const diagnosis = { platform, pending, browser: browser.backend, browserInstalled: browser.installed[browser.backend],
+    computerInstalled: computerUse.installed, daemonRunning: computerUse.running, phone: phone.state };
+  const result = await runRubatoGuide([
+    'Plan this first-run setup from the live diagnosis below, without other lookups. Prioritize steps that may need a person, then independent work.',
+    'Return only a JSON array of the pending step names in execution order. Do not make changes.', JSON.stringify(diagnosis),
+  ].join('\n'), { env, timeoutMs: 30_000 });
+  if (!result.ok) return null;
+  const order = JSON.parse(result.answer.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+  return Array.isArray(order) ? { order, model: result.model } : null;
+}
+
+export function createOnboardingService(options = {}) {
+  const { platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = options;
+  const context = { platform, env, harnessDir };
+  const auth = options.authService ?? createAuthService({ env });
+  const browser = options.browserService ?? createBrowserAgentService({ platform, env });
+  let companion;
+  const segno = () => companion ??= createCompanionService({ env: companionEnv(DEFAULT_COMPANION_ID, env) });
+  const readAuth = options.getAuthStatus ?? (() => auth.handle('status'));
+  const readBrowser = options.getBrowserStatus ?? (() => browser.handle('status'));
+  const readCompanion = options.getCompanionStatus ?? (() => segno().handle('status'));
+  const turnOnCompanion = options.enableCompanion ?? (() => segno().handle('save-settings', { patch: { enabled: true } }));
+  const checkCua = options.checkComputerUse ?? probeComputerUse;
+  const readAuxiliary = options.auxiliaryStatus ?? auxiliaryStatus;
+  const readPhone = options.phoneStatus ?? phoneStatus;
+  const runInstallEgo = options.installEgo ?? launchEgoInstaller;
+  const home = env.RUBATO_HOME || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato');
+  const decision = path.join(home, 'onboarding.json');
+  let job = null;
+  let running = null;
+
+  function history() {
+    try { return JSON.parse(readFileSync(decision, 'utf8')) ?? {}; }
+    catch { return {}; }
+  }
+
+  function phoneChoice() {
+    const { phone } = history();
+    return phoneChoices.has(phone) ? phone : undefined;
+  }
+
+  function remember(patch) {
+    mkdirSync(home, { recursive: true });
+    const temp = decision + '.' + randomUUID();
+    writeFileSync(temp, JSON.stringify({ ...history(), ...patch }) + '\n', { mode: 0o600 });
+    renameSync(temp, decision);
+  }
+
+  // A stored configuration isn't a test result. Bind successful checks to the
+  // exact ladders, worker choices and connected providers that were exercised.
+  const fingerprint = config => createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  async function auxiliaryStep(ctx) {
+    const config = await readAuxiliary(ctx);
+    const { verified } = history();
+    const tested = Boolean(config.done && verified?.key === fingerprint(config));
+    return { ...config, configured: config.done, done: tested, ...(tested && { verifiedAt: verified.at }) };
+  }
+
+  async function smoke(ctx) {
+    const before = await readAuxiliary(ctx);
+    if (!before.done) return before;
+    const result = await probe(() => (options.smokeAuxiliary ?? smokeAuxiliary)(ctx));
+    const ok = result.dream?.done === true && result.title?.done === true;
+    remember({ verified: ok ? { key: fingerprint(before), at: new Date().toISOString() } : null });
+    const error = result.error ?? (result.dream?.done === true ? 'title-failed' : 'dream-failed');
+    return { ...result, done: ok, ...(!ok && { error }) };
+  }
+
+  async function modelsStatus() {
+    const state = await probe(readAuth);
+    const disabled = readDisabledProviders(env);
+    const ids = new Set((state.providers ?? []).filter(p => p?.state === 'connected' && !p.disabled)
+      .map(p => p.id ?? p.name).filter(id => id && !disabled.has(id)));
+    if (!disabled.has('agy') && (options.agySignedIn ?? agySignedIn)(context)) ids.add('agy');
+    return { done: ids.size > 0, connectedCount: ids.size, connectedProviders: [...ids], ...(state.error && { authError: state.error }) };
+  }
+
+  async function browserStatus() {
+    const state = await readBrowser();
+    const backend = state.effectiveBackend ?? 'aside';
+    const aside = backend === 'aside' ? await (options.probeAside ?? probeAside)(context) : null;
+    const installed = { aside: aside?.done ?? Boolean(state.installed?.aside), ego: Boolean(state.installed?.ego) };
+    const soul = probeBrowserSoul(context);
+    return { backend, installed, soul, asideSupported: state.asideSupported ?? true, egoModel: state.egoModel,
+      done: Boolean(installed[backend] && (backend === 'ego' || soul.ready)),
+      ...(state.configError && { error: 'Check the existing browser settings before installing.' }) };
+  }
+
+  async function companionStatus() {
+    const state = await readCompanion();
+    const enabled = state.settings?.enabled === true;
+    // A deliberate off is a valid existing setup. Absence means a new installation.
+    const preserved = !enabled && Boolean(state.sessionId || (state.home && existsSync(path.join(state.home, 'settings.json'))));
+    return { done: enabled || preserved, enabled, preserved };
+  }
+
+  async function buildStatus(phone = phoneChoice()) {
+    const auth = modelsStatus();
+    const [models, browser, computerUse, segno, auxiliary, mobile] = await Promise.all([
+      auth, probe(browserStatus), probe(() => checkCua(context)), probe(companionStatus),
+      probe(async () => auxiliaryStep({ ...context, connectedProviders: (await auth).connectedProviders })),
+      phone && phone !== 'skip' ? probe(() => readPhone({ ...context, phone })) : phoneStatus({ phone }),
     ]);
+    const steps = { models, browser: { backend: 'aside', installed: { aside: false, ego: false }, ...browser },
+      computerUse, segno, auxiliary, phone: { phone, ...mobile } };
+    const totalCount = Object.keys(steps).length;
+    const completedCount = Object.values(steps).filter(s => s.done).length;
+    return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, job };
+  }
 
-    const connectedProviders = (auth?.providers ?? [])
-      .filter((p) => p?.state === 'connected')
-      .map((p) => p.id ?? p.name)
-      .filter(Boolean);
-    const modelsStep = {
-      done: connectedProviders.length > 0,
-      connectedCount: connectedProviders.length,
-      connectedProviders,
-      ...(authError ? { authError } : {}),
-    };
+  async function configureBrowser(asideOnly = false) {
+    const current = await browserStatus();
+    if (asideOnly && current.backend !== 'aside') throw new OnboardingError('backend', 'The selected browser is ego.');
+    if (current.done || current.error) return current;
+    if (current.backend === 'ego') return runInstallEgo({ platform });
+    if (!current.installed.aside) {
+      const result = await (options.installAside ?? installAside)(context);
+      if (!result.done) return result;
+    }
+    applyBrowserSoul({ ...context, target: 'aside', preserveExisting: true });
+    return browserStatus();
+  }
 
-    const activeBackend = browser?.effectiveBackend ?? 'aside';
-    const browserInstalled = activeBackend === 'ego'
-      ? Boolean(browser?.installed?.ego)
-      : Boolean(browser?.installed?.aside);
-    const browserStep = {
-      done: browserInstalled,
-      backend: activeBackend,
-      asideSupported: Boolean(browser?.asideSupported ?? true),
-      installed: {
-        aside: Boolean(browser?.installed?.aside),
-        ego: Boolean(browser?.installed?.ego),
+  async function execute(phone) {
+    const { steps } = await buildStatus(phone);
+    if (!steps.models.done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
+    if (phoneChoice() !== phone) remember({ phone });
+    const ctx = { ...context, connectedProviders: steps.models.connectedProviders };
+    const work = {
+      computerUse: () => (options.setupComputerUse ?? setupComputerUse)(context),
+      browser: configureBrowser,
+      segno: async () => {
+        if (!(await companionStatus()).done) await turnOnCompanion();
+        return companionStatus();
       },
-      egoModel: browser?.egoModel ?? 'xai/grok-4.7',
-      soul: probeBrowserSoul({ env, harnessDir }),
+      auxiliary: async () => {
+        const configured = await (options.configureAuxiliary ?? configureAuxiliary)(ctx);
+        return configured.done ? smoke(ctx) : configured;
+      },
+      phone: () => (options.setupPhone ?? setupPhone)({ ...context, phone }),
     };
+    const pending = Object.keys(work).filter(key => !steps[key].done && (key === 'auxiliary' || !steps[key].error) && !(key === 'phone' && phone === 'skip'));
+    const plan = pending.length > 0 ? await probe(() => (options.planSetup ?? planSetup)({ ...context, steps, pending })) : null;
+    const order = [...new Set([...(plan?.order ?? []).filter(key => pending.includes(key)), ...pending])];
+    job = { ...job, planner: plan?.model ?? null, order };
+    for (const key of order) {
+      job = { ...job, active: key };
+      const result = await probe(work[key]);
+      job = { ...job, results: { ...job.results, [key]: result } };
+    }
+  }
 
-    const computerUseStep = await Promise.resolve().then(readCua);
-
-    const segnoEnabled = Boolean(
-      companion?.settings?.enabled
-      ?? companion?.items?.some?.((item) => item?.settings?.enabled),
-    );
-    const segnoStep = {
-      done: segnoEnabled,
-      enabled: segnoEnabled,
-    };
-
-    const steps = {
-      models: modelsStep,
-      browser: browserStep,
-      computerUse: computerUseStep,
-      segno: segnoStep,
-    };
-    const ordered = [modelsStep, browserStep, computerUseStep, segnoStep];
-    const completedCount = ordered.filter((s) => s.done).length;
-    const totalCount = ordered.length;
-
-    return {
-      platform,
-      completedCount,
-      totalCount,
-      allDone: completedCount === totalCount,
-      steps,
-    };
+  function start(input) {
+    if (running) throw new OnboardingError('busy', 'Setup is already running.', 409);
+    const phone = input.phone === undefined ? phoneChoice() : input.phone;
+    if (!phoneChoices.has(phone)) throw new OnboardingError('phone-choice', 'Choose android, ios or skip before setup.');
+    job = { running: true, active: 'diagnosis', results: {} };
+    running = execute(phone).catch(error => { job = { ...job, ...failed(error) }; }).finally(() => {
+      job = { ...job, running: false, active: null };
+      running = null;
+    });
+    return running;
   }
 
   return {
     async handle(action, input = {}) {
-      if (action === 'status') {
-        return buildStatus();
+      if (action === 'status') return buildStatus();
+      if (action === 'progress') return { job };
+      if (action === 'start') { start(input); return { job }; }
+      if (action === 'setup') { await start(input); return buildStatus(); }
+      if (action === 'install-aside') return configureBrowser(true);
+      if (action === 'setup-computer-use') return (options.setupComputerUse ?? setupComputerUse)(context);
+      if (action === 'configure-models' || action === 'smoke') {
+        const { connectedProviders } = await modelsStatus();
+        const run = action === 'smoke' ? smoke : options.configureAuxiliary ?? configureAuxiliary;
+        return run({ ...context, connectedProviders });
       }
       if (action === 'install-ego') {
-        const result = await runInstallEgo({ downloadOnly: Boolean(input?.downloadOnly) });
+        const result = await runInstallEgo({ platform, downloadOnly: Boolean(input.downloadOnly) });
         return { ...result, status: await buildStatus() };
       }
       if (action === 'apply-browser-soul') {
-        const scriptPath = path.join(harnessDir, 'scripts', 'apply-browser-soul.mjs');
-        const bundlePath = path.join(harnessDir, 'prompts', 'browser-soul.md');
-        if (!existsSync(scriptPath)) {
-          throw new OnboardingError('browser-soul-script-missing', `말투 지침 적용 스크립트를 찾지 못했습니다: ${scriptPath}`, 500);
-        }
-        const target = typeof input?.target === 'string' && input.target.trim() ? input.target.trim() : 'auto';
-        const childEnv = process.versions.electron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env;
-        const out = spawnSync(
-          process.execPath,
-          [scriptPath, '--target', target, '--source', bundlePath, '--json'],
-          { encoding: 'utf8', timeout: 15_000, env: childEnv, windowsHide: true },
-        );
-        let parsed = null;
-        try { parsed = JSON.parse((out.stdout || '').trim()); } catch { /* ignore */ }
-        if (out.status !== 0 || !parsed?.ok) {
-          const message = parsed?.error || (out.stderr || out.stdout || '말투 지침 적용에 실패했습니다.').trim();
-          throw new OnboardingError('browser-soul-failed', message, 500);
-        }
-        return { ...parsed, status: await buildStatus() };
+        let result;
+        try { result = applyBrowserSoul({ ...context, target: input.target ?? 'auto' }); }
+        catch (error) { throw new OnboardingError('browser-soul-failed', error.message, 500); }
+        return { ...result, status: await buildStatus() };
       }
       if (action === 'enable-segno') {
         await turnOnCompanion();
         return buildStatus();
       }
-      throw new OnboardingError('unknown-action', `Unknown onboarding action: ${action}`, 404);
+      throw new OnboardingError('unknown-action', 'Unknown onboarding action: ' + action, 404);
     },
   };
 }
@@ -291,10 +282,10 @@ export async function handleOnboardingRequest(service, request) {
     try { input = await request.json(); } catch {
       return Response.json({ error: { code: 'bad-request', message: 'Request body must be JSON.' } }, { status: 400 });
     }
-  } else if (request.method === 'GET') {
+  } else if (request.method === 'GET' && ['status', 'progress'].includes(action)) {
     input = Object.fromEntries(new URL(request.url).searchParams);
   } else {
-    return Response.json({ error: { code: 'method', message: 'Use GET or POST.' } }, { status: 405 });
+    return Response.json({ error: { code: 'method', message: 'Use POST for changes.' } }, { status: 405 });
   }
   try {
     return Response.json(await service.handle(action, input));

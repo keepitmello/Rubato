@@ -148,8 +148,9 @@ export function parseTailscaleStatusJson(stdout) {
   const ips = Array.isArray(self?.TailscaleIPs) ? self.TailscaleIPs : [];
   const tailscaleIp = ips.find((ip) => typeof ip === 'string' && IPV4_RE.test(ip)) ?? null;
   const capMap = self?.CapMap;
-  const httpsEnabled =
-    capMap && typeof capMap === 'object' && !Array.isArray(capMap)
+  const httpsEnabled = Array.isArray(parsed.CertDomains) && parsed.CertDomains.includes(dnsName)
+    ? true
+    : capMap && typeof capMap === 'object' && !Array.isArray(capMap)
       ? Object.hasOwn(capMap, 'https')
       : null;
 
@@ -160,6 +161,8 @@ export function parseTailscaleStatusJson(stdout) {
     httpsUrl: dnsName ? `https://${dnsName}` : null,
     tailscaleIp,
     httpsEnabled,
+    // A host can have a DNSName even when MagicDNS is disabled on the tailnet.
+    magicDnsEnabled: parsed.CurrentTailnet?.MagicDNSEnabled ?? null,
   };
 }
 
@@ -168,15 +171,17 @@ export function parseTailscaleStatusJson(stdout) {
  * serve port (default 443) for this host — ignoring unrelated ports like :7443 (calls).
  */
 export function parseTailscaleServeJson(stdout, dnsName = null, servePort = 443) {
+  return { serveReady: Boolean(serveRoot(stdout, dnsName, servePort)) };
+}
+
+function serveRoot(stdout, dnsName, servePort) {
   let parsed;
   try {
     parsed = JSON.parse(stdout);
   } catch {
-    return { serveReady: false };
+    return null;
   }
-  if (!parsed || typeof parsed !== 'object') return { serveReady: false };
-  const web = parsed.Web;
-  if (!web || typeof web !== 'object') return { serveReady: false };
+  if (!parsed || typeof parsed !== 'object') return null;
 
   const suffix = `:${servePort}`;
   const expectedKey =
@@ -184,16 +189,15 @@ export function parseTailscaleServeJson(stdout, dnsName = null, servePort = 443)
       ? `${dnsName.trim().replace(/\.+$/, '').toLowerCase()}${suffix}`
       : null;
 
-  for (const [hostPort, hostConfig] of Object.entries(web)) {
-    const normalized = hostPort.toLowerCase();
-    const portMatches = expectedKey ? normalized === expectedKey : normalized.endsWith(suffix);
-    if (!portMatches) continue;
-    const handlers = hostConfig && typeof hostConfig === 'object' ? hostConfig.Handlers : null;
-    if (handlers && typeof handlers === 'object' && Object.hasOwn(handlers, '/')) {
-      return { serveReady: true };
+  // Desktop can hold a foreground Serve session instead of a persistent --bg route.
+  for (const config of [...Object.values(parsed.Foreground ?? {}), parsed]) {
+    for (const [hostPort, hostConfig] of Object.entries(config?.Web ?? {})) {
+      const normalized = hostPort.toLowerCase();
+      if (expectedKey ? normalized !== expectedKey : !normalized.endsWith(suffix)) continue;
+      return Object.hasOwn(hostConfig?.Handlers ?? {}, '/') ? config : null;
     }
   }
-  return { serveReady: false };
+  return null;
 }
 
 export function classifyTailscaleState({
@@ -201,6 +205,7 @@ export function classifyTailscaleState({
   backendState,
   online,
   dnsName,
+  magicDnsEnabled,
   httpsEnabled,
   serveReady,
 }) {
@@ -208,7 +213,7 @@ export function classifyTailscaleState({
   if (backendState === 'Stopped') return 'stopped';
   if (backendState === 'NeedsMachineAuth') return 'needs-approval';
   if (backendState !== 'Running' || !online) return 'needs-login';
-  if (!dnsName || httpsEnabled === false) return 'needs-https';
+  if (!dnsName || magicDnsEnabled === false || httpsEnabled === false) return 'needs-https';
   if (!serveReady) return 'enabling-serve';
   return 'ready';
 }
@@ -261,7 +266,12 @@ export async function getMobileSetupStatus(options = {}) {
           maxBuffer: 1024 * 1024,
         });
         if (serveRes.ok) {
-          serveReady = parseTailscaleServeJson(serveRes.stdout, parsedStatus.dnsName, servePort).serveReady;
+          const config = serveRoot(serveRes.stdout, parsedStatus.dnsName, servePort);
+          serveReady = Boolean(config);
+          if (serveReady && options.verifyServe && parsedStatus.online && parsedStatus.dnsName &&
+              parsedStatus.magicDnsEnabled !== false && parsedStatus.httpsEnabled !== false) {
+            serveReady = await options.verifyServe(config, parsedStatus.dnsName, servePort);
+          }
         }
       }
     }
@@ -279,6 +289,7 @@ export async function getMobileSetupStatus(options = {}) {
     backendState,
     online,
     dnsName,
+    magicDnsEnabled: parsedStatus?.magicDnsEnabled,
     httpsEnabled,
     serveReady,
   });

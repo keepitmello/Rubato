@@ -1,11 +1,17 @@
 ---
 name: rubato-onboarding
-description: Complete Rubato's 4-step onboarding (models/auth, browser agent, computer use, Segno companion) via CLI, connect an External Companion (Meta Muse, GrokBot, or any MCP agent) without opening Settings, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato, linking an external companion, or connecting a phone on Windows, macOS, or Linux.
+description: Diagnose and finish Rubato setup after the first provider connects (install or update provider tools, Aside, computer use, Segno, Dream and title checks), connect an External Companion (Meta Muse, GrokBot, or any MCP agent) without opening Settings, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato, linking an external companion, or connecting a phone on Windows, macOS, or Linux.
 ---
 
 # Rubato Headless Onboarding
 
-Start with `rubato_control` action `doctor` (CLI: `rubato-control doctor`). Use `show` on the suggested domain for live values and choices, `change` for the operation, then verify. For credentials use `{"$env":"NAME"}` or `{"$file":"/private/file"}`, not literal values. The cross-platform `rubato-onboard` CLI below also handles the four onboarding steps. Memory search is not a separate step.
+Start with `rubato_control` action `show`, domain `onboarding`. Inspect the missing items. After the first provider connects, ask **once** whether to set up this computer only, Android too, or iPhone too. Never install Tailscale or issue a pairing code without a phone opt-in. Run the shared setup, not a series of trips through Settings:
+
+```json
+{"action":"change","domain":"onboarding","operation":"setup","input":{"phone":"skip"}}
+```
+
+Use `android` or `ios` instead of `skip` only for the device the person chose. If a choice is already recorded, omit `phone` to resume without asking again. Inspect `steps` and `job.results` afterward. Handle all possible steps, including verification; interrupt only for sign-in, OS approvals or scanning a QR. Keep manual choices intact. Pass credentials by `{"$env":"NAME"}` or `{"$file":"/private/file"}`, never as literal values.
 
 ## 1. Locate the CLI
 
@@ -23,17 +29,10 @@ Pick the first command that exists on this machine:
 
 All commands below use `<onboard>` as shorthand for whichever command you found.
 
-## 2. Inspect Current Status First
+## 2. First provider
 
-```bash
-<onboard> status --json
-```
+Run `<onboard> status --json`. If no provider is ready, ask which to connect. For Claude Code (`anthropic`), Codex (`openai-codex`), or Antigravity (`antigravity-acp`), check `<onboard> provider-status <id> --json` or show `auth` with `{"tool":"<id>"}`. Install, repair or update as needed using `<onboard> install-provider <id> --json` or the `auth` operation `install-provider` with `{"provider":"<id>"}`. This verifies the installed binary. For Antigravity, run `auth` operation `prepare-agy` and complete Google sign-in through the first-run Antigravity ACP dialog. A CLI version alone is not a login.
 
-The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `steps` (`models`, `browser`, `computerUse`, `segno`), `missing`, `nextActions`, and `paths`. Skip steps whose `done` is already `true`.
-
-## 3. Complete Each Missing Step Headlessly
-
-### Step 1: Models & Provider Auth (`models`)
 - Check providers: `<onboard> auth status --json`
 - **API key** (prefer env var or stdin so secrets stay out of command history):
   ```bash
@@ -45,7 +44,7 @@ The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `
   ```bash
   <onboard> auth set-setup-token --token-env CLAUDE_SETUP_TOKEN --json
   ```
-- **OAuth** (Claude, Codex, Gemini, Antigravity, etc.):
+- **OAuth** (Claude, Codex and other providers that list OAuth):
   Run `<onboard> auth login <provider> oauth --json`. It emits newline-delimited JSON events (`auth_url`, `device_code`, `prompt`, `done`). Give the `auth_url` / `device_code` to the user so they can sign in, and answer any `prompt` by writing `{"id":<id>,"value":"..."}` to stdin.
 - **Optional thinking effort**:
   ```bash
@@ -53,38 +52,18 @@ The JSON output reports `platform`, `completedCount`, `totalCount`, `allDone`, `
   <onboard> set-effort high --model anthropic/claude-opus-5-5 --json
   ```
 
-### Step 2: Browser Agent (`browser`)
-- Both `aside` (Aside, default) and `ego` (ego lite) are supported on macOS and Windows:
-  ```bash
-  <onboard> set-browser --backend ego --json     # or --backend aside
-  <onboard> install-ego --download-only --json
-  ```
-  On Windows for `ego`, run the downloaded `egoliteSetup.exe` silently or launch it for the user, then verify `ego-browser` is on PATH. For `aside`, install Aside for Windows and verify `aside.exe` is in `%LOCALAPPDATA%\Aside\CLI\current` or on PATH, then apply the bundled soul guide:
-  ```bash
-  <onboard> apply-browser-soul --target auto --json
-  ```
+## 3. Run and resume
 
-### Step 3: Computer Use (`computerUse`)
-- Verify `cua-driver status`.
-- **Windows**: install `cua-driver.exe` into `%LOCALAPPDATA%\cua-driver\cua-driver.exe` (or on PATH) and start its daemon.
-- **macOS**: install `CuaDriver.app` in `/Applications` (or `cua-driver` in `~/.local/bin`), start it, and verify `cua-driver permissions status --json` shows both Accessibility and Screen Recording granted (the OS permission toggle is the one step that requires the user's approval).
+`<onboard> setup --phone skip --json` runs the same workflow as the agent tool and the Welcome / Getting started action. Use the person's phone choice as above. Follow the returned next actions, then `<onboard> setup --json` to resume. Only repeat a failed part manually if needed:
 
-### Step 4: Segno Companion (`segno`)
-```bash
-<onboard> enable-segno --json
-```
+- `install-aside` installs the default browser and CLI on both macOS and Windows and fills missing browser instructions. Keep an explicit ego (lite) choice; `install-ego` remains available. Do not overwrite custom instructions.
+- `setup-computer-use` installs and starts Cua Driver and checks permissions. On macOS the person grants Accessibility and Screen Recording.
+- Segno starts on a fresh setup. Respect an existing off switch. Only use `enable-segno` on request.
+- `configure-models` fills missing Dream, title/summary and worker roles. `smoke` uses real models on synthetic data; a saved configuration is not proof of a working model.
 
-## 4. Verify Completion
+## 4. Verify completion
 
-```bash
-<onboard> verify --json
-```
-
-Exits `0` when all 4 steps pass (`1` with remaining items otherwise). To verify a subset (for example when the user wants to skip `computerUse`):
-
-```bash
-<onboard> verify --require models,browser,segno --json
-```
+`<onboard> verify --json` exits 0 when the required checks pass. `--require models,browser,computerUse,segno,auxiliary` checks only the computer. Phone readiness means the private pairing flow is available, **not** that a phone has scanned the QR.
 
 ## 5. Mobile App & Phone Pairing (Android APK / TestFlight + Tailscale)
 

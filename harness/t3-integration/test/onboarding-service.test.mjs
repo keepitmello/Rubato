@@ -7,9 +7,12 @@ import { fileURLToPath } from "node:url";
 import { createOnboardingService, handleOnboardingRequest } from "../src/onboarding/service.mjs";
 import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
-test("onboarding status counts all 4 steps and only sets allDone when 4/4 complete", async () => {
+test("onboarding status requires smoke evidence and a phone decision in addition to the original four steps", async () => {
   let segnoEnabled = false;
   const service = createOnboardingService({
+    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
     platform: "win32",
     getAuthStatus: async () => ({ providers: [{ id: "xai", state: "connected" }] }),
     getBrowserStatus: async () => ({
@@ -25,20 +28,23 @@ test("onboarding status counts all 4 steps and only sets allDone when 4/4 comple
 
   const before = await service.handle("status");
   assert.equal(before.completedCount, 3);
-  assert.equal(before.totalCount, 4);
+  assert.equal(before.totalCount, 6);
   assert.equal(before.allDone, false);
   assert.equal(before.steps.segno.done, false);
   assert.equal("memory" in before.steps, false);
 
   const after = await service.handle("enable-segno");
   assert.equal(after.completedCount, 4);
-  assert.equal(after.totalCount, 4);
-  assert.equal(after.allDone, true);
+  assert.equal(after.totalCount, 6);
+  assert.equal(after.allDone, false);
   assert.equal(after.steps.segno.done, true);
 });
 
 test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown action", async () => {
   const service = createOnboardingService({
+    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
     platform: "darwin",
     getAuthStatus: async () => ({ providers: [] }),
     getBrowserStatus: async () => ({ effectiveBackend: "aside", asideSupported: true, installed: { aside: false, ego: false } }),
@@ -89,6 +95,8 @@ test("apply-browser-soul applies bundled browser-soul.md to Aside profiles with 
   const bundleContent = readFileSync(join(realHarnessDir, "prompts", "browser-soul.md"), "utf8");
 
   const service = createOnboardingService({
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
     platform: "darwin",
     harnessDir: realHarnessDir,
     env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
@@ -126,6 +134,8 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
   const realHarnessDir = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
   const service = createOnboardingService({
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
     platform: "darwin",
     harnessDir: realHarnessDir,
     env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin" },
@@ -148,6 +158,9 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
 
 test("onboarding status preserves authError on models step instead of silently swallowing it", async () => {
   const service = createOnboardingService({
+    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
     platform: "win32",
     getAuthStatus: async () => { throw new Error("rubato auth could not start: spawn /bin/sh ENOENT"); },
     getBrowserStatus: async () => ({ effectiveBackend: "ego", asideSupported: false, installed: { aside: false, ego: false } }),

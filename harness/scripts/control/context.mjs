@@ -27,14 +27,7 @@ async function headless(service, { env, home }) {
     case "schedule": return (await import("../../t3-integration/src/schedule/service.mjs")).createScheduleService({ env });
     case "memory": return (await import("../../t3-integration/src/memory/service.mjs")).createMemoryService({ env });
     case "app": return (await import("../../t3-integration/src/app/service.mjs")).createAppService({ env });
-    case "onboarding": {
-      const { createOnboardingService } = await import("../../t3-integration/src/onboarding/service.mjs");
-      const call = (name, action = "status", input = {}) => async () => (await headless(name, { env, home })).handle(action, input);
-      return createOnboardingService({
-        env, getAuthStatus: call("auth"), getBrowserStatus: call("browser-agent"),
-        getCompanionStatus: call("companion"), enableCompanion: call("companion", "save-settings", { patch: { enabled: true } }),
-      });
-    }
+    case "onboarding": return (await import("../../t3-integration/src/onboarding/service.mjs")).createOnboardingService({ env });
     default: throw new Error("Start Rubato desktop to reach this service.");
   }
 }
@@ -59,7 +52,8 @@ export function createContext(options = {}) {
     }
     // Never follow a redirect carrying the local credential or a sensitive POST body.
     if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(bridge.url)) throw new Error("Invalid local bridge address.");
-    const timeout = AbortSignal.timeout(method === "GET" ? 30_000 : 180_000);
+    const setup = target.pathname.startsWith("/rubato/onboarding/") || target.pathname === "/rubato/auth/install-provider";
+    const timeout = AbortSignal.timeout(method === "GET" ? 30_000 : setup ? 1_800_000 : 180_000);
     const response = await (options.fetch ?? fetch)(bridge.url + path, {
       method, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { authorization: `Bearer ${bridge.token}`, "content-type": "application/json" },

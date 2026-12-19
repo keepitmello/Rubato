@@ -1,13 +1,10 @@
 #!/usr/bin/env node
-// Headless, cross-platform CLI for Rubato onboarding (macOS, Windows, Linux).
-// Designed so another agent in another harness (Claude Code, Codex, Antigravity,
-// Cursor, OpenCode, etc.) can diagnose, configure, and verify all 4 Rubato
-// onboarding steps without touching the GUI.
+// Scriptable first run. All mutations and verification use the same services as Settings.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { listExternalCompanions, mutateExternalCompanion } from "../companion/registry.mjs";
+import { companionEnv, DEFAULT_COMPANION_ID, listExternalCompanions, mutateExternalCompanion } from "../companion/registry.mjs";
 import { createAuthService } from "../t3-integration/src/auth/service.mjs";
 import { createEffortSettings } from "../t3-integration/src/auth/effort.mjs";
 import { createBrowserAgentService } from "../t3-integration/src/browser-agent/service.mjs";
@@ -19,13 +16,14 @@ import {
   packagedRuntimeEnv,
   resolveRuntimePaths,
 } from "../rubato-pi/src/runtime-paths.mjs";
+import { computerUseHint } from "./control/doctor.mjs";
 import { main as runAuthCli } from "./rubato-auth.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HARNESS_DIR = path.resolve(HERE, "..");
 const REPO_OR_BUNDLE_ROOT = path.resolve(HARNESS_DIR, "..");
 
-const VALID_STEPS = new Set(["models", "browser", "computerUse", "segno"]);
+const VALID_STEPS = new Set(["models", "browser", "computerUse", "segno", "auxiliary", "phone"]);
 
 /**
  * When invoked directly from a packaged bundle (`<bundle>/harness/scripts/rubato-onboard.mjs`),
@@ -59,10 +57,9 @@ function cliInvokeHint(platform = process.platform) {
 
 export function buildNextActions(status, { platform = status.platform ?? process.platform } = {}) {
   const cmd = cliInvokeHint(platform);
-  const isWin = platform === "win32";
   const missing = [];
   const nextActions = [];
-  const { models, browser, computerUse, segno } = status.steps;
+  const { models, browser, computerUse, segno, auxiliary, phone } = status.steps;
 
   if (!models.done) {
     missing.push("models");
@@ -72,6 +69,8 @@ export function buildNextActions(status, { platform = status.platform ?? process
         ? `Provider auth failed: ${models.authError}`
         : "No model provider is connected yet.",
       commands: [
+        `${cmd} provider-status <anthropic|openai-codex|antigravity-acp> --json`,
+        `${cmd} install-provider <provider> --json`,
         `${cmd} auth status --json`,
         `${cmd} auth set-key <provider> --key-env <ENV_VAR> --json`,
         `${cmd} auth set-setup-token --token-env CLAUDE_SETUP_TOKEN --json`,
@@ -82,49 +81,13 @@ export function buildNextActions(status, { platform = status.platform ?? process
 
   if (!browser.done) {
     missing.push("browser");
-    const commands = isWin
-      ? [
-          `${cmd} set-browser --backend ego --json`,
-          `${cmd} install-ego --download-only --json`,
-        ]
-      : [
-          `${cmd} set-browser --backend ego --json`,
-          `${cmd} install-ego --download-only --json`,
-        ];
-    nextActions.push({
-      step: "browser",
-      reason: `Active browser backend (${browser.backend}) is not installed.`,
-      commands,
-    });
-  } else if (browser.soul && !browser.soul.applied && browser.backend === "aside") {
-    nextActions.push({
-      step: "browser",
-      optional: true,
-      reason: "Bundled browser-soul.md is not yet applied.",
-      commands: [`${cmd} apply-browser-soul --target auto --json`],
-    });
+    nextActions.push({ step: "browser", reason: browser.error ?? "Set up the selected browser and its instructions.",
+      commands: [cmd + (browser.backend === "ego" ? " install-ego --json" : " install-aside --json")] });
   }
-
   if (!computerUse.done) {
     missing.push("computerUse");
-    const reason = !computerUse.installed
-      ? "cua-driver is not installed."
-      : !computerUse.running
-        ? "cua-driver is installed but its daemon is not running."
-        : "macOS Accessibility / Screen Recording permissions are missing.";
-    const commands = isWin
-      ? [
-          "Install cua-driver into %LOCALAPPDATA%\\cua-driver\\cua-driver.exe (or on PATH) and start its daemon.",
-          "cua-driver status",
-        ]
-      : [
-          "Install CuaDriver.app in /Applications (or cua-driver in ~/.local/bin), start it, and grant Accessibility + Screen Recording permissions.",
-          "cua-driver status",
-          "cua-driver permissions status --json",
-        ];
-    nextActions.push({ step: "computerUse", reason, commands });
+    nextActions.push({ step: "computerUse", reason: computerUseHint(computerUse), commands: [cmd + " setup-computer-use --json"] });
   }
-
   if (!segno.done) {
     missing.push("segno");
     nextActions.push({
@@ -134,6 +97,18 @@ export function buildNextActions(status, { platform = status.platform ?? process
     });
   }
 
+  if (!auxiliary.done) {
+    missing.push("auxiliary");
+    nextActions.push({ step: "auxiliary", reason: "Configure missing model roles and verify Dream and title generation.",
+      commands: [cmd + " configure-models --json", cmd + " smoke --json"] });
+  }
+  if (!phone.done) {
+    missing.push("phone");
+    nextActions.push({ step: "phone", reason: phone.next ?? phone.error,
+      commands: [cmd + " setup --phone " + (phone.phone ?? "<skip|android|ios>") + " --json"] });
+  } else if (phone.canPair) {
+    nextActions.push({ step: "phone", reason: phone.next, commands: ["rubato-control change phone pair"] });
+  }
   return { missing, nextActions };
 }
 
@@ -207,6 +182,8 @@ function formatStatusText(report) {
   lines.push(`  [${s.browser.done ? "x" : " "}] 2. browser      — backend=${s.browser.backend}, ego=${s.browser.installed.ego ? "installed" : "missing"}, aside=${s.browser.installed.aside ? "installed" : "missing"}`);
   lines.push(`  [${s.computerUse.done ? "x" : " "}] 3. computerUse  — installed=${s.computerUse.installed}, running=${s.computerUse.running}, permissions=${s.computerUse.permissionsGranted}`);
   lines.push(`  [${s.segno.done ? "x" : " "}] 4. segno        — enabled=${s.segno.enabled}`);
+  lines.push("  [" + (s.auxiliary.done ? "x" : " ") + "] 5. auxiliary    — " + (s.auxiliary.done ? "Dream and title verified" : "not verified"));
+  lines.push("  [" + (s.phone.done ? "x" : " ") + "] 6. phone        — " + s.phone.state);
   if (report.nextActions.length > 0) {
     lines.push("", "Next actions:");
     for (const item of report.nextActions) {
@@ -221,15 +198,14 @@ function buildGuide(platform = process.platform) {
   const cmd = cliInvokeHint(platform);
   return {
     platform,
-    summary: "Complete Rubato's 5 onboarding steps headlessly without GUI clicks.",
+    summary: "Inspect and finish Rubato onboarding on this computer.",
     workflow: [
-      `1. Inspect current state: ${cmd} status --json`,
-      `2. Connect >=1 model provider: ${cmd} auth set-key <provider> --key-env <VAR> --json  (or set-setup-token / login <provider> oauth --json)`,
-      `   Optional thinking effort: ${cmd} set-effort medium --json`,
-      `3. Browser agent: ${cmd} set-browser --backend ego|aside --json  (+ install-ego --download-only / apply-browser-soul)`,
-      `4. Computer use: ensure cua-driver is installed and running (macOS also needs Accessibility + Screen Recording permissions).`,
-      `5. Segno companion: ${cmd} enable-segno --json`,
-      `6. Verify: ${cmd} verify --json  (exits 0 when complete; supports --require models,browser,segno)`,
+      cmd + " status --json",
+      cmd + " provider-status <anthropic|openai-codex|antigravity-acp> --json; if needed: " + cmd + " install-provider <provider> --json",
+      "Sign in with Rubato auth or Antigravity ACP. Ask once whether to connect Android, iPhone or neither.",
+      cmd + " setup --phone <android|ios|skip> --json — only choose a phone with consent. Sets up Aside by default, computer use, Segno and model checks.",
+      "Complete any OAuth or OS approvals; retry setup. For a requested phone follow phone.next, then issue a private QR with rubato-control change phone pair.",
+      cmd + " verify --json",
     ],
   };
 }
@@ -240,7 +216,12 @@ function usageText(platform = process.platform) {
     `Usage: ${cmd} <command> [options]`,
     "",
     "Commands:",
-    "  status [--json]                                  Show 5-step onboarding status & next actions",
+    "  status [--json]                                  Show live onboarding status & next actions",
+    "  setup --phone skip|android|ios [--json]          Run setup with the user's choice; omit --phone to resume",
+    "  provider-status <provider> [--json]              Check anthropic, openai-codex or antigravity-acp",
+    "  install-provider <provider> [--json]             Install or update the tool and verify it",
+    "  install-aside | setup-computer-use [--json]      Set up browser + instructions or Cua Driver",
+    "  configure-models | smoke [--json]                Fill missing roles or run real Dream and title checks",
     "  verify [--require s1,s2] [--json]                Exit 0 if all (or required) steps pass, 1 otherwise",
     "  guide [--json]                                   Print headless onboarding runbook for agents",
     "  auth <subcommand...> [--json]                    Run rubato-auth (status, set-key, set-setup-token, login, ...)",
@@ -343,7 +324,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   const authSvc = io.authService ?? createAuthService({ env });
   const browserSvc = io.browserService ?? createBrowserAgentService({ platform, env });
-  const companionSvc = io.companionService ?? createCompanionService({ env });
+  const companionSvc = io.companionService ?? createCompanionService({ env: companionEnv(DEFAULT_COMPANION_ID, env) });
   const effortSvc = io.effortService ?? createEffortSettings({ env });
   const onboardingSvc = io.onboardingService ?? createOnboardingService({
     platform,
@@ -370,6 +351,23 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   };
 
   try {
+    if (command === "provider-status" || command === "install-provider") {
+      const result = await authSvc.handle(command, { provider: positionals[0] });
+      if (asJson) reply(result);
+      else stdout.write([result.provider, result.state, result.installedVersion, result.latestVersion].filter(Boolean).join(" · ") + "\n");
+      return 0;
+    }
+    if (command === "setup") {
+      const report = enrichStatus(await onboardingSvc.handle("setup", { phone: flags.phone }));
+      if (asJson) reply(report);
+      else stdout.write(formatStatusText(report));
+      return report.allDone ? 0 : 1;
+    }
+    if (["install-aside", "setup-computer-use", "configure-models", "smoke"].includes(command)) {
+      const result = await onboardingSvc.handle(command);
+      reply(result);
+      return result.done ? 0 : 1;
+    }
     if (command === "status") {
       const report = enrichStatus(await onboardingSvc.handle("status"));
       if (asJson) reply(report);

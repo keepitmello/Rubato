@@ -1,4 +1,13 @@
-import { detectConnectedAuth, readDisabledProviders } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
+import { readDisabledProviders } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
+
+export function computerUseHint(state) {
+  if (state.error) return state.error;
+  if (!state.installed) return "Install cua-driver.";
+  if (!state.running) return "Start cua-driver.";
+  if (state.nextAction === "restart-cua-driver") return "Restart Cua Driver to apply the granted Screen Recording permission.";
+  if (state.nextAction === "check-cua-permissions") return "Check Cua Driver permissions and try again.";
+  return "Grant Accessibility and Screen Recording in macOS and retry.";
+}
 
 // Health probes don't call a provider, start an MCP process, execute a scheduled
 // task, or issue a new pairing link. Keep private prompts and task bodies out.
@@ -10,22 +19,23 @@ export async function doctor(ctx, domains) {
     checks[name] = { status: ready === null ? "unavailable" : ready ? "ready" : "attention", ...details };
     if (!ready) nextActions.push({ check: name, reason, action: operation ? "change" : "show", domain, ...(operation ? { operation } : {}) });
   }
+  const onboarding = show("onboarding");
   const probes = {
     onboarding: async () => {
-      const { values: { steps } } = await show("onboarding");
+      const { values: { steps } } = await onboarding;
       const { models, browser, computerUse } = steps;
       // The auth CLI reports provider accounts; AGY uses T3's profile registry instead.
       const disabled = readDisabledProviders(ctx.env);
       const connected = new Set(models.connectedProviders.filter(id => !disabled.has(id)));
-      if (detectConnectedAuth(ctx.env).all.has("agy")) connected.add("agy");
+      if (steps.auxiliary) record("auxiliary", steps.auxiliary.done, { configured: steps.auxiliary.configured }, "onboarding",
+        "Configure missing models and verify Dream and titles. Ask for the phone choice before setup.");
       record("models", connected.size > 0, { connectedProviders: [...connected], disabled: [...disabled] }, "auth",
         models.authError ? "Provider status failed. Inspect auth." : models.connectedProviders.length
           ? "Enable a connected provider or connect another." : "Connect a provider using one of its advertised methods.");
       record("browser", browser.done, { backend: browser.backend, installed: browser.installed }, "browser",
         `Install ${browser.backend} or choose an installed backend.`);
       record("computerUse", computerUse.done, computerUse, "onboarding",
-        !computerUse.installed ? "Install cua-driver." : !computerUse.running ? "Start cua-driver." :
-          "Grant Accessibility and Screen Recording in macOS and retry.");
+        computerUseHint(computerUse), computerUse.nextAction === "restart-cua-driver" ? "setup-computer-use" : undefined);
     },
     memory: async () => {
       const { values: state } = await show("memory");
@@ -35,6 +45,11 @@ export async function doctor(ctx, domains) {
           "Check the configured search credentials or select an available search route.");
     },
     phone: async () => {
+      const phone = (await onboarding).values.steps.phone;
+      if (phone) {
+        record("phone", phone.done, { state: phone.state }, "onboarding", phone.next ?? "Inspect phone setup.");
+        return;
+      }
       const { values: { tailscale, apk, testflightUrl }, next } = await show("phone");
       record("phone", tailscale.state === "ready",
         { tailscale: tailscale.state, androidDownload: Boolean(apk?.downloadUrl), testflight: Boolean(testflightUrl) },

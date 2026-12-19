@@ -1,7 +1,6 @@
 // Settings > Models > Computer use: server half for platform/installation status of the isolated
 // Cua Driver worker. Model and effort selection live in Settings > Models > Agent allocation
 // (workerMain / workerLight).
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -10,19 +9,24 @@ import {
   readComputerUseSettings,
 } from '../../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
 
-function hasExecutable(name, { platform = process.platform, env = process.env } = {}) {
+export const CUA_APP = '/Applications/CuaDriver.app';
+export const CUA_APP_BIN = `${CUA_APP}/Contents/MacOS/cua-driver`;
+
+export function resolveCuaDriverBin({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
   const home = env.HOME ?? env.USERPROFILE ?? homedir();
-  if (platform !== 'win32') {
-    const localBin = path.join(home, '.local', 'bin', name);
-    if (existsSync(localBin)) return true;
-  } else {
+  if (platform === 'darwin' && exists(CUA_APP_BIN)) return CUA_APP_BIN;
+  const win = platform === 'win32';
+  const dirs = [env.CUA_DRIVER_RS_INSTALL_DIR, env.CUA_DRIVER_BIN_DIR];
+  if (win) {
     const localAppData = env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local');
-    if (existsSync(path.join(localAppData, 'cua-driver', `${name}.exe`))) return true;
-    if (existsSync(path.join(home, '.local', 'bin', `${name}.exe`))) return true;
+    dirs.push(
+      path.join(localAppData, 'Programs', 'Cua', 'cua-driver', 'bin'),
+      path.join(env.CUA_DRIVER_RS_HOME ?? path.join(home, '.cua-driver'), 'packages', 'current'),
+      path.join(localAppData, 'cua-driver'),
+    );
   }
-  const checker = platform === 'win32' ? 'where' : 'which';
-  const result = spawnSync(checker, [name], { stdio: 'ignore', timeout: 3_000, env, windowsHide: true });
-  return result.status === 0;
+  dirs.push(path.join(home, '.local', 'bin'), ...(env.PATH ?? env.Path ?? '').split(win ? ';' : ':'));
+  return dirs.filter(Boolean).map(dir => path.join(dir, win ? 'cua-driver.exe' : 'cua-driver')).find(exists);
 }
 
 export function anonymousDiagnostics(input, usage, platform) {
@@ -47,9 +51,7 @@ export function createComputerUseService({
   detectInstalled,
 } = {}) {
   const probeInstalled = detectInstalled ?? (() => ({
-    cuaDriver: platform === 'darwin'
-      ? (existsSync('/Applications/CuaDriver.app') || hasExecutable('cua-driver', { platform, env }))
-      : hasExecutable('cua-driver', { platform, env }),
+    cuaDriver: Boolean(resolveCuaDriverBin({ platform, env })),
   }));
 
   function buildStatus(settings) {

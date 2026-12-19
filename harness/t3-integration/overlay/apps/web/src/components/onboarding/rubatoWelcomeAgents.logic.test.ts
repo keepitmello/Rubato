@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderStatus } from "../../state/rubatoAuth";
-import { rubatoAgentState, rubatoAgyRowState, splitWelcomeAgents } from "./rubatoWelcomeAgents.logic";
+import { rubatoAgentState, rubatoAgyRowState, splitWelcomeAgents, welcomeToolAction } from "./rubatoWelcomeAgents.logic";
 
 const provider = (overrides: Partial<ProviderStatus>): ProviderStatus => ({
   id: "anthropic",
@@ -20,6 +20,17 @@ describe("first-run agents read Rubato's sign-ins", () => {
     expect(rubatoAgentState(provider({ state: "absent" }), false)).toBe("absent");
     expect(rubatoAgentState(null, true)).toBe("checking");
     expect(rubatoAgentState(null, false)).toBe("absent");
+  });
+
+  it("offers installation, update or a read-only retry independently of login readiness", () => {
+    const tool = { supported: true, provider: "openai-codex", binaryPath: null, installedVersion: null, latestVersion: null };
+    expect(welcomeToolAction(undefined)).toBeNull();
+    expect(welcomeToolAction({ ...tool, state: "missing" })).toBe("install");
+    expect(welcomeToolAction({ ...tool, state: "broken" })).toBe("install");
+    expect(welcomeToolAction({ ...tool, state: "outdated" })).toBe("update");
+    expect(welcomeToolAction({ ...tool, state: "unknown" })).toBe("check");
+    expect(welcomeToolAction({ ...tool, state: "current" })).toBeNull();
+    expect(welcomeToolAction({ ...tool, state: "missing", supported: false })).toBeNull();
   });
 
   it("counts Antigravity ready once any Google login is", () => {

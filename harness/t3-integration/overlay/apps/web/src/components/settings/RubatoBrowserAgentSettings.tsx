@@ -1,5 +1,4 @@
-// Settings > General > Browser agent: choose between Aside (macOS) and ego (lite)
-// (macOS + Windows). Browser & Computer use models are configured in Settings > Models.
+// Settings > Browser: Aside by default, ego (lite) on request.
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -96,11 +95,7 @@ export function RubatoBrowserAgentSettingsSection({
     <>
       <SettingsRow
         title="Backend"
-        description={
-          status.asideSupported
-            ? "Aside uses its built-in AI browser; ego (lite) runs a lightweight local worker with no extra account."
-            : "ego (lite) is used on Windows. Aside is only available on macOS."
-        }
+        description="Aside uses its built-in AI browser; ego (lite) runs a lightweight local worker with no extra account."
         control={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -108,15 +103,10 @@ export function RubatoBrowserAgentSettingsSection({
               size="sm"
               variant={activeBackend === "aside" ? "default" : "outline"}
               disabled={asideDisabled}
-              title={!status.asideSupported ? "Aside is only available on macOS" : undefined}
               onClick={() => void applyUpdate({ backend: "aside" })}
             >
               <span>Aside</span>
-              {!status.asideSupported ? (
-                <Badge variant="secondary" className="ml-1.5 text-[10px]">
-                  macOS only
-                </Badge>
-              ) : status.installed.aside ? (
+              {status.installed.aside ? (
                 <Badge variant="secondary" className="ml-1.5 text-[10px]">
                   Installed
                 </Badge>

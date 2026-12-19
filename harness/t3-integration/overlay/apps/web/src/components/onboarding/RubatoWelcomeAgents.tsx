@@ -4,22 +4,24 @@
 // Settings > Providers and sign in through the same flow.
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
 import { agyAccounts } from "@t3tools/shared/rubatoAgyAccounts";
 import { CheckIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
 import * as Option from "effect/Option";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { serverEnvironment } from "../../state/server";
 import { usePreparedConnection } from "../../state/session";
-import { rubatoAuth, type AuthStatus, type LoginJob, type LoginMethod, type ProviderStatus } from "../../state/rubatoAuth";
+import { rubatoAuth, type AuthStatus, type LoginJob, type LoginMethod, type ProviderStatus, type ProviderToolStatus } from "../../state/rubatoAuth";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
-import { LoginFlow, METHOD_LABEL } from "../settings/RubatoProvidersSettings";
+import { AntigravityConnectDialog, LoginFlow, METHOD_LABEL } from "../settings/RubatoProvidersSettings";
 import { ANTIGRAVITY_ACP_NAV_ID, COMPANY, DISPLAY_NAME, displayRank } from "../settings/rubatoProviderNames";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import {
+  PRIMARY_AGENT_IDS,
+  welcomeToolAction,
   rubatoAgentState,
   rubatoAgyRowState,
   splitWelcomeAgents,
@@ -90,10 +92,10 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
   const loading = status === null;
 
   const instances = serverConfig?.settings?.providerInstances;
-  const agyState = useMemo(() => {
+  const agy = useMemo(() => {
     const entries = Object.entries(instances ?? {}).filter(([, instance]) => instance?.driver === "antigravity");
     const live = new Map<string, ServerProvider>((providers ?? []).map((provider) => [provider.instanceId, provider]));
-    return rubatoAgyRowState(agyAccounts(entries, live));
+    return { entries, live, state: rubatoAgyRowState(agyAccounts(entries, live)) };
   }, [providers, instances]);
 
   const listed = status?.providers ?? [];
@@ -103,10 +105,12 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
     ...(["anthropic", "openai-codex"] as const)
       .filter((id) => !listed.some((provider) => provider.id === id))
       .map((id) => agentOf(id, id, rubatoAgentState(null, loading), null)),
-    agentOf(ANTIGRAVITY_ACP_NAV_ID, "Antigravity ACP", agyState, null),
+    agentOf(ANTIGRAVITY_ACP_NAV_ID, "Antigravity ACP", agy.state, null),
   ].toSorted((a, b) => displayRank(a.id) - displayRank(b.id));
   return {
     agents,
+    agy,
+    connected,
     ready: agents.some((agent) => agent.state === "ready"),
     reload,
     statusError: status === null && attempt >= 2 ? statusError : null,
@@ -129,6 +133,24 @@ export function RubatoWelcomeAgents({
   const [job, setJob] = useState<LoginJob | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [agyOpen, setAgyOpen] = useState(false);
+  const [tools, setTools] = useState<Record<string, ProviderToolStatus>>({});
+  const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  const msg = (en: string, ko: string) => language === "ko" ? ko : en;
+
+  useEffect(() => {
+    setTools({});
+    if (!agents.connected) return;
+    let active = true;
+    for (const id of PRIMARY_AGENT_IDS) {
+      void rubatoAuth.providerStatus(environmentId, id).then((tool) => {
+        if (active) setTools((previous) => ({ ...previous, [id]: tool }));
+      }).catch(() => {
+        // Keep direct login available even if the server cannot inspect the local CLI.
+      });
+    }
+    return () => { active = false; };
+  }, [agents.connected, environmentId]);
 
   const fail = (title: string, error: unknown) =>
     toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
@@ -153,6 +175,32 @@ export function RubatoWelcomeAgents({
     }
   };
 
+  const prepare = async (agent: RubatoWelcomeAgent, signIn: boolean, checkOnly: boolean) => {
+    setBusy(agent.id);
+    try {
+      const tool = checkOnly
+        ? await rubatoAuth.providerStatus(environmentId, agent.id)
+        : await rubatoAuth.installProvider(environmentId, agent.id);
+      setTools((previous) => ({ ...previous, [agent.id]: tool }));
+      if (checkOnly) {
+        if (tool.state === "unknown") {
+          toastManager.add({ type: "error", title: msg("Could not check for updates", "업데이트를 확인하지 못했어") });
+        }
+      } else if (!signIn) {
+        toastManager.add({ type: "success", title: `${agent.name} ${tool.installedVersion}` });
+      } else if (agent.id === ANTIGRAVITY_ACP_NAV_ID) {
+        setAgyOpen(true);
+      } else {
+        await start(agent, "oauth");
+      }
+    } catch (error) {
+      fail(checkOnly ? msg("Could not check for updates", "업데이트를 확인하지 못했어")
+        : msg(`Could not install ${agent.name}`, `${agent.name} 설치 실패`), error);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const action = (agent: RubatoWelcomeAgent) => {
     if (agent.state === "ready") {
       return (
@@ -162,37 +210,33 @@ export function RubatoWelcomeAgents({
         </span>
       );
     }
-    if (agent.state === "checking") return <span className="text-xs text-muted-foreground">Checking…</span>;
+    if (agent.state === "checking" && agent.id !== ANTIGRAVITY_ACP_NAV_ID) return <span className="text-xs text-muted-foreground">Checking…</span>;
     if (agent.state === "off" && agent.provider) {
       return (
-        <Button size="xs" variant="outline" disabled={busy === agent.id} onClick={() => void turnOn(agent)}>
+        <Button size="xs" variant="outline" disabled={busy !== null || job !== null} onClick={() => void turnOn(agent)}>
           Turn on
         </Button>
       );
     }
     const methods = agent.provider?.methods ?? [];
-    // Antigravity's Google logins are added and signed in on Settings > Providers.
-    if (methods.length === 0) {
+    if (agent.id === ANTIGRAVITY_ACP_NAV_ID) {
       return (
-        <Button
-          size="xs"
-          variant="outline"
-          render={<Link to="/settings/providers" hash={ANTIGRAVITY_ACP_NAV_ID} />}
-        >
+        <Button size="xs" variant="outline" disabled={!agents.connected || busy !== null || job !== null} onClick={() => setAgyOpen(true)}>
           Set up
         </Button>
       );
     }
+    if (!methods.length) return null;
     if (methods.length === 1) {
       return (
-        <Button size="xs" variant="outline" disabled={job !== null} onClick={() => void start(agent, methods[0]!)}>
+        <Button size="xs" variant="outline" disabled={job !== null || busy !== null} onClick={() => void start(agent, methods[0]!)}>
           Set up
         </Button>
       );
     }
     return (
       <Menu>
-        <MenuTrigger render={<Button size="xs" variant="outline" disabled={job !== null} />}>
+        <MenuTrigger render={<Button size="xs" variant="outline" disabled={job !== null || busy !== null} />}>
           Set up
           <ChevronDownIcon className="size-3.5" />
         </MenuTrigger>
@@ -209,7 +253,16 @@ export function RubatoWelcomeAgents({
 
   const row = (agent: RubatoWelcomeAgent, compact = false) => {
     const Icon = iconForProviderModel("rubato-pi" as never, { slug: agent.iconSlug });
-    const detail = compact ? undefined : DETAIL[agent.state];
+    const tool = tools[agent.id];
+    const offer = agent.state === "checking" && agent.id !== ANTIGRAVITY_ACP_NAV_ID ? null : welcomeToolAction(tool);
+    const signIn = agent.state !== "ready" && agent.state !== "off" &&
+      (agent.id === ANTIGRAVITY_ACP_NAV_ID || agent.provider?.methods.includes("oauth") === true);
+    const detail = compact ? undefined : offer === "update"
+      ? `${tool?.installedVersion} → ${tool?.latestVersion}`
+      : DETAIL[agent.state];
+    const installLabel = offer === "check" ? msg("Check for updates", "업데이트 확인")
+      : offer === "update" ? (signIn ? msg("Update and sign in", "업데이트 후 로그인") : msg("Update", "업데이트"))
+      : signIn ? msg("Install and sign in", "설치 후 로그인") : msg("Install", "설치");
     return (
       <div key={agent.id}>
         <div className={compact ? "flex min-h-9 items-center gap-3" : "flex min-h-10 items-center gap-3 py-1"}>
@@ -223,7 +276,16 @@ export function RubatoWelcomeAgents({
             </span>
             {detail ? <p className="text-xs leading-relaxed text-muted-foreground">{detail}</p> : null}
           </div>
-          <div className="shrink-0">{action(agent)}</div>
+          <div className="flex max-w-[60%] flex-wrap items-center justify-end gap-1.5">
+            {action(agent)}
+            {offer ? (
+              <Button size="xs" variant={signIn && offer !== "check" ? "default" : "outline"}
+                disabled={busy !== null || job !== null}
+                onClick={() => void prepare(agent, signIn, offer === "check")}>
+                {busy === agent.id ? msg("Working…", "준비 중…") : installLabel}
+              </Button>
+            ) : null}
+          </div>
         </div>
         {job && job.provider === agent.id ? (
           <LoginFlow
@@ -247,6 +309,18 @@ export function RubatoWelcomeAgents({
   const { shown, more } = splitWelcomeAgents(agents.agents);
   return (
     <>
+      {agyOpen ? (
+        <AntigravityConnectDialog
+          environmentId={environmentId}
+          entries={agents.agy.entries}
+          liveById={agents.agy.live}
+          onClose={() => setAgyOpen(false)}
+          onConnected={() => {
+            setAgyOpen(false);
+            void agents.reload();
+          }}
+        />
+      ) : null}
       {agents.statusError ? (
         <div className="mb-2 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
           <span>Could not reach Rubato auth service: {agents.statusError}</span>
