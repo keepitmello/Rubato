@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
-import { ContextNotesController } from "../../src/context-notes/controller.mjs";
+import { ContextNotesController, IN_FLIGHT_CONTEXT_USAGE } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { messageText } from "../../src/context-notes/protocol.mjs";
 import { BYTE_NUDGE_TEXT } from "../../src/context-notes/reminder.mjs";
@@ -21,6 +21,31 @@ function setup(t) {
   return { ...f, c };
 }
 const prepare = (f) => f.c.prepareContext({ messages: f.build().messages }, f.ctx).messages;
+
+for (const api of ["rubato-ordinary-acp", "rubato-companion-acp", "rubato-scheduled-acp-test"]) {
+  test(`${api}: delivered clips stay in history and token usage but do not force a new window`, async t => {
+    const f = setup(t);
+    f.ctx.model = { api, provider: "agy", id: "gemini", contextWindow: 1048576 };
+    f.ctx.getContextUsage = () => ({ tokens: 378746 });
+    f.addMessage("assistant", "Reviewed the three clips.");
+    const media = image(8 * 1024 * 1024);
+    for (let i = 0; i < 3; i++) f.addMessage("toolResult", [media], { toolCallId: `clip-${i}`, toolName: "read" });
+    f.manager[IN_FLIGHT_CONTEXT_USAGE] = () => ({ deltaTokens: 500, deltaBytes: REQUEST_BYTE_LIMIT });
+    prepare(f);
+    assert.equal(f.c.usage().tokens, 379246);
+    delete f.manager[IN_FLIGHT_CONTEXT_USAGE];
+    await f.c.turnEnd({}, f.ctx);
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.c.window.number, 0);
+    f.addMessage("user", "What happened in the second clip?");
+    const next = prepare(f);
+    assert.equal(next.filter(m => m.role === "toolResult" && m.content[0].data === media.data).length, 3);
+    assert.ok(!next.some(m => messageText(m) === BYTE_NUDGE_TEXT));
+    assert.ok(f.c.usage().requestBytes < REQUEST_BYTE_WARNING);
+    f.addMessage("user", [media, media, media]);
+    assert.throws(() => prepare(f), new RegExp(REQUEST_BYTE_REFUSAL));
+  });
+}
 
 test("image additions and text growth preserve every previously prepared block, including beyond the old image cap", (t) => {
   const f = setup(t);

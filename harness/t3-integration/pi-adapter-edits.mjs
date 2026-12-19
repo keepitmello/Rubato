@@ -1,3 +1,5 @@
+import { REQUEST_BYTE_REFUSAL } from '../rubato-pi/src/context-notes/request-budget.mjs';
+
 // The Rubato provider runs on upstream's Pi adapter. Pi and Rubato speak the same
 // RPC protocol: every Rubato session is a `rubato-pi --mode rpc` worker behind the
 // shared engine (harness/pi-server), so upstream's mapping of Pi events onto the V2
@@ -351,6 +353,23 @@ export const piAdapterEdits = {
       '  // Rubato: pi-adapter-edits.mjs stamps assistant_message phase at message_end so',
       '  // settled answers stay outside "Worked for" when a wake continues the same run.',
       '  describe("assistant message phase tagging", () => {',
+      '    it.effect("a byte refusal is terminal only if the same turn does not recover", () =>',
+      '      Effect.gen(function* () {',
+      '        const { fake, thread } = yield* openPi();',
+      '        for (const recovered of [true, false]) {',
+      '          const turn = yield* thread.startTurn("Read clips", { modelSelection: sel("default") });',
+      '          const prompt = yield* fake.takeRequest("prompt");',
+      '          yield* fake.emit({ type: "response", id: prompt["id"], command: "prompt", success: true });',
+      '          yield* fake.emit({ type: "agent_start" });',
+      '          yield* fake.emit({ type: "message_end", message: { role: "assistant", stopReason: "error",',
+      `            errorMessage: "${REQUEST_BYTE_REFUSAL} oversized request", content: [] } });`,
+      '          if (recovered) yield* fake.emit(pi.assistantEnd("Continued after recovery"));',
+      '          fake.queueState({ isStreaming: false, isCompacting: false, pendingMessageCount: 0 });',
+      '          yield* fake.emit({ type: "agent_settled" });',
+      '          assert.equal((yield* turn.awaitTerminal()).status, recovered ? "completed" : "failed");',
+      '        }',
+      '      }).pipe(Effect.scoped, Effect.provide(layerTest)),',
+      '    );',
       '    it.effect("tags AGY commentary vs final_answer and keeps both answers when a wake follows in the same turn", () =>',
       '      Effect.gen(function* () {',
       '        const { fake, harness, thread } = yield* openPi();',
@@ -789,6 +808,9 @@ export const piAdapterEdits = {
         '            if (recordString(message, "role") !== "assistant") return;',
         '            yield* applyAssistantMessagePhases(turn, message);',
         '            yield* completeOpenStreamItems(turn);',
+        '            // A local byte refusal can recover inside this turn without Pi auto_retry_end.',
+        `            if (turn.failure?.message.startsWith("${REQUEST_BYTE_REFUSAL}") &&`,
+        '                recordString(message, "stopReason") === "stop") turn.failure = null;',
         '',
       ].join('\n'),
       'replace',

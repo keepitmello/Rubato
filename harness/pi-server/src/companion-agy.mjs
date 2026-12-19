@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { AGY_GEMINI_MODEL, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { assertRequestWireBytes, usesAcpHistory } from '../../rubato-pi/src/context-notes/request-budget.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
 import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provider/agyPrompt.mjs';
@@ -47,7 +48,7 @@ export function isAgyModel(model) {
   const api = typeof model.api === 'string' ? model.api : '';
   return provider === 'agy' || provider === 'rubato-agy-cli' || provider === 'rubato-agy-profile'
     || provider.startsWith(COMPANION_AGY_PROVIDER)
-    || api === 'rubato-ordinary-acp' || api === COMPANION_AGY_PROVIDER || api.startsWith('rubato-scheduled-acp-');
+    || usesAcpHistory(api);
 }
 /** Compaction marker written by `appendFreshCompanionWindow` on fresh-context model switches. */
 export const FRESH_COMPANION_WINDOW_SOURCE = 'new-window';
@@ -1778,6 +1779,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             } else if (requestedEffort && typeof connection.setEffort === 'function') {
               await connection.setEffort(requestedEffort);
             }
+            // Reconnects and forks can select a different prompt than the local tail.
+            // Check the actual blocks before marking this input as submitted.
+            assertRequestWireBytes({ sessionId: connection.sessionId, prompt });
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
             const { forkMessageId: _prevForkMessageId, ...pendingState } = state;

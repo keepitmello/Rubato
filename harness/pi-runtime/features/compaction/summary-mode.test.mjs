@@ -96,6 +96,20 @@ function assistant(text = "done") {
   };
 }
 
+test("ACP final usage includes its own tool results, but not subsequent input or unrelated results", () => {
+  const reply = assistant();
+  reply.content = [{ type: "toolCall", name: "read", id: "video", arguments: {} }];
+  const clip = { role: "toolResult", toolCallId: "video", content: Array(100).fill({ type: "image" }) };
+  const next = { role: "user", content: "continue" };
+  for (const api of ["rubato-ordinary-acp", "rubato-companion-acp", "rubato-scheduled-acp-test"]) {
+    const answer = { ...reply, api };
+    const estimate = stockCompaction.estimateContextTokens([answer, clip, next]);
+    assert.equal(estimate.tokens, reply.usage.totalTokens + stockCompaction.estimateTokens(next));
+    assert.ok(stockCompaction.estimateContextTokens([answer, { ...clip, toolCallId: "other" }]).trailingTokens > 0);
+  }
+  assert.ok(stockCompaction.estimateContextTokens([reply, clip]).trailingTokens > 0);
+});
+
 function complete(message) {
   const stream = new AssistantMessageEventStream();
   stream.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });

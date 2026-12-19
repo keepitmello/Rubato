@@ -9,7 +9,7 @@ import { contextNotesConfig, contextStrategy, windowBudget } from "./config.mjs"
 import { assertEngineParts, registerSessionGate } from "./engine-gate.mjs";
 import { ContextNotesStore, databasePath } from "./store.mjs";
 import { messageListBytes, requestByteSize, REQUEST_BYTE_WARNING, REQUEST_BYTE_CHECKPOINT, REQUEST_BYTE_LIMIT,
-  REQUEST_BYTE_REFUSAL } from "./request-budget.mjs";
+  REQUEST_BYTE_REFUSAL, usesAcpHistory } from "./request-budget.mjs";
 import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, initialWindow, nextWindow,
   branchWindow, decodeBootstrap, encodeBootstrap, isWindowCompaction, lastUserId, messageText, notePath } from "./protocol.mjs";
 
@@ -345,7 +345,13 @@ export class ContextNotesController {
     const toolDefinitions = JSON.stringify(tools);
     const systemPrompt = this.ctx.getSystemPrompt?.() ?? "";
     const fixedBytes = requestByteSize([], systemPrompt, tools);
-    const requestBytes = fixedBytes + messageListBytes(messages);
+    // ACP keeps the conversation remotely. Already delivered tool results (including
+    // live-steered video frames) cost context tokens, not bytes on the next prompt.
+    // Bound the pending user tail here; the provider checks its final selection too.
+    const acp = usesAcpHistory(this.ctx.model?.api);
+    const pending = acp ? messages.slice(1 + messages.findLastIndex(m =>
+      m.role === "assistant" || m.role === "toolResult")) : messages;
+    const requestBytes = fixedBytes + messageListBytes(pending);
     const estimated = estimate(messages, systemPrompt + toolDefinitions);
     const live = Number(this.ctx.getContextUsage?.()?.tokens);
     const sampled = Number.isFinite(live) && live > 0 ? live : 0;
@@ -369,7 +375,7 @@ export class ContextNotesController {
       tokens,
       estimated: estimated + deltaTokens,
       ...budget,
-      requestBytes: requestBytes + deltaBytes,
+      requestBytes: requestBytes + (acp ? 0 : deltaBytes),
       fixedBytes,
       remaining: Math.max(0, (budget.target ?? budget.full) - tokens),
       sampled: baseSampled > 0,

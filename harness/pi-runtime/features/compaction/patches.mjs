@@ -50,7 +50,8 @@ function replaceConstTemplate(source, constName, nextBody, label) {
 }
 
 const GUIDANCE_IMPORT = 'import { COMPACTION_BRIEFING_GUIDANCE } from "../../rubato-features/compaction/guidance.mjs";';
-const THRESHOLD_IMPORT = 'import { resolveClientCompactionThresholdRatio } from "../../rubato-features/compaction/threshold.mjs";';
+const THRESHOLD_IMPORT = `import { resolveClientCompactionThresholdRatio } from "../../rubato-features/compaction/threshold.mjs";
+import { usesAcpHistory } from "../../rubato-features/compaction/request-budget.mjs";`;
 const PARAMS_IMPORT = 'import { applyAnthropicServerCompactionParams } from "../rubato-features/compaction/anthropic-server-compaction-wire.mjs";';
 const CLAUDE_IDENTITY_IMPORT = 'import { claudeCodeBillingHeader, resolveClaudeCodeVersion, scheduleClaudeCodeAutoUpdate } from "../rubato-features/compaction/claude-code-identity.mjs";';
 
@@ -61,6 +62,23 @@ export function patchCompactionPromptsAndThreshold(source) {
     'import { computeFileLists, createFileOps, extractFileOpsFromMessage, formatFileOperations, SUMMARIZATION_SYSTEM_PROMPT, serializeConversation, } from "./utils.js";',
     'import { computeFileLists, createFileOps, extractFileOpsFromMessage, formatFileOperations, SUMMARIZATION_SYSTEM_PROMPT, serializeConversation, } from "./utils.js";\n' + GUIDANCE_IMPORT + "\n" + THRESHOLD_IMPORT,
     "compaction-imports",
+  );
+  // Pi journals provider-executed results after the assistant message even though
+  // ACP's final usage already includes them. Keep estimating unpaired/new inputs.
+  next = replaceOnce(
+    next,
+    `    let trailingTokens = 0;
+    for (let i = usageInfo.index + 1; i < messages.length; i++) {
+        trailingTokens += estimateTokens(messages[i]);`,
+    `    let trailingTokens = 0;
+    const reply = messages[usageInfo.index];
+    const counted = usesAcpHistory(reply.api) && usageTokens > 0
+        ? new Set(reply.content.filter(b => b.type === "toolCall" && b.id).map(b => b.id))
+        : null;
+    for (let i = usageInfo.index + 1; i < messages.length; i++) {
+        if (messages[i].role === "toolResult" && counted?.delete(messages[i].toolCallId)) continue;
+        trailingTokens += estimateTokens(messages[i]);`,
+    "acp-final-usage",
   );
   next = replaceConstTemplate(
     next,

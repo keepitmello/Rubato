@@ -7,6 +7,12 @@ export const REQUEST_BYTE_LIMIT = 28 * 1024 * 1024;
 export const REQUEST_WIRE_BYTE_LIMIT = 30 * 1024 * 1024;
 export const REQUEST_BYTE_REFUSAL = "rubato:request-byte-limit:";
 
+// These routes run tools inside a provider-owned turn and report usage after it.
+export function usesAcpHistory(api) {
+  return api === "rubato-ordinary-acp" || api === "rubato-companion-acp" ||
+    (typeof api === "string" && api.startsWith("rubato-scheduled-acp-"));
+}
+
 // Every model call measures its request several times, and serializing a long conversation with
 // images for each held the engine's one thread for every conversation. Content parts are shared
 // between a stored message and the annotated copies a request is built from, and a complete part
