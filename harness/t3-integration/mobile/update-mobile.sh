@@ -37,9 +37,7 @@ trap 'rm -rf "$work"' EXIT
 # The integration as committed, as build-ios.sh takes it; RUBATO_MOBILE_WORKTREE=1 sends the working tree.
 source_dir="$INTEGRATION"
 if [ "${RUBATO_MOBILE_WORKTREE:-}" != 1 ]; then
-  source_dir="$work/integration"; mkdir -p "$source_dir"
-  prefix="$(git -C "$INTEGRATION" rev-parse --show-prefix | sed 's#/$##')"
-  git -C "$(git -C "$INTEGRATION" rev-parse --show-toplevel)" archive "HEAD:$prefix" | tar -x -C "$source_dir"
+  source_dir="$(node "$HERE/../packaging/committed-integration.mjs" "$work")"
 fi
 # This tree is built from the pin and the integration alone, like the desktop's (install-gui.sh): a
 # file changed outside the overlay is moved aside and the pin checked out again, never a reason to stop.

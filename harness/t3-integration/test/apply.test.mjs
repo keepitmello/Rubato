@@ -2,11 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {applyIntegration,installedIntact,integrationEdits,integrationOverlays} from '../apply.mjs';
+
+test('the mobile build can load the committed overlay outside the checkout', async(t)=>{
+  const work=await mkdtemp(path.join(tmpdir(),'rubato mobile-'));
+  t.after(()=>rm(work,{recursive:true,force:true}));
+  const stage=fileURLToPath(new URL('../packaging/committed-integration.mjs',import.meta.url));
+  const dir=execFileSync(process.execPath,[stage,work],{encoding:'utf8',cwd:work});
+  assert.ok(path.relative(work,dir).startsWith(`source${path.sep}`));
+  const staged=await import(pathToFileURL(path.join(dir,'apply.mjs')).href);
+  assert.equal(typeof staged.applyIntegration,'function');
+});
 
 test('every edited upstream file is registered for installation verification', async()=>{
   const pin=JSON.parse(await readFile(new URL('../upstream.json',import.meta.url),'utf8'));

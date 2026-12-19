@@ -70,9 +70,7 @@ cleanup() {
 trap cleanup EXIT
 source_dir="$INTEGRATION"
 if [ "${RUBATO_MOBILE_WORKTREE:-}" != 1 ]; then
-  source_dir="$work/integration"; mkdir -p "$source_dir"
-  prefix="$(git -C "$INTEGRATION" rev-parse --show-prefix | sed 's#/$##')"
-  git -C "$(git -C "$INTEGRATION" rev-parse --show-toplevel)" archive "HEAD:$prefix" | tar -x -C "$source_dir"
+  source_dir="$(node "$(np "$HERE/../packaging/committed-integration.mjs")" "$(np "$work")")"
 fi
 apply_js="$(np "$source_dir/apply.mjs")"; t3_arg="$(np "$T3_MOBILE")"
 if [ -f "$T3_MOBILE/.rubato-pi-overlay.json" ]; then
