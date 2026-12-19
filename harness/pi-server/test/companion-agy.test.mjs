@@ -577,7 +577,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.match(captured.args[captured.args.indexOf('--app-data-dir') + 1], /^sessions\//);
 });
 
-test('both room types load an MCP-only agent without global tools or customizations', async t => {
+test('only opted-in ordinary rooms add native read to their scoped MCP agent', async t => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'rb-agy-agent-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const peer = path.join(cwd, 'peer.mjs');
@@ -592,8 +592,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `);
   const { spawn } = await import('node:child_process');
-  for (const scheduled of [undefined, scheduledAgy('agy/main/gemini-4-neon')]) {
-    const home = path.join(cwd, scheduled ? 'ordinary' : 'companion');
+  for (const [kind, scheduled] of [['companion'], ['scheduled', scheduledAgy('agy/main/gemini-4-neon')], ['ordinary']]) {
+    const home = path.join(cwd, kind);
+    const ordinary = kind === 'ordinary';
+    const server = kind === 'companion' ? 'rubato_companion' : 'rubato_session';
     const profile = path.join(home, '.gemini');
     await mkdir(path.join(profile, 'antigravity-acp'), { recursive: true });
     // Account-wide MCP configuration must never leak into the scoped room.
@@ -602,7 +604,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     let args;
     const conn = await openCompanionAgy({
       account: { home, profile, command: '/official/agy', model: 'gemini-4-neon' },
-      scheduled, cwd, systemPrompt: 'Fixture', mcp: { name: scheduled ? 'rubato_session' : 'rubato_companion' },
+      scheduled, ordinary, nativeRead: ordinary, cwd, systemPrompt: 'Fixture', mcp: { name: server },
       spawnProcess(_cmd, argv, opts) { args = argv; return spawn(process.execPath, [peer], opts); },
     });
     conn.close();
@@ -613,8 +615,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const agent = args[args.indexOf('--agent') + 1];
     const text = await readFile(path.join(scoped, 'config/agents', `${agent}.md`), 'utf8');
     assert.match(text, /\ninheritMcp: true\n/);
-    assert.match(text, /\ntools: \[\]\n/);
-    assert.match(text, new RegExp(`\\nmcpServers:\\n  - name: ${scheduled ? 'rubato_session' : 'rubato_companion'}\\n`));
+    assert.match(text, ordinary ? /\ntools:\n  - read_file\ncommandExecutionPolicy:/ : /\ntools: \[\]\n/);
+    assert.match(text, new RegExp(`\\nmcpServers:\\n  - name: ${server}\\n`));
     assert.doesNotMatch(text, /\nmcpServers: \[/, 'AGY silently skips agents with a string list instead of server objects');
     // Real loader, no authentication or model invocation. Opt in on machines with AGY installed.
     if (process.env.RUBATO_TEST_AGY) {

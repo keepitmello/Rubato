@@ -15,6 +15,7 @@ import { agentHeader } from '../../t3-integration/overlay/apps/server/src/provid
 import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
+import { hasToolHook } from '../../pi-runtime/features/tool-policy/hooks.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
@@ -374,9 +375,10 @@ export async function prepareAgyAppDataSlot({
   return { relSlot, slotDir };
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-// Use the ordinary ACP lead's supported header, but expose only scoped Rubato
-// MCP tools. Including this contract in identities retires fallback sessions.
+// Keep the old identity byte-for-byte for existing ACP checkpoints.
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
+const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
+const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.filter(name => name !== 'read'));
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
@@ -587,7 +589,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command, model: selection.model };
 }
 
-function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, speedTracker }) {
+function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, authorizeRead, speedTracker }) {
   let sequence = 0;
   const pending = new Map();
   let closed;
@@ -616,7 +618,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   const lines = createInterface({ input: child.stdout });
   const mcpPrefix = `mcp_${mcpName}_`;
   const mcpWord = new RegExp(`\\b${mcpName}\\b`);
-  lines.on('line', line => {
+  lines.on('line', async line => {
     try {
       const msg = JSON.parse(line);
       try { speedTracker?.fromAgent(msg); } catch { /* best-effort telemetry */ }
@@ -639,11 +641,12 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
           if (isActive()) onUpdate(update);
         }
       } else if (msg.method && Object.hasOwn(msg, 'id')) {
-        // Unknown/native AGY tools are never authorized by Rubato's companion runtime.
+        // A native file title may contain the MCP name as part of a filename.
         if (msg.method === 'session/request_permission') {
           const call = msg.params?.toolCall;
           const rawServer = call?.rawInput?.ServerName ?? call?.rawInput?.serverName ?? call?.rawInput?.server_name;
-          const isRubatoMcp = Boolean(
+          const isRead = call?.name === 'read_file' || (call?.kind === 'read' && call?.rawInput?.Path != null);
+          const isRubatoMcp = !isRead && Boolean(
             rawServer === mcpName ||
             call?._meta?.mcp?.serverName === mcpName ||
             call?._meta?.serverName === mcpName ||
@@ -653,10 +656,16 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
           );
           const nativeMcp = isActive() && msg.params?.sessionId === sessionId && isRubatoMcp;
           // The MCP executor performs the companion session's actual permission check.
-          const option = nativeMcp && msg.params.options?.find(o => {
+          let option = nativeMcp && msg.params.options?.find(o => {
             const kind = o.optionKind ?? o.kind;
             return kind === 'allow_once' || kind === 'allow_always';
           });
+          if (isRead && call.name === 'read_file' && call.kind === 'read' && !rawServer &&
+              isActive() && msg.params.sessionId === sessionId && authorizeRead) {
+            const once = msg.params.options?.find(o => (o.optionKind ?? o.kind) === 'allow_once');
+            if (once && await authorizeRead(call).catch(() => false) && isActive() && msg.params.sessionId === sessionId)
+              option = once;
+          }
           if (!option) {
             console.error(`companion-agy: denied permission for toolCall name=${JSON.stringify(call?.name ?? null)} title=${JSON.stringify(call?.title ?? null)} server=${JSON.stringify(rawServer ?? null)}`);
             if (isActive() && msg.params?.sessionId === sessionId && !isRubatoMcp)
@@ -818,7 +827,7 @@ export function acpModelSelection(session, requested, scheduled, explicitEffort,
 }
 
 /** One native session per live Rubato room, not per model response. */
-export async function openCompanionAgy({ account, scheduled, ordinary = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
+export async function openCompanionAgy({ account, scheduled, ordinary = false, nativeRead = false, effort: requestedEffort, cwd, systemPrompt, mcp, signal,
   sessionId, forkSessionId, forkMessageId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
   availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
   unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS,
@@ -826,9 +835,10 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
   signal?.throwIfAborted();
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
-  const name = `rubato-companion-${digest([MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
-  // Both room types inherit only their scoped MCP, never account-wide rubato-tools
-  // or native tools. Custom /system-prompt & role prompts stay isolated here, never
+  nativeRead = nativeRead && ordinary && !scheduled;
+  const name = `rubato-companion-${digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
+  // Both room types inherit only their scoped MCP, never account-wide rubato-tools.
+  // Custom /system-prompt & role prompts stay isolated here, never
   // polluting ~/.gemini/config/agents/.
   const geminiDir = path.join(account.profile, 'companion-gemini');
   const folder = path.join(geminiDir, 'config', 'agents');
@@ -837,7 +847,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
   await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
   const { relSlot } = await prepareAgyAppDataSlot({ account, geminiDir, slotId, sessionId });
   const agentText = [
-    agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName] }), '',
+    agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName], nativeRead }), '',
     isSession
       ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).`
       : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
@@ -884,6 +894,10 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
     connection = connect(child, {
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
+      authorizeRead: nativeRead ? async call => {
+        const turn = active;
+        return Boolean(await turn?.authorizeRead?.(call) && active === turn);
+      } : undefined,
       onUnavailableTool: name => active?.unavailableTools.push(name),
       mcpName,
       speedTracker,
@@ -1048,10 +1062,10 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, e
       steerAbsorbed() {
         return active?.absorbed ?? Promise.resolve(false);
       },
-      async prompt({ prompt, signal, onUpdate }) {
+      async prompt({ prompt, signal, onUpdate, authorizeRead }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
         signal?.throwIfAborted();
-        active = { signal, onUpdate, unavailableTools: [], steeredQueue: [] };
+        active = { signal, onUpdate, authorizeRead, unavailableTools: [], steeredQueue: [] };
         let cancelFallback;
         const onTurnAbort = () => {
           // Cancel the turn in place so the live AGY process stays reusable for the next turn or rewind.
@@ -1441,10 +1455,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 entry.type === 'message' && entry.message?.role === 'assistant' &&
                 (entry.message.provider !== provider || entry.message.model !== model.id))?.id
             : undefined;
-          const key = digest([MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary, options.providerExecCwd,
-            systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
+          // Do not replace a live/resumable MCP reader or enable a tool the session
+          // disabled. A newly restricted room must drop its native capability.
+          const nativeRead = Boolean(ordinary && !scheduled && (!state || state.nativeRead) &&
+            options.providerNativeReadAllowed?.() && !await hasToolHook(options.providerExecAgentDir, 'read'));
+          const key = digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary,
+            options.providerExecCwd, systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
           const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
           // A rewind leaves this branch's last checkpoint behind a native session that has gone on.
@@ -1594,9 +1612,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           };
           let toolsRunning = 0;
           let toolsIdleSince = now();
-          const executeTool = async (toolName, args, toolOptions) => {
+          const recordTool = async (toolName, args, toolOptions, nativeReadCall) => {
             toolsRunning += 1;
-            const toolCallId = `agy-${randomUUID()}`;
+            const toolCallId = nativeReadCall?.id ?? `agy-${randomUUID()}`;
             // One message holds the whole turn, so each part keeps its own time: the room places
             // the work after a message the person steered in below that message (companion/inner.mjs).
             const call = { type: 'toolCall', id: toolCallId, name: toolName, arguments: args, timestamp: now() };
@@ -1609,7 +1627,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             let result;
             let acceptingUpdates = true;
             try {
-              result = await options.providerExecuteTool(toolName, args, {
+              result = await (nativeReadCall?.promise ?? options.providerExecuteTool(toolName, args, {
                 ...toolOptions,
                 toolCallId,
                 onUpdate: (partialResult) => {
@@ -1622,7 +1640,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                     partialResult,
                   });
                 },
-              });
+              }));
               return result;
             } catch (error) {
               result = { content: [{ type: 'text', text: error.message }], isError: true };
@@ -1643,6 +1661,44 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 toolsIdleSince = now();
               }
             }
+          };
+          const executeTool = (name, args, opts) => recordTool(name, args, opts);
+          // ACP owns the read. Pair its events for Pi's journal, live UI and
+          // rewind, without executing read again or steering media back to AGY.
+          const reads = new Map();
+          const observeRead = update => {
+            const id = update.toolCallId;
+            if (!id) return;
+            const raw = update.rawInput;
+            if (!reads.has(id) && update.kind === 'read' && typeof raw?.Path === 'string') {
+              const { Path: path, ...params } = raw;
+              const entry = { ...Promise.withResolvers(), id: `agy-${randomUUID()}`, path };
+              reads.set(id, entry);
+              entry.done = recordTool('read', { ...params, path }, undefined, entry);
+            }
+            const entry = reads.get(id);
+            if (!entry || entry.finished) return;
+            const text = update.content?.flatMap?.(part =>
+              part.content?.type === 'text' && typeof part.content.text === 'string' ? [part.content.text] : []);
+            if (text?.length) entry.text = text.join('\n');
+            if (!['completed', 'failed', 'cancelled'].includes(update.status)) return;
+            entry.finished = true;
+            entry.resolve({ isError: update.status !== 'completed', details: { nativeRead: true },
+              content: [{ type: 'text', text: entry.text || `Antigravity read: ${update.status}` }] });
+          };
+          const authorizeRead = async call => {
+            const entry = reads.get(call.toolCallId);
+            if (!entry || entry.finished || entry.requested || !path.isAbsolute(entry.path) ||
+                entry.path !== call.rawInput?.Path || call.locations?.some(loc => loc.path !== entry.path)) return false;
+            entry.requested = true;
+            return await options.providerAuthorizeNativeRead?.(entry.id, entry.path) === true && !entry.finished;
+          };
+          const settleReads = async () => {
+            for (const [toolCallId, entry] of reads) {
+              if (!entry.finished) observeRead({ toolCallId, status: 'cancelled' });
+            }
+            await Promise.all([...reads.values()].map(entry => entry.done));
+            reads.clear();
           };
           const drainStop = new AbortController();
           let drained = false;
@@ -1682,7 +1738,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 }));
               },
               deferredInvoker: true,
-              alwaysLoad: isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
+              nativeRead,
+              alwaysLoad: nativeRead ? ORDINARY_READ_TOOLS : isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
             });
             return {
               name: isSession ? 'rubato_session' : 'rubato_companion',
@@ -1703,6 +1760,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                   account: selected,
                   scheduled,
                   ordinary,
+                  nativeRead,
                   effort: requestedEffort,
                   cwd: options.providerExecCwd,
                   systemPrompt,
@@ -1785,7 +1843,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             // Persist before dispatch: a crash after a side effect must not
             // cause this same input to be submitted again on reconnect.
             const { forkMessageId: _prevForkMessageId, ...pendingState } = state;
-            save({ ...pendingState, submitted: input, steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
+            save({ ...pendingState, ...(nativeRead ? { nativeRead } : {}), submitted: input,
+              steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
             currentTurn = { executeTool, signal: turnSignal };
             drainWatch = setInterval(() => {
               // A result just returned still has to reach AGY before its turn is cancelled.
@@ -1796,6 +1855,14 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             drainWatch.unref?.();
             let lastAgentMessageId;
             const handleUpdate = (update) => {
+              if (nativeRead && (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update')) {
+                if (update.sessionUpdate === 'tool_call' && update.kind === 'read') {
+                  closeThinking();
+                  closeText();
+                }
+                observeRead(update);
+                return;
+              }
               if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
                 midTurnUsage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
                 inFlightDeltaTokens = 0;
@@ -1839,7 +1906,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             const retryPrompt = () => (receivedOutputInTurn ? [{ type: 'text', text: 'continue' }] : prompt);
             while (true) {
               try {
-                await connection.prompt({ prompt: dispatchPrompt, signal, onUpdate: handleUpdate });
+                try {
+                  await connection.prompt({ prompt: dispatchPrompt, signal, onUpdate: handleUpdate, authorizeRead });
+                } finally {
+                  await settleReads();
+                }
                 if (drained) break;
                 const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
                 // Silent empty completion near token expiry (#48319): recycle and resume once.

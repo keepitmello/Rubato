@@ -395,6 +395,13 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 
 	const read = createReadToolDefinition(dir);
 	assert.match(read.description, /OpenAI Codex Astra 6\.3\+: video.*audio/);
+	const native = {
+		cwd: dir, model: gemini("rubato-ordinary-acp", "gemini-4-neon"),
+		sessionManager: { getBranch: () => [{ type: "custom", customType: "rubato.companion-agy-session", data: { nativeRead: true } }] },
+	};
+	await assert.rejects(read.execute("cell", { path: "clip.MOV", fps: 8 }, undefined, undefined, native), /read_file/);
+	writeFileSync(join(dir, "source.ts"), "export const tag = 'batch';");
+	assert.match((await read.execute("cell", { path: "source.ts" }, undefined, undefined, native)).content[0].text, /batch/);
 	const model = gemini("google-vertex", "gemini-4-argon");
 	const watched = await read.execute("call-1", { path: "clip.MOV" }, undefined, undefined, { cwd: dir, model });
 	assert.equal(watched.content[1].mimeType, VIDEO_MIME_TYPE);

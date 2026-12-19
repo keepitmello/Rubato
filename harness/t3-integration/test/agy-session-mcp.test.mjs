@@ -43,12 +43,40 @@ import {
   REPORT_BROKEN_ENV_TOOL,
   createBrokenEnvTool,
 } from '../../pi-runtime/features/prompt-rules/broken-env.mjs';
-import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { createSessionMcpTools, listDirectSessionMcpTools, listSessionMcpTools, nativeReadAllowed, openSessionMcpEndpoint } from '../../pi-runtime/features/provider-execution/session-mcp.mjs';
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from '../../pi-runtime/features/tool-search/tool.mjs';
 
 const schema = { type: 'object', properties: { value: { type: 'string' } } };
 const tool = name => ({ name, description: `Native ${name}`, parameters: schema });
 const request = (method, params) => ({ jsonrpc: '2.0', id: 1, method, params });
+
+test('the ordinary read projection does not leak through search or mutate the native session', async () => {
+  const tools = ['eval', 'read', 'tool_search'].map(tool);
+  const flags = new Map();
+  const session = {
+    getCallableToolNames: () => tools.map(t => t.name), getAllTools: () => tools,
+    extensionRunner: { getFlagValues: () => flags },
+  };
+  assert.ok(nativeReadAllowed(session));
+  flags.set('permission', 'read:private=deny');
+  assert.equal(nativeReadAllowed(session), false);
+  flags.clear();
+  flags.set('permission-preset', 'ask');
+  assert.equal(nativeReadAllowed(session), false);
+  const scoped = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(session, { nativeRead: true }),
+    deferredInvoker: true,
+    executeTool: async name => {
+      assert.equal(name, 'tool_search');
+      return { content: [], details: { activated: ['read'] } };
+    },
+  });
+  const search = await scoped.call('tool_search', { query: 'read' });
+  assert.deepEqual(JSON.parse(search.content[0].text).tools, []);
+  assert.match(scoped.list().find(t => t.name === 'eval').description, /tool\.read/);
+  assert.equal(listSessionMcpTools(session).find(t => t.name === 'eval').description, tool('eval').description);
+  assert.ok(listDirectSessionMcpTools(session).some(t => t.name === 'read'));
+});
 
 test('MCP serves the bound session only, including authority changes after tools/list', async () => {
   let allowed = [tool('reply')];

@@ -34,13 +34,39 @@ function toolDefinition(tool, { deferredInvoker = false } = {}) {
   };
 }
 
+// A provider's built-in reader cannot enforce the session's custom file rules.
+export function nativeReadAllowed(session) {
+  const flags = session?.extensionRunner?.getFlagValues();
+  return Boolean(flags && !flags.get('permission') &&
+    (!flags.get('permission-preset') || flags.get('permission-preset') === 'full-access') &&
+    listDirectSessionMcpTools(session).some(tool => tool.name === 'read'));
+}
+
+// ACP may ask for a single file outside the workspace. Apply the same
+// pre-execution decision as a Rubato read, without reading the file twice.
+export async function authorizeNativeRead(session, toolCallId, path) {
+  if (!nativeReadAllowed(session) || !session.agent.beforeToolCall) return false;
+  const args = { path };
+  const toolCall = { type: 'toolCall', name: 'read', id: toolCallId, arguments: args };
+  const result = await session.agent.beforeToolCall({ toolCall, args });
+  return !result?.block && args.path === path;
+}
+
 /** Include Rubato's lazily discoverable tools, not just this turn's loaded tools. */
-export function listSessionMcpTools(session) {
+export function listSessionMcpTools(session, { nativeRead = false } = {}) {
   const callable = new Set(session.getCallableToolNames());
-  return session.getAllTools().filter(tool => tool.exposure !== 'hidden' &&
+  const tools = session.getAllTools().filter(tool => tool.exposure !== 'hidden' &&
     (callable.has(tool.name) || (tool.allowLazyActivation !== false &&
       // MCP owns its search catalog separately from extension search exposure.
       (tool.exposure === 'search' || session.getToolDefinition(tool.name)?.mcpExposure === 'search'))));
+  // Project only the MCP inventory, including search and call_tool authorization.
+  // The kernel still calls session.executeTool('read') with the normal policy.
+  if (!nativeRead) return tools;
+  return tools.filter(tool => tool.name !== 'read').map(tool => tool.name !== 'eval' ? tool : {
+    ...tool,
+    description: `${tool.description}\nInside a cell, read(path) and tool.read({path, offset, limit}) read text. ` +
+      'The native read_file (including media) is a separate agent tool, not a cell function.',
+  });
 }
 
 /** Only this session's directly callable tools (excludes deferred search-only tools). */

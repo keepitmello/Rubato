@@ -128,6 +128,15 @@ export function mediaKind(path) {
 	return undefined;
 }
 
+// The current ACP checkpoint also governs tool.read inside a cell. Do not
+// transcode a native reader's media through the legacy text batch path.
+export function usesNativeFileRead(ctx) {
+	if (ctx?.model?.api !== "rubato-ordinary-acp") return false;
+	const checkpoint = ctx.sessionManager?.getBranch?.().findLast(entry =>
+		entry.type === "custom" && entry.customType === "rubato.companion-agy-session");
+	return checkpoint?.data?.nativeRead === true;
+}
+
 export function watchesMedia(model) {
 	if (!model || !/gemini/i.test(String(model.id))) return false;
 	const api = String(model.api ?? "");

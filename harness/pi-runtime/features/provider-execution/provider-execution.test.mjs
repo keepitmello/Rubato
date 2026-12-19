@@ -1000,12 +1000,32 @@ test("provider MCP requests use the actual native tool inventory and beforeToolC
     void (async () => {
       const endpoint = await options.providerOpenSessionMcp({ signal: options.signal });
       try {
+        assert.equal(options.providerNativeReadAllowed(), true);
+        assert.equal(await options.providerAuthorizeNativeRead('read-allowed', join(cwd, 'source.txt')), true);
+        assert.equal(await options.providerAuthorizeNativeRead('read-blocked', join(cwd, 'blocked.txt')), false);
+        const ordinary = await options.providerOpenSessionMcp({
+          signal: options.signal, nativeRead: true, deferredInvoker: true, alwaysLoad: ['read', 'native_fixture'],
+        });
+        try {
+          const rpc = async (method, params) => (await fetch(ordinary.url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...Object.fromEntries(ordinary.headers.map(({ name, value }) => [name, value])) },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          })).json();
+          assert.deepEqual((await rpc("tools/list")).result.tools.map(tool => tool.name), ["native_fixture", "call_tool"]);
+          for (const params of [{ name: "read" }, { name: "call_tool", arguments: { name: "read" } }]) {
+            assert.equal((await rpc("tools/call", params)).result.isError, true);
+          }
+          const inner = await options.providerExecuteTool("read", { path: "source.txt" });
+          assert.match(inner.content[0].text, /inside the batch/);
+        } finally { ordinary.close(); }
         const request = async (method, params) => (await fetch(endpoint.url, {
           method: "POST",
           headers: { "content-type": "application/json", ...Object.fromEntries(endpoint.headers.map(({ name, value }) => [name, value])) },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         })).json();
         const list = await request("tools/list");
+        assert.ok(list.result.tools.some(tool => tool.name === "read"));
         assert.equal(list.result.tools.some(tool => tool.name === "native_fixture"), true);
         assert.equal(list.result.tools.some(tool => tool.name === "private_fixture"), false);
         const blocked = await request("tools/call", { name: "native_fixture", arguments: { value: "blocked" } });
@@ -1034,6 +1054,7 @@ test("provider MCP requests use the actual native tool inventory and beforeToolC
         });
       }
       pi.on("tool_call", event => {
+        if (event.toolName === "read" && event.input.path === join(cwd, "blocked.txt")) return { block: true };
         if (event.toolName === "native_fixture" && event.input.value === "blocked") {
           return { block: true, reason: "denied by native hook" };
         }
@@ -1041,6 +1062,7 @@ test("provider MCP requests use the actual native tool inventory and beforeToolC
     },
   });
   session.setActiveToolsByName(["read", "native_fixture"]);
+  writeFileSync(join(cwd, "source.txt"), "inside the batch");
   await session.prompt("exercise the provider MCP");
   const last = session.agent.state.messages.at(-1);
   assert.equal(last?.stopReason, "stop", last?.errorMessage);
