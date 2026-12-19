@@ -447,6 +447,14 @@ test('renderLeadAgent includes the skill catalog with paths and descriptions bef
   assert.ok(text.includes('Chooses between direct work, subagents, an owner-only team, or a team with a verifier'), 'includes agent-taskforce description');
 });
 
+test('a fresh install offers Clarity alongside the Korean writing skill', async (t) => {
+  const home = scratch(t);
+  const catalog = await renderLeadAgent(undefined, { home });
+  for (const name of ['clarity', 'write-korean']) {
+    assert.ok(catalog.includes(`~/.gemini/config/skills/${name}/SKILL.md`));
+  }
+});
+
 test('renderLeadSkills parses folded descriptions and skips missing skills', async (t) => {
   const root = scratch(t);
   mkdirSync(path.join(root, 'folded'), { recursive: true });

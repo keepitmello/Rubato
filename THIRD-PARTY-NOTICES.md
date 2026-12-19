@@ -12,6 +12,12 @@ or a retained package production dependency.
 
 ## Copied or derived source
 
+### Clarity
+- License: MIT, from `harness/skills/clarity/LICENSE`.
+- Copyright: 2026 Addy Osmani.
+- Upstream URL: https://github.com/addyosmani/clarity/tree/e27ceeff60368cf6966b4ea00a5b9b36418ee9a0
+- Where-bundled: `harness/skills/clarity/` contains the skill, commands, references, and prose analysis scripts.
+
 ### pi-lsp-client
 - License: MIT, from `packages/rubato-runtime/LICENSE` and package NOTICE files.
 - Copyright: Yeongyu Kim.

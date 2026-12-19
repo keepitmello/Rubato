@@ -33,6 +33,7 @@ export const AGY_SKILLS = Object.freeze([
   'agent-taskforce',
   'aside',
   'browser-cli',
+  'clarity',
   'harness-engineering',
   'deep-dive',
   'dispatching',
