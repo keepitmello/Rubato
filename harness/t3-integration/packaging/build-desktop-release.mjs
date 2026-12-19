@@ -527,6 +527,20 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
   return { appRootDir, serverAsarPath, serverAsarUnpackedPath };
 }
 
+// CI's Windows Node distribution includes its license next to node.exe. Probe both
+// the input and the installed copy: Electron accepts the flag but stays near 4 GiB.
+export async function windowsNodeResources(exe, run = spawnSync) {
+  const license = path.join(path.dirname(exe), "LICENSE");
+  if (!(await stat(license)).size) throw new Error("Windows Node license is empty");
+  const probe = run(exe, ["--max-old-space-size=8192", "-e", `
+    require("node:sqlite");
+    if (process.platform !== "win32" || process.arch !== "x64" || process.versions.electron ||
+        require("node:v8").getHeapStatistics().heap_size_limit < 8192 * 2**20) process.exit(1);
+  `], { windowsHide: true, timeout: 15_000, encoding: "utf8" });
+  if (probe.status !== 0) throw new Error(`Windows engine requires standalone x64 Node with a large heap: ${probe.error ?? probe.stderr ?? exe}`);
+  return [{ from: exe, to: "engine/node.exe" }, { from: license, to: "engine/LICENSE" }];
+}
+
 export async function wslRuntimeResources(dir) {
   if (!dir) throw new Error("Windows packaging requires RUBATO_WSL_RUNTIME_DIR from build-wsl-runtime.mjs");
   const name = "wsl-runtime.tar.gz";
@@ -570,7 +584,10 @@ export async function buildDesktopRelease({
     JSON.parse(await readFile(path.join(resolvedRepo, "package.json"), "utf8")).version;
 
   const cleanEnv = sanitizeBuilderEnv(env, parsed.platform);
-  const extraResources = parsed.platform === "win32" ? await wslRuntimeResources(env.RUBATO_WSL_RUNTIME_DIR) : [];
+  const extraResources = parsed.platform === "win32" ? [
+    ...await wslRuntimeResources(env.RUBATO_WSL_RUNTIME_DIR),
+    ...await windowsNodeResources(process.execPath),
+  ] : [];
 
   if (applyOverlay) {
     runCommand(process.execPath, [path.join(resolvedRepo, "harness/t3-integration/apply.mjs"), "--t3", resolvedT3], {
@@ -666,6 +683,7 @@ export async function buildDesktopRelease({
   const unpackedAppPath = resolveUnpackedAppPath(resolvedOutput, parsed.platform, parsed.arch);
   if (parsed.platform === "win32") {
     await wslRuntimeResources(path.join(unpackedAppPath, "resources"));
+    await windowsNodeResources(path.join(unpackedAppPath, "resources", "engine", "node.exe"));
     const packagedAppAsar = path.join(unpackedAppPath, "resources", "app.asar");
     if (existsSync(packagedAppAsar)) {
       await normalizeAsarHeaderLinks(packagedAppAsar);

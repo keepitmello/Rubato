@@ -90,6 +90,42 @@ test("immutable archive rejects overwritten originals instead of corrupting hist
   const changed=structuredClone(f.branch()); changed.at(-1).message.content="changed";
   assert.throws(()=>f.store.sync(changed));
 });
+test("reopening an old eval accepts only the former journal-to-archive summary clamp, without rewriting either copy", (t) => {
+  const f = setup(t);
+  const call = { type: "toolCall", name: "eval", arguments: { code: "return 42", summary: "x".repeat(77) + "..." } };
+  const entry = f.addMessage("assistant", [{ type: "thinking", thinking: "original" }, call], { speed: 10 });
+  f.store.sync(f.branch());
+  const journal = structuredClone(f.branch());
+  journal.at(-1).message.content[1].arguments.summary = "x".repeat(85);
+  const original = JSON.stringify(journal);
+  assert.throws(() => f.store.sync(journal), /원문이 변경/, "new archives never accept a normalized substitute");
+  // Reopen the same rows as a pre-fix database.
+  f.store.db.exec("DROP TABLE legacy_eval_range; DROP TABLE legacy_eval_journals");
+  const open = () => {
+    const store = new ContextNotesStore(f.store.path);
+    t.after(() => store.close());
+    return store;
+  };
+  const recovered = open();
+  recovered.sync(journal);
+  assert.equal(JSON.stringify(journal), original);
+  assert.equal(recovered.readItem({ window_id: f.w.windowId, item_id: entry.id, view: "raw" }).content, JSON.stringify(entry));
+  const reopened = open();
+  reopened.sync(structuredClone(journal));
+  for (const edit of [
+    (m) => m.speed++,
+    (m) => m.content[0].thinking += "!",
+    (m) => m.content[1].arguments.code += "0",
+    (m) => m.content[1].arguments.summary = "y".repeat(85),
+    (m) => m.content[1].arguments.summary += "!",
+    (m) => m.content[1].arguments.summary = call.arguments.summary,
+    (m) => m.content[1].name = "other",
+  ]) {
+    const changed = structuredClone(journal);
+    edit(changed.at(-1).message);
+    assert.throws(() => reopened.sync(changed), /원문이 변경/);
+  }
+});
 test("entries already archived are not copied and compared again on the next sync", (t) => {
   // 회귀: sync 가 새 항목마다 가지 전체를 JSON 으로 다시 만들고 저장본과 대조해, 긴 대화에서는
   // 도구 호출 하나마다 엔진 스레드가 수 초씩 멈췄다.

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off globalDate:off globalConsole:off -- A plain Electron-side helper, outside the Effect runtime.
-// The packaged Rubato app owns its engine. It starts the bundled pi-server on its own Electron in
-// Node mode, starts it again when it crashes, and stops it (draining running tool calls first)
+// The packaged Rubato app owns its engine. It starts the bundled pi-server on bundled Node
+// or Electron in Node mode, restarts it on a crash, and stops it (draining running tool calls first)
 // when the person quits or an update installs. A source checkout keeps its own engine wiring: in
 // dev mode nothing here starts anything.
 //
@@ -12,6 +12,7 @@
 // Windows too. If the app dies the channel closes and the engine drains and ends on its own.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -70,6 +71,7 @@ export interface EngineLifecycleDeps {
   readonly env: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly execPath: string;
+  readonly totalMemory?: () => number;
   readonly resourcesPath: string | undefined;
   readonly spawn: typeof NodeChildProcess.spawn;
   readonly loadResolver: (bundleDir: string) => Promise<RubatoRuntimePathsModule>;
@@ -140,6 +142,26 @@ export interface EngineLifecycle {
   readonly state: () => EngineState;
 }
 
+// Electron's pointer-compressed V8 cannot use a larger heap even with --max-old-space-size.
+// Use the release's own Node, never a PATH lookup. Set a ceiling, not a reservation, on
+// the shared engine alone; NODE_OPTIONS would also raise it for every spawned tool.
+export function engineLaunch(deps: EngineLifecycleDeps) {
+  const node = deps.platform === "win32" && deps.resourcesPath
+    ? NodePath.join(deps.resourcesPath, "engine", "node.exe") : undefined;
+  const env: NodeJS.ProcessEnv = { ...deps.env, NODE_OPTIONS: `${deps.env.NODE_OPTIONS ?? ""} --experimental-strip-types`.trim() };
+  const flags: string[] = [];
+  if (!node || !NodeFS.existsSync(node)) {
+    env.ELECTRON_RUN_AS_NODE = "1";
+    return { command: deps.execPath, flags, env };
+  }
+  delete env.ELECTRON_RUN_AS_NODE;
+  const heapMiB = Math.min(16_384, Math.floor((deps.totalMemory ?? NodeOS.totalmem)() / (3 * 2 ** 20)));
+  if (heapMiB > 4096 && !/--max[-_]old[-_]space[-_]size(?:[-_]percentage)?\b/.test(env.NODE_OPTIONS ?? "")) {
+    flags.push(`--max-old-space-size=${heapMiB}`);
+  }
+  return { command: node, flags, env };
+}
+
 export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycle {
   let preparing: Promise<RubatoRuntimePaths | null> | undefined;
   let child: NodeChildProcess.ChildProcess | null = null;
@@ -175,14 +197,14 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
     const startedAt = Date.now();
     let spawned: NodeChildProcess.ChildProcess;
     try {
-      spawned = deps.spawn(deps.execPath, [resolved.piServerCli, "--supervised"], {
+      const { command, flags, env } = engineLaunch(deps);
+      spawned = deps.spawn(command, [...flags, resolved.piServerCli, "--supervised"], {
         cwd: resolved.stateDir,
         // Its own process group off Windows, so a forced stop reaches what the engine started.
         detached: deps.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", sink, sink, "ipc"],
-        env: { ...deps.env, ELECTRON_RUN_AS_NODE: "1",
-          NODE_OPTIONS: `${deps.env.NODE_OPTIONS ?? ""} --experimental-strip-types`.trim() },
+        env,
       });
     } finally { NodeFS.closeSync(sink); }
     child = spawned;

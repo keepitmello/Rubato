@@ -15,6 +15,19 @@ import { createExecuteTool } from "./src/extension/runtime-factory.ts";
 import { createCodemodeSessionManager } from "./src/extension/session-manager.ts";
 import { EvalDetachedCellManager } from "./src/tool/detached-cell-manager.ts";
 import { createEvalTool } from "./src/tool/eval-tool.ts";
+import { clampEvalSummary } from "./src/tool/eval-request.ts";
+
+test("preparing eval never edits the assistant arguments already written to the journal", () => {
+	const tool = createEvalTool({ enabledLanguages: defaultCodemodeSettings.languages });
+	for (const summary of ["원문".repeat(50), "  first\n  second  ", "   ", "unchanged"]) {
+		const args = Object.freeze({ language: "js", code: "return 1", summary });
+		const prepared = tool.prepareArguments(args);
+		assert.equal(args.summary, summary);
+		assert.equal(prepared.summary, clampEvalSummary(summary));
+		assert.equal(Object.hasOwn(prepared, "summary"), Boolean(summary.trim()));
+		assert.equal(prepared.code, args.code);
+	}
+});
 
 const expectedAssets = [
 	"LICENSE",
