@@ -1,4 +1,4 @@
-import { isNonImageMediaMimeType } from "../read-media/index.mjs";
+import { isNonImageMediaMimeType, supportsMediaKind } from "../read-media/index.mjs";
 import { loadPhoton } from "../host-sdk.mjs";
 import { processImage } from "./image-process.mjs";
 import { createHash } from "node:crypto";
@@ -254,7 +254,8 @@ export async function limitInlineImages(messages, options = {}) {
 	let changed = false;
 	const next = [];
 	for (const message of messages) {
-		if (!Array.isArray(message?.content)) {
+		if (!Array.isArray(message?.content) || (options.preserveVideo && message.role === "toolResult" &&
+			message.toolName === "read" && message.details?.videoFrames)) {
 			next.push(message);
 			continue;
 		}
@@ -340,6 +341,7 @@ export function installImageLimit(pi, options = {}) {
 			}
 		} : undefined;
 		const messages = await limitInlineImages(event.messages, { ...options, cache, savePin,
+			preserveVideo: supportsMediaKind(ctx?.model, "video") && !options.maxDimension,
 			project: (block, settings) => pinnedImageBlock(block, pins, settings) });
 		if (messages === event.messages) return;
 		return { messages };

@@ -66,6 +66,7 @@ export function isAgyWindowBoundary(entry) {
 }
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
+const AUDIO_CLIPS = Symbol.for('rubato.agy.audioClips');
 // Age is evidence for the silent token-expiry bug (#48319) only after an empty end_turn.
 // It is not a lifetime limit: replacing a healthy worker injects a native restart notice.
 const AGY_EMPTY_RETRY_MIN_AGE_MS = 55 * 60 * 1000;
@@ -378,7 +379,7 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 // Keep the old identity byte-for-byte for existing ACP checkpoints.
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
 const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
-const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.filter(name => name !== 'read'));
+const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
@@ -1845,6 +1846,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             const { forkMessageId: _prevForkMessageId, ...pendingState } = state;
             save({ ...pendingState, ...(nativeRead ? { nativeRead } : {}), submitted: input,
               steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
+            if (nativeRead && sessionManager) sessionManager[AUDIO_CLIPS] = new Set();
             currentTurn = { executeTool, signal: turnSignal };
             drainWatch = setInterval(() => {
               // A result just returned still has to reach AGY before its turn is cancelled.
@@ -1999,6 +2001,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             clearInterval(drainWatch);
             currentTurn = undefined;
             if (sessionManager) delete sessionManager[IN_FLIGHT_CONTEXT_USAGE];
+            if (sessionManager?.[AUDIO_CLIPS]) {
+              const clips = sessionManager[AUDIO_CLIPS];
+              delete sessionManager[AUDIO_CLIPS];
+              await Promise.allSettled([...clips].map(remove => remove()));
+            }
             await clearLive();
           }
           finishTurn();

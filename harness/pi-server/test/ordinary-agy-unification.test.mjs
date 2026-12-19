@@ -80,6 +80,8 @@ test('ordinary ACP keeps native reads in the journal without executing a second 
   const agentDir = await mkdtemp(path.join(tmpdir(), 'rb-read-'));
   t.after(() => rm(agentDir, { recursive: true, force: true }));
   const opened = [], declarations = [], results = [], events = [];
+  let cleaned = 0;
+  const clips = Symbol.for('rubato.agy.audioClips');
   const route = createCompanionAgyProvider({
     ordinary: true, account: { model: HYDROGEN }, sessionManager: manager,
     createAssistantMessageEventStream: makeStreamFactory(), getCurrentSystemPrompt: () => 'system',
@@ -87,6 +89,7 @@ test('ordinary ACP keeps native reads in the journal without executing a second 
     open: async opts => {
       opened.push(opts);
       return { sessionId: opts.sessionId ?? 'reader', close() {}, async prompt({ onUpdate, authorizeRead }) {
+        if (opts.nativeRead) manager[clips].add(async () => { cleaned++; });
         const input = { Path: '/project/clip.mp4', VideoOptions: { FPS: 8 } };
         onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'before' } });
         onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'mcp', kind: 'other', rawInput: { Path: 'ignore' } });
@@ -131,9 +134,12 @@ test('ordinary ACP keeps native reads in the journal without executing a second 
     return output.content.filter(c => c.type === 'toolCall');
   };
   const reads = await run('inspect', true);
+  assert.equal(cleaned, 1);
+  assert.equal(manager[clips], undefined);
   assert.equal(opened[0].nativeRead, true);
   assert.equal(declarations[0].nativeRead, true);
   assert.ok(!declarations[0].alwaysLoad.includes('read') && declarations[0].alwaysLoad.includes('eval'));
+  assert.ok(declarations[0].alwaysLoad.includes('media_plan'));
   assert.deepEqual(reads.map(c => [c.name, c.arguments.path, c.resolved]),
     [['read', '/project/clip.mp4', true], ['read', '/project/a.ts', true]]);
   assert.equal(reads[0].arguments.VideoOptions.FPS, 8);

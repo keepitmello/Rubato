@@ -78,6 +78,33 @@ test('the ordinary read projection does not leak through search or mutate the na
   assert.ok(listDirectSessionMcpTools(session).some(t => t.name === 'read'));
 });
 
+test('native media planning can only probe through the authorized read, never return a second reader', async () => {
+  const read = { ...tool('read'), parameters: { type: 'object', properties: {
+    path: { type: 'string' }, estimateOnly: { type: 'boolean' }, fps: { type: 'number' },
+  } } };
+  const tools = [read];
+  const session = { getCallableToolNames: () => tools.map(t => t.name), getAllTools: () => tools };
+  const calls = [];
+  const mcp = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(session, { nativeRead: true }),
+    deferredInvoker: true, alwaysLoad: ['media_plan'],
+    executeTool: async (name, args) => {
+      calls.push([name, args]);
+      return { content: [{ type: 'text', text: 'estimate' }] };
+    },
+  });
+  assert.deepEqual(mcp.list().map(t => t.name), ['media_plan', 'call_tool']);
+  const plan = await mcp.call('media_plan', { path: 'sample.mp4', fps: 60, estimateOnly: false });
+  assert.equal(plan.content[0].text, 'estimate');
+  assert.deepEqual(calls, [['read', { path: 'sample.mp4', fps: 60, estimateOnly: true }]]);
+  await mcp.call('media_plan', { path: 'sample.mp4', offset: 1, prepareAudio: 'wav' });
+  assert.deepEqual(calls[1], ['read', { path: 'sample.mp4', offset: 1, layers: 'audio', audioFormat: 'wav' }]);
+  assert.equal((await mcp.call('call_tool', { name: 'read' })).isError, true);
+  tools.length = 0;
+  assert.equal((await mcp.call('media_plan', { path: 'sample.mp4' })).isError, true);
+  assert.equal(calls.length, 2);
+});
+
 test('MCP serves the bound session only, including authority changes after tools/list', async () => {
   let allowed = [tool('reply')];
   const calls = [];

@@ -22,6 +22,23 @@ function setup(t) {
 }
 const prepare = (f) => f.c.prepareContext({ messages: f.build().messages }, f.ctx).messages;
 
+test("media headroom follows the active window, not the physical maximum or a previous request", t => {
+  const f = setup(t);
+  f.ctx.model = { api: "openai-codex-responses", provider: "openai-codex", id: "gpt-6.3-astra", contextWindow: 272000 };
+  prepare(f);
+  const gate = globalThis[Symbol.for("rubato.history-notes.sessions.v1")].get(f.manager.getSessionId());
+  const before = gate.mediaBudget();
+  assert.equal(before.remaining, f.c.usage().remaining);
+  assert.equal(before.remainingBytes, REQUEST_BYTE_CHECKPOINT - f.c.usage().requestBytes);
+  f.addMessage("user", [image(1024)]);
+  prepare(f);
+  assert.ok(gate.mediaBudget().remainingBytes < before.remainingBytes);
+  f.ctx.model = { api: "rubato-ordinary-acp", provider: "agy", id: "gemini", contextWindow: 1048576 };
+  f.manager[IN_FLIGHT_CONTEXT_USAGE] = () => ({ liveUsed: 5000, deltaTokens: 200 });
+  prepare(f);
+  assert.deepEqual(gate.mediaBudget(), { remaining: f.c.usage().remaining });
+});
+
 for (const api of ["rubato-ordinary-acp", "rubato-companion-acp", "rubato-scheduled-acp-test"]) {
   test(`${api}: delivered clips stay in history and token usage but do not force a new window`, async t => {
     const f = setup(t);

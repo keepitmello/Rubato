@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 // The external model cannot see the bound Rubato session's tool activation.
 // Discovery must carry the selected call schemas, not promise a new client tool set.
 const CALL_TOOL_NAME = 'call_tool';
+const MEDIA_PLAN = Symbol('native-media-plan');
 const CALL_TOOL_DEFINITION = Object.freeze({
   name: CALL_TOOL_NAME,
   description: 'Call a deferred Rubato tool discovered via tool_search (or any tool in this session not directly declared). '
@@ -62,11 +63,25 @@ export function listSessionMcpTools(session, { nativeRead = false } = {}) {
   // Project only the MCP inventory, including search and call_tool authorization.
   // The kernel still calls session.executeTool('read') with the normal policy.
   if (!nativeRead) return tools;
-  return tools.filter(tool => tool.name !== 'read').map(tool => tool.name !== 'eval' ? tool : {
+  const projected = tools.filter(tool => tool.name !== 'read').map(tool => tool.name !== 'eval' ? tool : {
     ...tool,
     description: `${tool.description}\nInside a cell, read(path) and tool.read({path, offset, limit}) read text. ` +
       'The native read_file (including media) is a separate agent tool, not a cell function.',
   });
+  const fields = tools.find(tool => tool.name === 'read')?.parameters?.properties;
+  if (fields?.estimateOnly && callable.has('read')) {
+    projected.push({
+      name: 'media_plan', [MEDIA_PLAN]: true,
+      description: 'Optional video/audio metadata, token estimate and remaining window for read_file. ' +
+        'Returns text, including native VideoOptions in milliseconds. read_file can open the original directly without a plan.',
+      parameters: { type: 'object', required: ['path'], additionalProperties: false, properties: {
+        path: fields.path, offset: fields.offset, limit: fields.limit, fps: fields.fps, layers: fields.layers,
+        resolution: { type: 'string', enum: ['low', 'high'], description: 'Native video MediaResolution' },
+        prepareAudio: { type: 'string', enum: ['mp3', 'wav'], description: 'Instead of an estimate alone, prepare a temporary MP3 or PCM WAV of this interval for read_file. Audio only; expires after this turn.' },
+      } },
+    });
+  }
+  return projected;
 }
 
 /** Only this session's directly callable tools (excludes deferred search-only tools). */
@@ -101,12 +116,26 @@ export function createSessionMcpTools({ listTools, listDirectTools, executeTool,
       return call(target, targetArgs, options);
     }
     // Check current authority at execution time, not just during discovery.
-    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(name) || !listTools().some(tool => tool?.name === name && tool.parameters?.type === 'object')) {
+    const selected = listTools().find(tool => tool?.name === name && isVisibleTool(tool));
+    if (!selected) {
       return denied('Tool not available in this session');
     }
     if (!args || typeof args !== 'object' || Array.isArray(args)) return denied('Tool arguments must be an object');
     try {
-      const result = await executeTool(name, args, { signal: activeSignal, activateInactiveTool: true });
+      const execution = { signal: activeSignal, activateInactiveTool: true };
+      // Same read authorization, path resolution and meter as a local read.
+      // Never re-expose the underlying tool via call_tool.
+      let result;
+      if (selected[MEDIA_PLAN]) {
+        const { path, offset, limit, fps, layers, resolution, prepareAudio } = args;
+        const interval = { path, ...(offset != null && { offset }), ...(limit != null && { limit }) };
+        const view = prepareAudio === 'wav' || prepareAudio === 'mp3'
+          ? { layers: 'audio', audioFormat: prepareAudio }
+          : { ...(fps != null && { fps }), ...(layers && { layers }), ...(resolution && { resolution }), estimateOnly: true };
+        result = await executeTool('read', { ...interval, ...view }, execution);
+      } else {
+        result = await executeTool(name, args, execution);
+      }
       activeSignal?.throwIfAborted();
       if (name === 'tool_search' && !result.isError && Array.isArray(result.details?.activated)) {
         // Use the search owner's bounded selection, plus any already-active visible tools whose
