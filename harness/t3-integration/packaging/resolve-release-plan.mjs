@@ -12,10 +12,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { committedIntegration } from "./committed-integration.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = path.resolve(HERE, "../../..");
@@ -220,23 +221,13 @@ function diffDigestMaps(prevMap, nextMap, prefix = "") {
 async function computeMaterializedT3MobileChanges({ repoRoot, t3AppliedHeadDir, prevTag, t3Pin }) {
   const scratch = await mkdtemp(path.join(tmpdir(), "rubato-release-plan-"));
   const prevT3Dir = path.join(scratch, "t3-prev");
-  const prevIntegrationDir = path.join(scratch, "integration-prev");
   let worktreeAdded = false;
   try {
-    await mkdir(prevIntegrationDir, { recursive: true });
+    const prevIntegrationDir = committedIntegration(repoRoot, prevTag, scratch);
     execFileSync("git", ["-C", t3AppliedHeadDir, "worktree", "add", "--detach", prevT3Dir, t3Pin], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     worktreeAdded = true;
-
-    const tarBuf = execFileSync("git", ["-C", repoRoot, "archive", `${prevTag}:harness/t3-integration`], {
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    execFileSync("tar", ["-x", "-C", prevIntegrationDir], {
-      input: tarBuf,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
 
     const prevApplyPath = path.join(prevIntegrationDir, "apply.mjs");
     if (!existsSync(prevApplyPath)) {
