@@ -11,6 +11,7 @@
 //   `agents/user.shared/runtime/dictation-recent-terms.json` 에 두고 다음 받아쓰기부터 힌트 맨 앞에
 //   싣는다(term-classifier.mjs). 꿈은 같은 고친 기록을 읽어 본 목록에 합치므로, 최근 용어는
 //   RECENT_TERM_DAYS 가 지나면 빠진다.
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -67,6 +68,40 @@ export function correctionsPath(env = process.env) {
   return path.join(memoryRoot(env), 'agents', 'user.shared', 'runtime', 'dictation-corrections.jsonl');
 }
 
+export function dreamInputsPath(env = process.env) {
+  return path.join(memoryRoot(env), 'agents', 'user.shared', 'runtime', 'dream', 'inputs.json');
+}
+
+// A classifier can remove a particle (세뇨한테 → 세뇨), but cannot invent a different spelling.
+function correctedSpelling(term, { from, to }) {
+  if (typeof term !== 'string' || !term || typeof to !== 'string' || typeof from !== 'string') return false;
+  const matches = word => word === term || (word.startsWith(term)
+    && /^(?:에게서|한테서|한테|에게|에서|처럼|까지|부터|으로|입니다|이라고|라고|이랑|랑|하고|라는|이나|은|는|이|가|을|를|와|과|에|의|로|도|만|요)$/.test(word.slice(term.length)));
+  return matches(to) && !matches(from);
+}
+
+// Dream prose (including old verbatim quotes) cannot prove that a spelling was typed.
+// Only the runner's source checks and the sent side of actual edits can do that.
+function spellingProofs(env) {
+  const typed = new Set();
+  const fixes = [];
+  try {
+    const hashes = JSON.parse(readFileSync(dreamInputsPath(env), 'utf8'))?.typedTermHashes;
+    if (Array.isArray(hashes)) for (const hash of hashes) typed.add(hash);
+  } catch { /* No verified typed terms yet. */ }
+  try {
+    for (const line of readFileSync(correctionsPath(env), 'utf8').split('\n').slice(-CORRECTIONS_MAX_LINES)) {
+      if (!line) continue;
+      try {
+        const pair = JSON.parse(line);
+        if (pair?.to && pair.from) fixes.push(pair);
+      } catch { /* Skip one malformed record. */ }
+    }
+  } catch { /* No edits yet. */ }
+  return term => typed.has(createHash('sha256').update(term).digest('hex'))
+    || fixes.some(pair => correctedSpelling(term, pair));
+}
+
 /** 1차 실시간 힌트로 안전한 용어인가. 1음절 한국어·1글자는 엉뚱한 소리를 끌어당겨 제외한다. */
 export function isLiveHintSafe(term) {
   return typeof term === 'string' && [...term.trim()].length >= 2;
@@ -112,7 +147,7 @@ export function parseDictationTerms(markdown) {
 export function dictationTerms(env = process.env, now = Date.now) {
   let kept = [];
   try { kept = parseDictationTerms(readFileSync(dictationTermsPath(env), 'utf8')); } catch { /* 목록 없음 */ }
-  return [...new Set([...recentTerms(env, now), ...kept])].slice(0, DICTATION_TERMS_MAX);
+  return [...new Set([...recentTerms(env, now), ...kept])].filter(spellingProofs(env)).slice(0, DICTATION_TERMS_MAX);
 }
 
 /**
@@ -179,7 +214,7 @@ export async function learnTerms(pairs, { classify, env = process.env, now = Dat
     const known = new Set(dictationTerms(env, now));
     if (known.has(pair.to)) continue;
     const term = await classify(pair).catch(() => null);
-    if (!term || known.has(term)) continue;
+    if (!correctedSpelling(term, pair) || known.has(term)) continue;
     const since = now() - RECENT_TERM_DAYS * 24 * 60 * 60_000;
     const entries = [{ term, heard: pair.from, at: new Date(now()).toISOString() },
       ...readRecent(env).filter((entry) => entry.term !== term && Date.parse(entry.at) >= since)].slice(0, RECENT_TERMS_MAX);

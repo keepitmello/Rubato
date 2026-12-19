@@ -11,7 +11,7 @@ Status, plans and progress are not items, however true today: merged or pushed, 
 ## What a person item is
 
 - `user`: evidence about the person that would matter in another project: a standing preference, a way of working, a correction of how agents behave. Quote the user's own turn and describe its situation separately; a choice for this task stays a choice for this task, even when emphatic.
-- `terms`: names and terms the user themself says or types that speech recognition would likely misspell (people, companies, products, projects, code words). A handful at most; common words are noise.
+- `terms`: names and terms the user typed that speech recognition would likely misspell (people, companies, products, projects, code words). Skip dictated turns (`[voice]`); they may contain recognition errors. A handful at most; common words are noise.
 
 ## Quotes
 

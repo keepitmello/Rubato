@@ -26,6 +26,7 @@ function runExport(req) {
   return {
     transcript: {
       messages: transcript.messages,
+      typedRanges: transcript.typedRanges,
       coveredThrough: transcript.coveredThrough ?? null,
       truncated: Boolean(transcript.truncated),
       wroteFile: wroteTranscript,

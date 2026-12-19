@@ -12,6 +12,7 @@ import {
   createLiveDictation,
   LIVE_FINISH_TIMEOUT_MS,
   LIVE_HOLD_MS,
+  LIVE_SAMPLE_RATE,
   LIVE_MAX_RECONNECT_ATTEMPTS,
   LIVE_NO_SOUND,
   LIVE_PAUSE_COMMIT_MIN_AUDIO_MS,
@@ -157,63 +158,35 @@ describe("dictation context", () => {
   const context = (title: string, visibleTurnItems: ReturnType<typeof row>[]) =>
     dictationContext("current", { thread: { id: "current", title }, visibleTurnItems });
 
-  it("uses the recording thread's title once, never a stale title or a project fallback", () => {
-    const projection = {
-      thread: { id: "current", title: "음성 전사", projectId: "rubato-lab" },
-      visibleTurnItems: [row("user_message", "음성 전사")],
-    };
-    expect(dictationContext("current", projection)).toBe("음성 전사.");
-    expect(dictationContext("elsewhere", projection)).toBe("");
+  it("rejects voice echoes even when the title and answer both promote the same error", () => {
+    for (const mark of [RUBATO_VOICE_MARK, "[voice] "]) {
+      const projection = {
+        thread: { id: "current", title: "토리안 오인식" },
+        visibleTurnItems: [row("user_message", "이전 질문"), row("user_message", `${mark}토리안 토리안`),
+          row("assistant_message", "**토리안**이 틀렸어. 토리안 토리안.")],
+      };
+      expect(dictationContext("current", projection)).toBe("");
+      expect(dictationKeyterms("current", projection)).toEqual([]);
+    }
+    expect(context("새 제목", [])).toBe("");
     expect(dictationContext("current", undefined)).toBe("");
-    expect(context("당근 지원서 인터뷰", [])).toBe("당근 지원서 인터뷰.");
   });
 
-  it("uses only the latest two settled messages from this thread, not tools or other senders", () => {
-    expect(context("Rubato", [
-      row("user_message", "old"),
-      row("user_message", `${RUBATO_VOICE_MARK}전사할 때`),
-      row("reasoning", "hidden"),
-      row("tool_call", "files"),
-      row("assistant_message", "말투도\n전해져."),
-      row("assistant_message", "unfinished", { streaming: true }),
+  it("uses one short, complete typed sentence from the recording thread only", () => {
+    const rows = [
+      row("user_message", "옛 주제. TypeScript하고 채보 얘기야. 다음은,"),
+      row("assistant_message", "다른 이야기"),
       row("user_message", "queued", { status: "pending" }),
       row("user_message", "relay", { senderThreadId: "other" }),
       row("user_message", "automation", { createdBy: "system" }),
-      { ...row("assistant_message", "elsewhere"), sourceThreadId: "other" },
-    ])).toBe("Rubato. 전사할 때. 말투도 전해져.");
-  });
-
-  it("does not cross a reset, send code or credentials, or use another thread for a new draft", () => {
-    const rows = [
-      row("assistant_message", "previous conversation"),
-      row("user_message", "[voice] 다음 질문", { freshContext: true }),
-      row("assistant_message", "```sh\ncat secrets\n```"),
-      row("user_message", "token: secret"),
+      row("user_message", "scheduled", { scheduledTaskId: "timer" }),
+      { ...row("user_message", "elsewhere"), sourceThreadId: "other" },
     ];
-    expect(context("", rows.slice(0, 2))).toBe("다음 질문.");
-    expect(context("", rows)).toBe("");
-  });
-
-  it("keeps the speaker's wording and picks a topical sentence instead of a greeting", () => {
-    expect(context("실시간 받아쓰기", [
-      row("user_message", "[voice] 어, 전사 말이야. 일레븐랩스에 뭘 보내?"),
-      row("assistant_message", "응. **ElevenLabs에 스레드 제목과 직전 대화를 보내.** 한번 더 볼게."),
-    ])).toBe("실시간 받아쓰기. 어, 전사 말이야. 일레븐랩스에 뭘 보내? ElevenLabs에 스레드 제목과 직전 대화를 보내.");
-  });
-
-  it("fits recent whole sentences in the user budget and skips oversized answers", () => {
-    const recent = `${"가".repeat(120)}. 다음 질문?`;
-    expect(context("나".repeat(41), [
-      row("user_message", `첫 질문. ${recent}`),
-      row("assistant_message", `${"다".repeat(96)}. 어떤 모델이야?`),
-    ])).toBe(`${recent} 어떤 모델이야?`);
-  });
-
-  it("does not reach into a previous exchange for another sentence", () => {
-    expect(context("", [
-      row("assistant_message", "예전 질문에 대한 답변이야."),
-      row("user_message", "새로운 주제야."),
-    ])).toBe("새로운 주제야.");
+    expect(context("제목", rows)).toBe("TypeScript하고 채보 얘기야.");
+    expect(context("제목", [...rows, row("assistant_message", "reset", { freshContext: true })])).toBe("");
+    expect(context("", [row("user_message", "가".repeat(49))])).toBe("");
+    expect(context("", [row("user_message", "사용자 입력")])).toBe("사용자 입력.");
+    expect(dictationContext("other", { thread: { id: "current", title: "제목" }, visibleTurnItems: rows })).toBe("");
   });
 
   it("stops before embedded code, links, attachments and secrets even after a greeting", () => {
@@ -228,18 +201,70 @@ describe("dictation context", () => {
     }
   });
 
-  it("uses a complete question, never an arbitrary cutoff or an unfinished tail", () => {
-    const text = context("당근 지원서 인터뷰", [
-      row("user_message", "🎵".repeat(500)),
-      row("assistant_message", "AI가 너를 알게 하려고 해 본 게 있어? 어떤 기록에서 뭘 뽑았고,"),
-    ]);
-    expect(text).toBe("당근 지원서 인터뷰. AI가 너를 알게 하려고 해 본 게 있어?");
+  it("does not expose code or later words as keyterms either", () => {
+    const projection = { thread: { id: "current", title: "secret" },
+      visibleTurnItems: [row("user_message", "짧은 질문. token: TestPrivate SecretProject")] };
+    expect(dictationKeyterms("current", projection)).toEqual([]);
   });
 });
 
 describe("live dictation", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] }));
   afterEach(() => vi.useRealTimers());
+
+  it.each(["elevenlabs", "openai"] as const)("hides idle %s previews without trimming the first quiet syllable", async provider => {
+    const h = harness();
+    h.setMintBehavior(async () => ({ clientSecret: "token", provider }));
+    await startRecording(h);
+    const preview = (text: string) => h.socket.event(provider === "elevenlabs"
+      ? { message_type: "partial_transcript", text } : delta("a", text));
+    const room = Array.from({ length: LIVE_SAMPLE_RATE }, (_, i) => i % 2 ? -24 : 24);
+    h.hear(room);
+    h.hear(Array.from({ length: LIVE_SAMPLE_RATE / 5 }, (_, i) => Math.round(145 * Math.sin(i * 0.29))));
+    preview("가짜 이름");
+    expect(h.pieces()).toEqual([]);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 20).fill(3000));
+    h.hear(room);
+    preview("가짜 이름");
+    expect(h.pieces()).toEqual([]);
+    const quiet = Array.from({ length: LIVE_SAMPLE_RATE / 5 }, (_, i) => Math.round(300 * Math.sin(i * 0.07)));
+    h.hear(quiet);
+    preview("첫 음절");
+    expect(h.pieces().map(p => p.text)).toEqual(["첫 음절"]);
+    const sent = h.socket.sent.at(-1) as { audio?: string; audio_base_64?: string };
+    expect(Buffer.from(sent.audio ?? sent.audio_base_64!, "base64")).toEqual(Buffer.from(Int16Array.from(quiet).buffer));
+    h.live.recorder.release();
+  });
+
+  it("ignores nonempty Scribe guesses on digital silence and accepts a very soft final", async () => {
+    const h = harness();
+    h.setMintBehavior(async () => ({ clientSecret: "token", provider: "elevenlabs" }));
+    await startRecording(h);
+    const final = (text: string) => h.socket.event({ message_type: "committed_transcript", text });
+    h.hear(new Array(LIVE_SAMPLE_RATE).fill(0));
+    final("환청");
+    expect(h.pieces()).toEqual([]);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(30));
+    final("응.");
+    expect(h.pieces()).toEqual([{ text: "응.", at: null }]);
+    h.live.recorder.release();
+  });
+
+  it("preserves the first incremental syllable only when the tentative sound continues", async () => {
+    const h = harness();
+    await startRecording(h);
+    const frame = new Array(LIVE_SAMPLE_RATE / 20).fill(300);
+    h.hear(frame);
+    h.socket.event(delta("a", "오류"));
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(0));
+    h.hear(frame);
+    h.socket.event(delta("a", "루"));
+    expect(h.pieces()).toEqual([]);
+    h.hear(frame);
+    h.socket.event(delta("a", "바토"));
+    expect(h.pieces().map(p => p.text).join("")).toBe("루바토");
+    h.live.recorder.release();
+  });
 
   it("uses the recording owner's context only on the first audio chunk of each Scribe socket", async () => {
     let current = "before navigation";
@@ -323,6 +348,7 @@ describe("live dictation", () => {
   it("keeps each word with when it arrived, and an item's final text once it comes", async () => {
     const h = harness();
     await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", " 아,"));
     h.advance(400);
     h.socket.event(delta("a", " 음성"));
@@ -342,12 +368,13 @@ describe("live dictation", () => {
   it("stop asks for the final text and commits it, then lets the microphone go", async () => {
     const h = harness();
     const prepared = await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", " 로바토"));
     await h.live.recorder.stop();
     const text = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
     await vi.advanceTimersByTimeAsync(0);
     expect(h.microphone.stopped).toBe(true);
-    expect(h.socket.sent).toEqual([{ type: "input_audio_buffer.commit" }]);
+    expect(h.socket.sent.map(e => e.type)).toEqual(["input_audio_buffer.append", "input_audio_buffer.commit"]);
     h.socket.event(completed("a", "루바토 입력창 고칠게"));
     await expect(text).resolves.toBe("루바토 입력창 고칠게");
     expect(prepared.locale).toBe("ko");
@@ -359,6 +386,7 @@ describe("live dictation", () => {
   it("keeps the words already shown when the final text does not come in time", async () => {
     const h = harness();
     const prepared = await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", " hello"));
     h.socket.event(delta("a", " world"));
     const text = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
@@ -409,6 +437,7 @@ describe("live dictation", () => {
     first.live.deleteRecording(first.live.recorder.uri!);
     const second = harness();
     await startRecording(second);
+    second.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     first.socket.event(delta("old", " 지난 말"));
     second.socket.event(delta("new", " 새 말"));
     expect(liveDictationStore.snapshot().items.map((item) => item.pieces.map((p) => p.text).join(""))).toEqual([" 새 말"]);
@@ -465,7 +494,7 @@ describe("live dictation", () => {
   it("reconnects automatically when the socket drops mid-recording, replaying unacknowledged speech and keeping prior words", async () => {
     const h = harness();
     const prepared = await startRecording(h);
-    h.hear(Array.from({ length: 1_200 }, () => 4_000));
+    h.hear(Array.from({ length: 2_400 }, () => 4_000));
     h.socket.event(delta("item_1", "앞 문장"));
     h.advance(1_000);
     // Unacknowledged speech sent right before the drop.
@@ -494,6 +523,7 @@ describe("live dictation", () => {
   it("recovers from a mid-recording OpenAI server error by opening a fresh socket", async () => {
     const h = harness();
     const prepared = await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", "첫 부분"));
     h.socket.event({ type: "error", error: { code: "server_error", message: "temporary overload" } });
     await vi.advanceTimersByTimeAsync(0);
@@ -527,6 +557,7 @@ describe("live dictation", () => {
   it("preserves already-transcribed text when reconnection fails permanently, and errors only when nothing was heard", async () => {
     const h = harness();
     await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", "이미 받아쓴 내용"));
     h.setMintBehavior(async () => {
       throw new Error("network down");
@@ -631,6 +662,7 @@ describe("live dictation", () => {
   it("keeps delta words when OpenAI sends an empty completed transcript", async () => {
     const h = harness();
     const prepared = await startRecording(h);
+    h.hear(new Array(LIVE_SAMPLE_RATE / 10).fill(4000));
     h.socket.event(delta("a", " 지워지면 안 되는 말"));
     await h.live.recorder.stop();
     const text = prepared.transcribe(h.live.recorder.uri!, { signal: new AbortController().signal });
@@ -671,7 +703,7 @@ describe("live dictation", () => {
     h.socket.event({ type: "input_audio_buffer.committed", item_id: "turn_1" });
     h.socket.event(completed("turn_1", "첫 번째 문장"));
     // Continuing to speak starts turn_2 seamlessly, with spacing preserved even without leading space.
-    h.hear(Array.from({ length: 1_200 }, () => 5_000));
+    h.hear(Array.from({ length: 2_400 }, () => 5_000));
     h.socket.event(delta("turn_2", "두 번째"));
     expect(h.pieces().map((p) => p.text).join("")).toBe("첫 번째 문장 두 번째");
     await h.live.recorder.stop();
@@ -919,21 +951,25 @@ describe("ElevenLabs Scribe v3 Live streaming", () => {
     const prepared = await live.transcriber.prepare({ signal: new AbortController().signal });
     live.recorder.record({ forDuration: 60 });
 
-    // 1. Retracted silence hallucination clears immediately on empty partial_transcript.
+    // 1. A hallucination never even flashes before the server retracts it.
     micSink!(new Array(2_400).fill(0), 24_000);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "티엑스." }) });
-    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "티엑스.", at: 1_000 }]);
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([]);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "" }) });
     expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([]);
 
     // 2. Real speech commits cleanly.
     micSink!(new Array(2_400).fill(4_000), 24_000);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "안녕" }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "안녕", at: 1_000 }]);
+    activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "" }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([]);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "안녕." }) });
 
     // 3. Trailing silence hallucination is dropped when ElevenLabs commits empty text.
     micSink!(new Array(2_400).fill(0), 24_000);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "partial_transcript", text: "음." }) });
+    expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "안녕.", at: null }]);
     activeSocket!.onmessage?.({ data: JSON.stringify({ message_type: "committed_transcript", text: "" }) });
     expect(liveDictationPieces(liveDictationStore.snapshot())).toEqual([{ text: "안녕.", at: null }]);
 
@@ -1091,32 +1127,16 @@ describe("ElevenLabs Scribe v3 Live streaming", () => {
     expect(await runCase(true)).toBe("첫 문장. 맞아?");
   });
 
-  it("extracts active-thread domain keyterms from title and assistant replies only, and merges them ahead of server keyterms within 100", async () => {
+  it("merges only typed topic terms ahead of server keyterms", async () => {
     const terms = dictationKeyterms("current", {
-      thread: { id: "current", title: "Arcaea 채보 설계" },
+      thread: { id: "current", title: "자동 제목" },
       visibleTurnItems: [
-        { sourceThreadId: "other", item: { type: "assistant_message", text: "다른스레드용어 다른스레드용어" } },
-        { sourceThreadId: "current", item: { type: "assistant_message", text: "옛주제 옛주제", freshContext: true } },
-        // User's own misrecognized dictation typo ("체보") must NOT be extracted as a keyterm.
-        { sourceThreadId: "current", item: { type: "user_message", text: "체보 체보 체보 추출해줘" } },
-        {
-          sourceThreadId: "current",
-          item: {
-            type: "assistant_message",
-            text: "**채보**를 `Three.js`로 시각화하고 채보의 **월드모델**을 확인했어. ```ts\nconst secret = 'abcd1234efgh5678ijkl9012mnop3456';\n``` https://example.com/path e7e054a79 v0.1.95 guard.ts",
-          },
-        },
+        { sourceThreadId: "other", item: { type: "user_message", text: "OtherThread" } },
+        { sourceThreadId: "current", item: { type: "user_message", text: "채보를 Three.js로 보고 채보 수정해 줘" } },
+        { sourceThreadId: "current", item: { type: "assistant_message", text: "체보 체보 체보" } },
       ],
     });
-    expect(terms).toContain("Arcaea");
-    expect(terms).toContain("채보");
-    expect(terms).toContain("Three.js");
-    expect(terms).toContain("월드모델");
-    expect(terms).not.toContain("체보");
-    expect(terms).not.toContain("다른스레드용어");
-    expect(terms).not.toContain("e7e054a79");
-    expect(terms).not.toContain("v0.1.95");
-    expect(terms).not.toContain("guard.ts");
+    expect(terms).toEqual(["채보", "Three.js"]);
 
     const manyBase = Array.from({ length: 120 }, (_, i) => `BaseTerm${i}`);
     const merged = mergeElevenLabsKeyterms(["채보", "Three.js"], ["three.js", ...manyBase]);

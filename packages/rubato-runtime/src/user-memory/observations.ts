@@ -60,6 +60,8 @@ export interface Observation {
    * (the user dream keeps them in vocabulary/dictation-terms.md, which the voice service sends as hints).
    */
   readonly term?: string
+  /** Set by transcript matching, never by the model that proposed the term. */
+  readonly typed?: true
 }
 
 /** One word or phrase dictation got wrong and the person fixed before sending. */
@@ -70,6 +72,8 @@ export interface Correction {
 }
 
 export interface InputsLedger {
+  /** Bounded spelling proofs, independent of the dream's editable vocabulary. */
+  readonly typedTermHashes?: readonly string[]
   /** Project runs whose observations a user dream already took, by run id → when. */
   readonly consumed?: Readonly<Record<string, string>>
   /** Hash of the legacy user.md content already carried over. */
@@ -105,7 +109,8 @@ export function normalizeObservations(
     if (typeof value.claim !== "string" || value.claim.trim() === "") continue
     const quote = typeof value.quote === "string" && value.quote.trim() !== "" ? value.quote.trim() : undefined
     const sessionId = typeof value.session === "string" ? value.session : undefined
-    const turn = quote === undefined ? undefined : locateQuote(quote, sessions, sessionId)
+    const turn = quote === undefined ? undefined : locateQuote(quote, sessions, sessionId, term)
+    if (term !== undefined && !turn) continue
     // If a project child omits the situation, keep what the user actually said around the quote.
     // Unknown context is surfaced as unknown by the user dream, never inferred from the claim.
     const situation = typeof value.situation === "string" && value.situation.trim() !== "" ? value.situation.trim()
@@ -113,7 +118,7 @@ export function normalizeObservations(
     found.push({
       claim: value.claim.trim(),
       ...(situation === undefined ? {} : { situation }),
-      ...(term === undefined ? {} : { term }),
+      ...(term === undefined ? {} : { term, typed: true as const }),
       ...(quote === undefined ? {} : { quote }),
       ...((turn?.session ?? sessionId) === undefined ? {} : { session: turn?.session ?? sessionId }),
       ...(turn === undefined ? {} : { at: turn.at }),
@@ -133,11 +138,14 @@ export function cleanTerm(value: string): string | undefined {
   return term
 }
 
-function locateQuote(quote: string, sessions: readonly CondensedSession[], preferred: string | undefined) {
+function locateQuote(quote: string, sessions: readonly CondensedSession[], preferred: string | undefined, term?: string) {
   const needle = foldText(quote).trim()
   const ordered = [...sessions].sort((a, b) => Number(b.header.id === preferred) - Number(a.header.id === preferred))
   for (const session of ordered) {
     for (const turn of session.userTurns) {
+      // A quote can start just after the voice marker. Inspect the original whole turn.
+      if (term !== undefined && (turn.automated || /\[voice\]|\u2063/i.test(turn.text)
+        || !turn.text.includes(quote) || !quote.includes(term))) continue
       if (foldText(turn.text).includes(needle)) {
         const exact = turn.text.indexOf(quote)
         const start = Math.max(0, exact - 300)
@@ -294,7 +302,7 @@ export async function collectPending(memoryRoot: string, store: UserStore, now: 
   const legacyText = (await readFile(join(selfRepoPath(memoryRoot), "user.md"), "utf8").catch(() => "")).trim()
   const hash = legacyText === "" ? undefined : createHash("sha256").update(legacyText).digest("hex")
   return {
-    observations,
+    observations: observations.filter(entry => !entry.term || entry.typed === true),
     runs,
     corrections,
     ...(hash !== undefined && hash !== ledger.userMd ? { legacyProfile: { text: legacyText, hash } } : {}),
@@ -333,8 +341,11 @@ export async function consumeInputs(store: UserStore, pending: PendingInputs, ou
   for (const [runId, at] of Object.entries(ledger.consumed ?? {})) if (Date.parse(at) >= floor) consumed[runId] = at
   for (const runId of pending.runs) consumed[runId] = outcome.at
   const { failedAt: _cleared, ...rest } = ledger
+  const typed = pending.observations.flatMap(entry => entry.typed && entry.term
+    ? [createHash("sha256").update(entry.term).digest("hex")] : [])
   await writeJsonFile(store.inputs, {
     ...rest,
+    typedTermHashes: [...new Set([...typed, ...(ledger.typedTermHashes ?? [])])].slice(0, 256),
     consumed,
     ...(pending.legacyProfile === undefined ? {} : { userMd: pending.legacyProfile.hash }),
     ...(pending.corrections.length === 0 ? {} : { correctionsAt: pending.corrections.at(-1)!.at }),

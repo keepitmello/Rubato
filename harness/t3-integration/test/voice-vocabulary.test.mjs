@@ -18,7 +18,7 @@ const memoryHome = (t) => {
   return { env: { RUBATO_MEMORY_HOME: dir, HOME: dir }, dir };
 };
 
-test("the user dream's list becomes hints, and nothing breaks without one", (t) => {
+test("unverified dream entries never become hints; only the sent spelling is trusted", (t) => {
   const { env } = memoryHome(t);
   assert.deepEqual(dictationTerms(env), []);
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
@@ -27,7 +27,9 @@ test("the user dream's list becomes hints, and nothing breaks without one", (t) 
     '## Conclusion', '- BrokerDemo', '- `AcmeApp`', '- 출금', '- <bad>', '- BrokerDemo', '',
     '## Evidence', '- 2026-11-20 · `BrokerDemo` · project `demo-app` · "BrokerDemo 입금"', '',
   ].join('\n'));
-  assert.deepEqual(dictationTerms(env), ['BrokerDemo', 'AcmeApp', '출금']);
+  assert.deepEqual(dictationTerms(env), []);
+  recordCorrections({ heard: 'AcmeApp 입금 화면', sent: 'BrokerDemo 입금 화면' }, { env });
+  assert.deepEqual(dictationTerms(env), ['BrokerDemo']);
   assert.deepEqual(parseDictationTerms('- outside the list\n## Conclusion\n- in\n## Other\n- out'), ['in']);
 });
 
@@ -82,6 +84,7 @@ test("the live key carries the person's languages and terms", async (t) => {
   const { env, dir } = memoryHome(t);
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
   writeFileSync(dictationTermsPath(env), '## Conclusion\n- BrokerDemo\n');
+  recordCorrections({ heard: '인피니티 입금 화면', sent: 'BrokerDemo 입금 화면' }, { env });
   const configPath = path.join(dir, 'voice.json');
   updateVoiceConfig(configPath, { openaiApiKey: 'sk-test-0123456789abcdefghij', languages: ['ja', 'en'] });
   const runtime = createVoiceRuntime({ configPath, statePath: path.join(dir, 'voice-state.json'), env,
@@ -108,6 +111,11 @@ test('a fixed name is a hint from the next dictation, first, and leaves once the
   writeFileSync(dictationTermsPath(env), '## Conclusion\n- 세뇨\n- AcmeApp\n');
   let clock = Date.parse('2026-11-24T00:00:00Z');
   const now = () => clock;
+  recordCorrections({ heard: '세노한테 보내', sent: '세뇨한테 보내' }, { env, now });
+  recordCorrections({ heard: '샘플앱 확인', sent: 'AcmeApp 확인' }, { env, now });
+  recordCorrections({ heard: '인피니티 확인', sent: 'BrokerDemo 확인' }, { env, now });
+  assert.deepEqual(await learnTerms([{ from: '세노', to: '세뇨' }, { from: '다른', to: '용어' }],
+    { classify: async () => '지어낸이름', env, now }), []);
   const asked = [];
   const classify = async (pair) => { asked.push(pair.to); return pair.to === 'BrokerDemo' ? 'BrokerDemo' : null; };
   const learned = await learnTerms([{ from: '인피니티', to: 'BrokerDemo' }, { from: '안녕', to: '아니' }, { from: '세노', to: '세뇨' }], { classify, env, now });

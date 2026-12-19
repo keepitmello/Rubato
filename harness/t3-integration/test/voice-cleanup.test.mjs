@@ -29,6 +29,7 @@ test('live transcription uses low delay and caps hints at DICTATION_HINTS_MAX wi
   writeFileSync(dictationTermsPath(env), `## Conclusion\n${many.map((w) => `- ${w}`).join('\n')}\n`);
   mkdirSync(path.dirname(recentTermsPath(env)), { recursive: true });
   const now = Date.parse('2026-12-03T01:00:00Z');
+  writeFileSync(correctionsPath(env), ['FDE', ...many].map(to => JSON.stringify({ from: '오타', to, at: new Date(now) })).join('\n'));
   writeFileSync(recentTermsPath(env), JSON.stringify({
     terms: [{ term: 'FDE', heard: 'FD라고', at: '2026-12-02T15:00:00Z' }],
   }));
@@ -43,6 +44,9 @@ test('parseDictationTerms orders newest evidence first and dictationHints drops 
   const { env } = memoryHome(t);
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
   const oldTerms = Array.from({ length: 42 }, (_, i) => `OldTerm${i}`);
+  mkdirSync(path.dirname(correctionsPath(env)), { recursive: true });
+  writeFileSync(correctionsPath(env), ['솔', '루바토', '쿠아드라이버', ...oldTerms]
+    .map(to => JSON.stringify({ from: '오타', to, at: new Date() })).join('\n'));
   writeFileSync(dictationTermsPath(env), [
     '## Conclusion',
     '- 솔',

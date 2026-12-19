@@ -140,8 +140,9 @@ test("scheduled capture stays private, retries a disconnect, and reaches the sam
 
   const { forwardDictationTerms } = await import(new URL("../../../../harness/companion/dream/dream.mjs", import.meta.url).href)
   const terms = join(client.home, "dictation-terms.jsonl")
-  put(terms, JSON.stringify({ term: "Metrum", quote: "PRIVATE-JOURNAL" }))
-  const forward = async (): Promise<number> => forwardDictationTerms(terms, { env: client.env, runId: "private-run" })
+  const typedTurns = ["PRIVATE-JOURNAL Metrum"]
+  put(terms, JSON.stringify({ term: "Metrum", quote: typedTurns[0] }))
+  const forward = async (): Promise<number> => forwardDictationTerms(terms, { env: client.env, runId: "private-run", typedTurns })
   await expect(relay(forward(), true)).rejects.toThrow("unavailable")
   expect(existsSync(join(userStore(client.root).paths.runtime, "inbox"))).toBe(false)
   expect(await relay(forward())).toBe(1)
