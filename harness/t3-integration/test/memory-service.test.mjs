@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ADOPT_SUBJECT, USER_STORE, createMemoryService, handleMemoryRequest } from '../src/memory/service.mjs';
 import { DEFAULT_TITLE_CANDIDATES } from '../../pi-runtime/features/session-title/session-title.mjs';
+import { control } from '../../scripts/control/index.mjs';
+import { dictationTermsPath } from '../src/voice/vocabulary.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim();
 const bunAvailable = (() => { try { execFileSync('bun', ['--version']); return true; } catch { return false; } })();
@@ -79,6 +81,71 @@ async function writeRun(store, runId, fields) {
     runId, store: 'scratch', model: 'b-ai/deepseek-v4.1-flash', sessions: [{ id: 's1', cwd: '/tmp', messages: 3 }], commits: [], ...fields,
   }));
 }
+
+test('recent Dream control distinguishes failure, no change and publication without returning private evidence', async t => {
+  const { store, service, home } = await fixture(t);
+  const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH };
+  const query = { action: 'show', domain: 'memory', input: { view: 'recent' } };
+  const request = async (route, { method, body }) => {
+    const response = await handleMemoryRequest(service, new Request(`http://localhost${route}`, { method, body: JSON.stringify(body) }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const before = await control(query, { env });
+  assert.ok(before.choices.view.includes('recent'));
+  assert.deepEqual(before.values.stores.map(s => s.runs), [[], []]);
+  const user = path.join(path.dirname(store), USER_STORE);
+  const repo = path.join(user, 'repo');
+  const terms = dictationTermsPath(env);
+  await mkdir(path.dirname(terms), { recursive: true });
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const baseRevision = git(repo, 'rev-parse', 'HEAD');
+  await writeFile(terms, 'private-canary\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'private-canary');
+  const revision = git(repo, 'rev-parse', 'HEAD');
+  const record = { store: USER_STORE, status: 'merged', baseRevision, commits: [revision],
+    attempts: [{ ok: false, error: 'private-canary' }, { ok: true, model: 'private-canary' }] };
+  await writeRun(user, 'user-dream-a', { ...record, startedAt: '2026-09-25', baseRevision: revision });
+  await writeRun(user, 'user-dream-b', { ...record, startedAt: '2026-09-26' });
+  await writeRun(user, 'user-dream-c', { ...record, startedAt: '2026-09-27', status: 'failed', reason: 'private-canary' });
+  for (const [i, status] of ['trial', 'merged', 'noop', 'failed'].entries()) {
+    await writeRun(store, `dream-${i}`, { startedAt: `2026-09-2${i}`, status,
+      reason: status === 'failed' ? 'every model in the ladder failed; see child-*.log' : 'private-canary' });
+  }
+  await writeRun(store, 'tidy', { startedAt: '2026-09-28', status: 'merged', kind: 'tidy' });
+  const response = await control(query, { env, request });
+  assert.deepEqual(response, await control(query, { env }));
+  const [person, project] = response.values.stores;
+  assert.equal(person.store, USER_STORE);
+  assert.deepEqual(person.runs.map(r => r.dictationVocabularyChanged), [null, true, false]);
+  assert.equal(person.runs[1].failedAttempts, 1);
+  assert.equal(person.runs[1].landed, true);
+  assert.deepEqual(project.runs.map(r => r.status), ['failed', 'noop', 'merged']);
+  assert.equal(project.runs[0].reason, 'models-failed');
+  assert.equal(project.runs[0].landed, false);
+  assert.doesNotMatch(JSON.stringify(response), /private-canary|\/tmp|\.log|report\.md/);
+  const only = await control({ ...query, input: { view: 'recent', store: USER_STORE } }, { env, request });
+  assert.deepEqual(only.values.stores, [person]);
+  await assert.rejects(service.handle('recent', { store: '../scratch' }), /visible memory store/);
+
+  // A linked machine may have local records from before it joined. They are
+  // not evidence about the shared user or the linked project on the host.
+  const sharing = path.join(home, '.rubato', 'memory', 'sharing');
+  await mkdir(sharing, { recursive: true });
+  await writeFile(path.join(sharing, 'authority.json'), JSON.stringify({ version: 1, mode: 'client',
+    grants: [{ id: 'a'.repeat(36), key: 'b'.repeat(64), projects: [{ cwd: home, store: 'example', localStore: 'scratch' }] }] }));
+  assert.deepEqual(await service.handle('recent', { store: USER_STORE }), { userHistory: 'on-memory-host', stores: [] });
+  const linked = await service.handle('recent');
+  assert.deepEqual(linked.stores, [{ store: 'shared.example', running: false, runs: [] }]);
+  const sharedProject = path.join(home, '.rubato', 'memory', 'shared-dream', 'agents', 'shared.example');
+  await writeRun(sharedProject, 'dream-shared', { store: 'shared.example', status: 'queued' });
+  const selected = await service.handle('recent', { store: 'shared.example' });
+  assert.deepEqual(selected, await service.handle('recent'));
+  assert.equal(selected.stores[0].runs[0].status, 'queued');
+  await assert.rejects(service.handle('recent', { store: 'scratch' }), /visible memory store/);
+});
 
 test('status, runs and diffs go through the real dream CLI', { skip: !bunAvailable && 'bun is not installed' }, async (t) => {
   const f = await fixture(t);

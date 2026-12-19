@@ -3,6 +3,7 @@
 //
 // Bundle layout contract (shared with runtime-owner):
 //   bundle.json                  { version, commit, t3Commit, platform, arch, builtAt }
+//   library.json                 Release-matched articles for rubato_guide
 //   engine/pi/                   prebuilt Pi engine (rubato-install.json; stripped of maps, tests, wrong-platform prebuilds)
 //   engine/plugin/               prebuilt Rubato runtime plugin
 //   harness/pi-server/
@@ -21,6 +22,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildLibrary } from "../../scripts/library.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = path.resolve(HERE, "../../..");
@@ -1125,6 +1127,10 @@ export async function stageRubatoBundle({
     builtAt,
   };
   await writeFile(path.join(resolvedOutput, "bundle.json"), `${JSON.stringify(bundle, null, 2)}\n`, "utf8");
+  const library = JSON.stringify(buildLibrary(resolvedRepo, bundle));
+  await writeFile(path.join(resolvedOutput, "library.json"), library);
+  stats.filesCopied++;
+  stats.bytes += Buffer.byteLength(library);
 
   const leaks = await verifyBundleImportClosure(resolvedOutput);
   const leakEntries = Object.entries(leaks);

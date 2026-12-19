@@ -11,7 +11,6 @@ import { createCompanionService } from '../companion/service.mjs';
 import { companionEnv, DEFAULT_COMPANION_ID } from '../../../companion/registry.mjs';
 import { readDisabledProviders } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
-import { runRubatoGuide } from '../../../pi-runtime/features/media-tools/src/guide/rubato-guide-run.mjs';
 import { applyBrowserSoul, installAside, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse } from './installers.mjs';
 import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from './auxiliary.mjs';
 import { phoneStatus, setupPhone } from './phone.mjs';
@@ -73,21 +72,6 @@ function agySignedIn({ env, platform }) {
     const recent = JSON.parse(readFileSync(path.join(home, '.rubato', 'agy-usage.json'), 'utf8'));
     return !recent.unavailable && Array.isArray(recent.windows) && Date.now() - Date.parse(recent.checkedAt) < 300_000;
   } catch { return false; }
-}
-
-// Guide is read-only. It sees only diagnostic flags and can prioritize eligible
-// work, never add operations, supply arguments or waive a required verification.
-async function planSetup({ env, platform, steps, pending }) {
-  const { browser, computerUse, phone } = steps;
-  const diagnosis = { platform, pending, browser: browser.backend, browserInstalled: browser.installed[browser.backend],
-    computerInstalled: computerUse.installed, daemonRunning: computerUse.running, phone: phone.state };
-  const result = await runRubatoGuide([
-    'Plan this first-run setup from the live diagnosis below, without other lookups. Prioritize steps that may need a person, then independent work.',
-    'Return only a JSON array of the pending step names in execution order. Do not make changes.', JSON.stringify(diagnosis),
-  ].join('\n'), { env, timeoutMs: 30_000 });
-  if (!result.ok) return null;
-  const order = JSON.parse(result.answer.replace(/^```(?:json)?\s*|\s*```$/g, ''));
-  return Array.isArray(order) ? { order, model: result.model } : null;
 }
 
 export function createOnboardingService(options = {}) {
@@ -220,10 +204,8 @@ export function createOnboardingService(options = {}) {
       },
       phone: () => (options.setupPhone ?? setupPhone)({ ...context, phone }),
     };
-    const pending = Object.keys(work).filter(key => !steps[key].done && (key === 'auxiliary' || !steps[key].error) && !(key === 'phone' && phone === 'skip'));
-    const plan = pending.length > 0 ? await probe(() => (options.planSetup ?? planSetup)({ ...context, steps, pending })) : null;
-    const order = [...new Set([...(plan?.order ?? []).filter(key => pending.includes(key)), ...pending])];
-    job = { ...job, planner: plan?.model ?? null, order };
+    const order = Object.keys(work).filter(key => !steps[key].done && (key === 'auxiliary' || !steps[key].error) && !(key === 'phone' && phone === 'skip'));
+    job = { ...job, planner: null, order };
     for (const key of order) {
       job = { ...job, active: key };
       const result = await probe(work[key]);

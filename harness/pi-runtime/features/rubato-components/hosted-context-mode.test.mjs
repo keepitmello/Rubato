@@ -85,24 +85,15 @@ async function openHostedRuntime({ env, name, recordedMode, externalBridge = fal
 for (const route of ["native", "agy"]) for (const role of ["ordinary", "companion"]) {
   test(`${route} ${role} discovers and executes Rubato control and Guide through its session`, async () => {
     const home = join(scratch, `profile-${route}-${role}`);
-    const cli = join(home, "guide-fixture.mjs");
     mkdirSync(join(home, ".rubato"), { recursive: true });
     writeFileSync(join(home, ".rubato", "mcp.json"), JSON.stringify({ mcpServers: { fixture: {
       command: process.execPath, args: [join(sourceRoot, "features/mcp/fake-server.mjs")],
       env: { HOME: home, RUBATO_MCP_TEST_MARKER: join(home, "mcp-events") }, exposure: "search",
     } } }));
-    // Only the model boundary is simulated. Require the live prompt and control catalog.
-    writeFileSync(cli, `
-      import { readFileSync } from "node:fs";
-      const prompt = readFileSync(process.argv[process.argv.indexOf("--system-prompt") + 1], "utf8");
-      if (!prompt.includes("install-aside") || !prompt.includes("setup-computer-use") || !prompt.includes("telegram-set-token") || !prompt.includes("rubato_control")) process.exit(1);
-      const { question: text } = JSON.parse(readFileSync(0, "utf8"));
-      console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",stopReason:"stop",content:[{type:"text",text}]}]}));
-    `);
     await openHostedRuntime({
       name: `tools-${route}-${role}`,
       env: {
-        PI_OFFLINE: "1", CUA_TELEMETRY: "0", HOME: home, RUBATO_HARNESS: dirname(sourceRoot), RUBATO_PI_BIN: cli,
+        PI_OFFLINE: "1", CUA_TELEMETRY: "0", HOME: home, RUBATO_HARNESS: dirname(sourceRoot),
         ...(role === "companion" ? { RUBATO_PI_ROLE: "companion" } : {}),
       },
       externalBridge: route === "agy" && role === "ordinary",
@@ -149,7 +140,11 @@ for (const route of ["native", "agy"]) for (const role of ["ordinary", "companio
         const current = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "browser" }));
         assert.equal(current.values.backend, "ego");
         assert.equal(current.values.configPath, join(home, ".rubato", "browser-agent.json"));
-        assert.equal(await invoke(RUBATO_GUIDE, { model: "local/guide", question: "setup" }), "setup");
+        const result = JSON.parse(await invoke(RUBATO_GUIDE, { question: "가이드 모델 설정" }));
+        assert.equal(result.results[0].id, "ask-rubato");
+        assert.match(result.results[0].text, /no separate model/);
+        const recent = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "memory", input: { view: "recent" } }));
+        assert.equal(recent.values.stores[0].store, "user.shared");
       },
     });
   });

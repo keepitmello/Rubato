@@ -5014,8 +5014,6 @@
     "Loading browser worker models…": "브라우저 워커 모델을 불러오는 중…",
     "Loading dream models…": "꿈 모델을 불러오는 중…",
     "Helper workers": "보조 워커",
-    "Lightweight background models for Rubato Guide queries.": "Rubato 가이드 질문에 답하는 가벼운 백그라운드 모델입니다.",
-    "Rubato Guide": "Rubato 가이드",
     "Memory dream": "메모리 꿈",
     "Ordered fallback ladder for nightly memory consolidation and memory summaries.": "야간 메모리 정리와 요약에 순서대로 시도할 예비 모델 목록입니다.",
     "Rubato tries these in order and uses the first connected model that answers.": "위에서부터 순서대로 시도해 가장 먼저 응답하는 연결된 모델을 씁니다.",
@@ -5385,8 +5383,6 @@
     "New conversations": "새 대화",
     "The model a new conversation starts on.": "새 대화를 열 때 처음 잡히는 모델입니다.",
     "Used for every model unless it has its own level in Providers. A level picked in a conversation stays in that conversation.": "프로바이더에서 모델별 강도를 정하지 않았다면 모든 모델에 씁니다. 대화 안에서 고른 강도는 그 대화에만 적용됩니다.",
-    "Guide model": "가이드 모델",
-    "Model that answers rubato_guide help queries.": "rubato_guide 도움말 질문에 답하는 모델입니다.",
     "Conversation model and each companion's dream models.": "대화 모델과 컴패니언별 꿈 모델을 관리합니다.",
     "Open Companion": "컴패니언 열기",
     "This week": "이번 주",
@@ -9477,10 +9473,6 @@
     [
       "{0} computer use effort",
       "{0} 컴퓨터 사용 추론 강도"
-    ],
-    [
-      "Model that answers rubato_guide help queries (Auto currently resolves to {0}).",
-      "도움말 질문에 답하는 모델입니다 (현재 자동 선택: {0})."
     ],
     [
       "Standard: {0} ({1}). Fast / Standard / Deep / Visual managed in Settings › Models.",

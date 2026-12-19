@@ -31,14 +31,13 @@ function fixture(t, platform, overrides = {}) {
     smokeAuxiliary: () => { called.push('smoke'); return { dream: { done: true }, title: { done: state.tested } }; },
     phoneStatus: ({ phone }) => { called.push('check:' + phone); return { state: 'needs-login', done: false }; },
     setupPhone: ({ phone }) => { called.push('phone:' + phone); return { done: false }; },
-    planSetup: ({ pending }) => { called.push('agent'); return { order: ['browser', 'phone', 'browser', 'arbitrary'], model: 'fixture', pending }; },
     ...overrides,
   });
   return { service, env, state, called };
 }
 
 for (const platform of ['darwin', 'win32']) {
-  test(platform + ': one decision, bounded agent plan, verified actions and resumable permissions', async t => {
+  test(platform + ': one decision, fixed setup order, verified actions and resumable permissions', async t => {
     const { env, service, state, called } = fixture(t, platform);
     const before = await service.handle('status');
     assert.equal(before.steps.phone.state, 'ask');
@@ -47,7 +46,7 @@ for (const platform of ['darwin', 'win32']) {
     await assert.rejects(service.handle('setup', { phone: true }), { code: 'phone-choice' });
     assert.deepEqual(called, []);
     const result = await service.handle('setup', { phone: 'skip' });
-    assert.deepEqual(called, ['agent', 'aside', 'cua', 'enable', 'configure', 'smoke']);
+    assert.deepEqual(called, ['cua', 'aside', 'enable', 'configure', 'smoke']);
     assert.equal(result.steps.phone.state, 'skipped');
     assert.equal(result.steps.browser.soul.applied, true);
     assert.equal(result.steps.auxiliary.done, true);
@@ -55,7 +54,7 @@ for (const platform of ['darwin', 'win32']) {
     assert.ok(readFileSync(join(env.HOME, '.aside/u/0/SOUL.md'), 'utf8').trim());
     state.approved = true;
     assert.equal((await service.handle('setup')).allDone, true);
-    assert.equal(called.length, 6);
+    assert.equal(called.length, 5);
     state.model = 'new-model';
     assert.equal((await service.handle('status')).steps.auxiliary.done, false);
     state.tested = false;
@@ -106,9 +105,8 @@ test('the first isolated Antigravity login enables the real built-in companion i
   assert.equal(readFileSync(settings, 'utf8'), custom);
 });
 
-test('an existing browser, custom instructions and disabled companion stay untouched even when planning fails', async t => {
+test('an existing browser, custom instructions and disabled companion stay untouched', async t => {
   const { service, env, called } = fixture(t, 'darwin', {
-    planSetup: () => { throw new Error('offline'); },
     getBrowserStatus: () => ({ effectiveBackend: 'ego', installed: { ego: true } }),
   });
   mkdirSync(join(env.HOME, 'segno'));

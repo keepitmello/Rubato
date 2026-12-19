@@ -146,7 +146,7 @@ test('macOS: after approval CLI and doctor request a restart; resume stops, reop
     checkComputerUse: () => probeComputerUse(f.options), setupComputerUse: () => setupComputerUse(f.options),
     getCompanionStatus: () => ({ settings: { enabled: true } }),
     auxiliaryStatus: () => ({ done: true }), configureAuxiliary: () => ({ done: true }),
-    smokeAuxiliary: () => ({ dream: { done: true }, title: { done: true } }), planSetup: () => null,
+    smokeAuxiliary: () => ({ dream: { done: true }, title: { done: true } }),
   });
   const before = await service.handle('status');
   assert.equal(before.steps.computerUse.permissionsGranted, true);

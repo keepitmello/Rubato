@@ -7,7 +7,6 @@ import { installImageLimit } from "./host/image-limit.mjs";
 import { installVideoLimit } from "./read-media/index.mjs";
 import { registerResearchTools } from "./research/index.mjs";
 import { registerRubatoGuideTool } from "./guide/index.mjs";
-import { runRubatoGuide } from "./guide/rubato-guide-run.mjs";
 import { registerRubatoControlTool } from "./control.mjs";
 
 export {
@@ -27,7 +26,7 @@ export function registerMediaTools(pi, host = {}) {
 	imageGenExtension(pi);
 	registerResearchTools(pi);
 	registerRubatoControlTool(pi, host);
-	registerRubatoGuideTool(pi, { runner: (question, options) => runRubatoGuide(question, { ...options, env: host.env }) });
+	registerRubatoGuideTool(pi, host);
 	openaiWebSearchExtension(pi);
 	anthropicBashExtension(pi);
 }

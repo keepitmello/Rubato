@@ -81,7 +81,7 @@ const browser = {
 };
 
 const memory = {
-  description: "Memory search route, reranking, dream stores and user rules. Show {view:'status'|'self'|'user-view'} for dream, personality or user memory.",
+  description: "Memory search, Dream and user rules. Show {view:'recent',store?} for the last three recorded Dream outcomes per store (user.shared for dictation), {view:'status'} for setup, 'self' for personality or 'user-view' for user memory.",
   operations: {
     config: "Set {searchRoute?,searchRerank?,searchOpenaiApiKey?} (null clears key), or {store,enabled} for dreams.",
     dream: "Start a dream for {store}.",
@@ -89,10 +89,11 @@ const memory = {
     "user-rule": "Set {path,blob,load} from user-view.", "user-ask": "Request a memory change {text,focus?}.",
     "user-reforget": "Retry a forget request with {id}.",
   },
-  async show(ctx, { view = "search-config" }) {
-    const views = ["search-config", "status", "self", "user-view"];
+  async show(ctx, { view = "search-config", store }) {
+    const views = ["search-config", "status", "recent", "self", "user-view"];
     if (!views.includes(view)) throw new Error("Unknown memory view.");
-    return { values: await ctx.request(`/rubato/memory/${view}`), choices: { view: views, searchRoute: VALID_SEARCH_ROUTES } };
+    const values = view === "recent" ? await post("memory")(ctx, view, { store }) : await ctx.request(`/rubato/memory/${view}`);
+    return { values, choices: { view: views, searchRoute: VALID_SEARCH_ROUTES } };
   },
   change: post("memory"),
 };

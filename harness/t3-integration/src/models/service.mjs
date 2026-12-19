@@ -1,28 +1,13 @@
 // Settings > Models: server half for the agent allocation (~/.rubato/agent-allocation.json, owned by
-// pi-runtime/features/session-link/agent-allocation.mjs) and Rubato Guide model selection (~/.rubato/guide.json).
+// pi-runtime/features/session-link/agent-allocation.mjs).
 // Browser agent, titles, dream, effort, and companion models keep their own canonical services
 // and are composed together on the unified Settings > Models page.
-import {
-  readGuideSettings,
-  writeGuideSettings,
-} from '../../../pi-runtime/features/media-tools/src/guide/guide-config.mjs';
-import {
-  resolveDefaultGuideModel,
-} from '../../../pi-runtime/features/media-tools/src/guide/rubato-guide-run.mjs';
 import {
   readAllocation,
   writeAllocation,
 } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 
-export function createModelsService({ configPath, allocationPath, connected, env = process.env } = {}) {
-  function buildGuideStatus(settings) {
-    return {
-      ...settings,
-      effectiveModel: settings.model ?? resolveDefaultGuideModel(env),
-      defaultModel: resolveDefaultGuideModel(env),
-    };
-  }
-
+export function createModelsService({ allocationPath, connected, env = process.env } = {}) {
   return {
     async handle(action, input = {}) {
       if (action === 'allocation-status') {
@@ -30,13 +15,6 @@ export function createModelsService({ configPath, allocationPath, connected, env
       }
       if (action === 'allocation-update') {
         return writeAllocation(input, { env, configPath: allocationPath, connected });
-      }
-      if (action === 'guide-status') {
-        return buildGuideStatus(readGuideSettings({ configPath, env }));
-      }
-      if (action === 'guide-update') {
-        const updated = writeGuideSettings(input, { configPath, env });
-        return buildGuideStatus(updated);
       }
       const err = new Error(`Unknown models action: ${action}`);
       err.status = 404;
