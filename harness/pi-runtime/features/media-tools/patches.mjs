@@ -574,7 +574,7 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Video, audio (mp4, mov, webm, mkv, mp3, wav, m4a, ogg, ...) and PDF files are sent as native media when supported by the current model (Gemini: video, audio, PDF; OpenAI Codex Astra 6.3+: video as timestamped frames+stereo audio, and native audio). For video and audio, offset/limit support fractional seconds (both Gemini and Astra 6.3+ choose offset, limit, and optional fps freely up to full native source fps (e.g. 60 fps) with stereo audio and no artificial frame-rate cap) and stereo/original audio quality is preserved.",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Gemini supports video, audio and PDF. OpenAI Codex Astra 6.3+: video as timestamped PNG frames with WAV audio preserving stereo, and native audio. For video and audio, offset/limit support fractional seconds. Set fps up to the native source rate. Large reads may return a shorter interval; use the next offset in the result to continue.",
 		"read-media-description",
 	);
 	next = replaceOnce(
@@ -598,7 +598,7 @@ export function patchReadMedia(source) {
                             return;
                         if (media) {
                             signal?.removeEventListener("abort", onAbort);
-                            resolve({ content: media.content, details: undefined });
+                            resolve({ content: media.content, details: media.details });
                             return;
                         }
                         const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(absolutePath) : undefined;
@@ -752,6 +752,22 @@ export const patches = Object.freeze([
 		path: "dist/core/tools/read.js",
 		preimageSha256: "6be7949968968f42a17ccbe341008db3f061cc1d757b42ff1d269bb0d4cc66f1",
 		apply: patchReadMedia,
+	}),
+	Object.freeze({
+		id: "preserve-budgeted-video-frames",
+		packageName: "@earendil-works/pi-coding-agent",
+		version: VERSION,
+		path: "dist/core/agent-session.js",
+		preimageSha256: "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab",
+		// The page already has a pixel and byte budget. Keep normalizing if an
+		// extension replaces it, or the destination specifies its own limits.
+		apply: (source) => replaceOnce(
+			source,
+			"        const normalizedContent = await normalizeToolResultImages(content, {",
+			`        const budgetedFrames = toolCall.name === "read" && result.details?.videoFrames && content === result.content && !resizeOptions;
+        const normalizedContent = budgetedFrames ? content : await normalizeToolResultImages(content, {`,
+			"preserve-budgeted-video-frames",
+		),
 	}),
 	Object.freeze({
 		id: "tool-execution-media",

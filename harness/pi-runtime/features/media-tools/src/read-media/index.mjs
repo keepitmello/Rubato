@@ -1,15 +1,13 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 
 /**
  * `read` on a video or audio file, for models that take media natively.
  *
- * Gemini samples video at 1 frame per second and hears the audio track, with a timestamp every
- * second (ai.google.dev/gemini-api/docs/video-understanding, 2026-10-13). Frames past 1 fps and
- * stereo, high-bitrate audio are bytes the server drops, so the clip is re-encoded to what the
- * model sees before it enters the session: the history re-sends it on every turn.
+ * Codex receives a page of timed PNG frames and matching WAV audio. Gemini's default
+ * inline video path uses a 1 fps MP4; an explicit rate selects its frame view instead.
  *
  * The clip rides in an `image` content block with a video/audio MIME type. That is the shape
  * every layer already carries (session record, request byte admission, the Gemini encoder); the
@@ -46,10 +44,11 @@ const OPENAI_AUDIO_MODEL_RE = /^gpt-(?:6\.(?:[3-9]|\d{2,})|[7-9]\d*(?:\.\d+)?)-a
 export const MEDIA_FPS = 1;
 /** Short side of re-encoded video frames, in pixels. */
 export const MEDIA_SHORT_SIDE = 1080;
-/** Video frame-bundle defaults for OpenAI Codex Astra 6.3+ (timestamped JPEG frames + stereo audio). */
-export const ASTRA_VIDEO_SHORT_SIDE = 768;
+/** Gemini's optional frame view is separate from its default video stream. */
+const GEMINI_FRAME_SHORT_SIDE = 768;
 export const ASTRA_VIDEO_DEFAULT_WINDOW = 16;
-export const ASTRA_VIDEO_JPEG_QUALITY = 4;
+const WAV_MIME_TYPE = "audio/wav";
+const WAV_HEADER_RESERVE = 4096;
 export const VIDEO_CRF = 26;
 export const AUDIO_BITRATE = "192k";
 export const VIDEO_AUDIO_BITRATE = "32k";
@@ -187,7 +186,7 @@ export function frameVideoFps(sliceSeconds, sourceFps) {
 }
 
 export function frameEncodeArgs({ input, outputPattern, start, duration, fps, nativeFps = false }) {
-	const side = ASTRA_VIDEO_SHORT_SIDE;
+	const side = GEMINI_FRAME_SHORT_SIDE;
 	const scale = `scale='if(lt(iw,ih),min(${side},iw),-2)':'if(lt(iw,ih),-2,min(${side},ih))'`;
 	const vf = nativeFps ? scale : `fps=${fps}:start_time=0,${scale}`;
 	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
@@ -197,11 +196,47 @@ export function frameEncodeArgs({ input, outputPattern, start, duration, fps, na
 		"-t", String(duration),
 		"-an",
 		"-vf", vf,
-		"-q:v", String(ASTRA_VIDEO_JPEG_QUALITY),
+		"-q:v", "4",
 	);
 	if (nativeFps) args.push("-vsync", "0");
 	args.push(outputPattern);
 	return args;
+}
+
+// Keep the frame visible at each sample time. Rounding input PTS up places the next
+// picture on the first grid point at or after its appearance, never half a slot early.
+// On seek the decoder needs the picture immediately *before* a fractional cut too.
+async function codexFrames({ input, directory, start, duration, fps, nativeFps, audioRate, exec, signal }) {
+	const output = join(directory, "frames.bin");
+	const index = join(directory, "frames.txt");
+	const filters = [];
+	if (!nativeFps) filters.push(`fps=${fps}:start_time=0:round=up`, "settb=AVTB");
+	filters.push("scale=w='min(iw,if(gte(iw,ih),1920,1080))':h='min(ih,if(gte(iw,ih),1080,1920))':force_original_aspect_ratio=decrease");
+	// A single bounded PNG stream avoids decoding a whole long/high-fps movie into
+	// temporary files. The packet index preserves actual PTS even for variable fps.
+	await exec("ffmpeg", [
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		...(!nativeFps && start > 0 ? ["-noaccurate_seek"] : []),
+		"-ss", String(start), "-i", input, "-t", String(duration), "-map", "0:v:0",
+		"-vf", filters.join(","), "-fps_mode", "passthrough", "-enc_time_base", "1:1000000",
+		"-c:v", "png", "-pred", "mixed", "-stats_mux_pre", index, "-stats_mux_pre_fmt", "{pts} {size}",
+		"-f", "image2pipe", "-fs", String(MEDIA_BYTE_LIMIT + 1), output,
+	], signal);
+	const bytes = await readFile(output, { signal });
+	const packets = (await readFile(index, "utf8")).trim().split("\n").filter(Boolean).map((line) => {
+		const [pts, size] = line.split(" ").map(Number);
+		return { time: pts / 1_000_000, size };
+	});
+	const frames = [];
+	let pos = 0;
+	for (const [i, { time, size }] of packets.entries()) {
+		const nextTime = packets[i + 1]?.time ?? duration;
+		const audioSize = audioRate ? Math.ceil(nextTime * audioRate) + WAV_HEADER_RESERVE : 0;
+		if (pos + size + audioSize > MEDIA_BYTE_LIMIT) break;
+		frames.push({ time, bytes: bytes.subarray(pos, pos + size) });
+		pos += size;
+	}
+	return { frames, duration: packets[frames.length]?.time ?? duration };
 }
 
 export function isTimedMediaMimeType(mimeType) {
@@ -213,14 +248,16 @@ export function isNonImageMediaMimeType(mimeType) {
 }
 
 /** ffmpeg arguments that cut [start, start+duration) and re-encode it for model consumption. */
-export function encodeArgs({ input, output, kind, start, duration }) {
+export function encodeArgs({ input, output, kind, start, duration, wavCodec }) {
 	const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
 	if (kind === "audio") {
 		// Place -ss after -i for audio so fractional-second slices seek sample-accurately,
 		// and preserve original channel layout (stereo stays stereo) at higher bitrate.
 		args.push("-i", input);
 		if (start > 0) args.push("-ss", String(start));
-		args.push("-t", String(duration), "-vn", "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE);
+		args.push("-t", String(duration), "-vn");
+		if (wavCodec) args.push("-map", "0:a:0", "-map_metadata", "-1", "-c:a", wavCodec);
+		else args.push("-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE);
 	} else {
 		if (start > 0) args.push("-ss", String(start));
 		args.push("-i", input, "-t", String(duration));
@@ -311,11 +348,12 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		};
 	}
 
-	const isWholeFile = offset === undefined && limit === undefined;
-	const passthroughMime = kind === "audio" && isWholeFile
-		? PASSTHROUGH_AUDIO_MIMES.get(extname(String(path)).toLowerCase())
-		: undefined;
-	if (passthroughMime) {
+	const isWholeFile = (offset === undefined || offset === 0) && limit === undefined;
+	const extension = extname(String(path)).toLowerCase();
+	const codexVideo = kind === "video" && watchesVideoViaFrames(model);
+	const codexWav = kind === "audio" && extension === ".wav" && OPENAI_AUDIO_APIS.has(model.api);
+	const passthroughMime = codexWav ? WAV_MIME_TYPE : PASSTHROUGH_AUDIO_MIMES.get(extension);
+	if (isWholeFile && passthroughMime && (await stat(path)).size <= MEDIA_BYTE_LIMIT) {
 		const rawBytes = await readFile(path, { signal });
 		if (rawBytes.byteLength <= MEDIA_BYTE_LIMIT) {
 			let durationNote = "";
@@ -338,21 +376,30 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 	}
 
 	const explicitFps = Number.isFinite(Number(requestedFps)) && Number(requestedFps) > 0 ? Number(requestedFps) : undefined;
-	const useFrameVideo = kind === "video" && (watchesVideoViaFrames(model) || (watchesMedia(model) && explicitFps !== undefined));
+	const useFrameVideo = codexVideo || (kind === "video" && watchesMedia(model) && explicitFps !== undefined);
 	let duration;
 	let hasAudio = true;
 	let sourceFps;
+	let wavCodec;
+	let audioRate;
 	try {
-		const probeArgs = useFrameVideo
-			? ["-v", "error", "-show_entries", "format=duration:stream=codec_type,r_frame_rate,avg_frame_rate", "-of", "json", path]
+		const probeStreams = useFrameVideo || codexWav;
+		const probeArgs = probeStreams
+			? ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,r_frame_rate,avg_frame_rate,channels,sample_rate,bits_per_sample", "-of", "json", path]
 			: ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path];
 		const probed = await exec("ffprobe", probeArgs, signal);
-		if (useFrameVideo) {
+		if (probeStreams) {
 			try {
 				const parsed = JSON.parse(probed);
 				duration = Number.parseFloat(parsed?.format?.duration);
 				if (Array.isArray(parsed?.streams)) {
-					hasAudio = parsed.streams.some((s) => s?.codec_type === "audio");
+					const audio = parsed.streams.find((s) => s?.codec_type === "audio");
+					hasAudio = Boolean(audio);
+					if (audio && (codexVideo || codexWav)) {
+						const pcm = /^pcm_(?:[sf]\d+le|u8)$/.test(audio.codec_name);
+						wavCodec = pcm ? audio.codec_name : "pcm_s16le";
+						audioRate = Number(audio.sample_rate) * audio.channels * (pcm ? audio.bits_per_sample / 8 : 2);
+					}
 					const vStream = parsed.streams.find((s) => s?.codec_type === "video");
 					sourceFps = parseFrameRate(vStream?.avg_frame_rate) ?? parseFrameRate(vStream?.r_frame_rate);
 				}
@@ -370,11 +417,12 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 
 	const start = Math.max(0, Number(offset) || 0);
 	const minLength = kind === "audio" || useFrameVideo ? 0.1 : 1;
-	const precise = (kind === "audio" || useFrameVideo) && (!isWholeFile || !Number.isInteger(start) || (useFrameVideo && duration <= 8));
+	const precise = codexWav || (kind === "audio" && !isWholeFile) || (useFrameVideo && (!isWholeFile || duration <= 8));
 	if (start >= duration) throw new Error(`Offset ${start}s is beyond the end of ${name} (${formatTime(duration, { precise })})`);
 	const defaultLength = useFrameVideo ? Math.min(duration - start, ASTRA_VIDEO_DEFAULT_WINDOW) : duration - start;
 	const length = limit === undefined ? defaultLength : Math.max(minLength, Number(limit) || 0);
-	const end = Math.min(duration, start + length);
+	const wavWindow = audioRate ? Math.floor((MEDIA_BYTE_LIMIT - WAV_HEADER_RESERVE) / audioRate * 1000) / 1000 : Infinity;
+	let end = Math.min(duration, start + length, start + wavWindow);
 
 	if (useFrameVideo) {
 		const slice = end - start;
@@ -383,28 +431,35 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		const effectiveFps = nativeFps ? Number(sourceFps.toFixed(3)) : fps;
 		const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
 		try {
-			const framePattern = join(directory, "frame_%05d.jpg");
+			let frames;
 			try {
-				await exec("ffmpeg", frameEncodeArgs({ input: path, outputPattern: framePattern, start, duration: slice, fps: effectiveFps, nativeFps }), signal);
+				if (codexVideo) {
+					const page = await codexFrames({ input: path, directory, start, duration: slice, fps: effectiveFps, nativeFps, audioRate, exec, signal });
+					frames = page.frames;
+					end = start + page.duration;
+				} else {
+					const outputPattern = join(directory, "frame_%05d.jpg");
+					await exec("ffmpeg", frameEncodeArgs({ input: path, outputPattern, start, duration: slice, fps: effectiveFps, nativeFps }), signal);
+					const names = (await readdir(directory)).filter((f) => /^frame_\d+\.jpg$/.test(f)).sort();
+					frames = await Promise.all(names.map(async (f, i) => ({ time: i / effectiveFps, bytes: await readFile(join(directory, f)) })));
+				}
 			} catch (error) {
 				if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
 				throw new Error(`ffmpeg could not extract frames from ${name}: ${String(error?.stderr || error?.message).trim()}`);
 			}
-			const frameNames = (await readdir(directory)).filter((f) => /^frame_\d+\.jpg$/.test(f)).sort();
-			if (frameNames.length === 0) throw new Error(`ffmpeg extracted no frames from ${name}`);
-			const frameBuffers = await Promise.all(frameNames.map((f) => readFile(join(directory, f))));
+			if (frames.length === 0) throw new Error(`ffmpeg extracted no frames from ${name}`);
 			let audioBytes;
 			if (hasAudio) {
-				const audioOut = join(directory, "audio.mp3");
+				const audioOut = join(directory, wavCodec ? "audio.wav" : "audio.mp3");
 				try {
-					await exec("ffmpeg", encodeArgs({ input: path, output: audioOut, kind: "audio", start, duration: slice }), signal);
+					await exec("ffmpeg", encodeArgs({ input: path, output: audioOut, kind: "audio", start, duration: end - start, wavCodec }), signal);
 					audioBytes = await readFile(audioOut);
 				} catch (error) {
 					if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
 					throw new Error(`ffmpeg could not extract audio from ${name}: ${String(error?.stderr || error?.message).trim()}`);
 				}
 			}
-			const totalBytes = frameBuffers.reduce((sum, b) => sum + b.byteLength, 0) + (audioBytes?.byteLength ?? 0);
+			const totalBytes = frames.reduce((sum, frame) => sum + frame.bytes.byteLength, 0) + (audioBytes?.byteLength ?? 0);
 			const range = `${formatTime(start, { precise: true })}–${formatTime(end, { precise: true })} of ${formatTime(duration, { precise: true })}`;
 			if (totalBytes > MEDIA_BYTE_LIMIT) {
 				const fits = Math.max(1, Math.floor((slice * MEDIA_BYTE_LIMIT * 0.9) / totalBytes));
@@ -412,30 +467,31 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 					content: [text(`${name} ${range} decodes to ${formatMegabytes(totalBytes)}, over the ${formatMegabytes(MEDIA_BYTE_LIMIT)} limit for one read. Read about ${fits} seconds at a time: offset=${Math.floor(start)} limit=${fits}.`)],
 				};
 			}
-			const stampList = frameBuffers.map((_, i) => `#${i + 1}=${formatTime(Math.min(end, start + i / effectiveFps), { precise: true })}`).join(", ");
+			const stampList = frames.map(({ time }, i) => `#${i + 1}=${formatTime(start + time, { precise: true })}`).join(", ");
 			const fpsLabel = nativeFps ? `${effectiveFps} fps native` : `${effectiveFps} fps${sourceFps ? ` of ${Number(sourceFps.toFixed(3))} fps source` : ""}`;
-			const audioNote = audioBytes ? `+ ${AUDIO_BITRATE}bps stereo audio` : "(no audio track)";
+			const audioFormat = wavCodec ? "WAV audio (original channels preserved)" : `${AUDIO_BITRATE}bps stereo audio`;
+			const audioNote = audioBytes ? `+ ${audioFormat}` : "(no audio track)";
 			const lines = [
-				`Read video file [frames+audio] ${name}: ${range}, ${frameBuffers.length} JPEG frames (${fpsLabel}, short side up to ${ASTRA_VIDEO_SHORT_SIDE}px) ${audioNote} (${formatMegabytes(totalBytes)}).`,
+				`Read video file [frames+audio] ${name}: ${range}, ${frames.length} ${codexVideo ? "PNG" : "JPEG"} frames (${fpsLabel}) ${audioNote} (${formatMegabytes(totalBytes)}).`,
 				`Frames in order: ${stampList}.`,
 			];
 			if (audioBytes && start > 0) {
 				lines.push(`Audio timestamps start at 0:00.000, which is ${formatTime(start, { precise: true })} in the file.`);
 			}
 			if (end < duration) {
-				const nextOffset = Number(end.toFixed(3));
-				lines.push(`More follows. Use offset=${nextOffset} to continue; pass offset, limit, and optional fps (up to full source fps, e.g. 60) as needed.`);
+				const nextOffset = Number(end.toFixed(6));
+				lines.push(`More follows. Use offset=${nextOffset} fps=${effectiveFps} to continue at the same rate.`);
 			} else if (!nativeFps && duration > 0.5) {
 				lines.push(`Tip: pass offset, limit, and optional fps (up to full source fps${sourceFps ? `, ${Number(sourceFps.toFixed(3))} fps` : ""}) to inspect any segment at full frame rate.`);
 			}
 			const content = [
 				text(lines.join("\n")),
-				...frameBuffers.map((buf) => ({ type: "image", data: buf.toString("base64"), mimeType: "image/jpeg" })),
+				...frames.map(({ bytes }) => ({ type: "image", data: bytes.toString("base64"), mimeType: codexVideo ? "image/png" : "image/jpeg" })),
 			];
 			if (audioBytes) {
-				content.push({ type: "image", data: audioBytes.toString("base64"), mimeType: AUDIO_MIME_TYPE });
+				content.push({ type: "image", data: audioBytes.toString("base64"), mimeType: wavCodec ? WAV_MIME_TYPE : AUDIO_MIME_TYPE });
 			}
-			return { content };
+			return codexVideo ? { content, details: { videoFrames: true } } : { content };
 		} finally {
 			await rm(directory, { recursive: true, force: true });
 		}
@@ -443,9 +499,9 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 
 	const directory = await mkdtemp(join(tmpdir(), "rubato-read-media-"));
 	try {
-		const output = join(directory, kind === "audio" ? "clip.mp3" : "clip.mp4");
+		const output = join(directory, wavCodec ? "clip.wav" : kind === "audio" ? "clip.mp3" : "clip.mp4");
 		try {
-			await exec("ffmpeg", encodeArgs({ input: path, output, kind, start, duration: end - start }), signal);
+			await exec("ffmpeg", encodeArgs({ input: path, output, kind, start, duration: end - start, wavCodec }), signal);
 		} catch (error) {
 			if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
 			throw new Error(`ffmpeg could not re-encode ${name}: ${String(error?.stderr || error?.message).trim()}`);
@@ -458,9 +514,9 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 				content: [text(`${name} ${range} re-encodes to ${formatMegabytes(bytes.byteLength)}, over the ${formatMegabytes(MEDIA_BYTE_LIMIT)} limit for one read. Read about ${fits} seconds at a time: offset=${Math.floor(start)} limit=${fits}.`)],
 			};
 		}
-		const mimeType = kind === "audio" ? AUDIO_MIME_TYPE : VIDEO_MIME_TYPE;
+		const mimeType = wavCodec ? WAV_MIME_TYPE : kind === "audio" ? AUDIO_MIME_TYPE : VIDEO_MIME_TYPE;
 		const shape = kind === "audio"
-			? `${AUDIO_BITRATE}bps audio (original channels preserved)`
+			? `${wavCodec ? "PCM WAV" : AUDIO_BITRATE + "bps"} audio (original channels preserved)`
 			: `${MEDIA_FPS} fps, short side up to ${MEDIA_SHORT_SIDE}px, mono audio`;
 		const lines = [`Read ${kind} file [${mimeType}] ${name}: ${range}, re-encoded to ${shape} (${formatMegabytes(bytes.byteLength)}).`];
 		if (start > 0) lines.push(`Timestamps in this clip start at ${precise ? "0:00.000" : "0:00"}, which is ${formatTime(start, { precise })} in the file.`);

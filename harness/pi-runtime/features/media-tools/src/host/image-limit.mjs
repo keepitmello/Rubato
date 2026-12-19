@@ -313,6 +313,9 @@ export function installImageLimit(pi, options = {}) {
 		if (changed) return { action: "transform", text: event.text, images };
 	});
 	pi.on("tool_result", async (event) => {
+		// The reader already budgeted these frames as a page. Screenshot compaction
+		// would turn 1080p PNGs back into smaller JPEGs before the first request.
+		if (event.toolName === "read" && event.details?.videoFrames) return;
 		if (!Array.isArray(event.content) || !event.content.some((block) => block?.type === "image")) return;
 		const content = [];
 		let changed = false;

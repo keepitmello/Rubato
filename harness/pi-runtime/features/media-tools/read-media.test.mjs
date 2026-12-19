@@ -12,6 +12,7 @@ import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { feature as parityGapsFeature } from "../parity-gaps/feature.mjs";
 import { toolExecutionFeature } from "../tool-execution/index.mjs";
 import { feature, patches } from "./patches.mjs";
+import { installImageLimit, readImageDimensions } from "./src/host/image-limit.mjs";
 import {
 	AUDIO_MIME_TYPE,
 	MAX_REQUEST_VIDEOS,
@@ -173,44 +174,106 @@ test("full mp3 and ogg files pass through original bytes without re-encoding for
 	assert.deepEqual(Buffer.from(oggRes.content[1].data, "base64"), expectedOgg);
 });
 
-test("audio supports fractional-second slicing with millisecond timestamps in the header", async (t) => {
+test("Codex passes WAV through byte-for-byte and slices stereo PCM without a lossy round trip", async (t) => {
 	const { dir, audio } = fixtures(t);
+	execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i",
+		"aevalsrc=sin(440*2*PI*t)|sin(660*2*PI*t):s=48000:d=3", "-c:a", "pcm_s24le", audio]);
+	const original = await readMediaFile(audio, codex());
+	assert.equal(original.content[1].mimeType, "audio/wav");
+	assert.equal(original.content[1].data, readFileSync(audio).toString("base64"));
 	const { content } = await readMediaFile(audio, codex("gpt-6.3-astra"), { offset: 0.5, limit: 1.25 });
 	assert.equal(content.length, 2);
+	assert.equal(content[1].mimeType, "audio/wav");
 	assert.match(content[0].text, /0:00\.500–0:01\.750 of 0:03\.000/);
 	assert.match(content[0].text, /Timestamps in this clip start at 0:00\.000, which is 0:00\.500 in the file\./);
 	assert.match(content[0].text, /Use offset=1\.75 to continue/);
-	const probe = decode(content[1], dir, "slice.mp3");
+	const probe = decode(content[1], dir, "slice.wav");
 	assert.equal(probe.streams[0].channels, 2);
-	const dur = Number.parseFloat(probe.format.duration);
-	assert.ok(dur > 1.0 && dur < 1.5, `slice duration=${dur}s`);
+	assert.equal(probe.streams[0].codec_name, "pcm_s24le");
+	const samples = (file) => execFileSync("ffmpeg", ["-loglevel", "error", "-i", file, "-c:a", "copy", "-f", "s24le", "-"]);
+	const bytesPerSecond = 48000 * 2 * 3;
+	assert.deepEqual(samples(join(dir, "slice.wav")), samples(audio).subarray(bytesPerSecond * 0.5, bytesPerSecond * 1.75));
+});
+
+test("Codex samples the picture visible at the stated time, including a seek just before a cut", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "read-media-timing-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "cuts.mp4");
+	execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=2", "-c:v", "libx264", path]);
+	const reference = await readMediaFile(path, codex(), { fps: 60 });
+	const frames = reference.content.slice(1);
+	assert.equal(frames.length, 120);
+	assert.notEqual(frames[0].data, frames[29].data);
+	for (const [offset, fps, indices] of [[0, 1, [0, 60]], [0.245, 2, [14, 44, 74, 104]], [0.25, 1, [15, 75]]]) {
+		const result = await readMediaFile(path, codex(), { offset, fps });
+		assert.deepEqual(result.content.slice(1).map((f) => sha256(f.data)), indices.map((i) => sha256(frames[i].data)));
+	}
+	const partial = await readMediaFile(path, codex(), { fps: 1, limit: 1.01 });
+	assert.equal(partial.content.length, 3, "both 0s and 1s lie inside the requested interval");
+});
+
+test("WAV longer than one read continues at the very next PCM sample", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "read-media-long-wav-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "long.wav");
+	const byteRate = 48000 * 2 * 2;
+	execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
+		`aevalsrc=sin(440*2*PI*t)|sin(660*2*PI*t):s=48000:d=${Math.ceil(MEDIA_BYTE_LIMIT / byteRate) + 1}`, "-c:a", "pcm_s16le", path]);
+	const { content } = await readMediaFile(path, codex());
+	const offset = Number(content[0].text.match(/Use offset=([\d.]+)/)[1]);
+	const next = await readMediaFile(path, codex(), { offset });
+	const sum = createHash("sha256");
+	for (const block of [content[1], next.content[1]]) {
+		assert.equal(block.mimeType, "audio/wav");
+		const bytes = Buffer.from(block.data, "base64");
+		assert.ok(bytes.length <= MEDIA_BYTE_LIMIT);
+		sum.update(bytes.subarray(bytes.indexOf("data") + 8));
+	}
+	const bytes = readFileSync(path);
+	assert.equal(sum.digest("hex"), sha256(bytes.subarray(bytes.indexOf("data") + 8)));
+});
+
+test("large Codex reads page lossless frames and audio together without skipping the next picture", async (t) => {
+	const { video, dir } = fixtures(t);
+	const { content } = await readMediaFile(video, codex(), { fps: 30 });
+	const frames = content.filter((b) => b.mimeType === "image/png");
+	assert.ok(frames.length > 0 && frames.length < 120);
+	assert.ok(content.slice(1).reduce((sum, b) => sum + Buffer.byteLength(b.data, "base64"), 0) <= MEDIA_BYTE_LIMIT);
+	const offset = Number(content[0].text.match(/Use offset=([\d.]+)/)[1]);
+	assert.ok(Math.abs(offset - frames.length / 30) < 0.00001);
+	const audio = decode(content.at(-1), dir, "page.wav");
+	assert.ok(Math.abs(Number(audio.format.duration) - offset) < 0.001);
+	const next = await readMediaFile(video, codex(), { offset, fps: 30, limit: 0.1 });
+	const ref = await readMediaFile(video, codex(), { offset: frames.length / 30, fps: 1, limit: 0.1 });
+	assert.equal(sha256(next.content[1].data), sha256(ref.content[1].data));
 });
 
 test("Astra 6.3 reads video with adaptive defaults and unrestricted native fps (up to 60 fps)", async (t) => {
 	const { dir, video } = fixtures(t);
-	// Full 4s 30fps clip -> adaptive 6 fps (24 frames, no 20-frame artificial throttle) + stereo MP3 audio
+	// A detailed clip may fill one page before the end of the requested window.
 	const full = await readMediaFile(video, codex("gpt-6.3-astra"));
-	assert.match(full.content[0].text, /^Read video file \[frames\+audio\] clip\.MOV: 0:00\.000–0:04\.000 of 0:04\.000, \d+ JPEG frames \(6 fps of 30 fps source/);
-	assert.match(full.content[0].text, /\+ 192kbps stereo audio/);
-	const jpegBlocks = full.content.filter((b) => b.mimeType === "image/jpeg");
-	const audioBlocks = full.content.filter((b) => b.mimeType === AUDIO_MIME_TYPE);
-	assert.ok(jpegBlocks.length >= 22 && jpegBlocks.length <= 26, `expected ~24 frames, got ${jpegBlocks.length}`);
+	assert.match(full.content[0].text, /PNG frames \(6 fps of 30 fps source/);
+	const pngBlocks = full.content.filter((b) => b.mimeType === "image/png");
+	const audioBlocks = full.content.filter((b) => b.mimeType === "audio/wav");
+	assert.ok(pngBlocks.length > 0 && pngBlocks.length <= 24);
+	if (pngBlocks.length < 24) assert.match(full.content[0].text, /Use offset=/);
 	assert.equal(audioBlocks.length, 1);
-	const audioProbe = decode(audioBlocks[0], dir, "astra-vid-audio.mp3");
+	const audioProbe = decode(audioBlocks[0], dir, "astra-vid-audio.wav");
 	assert.equal(audioProbe.streams[0].channels, 2);
+	assert.equal(audioProbe.streams[0].sample_rate, ffprobe(video).streams.find((s) => s.codec_type === "audio").sample_rate);
 
 	// Native 60fps clip with explicit fps=60 returns all ~60 frames for a 1s slice with zero downsampling
 	const clip60 = join(dir, "fast60.mp4");
 	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ac", "2", "-shortest", "-c:v", "libx264", "-c:a", "aac", clip60]);
 	const native60 = await readMediaFile(clip60, codex("gpt-6.3-astra"), { offset: 0.25, limit: 1, fps: 60 });
-	assert.match(native60.content[0].text, /0:00\.250–0:01\.250 of 0:02\.000, \d+ JPEG frames \(60 fps native/);
-	const frames60 = native60.content.filter((b) => b.mimeType === "image/jpeg");
-	assert.ok(frames60.length >= 55 && frames60.length <= 63, `expected ~60 native frames, got ${frames60.length}`);
+	assert.match(native60.content[0].text, /0:00\.250–0:01\.250 of 0:02\.000, \d+ PNG frames \(60 fps native/);
+	const frames60 = native60.content.filter((b) => b.mimeType === "image/png");
+	assert.equal(frames60.length, 60);
 
 	// Explicit low fps=2 lets the model skim cheaply when it wants
 	const skim = await readMediaFile(clip60, codex("gpt-6.3-astra"), { offset: 0, limit: 2, fps: 2 });
 	assert.match(skim.content[0].text, /2 fps of 60 fps source/);
-	const skimFrames = skim.content.filter((b) => b.mimeType === "image/jpeg");
+	const skimFrames = skim.content.filter((b) => b.mimeType === "image/png");
 	assert.ok(skimFrames.length >= 3 && skimFrames.length <= 5, `expected ~4 skim frames, got ${skimFrames.length}`);
 
 	// Silent video omits audio block cleanly
@@ -218,8 +281,8 @@ test("Astra 6.3 reads video with adaptive defaults and unrestricted native fps (
 	execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=green:s=320x240:r=10:d=2", "-c:v", "libx264", silent]);
 	const silentRes = await readMediaFile(silent, codex("gpt-6.3-astra"));
 	assert.match(silentRes.content[0].text, /\(no audio track\)/);
-	assert.equal(silentRes.content.filter((b) => b.mimeType === AUDIO_MIME_TYPE).length, 0);
-	assert.ok(silentRes.content.filter((b) => b.mimeType === "image/jpeg").length >= 18);
+	assert.equal(silentRes.content.filter((b) => b.mimeType?.startsWith("audio/")).length, 0);
+	assert.equal(silentRes.content.filter((b) => b.mimeType === "image/png").length, 20);
 });
 
 test("Gemini video read keeps native 1fps mp4 by default and unlocks native 60fps frames + stereo audio when fps is passed", async (t) => {
@@ -254,6 +317,21 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 	const read = createReadToolDefinition(dir);
 	const model = codex("gpt-6.3-astra");
 	const watched = await read.execute("call-v", { path: "clip.MOV", offset: 1, limit: 2, fps: 5 }, undefined, undefined, { cwd: dir, model });
+	const handlers = {};
+	installImageLimit({ on(event, handler) { handlers[event] = handler; } });
+	const stored = await handlers.tool_result({ toolName: "read", input: { path: "clip.MOV" }, ...watched }, { model });
+	assert.equal(stored, undefined, "the screenshot compactor must leave budgeted frames intact");
+	const { AgentSession } = await import(pathToFileURL(join(staged["@earendil-works/pi-coding-agent"].dir, "dist/core/agent-session.js")).href);
+	const afterRead = (result) => AgentSession.prototype._afterToolCall.call({
+		_extensionRunner: { hasHandlers: () => true, emitToolResult: handlers.tool_result },
+		_limitsModel: () => model, settingsManager: { getImageAutoResize: () => true },
+	}, { toolCall: { name: "read" }, result });
+	assert.equal(await afterRead(watched), undefined);
+	// A detailed frame can exceed Pi's per-screenshot byte limit even at 1080p.
+	execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
+		"nullsrc=size=1920x1080:rate=1:duration=1,geq=random(1)*255:random(2)*255:random(3)*255", "-c:v", "ffv1", join(dir, "noise.mkv")]);
+	const noise = await read.execute("noise", { path: "noise.mkv" }, undefined, undefined, { cwd: dir, model });
+	assert.equal((await afterRead(noise))?.content?.[1]?.mimeType ?? noise.content[1].mimeType, "image/png");
 	const context = {
 		messages: [
 			{ role: "user", content: [{ type: "text", text: "watch" }], timestamp: 1 },
@@ -272,9 +350,11 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 	const audParts = toolOut.output.filter((p) => p.type === "input_audio");
 	assert.ok(imgParts.length >= 9 && imgParts.length <= 12, `expected ~10 input_image parts at fps=5, got ${imgParts.length}`);
 	assert.equal(audParts.length, 1);
-	assert.match(audParts[0].audio_url, /^data:audio\/mp3;base64,/);
+	assert.match(audParts[0].audio_url, /^data:audio\/wav;base64,/);
+	assert.match(imgParts[0].image_url, /^data:image\/png;base64,/);
+	assert.deepEqual(readImageDimensions(Buffer.from(imgParts[0].image_url.split(",")[1], "base64")), { width: 1920, height: 1080 });
 
-	// Switching to Sol keeps all JPEG frames and cleanly omits only the audio block.
+	// Switching to Sol keeps the frames and cleanly omits only the audio block.
 	const sol = convertResponsesMessages(codex("gpt-6.2-sol"), context, new Set(["openai-codex"]));
 	const solOut = sol.find((m) => m.type === "function_call_output").output;
 	assert.equal(solOut.filter((p) => p.type === "input_image").length, imgParts.length);
@@ -488,7 +568,7 @@ test("staged read + openai-responses-shared sends audio as input_audio in tool r
 	const model = codex("gpt-6.3-astra");
 	const heard = await read.execute("call-a", { path: "voice.wav", offset: 0.25, limit: 1.5 }, undefined, undefined, { cwd: dir, model });
 	assert.equal(heard.content.length, 2);
-	assert.equal(heard.content[1].mimeType, AUDIO_MIME_TYPE);
+	assert.equal(heard.content[1].mimeType, "audio/wav");
 
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 	const context = {
@@ -497,7 +577,7 @@ test("staged read + openai-responses-shared sends audio as input_audio in tool r
 				role: "user",
 				content: [
 					{ type: "text", text: "listen" },
-					{ type: "image", data: heard.content[1].data, mimeType: AUDIO_MIME_TYPE },
+					heard.content[1],
 					{ type: "image", data: png, mimeType: "image/png" },
 				],
 				timestamp: 1,
@@ -515,7 +595,7 @@ test("staged read + openai-responses-shared sends audio as input_audio in tool r
 	const converted = convertResponsesMessages(model, context, new Set(["openai-codex"]));
 	const userMsg = converted.find((m) => m.role === "user");
 	assert.equal(userMsg.content[1].type, "input_audio");
-	assert.match(userMsg.content[1].audio_url, /^data:audio\/mp3;base64,/);
+	assert.match(userMsg.content[1].audio_url, /^data:audio\/wav;base64,/);
 	assert.equal(userMsg.content[2].type, "input_image");
 	assert.match(userMsg.content[2].image_url, /^data:image\/png;base64,/);
 
@@ -523,7 +603,7 @@ test("staged read + openai-responses-shared sends audio as input_audio in tool r
 	assert.ok(Array.isArray(toolOut.output));
 	assert.equal(toolOut.output[0].type, "input_text");
 	assert.equal(toolOut.output[1].type, "input_audio");
-	assert.match(toolOut.output[1].audio_url, /^data:audio\/mp3;base64,/);
+	assert.match(toolOut.output[1].audio_url, /^data:audio\/wav;base64,/);
 
 	// Switch models in the same thread: keep text and images, but never replay audio to Sol.
 	const sol = convertResponsesMessages(codex("gpt-6.2-sol"), context, new Set(["openai-codex"]));
