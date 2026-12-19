@@ -555,7 +555,7 @@ function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowE
 	return next;
 }
 
-const READ_MEDIA_IMPORT = 'import { readMediaFile } from "../../../../../../rubato-features/media-tools/src/read-media/index.mjs";\n';
+const READ_MEDIA_IMPORT = 'import { readMediaFile, mediaKind, usesNativeFileRead } from "../../../../../../rubato-features/media-tools/src/read-media/index.mjs";\n';
 
 /** `read` hands video and audio to read-media before its image and text paths. */
 export function patchReadMedia(source) {
@@ -586,7 +586,12 @@ export function patchReadMedia(source) {
 	return replaceOnce(
 		next,
 		"                        const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(absolutePath) : undefined;\n",
-		`                        const media = ops === defaultReadOperations
+		`                        const requireNative = () => {
+                            if (usesNativeFileRead(ctx))
+                                throw new Error("This cell reads text only. Open the original media with read_file outside the cell: " + absolutePath);
+                        };
+                        if (mediaKind(absolutePath)) requireNative();
+                        const media = ops === defaultReadOperations
                             ? await readMediaFile(absolutePath, ctx?.model, { offset, limit, fps, signal })
                             : undefined;
                         if (aborted)
@@ -596,7 +601,8 @@ export function patchReadMedia(source) {
                             resolve({ content: media.content, details: undefined });
                             return;
                         }
-                        const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(absolutePath) : undefined;\n`,
+                        const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(absolutePath) : undefined;
+                        if (mimeType) requireNative();\n`,
 		"read-media-dispatch",
 	);
 }

@@ -12,6 +12,7 @@ import {
   COMPANION_AGY_SESSION_ENTRY,
   COMPANION_ALWAYS_LOAD,
   EmptyAgyModelCatalogError,
+  HYDROGEN,
   IN_FLIGHT_CONTEXT_USAGE,
   SESSION_ALWAYS_LOAD,
   acpModelSelection,
@@ -73,6 +74,95 @@ function makeStreamFactory() {
     };
   };
 }
+
+test('ordinary ACP keeps native reads in the journal without executing a second Rubato read', async t => {
+  const manager = makeSessionManager();
+  const agentDir = await mkdtemp(path.join(tmpdir(), 'rb-read-'));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const opened = [], declarations = [], results = [], events = [];
+  const route = createCompanionAgyProvider({
+    ordinary: true, account: { model: HYDROGEN }, sessionManager: manager,
+    createAssistantMessageEventStream: makeStreamFactory(), getCurrentSystemPrompt: () => 'system',
+    markResolved(block) { block.resolved = true; },
+    open: async opts => {
+      opened.push(opts);
+      return { sessionId: opts.sessionId ?? 'reader', close() {}, async prompt({ onUpdate, authorizeRead }) {
+        const input = { Path: '/project/clip.mp4', VideoOptions: { FPS: 8 } };
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'before' } });
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'mcp', kind: 'other', rawInput: { Path: 'ignore' } });
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'file', kind: 'read', status: 'in_progress', rawInput: input });
+        const request = { toolCallId: 'file', rawInput: input };
+        assert.equal(await authorizeRead({ ...request, rawInput: { Path: '/other' } }), false);
+        assert.equal(await authorizeRead({ ...request, toolCallId: 'foreign' }), false);
+        assert.equal(await authorizeRead(request), opts.nativeRead);
+        assert.equal(await authorizeRead(request), false);
+        const end = { sessionUpdate: 'tool_call_update', toolCallId: 'file', status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'Showing video/mp4' } },
+            { type: 'content', content: { type: 'image', data: 'do-not-replay' } }] };
+        onUpdate(end);
+        onUpdate(end);
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'bad', kind: 'read', rawInput: { Path: '/project/a.ts' } });
+        assert.equal(await authorizeRead({ toolCallId: 'bad', rawInput: { Path: '/project/a.ts' } }), false);
+        onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'bad', status: 'failed' });
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+      } };
+    },
+  });
+  t.after(() => route.close());
+  const run = async (message, permitted) => {
+    manager.addUser(message);
+    const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: message }] }, {
+      providerExecCwd: agentDir, providerExecAgentDir: agentDir, providerNativeReadAllowed: () => permitted,
+      providerAuthorizeNativeRead: async (_id, file) => file === '/project/clip.mp4',
+      providerExecuteTool: () => assert.fail('must not replay native reads'),
+      providerOpenSessionMcp: async opts => {
+        declarations.push(opts);
+        return { url: 'http://localhost/', headers: [{ value: 'test' }], close() {} };
+      },
+      onProviderToolExecutionStart: event => events.push(event),
+      onToolResult: result => results.push(result),
+      onProviderToolExecutionEnd: event => events.push(event),
+    });
+    const output = await stream.result;
+    assert.equal(output.stopReason, 'stop', output.errorMessage);
+    if (output.content.some(c => c.type === 'toolCall')) {
+      assert.deepEqual(output.content.map(c => c.text ?? c.name), ['before', 'read', 'read', 'done']);
+    }
+    return output.content.filter(c => c.type === 'toolCall');
+  };
+  const reads = await run('inspect', true);
+  assert.equal(opened[0].nativeRead, true);
+  assert.equal(declarations[0].nativeRead, true);
+  assert.ok(!declarations[0].alwaysLoad.includes('read') && declarations[0].alwaysLoad.includes('eval'));
+  assert.deepEqual(reads.map(c => [c.name, c.arguments.path, c.resolved]),
+    [['read', '/project/clip.mp4', true], ['read', '/project/a.ts', true]]);
+  assert.equal(reads[0].arguments.VideoOptions.FPS, 8);
+  assert.deepEqual(results.map(r => r.toolCallId), reads.map(c => c.id));
+  assert.deepEqual(results.map(r => r.isError), [false, true]);
+  assert.match(JSON.stringify(results), /Showing video/);
+  assert.doesNotMatch(JSON.stringify(results), /do-not-replay/);
+  assert.equal(events.length, 4);
+  assert.equal(manager.getBranch().at(-1).data.nativeRead, true);
+  await run('again', true);
+  assert.equal(opened.length, 1);
+  assert.deepEqual(await run('restricted', false), []);
+  assert.ok(declarations.at(-1).alwaysLoad.includes('read'));
+  assert.equal(opened.at(-1).sessionId, undefined);
+  assert.deepEqual(await run('resume legacy', true), []);
+  assert.equal(opened.length, 2, 'a legacy checkpoint retains its tool prefix');
+});
+
+test('a Rubato read hook keeps the MCP reader, unrelated hooks do not', async t => {
+  const { hasToolHook } = await import('../../pi-runtime/features/tool-policy/hooks.mjs');
+  const dir = await mkdtemp(path.join(tmpdir(), 'rb-read-hook-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const [matcher, expected] of [['bash|write', false], ['read_file', true], ['^Read$', true], ['*', true]]) {
+    await writeFile(path.join(dir, 'hooks.json'), JSON.stringify({ hooks: {
+      PreToolUse: [{ matcher, hooks: [{ type: 'command', command: 'unused' }] }],
+    } }));
+    assert.equal(await hasToolHook(dir, 'read'), expected);
+  }
+});
 
 test('all 11 context-notes tools are in alwaysLoad in deterministic order across ordinary, Segno, and scheduled AGY routes', async () => {
   // Static prefix verification

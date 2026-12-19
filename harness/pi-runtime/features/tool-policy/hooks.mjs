@@ -299,6 +299,17 @@ function replaceInput(target, replacement) {
   Object.assign(target, replacement);
 }
 
+/** Hosted sessions trust only global hooks. Native tools cannot honor a matching hook. */
+export async function hasToolHook(agentDir, name) {
+  try {
+    const config = JSON.parse(await readFile(path.join(agentDir, "hooks.json"), "utf8"));
+    return parseHookConfig(config).handlers.some(handler =>
+      (handler.event === "PreToolUse" || handler.event === "PostToolUse") && matches(handler, name));
+  } catch (error) {
+    return error.code !== "ENOENT";
+  }
+}
+
 async function defaultSources(ctx, options) {
   const candidates = [
     ...(options.agentDir ? [{ path: path.join(options.agentDir, "hooks.json"), scope: "global" }] : []),
