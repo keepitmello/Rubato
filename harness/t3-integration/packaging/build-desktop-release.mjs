@@ -535,6 +535,7 @@ export async function windowsNodeResources(exe, run = spawnSync) {
   const probe = run(exe, ["--max-old-space-size=8192", "-e", `
     require("node:sqlite");
     if (process.platform !== "win32" || process.arch !== "x64" || process.versions.electron ||
+        !process.allowedNodeEnvironmentFlags.has("--max-old-space-size-percentage") ||
         require("node:v8").getHeapStatistics().heap_size_limit < 8192 * 2**20) process.exit(1);
   `], { windowsHide: true, timeout: 15_000, encoding: "utf8" });
   if (probe.status !== 0) throw new Error(`Windows engine requires standalone x64 Node with a large heap: ${probe.error ?? probe.stderr ?? exe}`);
