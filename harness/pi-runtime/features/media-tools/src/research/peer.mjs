@@ -24,14 +24,12 @@ async function callPeerBridge(...args) {
 
 const optionalString = (description) => Type.Optional(Type.String({ minLength: 1, maxLength: 512, description }));
 
-const linksParams = Type.Object({
-	threadId: optionalString("Optional local T3 thread ID."),
-}, { additionalProperties: false });
+const modelSearch = optionalString("Filter the model list by name or ID (including models omitted from the default list).");
+const linksParams = Type.Object({ search: modelSearch }, { additionalProperties: false });
 
 const capabilitiesParams = Type.Object({
 	environmentId: optionalString("Target linked environment ID from peer_links (omit for this machine)."),
-	search: optionalString("Optional search term to filter models."),
-	threadId: optionalString("Optional local T3 thread ID."),
+	search: modelSearch,
 }, { additionalProperties: false });
 
 const delegateParams = Type.Object({
@@ -46,49 +44,43 @@ const delegateParams = Type.Object({
 		description: "Self-contained task brief for the remote Rubato agent (no parent history is carried).",
 	}),
 	title: optionalString("Short title for the remote child thread."),
-	model: optionalString("Optional model ID from peer_capabilities on the target machine."),
-	providerInstanceId: optionalString("Optional provider instance ID from peer_capabilities on the target machine."),
-	driverKind: optionalString("Optional driver kind from peer_capabilities on the target machine."),
-	projectId: optionalString("Optional project ID on the target machine."),
+	model: optionalString("Model ID from the chosen provider in peer_links. Defaults to the parent's model for the same provider."),
+	providerInstanceId: optionalString("Provider instance from peer_links. Specify model when changing providers."),
+	driverKind: optionalString("Driver from peer_links if selecting by driver instead of providerInstanceId."),
+	projectId: optionalString("Exact projectId from that machine in peer_links or peer_projects. Omit only to match the calling project's repository."),
 	background: Type.Optional(Type.Boolean({
-		description: "Run asynchronously and wake this agent automatically when the remote task finishes (default: true).",
+		description: "Return immediately and wake this conversation on completion (default true). False waits up to 45 seconds; timeout does not cancel the task.",
 	})),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const statusParams = Type.Object({
 	taskId: Type.String({ minLength: 1, maxLength: 512, description: "Delegated task ID returned by peer_delegate." }),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const cancelParams = Type.Object({
 	taskId: Type.String({ minLength: 1, maxLength: 512, description: "Delegated task ID returned by peer_delegate." }),
 	reason: optionalString("Optional cancellation reason."),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const readThreadParams = Type.Object({
 	environmentId: optionalString("Linked environment ID where the thread lives (omit for this machine)."),
 	remoteThreadId: Type.String({ minLength: 1, maxLength: 512, description: "Thread ID to read on the target machine." }),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Maximum number of recent messages/items to read." })),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const sendThreadParams = Type.Object({
 	environmentId: optionalString("Linked environment ID where the thread lives (omit for this machine)."),
 	remoteThreadId: Type.String({ minLength: 1, maxLength: 512, description: "Thread ID to message on the target machine." }),
 	message: Type.String({ minLength: 1, maxLength: 32000, description: "Follow-up message or instruction for the remote thread." }),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const projectsParams = Type.Object({
-	environmentId: optionalString("Optional environment ID or label to filter projects (omit to list all connected machines, their projects, and current work-location/memory links)."),
+	environmentId: optionalString("Exact environmentId or unique connected machine label. Omit for the directory, including work locations."),
 	includeWorkLocations: Type.Optional(Type.Boolean({
 		description: "Include all connected environments (including SSH WSL) and current work-location links from the desktop app (default: true).",
 	})),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: "Optional max projects per page when querying a linked environment directly." })),
 	cursor: Type.Optional(Type.Integer({ minimum: 0, description: "Optional pagination cursor." })),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 const workLocationParams = Type.Object({
@@ -102,7 +94,7 @@ const workLocationParams = Type.Object({
 	sourceEnvironmentId: optionalString("Source machine environmentId or label (defaults to the primary/local machine)."),
 	sourceProjectId: optionalString("Source project ID from peer_projects (or pass sourceWorkspaceRoot)."),
 	sourceWorkspaceRoot: optionalString("Absolute folder path of the source project (alternative to sourceProjectId)."),
-	targetEnvironmentId: optionalString("Target machine environmentId or label (e.g. WY-DESKTOP or SSH WSL machine)."),
+	targetEnvironmentId: optionalString("Use environmentId from peer_projects. create_project accepts linked peers; link requires a connected desktop work location."),
 	targetProjectId: optionalString("Existing project ID on the target machine (alternative to targetWorkspaceRoot for operation=\"link\")."),
 	targetWorkspaceRoot: optionalString("Absolute folder path on the target machine (e.g. /home/user/code/app or C:\\Users\\...\\app). Auto-registered if not yet a project."),
 	targetTitle: optionalString("Optional display title when creating/registering the target project."),
@@ -112,7 +104,6 @@ const workLocationParams = Type.Object({
 	setAsDefault: Type.Optional(Type.Boolean({
 		description: "Make the linked target machine the default work location for new chats (default: true).",
 	})),
-	threadId: optionalString("Optional local T3 thread ID."),
 }, { additionalProperties: false });
 
 function formatPeerResult(toolName, result) {
@@ -141,15 +132,18 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 			searchKeywords,
 			...(annotations ? { annotations } : {}),
 			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-				const sessionFile = typeof ctx?.sessionManager?.getSessionFile === "function"
-					? ctx.sessionManager.getSessionFile()
-					: undefined;
-				const raw = transformParams ? transformParams(params ?? {}) : (params ?? {});
-				const payload = sessionFile && !raw.threadId
-					? { ...raw, sessionFile }
-					: raw;
-				const result = await callBridge(action, payload, { signal });
-				return formatPeerResult(toolName, result);
+				// Pi binds its engine session ID to a provider thread. AGY's MCP session
+				// uses the app thread ID. Neither is a path or a model-chosen parent.
+				const { threadId, sessionFile, sessionId, ...input } = params ?? {};
+				const payload = transformParams ? transformParams(input) : input;
+				const caller = ctx?.sessionManager?.getSessionId?.();
+				if (caller) payload.sessionId = caller;
+				try {
+					return formatPeerResult(toolName, await callBridge(action, payload, { signal }));
+				} catch (error) {
+					if (signal?.aborted) throw error;
+					return formatPeerResult(toolName, { ok: false, error: error.message ?? String(error) });
+				}
 			},
 		}));
 	};
@@ -158,10 +152,10 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_links",
 		"links",
 		"Peer Linked Environments",
-		"List linked Rubato machines (for example a Windows desktop or Mac) and whether each machine is reachable. Call this first to get an environmentId, or call peer_projects to see all connected machines (including SSH WSL), projects, and work-location links. Then use peer_work_location to register/link a project with automatic memory sync, peer_delegate to start a task there, peer_task_status or peer_task_cancel to inspect or stop it, peer_thread_read or peer_thread_send to inspect or continue a remote thread, and peer_capabilities to check available models.",
+		"Find linked Rubato machines (Windows, Mac), access, projects and runnable models in one call. Use a reachable writable machine's environmentId, projectId, providerInstanceId and model with peer_delegate. For SSH/WSL and memory links use peer_projects.",
 		linksParams,
 		{
-			searchKeywords: ["peer", "linked", "machine", "device", "windows", "mac", "remote", "environment", "list"],
+			searchKeywords: ["peer", "linked", "machine", "device", "windows", "mac", "remote", "environment", "list", "delegate", "projects", "models"],
 			annotations: { readOnlyHint: true },
 		},
 	);
@@ -169,7 +163,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_capabilities",
 		"capabilities",
 		"Peer Capabilities",
-		"List available providers, models, and runtime modes on a linked Rubato machine before calling peer_delegate.",
+		"Inspect detailed model options, runtime modes and provider constraints for one machine. peer_links already lists runnable model IDs.",
 		capabilitiesParams,
 		{ searchKeywords: ["peer", "linked", "machine", "windows", "mac", "remote", "models", "providers", "capabilities"] },
 	);
@@ -177,7 +171,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_delegate",
 		"delegate",
 		"Peer Delegate Task",
-		"Delegate a task to a linked Rubato machine (e.g. Windows desktop or Mac). Launches a child agent there, returns taskId and remoteThreadId, and wakes this agent automatically when the result arrives. Check progress with peer_task_status, stop with peer_task_cancel, or follow up via peer_thread_read / peer_thread_send.",
+		"Delegate from this active Rubato conversation to a linked machine. peer_links lists targets, projects and models. Returns taskId for peer_task_status / peer_task_cancel and remoteChild.threadId as remoteThreadId for peer_thread_read / peer_thread_send. Completion wakes this conversation.",
 		delegateParams,
 		{
 			transformParams: (p) => ({ background: true, ...p }),
@@ -220,7 +214,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_projects",
 		"projects",
 		"Peer Projects & Work Locations",
-		"List connected machines (local, linked Rubato machines, and SSH WSL), their projects with IDs and folder paths, and current work-location/memory links. Call this before peer_work_location or peer_delegate when you need a projectId or environmentId.",
+		"List local, linked and connected SSH/WSL projects, runnable peer models and work-location/memory links. Use canDelegate for peer_delegate and workLocationConnected for memory linking. Pass environmentId to page through one machine's projects.",
 		projectsParams,
 		{
 			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "projects", "folder", "work", "location", "memory", "list"],
@@ -231,7 +225,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_work_location",
 		"work_location",
 		"Peer Work Location & Memory Link",
-		"Register a project folder on a connected machine, link a source project to a remote folder/project so it shares the sidebar entry and automatically syncs project + user memory across both machines, or reset an existing work-location link — without GUI clicks.",
+		"create_project registers a folder on a linked or desktop-connected machine without syncing. link and reset manage shared sidebar entries and project + user memory sync between desktop-connected work locations (see peer_projects).",
 		workLocationParams,
 		{
 			transformParams: (p) => ({ operation: "link", ...p }),

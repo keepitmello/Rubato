@@ -15,7 +15,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { piSessionOfThread, repairCwdJoinedNativeIds, threadOfPiSession } from "./RubatoPiSessions.ts";
+import { appThreadOfSession, piSessionOfThread, repairCwdJoinedNativeIds, threadOfPiSession } from "./RubatoPiSessions.ts";
 
 const layer = (() => {
   const database = SqlitePersistence.layerMemory;
@@ -54,6 +54,21 @@ const threadOnNativeId = Effect.fn(function* (name: string, nativeId: string) {
 });
 
 it.layer(layer)("Rubato native ids", (it) => {
+  it.effect("resolves peer callers by engine session or ACP app thread, not another conversation in the same project", () =>
+    Effect.gen(function* () {
+      const ordinary = yield* threadOnNativeId("ordinary", "pi-session");
+      const companion = yield* threadOnNativeId("companion", "companion-session");
+      const acp = yield* threadOnNativeId("acp", "acp-native");
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads SET driver = 'antigravity' WHERE thread_id = ${acp}`;
+      assert.equal(yield* appThreadOfSession("pi-session"), ordinary);
+      assert.equal(yield* appThreadOfSession(acp), acp);
+      assert.equal(yield* appThreadOfSession("acp-native"), acp);
+      // Both Pi and AGY companion turns use the companion's engine session.
+      assert.equal(yield* appThreadOfSession("companion-session"), companion);
+      assert.isNull(yield* appThreadOfSession("unbound-session"));
+    }));
+
   it.effect("map a thread stored as <cwd>/<id> to its session and back", () =>
     Effect.gen(function* () {
       const joined = yield* threadOnNativeId("joined", "/Users/me/포트폴리오/01a27808-902a-7278-8590-223bac337978");

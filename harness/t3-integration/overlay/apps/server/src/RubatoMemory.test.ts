@@ -9,6 +9,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   AuthStandardClientScopes,
+  OrchestratorMcpFailure,
+  ThreadId,
   mcpClientScopes,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +34,7 @@ import { PeerForwarding } from "./peer/PeerForwarding.ts";
 import { RemoteDelegation } from "./peer/RemoteDelegation.ts";
 import { ProjectService } from "./project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
+import * as sessions from "./provider/RubatoPiSessions.ts";
 import { RubatoThreadImporter } from "./provider/RubatoThreadImporter.ts";
 import { rubatoBrowserMirrorRouteLayer } from "./RubatoBrowserMirrorRoute.ts";
 import { rubatoCacheWarmingRouteLayer } from "./RubatoCacheWarming.ts";
@@ -68,6 +71,25 @@ it("requires a device manager for both direct and relayed Memory settings access
 // Exercise actual router mounts and scope checks without a running desktop or
 // user checkout. The checkout stubs deliberately return unmasked credentials.
 const home = mkdtempSync(path.join(os.tmpdir(), "rubato-http-"));
+const remoteProject = { id: "windows-home", title: "home", workspaceRoot: "C:\\Users\\me" };
+const forward = vi.fn((_scope: unknown, tool: { name: string }, environmentId: string, input: unknown) => {
+  if (environmentId !== "linked") return Effect.fail(new OrchestratorMcpFailure({
+    code: "invalid_request", message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,
+  }));
+  switch (tool.name) {
+    case "t3_project_list":
+      return Effect.succeed({ projects: [remoteProject], nextCursor: null });
+    case "orchestrator_capabilities":
+      return Effect.succeed({ providers: [
+        { providerInstanceId: "disabled", canRunChildTask: false, models: [] },
+        { providerInstanceId: "rubato", driverKind: "rubato-pi", canRunChildTask: true,
+          models: [{ id: "remote-model", options: ["verbose"] }], omittedModels: 3 },
+      ] });
+    case "t3_project_create":
+      return Effect.succeed({ id: "new-id", ...(input as object) });
+    default: throw new Error(`Unexpected call: ${tool.name}`);
+  }
+});
 const routes = Layer.mergeAll(
   services.rubatoAppRouteLayer, services.rubatoAuthRouteLayer, services.rubatoAgentsRouteLayer,
   services.rubatoBrowserAgentRouteLayer, services.rubatoCallRouteLayer, services.rubatoComputerUseRouteLayer,
@@ -101,17 +123,31 @@ const dependencies = Layer.mergeAll(
   Layer.succeed(HttpServer.HttpServer, { address: { port: 12345 } } as never),
   Layer.succeed(DeviceService, { list: Effect.succeed({ hostStatus: "disabled" }) } as never),
   Layer.succeed(ThreadManagementService, {
-    getThreadRecords: () => Effect.succeed({ runs: [], thread: { modelSelection: { instanceId: "rubato-pi" } } }),
+    getThreadRecords: (threadId: string) => Effect.succeed({
+      runs: [{ id: `run-${threadId}`, status: "running", ordinal: 1, rootNodeId: "root", providerInstanceId: "active-provider" }],
+      thread: { modelSelection: { instanceId: "previous-provider" } },
+    }),
     streamDomainEvents: Stream.empty, getShellSnapshot: () => Effect.succeed({ threads: [] }),
   } as never),
-  Layer.succeed(ProjectService, { snapshot: Effect.succeed({ projects: [] }) } as never),
+  Layer.succeed(ProjectService, {
+    snapshot: Effect.succeed({ projects: [] }), listPage: () => Effect.succeed({ projects: [], nextCursor: null }),
+  } as never),
   Layer.succeed(ThreadLaunchService, {} as never),
   Layer.succeed(CheckpointStore, {} as never), Layer.succeed(OrchestratorV2, {} as never),
   Layer.succeed(ProjectStoreV2, {} as never), Layer.succeed(SqlClient.SqlClient, {} as never),
   Layer.succeed(ProviderInstanceRegistry, {} as never), Layer.succeed(RubatoThreadImporter, {} as never),
   Layer.succeed(OrchestratorMcpService, {
-    delegateTask: (_scope: unknown, input: unknown) => Effect.succeed(input),
-  } as never), Layer.succeed(PeerForwarding, {} as never),
+    delegateTask: (scope: { thread: unknown }, input: { task: string }) =>
+      input.task === "unmatched" ? Effect.fail(new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "No project there has this repository (github.com/owner/charts). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.",
+      })) : Effect.succeed({ ...input, caller: scope.thread }),
+  } as never), Layer.succeed(PeerForwarding, {
+    links: () => Effect.succeed({ environmentId: "test", links: [
+      { environmentId: "linked", label: "desktop", status: "reachable", access: "full-access", lastError: null },
+    ], notListed: "Call t3_environment_link" }),
+    call: forward,
+  } as never),
   Layer.succeed(RemoteDelegation, {} as never),
 );
 function createRouter() {
@@ -189,15 +225,138 @@ it("publishes current bridge discovery despite a stale temporary file from the s
   expect(readFileSync(stale, "utf8")).toBe("stale");
 });
 
-it("passes the explicitly selected remote project to the delegation target", async () => {
-  const response = await router.handler(new Request("http://fixture/rubato/peer/delegate", {
+function peer(action: string, body: Record<string, unknown> = {}) {
+  return router.handler(new Request(`http://fixture/rubato/peer/${action}`, {
     method: "POST", headers: { authorization, "content-type": "application/json" },
-    body: JSON.stringify({ threadId: "local-thread", environmentId: "remote", projectId: "chosen-project", task: "Run the tests" }),
+    body: JSON.stringify(body),
   }));
+}
+
+it("passes the explicitly selected remote project to the delegation target", async () => {
+  const response = await peer("delegate", { threadId: "local-thread", environmentId: "remote", projectId: "chosen-project", task: "Run the tests" });
   expect(response.status).toBe(200);
   const input = await response.json();
   expect(input).toHaveProperty("target", { environmentId: "remote", projectId: "chosen-project" });
   expect(input).not.toHaveProperty("projectId");
+  expect(input).toHaveProperty("mode", "async");
+});
+
+it("discovers a runnable provider and project, then delegates with the exact bound parent, not another active thread", async () => {
+  const match = vi.spyOn(sessions, "appThreadOfSession").mockImplementation((id) =>
+    Effect.succeed(id === "engine" ? ThreadId.make("bound-thread") : null));
+  try {
+    const directory = await peer("links", { sessionId: "engine", search: "remote" });
+    const { links } = await directory.json() as { links: Array<{ environmentId: string; projects: { projectId: string }[];
+      providers: { providerInstanceId: string; driverKind: string; models: string[] }[] }> };
+    expect(links[0]?.providers).toEqual([{
+      providerInstanceId: "rubato", driverKind: "rubato-pi", models: ["remote-model"], omittedModels: 3,
+    }]);
+    const { environmentId, projects, providers } = links[0]!;
+    const { providerInstanceId, driverKind, models } = providers[0]!;
+    const target = { environmentId, projectId: projects[0]!.projectId, providerInstanceId, driverKind, model: models[0] };
+    const response = await peer("delegate", {
+      ...target, task: "윈도우에서 검증해 줘", sessionId: "engine", threadId: "unrelated-thread", background: false,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      task: "윈도우에서 검증해 줘", mode: "wait", target,
+      caller: { threadId: "bound-thread", providerInstanceId: "active-provider", providerSessionId: "run-bound-thread" },
+    });
+    const stale = await peer("delegate", { ...target, task: "do not start", sessionId: "missing", threadId: "unrelated-thread" });
+    expect(stale.status).toBe(404);
+    expect(await stale.text()).toContain("No local Rubato conversation");
+    const outside = await peer("delegate", { ...target, task: "do not start" });
+    expect(outside.status).toBe(404);
+    expect(await outside.text()).toContain("outside a Rubato conversation");
+  } finally { match.mockRestore(); }
+});
+
+it("only matches by repository when projectId was omitted, and returns actionable choices on failure", async () => {
+  const request = { threadId: "thread", task: "run", environmentId: "linked" };
+  expect(await (await peer("delegate", request)).json()).toHaveProperty("target", { environmentId: "linked" });
+  expect((await peer("delegate", { ...request, projectId: " " })).status).toBe(400);
+  expect((await peer("delegate", { ...request, environmentId: "test" })).status).toBe(400);
+  const response = await peer("delegate", { ...request, task: "unmatched" });
+  expect(response.status).toBe(400);
+  const text = await response.text();
+  for (const hint of ["github.com/owner/charts", "peer_projects", "peer_work_location", "targetWorkspaceRoot", remoteProject.id]) {
+    expect(text).toContain(hint);
+  }
+  expect(text).not.toMatch(/t3_|target\.projectId|delegate_task/);
+});
+
+it("keeps server IDs when a window has a different saved ID, and registers folders on the linked machine once", async () => {
+  const poll = peer("client_poll", { timeoutMs: 3000 });
+  const result = peer("projects");
+  const { request } = await (await poll).json() as { request: { id: string; command: { kind: string } } };
+  expect(request.command.kind).toBe("list_work_locations");
+  await peer("client_reply", { id: request.id, ok: true, data: {
+    environments: [
+      { environmentId: "test", label: "Mac", phase: "connected" },
+      { environmentId: "saved", label: "desktop", phase: "available" },
+      { environmentId: "ssh", label: "WSL", phase: "connected" },
+    ],
+    projects: [{ environmentId: "saved", projectId: "stale" }, { environmentId: "ssh", projectId: "work" }],
+  } });
+  const directory = await (await result).json();
+  expect(directory).toMatchObject({
+    environments: [
+      { environmentId: "test", canDelegate: false, workLocationConnected: true },
+      { environmentId: "ssh", canDelegate: false, workLocationConnected: true },
+      { environmentId: "linked", canDelegate: true, workLocationConnected: false },
+    ],
+    projects: [{ environmentId: "ssh", projectId: "work" }, { environmentId: "linked", projectId: remoteProject.id }],
+  });
+  forward.mockClear();
+  const create = await peer("work_location", {
+    operation: "create_project", targetEnvironmentId: "linked", targetWorkspaceRoot: "C:\\Users\\me\\charts",
+  });
+  expect(await create.json()).toEqual({ created: true, project: {
+    projectId: "new-id", environmentId: "linked", title: "charts", workspaceRoot: "C:\\Users\\me\\charts",
+  } });
+  expect(forward).toHaveBeenCalledTimes(1);
+  expect(forward.mock.calls[0]?.[2]).toBe("linked");
+  const unlinked = await peer("capabilities", { environmentId: "saved" });
+  expect(await unlinked.text()).toMatch(/not linked to saved.*peer_links.*linked.*desktop/);
+});
+
+it("does not equate a linked peer with a different connected desktop just because their labels match", async () => {
+  const view = {
+    environments: [{ environmentId: "other", label: "desktop", phase: "connected" }], projects: [],
+  };
+  for (const [targetEnvironmentId, reason] of [
+    ["desktop", "Ambiguous machine label"],
+    ["linked", "not connected as a desktop work location"],
+  ] as const) {
+    const poll = peer("client_poll", { timeoutMs: 3000 });
+    const result = peer("work_location", { operation: "link", targetEnvironmentId, sourceProjectId: "local" });
+    const { request } = await (await poll).json() as { request: { id: string; command: { kind: string } } };
+    expect(request.command.kind).toBe("list_work_locations");
+    await peer("client_reply", { id: request.id, ok: true, data: view });
+    const response = await result;
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain(reason);
+  }
+});
+
+it("keeps linked projects usable if the desktop or the model query fails", async () => {
+  const poll = peer("client_poll", { timeoutMs: 3000 });
+  const result = peer("projects");
+  const { request } = await (await poll).json() as { request: { id: string } };
+  await peer("client_reply", { id: request.id, ok: false, error: "Window closed" });
+  expect(await (await result).json()).toMatchObject({
+    workLocationsError: "Window closed", projects: [{ projectId: remoteProject.id }],
+  });
+  const original = forward.getMockImplementation()!;
+  forward.mockImplementation((scope, tool, id, args) => tool.name === "orchestrator_capabilities"
+    ? Effect.fail(new OrchestratorMcpFailure({ code: "provider_unavailable", message: "Provider offline." }))
+    : original(scope, tool, id, args));
+  try {
+    const partial = await peer("links");
+    expect(await partial.json()).toMatchObject({
+      links: [{ projects: [{ projectId: remoteProject.id }], modelsError: expect.stringContaining("peer_capabilities") }],
+    });
+  } finally { forward.mockImplementation(original); }
 });
 
 it("issues one-use phone links only to the bridge even when simulator support is disabled", async () => {

@@ -29,7 +29,7 @@ test('peer-bridge client sends bearer-authenticated POST requests to /rubato/pee
   }
 });
 
-test('registerPeerTools registers 9 deferred (exposure: search) tools, defaults background:true/operation:link, and passes sessionFile', async () => {
+test('the nine deferred peer tools bind the engine session, not a model-selected thread or transcript path', async () => {
   const registered = [];
   const pi = { registerTool: (tool) => registered.push(tool) };
   const calls = [];
@@ -65,12 +65,16 @@ test('registerPeerTools registers 9 deferred (exposure: search) tools, defaults 
   );
   for (const tool of registered) {
     assert.equal(tool.exposure, 'search', `${tool.name} must stay deferred behind tool_search`);
+    assert.equal('threadId' in tool.parameters.properties, false);
   }
 
-  const ctx = { sessionManager: { getSessionFile: () => '/tmp/session-abc.jsonl' } };
+  const ctx = { sessionManager: { getSessionId: () => 'engine-session', getSessionFile: () => '/tmp/session-abc.jsonl' } };
   const delegateTool = registered.find((t) => t.name === 'peer_delegate');
   const delegateRes = await delegateTool.execute('call-1', {
     environmentId: 'win-desktop',
+    projectId: 'windows-home',
+    threadId: 'another-conversation',
+    sessionId: 'not-the-caller',
     task: 'Open Notepad via computer_use and verify it launches.',
   }, undefined, undefined, ctx);
   assert.equal(delegateRes.isError, undefined);
@@ -80,8 +84,9 @@ test('registerPeerTools registers 9 deferred (exposure: search) tools, defaults 
     params: {
       background: true,
       environmentId: 'win-desktop',
+      projectId: 'windows-home',
       task: 'Open Notepad via computer_use and verify it launches.',
-      sessionFile: '/tmp/session-abc.jsonl',
+      sessionId: 'engine-session',
     },
   });
 
@@ -105,7 +110,23 @@ test('registerPeerTools registers 9 deferred (exposure: search) tools, defaults 
       sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
       targetEnvironmentId: 'WY-DESKTOP',
       targetWorkspaceRoot: '/home/keepi/code/demo',
-      sessionFile: '/tmp/session-abc.jsonl',
+      sessionId: 'engine-session',
     },
   });
+});
+
+test('AGY bridge sessions forward their own app ID, even without a transcript', async () => {
+  const tools = new Map();
+  registerPeerTools({ registerTool: tool => tools.set(tool.name, tool) }, {
+    callBridge: async (action, params) => ({ ok: true, data: { action, params } }),
+  });
+  const ctx = { sessionManager: { getSessionId: () => 'app-thread' } };
+  const search = { search: 'neon' };
+  const result = await tools.get('peer_links').execute('list', search, undefined, undefined, ctx);
+  assert.deepEqual(result.details, { action: 'links', params: { sessionId: 'app-thread', ...search } });
+  assert.deepEqual(search, { search: 'neon' });
+  const task = { environmentId: 'linked', task: '진행해 줘', background: false };
+  const delegated = await tools.get('peer_delegate').execute('start', task, undefined, undefined, ctx);
+  assert.deepEqual(delegated.details.params, { sessionId: 'app-thread', ...task });
+  assert.equal('projectId' in delegated.details.params, false);
 });
