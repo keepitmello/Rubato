@@ -35,6 +35,19 @@ export class SessionClient {
   list() { return this.call(Directory, 'list', []); }
   /** `{ since }` (epoch ms) asks for only the messages written from then on (session-files.mjs transcript). */
   transcript(id, options) { return this.call(Directory, 'transcript', options ? [id, options] : [id]); }
+  /** Only thread-visible fields cross the engine boundary. Pages arrive newest first. */
+  async threadTranscript(id, options) {
+    const pages = [];
+    let cursor, model, since;
+    do {
+      const page = await this.transcript(id, { ...options, view: 'thread', cursor });
+      pages.push(page.messages);
+      model ??= page.model;
+      since = page.since;
+      cursor = page.next;
+    } while (cursor);
+    return { sessionId: id, ...(Number.isFinite(since) ? { since } : { model: model ?? null }), messages: pages.reverse().flat() };
+  }
   catalogue(cwd) { return this.call(Directory, 'catalogue', [cwd]); }
   create(options) { return this.call(Management, 'create', [options]); }
   externalLeadTool(cwd, method, args, timeoutMs = 135000, origin = null, threadId = null) {
@@ -57,7 +70,7 @@ export class SessionClient {
   settleThreadRequests(ids) { return this.call(Management, 'settleThreadRequests', [ids]); }
   stopCompanionServices(id) { return this.call(Management, 'stopCompanionServices', [id]); }
   command(command) { return this.call(Control, 'command', [command], true); }
-  snapshot() { return this.call(Control, 'snapshot', [], true); }
+  snapshot(options) { return this.call(Control, 'snapshot', options ? [options] : [], true); }
   reply(response) { return this.call(Control, 'reply', [response], true); }
   async subscribe(service, listener, session = false) {
     const target = session ? this.client.attachment : { serverId: this.client.serverId };

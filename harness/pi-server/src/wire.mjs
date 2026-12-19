@@ -21,6 +21,8 @@ export class PayloadTooLargeError extends Error {
   constructor(bytes, budget) {
     super(`Reply of ${bytes} bytes exceeds the ${budget}-byte frame budget`);
     this.name = 'PayloadTooLargeError';
+    this.bytes = bytes;
+    this.budget = budget;
   }
 }
 

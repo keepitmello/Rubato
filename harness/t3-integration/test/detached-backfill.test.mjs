@@ -58,6 +58,26 @@ const before = [user('풀 해도 돼?', 40), said('응, 받아도 돼.', 41)];
 const shownThread = [{ id: 'u', role: 'user', text: '풀 해도 돼?', runId: 'run-40', createdAt: new Date(at(40)).toISOString() },
   { id: 'a', role: 'assistant', text: '응, 받아도 돼.', runId: 'run-40', createdAt: new Date(at(41)).toISOString() }];
 
+test('ordinary gap repair reads from the last shown anchor, and falls back if that anchor moved', async t => {
+  const { COMPANION_WINDOW_MS } = await import('../src/backfill.mjs');
+  for (const moved of [false, true]) {
+    const session = [...before, mail(52), said('다시 연결됐어', 53)];
+    const { bridge, appended } = setup(t, { session, thread: shownThread, gaps: [{ from: at(50), to: at(59) }] });
+    const asked = [];
+    bridge.viaInventory = async call => call({
+      list: async () => [],
+      threadTranscript: async (id, { since } = {}) => {
+        asked.push(since);
+        return { since, messages: moved && since ? session.slice(2) : session };
+      },
+    });
+    await bridge.backfillThread('T1', 'S1');
+    const start = at(41) - COMPANION_WINDOW_MS;
+    assert.deepEqual(asked, moved ? [start, undefined] : [start]);
+    assert.deepEqual(appended.map(([, item]) => item.text), ['다시 연결됐어']);
+  }
+});
+
 test('turns the engine ran after T3 stopped the idle session reach the thread on their own, in order, once, each as a turn of its own', async (t) => {
   const session = [...before, mail(52), said('검증 통과를 확인할게.', 52, 'toolUse'), said('본 브랜치에 올라갔어.', 53),
     mail(57), said('세뇨 포팅이 다 끝났어.', 58)];

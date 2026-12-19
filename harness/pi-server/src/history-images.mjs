@@ -6,7 +6,6 @@ const decodedBytes = (data = '') => Math.floor(data.length * 3 / 4)
   - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
 
 export function trimHistoryImagePixels(messages) {
-  const serialized = Buffer.byteLength(JSON.stringify(messages));
   let decoded = 0;
   let encoded = 0;
   let images = 0;
@@ -16,8 +15,17 @@ export function trimHistoryImagePixels(messages) {
     encoded += block.data?.length ?? 0;
     images++;
   }
-  if (!images || (decoded <= IMAGE_BYTES && serialized <= TOTAL_BYTES)) return messages;
-  const room = Math.max(0, TOTAL_BYTES - (serialized - encoded) - images * 256);
+  if (!images) return messages;
+  // Base64 needs no JSON escapes. Count it by length and measure just the
+  // envelopes one at a time, never a second string containing every frame.
+  let envelope = messages.length + 1;
+  for (const message of messages) {
+    const shell = Array.isArray(message?.content) ? { ...message, content: message.content.map(block =>
+      block?.type === 'image' ? { ...block, data: '' } : block) } : message;
+    envelope += Buffer.byteLength(JSON.stringify(shell) ?? 'null');
+  }
+  if (decoded <= IMAGE_BYTES && envelope + encoded <= TOTAL_BYTES) return messages;
+  const room = Math.max(0, TOTAL_BYTES - envelope - images * 256);
   const budget = Math.min(IMAGE_BYTES, Math.floor(room * 3 / 4));
   let kept = 0;
   const result = [...messages];

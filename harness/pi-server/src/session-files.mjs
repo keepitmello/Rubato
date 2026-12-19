@@ -7,7 +7,8 @@ import { SessionNotFoundError, SessionAmbiguousError } from '@earendil-works/pi-
 import { readSessionMetadataFrom, SESSION_METADATA_VERSION } from './session-metadata.mjs';
 import { TITLE_ENTRY } from '../../pi-runtime/features/session-title/session-title.mjs';
 import { SYSTEM_PROMPT_REPLACEMENT_ENTRY } from '../../pi-runtime/features/session-prompt/patches.mjs';
-import { SESSION_MESSAGE } from './session-link.mjs';
+import { PAGE_BYTES, receivedRow, threadMessage, threadPage } from './thread-history.mjs';
+import { isolatedHistory } from './history-process.mjs';
 import { PayloadTooLargeError } from './wire.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { companionProfile } from '../../companion/registry.mjs';
@@ -15,19 +16,23 @@ import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/rol
 
 const fingerprint = (stats) => [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs, stats.mode].join(':');
 const newestFirst = (a, b) => b.modifiedAt - a.modifiedAt;
-/**
- * A message another conversation sent (session link) as Pi's live `get_messages` carries
- * it: the custom message shape plus `entryId`. Rubato's clock (`wake`) and Pi's own custom
- * messages (a background terminal or subagent finishing) come too, hidden, as in Pi's live list,
- * so a reader of the stored conversation sees the same list as one of the live session.
- */
-const receivedRow = (entry) => {
-  if (entry.type !== 'custom_message') return undefined;
-  const session = entry.customType === SESSION_MESSAGE;
-  if (session && !(entry.display !== false || entry.details?.kind === 'wake')) return undefined;
-  return { entryId: entry.id, role: 'custom', customType: entry.customType, content: entry.content,
-    display: session ? entry.display !== false : false, details: entry.details, timestamp: new Date(entry.timestamp).getTime() };
-};
+// Legacy journals need Pi's whole-file migration. Never open a writer to display them.
+export async function readHistory({ file, id, since, maxBytes, view }) {
+  const { parseSessionEntries, CURRENT_SESSION_VERSION } = await import('@earendil-works/pi-coding-agent');
+  if (view !== 'thread' && Number.isFinite(since)) {
+    const recent = await entriesSince(file, since, CURRENT_SESSION_VERSION);
+    if (recent) return { sessionId: id, since, messages: branchMessages(activeBranch(recent)) };
+  }
+  if (Number.isFinite(maxBytes)) {
+    const { size } = await stat(file);
+    if (size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
+  }
+  const branch = activeBranch(parseSessionEntries(await readFile(file, 'utf8')).filter(entry => entry.type !== 'session'));
+  const selected = branch.findLast(entry => entry.type === 'model_change');
+  const messages = branchMessages(branch);
+  return { sessionId: id, model: selected ? `${selected.provider}/${selected.modelId}` : null,
+    messages: view === 'thread' ? messages.map(threadMessage).filter(Boolean) : messages };
+}
 /** The live branch ending at the last of `entries`: each entry's parent, back to the first one `entries` lacks. */
 const activeBranch = (entries) => {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
@@ -497,25 +502,18 @@ export class SessionFiles {
    * (`PayloadTooLargeError`): parsing Segno's 249 MB file held the engine's thread for up to 92 s
    * (2026-12-04), for an answer that could not cross anyway.
    */
-  async transcript(id, { since, maxBytes } = {}) {
-    const metadata = await this.resolve(id);
-    // Read-only: opening a SessionManager can migrate old files. Never rewrite
-    // a transcript simply because a presentation client wants to display it.
-    const { parseSessionEntries, CURRENT_SESSION_VERSION } = await import('@earendil-works/pi-coding-agent');
-    if (Number.isFinite(since)) {
-      const recent = await entriesSince(metadata.file, since, CURRENT_SESSION_VERSION);
-      if (recent) return { sessionId: id, since, messages: branchMessages(activeBranch(recent)) };
+  async transcript(id, { since, maxBytes, view, cursor } = {}) {
+    const { file } = await this.resolve(id);
+    const { size } = await stat(file);
+    if (!Number.isFinite(since) && Number.isFinite(maxBytes) && size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
+    const { CURRENT_SESSION_VERSION } = await import('@earendil-works/pi-coding-agent');
+    const query = { file, id, version: CURRENT_SESSION_VERSION, since, maxBytes, view, cursor };
+    if (size > PAGE_BYTES) return isolatedHistory(query);
+    if (view === 'thread') {
+      const page = await threadPage(query);
+      if (page) return page;
     }
-    if (Number.isFinite(maxBytes)) {
-      const { size } = await stat(metadata.file);
-      if (size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
-    }
-    const entries = parseSessionEntries(await readFile(metadata.file, 'utf8'))
-      .filter((entry) => entry.type !== 'session');
-    const branch = activeBranch(entries);
-    const selected = branch.findLast((entry) => entry.type === 'model_change');
-    return { sessionId: id, model: selected ? `${selected.provider}/${selected.modelId}` : null,
-      messages: branchMessages(branch) };
+    return readHistory(query);
   }
   /**
    * `titleLocked` marks the title as chosen, so the session-title feature never replaces it

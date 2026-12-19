@@ -4,7 +4,7 @@ import { ensureProfileEngine } from '../../pi-server/src/discovery.mjs';
 import { EventProjection, cacheFrom, importedId, messageKey, runOpener, sessionMessageFrom, sessionMessageId, textOf, usageModelIdentity, windowFromModels } from './events.mjs';
 import { SAID_KIND, companionThreadItems, saidEchoes } from './said-echo.mjs';
 import { pushService } from './push/service.mjs';
-import { backfillItem, companionSince, missingItems, shownSince } from './backfill.mjs';
+import { backfillItem, companionSince, COMPANION_WINDOW_MS, containsAnchor, gapAnchor, missingItems, shownSince } from './backfill.mjs';
 import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './model-catalog-order.mjs';
 import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
 import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from './commands.mjs';
@@ -407,6 +407,7 @@ export class RubatoPiBridge {
     // threadId -> the session's updatedAt the thread was last brought up to. `streamGaps(threadId)`,
     // bound by the T3 server, answers when the thread had no stream ([{ from, to }] in ms).
     this.backfilled = new Map();
+    this.settledThrough = new Map();
     // threadId -> the session state a companion's room was last compared up to, kept on disk so the
     // first pass after a restart reads the conversation only from there: read whole, Segno's (249 MB,
     // 2026-12-06) held the engine for seconds at every app start and still failed to cross.
@@ -711,7 +712,10 @@ export class RubatoPiBridge {
     return sessions.filter((entry) => !entry.sideChatOf && (this.claimed.has(entry.sessionId) || this.shows(entry)));
   }
   /** `{ since }` (epoch ms): only the messages written from then on (pi-server session-files.mjs transcript). */
-  async transcript(id, options) { return this.viaInventory((client) => client.transcript(id, options)); }
+  async transcript(id, options) {
+    return this.viaInventory(client => client.threadTranscript
+      ? client.threadTranscript(id, options) : client.transcript(id, options));
+  }
   /**
    * The model a running session runs on now, as "provider/model-id", or null. A lead Segno opened
    * runs on the model Segno chose before it has replied once; its thread starts on that model, so
@@ -1092,7 +1096,7 @@ export class RubatoPiBridge {
         this.applyState(context, state);
       });
       context.projection.seed(await this.projectedMessages(context.session.threadId));
-      const snapshot = await context.client.snapshot();
+      const snapshot = await context.client.snapshot({ view: 'thread' });
       if (context.runtimeId && context.runtimeId !== snapshot.runtimeId) {
         context.projection.interrupted = true; context.projection.settle();
       }
@@ -1210,6 +1214,7 @@ export class RubatoPiBridge {
           const openTurn = ['running', 'starting', 'waiting'].includes(row?.status);
           if (await this.backfillThread(threadId, sessionId, { openTurn })) {
             this.backfilled.set(threadId, moved);
+            if (!openTurn) this.settledThrough.set(threadId, { sessionId, moved });
             if (this.companionRooms?.has(threadId)) this.saveCompanionCompared(threadId, moved);
           }
         }
@@ -1267,8 +1272,19 @@ export class RubatoPiBridge {
       this.push?.companionRoom(threadId, this.companionIdOf(sessionId) ?? 'segno');
     }
     if (!companion && Array.isArray(gaps) && !gaps.length) return true;
-    const { messages, since } = companion ? await this.companionTranscript(threadId, sessionId, thread.messages) : await this.transcript(sessionId);
-    const missing = missingItems(this.importedMessages(sessionId, messages ?? [], threadId, { companion }), shownSince(thread.messages, since),
+    const settled = this.settledThrough.get(threadId);
+    const anchor = !companion && gapAnchor(thread.messages, gaps, settled?.sessionId === sessionId ? settled.moved : undefined);
+    let saved = companion ? await this.companionTranscript(threadId, sessionId, thread.messages)
+      : await this.transcript(sessionId, anchor ? { since: anchor.at - COMPANION_WINDOW_MS } : undefined);
+    const project = snapshot => this.importedMessages(sessionId, snapshot.messages ?? [], threadId, { companion });
+    let items = project(saved);
+    // A rewind or changed projection can remove the expected anchor. Never
+    // acknowledge that gap as repaired on the strength of a partial read.
+    if (anchor && Number.isFinite(saved.since) && !containsAnchor(items, anchor)) {
+      saved = await this.transcript(sessionId);
+      items = project(saved);
+    }
+    const missing = missingItems(items, shownSince(thread.messages, saved.since),
       companion ? { chatLog: true } : { ...(Array.isArray(gaps) ? { gaps } : {}), openTurn });
     // A turn the thread does not show gets a run of its own from its first message (or the turn
     // running in the thread), and the rest of it follows into that run (appendSessionMessage answers it).
@@ -1658,7 +1674,7 @@ export class RubatoPiBridge {
     return this.claimed.has(sessionId) || [...this.sessions.values()].some((context) => context.sessionId === sessionId);
   }
   async readThread(threadId) {
-    const context = this.require(threadId); const snapshot = await context.client.snapshot();
+    const context = this.require(threadId); const snapshot = await context.client.snapshot({ view: 'thread' });
     return { threadId, turns: [{ id: context.projection.turnId ?? `pi-history:${context.sessionId}`, items: snapshot.messages }] };
   }
   // T3 drops N completed turns from the end. Pi rewinds in place: the leaf moves
@@ -1692,7 +1708,7 @@ export class RubatoPiBridge {
           ? { type: 'rewind', step: plan.step }
           : { type: 'rewind', keep: plan.keep, skip: plan.skip });
         if (result?.cancelled) throw new Error('Rubato declined the rewind; see its notice in the conversation');
-        snapshot = await context.client.snapshot();
+        snapshot = await context.client.snapshot({ view: 'thread' });
         await this.afterRewind(context, snapshot);
       } catch (error) {
         this.release(context);
