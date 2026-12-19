@@ -568,19 +568,25 @@ export function patchReadMedia(source) {
 	next = replaceOnce(
 		next,
 		'    offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed)" })),\n    limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read" })),',
-		'    offset: Type.Optional(Type.Number({ description: "Line number to start reading from (1-indexed); for video and audio, the start in seconds" })),\n    limit: Type.Optional(Type.Number({ description: "Maximum number of lines to read; for video and audio, the length in seconds" })),\n    fps: Type.Optional(Type.Number({ description: "For video, frames per second to sample (omit for default; pass e.g. 4–60 on Astra 6.3+ or Gemini to read timestamped frames + stereo audio at full requested fps up to native source rate)" })),',
+		`    offset: Type.Optional(Type.Number({ description: "First line (1-indexed), or media start in seconds" })),
+    limit: Type.Optional(Type.Number({ description: "Line count, or media duration in seconds" })),
+    fps: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "Video samples/second up to the original rate, including fractional fps" })),
+    resolution: Type.Optional(Type.String({ enum: ["low", "standard", "high", "source"], description: "Frame bounds: 640x360, 1366x768 (default frame view), 1920x1080 or original pixels. No upscaling." })),
+    layers: Type.Optional(Type.String({ enum: ["frames", "audio", "both"], description: "Video tracks to include (default both)" })),
+    audioFormat: Type.Optional(Type.String({ enum: ["mp3", "wav"], description: "192kbps MP3 or PCM WAV preserving channels. Omit for compact video sound or original supported audio files." })),
+    estimateOnly: Type.Optional(Type.Boolean({ description: "Video/audio: return metadata, estimated tokens and remaining context without attaching media" })),`,
 		"read-media-schema",
 	);
 	next = replaceOnce(
 		next,
 		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments.",
-		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Gemini supports video, audio and PDF. OpenAI Codex Astra 6.3+: video as timestamped PNG frames with WAV audio preserving stereo, and native audio. For video and audio, offset/limit support fractional seconds. Set fps up to the native source rate. Large reads may return a shorter interval; use the next offset in the result to continue.",
+		"Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. Gemini supports video, audio and PDF. OpenAI Codex Astra 6.3+: video as timestamped frames and native audio. Choose any media settings on the first call. Fractional seconds; large reads page at the selected quality and report the next offset.",
 		"read-media-description",
 	);
 	next = replaceOnce(
 		next,
 		"        async execute(_toolCallId, { path, offset, limit }, signal, _onUpdate, ctx) {",
-		"        async execute(_toolCallId, { path, offset, limit, fps }, signal, _onUpdate, ctx) {",
+		"        async execute(_toolCallId, { path, offset, limit, fps, resolution, layers, audioFormat, estimateOnly }, signal, _onUpdate, ctx) {",
 		"read-media-execute-args",
 	);
 	return replaceOnce(
@@ -590,9 +596,11 @@ export function patchReadMedia(source) {
                             if (usesNativeFileRead(ctx))
                                 throw new Error("This cell reads text only. Open the original media with read_file outside the cell: " + absolutePath);
                         };
-                        if (mediaKind(absolutePath)) requireNative();
+                        if ((estimateOnly || audioFormat) && (ops !== defaultReadOperations || !["video", "audio"].includes(mediaKind(absolutePath))))
+                            throw new Error("Media options require a local video or audio file.");
+                        if (mediaKind(absolutePath) === "pdf") requireNative();
                         const media = ops === defaultReadOperations
-                            ? await readMediaFile(absolutePath, ctx?.model, { offset, limit, fps, signal })
+                            ? await readMediaFile(absolutePath, ctx?.model, { offset, limit, fps, resolution, layers, audioFormat, estimateOnly, ctx, signal })
                             : undefined;
                         if (aborted)
                             return;

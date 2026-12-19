@@ -213,10 +213,18 @@ export class ContextNotesController {
       }
       this.refresh(ctx, true);
       this.record("session_ready", { window_id: this.window.windowId, number: this.window.number });
-      this.disposeGate = registerSessionGate(this.sessionId, (messages) => {
+      const gate = (messages) => {
         try { return this.admit(messages); }
         catch (error) { this.fail(error); throw error; }
-      });
+      };
+      // Same live meter and lifetime as admission. ACP retains media remotely;
+      // only replay-based providers spend request bytes on previous pages.
+      gate.mediaBudget = () => {
+        const { remaining, requestBytes } = this.usage();
+        return usesAcpHistory(this.ctx.model?.api) ? { remaining } :
+          { remaining, remainingBytes: Math.max(0, REQUEST_BYTE_CHECKPOINT - requestBytes) };
+      };
+      this.disposeGate = registerSessionGate(this.sessionId, gate);
     } catch (error) { this.store.close(); throw error; }
   }
 

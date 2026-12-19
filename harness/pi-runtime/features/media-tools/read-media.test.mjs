@@ -233,9 +233,71 @@ test("WAV longer than one read continues at the very next PCM sample", async (t)
 	assert.equal(sum.digest("hex"), sha256(bytes.subarray(bytes.indexOf("data") + 8)));
 });
 
+test("planning probes only metadata, distinguishes source/preview, and reports the current window before paging", async () => {
+	const calls = [];
+	const exec = async (cmd) => {
+		calls.push(cmd);
+		return JSON.stringify({ format: { duration: "4" }, streams: [
+			{ codec_type: "video", width: 1920, height: 1080, avg_frame_rate: "60/1" },
+			{ codec_type: "audio", channels: 2, sample_rate: "48000", codec_name: "aac" },
+		] });
+	};
+	const plan = async (resolution) => {
+		const { content } = await readMediaFile("x.mp4", codex(), { exec, fps: 60, resolution, audioFormat: "wav",
+			estimateOnly: true, budget: { remaining: 42000, remainingBytes: 1024 * 1024 } });
+		assert.equal(content.length, 1);
+		assert.match(content[0].text, /240 frames/);
+		assert.match(content[0].text, /42000 tokens.*1\.0MB/);
+		const [, low, high] = content[0].text.match(/~(\d+)–(\d+) tokens/);
+		assert.ok(Number(low) < Number(high));
+		return Number(high);
+	};
+	const full = await plan("source");
+	assert.ok(full > 570000 && full < 630000);
+	assert.ok(await plan("low") < full / 4);
+	assert.deepEqual(calls, ["ffprobe", "ffprobe"]);
+});
+
+test("model picks layers and audio format independently on Codex and the ACP fallback", async (t) => {
+	const { video, audio, dir } = fixtures(t);
+	for (const model of [codex(), gemini("rubato-companion-acp"), gemini("rubato-ordinary-acp")]) {
+		const opts = { offset: 0.25, limit: 0.5, layers: "audio", audioFormat: "wav" };
+		const sound = await readMediaFile(video, model, opts);
+		assert.deepEqual(sound.content.slice(1).map(b => b.mimeType), ["audio/wav"]);
+		const wav = decode(sound.content[1], dir, "audio.wav");
+		assert.equal(wav.streams[0].channels, 2);
+		assert.equal(Number(wav.format.duration), 0.5);
+		const compressed = await readMediaFile(audio, model, { audioFormat: "mp3" });
+		assert.equal(compressed.content[1].mimeType, "audio/mp3");
+		const videoOnly = await readMediaFile(video, model, { layers: "frames", resolution: "low", limit: 0.25, fps: 4 });
+		assert.equal(videoOnly.content.length, 2);
+		assert.deepEqual(readImageDimensions(Buffer.from(videoOnly.content[1].data, "base64")), { width: 640, height: 360 });
+	}
+});
+
+test("a page keeps source pixels and rate even with tight token or serialized request space", async (t) => {
+	const { video, audio } = fixtures(t);
+	const result = await readMediaFile(video, codex(), { resolution: "source", fps: 30, layers: "frames", budget: { remaining: 6000 } });
+	assert.equal(result.content.length, 2);
+	assert.match(result.content[0].text, /offset=0\.033333/);
+	assert.deepEqual(readImageDimensions(Buffer.from(result.content[1].data, "base64")), { width: 2560, height: 1440 });
+	const handlers = {};
+	installImageLimit({ on(event, handler) { handlers[event] = handler; } });
+	const messages = [{ role: "toolResult", toolName: "read", ...result }];
+	assert.equal(await handlers.context({ messages }, { model: codex() }), undefined);
+	const page = await readMediaFile(audio, codex(), { budget: { remainingBytes: 256 * 1024 } });
+	assert.equal(page.content[1].mimeType, "audio/wav");
+	assert.ok(page.content[1].data.length < 256 * 1024);
+	assert.match(page.content[0].text, /Use offset=/);
+	const none = await readMediaFile(video, codex(), { resolution: "source", budget: { remaining: 100 } });
+	assert.equal(none.content.length, 1);
+	assert.match(none.content[0].text, /remaining/i);
+});
+
 test("large Codex reads page lossless frames and audio together without skipping the next picture", async (t) => {
 	const { video, dir } = fixtures(t);
-	const { content } = await readMediaFile(video, codex(), { fps: 30 });
+	const quality = { resolution: "high", audioFormat: "wav" };
+	const { content } = await readMediaFile(video, codex(), { fps: 30, ...quality });
 	const frames = content.filter((b) => b.mimeType === "image/png");
 	assert.ok(frames.length > 0 && frames.length < 120);
 	assert.ok(content.slice(1).reduce((sum, b) => sum + Buffer.byteLength(b.data, "base64"), 0) <= MEDIA_BYTE_LIMIT);
@@ -243,8 +305,8 @@ test("large Codex reads page lossless frames and audio together without skipping
 	assert.ok(Math.abs(offset - frames.length / 30) < 0.00001);
 	const audio = decode(content.at(-1), dir, "page.wav");
 	assert.ok(Math.abs(Number(audio.format.duration) - offset) < 0.001);
-	const next = await readMediaFile(video, codex(), { offset, fps: 30, limit: 0.1 });
-	const ref = await readMediaFile(video, codex(), { offset: frames.length / 30, fps: 1, limit: 0.1 });
+	const next = await readMediaFile(video, codex(), { offset, fps: 30, limit: 0.1, ...quality });
+	const ref = await readMediaFile(video, codex(), { offset: frames.length / 30, fps: 1, limit: 0.1, ...quality });
 	assert.equal(sha256(next.content[1].data), sha256(ref.content[1].data));
 });
 
@@ -254,11 +316,12 @@ test("Astra 6.3 reads video with adaptive defaults and unrestricted native fps (
 	const full = await readMediaFile(video, codex("gpt-6.3-astra"));
 	assert.match(full.content[0].text, /PNG frames \(6 fps of 30 fps source/);
 	const pngBlocks = full.content.filter((b) => b.mimeType === "image/png");
-	const audioBlocks = full.content.filter((b) => b.mimeType === "audio/wav");
+	const audioBlocks = full.content.filter((b) => b.mimeType === "audio/mp3");
+	assert.equal(readImageDimensions(Buffer.from(pngBlocks[0].data, "base64")).height, 768);
 	assert.ok(pngBlocks.length > 0 && pngBlocks.length <= 24);
 	if (pngBlocks.length < 24) assert.match(full.content[0].text, /Use offset=/);
 	assert.equal(audioBlocks.length, 1);
-	const audioProbe = decode(audioBlocks[0], dir, "astra-vid-audio.wav");
+	const audioProbe = decode(audioBlocks[0], dir, "astra-vid-audio.mp3");
 	assert.equal(audioProbe.streams[0].channels, 2);
 	assert.equal(audioProbe.streams[0].sample_rate, ffprobe(video).streams.find((s) => s.codec_type === "audio").sample_rate);
 
@@ -316,7 +379,8 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 
 	const read = createReadToolDefinition(dir);
 	const model = codex("gpt-6.3-astra");
-	const watched = await read.execute("call-v", { path: "clip.MOV", offset: 1, limit: 2, fps: 5 }, undefined, undefined, { cwd: dir, model });
+	for (const name of ["resolution", "layers", "audioFormat", "estimateOnly"]) assert.ok(read.parameters.properties[name]);
+	const watched = await read.execute("call-v", { path: "clip.MOV", offset: 1, limit: 2, fps: 5, resolution: "high", audioFormat: "wav" }, undefined, undefined, { cwd: dir, model });
 	const handlers = {};
 	installImageLimit({ on(event, handler) { handlers[event] = handler; } });
 	const stored = await handlers.tool_result({ toolName: "read", input: { path: "clip.MOV" }, ...watched }, { model });
@@ -330,7 +394,7 @@ test("staged read + openai-responses-shared sends Astra video as input_text + in
 	// A detailed frame can exceed Pi's per-screenshot byte limit even at 1080p.
 	execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
 		"nullsrc=size=1920x1080:rate=1:duration=1,geq=random(1)*255:random(2)*255:random(3)*255", "-c:v", "ffv1", join(dir, "noise.mkv")]);
-	const noise = await read.execute("noise", { path: "noise.mkv" }, undefined, undefined, { cwd: dir, model });
+	const noise = await read.execute("noise", { path: "noise.mkv", resolution: "source" }, undefined, undefined, { cwd: dir, model });
 	assert.equal((await afterRead(noise))?.content?.[1]?.mimeType ?? noise.content[1].mimeType, "image/png");
 	const context = {
 		messages: [
@@ -372,7 +436,7 @@ test("clips over the byte limit return a shorter range to read", async (t) => {
 	const dir = mkdtempSync(join(tmpdir(), "read-media-big-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const exec = async (command, args) => {
-		if (command === "ffprobe") return "600.0\n";
+		if (command === "ffprobe") return JSON.stringify({ format: { duration: "600.0" } });
 		writeFileSync(args.at(-1), Buffer.alloc(MEDIA_BYTE_LIMIT * 2));
 		return "";
 	};
@@ -480,7 +544,28 @@ test("staged read sends video to Gemini as a high-resolution user turn after the
 		sessionManager: { getBranch: () => [{ type: "custom", customType: "rubato.companion-agy-session", data: { nativeRead: true } }] },
 	};
 	await assert.rejects(read.execute("cell", { path: "clip.MOV", fps: 8 }, undefined, undefined, native), /read_file/);
+	native.getContextUsage = () => ({ tokens: 2000, contextWindow: 100000 });
+	const plan = await read.execute("plan", { path: "clip.MOV", estimateOnly: true, offset: 0.5, limit: 1, fps: 8,
+		resolution: "high", layers: "frames" }, undefined, undefined, native);
+	assert.equal(plan.content.length, 1);
+	assert.match(plan.content[0].text, /98000 tokens/);
+	assert.match(plan.content[0].text, /"StartTime":500,"EndTime":1500,"FPS":8,"MediaResolution":"high","ContentLayers":\["frames"\]/);
+	const transient = new Set();
+	native.sessionManager[Symbol.for("rubato.agy.audioClips")] = transient;
+	t.after(() => Promise.all([...transient].map(remove => remove())));
+	for (const format of ["mp3", "wav"]) {
+		const prepared = await read.execute("sound", { path: "clip.MOV", offset: 0.25, limit: 0.5,
+			layers: "audio", audioFormat: format }, undefined, undefined, native);
+		assert.equal(prepared.content.length, 1);
+		const { Path } = JSON.parse(prepared.content[0].text.split("read_file ")[1]);
+		const probe = ffprobe(Path);
+		assert.equal(probe.streams[0].channels, 2);
+		assert.equal(probe.streams[0].codec_name, format === "wav" ? "pcm_s16le" : "mp3");
+		assert.ok(Math.abs(Number(probe.format.duration) - 0.5) < 0.08);
+	}
+	assert.equal(transient.size, 2);
 	writeFileSync(join(dir, "source.ts"), "export const tag = 'batch';");
+	await assert.rejects(read.execute("plan", { path: "source.ts", estimateOnly: true }, undefined, undefined, native), /video or audio/);
 	assert.match((await read.execute("cell", { path: "source.ts" }, undefined, undefined, native)).content[0].text, /batch/);
 	const model = gemini("google-vertex", "gemini-4-argon");
 	const watched = await read.execute("call-1", { path: "clip.MOV" }, undefined, undefined, { cwd: dir, model });
