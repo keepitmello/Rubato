@@ -1,7 +1,4 @@
-// Settings > Onboarding (Getting started): non-blocking 4-item setup checklist
-// (1. Models, 2. Browser agent, 3. Computer use & permissions, 4. Segno).
-// Users can skip everything and explore first; the Settings icon highlight clears once 4/4 are complete.
-// Any incomplete or failed step can launch a pre-filled troubleshooting thread with a chosen model.
+// Agent-led setup plus the existing individual controls and troubleshooting sessions.
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { ModelSelection } from "@t3tools/contracts";
@@ -35,7 +32,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { RubatoBrowserAgentSettingsSection } from "./RubatoBrowserAgentSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { RubatoGroupedCard, RubatoListRow, RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { RubatoSetupAssistant } from "../onboarding/RubatoSetupAssistant";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 import { SettingsGroup } from "./SettingsGroup";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsPageContainer } from "./settingsLayout";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -194,7 +192,7 @@ function SubStatusList({ items }: { readonly items: readonly SubStatusItem[] }) 
   );
 }
 
-/** Settings nav dot while any of the 4 onboarding items is incomplete. */
+/** Settings nav dot while any onboarding item is incomplete. */
 export function RubatoOnboardingDot() {
   const environmentId = useReadyEnvironmentId();
   const { status } = useRubatoOnboarding(environmentId);
@@ -359,8 +357,9 @@ export function RubatoOnboardingPage() {
     );
   }
 
-  const { models, browser, computerUse, segno } = status.steps;
+  const { models, browser, computerUse, segno, auxiliary } = status.steps;
   const isWin = status.platform === "win32";
+  const needsCuaRestart = computerUse.nextAction === "restart-cua-driver";
   const pct = Math.round((status.completedCount / Math.max(1, status.totalCount)) * 100);
 
   const renderFixButton = (stepKey: StepKey, show: boolean) => {
@@ -381,16 +380,12 @@ export function RubatoOnboardingPage() {
 
   return (
     <SettingsPageContainer>
-      {/* Compact README intro + progress + helper model selector */}
+      {environmentId ? <RubatoSetupAssistant environmentId={environmentId} /> : null}
       <SettingsGroup>
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
           <div className="min-w-0 flex-1 basis-64">
-            <h2 className="text-[13px] font-semibold text-foreground">Get started with Rubato</h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              A multi-model agent app that builds a team from the model subscriptions you already
-              have and carries your project's context all the way through. Set up what you need,
-              one step at a time. Finishing all 5 turns off the Settings icon highlight.
-            </p>
+            <h2 className="text-[13px] font-semibold text-foreground">Setup details</h2>
+
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-2">
             <Button
@@ -528,13 +523,19 @@ export function RubatoOnboardingPage() {
           summary={
             browser.done
               ? `${browser.backend === "ego" ? "ego (lite)" : "Aside"} is ready. It handles fresh web research and work on sites you're signed in to.`
-              : "Choose and install the browser you want: ego (lite) or Aside."
+              : browser.backend === "aside" ? "Set up Aside and its browser instructions." : "Set up ego (lite)."
           }
           done={browser.done}
           error={stepErrors.browser}
           action={
             <>
-              {!browser.installed.ego ? (
+              {browser.backend === "aside" && !browser.installed.aside ? (
+                <Button size="sm" disabled={busy !== null || status.job?.running}
+                  onClick={() => void runAction("install-aside", "browser", () => rubatoOnboarding.installAside(environmentId))}>
+                  {busy === "install-aside" ? "Downloading…" : "Install Aside"}
+                </Button>
+              ) : null}
+              {browser.backend === "ego" && !browser.installed.ego ? (
                 <Button
                   size="sm"
                   variant="default"
@@ -552,10 +553,10 @@ export function RubatoOnboardingPage() {
                   {busy === "install-ego" ? "Downloading…" : "Install ego (lite)"}
                 </Button>
               ) : null}
-              <Button
+              {browser.backend === "aside" && browser.installed.aside ? <Button
                 size="sm"
                 variant="outline"
-                disabled={busy !== null}
+                disabled={busy !== null || status.job?.running}
                 onClick={() => void onApplyBrowserSoul()}
               >
                 {busy === "apply-browser-soul"
@@ -563,19 +564,17 @@ export function RubatoOnboardingPage() {
                   : browser.soul?.applied
                     ? "Reapply tone guide"
                     : "Apply tone guide"}
-              </Button>
+              </Button> : null}
               {renderFixButton("browser", !browser.done || Boolean(stepErrors.browser))}
             </>
           }
         >
-          <SubStatusList
-            items={[
-              {
-                label: browser.soul?.applied ? "Tone guide applied" : "Tone guide not applied (optional)",
-                ok: Boolean(browser.soul?.applied),
-              },
-            ]}
-          />
+          {browser.backend === "aside" ? <SubStatusList
+            items={[{
+              label: browser.soul?.applied ? "Tone guide applied" : browser.soul?.ready ? "Kept your browser instructions" : "Browser instructions not applied",
+              ok: Boolean(browser.soul?.ready ?? browser.soul?.applied),
+            }]}
+          /> : null}
         </StepCard>
 
         {/* 3. Computer use & permissions */}
@@ -585,7 +584,9 @@ export function RubatoOnboardingPage() {
           summary={
             computerUse.done
               ? "Cua Driver and screen control permissions are ready."
-              : isWin
+              : needsCuaRestart
+                ? "Restart Cua Driver to apply the Screen Recording permission."
+                : isWin
                 ? "Install and run Cua Driver to control Windows desktop apps."
                 : "Install Cua Driver and allow macOS Screen Recording, Accessibility and Automation to control native apps."
           }
@@ -596,9 +597,12 @@ export function RubatoOnboardingPage() {
               <Button
                 size="sm"
                 variant={computerUse.done ? "outline" : "default"}
-                onClick={() => void navigate({ to: "/settings/permissions" })}
+                disabled={needsCuaRestart && (busy !== null || Boolean(status.job?.running))}
+                onClick={() => needsCuaRestart
+                  ? void runAction("setup-computer-use", "computerUse", () => rubatoOnboarding.setupComputerUse(environmentId))
+                  : void navigate({ to: "/settings/permissions" })}
               >
-                {isWin ? "Open Computer use settings" : "Open permission settings"}
+                {needsCuaRestart ? "Restart Cua Driver" : isWin ? "Open Computer use settings" : "Open permission settings"}
               </Button>
               {renderFixButton("computerUse", !computerUse.done || Boolean(stepErrors.computerUse))}
             </>
@@ -609,14 +613,10 @@ export function RubatoOnboardingPage() {
               { label: "Cua Driver installed", ok: computerUse.installed },
               { label: "Service running", ok: computerUse.running },
               ...(!isWin ? [{ label: "macOS permissions", ok: computerUse.permissionsGranted }] : []),
+              ...(needsCuaRestart ? [{ label: "Screen capture available", ok: false }] : []),
             ]}
           />
-          {isWin && !computerUse.done ? (
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              Install from <strong>Computer use settings</strong>, or in PowerShell run{" "}
-              <code className="rounded bg-muted px-1 py-0.5">irm https://cua.ai/driver/install.ps1 | iex</code>, then press <strong>Check again</strong>.
-            </p>
-          ) : null}
+
         </StepCard>
 
         {/* 4. Segno */}
@@ -624,7 +624,7 @@ export function RubatoOnboardingPage() {
           index={4}
           title={STEP_TITLES.segno.en}
           summary={
-            segno.done
+            segno.preserved ? "Segno is off. Your choice was kept." : segno.enabled
               ? "Segno is on. It keeps track of work across your projects and helps with notifications and schedules."
               : "Turn on Segno, the companion that looks after your projects as a whole, and say hello."
           }
@@ -632,7 +632,7 @@ export function RubatoOnboardingPage() {
           error={stepErrors.segno}
           action={
             <>
-              {segno.done ? (
+              {segno.enabled ? (
                 <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/companion" })}>
                   Segno settings
                 </Button>
@@ -657,23 +657,14 @@ export function RubatoOnboardingPage() {
             </>
           }
         />
-      </div>
-
-      <RubatoGroupedCard className="mt-6">
-        <RubatoListRow
-          title="Use Rubato on your Android phone"
-          subtitle="Install Rubato.apk, set up Tailscale in one click, and scan to pair."
-          control={
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void navigate({ to: "/settings/connections" })}
-            >
-              Connect phone
-            </Button>
-          }
+        <StepCard
+          index={5}
+          title="Memory cleanup and titles"
+          summary={auxiliary?.done ? "Dream and title generation both passed." : "Your agent will test both models with sample data."}
+          done={Boolean(auxiliary?.done)}
+          action={<Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>Open Models</Button>}
         />
-      </RubatoGroupedCard>
+      </div>
     </SettingsPageContainer>
   );
 }

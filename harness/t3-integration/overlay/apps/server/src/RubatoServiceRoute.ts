@@ -108,7 +108,7 @@ function serviceRouteLayer(spec: ServiceSpec) {
   );
 }
 
-const AUTH_READ_ACTIONS = new Set(["status", "effort", "usage", "login-state", "custom-models"]);
+const AUTH_READ_ACTIONS = new Set(["provider-status", "status", "effort", "usage", "login-state", "custom-models"]);
 
 function requiredScopesForService(spec: ServiceSpec, action: string | undefined): ReadonlyArray<AuthEnvironmentScope> {
   if (spec.route === "/rubato/app") {
@@ -120,7 +120,11 @@ function requiredScopesForService(spec: ServiceSpec, action: string | undefined)
     }
     return [AuthOrchestrationOperateScope];
   }
+  if (spec.route === "/rubato/onboarding" && action !== "status" && action !== "progress") {
+    return [AuthEnvironmentMaintainScope];
+  }
   if (spec.route === "/rubato/auth") {
+    if (action === "install-provider") return [AuthEnvironmentMaintainScope];
     if (action && AUTH_READ_ACTIONS.has(action)) {
       return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
     }
@@ -330,7 +334,7 @@ export const rubatoCallRouteLayer = serviceRouteLayer({
   name: "call",
 });
 
-// Settings > General > Browser agent: choose between Aside (macOS) and ego (lite) (macOS + Windows).
+// Settings > General > Browser agent: Aside by default, with ego (lite) optional on both platforms.
 export const rubatoBrowserAgentRouteLayer = serviceRouteLayer({
   route: "/rubato/browser-agent",
   file: "browser-agent/service.mjs",

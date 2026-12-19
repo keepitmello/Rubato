@@ -161,7 +161,6 @@ export function writeBrowserAgentSettings(patch, {
 		throw new BrowserAgentSettingsError("invalid-payload", "Settings patch must be an object.");
 	}
 	const resolvedPath = configPath ?? browserAgentConfigPath(env);
-	const asideSupported = asideSupportedOnPlatform(platform);
 	const current = readBrowserAgentSettings({ configPath: resolvedPath, platform, env });
 
 	let nextBackend = current.effectiveBackend;
@@ -169,9 +168,6 @@ export function writeBrowserAgentSettings(patch, {
 		if (patch.backend === null || patch.backend === "") {
 			nextBackend = current.defaultBackend;
 		} else if (typeof patch.backend === "string" && VALID_BACKENDS.includes(patch.backend)) {
-			if (patch.backend === "aside" && !asideSupported) {
-				throw new BrowserAgentSettingsError("aside-unsupported", "Aside is only available on macOS.", "backend");
-			}
 			nextBackend = patch.backend;
 		} else {
 			throw new BrowserAgentSettingsError("invalid-backend", `Backend must be one of: ${VALID_BACKENDS.join(", ")}.`, "backend");

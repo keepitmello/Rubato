@@ -25,8 +25,9 @@ async function fixture(t, { platform = "win32" } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), "rb-onboard-cli-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
     HOME: home,
+    RUBATO_HOME: path.join(home, ".rubato"),
     USERPROFILE: home,
     RUBATO_AUTH_PATH: path.join(home, ".rubato-pi", "agent", "auth.json"),
     RUBATO_AUTH_POOL_STATE: path.join(home, ".rubato-pi", "agent", "pool.json"),
@@ -49,6 +50,7 @@ async function fixture(t, { platform = "win32" } = {}) {
     getBrowserStatus: () => browserService.handle("status"),
     getCompanionStatus: () => companionService.handle("status"),
     enableCompanion: () => companionService.handle("save-settings", { patch: { enabled: true } }),
+    probeAside: async () => ({ done: false }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform }),
   });
   return { home, env, platform, authService, browserService, companionService, onboardingService };
@@ -137,7 +139,7 @@ test("headless agent onboarding completes models, browser, and segno via JSON CL
     assert.equal(code, 1);
     const res = JSON.parse(io.out());
     assert.equal(res.ok, false);
-    assert.deepEqual(res.failed, ["computerUse"]);
+    assert.deepEqual(res.failed, ["computerUse", "auxiliary", "phone"]);
   }
 });
 

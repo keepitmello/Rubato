@@ -67,6 +67,7 @@ import { resolveLaunch } from "./launch"
 import { discoverAllSessionFiles } from "./skill-evidence"
 import { runSkillProposalPass } from "./skill-proposals"
 import { runUserDream, userDreamDue } from "../user-memory/user-dream"
+import { smokeDream } from "./onboarding-smoke"
 import { exitAfterFlush } from "../exit-after-flush"
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -90,6 +91,12 @@ interface StoreStatus {
 }
 
 async function main(argv: readonly string[]): Promise<number> {
+  // Dispatch before config migration, store discovery and every live memory operation.
+  if (argv[0] === "--onboarding-smoke") {
+    const result = await smokeDream(dreamLadder(JSON.parse(argv[1] ?? "[]")), process.env)
+    process.stdout.write(`${JSON.stringify(result)}\n`)
+    return 0
+  }
   const json = argv.includes("--json")
   const due = argv.includes("--due")
   const trial = argv.includes("--trial")

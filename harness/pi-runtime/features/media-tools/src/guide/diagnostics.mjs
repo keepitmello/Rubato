@@ -7,6 +7,7 @@ export const GUIDE_DOC_PATH = fileURLToPath(new URL("./rubato-guide.md", import.
 
 // Only service status, never the memory owner's private self/user documents.
 export const GUIDE_VIEWS = {
+	auth: ["anthropic", "openai-codex", "antigravity-acp"],
 	memory: ["search-config", "status"],
 	app: ["version", "restart-status", "update-status"],
 };
@@ -40,7 +41,7 @@ export async function inspectGuide(request, api, opts) {
 		query = { action, domain };
 		if (view !== undefined) {
 			if (name !== undefined || !Object.hasOwn(GUIDE_VIEWS, domain) || !GUIDE_VIEWS[domain].includes(view)) return denied;
-			query.input = { view };
+			query.input = domain === "auth" ? { tool: view } : { view };
 		} else if (name !== undefined) {
 			if (domain !== "skills" || typeof name !== "string" || !/^[\w-]+$/.test(name)) return denied;
 			query.input = { name };

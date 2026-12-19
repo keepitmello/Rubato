@@ -235,6 +235,7 @@ export interface CaptureOptions {
   readonly env: NodeJS.ProcessEnv
   /** Folders the store's sessions ran in: no job environment may name one. */
   readonly projectFolders?: readonly string[]
+  readonly timeoutMs?: number
   readonly spawnJob?: SpawnJob
   readonly findNeighbors?: typeof findNeighbors
 }
@@ -268,7 +269,7 @@ export async function runCapture(options: CaptureOptions): Promise<CaptureResult
   const attempts: DreamAttempt[] = []
   const jobsDir = join(options.runDir, "jobs")
   const envFor = (dir: string) => confinedEnv(options.env, options.projectFolders ?? [], dir)
-  const spawn = options.spawnJob === undefined ? {} : { spawnJob: options.spawnJob }
+  const spawn = { spawnJob: options.spawnJob, timeoutMs: options.timeoutMs }
   const words = new Map(options.sessions.map((session) => [session.id, userWords(session.markdown)]))
 
   const project: ProjectCandidate[] = []

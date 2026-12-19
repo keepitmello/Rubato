@@ -37,6 +37,29 @@ export function findAsideSoulTargets({ env = process.env } = {}) {
   return { asideRoot, targets };
 }
 
+export function probeBrowserSoul({ env = process.env, harnessDir = path.dirname(HERE) } = {}) {
+  const bundlePath = path.join(harnessDir, 'prompts', 'browser-soul.md');
+  const scriptPath = path.join(harnessDir, 'scripts', 'apply-browser-soul.mjs');
+  const result = { applied: false, ready: false, targets: [], custom: [], bundlePath, scriptPath };
+  try {
+    const { targets } = findAsideSoulTargets({ env });
+    result.targets = targets;
+    const expected = readFileSync(bundlePath, 'utf8');
+    if (!expected.trim()) return result;
+    const configured = targets.filter(dest => {
+      const actual = existsSync(dest) ? readFileSync(dest, 'utf8') : '';
+      if (actual === expected) return true;
+      if (actual.trim()) result.custom.push(dest);
+      return false;
+    });
+    result.applied = targets.length > 0 && configured.length === targets.length;
+    result.ready = targets.length > 0 && configured.length + result.custom.length === targets.length;
+  } catch {
+    // A missing bundle or an unreadable profile must not break the other onboarding checks.
+  }
+  return result;
+}
+
 function formatBackupStamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
@@ -51,14 +74,17 @@ function writeFileAtomic(filePath, content) {
 
 export function applyBrowserSoul({
   target = 'auto',
-  sourcePath = DEFAULT_SOURCE_PATH,
+  harnessDir = path.dirname(HERE),
+  sourcePath = path.join(harnessDir, 'prompts', 'browser-soul.md'),
   env = process.env,
   dryRun = false,
+  preserveExisting = false,
 } = {}) {
   if (!existsSync(sourcePath)) {
     throw new Error(`번들 말투 지침 파일을 찾지 못했습니다: ${sourcePath}`);
   }
   const content = readFileSync(sourcePath, 'utf8');
+  if (!content.trim()) throw new Error(`번들 말투 지침 파일이 비어 있습니다: ${sourcePath}`);
   const normalizedTarget = String(target || 'auto').trim().toLowerCase();
   if (!['auto', 'aside', 'ego'].includes(normalizedTarget)) {
     throw new Error(`지원하지 않는 대상입니다: ${target} (aside, ego, auto 중 하나를 사용하세요)`);
@@ -71,7 +97,7 @@ export function applyBrowserSoul({
   }
 
   const { asideRoot, targets } = findAsideSoulTargets({ env });
-  if (!existsSync(asideRoot)) {
+  if (!existsSync(asideRoot) && !preserveExisting) {
     throw new Error(
       `Aside 설정 폴더(${asideRoot})를 찾지 못했습니다. Aside를 먼저 설치·실행하거나, ego를 사용 중이라면 에이전트로 번들 지침(${sourcePath})을 적용해 주세요.`,
     );
@@ -80,6 +106,7 @@ export function applyBrowserSoul({
   const resolvedTargets = targets.length > 0 ? targets : [path.join(asideRoot, 'u', '0', 'SOUL.md')];
   const applied = [];
   const unchanged = [];
+  const preserved = [];
   const backups = [];
   const stamp = formatBackupStamp();
 
@@ -90,6 +117,10 @@ export function applyBrowserSoul({
     }
     if (prev === content) {
       unchanged.push(dest);
+      continue;
+    }
+    if (preserveExisting && prev?.trim()) {
+      preserved.push(dest);
       continue;
     }
     if (!dryRun) {
@@ -110,6 +141,7 @@ export function applyBrowserSoul({
     dryRun,
     applied,
     unchanged,
+    preserved,
     backups,
   };
 }
@@ -120,6 +152,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--json') opts.json = true;
     else if (arg === '--dry-run') opts.dryRun = true;
+    else if (arg === '--preserve-existing') opts.preserveExisting = true;
     else if (arg === '--target' && argv[i + 1]) { opts.target = argv[++i]; }
     else if (arg.startsWith('--target=')) { opts.target = arg.slice('--target='.length); }
     else if (arg === '--source' && argv[i + 1]) { opts.sourcePath = path.resolve(argv[++i]); }

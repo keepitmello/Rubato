@@ -95,14 +95,14 @@ for (const route of ["native", "agy"]) for (const role of ["ordinary", "companio
     writeFileSync(cli, `
       import { readFileSync } from "node:fs";
       const prompt = readFileSync(process.argv[process.argv.indexOf("--system-prompt") + 1], "utf8");
-      if (!prompt.includes("telegram-set-token") || !prompt.includes("rubato_control")) process.exit(1);
+      if (!prompt.includes("install-aside") || !prompt.includes("setup-computer-use") || !prompt.includes("telegram-set-token") || !prompt.includes("rubato_control")) process.exit(1);
       const { question: text } = JSON.parse(readFileSync(0, "utf8"));
       console.log(JSON.stringify({type:"agent_end",messages:[{role:"assistant",stopReason:"stop",content:[{type:"text",text}]}]}));
     `);
     await openHostedRuntime({
       name: `tools-${route}-${role}`,
       env: {
-        PI_OFFLINE: "1", HOME: home, RUBATO_HARNESS: dirname(sourceRoot), RUBATO_PI_BIN: cli,
+        PI_OFFLINE: "1", CUA_TELEMETRY: "0", HOME: home, RUBATO_HARNESS: dirname(sourceRoot), RUBATO_PI_BIN: cli,
         ...(role === "companion" ? { RUBATO_PI_ROLE: "companion" } : {}),
       },
       externalBridge: route === "agy" && role === "ordinary",
@@ -135,7 +135,16 @@ for (const route of ["native", "agy"]) for (const role of ["ordinary", "companio
         const discovered = await executeTool("tool_search", { query: echo }, {});
         assert.ok(JSON.stringify(discovered.content).includes(echo));
         assert.equal(await invoke(echo, { value: "ready" }), "echo:ready");
-        assert.ok(JSON.parse(await invoke(RUBATO_CONTROL, { action: "show" })).domains.companions);
+        const { domains } = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show" }));
+        assert.ok(domains.companions);
+        assert.ok(domains.auth.operations["install-provider"]);
+        const onboarding = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "onboarding" }));
+        for (const op of ["setup", "smoke", "configure-models", "install-aside", "setup-computer-use"]) {
+          assert.ok(onboarding.operations[op]);
+        }
+        assert.equal(onboarding.values.steps.browser.backend, "aside");
+        assert.equal(onboarding.values.steps.phone.state, "ask");
+        assert.equal(onboarding.values.steps.auxiliary.done, false);
         await invoke(RUBATO_CONTROL, { action: "change", domain: "browser", operation: "update", input: { backend: "ego" } });
         const current = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "browser" }));
         assert.equal(current.values.backend, "ego");

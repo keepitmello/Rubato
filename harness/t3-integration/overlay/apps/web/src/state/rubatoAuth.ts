@@ -31,6 +31,15 @@ export interface ProviderStatus {
   readonly loadBalancing?: boolean;
 }
 
+export interface ProviderToolStatus {
+  readonly provider: string;
+  readonly state: "missing" | "broken" | "outdated" | "current" | "unknown";
+  readonly installedVersion: string | null;
+  readonly latestVersion: string | null;
+  readonly binaryPath: string | null;
+  readonly supported: boolean;
+}
+
 export interface AuthStatus {
   readonly providers: readonly ProviderStatus[];
   readonly setupToken: { readonly path: string; readonly account: string };
@@ -101,6 +110,10 @@ export const rubatoAuth = {
     call<{ ok: true; disabled: readonly string[] }>(env, "enabled", { provider, enabled }),
   setLoadBalancing: (env: EnvironmentId | null, provider: string, enabled: boolean) =>
     call<{ ok: true; loadBalancing: boolean }>(env, "load-balancing", { provider, enabled }),
+  providerStatus: (env: EnvironmentId | null, provider: string) =>
+    call<ProviderToolStatus>(env, "provider-status", { provider }),
+  installProvider: (env: EnvironmentId | null, provider: string) =>
+    call<ProviderToolStatus>(env, "install-provider", { provider }),
   prepareAgy: (env: EnvironmentId | null) =>
     call<{ ok: true; agyBinaryPath: string | null; setupWarnings?: readonly string[] }>(env, "prepare-agy", {}),
   remove: (env: EnvironmentId | null, provider: string, account: string) =>

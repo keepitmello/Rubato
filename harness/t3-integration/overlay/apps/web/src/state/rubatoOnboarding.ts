@@ -6,7 +6,16 @@ import { postRubato } from "./rubatoHttp";
 const ONBOARDING_ROUTE = "/rubato/onboarding";
 const ONBOARDING_DISMISSED_KEY = "rubato:onboarding-dismissed";
 
+export type PhoneChoice = "skip" | "android" | "ios";
+export interface SetupJob {
+  readonly running: boolean;
+  readonly active: string | null;
+  readonly error?: string;
+  readonly results: Readonly<Record<string, { readonly done?: boolean; readonly error?: string; readonly nextAction?: string }>>;
+}
+
 export interface OnboardingStatus {
+  readonly job?: SetupJob | null;
   readonly platform: string;
   readonly completedCount: number;
   readonly totalCount: number;
@@ -29,6 +38,7 @@ export interface OnboardingStatus {
       readonly egoModel: string;
       readonly soul?: {
         readonly applied: boolean;
+        readonly ready?: boolean;
         readonly bundlePath: string;
         readonly scriptPath: string;
         readonly targets: ReadonlyArray<string>;
@@ -39,9 +49,25 @@ export interface OnboardingStatus {
       readonly installed: boolean;
       readonly running: boolean;
       readonly permissionsGranted: boolean;
+      readonly nextAction?: string | null;
       readonly platform: string;
     };
+    readonly auxiliary: {
+      readonly done: boolean;
+      readonly configured: boolean;
+      readonly error?: string;
+    };
+    readonly phone: {
+      readonly phone?: PhoneChoice;
+      readonly state: string;
+      readonly done: boolean;
+      readonly appUrl?: string | null;
+      readonly tailscaleAppUrl?: string;
+      readonly actionUrl?: string;
+      readonly canPair?: boolean;
+    };
     readonly segno: {
+      readonly preserved?: boolean;
       readonly done: boolean;
       readonly enabled: boolean;
     };
@@ -111,7 +137,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Whether onboarding has been fetched and still has incomplete items (< 4/4). */
+/** Whether onboarding has been fetched and still has incomplete items. */
 export function isRubatoOnboardingIncomplete(): boolean {
   return !cachedDismissed && cachedStatus !== null && !cachedStatus.allDone;
 }
@@ -140,6 +166,26 @@ export const rubatoOnboarding = {
         inFlightStatus = null;
       });
     return inFlightStatus;
+  },
+  async start(env: EnvironmentId, phone: PhoneChoice) {
+    const { job } = await call<{ job: SetupJob }>(env, "start", { phone });
+    if (cachedStatus) publish({ ...cachedStatus, job });
+    return job;
+  },
+  async progress(env: EnvironmentId) {
+    const { job } = await call<{ job: SetupJob | null }>(env, "progress");
+    if (cachedStatus && job?.running) publish({ ...cachedStatus, job });
+    return job;
+  },
+  async setupComputerUse(env: EnvironmentId | null) {
+    const result = await call<{ done: boolean }>(env, "setup-computer-use");
+    await rubatoOnboarding.status(env);
+    return result;
+  },
+  async installAside(env: EnvironmentId | null) {
+    const result = await call<{ done: boolean; error?: string }>(env, "install-aside");
+    if (!result.done) throw new Error(result.error ?? "Could not verify Aside.");
+    await rubatoOnboarding.status(env);
   },
   async installEgo(env: EnvironmentId | null): Promise<{ launched: boolean; status: OnboardingStatus }> {
     const res = await call<{ launched: boolean; status: OnboardingStatus }>(env, "install-ego");

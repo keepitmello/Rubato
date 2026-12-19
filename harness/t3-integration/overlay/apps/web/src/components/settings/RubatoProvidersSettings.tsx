@@ -1966,7 +1966,7 @@ function AgyStepBar({ step }: { step: AgyWizardStep }) {
   );
 }
 
-function AntigravityConnectDialog({
+export function AntigravityConnectDialog({
   environmentId,
   entries,
   liveById,

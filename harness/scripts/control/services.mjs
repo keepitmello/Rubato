@@ -10,7 +10,7 @@ const post = (service) => (ctx, operation, body) =>
   ctx.request(`/rubato/${service}/${operation}`, { method: "POST", body });
 
 const auth = {
-  description: "Provider logins, API keys, accounts, load balancing and custom models. Show with {job} for login progress or {usage:true} for quotas.",
+  description: "Provider logins, API keys, accounts, load balancing and custom models. Show with {tool:anthropic|openai-codex|antigravity-acp} for install/update readiness, {job} for login progress or {usage:true} for quotas.",
   operations: {
     "set-key": "Store {provider,apiKey} through rubato-auth. Use a secret reference.",
     "set-setup-token": "Store Anthropic {setupToken} via a secret reference.",
@@ -20,9 +20,11 @@ const auth = {
     check: "Verify {provider,account}.", remove: "Disconnect {provider,account}.",
     "load-balancing": "Toggle Anthropic {provider,enabled}.",
     "add-custom-model": "Clone {provider,baseId,id,name?}.", "remove-custom-model": "Remove {provider,id}.",
+    "install-provider": "Install or update and verify {provider:anthropic|openai-codex|antigravity-acp} before sign-in.",
     "prepare-agy": "Detect AGY and sync its Rubato agent, skills and MCP tools.",
   },
   async show(ctx, input) {
+    if (input.tool) return { values: await ctx.request("/rubato/auth/provider-status?provider=" + encodeURIComponent(input.tool)), choices: {} };
     if (input.job) return { values: await ctx.request(`/rubato/auth/login-state?job=${encodeURIComponent(input.job)}`), choices: {} };
     if (input.usage === true) return { values: await ctx.request("/rubato/auth/usage"), choices: {} };
     const [status, custom] = await Promise.all([ctx.request("/rubato/auth/status"), ctx.request("/rubato/auth/custom-models")]);
@@ -47,15 +49,20 @@ const auth = {
 };
 
 const onboarding = {
-  description: "Live onboarding checklist: providers, browser, computer use and OS permissions, Segno. See auth, browser and companions to configure each step.",
+  description: "Inspect provider, browser, computer use, Segno, tested auxiliary models and optional phone readiness.",
   operations: {
+    setup: "Run missing setup and verify it. Ask once before starting: {phone:skip|android|ios}. Omit phone to resume a saved choice. When canPair, use phone pair privately.",
+    "configure-models": "Fill missing Dream, title and worker model choices without changing existing settings.",
+    smoke: "Run live Dream and title checks on synthetic data.",
+    "install-aside": "Install and verify Aside and apply missing bundled browser instructions.",
+    "setup-computer-use": "Install and start cua-driver, then verify daemon and permissions.",
     "install-ego": "Download the browser installer, optionally {downloadOnly:true}.",
     "apply-browser-soul": "Apply bundled browser instructions with {target:auto|aside|ego}.",
     "enable-segno": "Enable the default companion.",
   },
   async show(ctx) {
     const values = await ctx.request("/rubato/onboarding/status");
-    return { values, choices: { steps: Object.keys(values.steps) } };
+    return { values, choices: { steps: Object.keys(values.steps), phone: ["skip", "android", "ios"] } };
   },
   change: post("onboarding"),
 };

@@ -1,3 +1,4 @@
+import { CUA_APP_BIN, resolveCuaDriverBin } from "../src/computer-use/service.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,13 +167,11 @@ test("macOS permission checks use non-prompting Automation API and resolved CuaD
     join(TEST_DIR, "../overlay/apps/desktop/src/permissions/RubatoPermissions.ts"),
     "utf8",
   );
-  const onboardingSvc = readFileSync(join(TEST_DIR, "../src/onboarding/service.mjs"), "utf8");
 
   assert.match(desktopPerm, /AEDeterminePermissionToAutomateTarget/);
   assert.match(desktopPerm, /checkAutomationSilent/);
   assert.match(desktopPerm, /cuaJson</);
-  assert.match(onboardingSvc, /resolveCuaDriverBin/);
-  assert.match(onboardingSvc, /\/Applications\/CuaDriver\.app\/Contents\/MacOS\/cua-driver/);
+  assert.equal(resolveCuaDriverBin({ platform: "darwin", exists: file => file === CUA_APP_BIN }), CUA_APP_BIN);
 });
 
 test("Permissions & Computer Use page and IPC stay available on Windows", () => {
@@ -182,7 +181,7 @@ test("Permissions & Computer Use page and IPC stay available on Windows", () => 
   );
   const permissionsPage = readFileSync(join(SETTINGS_DIR, "RubatoPermissionsSettings.tsx"), "utf8");
   const permEdits = readFileSync(join(TEST_DIR, "../permission-edits.mjs"), "utf8");
-  const onboardingSvc = readFileSync(join(TEST_DIR, "../src/onboarding/service.mjs"), "utf8");
+  const onboardingSvc = readFileSync(join(TEST_DIR, "../src/computer-use/service.mjs"), "utf8");
 
   assert.doesNotMatch(desktopPerm, /attachRubatoPermissions[\s\S]*?if \(process\.platform !== "darwin"\) return;/);
   assert.match(desktopPerm, /CUA_INSTALLER_WIN/);

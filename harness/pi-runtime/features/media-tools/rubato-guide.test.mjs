@@ -13,6 +13,7 @@ import {
 	resolveDefaultGuideModel,
 	runRubatoGuide,
 } from "./src/guide/rubato-guide-run.mjs";
+import { providerToolIds } from "../../../t3-integration/src/auth/provider-tools.mjs";
 import { inspectGuide } from "./src/guide/diagnostics.mjs";
 import { writeGuideSettings } from "./src/guide/guide-config.mjs";
 import { allocationPath, defaultAllocation } from "../session-link/agent-allocation.mjs";
@@ -96,6 +97,15 @@ test("Guide allows status views only within their domain and never forwards arbi
 	]) assert.ok((await show(...query)).error);
 	assert.ok((await inspectGuide({ action: "doctor", view: "status" }, api, opts)).error);
 	assert.deepEqual(routes, ["/rubato/memory/status", "/rubato/app/update-status"]);
+});
+
+test("Guide checks each first-run tool through the read-only auth route", async (t) => {
+	const routes = [];
+	const opts = { env: fixture(t), request: async (path) => { routes.push(path); return { ready: true }; } };
+	const show = (view) => inspectGuide({ action: "show", domain: "auth", view }, { catalog: installedCatalog, control }, opts);
+	for (const provider of providerToolIds) assert.equal((await show(provider)).values.ready, true);
+	assert.ok((await show("install-provider")).error);
+	assert.deepEqual(routes, providerToolIds.map((id) => "/rubato/auth/provider-status?provider=" + id));
 });
 
 test("only selects a resolvable AGY account and redacts questions, replies and failures", async (t) => {

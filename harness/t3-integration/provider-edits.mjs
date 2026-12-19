@@ -6,6 +6,7 @@
 // its search params so T3's links to it (with environmentId/instanceId) still land.
 export const providerOverlays = [
   'apps/web/src/components/onboarding/RubatoWelcomeAgents.tsx',
+  'apps/web/src/components/onboarding/RubatoSetupAssistant.tsx',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.ts',
   'apps/web/src/components/onboarding/rubatoWelcomeAgents.logic.test.ts',
   'apps/web/src/components/settings/rubatoProviderNames.ts',
@@ -79,13 +80,14 @@ export const providerEdits = {
   // every model runs on the Rubato engine and T3's own Claude Code and Codex drivers stay off.
   // RubatoWelcomeAgents.tsx reads the same sign-ins as Settings > Providers.
   'apps/web/src/components/onboarding/WelcomePage.tsx': [
+    ['            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}', '', 'replace'],
     ['import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";',
-      'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\n'],
+      'import { RubatoWelcomeAgents, useRubatoWelcomeAgents } from "./RubatoWelcomeAgents";\nimport { RubatoSetupAssistant } from "./RubatoSetupAssistant";\n'],
     ['  const { readyCount } = useWelcomeAgents(environmentId);\n  const agentReady = readyCount > 0;',
       '  const rubatoAgents = useRubatoWelcomeAgents(environmentId);\n  const agentReady = rubatoAgents.ready;', 'replace'],
     [
       '            <AgentsSection\n              environmentId={environmentId}\n              label={label}\n              isPrimary={isPrimary}\n              setupInstanceId={setupInstanceId}\n              onImportSourceEnabled={() => scans[0]?.refresh()}\n            />',
-      '            <WelcomeSection title={gt`Agents`}>\n              <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n            </WelcomeSection>',
+      '            <WelcomeSection title={gt`Agents`}>\n              <RubatoWelcomeAgents environmentId={environmentId} agents={rubatoAgents} />\n            </WelcomeSection>\n            {agentReady && isPrimary && !reviewProjects ? <RubatoSetupAssistant environmentId={environmentId} welcome /> : null}',
       'replace',
     ],
   ],
