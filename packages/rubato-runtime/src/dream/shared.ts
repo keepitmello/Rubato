@@ -79,7 +79,7 @@ export async function captureShared(
     const noticed = await readFile(join(outDir, OBSERVATIONS_OUT), "utf8").catch(() => "")
     const observations = normalizeObservations(noticed, picked, {
       project: target.store, runId, seenAt: startedAt, includeTurnExcerpt: false,
-    }).map(({ claim, term, quote, at, situation }) => ({ claim, term, quote, at, situation }))
+    }).map(({ claim, term, typed, quote, at, situation }) => ({ claim, term, typed, quote, at, situation }))
     const result = await request({ op: "dream-land", base, edits, observations })
     await writeFile(join(outDir, "report.md"), captureReport(picked.length, capture), "utf8")
     return { ...details, status: result.commits.length ? "merged" : "noop", commits: result.commits }

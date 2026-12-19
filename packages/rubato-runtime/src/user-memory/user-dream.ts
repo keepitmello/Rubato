@@ -134,7 +134,7 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
   const finish = async (status: DreamStatus, extra: Partial<UserDreamRecord> = {}): Promise<UserDreamRecord> => {
     const result: UserDreamRecord = { ...base, finishedAt: new Date(now()).toISOString(), status, commits: [], ...extra }
     await writeFile(join(runDir, "run.json"), `${JSON.stringify(result, null, 2)}\n`, "utf8")
-    if (status === "merged" || status === "noop") await consumeInputs(store, pending, { runId, status, at: result.finishedAt }, now())
+    if (status === "merged" || status === "noop") await consumeInputs(store, { ...pending, observations: kept }, { runId, status, at: result.finishedAt }, now())
     if (status === "failed") await recordFailure(store, { runId, at: result.finishedAt })
     return result
   }

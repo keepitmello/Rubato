@@ -71,13 +71,13 @@ async function context(repo: GitMemoryRepo, base: string, offset: unknown): Prom
 // in particular a quote's delivery time is never proof it was said after a forget.
 function observations(value: unknown, project: string, termsOnly = false): Observation[] {
   check(Array.isArray(value) && value.length <= (termsOnly ? 30 : 1000))
-  return value.map(item => {
+  return value.filter(item => !item?.term || item.typed === true).map(item => {
     check(item && typeof item === "object")
     const { term, quote, claim, situation, at } = item
     check(term === undefined || (typeof term === "string" && cleanTerm(term) === term))
     if (termsOnly) {
       check(typeof term === "string")
-      return { kind: "session", project, term, claim: `The user says "${term}"` }
+      return { kind: "session", project, term, typed: true, claim: `The user says "${term}"` }
     }
     check(typeof claim === "string" && claim.length > 0 && claim.length <= 4096)
     check(typeof quote === "string" && quote.length > 0 && quote.length <= 4096)
@@ -85,6 +85,7 @@ function observations(value: unknown, project: string, termsOnly = false): Obser
     check(at === undefined || (typeof at === "string" && Number.isFinite(Date.parse(at))))
     return {
       kind: "session", project, term, claim, quote, situation,
+      ...(term ? { typed: true as const } : {}),
       ...(at && Date.parse(at) <= Date.now() ? { at: new Date(at).toISOString() } : {}),
     }
   })

@@ -901,13 +901,23 @@ test("the user's words for dictation go to the shared user memory's inbox, once 
       JSON.stringify({ term: 'INFINOX' }),
       JSON.stringify({ term: '<bad>' }),
       'not json',
-      JSON.stringify({ term: '  벳위즈  ' }),
+      JSON.stringify({ term: '  벳위즈  ', quote: '벳위즈' }),
+      JSON.stringify({ term: '토리안', quote: '토리안', typed: true }),
+      JSON.stringify({ term: '로바토', quote: '로바토' }),
+      JSON.stringify({ term: '가짜', quote: '가짜' }),
     ].join('\n'));
+    const journal = path.join(root, 'journal.jsonl');
+    writeFileSync(journal, ['INFINOX 입금 화면 0원 표시 봐 줘', '[voice] 토리안', '\u2063로바토', '벳위즈', '가짜']
+      .map((content, i) => JSON.stringify({ type: 'message', message: { timestamp: i + 1, role: i === 4 ? 'assistant' : 'user', content } })).join('\n'));
+    const tr = exportTranscript([journal], 0);
+    const typedTurns = tr.typedRanges.map(([a, b]) => tr.markdown.slice(a, b));
+    assert.deepEqual(typedTurns, ['INFINOX 입금 화면 0원 표시 봐 줘', '벳위즈']);
     const env = { RUBATO_MEMORY_HOME: path.join(root, 'memory'), RUBATO_COMPANION_ID: 'segno' };
-    assert.equal(forwardDictationTerms(file, { env, runId: 'r1', at: new Date('2026-11-20T04:00:00Z') }), 2);
+    assert.equal(forwardDictationTerms(file, { env, runId: 'r1', typedTurns, at: new Date('2026-11-20T04:00:00Z') }), 2);
     const inbox = JSON.parse(readFileSync(path.join(root, 'memory', 'agents', 'user.shared', 'runtime', 'inbox', 'segno-r1.json'), 'utf8'));
     assert.deepEqual(inbox.map((entry) => [entry.term, entry.quote ?? null, entry.project, entry.kind]),
-      [['INFINOX', 'INFINOX 입금 화면 0원 표시 봐 줘', 'segno', 'session'], ['벳위즈', null, 'segno', 'session']]);
+      [['INFINOX', 'INFINOX 입금 화면 0원 표시 봐 줘', 'segno', 'session'], ['벳위즈', '벳위즈', 'segno', 'session']]);
+    assert.ok(inbox.every(item => item.typed === true));
     assert.equal(inbox[0].claim, 'The user says "INFINOX"');
     assert.equal(forwardDictationTerms(path.join(root, 'none.jsonl'), { env, runId: 'r2' }), 0);
   } finally {

@@ -496,7 +496,7 @@ function slimTranscriptEntry(entry) {
     const role = entry.message?.role;
     if (role === 'user') {
       const text = textOf(entry.message?.content);
-      return text ? { type: 'message', message: { role: 'user', content: text } } : undefined;
+      return text ? { type: 'message', message: { role: 'user', content: text, rubatoOrigin: entry.message.rubatoOrigin } } : undefined;
     }
     if (role === 'assistant') {
       const content = entry.message?.content;
@@ -542,6 +542,8 @@ export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDG
     }
   }
   items.sort((a, b) => a.at - b.at);
+  const heading = '# 깨어 있던 대화\n';
+  const typedRanges = [];
   const parts = [];
   let used = 0;
   let messages = 0;
@@ -553,12 +555,17 @@ export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDG
     // The mark is a moment, so lines sharing the moment of the last one read go together even past
     // the budget: a cut between them would either lose the rest or read the same lines forever.
     if (parts.length && used + text.length > budgetChars && item.at !== coveredThrough) { truncated = true; break; }
+    // Preserve provenance before rendering. A quote alone can omit the turn's voice marker.
+    if (item.user && !/\[voice\]|\u2063/i.test(item.text)) {
+      const end = heading.length + used + text.length - 1;
+      typedRanges.push([end - item.text.length, end]);
+    }
     parts.push(text);
     used += text.length;
     if (!item.mark) messages += 1;
     coveredThrough = item.at;
   }
-  return { markdown: `# 깨어 있던 대화\n${parts.join('')}`, messages, coveredThrough, truncated };
+  return { markdown: heading + parts.join(''), typedRanges, messages, coveredThrough, truncated };
 }
 
 function describe(entry, outcomes) {
@@ -567,7 +574,7 @@ function describe(entry, outcomes) {
     const text = role === 'assistant' ? [textOf(entry.message?.content), sentOf(entry.message?.content, outcomes)].filter(Boolean).join('\n\n')
       : textOf(entry.message?.content);
     if (!text) return undefined;
-    if (role === 'user') return { who: '사용자 (앱)', text };
+    if (role === 'user') return { who: '사용자 (앱)', text, user: !entry.message.rubatoOrigin || entry.message.rubatoOrigin === 'person' };
     if (role === 'assistant') return { who: '나', text };
     return undefined;
   }
@@ -577,7 +584,7 @@ function describe(entry, outcomes) {
   if (details.kind === 'wake') return { mark: `Rubato 시계가 깨움 (${details.what ?? 'wake'})` };
   if (details.kind === 'channel') {
     const from = details.from ?? {};
-    return { who: from.isUser ? `사용자 (${from.channel ?? '메신저'})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text };
+    return { who: from.isUser ? `사용자 (${from.channel ?? '메신저'})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text, user: from.isUser === true };
   }
   if (!text) return undefined;
   const from = details.from?.title ?? details.from?.sessionId ?? '다른 대화';
@@ -599,7 +606,7 @@ function describe(entry, outcomes) {
  * vocabulary (packages/rubato-runtime src/user-memory). The local write stays synchronous;
  * a shared write resolves only after the host has received it.
  */
-export function forwardDictationTerms(file, { env = process.env, runId, at = new Date() } = {}) {
+export function forwardDictationTerms(file, { env = process.env, runId, at = new Date(), typedTurns = [] } = {}) {
   const text = readText(file);
   if (!text) return 0;
   const companion = env.RUBATO_COMPANION_ID || 'segno';
@@ -611,7 +618,8 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
     const term = typeof value?.term === 'string' ? value.term.replace(/\s+/g, ' ').trim() : '';
     if (!term || term.length > 60 || /[<>]/.test(term) || found.some((entry) => entry.term === term)) continue;
     const quote = typeof value.quote === 'string' && value.quote.trim() ? value.quote.trim() : undefined;
-    found.push({ claim: `The user says "${term}"`, term, ...(quote ? { quote } : {}), project: companion, runId, seenAt, kind: 'session' });
+    if (!quote?.includes(term) || !typedTurns.some(turn => turn.includes(quote))) continue;
+    found.push({ claim: `The user says "${term}"`, term, typed: true, quote, project: companion, runId, seenAt, kind: 'session' });
     if (found.length >= 30) break;
   }
   if (!found.length) return 0;
@@ -620,7 +628,7 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
   if (shareRoute(root, root)?.mode === 'client') {
     // Only vocabulary leaves the companion. Not the quote from its conversation,
     // profile name, run path, resident memory, private journal or any of its files.
-    return requestSharedMemory(root, root, { op: 'dream-terms', terms: found.map(({ term }) => ({ term })) })
+    return requestSharedMemory(root, root, { op: 'dream-terms', terms: found.map(({ term }) => ({ term, typed: true })) })
       .then(result => result.count);
   }
   const inbox = path.join(root, 'agents', 'user.shared', 'runtime', 'inbox');
@@ -1073,6 +1081,8 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       timeoutMs: workerTimeoutMs,
     });
     const transcript = exported.transcript;
+    const original = transcript.typedRanges?.length ? readFileSync(transcriptPath, 'utf8') : '';
+    const typedTurns = (transcript.typedRanges ?? []).map(([start, end]) => original.slice(start, end));
     if (transcript.messages > 0) {
       plan.transcript = transcriptPath;
       plan.transcriptFor = plan.blocks.selfReview.due ? 'selfReview' : 'voice';
@@ -1193,7 +1203,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const locked = guarded.filter((item) => String(item.reason).startsWith('locked')).map((item) => item.path);
     let terms = 0, sharedError;
     try {
-      terms = await forwardDictationTerms(path.join(outDir, 'dictation-terms.jsonl'), { env, runId, at });
+      terms = await forwardDictationTerms(path.join(outDir, 'dictation-terms.jsonl'), { env, runId, at, typedTurns });
     } catch (error) {
       // Private work is home, but leave this input unread for the next dream.
       // Never substitute a local user inbox for the selected host.

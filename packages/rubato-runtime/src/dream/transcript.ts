@@ -27,6 +27,7 @@ export interface CondensedSession {
 export interface UserTurn {
   readonly at: string
   readonly text: string
+  readonly automated?: true
 }
 
 type Json = Record<string, unknown>
@@ -98,7 +99,8 @@ export function condenseSession(path: string, sinceMs: number): CondensedSession
       closeTurn()
       if (text !== "") {
         parts.push(`\n## user · ${at}\n\n${text}\n`)
-        userTurns.push({ at, text })
+        const origin = isRecord(entry.message) ? entry.message.rubatoOrigin : undefined
+        userTurns.push({ at, text, ...(origin && origin !== "person" ? { automated: true as const } : {}) })
       }
     } else {
       reply = text

@@ -44,8 +44,7 @@ const nonProse = /`|~~~|<|https?:\/\/|\]\(|\[Attached |\[Image:|(?:^|\s)(?:~?\/|
 function sentences(text: string, limit: number): string[] {
   // Bound work at mic-down. Scribe can invent a completion if the prefix ends mid-sentence.
   const prefix = text.slice(0, 4096).split(nonProse, 1)[0]!;
-  const plain = prefix.replaceAll(RUBATO_VOICE_MARK, "").replace(/^\[voice\]\s*/, "")
-    .replaceAll("**", "").trim().replace(/\s+/g, " ");
+  const plain = prefix.replaceAll("**", "").trim().replace(/\s+/g, " ");
   const complete = plain.replace(/([.!?。！？]) /g, "$1\n").split("\n");
   // Allow a short, standalone utterance without a full stop, but never a truncated tail.
   if (!/[.!?。！？]$/.test(plain)) {
@@ -60,66 +59,29 @@ function sentences(text: string, limit: number): string[] {
     .filter(s => /\p{L}/u.test(s) && !s.includes("|") && Array.from(s).length <= limit);
 }
 
-function userExcerpt(text: string): string {
-  const limit = 128;
-  let result = "";
-  for (const sentence of sentences(text, limit).reverse()) {
-    const next = result ? `${sentence} ${result}` : sentence;
-    if (Array.from(next).length <= limit) result = next;
-  }
-  return result;
-}
+type DictationProjection = {
+  readonly thread: { readonly id: string; readonly title: string };
+  readonly visibleTurnItems: readonly DictationRow[];
+};
 
-function answerExcerpt(text: string): string {
-  // Prefer a vocabulary-rich sentence over a greeting; break ties toward the follow-up.
-  let best = "";
-  let bestScore = 0;
-  for (const sentence of sentences(text, 96)) {
-    const words = new Set(sentence.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu));
-    const score = Math.min(7, words.size) + (/[A-Z]{2}|[a-z][A-Z]/.test(sentence) ? 2 : 0)
-      + (/[?？]$/.test(sentence) ? 1 : 0);
-    if (score > 0 && score >= bestScore) {
-      best = sentence;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
-// Only short excerpts from this composer's visible conversation, never a serialized projection,
-// draft, tool result, attachment, or a message inherited from another thread.
-export function dictationContext(
-  threadId: string,
-  projection: {
-    readonly thread: { readonly id: string; readonly title: string };
-    readonly visibleTurnItems: readonly DictationRow[];
-  } | undefined,
-): string {
+// Automatic titles and even an assistant explaining a typo can echo a recognition error.
+// Use only the latest settled human turn, with its original voice marker still intact.
+export function dictationContext(threadId: string, projection: DictationProjection | undefined): string {
   if (!projection || projection.thread.id !== threadId) return "";
   const rows = projection.visibleTurnItems;
-  const parts: string[] = [];
-  let sawAnswer = false;
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     if (row.sourceThreadId !== threadId) continue;
     const item = row.item;
-    if (item.type !== "user_message" && item.type !== "assistant_message") continue;
-    const automated = item.type === "user_message" && (
-      item.senderThreadId || item.scheduledTaskId || (item.createdBy && item.createdBy !== "user")
-    );
-    if (!automated && item.status !== "pending" && item.status !== "cancelled" && !item.streaming && item.text) {
-      if (sawAnswer && item.type === "assistant_message") break;
-      const text = item.type === "user_message" ? userExcerpt(item.text) : answerExcerpt(item.text);
-      if (text) parts.unshift(text);
-      if (item.type === "user_message") break;
-      sawAnswer = true;
+    if (item.type === "user_message" && !item.senderThreadId && !item.scheduledTaskId &&
+        (!item.createdBy || item.createdBy === "user") && item.status !== "pending" &&
+        item.status !== "cancelled" && !item.streaming && item.text) {
+      if (item.text.includes(RUBATO_VOICE_MARK) || /\[voice\]/i.test(item.text)) return "";
+      return sentences(item.text, 49).at(-1) ?? "";
     }
     if (item.freshContext) break;
   }
-  // Automatic titles may repeat the first message verbatim.
-  const title = sentences(projection.thread.title, 40)[0];
-  if (title && !parts.some(part => part.startsWith(title))) parts.unshift(title);
-  return parts.join(" ");
+  return "";
 }
 
 /** ElevenLabs Scribe v3 realtime `update_keyterms` hard cap (live-verified: 100 accepted, 101 rejected). */
@@ -163,95 +125,26 @@ function isSafeKeyterm(term: string): boolean {
   return chars >= 2 && chars <= ELEVENLABS_LIVE_KEYTERM_MAX_CHARS && !/[<>\r\n]/.test(trimmed);
 }
 
-/**
- * Extracts high-signal domain terms from the active thread's title and recent assistant replies
- * (never from the user's own previous dictated messages, so prior ASR typos do not reinforce
- * themselves). Safe against code blocks, URLs, paths, hashes, and secrets.
- */
+/** Never mine additional user text beyond the short, already safe context. */
 export function dictationKeyterms(
   threadId: string,
-  projection: {
-    readonly thread: { readonly id: string; readonly title: string };
-    readonly visibleTurnItems: readonly DictationRow[];
-  } | undefined,
+  projection: DictationProjection | undefined,
   max = ELEVENLABS_THREAD_KEYTERMS_MAX,
 ): string[] {
-  if (!projection || projection.thread.id !== threadId || max <= 0) return [];
-  const scores = new Map<string, { term: string; score: number; count: number; fromTitle: boolean }>();
-  const bump = (raw: string, weight: number, fromTitle: boolean) => {
-    let term = raw.trim().replace(/^["'`(\[{<*#~]+|["'`)\]}>.,!?;:*#~]+$/g, "");
-    if (!term || !/\p{L}/u.test(term) || term.length > 32) return;
-    if (/^https?:\/\//i.test(term) || /[\/\\<>|\r\n]/.test(term) || KEYTERM_SECRET_RE.test(term)) return;
-    if (KEYTERM_NOISE_RE.test(term)) return;
-    if (/^[가-힣]+$/.test(term)) {
-      const stripped = term.replace(KO_PARTICLE_SUFFIX, "");
-      if (Array.from(stripped).length >= 2) term = stripped;
-      const len = Array.from(term).length;
-      if (len < 2 || len > 10 || KO_KEYTERM_STOPWORDS.has(term)) return;
-      if (!fromTitle && /(?:었어|았어|겠어|했어|됐어|해서|돼서|하게|되게)$/.test(term)) return;
-    } else if (/^[a-zA-Z0-9._+-]+$/.test(term)) {
-      if (term.length < 2 || EN_KEYTERM_STOPWORDS.has(term.toLowerCase())) return;
-      // Require technical/proper shape for pure ASCII unless explicitly emphasized or in the title.
-      if (/^[a-z]+$/.test(term) && weight < 2.5) return;
-    } else if (/[가-힣]/.test(term) && /[a-zA-Z0-9]/.test(term)) {
-      const stripped = term.replace(KO_PARTICLE_SUFFIX, "");
-      if (Array.from(stripped).length >= 2) term = stripped;
-      if (Array.from(term).length < 2 || Array.from(term).length > 20 || KEYTERM_NOISE_RE.test(term)) return;
-    } else {
-      return;
-    }
-    if (!isSafeKeyterm(term)) return;
-    const key = /^[a-zA-Z0-9._+-]+$/.test(term) ? term.toLowerCase() : term;
-    const prev = scores.get(key);
-    if (prev) {
-      prev.score += weight;
-      prev.count += 1;
-      prev.fromTitle ||= fromTitle;
-      if (/[A-Z]/.test(term) && !/[A-Z]/.test(prev.term)) prev.term = term;
-    } else {
-      scores.set(key, { term, score: weight, count: 1, fromTitle });
-    }
-  };
-
-  // Skip verbose auto-generated sentence titles that copy the user's first prompt verbatim.
-  const rawTitle = projection.thread.title.trim();
-  if (rawTitle && Array.from(rawTitle).length <= 48 && !nonProse.test(rawTitle)) {
-    for (const token of rawTitle.split(/[\s,·/|:()\[\]{}"'“”‘’]+/)) bump(token, 6, true);
+  if (max <= 0) return [];
+  const context = dictationContext(threadId, projection);
+  const counts = new Map<string, number>();
+  for (const raw of context.split(/[\s,·/|:()\[\]{}"'“”‘’*#~!?]+/)) {
+    const token = raw.replace(/\.+$/, "");
+    const stem = token.replace(KO_PARTICLE_SUFFIX, "");
+    const term = stem.length >= 2 ? stem : token;
+    if (!isSafeKeyterm(term) || KEYTERM_NOISE_RE.test(term) || KEYTERM_SECRET_RE.test(term)) continue;
+    if (!/^[a-zA-Z가-힣0-9._+-]+$/.test(term) || !/[a-zA-Z가-힣]/.test(term)) continue;
+    if (KO_KEYTERM_STOPWORDS.has(term) || EN_KEYTERM_STOPWORDS.has(term.toLowerCase())) continue;
+    counts.set(term, (counts.get(term) ?? 0) + 1);
   }
-
-  const rows = projection.visibleTurnItems;
-  const replies: string[] = [];
-  for (let i = rows.length - 1; i >= 0 && replies.length < 8; i--) {
-    const row = rows[i]!;
-    if (row.sourceThreadId !== threadId) continue;
-    const item = row.item;
-    if (item.type === "assistant_message" && item.status !== "pending" && item.status !== "cancelled" && !item.streaming && item.text) {
-      replies.push(item.text);
-    }
-    if (item.freshContext) break;
-  }
-
-  for (const text of replies) {
-    const cleaned = text
-      .slice(0, 4000)
-      .replace(/```[\s\S]*?```/g, " ")
-      .replace(/https?:\/\/\S+/g, " ");
-    for (const match of cleaned.matchAll(/\*\*([^*\n]{2,24})\*\*/g)) {
-      for (const token of match[1]!.split(/[\s,·/|:()]+/)) bump(token, 2.5, false);
-    }
-    for (const match of cleaned.matchAll(/`([^`\n]{2,24})`/g)) {
-      const inner = match[1]!.trim();
-      if (!/[\s\/\\=<>()[\]{};,]/.test(inner)) bump(inner, 3, false);
-    }
-    const prose = cleaned.replace(/`[^`\n]*`/g, " ");
-    for (const token of prose.split(/[\s,·/|:()\[\]{}"'“”‘’*#~!?]+/)) bump(token, 1, false);
-  }
-
-  return [...scores.values()]
-    .filter((entry) => entry.fromTitle || entry.score >= 3)
-    .sort((a, b) => (b.score - a.score) || (b.count - a.count))
-    .slice(0, max)
-    .map((entry) => entry.term);
+  return [...counts].filter(([term, count]) => count >= 2 || /[A-Z]{2}|[a-z][A-Z]|[a-zA-Z]\d|[a-zA-Z]\.[a-zA-Z]/.test(term))
+    .slice(0, max).map(([term]) => term);
 }
 
 /** Merges active-thread keyterms ahead of server hints within ElevenLabs' 100-term cap. */
@@ -453,6 +346,49 @@ const LIVE_RECONNECT_DELAYS_MS = [0, 600, 1_500] as const;
 const CONNECT_TIMEOUT_MS = 12_000;
 /** Audio goes up in pieces of at least this many samples (50 ms), not every 10 ms the phone hands over. */
 const SEND_SAMPLES = LIVE_SAMPLE_RATE / 20;
+
+// Gate text, never microphone samples. A single peak (a tap) is not speech.
+// Count 10 ms frames of sustained energy. Letting the floor drift down after
+// silence admitted pre-speech rustling. -48 dBFS still passes quiet (-44 dBFS)
+// speech, and even softer audio reaches the recognizer for the final.
+class PreviewOnset {
+  private energy = 0;
+  private samples = 0;
+  private activeFrames = 0;
+  hasSignal = false;
+  // OpenAI sends increments, not replacements. Keep the first syllable while
+  // onset is still tentative; a click that dies away must not seed later text.
+  leading: { key: string; text: string } | undefined;
+
+  hold(key: string, text: string): void {
+    if (!this.activeFrames) return;
+    this.leading = { key, text: (this.leading?.key === key ? this.leading.text : "") + text };
+  }
+
+  get ready(): boolean {
+    return this.activeFrames >= 6;
+  }
+
+  observe(pcm: Int16Array): void {
+    if (this.ready) return;
+    const frameSamples = LIVE_SAMPLE_RATE / 100;
+    for (const sample of pcm) {
+      this.energy += sample * sample;
+      if (sample !== 0) this.hasSignal = true;
+      if (++this.samples < frameSamples) continue;
+      const rms = Math.sqrt(this.energy / frameSamples) / 32768;
+      this.samples = this.energy = 0;
+      if (rms >= 0.004) {
+        this.activeFrames++;
+        if (this.ready) return;
+      } else {
+        this.activeFrames = Math.max(0, this.activeFrames - 1);
+        if (!this.activeFrames) this.leading = undefined;
+      }
+    }
+  }
+}
+
 /** Audio kept while connecting, at most (a connection that slow fails at CONNECT_TIMEOUT_MS anyway). */
 const MAX_BACKLOG_SAMPLES = LIVE_SAMPLE_RATE * 15;
 /** Unacknowledged audio kept for replay if a socket drops or stalls mid-sentence. */
@@ -672,6 +608,7 @@ class LiveConnection {
   private sentAudioSamples = 0;
   /** Uncommitted samples sent to the current socket since the last commit (for natural-pause turn commits). */
   private uncommittedSamples = 0;
+  private onset = new PreviewOnset();
   private turnHadSpeech = false;
   private turnSpeechMs = 0;
   private quietAudioMs = 0;
@@ -780,6 +717,7 @@ class LiveConnection {
     this.syntheticItem = 0;
     this.socket = socket;
     this.firstAudio = true;
+    this.onset = new PreviewOnset();
     this.provider = key.provider ?? "openai";
     this.keyterms =
       this.provider === "elevenlabs"
@@ -892,6 +830,7 @@ class LiveConnection {
     ) {
       this.send(true);
       if (this.socket?.readyState === 1 && this.uncommittedSamples > 0 && this.sendCommit()) {
+        this.onset = new PreviewOnset();
         this.uncommittedSamples = 0;
         this.turnHadSpeech = false;
         this.turnSpeechMs = 0;
@@ -929,6 +868,8 @@ class LiveConnection {
             }
           : { type: "input_audio_buffer.append", audio: pcmToBase64(pcm) };
       socket.send(JSON.stringify(payload));
+      // Includes the warm-up backlog and replay after reconnect, in wire order.
+      this.onset.observe(pcm);
       this.firstAudio = false;
     } catch {
       this.pending.unshift(pcm);
@@ -939,6 +880,12 @@ class LiveConnection {
     this.sentAudio.push({ pcm, at: this.now() });
     this.sentAudioSamples += pcm.length;
     this.uncommittedSamples += pcm.length;
+    if (this.onset.ready && this.onset.leading) {
+      const { key, text } = this.onset.leading;
+      this.onset.leading = undefined;
+      this.item(key).pieces.push({ text, at: this.now() });
+      this.notify();
+    }
     this.pauseCommitted = false;
     while (this.sentAudioSamples > MAX_REPLAY_SAMPLES && this.sentAudio.length > 1) {
       this.sentAudioSamples -= this.sentAudio.shift()!.pcm.length;
@@ -972,10 +919,10 @@ class LiveConnection {
       activeOpenItem && activeOpenItem.final === null && activeOpenItem.pieces.length > 0,
     );
     if (hasOpenPartial) return false;
-    if (this.uncommittedSamples === 0) return true;
+    if (this.uncommittedSamples === 0 || !this.onset.hasSignal) return true;
     // After VAD already committed speech, trailing silence or a brief click/tap before Stop
     // must not force an empty commit — Scribe v3 hallucinates "응." / "음." / "아." on it.
-    return this.hasTranscript() && this.turnSpeechMs < ELEVENLABS_STOP_COMMIT_MIN_SPEECH_MS;
+    return this.hasTranscript() && !this.onset.ready && this.turnSpeechMs < ELEVENLABS_STOP_COMMIT_MIN_SPEECH_MS;
   }
 
   private replayUnacknowledged(): void {
@@ -1264,11 +1211,16 @@ class LiveConnection {
       case "conversation.item.input_audio_transcription.delta":
         this.noteServerProgress();
         if (typeof event.delta === "string" && event.delta.length > 0) {
+          if (!this.onset.ready && !this.items.get(key)?.pieces.length) {
+            this.onset.hold(key, event.delta);
+            return;
+          }
           this.item(key).pieces.push({ text: event.delta, at: this.now() });
         }
         break;
       case "conversation.item.input_audio_transcription.completed": {
         this.noteServerProgress();
+        if (this.onset.leading?.key === key) this.onset.leading = undefined;
         const target = this.item(key);
         const transcript = typeof event.transcript === "string" ? event.transcript : "";
         // Never wipe words already shown on screen if OpenAI sends an empty final transcript.
@@ -1340,6 +1292,7 @@ class LiveConnection {
         this.noteServerProgress();
         if (typeof event.text === "string") {
           if (event.text.trim().length > 0) {
+            if (!this.onset.ready) return;
             const target = this.item(key);
             target.pieces = applyPartialPieces(target.pieces, event.text, this.now());
           } else {
@@ -1355,7 +1308,7 @@ class LiveConnection {
         this.noteServerProgress();
         const transcript = typeof event.text === "string" ? event.text : "";
         const existing = this.items.get(key);
-        if (transcript.trim().length > 0) {
+        if (transcript.trim().length > 0 && this.onset.hasSignal) {
           const target = this.item(key);
           target.final = transcript;
           this.syntheticItem += 1;
@@ -1365,6 +1318,7 @@ class LiveConnection {
           this.items.delete(key);
         }
         this.uncommittedSamples = 0;
+        this.onset = new PreviewOnset();
         this.turnHadSpeech = false;
         this.turnSpeechMs = 0;
         if (this.committed) this.settledAfterCommit = true;
@@ -1375,7 +1329,7 @@ class LiveConnection {
         this.noteServerProgress();
         const existing = this.items.get(key);
         if (existing && existing.final === null) {
-          if (type === "insufficient_audio_activity" && !this.turnHadSpeech) {
+          if (type === "insufficient_audio_activity" && !this.onset.ready) {
             this.items.delete(key);
           } else {
             existing.final = existing.pieces.map((piece) => piece.text).join("");
@@ -1383,6 +1337,7 @@ class LiveConnection {
           }
         }
         this.uncommittedSamples = 0;
+        this.onset = new PreviewOnset();
         this.turnHadSpeech = false;
         this.turnSpeechMs = 0;
         if (this.committed) this.settledAfterCommit = true;
