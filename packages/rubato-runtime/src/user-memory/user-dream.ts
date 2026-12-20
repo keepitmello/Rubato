@@ -37,9 +37,9 @@ import {
 } from "../dream/runner"
 import { resurrections } from "./guard"
 import { consolidationGuide } from "../dream/consolidation"
-import { blockingTombstone, readLedger, type Ledger } from "./ledger"
+import { blockingTombstone, matchedTerms, readLedger, type Ledger } from "./ledger"
 import { collectPending, consumeInputs, currentEvidence, dayConflicts, evidenceOrderProblem, hasPending, readInputsLedger, recordFailure, type Correction, type Observation, type PendingInputs } from "./observations"
-import { listRecords } from "./records"
+import { listRecords, type RecordMeta } from "./records"
 import { isRulePath, reconcileRuleChoices } from "./rule-choices"
 import { ensureUserStore, readJsonFile, userStore, writeJsonFile, type UserStore } from "./store"
 import { mergeSummary, readSummary, writeSummary, type SummaryOut } from "./summary"
@@ -158,7 +158,9 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
   const baseRevision = (await git(store.paths.repo, ["rev-parse", "--verify", "HEAD^{commit}"])).stdout.trim()
   const before = await listRecords(git, store.paths.repo, baseRevision)
   const existing = await currentEvidence(store, before, ledger)
+  const directPaths = await directWrittenPaths(git, store.paths.repo, baseRevision, before)
   await writeFile(join(inputsDir, "existing-evidence.jsonl"), existing)
+  await writeFile(join(inputsDir, "direct-records.md"), renderDirectRecords(directPaths), "utf8")
   await writeFile(join(inputsDir, "observations.md"), renderObservations(kept) + dayConflicts(existing, kept), "utf8")
   const branch = `dream/${runId}`
   const worktree = join(store.paths.worktrees, runId)
@@ -258,7 +260,13 @@ async function dreamLocked(options: RunUserDreamOptions, store: UserStore, now: 
   const produced = (await git(store.paths.repo, ["rev-parse", branch])).stdout.trim()
   // Dictation is a list of terms with per-term evidence, not a rule's chronological evidence list.
   const priorBlobs = new Map(before.map(record => [record.path, record.blob]))
-  const changes = (await listRecords(git, store.paths.repo, produced)).filter(record => isRulePath(record.path) && priorBlobs.get(record.path) !== record.blob)
+  const after = await listRecords(git, store.paths.repo, produced)
+  const deletedDirect = await directDeletionProblem(before, after, directPaths, ledger, outDir)
+  if (deletedDirect) {
+    await deleteBranch(git, store.paths.repo, branch)
+    return finish("failed", { ...modelField, commits, reason: `${deletedDirect}; nothing published` })
+  }
+  const changes = after.filter(record => isRulePath(record.path) && priorBlobs.get(record.path) !== record.blob)
   const wrongOrder = evidenceOrderProblem(changes, existing, kept)
   if (wrongOrder) {
     await deleteBranch(git, store.paths.repo, branch)
@@ -389,6 +397,90 @@ function renderForgotten(ledger: Ledger): string {
     ...ledger.forgotten.map((entry) => `- ${entry.what} (asked ${entry.at.slice(0, 10)})`),
     "",
   ].join("\n")
+}
+
+function isDirectTrackablePath(path: string): boolean {
+  return path.endsWith(".md") && path !== "vocabulary/dictation-terms.md" && !/^(?:system|scratch)\//.test(path)
+}
+
+function isDirectCommit(subject: string, writerTrailer: string): boolean {
+  const trimmed = subject.trim()
+  if (writerTrailer.split(",").some((part) => part.trim() === "memory-tool")) return true
+  if (/^(?:dream:|merge\(dream\):|init\b|bootstrap\b|chore:)/i.test(trimmed)) return false
+  return trimmed.length > 0
+}
+
+export async function directWrittenPaths(
+  git: Git,
+  repo: string,
+  revision: string,
+  current: readonly RecordMeta[],
+): Promise<string[]> {
+  const existing = new Set(current.filter((record) => isDirectTrackablePath(record.path)).map((record) => record.path))
+  if (existing.size === 0) return []
+  const log = await git(repo, [
+    "log",
+    "--no-merges",
+    "--format=COMMIT%x00%s%x00%(trailers:key=Rubato-Writer,valueonly,separator=,)",
+    "--name-status",
+    revision,
+    "--",
+    "*.md",
+  ])
+  if (log.code !== 0) return []
+  const found = new Set<string>()
+  let direct = false
+  for (const line of log.stdout.split("\n")) {
+    if (line.startsWith("COMMIT\0")) {
+      const [, subject = "", trailer = ""] = line.split("\0")
+      direct = isDirectCommit(subject, trailer)
+      continue
+    }
+    if (!direct || !line.trim()) continue
+    const parts = line.split("\t")
+    const status = parts[0] ?? ""
+    const path = status.startsWith("R") ? parts[2] : parts[1]
+    if (path && (status.startsWith("A") || status.startsWith("M") || status.startsWith("R")) && existing.has(path)) {
+      found.add(path)
+    }
+  }
+  return [...found].sort()
+}
+
+function renderDirectRecords(paths: readonly string[]): string {
+  if (paths.length === 0) return "# Direct-written records\n\nNone.\n"
+  return [
+    "# Direct-written records",
+    "",
+    "Records created or edited directly in a session or by the user (not inferred by a dream).",
+    "You may add evidence, clarify wording, or merge duplicates without losing their content, but do not strip recorded facts or delete these files simply because their details are not repeated in the short Evidence quotes.",
+    "",
+    ...paths.map((path) => `- ${path}`),
+    "",
+  ].join("\n")
+}
+
+async function directDeletionProblem(
+  before: readonly RecordMeta[],
+  after: readonly RecordMeta[],
+  directPaths: readonly string[],
+  ledger: Ledger,
+  outDir: string,
+): Promise<string | undefined> {
+  if (directPaths.length === 0) return undefined
+  const afterPaths = new Set(after.map((record) => record.path))
+  const missing = directPaths.filter((path) => !afterPaths.has(path))
+  if (missing.length === 0) return undefined
+  const mappings = await readJsonFile<Record<string, unknown>>(join(outDir, "rule-moves.json"))
+  const beforeByPath = new Map(before.map((record) => [record.path, record]))
+  for (const path of missing) {
+    const target = mappings?.[path]
+    if (typeof target === "string" && target !== path && isDirectTrackablePath(target) && afterPaths.has(target)) continue
+    const prior = beforeByPath.get(path)
+    if (prior && ledger.forgotten.some((entry) => matchedTerms(prior.text, entry).length > 0)) continue
+    return `the user dream deleted direct-written record ${path} without a merge target or forget request`
+  }
+  return undefined
 }
 
 export type { PendingInputs }

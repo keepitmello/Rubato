@@ -559,3 +559,51 @@ describe("records", () => {
     expect(parseEvidence("something loose")).toEqual({ raw: "something loose", where: "something loose" })
   })
 })
+
+describe("direct-written records", () => {
+  test("direct-written records are listed in inputs and cannot be deleted outright by a dream", async () => {
+    const w = world()
+    w.project("alpha")
+    await projectDream(w.memoryRoot, "alpha", [sessionFile(join(w.root, "alpha"), "sa", [["2026-09-28T01:00:00.000Z", "claim: Likes tables | 표"]])])
+    await userDream(w.memoryRoot)
+
+    const directRel = "background/mac-windows-split.md"
+    const directPath = join(w.user.paths.repo, directRel)
+    mkdirSync(join(directPath, ".."), { recursive: true })
+    writeFileSync(directPath, "---\ndescription: Deferred Mac mini purchase.\n---\n\n## Conclusion\n- Deferred Mac mini purchase due to RAM prices.\n")
+    git(w.user.paths.repo, "add", directRel)
+    git(w.user.paths.repo, "commit", "-qm", "Record Mac mini deferral", "-m", "Rubato-Writer: memory-tool")
+
+    let seenDirectInput = ""
+    const refused = await userDream(w.memoryRoot, async ({ cwd, env }) => {
+      seenDirectInput = readFileSync(join(env.INPUTS_DIR!, "direct-records.md"), "utf8")
+      rmSync(join(cwd, directRel))
+      git(cwd, "add", "-A")
+      git(cwd, "commit", "-qm", "dream: drop unsupported background record")
+      writeFileSync(join(env.OUT_DIR!, "report.md"), "## Summary\ndropped\n")
+      return { code: 0 }
+    }, { force: true })
+
+    expect(seenDirectInput).toContain(`- ${directRel}`)
+    expect(seenDirectInput).not.toContain("preferences/likes-tables.md")
+    expect(refused.status).toBe("failed")
+    expect(refused.reason).toContain(directRel)
+    expect(existsSync(directPath)).toBe(true)
+
+    // Editing or merging with a valid rule-moves target is still allowed.
+    const merged = await userDream(w.memoryRoot, async ({ cwd, env }) => {
+      const targetRel = "background/device-roles.md"
+      writeFileSync(join(cwd, targetRel), readFileSync(join(cwd, directRel), "utf8") + "- Keep Segno on MacBook Air.\n")
+      rmSync(join(cwd, directRel))
+      git(cwd, "add", "-A")
+      git(cwd, "commit", "-qm", "dream: merge device roles without losing facts")
+      writeFileSync(join(env.OUT_DIR!, "rule-moves.json"), JSON.stringify({ [directRel]: targetRel }))
+      writeFileSync(join(env.OUT_DIR!, "report.md"), "## Summary\nmerged\n")
+      return { code: 0 }
+    }, { force: true })
+
+    expect(merged.status).toBe("merged")
+    expect(existsSync(directPath)).toBe(false)
+    expect(readFileSync(join(w.user.paths.repo, "background/device-roles.md"), "utf8")).toContain("Deferred Mac mini purchase")
+  })
+})
