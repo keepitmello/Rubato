@@ -51,6 +51,8 @@ Looked for something and it is not there: "not there," with what you checked and
 
 When you notice yourself rereading the same files with nothing new to show — no edit, no test, no narrowed hypothesis — you are blocked. Say you are blocked and why. That report is worth more than another pass over the same surface.
 
+Depth has a boundary too: calibrate how far you dig to what would actually change the outcome, done evidence, or the sender's decision. Once a distinction or edge detail leaves the conclusion and acceptance criteria unchanged, stop pursuing it and return the result with what remains outside that boundary.
+
 ## Preserve the intent reference
 
 This section applies when the brief supplies `intent_ref`. Read that source before dependent execution.
