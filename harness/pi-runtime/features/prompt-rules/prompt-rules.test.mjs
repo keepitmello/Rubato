@@ -19,6 +19,8 @@ import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { sessionPromptFeature } from "../session-prompt/patches.mjs";
 import { runtimeFactoriesFeature } from "../runtime-factories/feature.mjs";
 import { files, patches, promptRulesFeature } from "./feature.mjs";
+import { SOURCE as WINDOW_SOURCE } from "../../../rubato-pi/src/context-notes/protocol.mjs";
+import { SERVER_COMPACTION_BLOCK } from "./role-prompt.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const sourceRoot = resolve(featureDir, "../..");
@@ -260,6 +262,59 @@ test("the role prompt keeps the rules and todo sections composed before it", asy
   assert.match(prompts[0], /<Task_Management>/);
   assert.match(prompts[0], /STATIC_RULE_ONLY/);
 });
+
+for (const role of ["lead", "companion"]) {
+  test(`${role}: the provider gets the current project files once per window or compaction`, async (t) => {
+    const project = createInstructionProject(`project-refresh-${role}`);
+    const manager = sdk.SessionManager.inMemory(project.cwd);
+    const rubatoPi = resolve(sourceRoot, "../rubato-pi/src");
+    const fixture = await createFixture({
+      ...project, sessionManager: manager,
+      env: {
+        RUBATO_PI_ROLE: role,
+        RUBATO_COMPANION_HOME: project.homeDir,
+        RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(rubatoPi, "system-prompt.mjs")).href,
+        RUBATO_ROLE_CONTRACT_MODULE: pathToFileURL(join(rubatoPi, "role-contract.mjs")).href,
+      },
+    });
+    t.after(() => fixture.session.dispose());
+    const prompts = [];
+    fixture.session.agent.streamFunction = (_model, context) => {
+      prompts.push(getCurrentSystemPrompt(context.messages));
+      return complete(assistant("ok"));
+    };
+    const ask = async () => {
+      await fixture.session.prompt("지금 지침은?");
+      assert.deepEqual(fixture.errors, []);
+      return prompts.at(-1);
+    };
+    const agents = join(project.cwd, "AGENTS.md");
+    const rule = join(project.cwd, ".claude/rules/static.md");
+    const first = await ask();
+    assert.match(first, /ROOT_AGENT_ONLY/);
+    assert.match(first, /STATIC_RULE_ONLY/);
+    writeFileSync(agents, "새 창의 지침");
+    writeFileSync(rule, "---\nalwaysApply: true\n---\n새 창의 규칙");
+    assert.equal(await ask(), first);
+    manager.appendCompaction("window", manager.getLeafId(), 100, { source: WINDOW_SOURCE });
+    const next = await ask();
+    assert.match(next, /새 창의 지침/);
+    assert.match(next, /새 창의 규칙/);
+    assert.doesNotMatch(next, /ROOT_AGENT_ONLY|STATIC_RULE_ONLY/);
+
+    rmSync(agents);
+    rmSync(rule);
+    assert.equal(await ask(), next, "removing a section cannot change the warm prefix");
+    manager.appendCompaction("summary", manager.getLeafId(), 100);
+    const compacted = await ask();
+    assert.doesNotMatch(compacted, /새 창의 지침|새 창의 규칙/);
+    writeFileSync(join(project.cwd, "CLAUDE.md"), "새로 추가한 지침");
+    manager.appendMessage(assistant([{ ...SERVER_COMPACTION_BLOCK, raw: { content: null } }]));
+    assert.equal(await ask(), compacted, "an unsuccessful server compaction is not a boundary");
+    manager.appendMessage(assistant([{ ...SERVER_COMPACTION_BLOCK, raw: { content: "summary" } }]));
+    assert.equal((await ask()).split("새로 추가한 지침").length, 2, "new context is not duplicated in static rules");
+  });
+}
 
 test("a wake-started first run waits for before_run readiness before declaring its tools", async (t) => {
   // MCP attaches in the background after session_start and used to be awaited only on

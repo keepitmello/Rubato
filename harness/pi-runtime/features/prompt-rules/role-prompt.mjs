@@ -28,26 +28,19 @@ export const SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE = "rubato.system-prompt";
 export const SERVER_COMPACTION_BLOCK = Object.freeze({ type: "providerNative", subtype: "compaction" });
 
 const PROJECT_CONTEXT = /<project_context>[\s\S]*?<\/project_context>/;
-const PROJECT_RULES = /<!--senpi:project-rules:1:start-->[\s\S]*?<!--senpi:project-rules:1:end-->/;
 
 /**
  * Compose the product role prompt into the session system prompt (every request, every run shape).
  *
- * Everything read from disk into the system prompt is pinned to the session: the role prompt
- * file, the skills listing, the project instructions (CLAUDE.md, AGENTS.md) and the static project
- * rules. They sit ahead of the whole history, so an edit on disk rewrote the entire cached prefix
+ * Project instructions, static rules and the companion's role are pinned until the next window
+ * or compaction. Other roles and the skills listing stay pinned to the session. All sit ahead
+ * of the whole history, so an edit on disk used to rewrite the entire cached prefix
  * on the next request or the next restart (2026-09-23: one aside-browser description, 234k tokens
  * re-written). The first composition records each one as a session entry, an absent one as "";
- * later compositions, in this process or after a restart, reuse them, so an edit reaches new
- * sessions only. `/reload` (session_start reason "reload") takes the current files. Skill bodies
+ * later compositions, in this process or after a restart, reuse them within that scope.
+ * `/reload` (session_start reason "reload") takes the current files. Skill bodies
  * are read from disk when used, so a pinned description only delays what the model sees in the
  * index, never which instructions it follows.
- *
- * The companion is one conversation that never ends, so "new sessions only" would mean never. Its
- * role prompt is pinned the same way, and pinned again when the conversation crosses a compaction
- * or a new window (a server compaction, compact_context, new_context): the cached prefix is
- * rewritten there anyway, so the pieces as they are on disk then cost nothing extra. A piece
- * edited in between, by an update or in Settings › Companion, waits for that point.
  */
 export function createRolePromptExtension({ env = process.env } = {}) {
   return async (pi) => {
@@ -59,12 +52,8 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       import(roleHref),
     ]);
     const role = resolveRole({ env });
-    const sections = [
-      { type: PROJECT_CONTEXT_ENTRY_TYPE, of: (prompt) => prompt.match(PROJECT_CONTEXT)?.[0] },
-      { type: PROJECT_RULES_ENTRY_TYPE, of: (prompt) => prompt.match(PROJECT_RULES)?.[0] },
-    ];
-    if (typeof skillsListingOf === "function") sections.push({ type: SKILLS_LISTING_ENTRY_TYPE, of: skillsListingOf });
     const pinned = new Map();
+    const projects = new Map();
     const repin = new Set();
     // A choice belongs to future sessions. Even /reload keeps this pin. A pre-feature
     // conversation that already has history started without rules; pin that absence too.
@@ -101,38 +90,42 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       const id = sessionIdOf(ctx);
       if (id === undefined) return;
       pinned.delete(id);
+      projects.delete(id);
       sessionRules(id, ctx);
       sessionUserAgents(id, ctx);
       if (event?.reason === "reload") repin.add(id);
     });
-    // The pinned value of one entry type for this session; `live` supplies it the first time.
-    const pin = (id, ctx, type, live) => {
+    // No boundary means session scope; null is the first window of a window-scoped pin.
+    const pin = (id, ctx, type, live, boundary) => {
       if (!pinned.has(id)) pinned.set(id, new Map());
       const session = pinned.get(id);
-      let value = repin.has(id) ? undefined : session.get(type) ?? recordedEntry(ctx, type);
-      const current = value === undefined ? live() : undefined;
-      if (current !== undefined && current !== value) {
-        value = current;
-        try { pi.appendEntry?.(type, { value }); } catch {}
-      }
-      session.set(type, value);
-      return value;
-    };
-    // The companion's role prompt: pinned with the last compaction or new window it was read
-    // after (`boundary`, that entry's id, null before the first). Crossing another one reads the
-    // pieces again. A pin recorded before this rule has no boundary and is read again once.
-    const pinAtBoundary = (id, ctx, type, live) => {
-      if (!pinned.has(id)) pinned.set(id, new Map());
-      const session = pinned.get(id);
-      const boundary = lastBoundary(ctx);
-      let held = repin.has(id) ? undefined : session.get(type) ?? recordedData(ctx, type);
-      if (held === undefined || held.boundary !== boundary) {
-        held = { value: live(), boundary };
+      let held = session.get(type);
+      // A rewind can also return to an earlier window. Consult that branch's pins.
+      if (repin.has(id)) held = undefined;
+      else if (!held || held.boundary !== boundary) held = recordedData(ctx, type);
+      if (held === undefined || (boundary !== undefined && held.boundary !== boundary)) {
+        held = { value: live(), ...(boundary === undefined ? {} : { boundary }) };
         try { pi.appendEntry?.(type, held); } catch {}
       }
       session.set(type, held);
       return held.value;
     };
+    // The engine's base options contain the files from startup, even after a compaction.
+    // Discover them again before the engine renders the first request in each new window.
+    pi.on("project_context", (event, ctx) => {
+      const id = sessionIdOf(ctx);
+      if (id === undefined) return;
+      const boundary = lastBoundary(ctx);
+      const previous = projects.get(id);
+      if (previous?.boundary === boundary) return previous;
+      const project = {
+        boundary,
+        contextFiles: boundary === null ? undefined : event.readContextFiles?.(),
+        pinRules: (context, text) => pin(id, context, PROJECT_RULES_ENTRY_TYPE, () => text, boundary),
+      };
+      projects.set(id, project);
+      return project;
+    });
     pi.on("system_prompt", async (event, ctx) => {
       // The role prompt rebuilds the whole prompt from the engine rendering. Handlers that ran
       // before it (context-notes guidance, project rules, todo) appended to that rendering; carry
@@ -141,18 +134,26 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       const current = typeof event.systemPrompt === "string" ? event.systemPrompt : "";
       const additions = base !== undefined && current.startsWith(base) ? current.slice(base.length) : "";
       const id = sessionIdOf(ctx);
+      const boundary = event.project ? event.project.boundary : lastBoundary(ctx);
       const hooks = id === undefined || typeof loadRolePrompt !== "function"
         ? { renderCoda: false }
-        : { renderCoda: false, loadRolePrompt: () => (role === COMPANION_ROLE ? pinAtBoundary : pin)(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
-          () => [loadRolePrompt(role, { env }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n")) };
-      const rebuilt = promptForAgentStart(base === undefined ? event : { ...event, systemPrompt: base }, ctx, role, { ...hooks, env });
+        : { renderCoda: false, loadRolePrompt: () => pin(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
+          () => [loadRolePrompt(role, { env }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
+          role === COMPANION_ROLE ? boundary : undefined) };
+      let input = base ?? current;
+      if (id !== undefined) {
+        const context = input.match(PROJECT_CONTEXT)?.[0] ?? "";
+        const held = pin(id, ctx, PROJECT_CONTEXT_ENTRY_TYPE, () => context, boundary);
+        // Restore even a deleted section on resume, before the role filters project context.
+        if (context !== held) input = context
+          ? input.replace(context, () => held) : `${input}\n\n${held}`;
+      }
+      const rebuilt = promptForAgentStart({ ...event, systemPrompt: input }, ctx, role, { ...hooks, env });
       let composed = additions.trim().length > 0 ? `${rebuilt}\n\n${additions.trim()}` : rebuilt;
       if (id !== undefined) {
-        for (const section of sections) {
-          const live = section.of(composed);
-          const value = pin(id, ctx, section.type, () => live ?? "");
-          // A section that appeared after pinning has no place to restore; one pinned as absent
-          // is removed so a file added mid-session reaches new sessions only.
+        if (typeof skillsListingOf === "function") {
+          const live = skillsListingOf(composed);
+          const value = pin(id, ctx, SKILLS_LISTING_ENTRY_TYPE, () => live ?? "");
           if (live !== undefined && live !== value) composed = value === "" ? without(composed, live) : composed.replace(live, () => value);
         }
         repin.delete(id);
@@ -242,7 +243,13 @@ function recordedData(ctx, customType) {
     const entry = branch[index];
     if (entry?.type !== "custom" || entry.customType !== customType) continue;
     const value = entry.data?.value ?? entry.data?.listing;
-    if (typeof value === "string") return { value, ...(entry.data && "boundary" in entry.data ? { boundary: entry.data.boundary } : {}) };
+    if (typeof value !== "string") continue;
+    if ("boundary" in entry.data) return { value, boundary: entry.data.boundary };
+    if (customType === PROJECT_CONTEXT_ENTRY_TYPE || customType === PROJECT_RULES_ENTRY_TYPE) {
+      // A pre-upgrade snapshot belongs to the window it was written in, not the one we resume in.
+      return { value, boundary: branch.slice(0, index).findLast(isPromptBoundary)?.id ?? null };
+    }
+    return { value };
   }
   return undefined;
 }
@@ -256,16 +263,14 @@ export function lastBoundary(ctx) {
   let branch;
   try { branch = ctx?.sessionManager?.getBranch?.(); } catch { return null; }
   if (!Array.isArray(branch)) return null;
-  for (let index = branch.length - 1; index >= 0; index -= 1) {
-    const entry = branch[index];
-    if (entry?.type === "compaction") return entry.id ?? null;
-    const content = entry?.type === "message" && entry.message?.role === "assistant" ? entry.message.content : undefined;
-    if (Array.isArray(content) && content.some((block) => block?.type === SERVER_COMPACTION_BLOCK.type
-      && block.subtype === SERVER_COMPACTION_BLOCK.subtype && typeof block.raw?.content === "string" && block.raw.content.length > 0)) {
-      return entry.id ?? null;
-    }
-  }
-  return null;
+  return branch.findLast(isPromptBoundary)?.id ?? null;
+}
+
+export function isPromptBoundary(entry) {
+  if (entry?.type === "compaction") return true;
+  const content = entry?.type === "message" && entry.message?.role === "assistant" ? entry.message.content : undefined;
+  return Array.isArray(content) && content.some((block) => block?.type === SERVER_COMPACTION_BLOCK.type
+    && block.subtype === SERVER_COMPACTION_BLOCK.subtype && typeof block.raw?.content === "string" && block.raw.content.length > 0);
 }
 
 export function createRolePromptExtensionFactories({ env = process.env } = {}) {

@@ -147,6 +147,22 @@ function restoreSystemMessages(current, visible, returned) {
   );
 }
 
+// Reuse stock discovery (including worktree shadowing, --no-context-files and overrides)
+// without reloading extensions, skills or the loader shared by other sessions.
+export function patchResourceLoader(source) {
+  const start = "        const agentsFiles = {";
+  const end = "        this.agentsFiles = resolvedAgentsFiles.agentsFiles;";
+  const body = source.slice(source.indexOf(start), source.indexOf(end));
+  if (!body.startsWith(start) || !body.includes("loadProjectContextFiles(")) {
+    throw new Error("[session-prompt:context-files] missing stock context loader");
+  }
+  const next = replaceOnce(source, body + end, "        this.agentsFiles = this.readContextFiles();", "load-context-files");
+  return replaceOnce(next, "    getAgentsFiles() {", `    readContextFiles() {
+${body}        return resolvedAgentsFiles.agentsFiles;
+    }
+    getAgentsFiles() {`, "read-context-files");
+}
+
 export function patchRunner(source) {
   return replaceOnce(
     source,
@@ -156,14 +172,23 @@ export function patchRunner(source) {
      * each sees the text so far and may return \`{ systemPrompt }\` to replace it.
      * Returns undefined when no handler changed the rendered prompt.
      */
-    async emitSystemPrompt(systemPromptOptions) {
+    async emitSystemPrompt(systemPromptOptions, readContextFiles) {
         const options = normalizeBuildSystemPromptOptions(systemPromptOptions);
+        // Select the files before rendering so static rules see the same paths as the model.
+        const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(this.createContext()));
+        let project;
+        for (const { handlers } of snapshotEventHandlers(this.extensions, "project_context")) {
+            for (const handler of handlers) {
+                project = await handler({ type: "project_context", readContextFiles }, ctx) ?? project;
+            }
+        }
+        if (project?.contextFiles)
+            options.contextFiles = project.contextFiles;
         // basePrompt is the engine rendering before any handler. A handler that rebuilds the
         // prompt from scratch (the Rubato role prompt) uses it to keep what earlier handlers added.
         const basePrompt = buildSystemPrompt(options);
         let current = basePrompt;
         let changed = false;
-        const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(this.createContext()));
         ctx.getSystemPrompt = () => {
             this.assertActive();
             return current;
@@ -171,7 +196,7 @@ export function patchRunner(source) {
         for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "system_prompt")) {
             for (const handler of handlers) {
                 try {
-                    const event = { type: "system_prompt", systemPrompt: current, basePrompt, systemPromptOptions: options };
+                    const event = { type: "system_prompt", systemPrompt: current, basePrompt, systemPromptOptions: options, project };
                     const result = await handler(event, ctx);
                     if (result && typeof result.systemPrompt === "string") {
                         current = result.systemPrompt;
@@ -288,7 +313,8 @@ export function patchAgentSession(source) {
         if (!runner?.hasHandlers?.("system_prompt"))
             return undefined;
         const base = this._runSystemPromptOptions ?? this._baseSystemPromptOptions;
-        const composed = await runner.emitSystemPrompt({ ...base, selectedTools: this.getActiveToolNames() });
+        const composed = await runner.emitSystemPrompt({ ...base, selectedTools: this.getActiveToolNames() },
+            this._resourceLoader.readContextFiles?.bind(this._resourceLoader));
         this._composedSystemPrompt = composed;
         return composed;
     }
@@ -324,6 +350,7 @@ export function patchAgentSession(source) {
 }
 
 export const patches = Object.freeze([
+  patch("session-prompt:core/resource-loader.js", "dist/core/resource-loader.js", "710e367e37c40df9f8f0239ebee6955e0a971a028d20467024bf4ea9ff55a42a", patchResourceLoader),
   patch("session-prompt:core/extensions/runner.js", "dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", (source) => patchRequestTransformFailures(patchRunnerSystemSlots(patchRunner(source)))),
   patch("session-prompt:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSession),
 ]);
