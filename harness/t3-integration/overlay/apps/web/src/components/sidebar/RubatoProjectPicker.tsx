@@ -26,6 +26,7 @@ import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
+import { RubatoProjectPresence } from "../RubatoProjectPresence";
 import type { RubatoThreadGroupItem } from "./rubatoThreadGroupScope";
 import {
   RUBATO_SIGNAL_DOT,
@@ -154,6 +155,7 @@ function ProjectRow(props: {
           <ProjectFavicon project={props.group} className="size-4" />
         </span>
         <span className="min-w-0 flex-1 truncate">{props.group.displayName}</span>
+        <RubatoProjectPresence group={props.group} />
         {props.signal ? (
           <span
             aria-label={RUBATO_SIGNAL_LABEL[props.signal]}

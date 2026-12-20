@@ -80,20 +80,25 @@ export async function syncWorkMemory(before: WorkLocations, after: WorkLocations
     const { hostId, clientId } = next.get(key) ?? previous.get(key)!;
     if (!preparedForMemory(hostId) || !preparedForMemory(clientId)) throw unavailable();
     let removed: unknown;
-    function update(pair?: Pair) {
+    let undoNeeded = false;
+    function update(pair: Pair | undefined, prior: Pair | undefined, rollback = false) {
       const host = (pair?.folders ?? []).map(p => ({ id: p.id, cwd: folder(p.host) }));
       const client = (pair?.folders ?? []).map(p => ({ id: p.id, cwd: folder(p.client) }));
+      const expectedHost = (prior?.folders ?? []).map(p => ({ id: p.id, cwd: folder(p.host) }));
+      const expectedClient = (prior?.folders ?? []).map(p => ({ id: p.id, cwd: folder(p.client) }));
       return async () => {
-        const result = await memoryPost<{ route: unknown; removed?: unknown }>(hostId, "link",
-          { hostId, clientId, projects: host, ...(removed ? { restore: removed } : {}) });
+        if (rollback && !undoNeeded) return;
+        const result = await memoryPost<{ route: unknown; removed?: unknown; unchanged?: boolean }>(hostId, "link",
+          { hostId, clientId, projects: host, expected: expectedHost, ...(removed ? { restore: removed } : {}) });
+        undoNeeded = !result.unchanged;
         // If the work device disappears mid-reset it still has the old packet key.
         // Preserve it only until both calls complete, never in client settings.
         removed = result.removed;
         const { route } = result;
-        await memoryPost(clientId, "link", { hostId, clientId, projects: client, route });
+        await memoryPost(clientId, "link", { hostId, clientId, projects: client, expected: expectedClient, route });
       };
     }
-    return { apply: update(next.get(key)), undo: update(previous.get(key)) };
+    return { apply: update(next.get(key), previous.get(key)), undo: update(previous.get(key), next.get(key), true) };
   });
   const applied: typeof changes = [];
   try {

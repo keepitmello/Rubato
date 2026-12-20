@@ -373,6 +373,23 @@
     "apps/web/src/components/AddProjectToMachineDialog.browser.test.tsx": "7ae2e309c242445aeae1ea0e908345d711919d123dd5ba2ac5bd8f48a5419ce3",
     "apps/web/src/hooks/useLogicalProjectEnvironments.ts": "96f56b7a4459464d93fcc368c8b4ccc5eaad55458f0e5dc41c69b84f57a287fd",
     "apps/web/src/components/BranchToolbarEnvironmentSelector.tsx": "3bf4fdda2d687e19b6793f943d0f237cf1e1544effd8f11d7dd0993f8fc8cd0e",
-    "apps/web/src/components/BranchToolbarEnvironmentSelector.browser.test.tsx": "343676d8f695c282338f57428fa933392faf4530a79651358c1c627c4e165da7"
+    "apps/web/src/components/BranchToolbarEnvironmentSelector.browser.test.tsx": "343676d8f695c282338f57428fa933392faf4530a79651358c1c627c4e165da7",
+    "packages/contracts/src/environment.ts": "827b3fe807fde00af3d8decc0b1277d75e57be756e2fc68ccfdd2bb074186473",
+    "apps/server/src/environment/ServerEnvironment.ts": "288912cb4d10b5b01efda19eede84cfa76291b942998b5f407533c8547daaecd",
+    "apps/web/src/state/environments.ts": "9dad4f921baa3e316e1169424a8ec6b5e992ac10ee580e8a7882826c5bf93fe4",
+    "apps/web/src/hooks/useAddProjectTargets.ts": "ceed23b4ec46bb33de1318f0453c8a083e45f934a9ecc739b453764ac9de0f3b",
+    "apps/web/src/components/settings/EnvironmentsMap.tsx": "aa4804c89c38ef2e441ae58aad9ec646471cb86fa4d09dea2c6349d80ef713bc",
+    "apps/web/src/components/settings/SettingsScopeNotice.tsx": "7c0ee01aa28ca641451dcd7a17bb966cb2f3a5768497553eedc673f38a1bca06",
+    "apps/web/src/components/settings/useAccessEnvironment.ts": "eaae63eadeb1a256c6c663fcb1614ad6d39a1a438595c5eb2b264aee9cabcc39",
+    "apps/web/src/components/settings/ProviderSettingsPanel.tsx": "6bd15b24192a9d69673c6734e065969be1676c25ea2809639612dadbfeed3652",
+    "apps/web/src/state/peerLinks.ts": "1445f150731b28a24431748c50db63be3a958c8615c39e467f38fb79baf7ebc3",
+    "apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx": "23f0ec41f405399501c59505c2751f9828717fe9f78d255f3ca12203f1fcdb96",
+    "apps/web/src/components/CommandPalettePortForwardItems.tsx": "de22dcc0c31da9ea336873ecc875b4782b0fd4e1bcadae956d99c92e1437bdc6",
+    "apps/web/src/components/workflows/WorkflowsPage.tsx": "14c68383d1f6d2043238071c55acd55033a1f57c25c626267fc249ed682fd03a",
+    "apps/web/src/components/ThreadStatusIndicators.tsx": "45e06db2ff0e1bfdd23a797e8a84f40d7c950612d4f87c922b3266f0b79b3b33",
+    "apps/web/src/components/settings/environmentsMap.logic.ts": "8923d67441cf9bed905fb5e79dd5db2703c373ad5bd92e74aed06b446792a82b",
+    "apps/web/src/components/settings/environmentsMap.logic.test.ts": "16f4aa8360feecc7a719e5be6a8d097776b2f36f7c930daa2668378a480636f9",
+    "apps/server/src/environment/ServerEnvironment.test.ts": "58f448c88df8841c673b34514ad2c96ff4b332294d627d847ae65218d27bc009",
+    "apps/web/src/components/settings/settingsScopeAxis.ts": "a46231d2b7bae8fec8e939efd638e34caf3cb2fbe5114e496196452df3409337"
   }
 }

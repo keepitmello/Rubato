@@ -68,6 +68,8 @@ function optionalNonEmptyString(value: unknown): string | undefined {
 export interface ClientBridgeCommand {
   readonly kind:
     | "list_work_locations"
+    | "connect_machine"
+    | "prefer_work_location"
     | "create_project"
     | "link_work_location"
     | "reset_work_location";
@@ -321,7 +323,8 @@ export const peerRouteCoreLayer = Layer.unwrap(
     const clientRelay = createClientCommandRelay();
     const dispatchRelay = (command: ClientBridgeCommand) =>
       Effect.tryPromise({
-        try: () => clientRelay.dispatch(command, command.kind === "list_work_locations" ? 3_000 : undefined),
+        try: () => clientRelay.dispatch(command, command.kind === "list_work_locations" ? 3_000 :
+          command.operation === "sync" || command.operation === "move" ? 300_000 : undefined),
         catch: (error) =>
           error instanceof OrchestratorMcpFailure
             ? error
@@ -612,6 +615,26 @@ export const peerRouteCoreLayer = Layer.unwrap(
               const workspaceRoot = optionalNonEmptyString(body.targetWorkspaceRoot ?? body.workspaceRoot);
               const targetTitle = optionalNonEmptyString(body.targetTitle ?? body.title);
               const createWorkspaceRootIfMissing = body.createWorkspaceRootIfMissing === true;
+              if (["connect", "prefer", "link", "sync", "move", "reset"].includes(operation) && !isLocalBridgeAuthorized(request)) {
+                return Effect.fail(new OrchestratorMcpFailure({
+                  code: "capability_denied", message: "Run this operation from the local Rubato desktop.",
+                }));
+              }
+              if (operation === "connect") {
+                if (!selector) return Effect.fail(new OrchestratorMcpFailure({
+                  code: "invalid_request", message: "Pass targetEnvironmentId from peer_links.",
+                }));
+                return directory.select(selector).pipe(Effect.flatMap(target => target.linked ?
+                  dispatchRelay({ kind: "connect_machine", targetEnvironmentId: target.environmentId }) :
+                  Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message: "Expected a linked machine." }))));
+              }
+              if (operation === "prefer") {
+                const targetProjectId = optionalNonEmptyString(body.targetProjectId);
+                if (!selector || !targetProjectId) return Effect.fail(new OrchestratorMcpFailure({
+                  code: "invalid_request", message: "Pass targetEnvironmentId and targetProjectId from peer_projects.",
+                }));
+                return dispatchRelay({ kind: "prefer_work_location", targetEnvironmentId: selector, targetProjectId });
+              }
               if (operation === "create_project") {
                 if (!workspaceRoot) {
                   return Effect.fail(new OrchestratorMcpFailure({
@@ -622,7 +645,12 @@ export const peerRouteCoreLayer = Layer.unwrap(
                 return Effect.gen(function* () {
                   const target = !selector || selector === environmentId
                     ? { environmentId, linked: false }
-                    : yield* directory.select(selector);
+                    : yield* directory.select(selector, false, true);
+                  if ("view" in target && target.view?.environments.some((env) => env.environmentId === target.environmentId)) {
+                    return yield* dispatchRelay({
+                      kind: "create_project", environmentId: target.environmentId, title, workspaceRoot, createWorkspaceRootIfMissing,
+                    });
+                  }
                   if (target.linked) {
                     // A desktop window may be open without a connection to this peer.
                     // A failed write is never retried through another connection.
@@ -641,22 +669,23 @@ export const peerRouteCoreLayer = Layer.unwrap(
                 sourceWorkspaceRoot: optionalNonEmptyString(body.sourceWorkspaceRoot),
               };
               if (operation === "reset") return dispatchRelay({ kind: "reset_work_location", ...source });
-              if (operation !== "link" || !selector) {
+              if (!["link", "sync", "move"].includes(operation) || !selector) {
                 return Effect.fail(new OrchestratorMcpFailure({
-                  code: "invalid_request", message: operation === "link"
-                    ? "Linking requires targetEnvironmentId from a workLocationConnected entry in peer_projects."
-                    : 'Expected operation "link", "create_project", or "reset".',
+                  code: "invalid_request", message: !selector
+                    ? "Pass targetEnvironmentId from a workLocationConnected entry in peer_projects."
+                    : 'Expected operation "connect", "link", "prefer", "sync", "move", "create_project", or "reset".',
                 }));
               }
               return directory.select(selector, true).pipe(Effect.flatMap((target) => dispatchRelay({
                 kind: "link_work_location",
+                operation,
                 ...source,
                 targetEnvironmentId: target.environmentId,
                 targetProjectId: optionalNonEmptyString(body.targetProjectId),
                 targetWorkspaceRoot: workspaceRoot,
                 targetTitle,
                 createWorkspaceRootIfMissing,
-                setAsDefault: body.setAsDefault !== false,
+                setAsDefault: operation === "move" || (operation === "link" && body.setAsDefault !== false),
               })));
             }
           }

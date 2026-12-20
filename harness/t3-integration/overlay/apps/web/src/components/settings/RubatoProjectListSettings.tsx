@@ -37,6 +37,9 @@ import { openCommandPalette } from "../../commandPaletteBus";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ConnectedProjectMachines, RubatoProjectPresence } from "../RubatoProjectPresence";
+import { machineId } from "../../lib/rubatoMachines";
+import { useEnvironments } from "../../state/environments";
 import { activityLabel } from "../sidebar/RubatoProjectPicker";
 import { useRubatoProjectList } from "../sidebar/rubatoProjectList";
 import { useRubatoRemoveProject } from "../sidebar/rubatoRemoveProject";
@@ -119,6 +122,7 @@ function ProjectListRow(props: {
           ) : null}
         </span>
       </button>
+      <RubatoProjectPresence group={props.group} manage />
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">{props.activity}</span>
       <Button
         size="icon-xs"
@@ -147,10 +151,15 @@ export function RubatoProjectListSettings() {
   const { list: all, lastActivity, remove, add, move, reset, edited } = useRubatoProjectList();
   const removeProject = useRubatoRemoveProject();
   const { selectScope, search } = useSettingsScope();
+  const { environments } = useEnvironments();
+  const physical = (id: string) => {
+    const env = environments.find(entry => entry.environmentId === id);
+    return env ? machineId(env, environments) : id;
+  };
   // Keep the shared order but never display or remove another machine's checkout
   // while this settings page is scoped to just one machine.
   const scoped = (groups: readonly SidebarProjectSnapshot[]) => groups.flatMap((group) => {
-    const members = group.memberProjects.filter((member) => member.environmentId === search.machine);
+    const members = group.memberProjects.filter((member) => search.machine && physical(member.environmentId) === physical(search.machine));
     return members.length ? [scopeProjectSettingsGroup(group, members)] : [];
   });
   const list = search.machine == null ? all : { listed: scoped(all.listed), quiet: scoped(all.quiet) };
@@ -177,10 +186,7 @@ export function RubatoProjectListSettings() {
 
   return (
     <SettingsPageContainer>
-      <p className="px-3 text-sm text-muted-foreground sm:px-4">
-        One order for every place that lists projects: the Projects window, the home tabs and the
-        new-thread pickers. Drag to reorder, and use the trash to remove a project from Rubato.
-      </p>
+      {!search.machine && <ConnectedProjectMachines />}
       <SettingsSection
         id={RUBATO_PROJECT_LIST_ANCHOR}
         title="My projects"

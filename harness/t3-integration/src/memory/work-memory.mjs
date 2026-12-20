@@ -75,7 +75,7 @@ export function workMemoryActions({ root, home, env, dispatch }) {
     return state.grants[0];
   };
 
-  function link({ hostId, clientId, projects, route, restore }) {
+  function link({ hostId, clientId, projects, route, restore, expected }) {
     if (!validId(hostId) || !validId(clientId) || hostId === clientId
         || !Array.isArray(projects) || projects.length > 256) deny();
     const client = route !== undefined;
@@ -86,6 +86,13 @@ export function workMemoryActions({ root, home, env, dispatch }) {
       const state = local();
       const previous = state.grants.find(g => g.hostId === hostId && g.clientId === clientId);
       const others = state.grants.filter(g => g !== previous);
+      // Multiple desktop windows can discover the same pair independently.
+      // A stale list must not erase a newer project's route during linking or rollback.
+      if (expected !== undefined) {
+        const sameFolders = list => Array.isArray(list) && list.length === (previous?.projects.length ?? 0) &&
+          list.every((item, i) => item.id === previous.projects[i].id && canonicalFolder(item.cwd) === previous.projects[i].cwd);
+        if (!sameFolders(expected) && !sameFolders(projects)) deny();
+      }
       if (!projects.length) {
         if (previous) {
           if (client !== (state.mode === 'client')) deny();
@@ -98,7 +105,7 @@ export function workMemoryActions({ root, home, env, dispatch }) {
           }
           void rm(mailbox(root, previous.id), { recursive: true, force: true }).catch(() => {});
         }
-        return { route: null };
+        return { route: null, ...(expected !== undefined ? { unchanged: !previous } : {}) };
       }
       if (client) {
         if (others.length || state.mode === 'host' || !uuid.test(route?.id) || !/^[a-f0-9]{64}$/.test(route.key)
@@ -128,9 +135,11 @@ export function workMemoryActions({ root, home, env, dispatch }) {
           || others.some(g => g.id === restore.id))) deny();
       const { id, key } = route ?? previous ?? restore ?? { id: randomUUID(), key: randomBytes(32).toString('hex') };
       const next = { id, key, hostId, clientId, projects: bindings };
-      if (!same || previous.id !== id || previous.key !== key)
+      const unchanged = Boolean(same && previous.id === id && previous.key === key);
+      if (!unchanged)
         writePrivate(config, { version: 1, mode: client ? 'client' : 'host', grants: [...others, next] });
-      return client ? {} : { route: { ...next, projects: bindings.map(({ id, store }) => ({ id, store })) } };
+      return client ? {} : { ...(expected !== undefined ? { unchanged } : {}),
+        route: { ...next, projects: bindings.map(({ id, store }) => ({ id, store })) } };
     } finally {
       closeSync(fd);
       unlinkSync(lock);

@@ -2177,6 +2177,7 @@
     "No completed turns yet.": "아직 완료된 턴이 없습니다.",
     "No computers linked yet.": "아직 연결된 컴퓨터가 없습니다.",
     "No connected devices": "연결된 기기 없음",
+    "Connected devices": "연결된 기기",
     "no cookies": "쿠키 없음",
     "No cookies found": "쿠키를 찾을 수 없음",
     "No custom options. The composer uses the provider's default options.": "사용자 지정 옵션이 없습니다. 입력창에서 프로바이더의 기본 옵션을 사용합니다.",
@@ -3150,6 +3151,38 @@
     "Run now": "지금 실행하기",
     "Run on": "작업 위치",
     "Work location": "작업 위치",
+    "One device": "한 기기에만 있음",
+    "On both devices": "두 기기에 있음",
+    "Synced": "동기화됨",
+    "Syncing…": "동기화 중…",
+    "Moving…": "옮기는 중…",
+    "Sync paused": "동기화 중단됨",
+    "Sync now": "지금 동기화",
+    "Pause automatic sync": "자동 동기화 중지",
+    "Resume sync": "동기화 다시 시작",
+    "Git HEAD differs between project folders.": "두 폴더의 Git 브랜치나 커밋이 다릅니다. 같은 버전으로 맞춘 뒤 다시 시도하세요.",
+    "Project sync history conflict.": "두 기기의 마지막 동기화 기록이 다릅니다. 두 폴더의 파일을 확인하세요.",
+    "Project folder is missing.": "프로젝트 폴더를 찾을 수 없습니다.",
+    "Project transfer verification failed.": "두 기기의 파일이 일치하는지 확인할 수 없습니다.",
+    "Project device unavailable.": "프로젝트가 있는 기기에 연결할 수 없습니다.",
+    "Project changed during transfer. Retry synchronization.": "전송 중에 파일이 변경되었습니다. 다시 동기화하세요.",
+    "Project folder was replaced. Check the linked folder.": "프로젝트 폴더가 바뀌었습니다. 연결한 폴더를 확인하세요.",
+    "Move destination is not empty.": "옮길 폴더가 비어 있지 않습니다.",
+    "Project transfer is busy.": "이 프로젝트의 파일을 전송하고 있습니다.",
+    "Project transfer exceeds 64 MiB.": "전송할 파일의 크기가 64 MiB를 넘습니다.",
+    "Combined project exceeds 64 MiB.": "두 폴더를 합치면 파일 크기가 64 MiB를 넘습니다.",
+    "Git configuration requires a separate clone.": "이 Git 설정에서는 저장소를 따로 복제해야 합니다.",
+    "Could not evaluate project Git ignore rules.": "Git에서 제외할 파일을 확인하지 못했습니다. 두 기기의 Git 설치와 제외 규칙을 확인하세요.",
+    "Git ignore change would expose local files.": "제외 규칙을 바꾸면 이 기기에만 있는 파일이 전송될 수 있어 중지했습니다.",
+    "Cannot write a Git-ignored project path.": "Git에서 제외한 경로에는 파일을 쓸 수 없습니다.",
+    "Project Git ignore rules are too large.": "이 프로젝트의 Git 제외 규칙이 너무 큽니다.",
+    "Update both devices before transferring project files.": "프로젝트를 옮기기 전에 두 기기의 Rubato를 업데이트하세요.",
+    "Source environment is not connected.": "원본 기기에 연결할 수 없습니다.",
+    "Target environment is not connected.": "대상 기기에 연결할 수 없습니다.",
+    "Could not save project sync history.": "프로젝트 동기화 기록을 저장할 수 없습니다.",
+    "Move project": "프로젝트 옮기기",
+    "Keep the original and start new chats here": "원본을 남기고 새 대화는 이 폴더에서 시작합니다.",
+    "Another transfer is in progress.": "다른 프로젝트를 전송하고 있습니다.",
     "Manage work locations…": "작업 위치 관리하기…",
     "Default for new chats": "새 대화 기본 위치",
     "Link an existing folder": "기존 폴더 연결",
@@ -4676,7 +4709,6 @@
     "Projects in the list": "목록에 보일 프로젝트",
     "Projects in the list: some hidden": "목록에 보일 프로젝트: 일부 숨김",
     "Show in the list": "목록에 표시",
-    "One order for every place that lists projects: the Projects window, the home tabs and the new-thread pickers. Drag to reorder, and use the trash to remove a project from Rubato.": "프로젝트가 나오는 모든 곳이 이 순서를 따릅니다. 프로젝트 창, 홈 탭, 새 스레드 선택기가 모두 같습니다. 끌어서 순서를 바꾸고, 휴지통을 누르면 Rubato에서 프로젝트를 제거합니다.",
     "Edit projects": "프로젝트 편집하기",
     "Edit projects…": "프로젝트 편집하기…",
     "This permanently clears conversation history for those threads and any archived threads.": "그 스레드와 아카이브된 스레드의 대화 기록이 영구히 지워집니다.",
@@ -5590,6 +5622,26 @@
     "If the browser is on another device, paste the code or redirect URL here.": "브라우저가 다른 기기에 있다면 코드나 리디렉션 URL을 여기에 붙여넣으세요."
   },
   "templates": [
+    [
+      "Project file conflict: {0}",
+      "두 기기의 변경 사항이 충돌합니다. 파일을 확인하세요: {0}"
+    ],
+    [
+      "Unsupported file or link: {0}",
+      "전송할 수 없는 파일 또는 링크입니다: {0}"
+    ],
+    [
+      "Unsafe project path: {0}",
+      "전송할 수 없는 경로입니다: {0}"
+    ],
+    [
+      "Too many or colliding project paths: {0}",
+      "파일이 너무 많거나 경로가 겹칩니다: {0}"
+    ],
+    [
+      "Project changed during transfer: {0}",
+      "전송 중에 파일이 변경되었습니다: {0}"
+    ],
     [
       "· {0} favorite{1}",
       "· 즐겨찾기 {0}개"

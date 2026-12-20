@@ -1276,6 +1276,16 @@ overlays.push(...workLocationOverlays);
 for (const [relative, changes] of Object.entries(workLocationEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
+import { machineEdits, machineOverlays } from "./machine-edits.mjs";
+overlays.push(...machineOverlays);
+for (const [relative, changes] of Object.entries(machineEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+import { connectionEdits, connectionOverlays } from "./connection-edits.mjs";
+overlays.push(...connectionOverlays);
+for (const [relative, changes] of Object.entries(connectionEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
 import { clientSettingsEdits, clientSettingsOverlays } from "./client-settings-edits.mjs";
 overlays.push(...clientSettingsOverlays);
 for (const [relative, changes] of Object.entries(clientSettingsEdits)) {

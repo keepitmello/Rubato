@@ -5,7 +5,9 @@ import { it, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { openWorkLocations } from "../lib/rubatoWorkLocation";
-import { RubatoWorkLocationsHost, executeWorkLocationCommand } from "./RubatoWorkLocations";
+import { RubatoWorkLocationsHost, executeWorkLocationCommand, reconcileWorkLocations } from "./RubatoWorkLocations";
+import { ProjectPresenceIcon } from "./RubatoProjectPresence";
+import { useWorkActivity } from "../lib/rubatoWorkLocation";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { applyThemePalette } from "../themePalette";
 import { setUiLanguage } from "../rubatoI18n";
@@ -64,6 +66,158 @@ vi.mock("../hooks/useSettings", async (original) => ({ ...(await original<Record
 
 const local = scopeProjectRef(EnvironmentId.make("mac"), ProjectId.make("book"));
 const remote = scopeProjectRef(EnvironmentId.make("linux"), ProjectId.make("notes"));
+
+it("keeps a failed Git discovery neutral until a work location has been linked", async () => {
+  const icon = (linked: boolean) => <ProjectPresenceIcon detailed linked={linked} devices={["MacBook", "Studio"]} state="blocked" />;
+  await using screen = await render(icon(false), { router: false });
+  await expect.element(screen.getByRole("img", { name: "On both devices · MacBook · Studio" })).toBeVisible();
+  expect(document.querySelector('[data-rubato-presence] .text-warning')).toBeNull();
+  await screen.rerender(icon(true));
+  await expect.element(screen.getByRole("img", { name: "Sync paused · MacBook · Studio" })).toBeVisible();
+  expect(document.querySelector('[data-rubato-presence] .text-warning')).not.toBeNull();
+});
+
+it("syncs Git files without changing either memory store, latches a failure, and respects pause and retry", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  const pair = fixtures.projects.map(p => ({ ...p, repositoryIdentity: { canonicalKey: "github.com/example/book" } }));
+  const wait = Promise.withResolvers<void>();
+  const transfer = vi.fn().mockReturnValueOnce(wait.promise);
+  const syncMemory = vi.fn();
+  const deps = {
+    primaryEnvironmentId: () => "mac", environments: () => fixtures.devices,
+    projects: () => pair as never, createProject: fixtures.create, transfer, syncMemory, canOperate: () => true,
+  };
+  const state = async () => (await executeWorkLocationCommand({ kind: "list_work_locations" }, deps) as
+    { projects: Array<{ presence: string; syncFiles: boolean }> }).projects[0]!;
+  const first = reconcileWorkLocations(deps);
+  expect((await state()).presence).toBe("syncing");
+  wait.resolve();
+  await first;
+  expect(await state()).toMatchObject({ presence: "synced", syncFiles: true });
+  expect(transfer.mock.calls[0]![0].environmentId).toBe("mac");
+  expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+  expect(syncMemory).not.toHaveBeenCalled();
+  transfer.mockRejectedValueOnce(new Error("conflict"));
+  await reconcileWorkLocations(deps);
+  expect((await state()).presence).toBe("blocked");
+  for (let tick = 0; tick < 4; tick++) await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(2);
+  await executeWorkLocationCommand({ kind: "reset_work_location", sourceProjectId: local.projectId }, deps);
+  await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(2);
+  expect(fixtures.settings.rubatoWorkLocations).toEqual([]);
+  expect(await state()).toMatchObject({ presence: "multiple", syncPaused: true, syncFiles: false });
+  await executeWorkLocationCommand({ kind: "link_work_location", operation: "sync",
+    sourceProjectId: local.projectId, targetProjectId: remote.projectId, targetEnvironmentId: remote.environmentId }, deps);
+  expect(await state()).toMatchObject({ presence: "synced", syncPaused: false, syncFiles: true });
+  await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(4);
+  expect(syncMemory).not.toHaveBeenCalled();
+  expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+  useWorkActivity.setState({}, true);
+});
+
+it("lets the user dismiss an unlinked Git conflict in Korean without ever pairing memory", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  const original = fixtures.projects;
+  fixtures.projects = original.map(p => ({ ...p, repositoryIdentity: { canonicalKey: "github.com/example/book" } })) as never;
+  const transfer = vi.fn().mockRejectedValue(new Error("Git HEAD differs between project folders."));
+  const deps = {
+    primaryEnvironmentId: () => "mac", environments: () => fixtures.devices,
+    projects: () => fixtures.projects as never, createProject: fixtures.create, transfer, canOperate: () => true,
+  };
+  fixtures.post.mockClear();
+  try {
+    await setUiLanguage("ko");
+    await reconcileWorkLocations(deps);
+    await using screen = await render(<RubatoWorkLocationsHost />, { router: false });
+    await act(() => openWorkLocations(local));
+    await expect.element(page.getByRole("alert")).toHaveTextContent("두 폴더의 Git 브랜치나 커밋이 다릅니다. 같은 버전으로 맞춘 뒤 다시 시도하세요.");
+    await page.getByRole("button", { name: "자동 동기화 중지" }).click();
+    await expect.poll(() => fixtures.settings?.rubatoPausedWorkSync).toHaveLength(1);
+    await reconcileWorkLocations(deps);
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(fixtures.post).not.toHaveBeenCalled();
+    await act(() => openWorkLocations(local));
+    await expect.element(page.getByRole("button", { name: "동기화 다시 시작" })).toBeEnabled();
+    fixtures.post.mockRejectedValueOnce(new Error("Project file conflict: src/read me.ts"));
+    await page.getByRole("button", { name: "동기화 다시 시작" }).click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("두 기기의 변경 사항이 충돌합니다. 파일을 확인하세요: src/read me.ts");
+    expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+    expect(fixtures.settings.rubatoPausedWorkSync).toHaveLength(1);
+  } finally {
+    await act(() => openWorkLocations(null));
+    await setUiLanguage("en");
+    fixtures.projects = original;
+    useWorkActivity.setState({}, true);
+  }
+});
+
+it("keeps an explicit memory link intact when a scheduled transfer stops and is retried", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  const transfer = vi.fn().mockRejectedValueOnce(new Error("Project transfer exceeds 64 MiB."));
+  const syncMemory = vi.fn();
+  const deps = {
+    primaryEnvironmentId: () => "linux", environments: () => fixtures.devices,
+    projects: () => fixtures.projects as never, createProject: fixtures.create, transfer, syncMemory, canOperate: () => true,
+  };
+  const link = { kind: "link_work_location", sourceEnvironmentId: local.environmentId,
+    sourceProjectId: local.projectId, targetProjectId: remote.projectId, targetEnvironmentId: remote.environmentId } as const;
+  await executeWorkLocationCommand(link, deps);
+  const previous = fixtures.settings.rubatoWorkLocations;
+  expect(previous[0]?.members).toEqual([local, remote]);
+  await reconcileWorkLocations(deps);
+  await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(1);
+  expect(transfer.mock.calls[0]![0].environmentId).toBe(local.environmentId);
+  await executeWorkLocationCommand({ ...link, operation: "sync" }, deps);
+  await reconcileWorkLocations(deps);
+  expect(transfer).toHaveBeenCalledTimes(3);
+  expect(syncMemory).toHaveBeenCalledTimes(1);
+  expect(fixtures.settings.rubatoWorkLocations).toEqual(previous);
+  useWorkActivity.setState({}, true);
+});
+
+it("routes a desktop path to WSL, verifies the move before registration and retains the original model", async () => {
+  fixtures.settings = DEFAULT_CLIENT_SETTINGS;
+  const [mac, linux] = fixtures.devices;
+  const desktop = { environmentId: "windows", label: "Studio", connection: { phase: "connected" },
+    serverConfig: { environment: { platform: { os: "windows" }, desktopHostScope: "machine" } } };
+  const wsl = { ...linux!, label: "Studio WSL (Ubuntu)", serverConfig: { environment: {
+    ...linux!.serverConfig.environment, desktopHostScope: "machine", wslDistro: "Ubuntu" } } };
+  const model = { instanceId: "original", model: "selected" };
+  const projects = [{ ...fixtures.projects[0]!, defaultModelSelection: model }];
+  const wait = Promise.withResolvers<void>();
+  const createProject = vi.fn().mockResolvedValue({ _tag: "Success" });
+  const transfer = vi.fn().mockReturnValueOnce(wait.promise);
+  const deps = {
+    primaryEnvironmentId: () => "mac", environments: () => [mac!, desktop, wsl],
+    projects: () => projects as never, createProject, transfer, canOperate: () => true,
+    waitForProject: async () => {
+      const { environmentId, input } = createProject.mock.calls[0]![0];
+      projects.push({ ...projects[0]!, id: input.projectId, environmentId, workspaceRoot: input.workspaceRoot });
+      return projects.at(-1) as never;
+    },
+  };
+  const command = { kind: "link_work_location", operation: "move", sourceProjectId: local.projectId,
+    targetEnvironmentId: "Studio", targetWorkspaceRoot: "/home/reader/New" } as const;
+  try {
+    const move = executeWorkLocationCommand(command, deps);
+    expect(transfer).toHaveBeenCalledWith(projects[0], { environmentId: "linux", workspaceRoot: command.targetWorkspaceRoot }, "move");
+    expect(Object.values(useWorkActivity.getState()).some(value => value?.state === "moving")).toBe(true);
+    expect(createProject).not.toHaveBeenCalled();
+    wait.reject(new Error("changed during transfer"));
+    await expect(move).rejects.toThrow("changed during transfer");
+    expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
+    expect(createProject).not.toHaveBeenCalled();
+    await executeWorkLocationCommand(command, deps);
+    expect(createProject.mock.calls[0]![0].input.defaultModelSelection).toEqual(model);
+    expect(fixtures.settings.rubatoWorkLocations[0]?.preferred.environmentId).toBe("linux");
+    expect(fixtures.settings.rubatoWorkLocations[0]?.members[0]).toEqual(local);
+  } finally {
+    useWorkActivity.setState({}, true);
+  }
+});
 
 it("links an existing folder without cloning, selects the default, and keeps the draft override separate", async () => {
   fixtures.settings = DEFAULT_CLIENT_SETTINGS;
@@ -199,7 +353,8 @@ it("registers an unlisted folder only if it exists on the selected host", async 
   await input.fill("/missing");
   await expect.element(link).toBeDisabled();
   await setUiLanguage("ko");
-  await expect.element(page.getByText("기존 폴더의 전체 경로를 입력하세요.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "프로젝트 옮기기" })).toBeEnabled();
+  await expect.element(page.getByText("기존 폴더의 전체 경로를 입력하세요.")).not.toBeInTheDocument();
   await setUiLanguage("en");
   await input.fill("/srv/existing folder");
   await link.click();
