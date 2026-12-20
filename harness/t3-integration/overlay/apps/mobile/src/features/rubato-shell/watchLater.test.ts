@@ -39,9 +39,19 @@ it("places the closed drawer above pins, with old snoozes accessible and compani
   ]);
 });
 
-it("expands to a normal selectable row without duplicating it in the inbox", () => {
+it("uses single-line folder rows, ending the rail only on the last saved thread", () => {
   expect(labels(rows(true))).toEqual(["watch-later", "saved", "pinned", "legacy", "list-settled-shelf", "settled"]);
   expect(threadListRowsAreEqual(rows()[0]!, rows(true)[0]!)).toBe(false);
+  const expanded = buildThreadListRowItems({
+    ...layout, watchLaterThreads: [saved, { ...make("second"), watchLater: true }],
+    pendingTasks: [], watchLaterExpanded: true,
+  });
+  expect(expanded.slice(1, 4)).toMatchObject([
+    { item: { variant: "folder", groupEnd: false, snoozed: false } },
+    { item: { variant: "folder", groupEnd: true, snoozed: false } },
+    { item: { variant: "card", pinned: true } },
+  ]);
+  expect(threadListRowsAreEqual(rows(true)[1]!, expanded[1]!)).toBe(false);
 });
 
 it("search reaches saved threads while project filters still limit membership", () => {
@@ -54,6 +64,6 @@ it("search reaches saved threads while project filters still limit membership", 
 it("uses the active app language for captions missing from the pinned GT catalog", () => {
   const ko = watchLaterCopy("ko-KR");
   expect([ko("Watch Later"), ko("Later"), ko("Projects shown"), ko("Unsettle"), ko("Unsave")])
-    .toEqual(["나중에 보기", "나중에", "표시할 프로젝트", "정리 취소", "해제"]);
+    .toEqual(["나중에 보기", "나중에", "표시할 프로젝트", "정리 취소", "꺼내기"]);
   expect(watchLaterCopy("en")("Watch Later")).toBe("Watch Later");
 });

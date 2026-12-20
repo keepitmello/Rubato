@@ -485,7 +485,9 @@ export type ThreadListRowItem =
     if (expanded) {
       drawer.push(...buildThreadListRowItems({
         items: later.map((thread, index) => ({
-          thread, variant: "card", snoozed: false, pinned: false, wokeAt: null, isLast: index === later.length - 1,
+          // Folder rows are single-line without the settled semantics of slim rows.
+          thread, variant: "folder", snoozed: false, pinned: false, wokeAt: null,
+          groupEnd: index === later.length - 1, isLast: index === later.length - 1,
         })),
         pendingTasks: [], queuedThreadKeys: input.queuedThreadKeys, resolve,
       }));
@@ -1205,6 +1207,8 @@ function ThreadListShelfHeader(
   // The menu and swipe strip dispatch the same two triage actions. Offline triage
   // may queue settlement; metadata, pinning and archive require operate scope.
   const saved = thread.watchLater === true;
+  const savedChild = saved && inFolder;
+  const drawerGap = savedChild && props.groupEnd ? "mb-2" : undefined;
   const settled = variant === "slim" && !snoozedRow;
   const watchLabel = saved ? copy("Remove from Watch Later") : copy("Watch Later");
   const settleLabel = settled ? copy("Unsettle") : copy("Settle");
@@ -1247,21 +1251,34 @@ function ThreadListShelfHeader(
   const settleAction = props.settlementSupported ? {
     label: settleLabel, accessibilityLabel: settleLabel + ", " + thread.title, icon: settleIcon, onPress: handleSettle,
   } : null;
-  const primaryAction = canSave ? laterAction : settleAction;
-  const secondaryAction = canSave ? settleAction : null;
+  const primaryAction = settleAction ?? (canSave ? laterAction : null);
+  const secondaryAction = settleAction && canSave ? laterAction : null;
   const swipeAccessibilityHint = canUseMenu && primaryAction
     ? gt\`Opens the thread. Swipe left for \${{ actions: [primaryAction.label, secondaryAction?.label].filter(Boolean).join(", ") }}.\`
     : gt\`Opens the thread\`;
 `, 'replace'],
     ['const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);\n',
       'const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle"]);\n', 'replace'],
+    [`        style={slimStyle}
+      >
+`,
+      `        style={slimStyle}
+      >
+        {savedChild ? (
+          <ThreadGroupRail end={props.groupEnd === true} active={selected} sidebarPane={sidebarPane} />
+        ) : null}
+`, 'replace'],
+    ['                  "min-h-[38px] py-1.5",\n',
+      '                  savedChild ? "min-h-[44px] py-1.5 android:min-h-[48px]" : "min-h-[38px] py-1.5",\n', 'replace'],
+    ['    return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;\n',
+      '    return <View className={drawerGap} style={swipeContainerStyle}>{rowContent(() => {})}</View>;\n', 'replace'],
     [`    <View collapsable={false}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
       {!primaryAction ? (
 `,
-      `    <View collapsable={false}>
+      `    <View collapsable={false} className={drawerGap}>
       {!primaryAction ? (
 `, 'replace'],
     ['          fullSwipeAction={buttons.primary === null ? "none" : "primary"}\n',
