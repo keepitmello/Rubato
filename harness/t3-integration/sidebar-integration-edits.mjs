@@ -510,6 +510,12 @@ export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground"
       '        if (!checkoutThread.branch || isDefaultBranchName(checkoutThread.branch)) return null;\n', 'replace'],
     ['            <span className="flex min-w-0">{branchName}</span>\n',
       '            <span className="flex min-w-0 text-muted-foreground/40">{branchName}</span>\n', 'replace'],
+    // Outside Working keep the compact, labelled slot. While the roster loads only the count is known.
+    ['  BotIcon,\n', '', 'replace'],
+    ['  const runningSubagents = thread.runningSubagentCount ?? 0;\n',
+      '  const runningSubagents = rubatoRow.agentCount;\n', 'replace'],
+    ['        <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />\n        {runningSubagents}\n',
+      '        {rubatoRow.marks ?? runningSubagents}\n', 'replace'],
     ['        return subagentsBadge;\n',
       '        return rubatoRow.summary ?? subagentsBadge;\n', 'replace'],
     ['          keepLines: props.layout.keepLines,\n',

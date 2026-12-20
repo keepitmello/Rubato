@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { type ReactNode } from "react";
 import {
+  AgentMarks,
   RubatoThreadAgentLines,
   RubatoThreadAgentsSummary,
   useThreadAgentsOpen,
@@ -9,13 +10,15 @@ import {
 
 export function useRubatoThreadRow(thread: EnvironmentThreadShell, working: boolean) {
   const { environmentId, id: threadId } = thread;
-  const agents = useThreadWorkingAgents(environmentId, threadId, working);
+  const agents = useThreadWorkingAgents(environmentId, threadId);
   const [expanded] = useThreadAgentsOpen(environmentId, threadId);
-  const unfolded = agents.length > 0 && expanded;
+  const unfolded = working && agents.length > 0 && expanded;
   const props = { environmentId, threadId, agents };
   return {
     unfolded,
-    summary: agents.length ? <RubatoThreadAgentsSummary {...props} /> : null,
+    agentCount: agents.length || (thread.runningSubagentCount ?? 0),
+    marks: agents.length ? <AgentMarks agents={agents} /> : null,
+    summary: working && agents.length ? <RubatoThreadAgentsSummary {...props} /> : null,
     slimStatus: (icon: ReactNode) =>
       working ? (
         <span className="ml-auto flex min-w-0 items-center gap-2">
