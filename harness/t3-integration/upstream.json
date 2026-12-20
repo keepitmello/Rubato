@@ -1,6 +1,13 @@
 {
   "upstreamCommit": "e305ce735b1616446523182d6b9b661a346db173",
   "targets": {
+    "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.types.ts": "a33b169416316ceea041a9ffc248df8d404fa6e88e3d2c79a164b45a8bc7e43a",
+    "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.tsx": "6781f019f5a672762c64503bc1df3e8332d7bb734f155e59f6be54654af33d26",
+    "apps/mobile/src/features/threads/threadList.ts": "c43cc89a70f668209a2413370015b91d5e1423a0ca87856e717dc6f406a1c110",
+    "apps/mobile/src/features/threads/useThreadList.ts": "6a016237e443003642d8f655ad0bb598e9eaa21e8c0b03fd71e614eb466e3cce",
+    "apps/mobile/src/features/threads/ThreadListSelectionBar.tsx": "c17ef485e18f6c149805e24e5ec64de4e9eda211c6f33a3664f2c98feb86e7d9",
+    "apps/mobile/src/features/home/useThreadListActions.ts": "9da07bfd78306683798df04b522c3fe2277a96d70a0f89133722458c19e560e4",
+    "apps/mobile/src/components/ui/AppSymbol.android.tsx": "726de9fe87fb33eb42709669f0abd7dbd2ccb02b68776d990e813b5ee0141bbe",
     "apps/desktop/src/backend/DesktopBackendConfiguration.ts": "5a9d04e0e61157af4a1816db66aa397687fe4e8d7ed4b90e958f5ebfbee9335c",
     "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts": "4876dd00fd35a0be063e9f1e19438953e3f674c0ff11aeb6e5f48c4f84917be8",
     "apps/server/src/serverSettings.ts": "ffa64a6b73a63028fecae8a420557332b0f5fe97b4bf805fed38be365242206c",
@@ -390,6 +397,20 @@
     "apps/web/src/components/settings/environmentsMap.logic.ts": "8923d67441cf9bed905fb5e79dd5db2703c373ad5bd92e74aed06b446792a82b",
     "apps/web/src/components/settings/environmentsMap.logic.test.ts": "16f4aa8360feecc7a719e5be6a8d097776b2f36f7c930daa2668378a480636f9",
     "apps/server/src/environment/ServerEnvironment.test.ts": "58f448c88df8841c673b34514ad2c96ff4b332294d627d847ae65218d27bc009",
-    "apps/web/src/components/settings/settingsScopeAxis.ts": "a46231d2b7bae8fec8e939efd638e34caf3cb2fbe5114e496196452df3409337"
+    "apps/web/src/components/settings/settingsScopeAxis.ts": "a46231d2b7bae8fec8e939efd638e34caf3cb2fbe5114e496196452df3409337",
+    "apps/server/src/mcp/toolkits/thread/tools.ts": "7933f56e718c49462332e0236362ffb25365069185999e61d4321337f2f38492",
+    "apps/server/src/mcp/toolkits/thread/handlers.ts": "42bd34973da0c3ac3425e02498cb0240bd2ce5660a4eeff9c9c16c406784ae98",
+    "apps/server/src/mcp/OrchestratorMcpService.ts": "b5d09dcee38a5721c979f86afbd43a94df0bf61bc23d4245810da8b4cf9b0359",
+    "apps/server/src/mcp/toolkits/core.test.ts": "17117bf05ec67d6d870d9120396069726e0f4ae83a872b138db3734a3106da69",
+    "apps/server/src/cli/thread.test.ts": "a84ae03ac64ba5f2eba607325db2e4c5bcece48f62392299b8254a33f7d6f751",
+    "apps/web/src/components/threadActionMenu.logic.test.ts": "9a4ec8fbe0a959af11c5f87f8e5a7cfa4e261e8d100a0a05c2a0ec3d6a2b3873",
+    "apps/web/src/components/sidebar/SidebarDraftBlock.tsx": "8f9c6f22208968f4688e00b632dc977b0467509c406e29027176f5a4fa021b52",
+    "packages/contracts/src/orchestrationV2ShellWire.ts": "da2e273f895055202fd4e2e22c1597f1ca71c7360b271e614ea2aa93092c99c4",
+    "packages/client-runtime/src/state/models.ts": "54ce42ed083ac24d859985044c46634fdfe34a149ba224d9e9cf3f70a253ed9b",
+    "packages/client-runtime/src/operations/commands.ts": "c2bbeaa8fd8baa03c460676b45244d70b18c4d0e5f8506d4badd546e2f1bdbd1",
+    "packages/client-runtime/src/state/threadCommands.ts": "9bb9e8aa51c2409492c78ec2820e7808cfbd4f1ca1669e30d5f6193d847d3f40",
+    "packages/contracts/src/orchestratorMcp.ts": "630640b44f855b2762cb487a6d232f461e7807a045eaa7008c0fb6431e12d596",
+    "packages/client-runtime/src/state/threadCommands.test.ts": "4eca0ddc990d64a764d1f235ec76f163c745848482adf5e2490139f5e7edb841",
+    "apps/web/src/contextMenuFallback.ts": "b7e19c0f5e0f5138d226fa81bef7183079b96a0af9ec28a4dcd96d8769b9c6f3"
   }
 }

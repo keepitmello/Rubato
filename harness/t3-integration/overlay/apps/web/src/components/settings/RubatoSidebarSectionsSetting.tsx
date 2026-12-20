@@ -139,7 +139,7 @@ export function RubatoSidebarSectionsSettingsRows() {
       />
       <SettingsRow
         {...searchableSetting("rubato-sidebar-blocks")}
-        description="Drag a section's header in the sidebar to move it: Recent, the project's threads, Working, Snoozed or Settled."
+        description="Drag a section's header in the sidebar to move it: Recent, the project's threads, Working or Settled."
         control={
           <Button
             size="sm"

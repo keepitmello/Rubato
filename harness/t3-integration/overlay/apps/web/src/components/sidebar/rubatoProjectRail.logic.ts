@@ -285,7 +285,7 @@ export function resolveThreadSignal(
   localLastVisitedAt: string | undefined,
   now: string = new Date().toISOString(),
 ): RubatoSignal | null {
-  if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) return null;
+  if (thread.watchLater || thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) return null;
   const status = resolveSidebarThreadStatus(thread);
   if (status === "approval" || status === "input") return "attention";
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
@@ -348,6 +348,7 @@ export function selectRecentThreads(input: {
   for (const thread of filterSidebarV2VisibleThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent ?? NO_DELEGATED,
   })) {
+    if (thread.watchLater) continue;
     const section = resolveSidebarThreadSection({
       snoozed: input.supportsSnooze(thread) && effectiveSnoozed(thread, { now: input.now }),
       settled: input.supportsSettlement(thread) && thread.settledOverride === "settled",

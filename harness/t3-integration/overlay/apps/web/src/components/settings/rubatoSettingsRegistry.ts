@@ -480,7 +480,7 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
         title: "Sidebar section order",
         to: "/settings/general",
         searchTerms: [
-          "sidebar section order drag move reorder recent working settled snoozed reset 순서 섹션",
+          "sidebar section order drag move reorder recent working settled reset 순서 섹션",
         ],
       },
       {

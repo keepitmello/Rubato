@@ -1,7 +1,7 @@
 // The sidebar's sections in the user's order.
 //
-// The thread list is five sections: Recent (all projects, project-rail-edits.mjs),
-// the narrowed project's threads under its title, Working, Snoozed and Settled.
+// The thread list is a fixed Watch Later drawer above four movable sections: Recent (all projects, project-rail-edits.mjs),
+// the narrowed project's threads under its title, Working and Settled.
 // Dragging a section's header moves the section, and the order is a device
 // setting (client setting rubatoSidebarBlocks); Settings > Threads
 // puts it back. Until moved, Recent heads the list and the project's title
@@ -51,10 +51,15 @@ export const sidebarBlocksEdits = {
   'apps/web/src/components/Sidebar.logic.ts': [
     ['import {\n  resolveThreadConnectionStatus,\n  resolveThreadWorkingStartedAt,\n} from "@t3tools/client-runtime/state/models";\n',
       'import { collectSidebarInboxOrders, sectionAtSidebarBlockSlot } from "./sidebar/rubatoSidebarBlocks";\n'],
+    ['export type SidebarSection = ThreadListSection;\n',
+      'export type SidebarSection = ThreadListSection | "watchLater";\n', 'replace'],
+    ['  if (to === "pinned") return "pin";\n',
+      '  if (from === "watchLater" && to === "active") return null;\n'],
     ['  | "settled-header";\n',
       [
         '  | "settled-header"',
         '  // Rubato: the sections that hold no rows of this list (sidebar-blocks-edits.mjs).',
+        '  | "watch-later-header"',
         '  | "rubato-recent"',
         '  | "rubato-title"',
         '  | "rubato-settled-more";',
@@ -89,7 +94,7 @@ export const sidebarBlocksEdits = {
       ].join('\n'),
       'replace'],
     ['  const section = sectionAtSidebarSlot(moved, at);\n  if (section === "working" || section === "snoozed") return null;\n',
-      '  const section = sectionAtSidebarSlot(moved, at);\n  if (section === null || section === "working" || section === "snoozed") return null;\n',
+      '  const section = sectionAtSidebarSlot(moved, at);\n  if (section === null || section === "watchLater" || section === "working" || section === "snoozed") return null;\n',
       'replace'],
     [
       [
@@ -121,6 +126,7 @@ export const sidebarBlocksEdits = {
       'replace'],
   ],
   'apps/web/src/components/Sidebar.drag.ts': [
+    ['      snoozed: [],\n', '      watchLater: [],\n'],
     ['const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };\n',
       [
         'import {',
@@ -196,15 +202,9 @@ export const sidebarBlocksEdits = {
         '        marker("working-header");',
         '        projected.push(...groups.working);',
         '      },',
-        '      snoozed: () => {',
-        '        if (',
-        '          groups.snoozed.length > 0 ||',
-        '          active.section !== "snoozed" ||',
-        '          (input.snoozedThreadCount ?? 0) > 1',
-        '        ) {',
-        '          marker("snoozed-header");',
-        '          projected.push(...groups.snoozed);',
-        '        }',
+        '      watchLater: () => {',
+        '        marker("watch-later-header");',
+        '        projected.push(...groups.watchLater);',
         '      },',
         '      settled: () => {',
         '        marker("settled-header");',

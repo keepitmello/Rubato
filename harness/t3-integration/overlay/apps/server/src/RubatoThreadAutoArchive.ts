@@ -8,7 +8,7 @@
  *
  * A thread's last activity is the newest of its own update time, its newest message and its
  * newest run; the thread row's update time alone misses new messages. A pass leaves alone:
- * - a pinned thread, a child thread or side chat (it follows its parent; older Rubato side chats by id);
+ * - a pinned or Watch Later thread, a child thread or side chat (it follows its parent);
  * - a thread with a run that is queued, starting, running or waiting;
  * - a companion's room (its sessions are marked in the engine's session list): the room cannot
  *   open an archived thread and would take it out again (RubatoCompanion.ts companionRoom).
@@ -33,6 +33,7 @@ import { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts
 import { rubatoBridgeFor } from "./provider/Drivers/RubatoPiDriver.ts";
 import { threadOfPiSession } from "./provider/RubatoPiSessions.ts";
 import { tryBridge } from "./RubatoMemory.ts";
+import { migrateWatchLater } from "./RubatoWatchLaterMigration.ts";
 
 export const AUTO_ARCHIVE = {
   idleDays: 14,
@@ -65,6 +66,7 @@ export const autoArchiveCandidates = Effect.fn("RubatoThreadAutoArchive.autoArch
         AND t.updated_at < ${cutoff}
         AND t.thread_id NOT LIKE 'side-chat:%'${only === undefined ? sql`` : sql` AND t.thread_id = ${only}`}
         AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
+        AND json_extract(t.payload_json, '$.watchLater') IS NOT 1
         AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runs r
@@ -162,7 +164,7 @@ export const makeRubatoThreadAutoArchive = Effect.gen(function* () {
   if (Option.isNone(sql) || Option.isNone(orchestrator)) return { start: Effect.void };
   const archive = Effect.fn("RubatoThreadAutoArchive.archive")(function* (threadId: ThreadId) {
     const commandId = CommandId.make(`rubato-auto-archive:${threadId}:${yield* Clock.currentTimeMillis}`);
-    yield* orchestrator.value.dispatch({ type: "thread.archive", commandId, threadId });
+    yield* orchestrator.value.dispatch({ type: "thread.archive", commandId, threadId, onlyIfNotSaved: true });
   });
   const registry = yield* Effect.serviceOption(ProviderInstanceRegistry);
   const keep = Option.match(registry, {
@@ -173,10 +175,17 @@ export const makeRubatoThreadAutoArchive = Effect.gen(function* () {
     Effect.provideService(SqlClient.SqlClient, sql.value),
     Effect.catchCause((cause) => Effect.logWarning("thread auto-archive pass failed", { cause })),
   );
+  // Commands are accepted now. Do not start the idle sweep over legacy members
+  // until their migration succeeds; a failed startup pass retries next launch.
+  const migrate = migrateWatchLater(orchestrator.value).pipe(
+    Effect.provideService(SqlClient.SqlClient, sql.value),
+  );
   return {
     // The caller runs this only after the command runtime is active.
-    start: Effect.forkScoped(Effect.sleep(AUTO_ARCHIVE.startupDelay).pipe(
+    start: Effect.forkScoped(migrate.pipe(
+      Effect.andThen(Effect.sleep(AUTO_ARCHIVE.startupDelay)),
       Effect.andThen(pass.pipe(Effect.repeat(Schedule.spaced(AUTO_ARCHIVE.interval)))),
+      Effect.catchCause((cause) => Effect.logWarning("Watch Later migration failed", { cause })),
     )).pipe(Effect.asVoid),
   };
 });

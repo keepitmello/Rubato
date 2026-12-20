@@ -1,10 +1,10 @@
+import { sidebarActionEdits, rowActionEdits } from "./sidebar-watch-actions-edits.mjs";
+
 // The only hooks into T3's Sidebar and SidebarThreadRow. Every anchor below
 // targets the upstream pin directly, never the result of another feature edit.
 // React state, list composition, and actions live in components/sidebar/.
 export const sidebarIntegrationEdits = {
   'apps/web/src/components/Sidebar.tsx': [
-    ['import { attachSidebarTree } from "../lib/sidebarTree";\n',
-      'import { readSectionScales } from "./sidebar/rubatoSectionScale.logic";\n'],
     ['  pickableProjectGroups,\n',
       '', 'replace'],
     ['import { environmentPresentations } from "../state/presentation";\n',
@@ -21,11 +21,75 @@ import { useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";
       `import { RubatoHomeProjectFilter } from "./sidebar/RubatoHomeProjectFilter";
 import { useRubatoSidebarScope } from "./sidebar/useRubatoSidebarScope";
 import { useRubatoSidebarSections } from "./sidebar/RubatoSidebarSections";
-import { sidebarSpacerMarker } from "./sidebar/rubatoSidebarBlocks";
+import { sidebarSpacerMarker, watchLaterDrop } from "./sidebar/rubatoSidebarBlocks";
 import { setRubatoGroupScope } from "./sidebar/rubatoThreadGroupScope";
 import { useWorkingAgentThreadKeys } from "../state/rubatoWorkingAgents";
 import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `],
+    // Reuse the parked partition after T3's visibility checks, not its wake timer.
+    // Legacy snoozes stay in the normal list. Never reveal the route in a folded drawer.
+    ['const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";\n',
+      'const WATCH_LATER_EXPANDED_KEY = "rubato:sidebar:watch-later-expanded";\n', 'replace'],
+    ['    SNOOZED_SHELF_EXPANDED_KEY,\n', '    WATCH_LATER_EXPANDED_KEY,\n', 'replace'],
+    ['    snoozeEnvironmentIds: serverConfigs,\n', '    snoozeEnvironmentIds: new Set<EnvironmentId>(),\n', 'replace'],
+    [`    overrideThread:
+      optimisticDrop === null
+        ? undefined
+        : (thread, threadKey) => {
+`,
+      `    overrideThread: (thread, threadKey) => {
+            if (thread.watchLater && optimisticDrop?.key !== threadKey) {
+              return { section: "snoozed", thread };
+            }
+            if (optimisticDrop === null) return null;
+`, 'replace'],
+    [`    visibleSnoozedThreads,
+    visibleWorkingThreads,
+  } = shelves;
+`,
+      `    visibleWorkingThreads,
+  } = shelves;
+  const visibleSnoozedThreads = snoozedShelfExpanded ? snoozedThreads : EMPTY_THREADS;
+`, 'replace'],
+    ['  const orderedThreads = [\n    ...pinnedThreads,\n', '  const orderedThreads = [\n    ...visibleSnoozedThreads,\n    ...pinnedThreads,\n', 'replace'],
+    ['    ...visibleWorkingThreads,\n    ...visibleSnoozedThreads,\n', '    ...visibleWorkingThreads,\n', 'replace'],
+    ['    [snoozedThreads, "snoozed"],\n', '    [snoozedThreads, "watchLater"],\n', 'replace'],
+    ['  const canonicalSection = effectiveSnoozed(thread, { now })\n    ? "snoozed"\n',
+      '  const canonicalSection = thread.watchLater\n    ? "watchLater"\n    : effectiveSnoozed(thread, { now }) ? "snoozed"\n', 'replace'],
+    ['          !effectiveSnoozed(thread, { now })\n', '          !thread.watchLater &&\n'],
+    ['    showFolderMoveTarget(null);\n',
+      '    threadListRef.current?.querySelector("[data-testid=sidebar-watch-later-toggle]")?.removeAttribute("data-drop");\n'],
+    ['  const moveThreadContextDrag = (point: { x: number; y: number }) => {\n',
+      `  const watchLaterTarget = (point: { x: number; y: number }) => {
+    const key = contextDragKeyRef.current;
+    if (!key || searchResultsListRef.current) return null;
+    return watchLaterDrop(threadListRef.current, point, sectionByThreadKeyRef.current.get(key), projectFolders !== null);
+  };
+`],
+    ['    const folderMove = contextDrag ? null : resolveFolderMove(point);\n',
+      `    threadListRef.current?.querySelector("[data-testid=sidebar-watch-later-toggle]")
+      ?.toggleAttribute("data-drop", !contextDrag && watchLaterTarget(point) === true);
+`],
+    ['    if (!pointerOutsideThreadList(point)) return false;\n    restoreDragScroll();\n',
+      `    const watchLater = watchLaterTarget(point);
+    if (watchLater !== null) {
+      const thread = threadByKeyRef.current.get(contextDragKeyRef.current ?? "");
+      if (thread && Boolean(thread.watchLater) !== watchLater) {
+        void setSidebarWatchLater(scopeThreadRef(thread.environmentId, thread.id), watchLater);
+      }
+      return true;
+    }
+`],
+    ['          if (plan.unpin && !(await run(unpinThread(threadRef), gt`Failed to unpin thread`)))\n',
+      `          if (activeThread.watchLater && !(await run(updateThreadMetadata({
+            environmentId: activeThread.environmentId,
+            input: { threadId: activeThread.id, watchLater: false },
+          }), gt\`An error occurred.\`))) return;
+`],
+    ['      viewport && projectFolders === null && activeSection !== "working" && !draggedGroup\n',
+      '      viewport && projectFolders === null && activeSection !== "working" && activeSection !== "watchLater" && !draggedGroup\n', 'replace'],
+    ['      activeSection === "settled" || activeSection === "snoozed"\n',
+      '      activeSection === "settled" || activeSection === "watchLater"\n', 'replace'],
     ['  // Snooze wakes, the queued-turn grace and the Working shelf\'s exit grace depend\n',
       `  /** Rubato: threads with an agent at work, which stay in Working (status-board-edits.mjs). */
   readonly rubatoAgentThreads: ReadonlySet<string>;
@@ -82,17 +146,21 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
               ["pinned", pinnedThreads],
               ["active", projectFolders === null ? activeThreads : []],
               ["working", workingShelfExpanded ? visibleWorkingThreads : []],
-              ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
               ["settled", settledShelfExpanded ? renderedSettledThreads : []],
             ],
 `, 'replace'],
     ['        : \'[data-testid="sidebar-pinned-header"]\',\n',
-      '        : \'[data-testid="sidebar-pinned-header"], [data-testid="sidebar-settled-header"]\',\n', 'replace'],
-    ['        (draggedGroup ? 0 : labelHeight * scale);\n',
-      '        (draggedGroup || header.dataset.testid === "sidebar-settled-header" ? 0 : labelHeight * scale * (readSectionScales(window.localStorage).cards / 100));\n', 'replace'],
+      '        : draggedGroup ? \'[data-testid="sidebar-pinned-header"]\' : \'[data-testid="sidebar-watch-later-header"]\',\n', 'replace'],
+    [`      const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
+      dragLabelOffsetRef.current =
+        header.getBoundingClientRect().top -
+        listRect.top +
+        (draggedGroup ? 0 : labelHeight * scale);
+`, '      dragLabelOffsetRef.current = header.getBoundingClientRect().top - listRect.top;\n', 'replace'],
     ['  const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {\n',
       `  const rubatoBlocks = useRubatoSidebarSections({
     threadListRef, workingShelfEnabled, workingShelfExpanded,
+    watchLater: { count: snoozedThreads.length, expanded: snoozedShelfExpanded, toggle: toggleSnoozedShelf },
     recentThreads: scope.recent({ threads, serverConfigs, workingShelfEnabled, returnedAt: inboxReturns.returnedAt, delegatedUnderParent }),
     project: isMobile ? null : scopedProjectGroup,
     group: isMobile ? null : rubatoThreadGroup?.group ?? null,
@@ -132,18 +200,14 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
       pinned: rowsOf(pinnedThreads, "pinned"),
       active: rowsOf(activeThreads, "active"),
       working: workingThreads.length > 0 ? rowsOf(visibleWorkingThreads, "working") : null,
-      snoozed: snoozedThreads.length > 0 ? rowsOf(visibleSnoozedThreads, "snoozed") : null,
+      watchLater: rowsOf(visibleSnoozedThreads, "watchLater"),
       settled: rowsOf(renderedSettledThreads, "settled"),
       settledMore: settledShelfExpanded && hiddenSettledCount > 0,
     });
 `, 'replace'],
     ['            buildSidebarThreadMenuItems({\n',
       '            sidebarThreadMenu(thread, {\n', 'replace'],
-    ['        if (clicked.value?.startsWith("snooze:")) {\n',
-      `        if (handleCompanionAction(thread, clicked.value, () => {
-          toastManager.add({ type: "error", title: gt\`Could not update companion alerts\` });
-        })) return;
-`],
+    ...sidebarActionEdits,
     ['          case "rename":\n',
       `          case "fork":
             return forkAndNavigate(threadRef, navigateToThread);
@@ -228,13 +292,26 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
       '                          variant={section === "working" && rubatoBlocks.density === "slim" ? "slim" : rowVariant}\n', 'replace'],
     ['                          layout={rowLayout}\n',
       '                          layout={section === "working" ? workingRowLayout(rowLayout, rubatoBlocks.density) : rowLayout}\n', 'replace'],
-    ['                          snoozeSupported={serverConfigs.has(thread.environmentId)}\n',
-      '                          threadGroupsEnabled={serverConfigs.get(thread.environmentId)?.settings.threadGroupsEnabled === true}\n'],
     ['                    const from =\n',
       '                    const rubatoSpacer = sidebarSpacerMarker(sidebarListItems);\n'],
-    ['                    for (const item of sidebarListItems) {\n',
-      `                    const dock = rubatoBlocks.createDock();
+    ['                    const items: ReactNode[] = [\n                      <SidebarDraftBlock\n',
+      '                    const drafts = (\n                      <SidebarDraftBlock\n', 'replace'],
+    [`                        onDraftContextMenu={handleDraftContextMenu}
+                      />,
+                    ];
                     for (const item of sidebarListItems) {
+`,
+      `                        onDraftContextMenu={handleDraftContextMenu}
+                      />
+                    );
+                    const dock = rubatoBlocks.createDock();
+                    const items: ReactNode[] = [];
+                    let draftsPlaced = false;
+                    for (const item of sidebarListItems) {
+                      if (!draftsPlaced && item.kind === "marker" && item.marker !== "watch-later-header") {
+                        items.push(drafts);
+                        draftsPlaced = true;
+                      }
                       dock.visit(item, items.length);
 `, 'replace'],
     ['                            contextDrag={isContextDrag}\n',
@@ -266,7 +343,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `,
       '                            newThreadDestinations={() => groupDestinations(outline.group.id)}\n', 'replace'],
     ['                        case "pinned-header":\n',
-      `                        case "rubato-recent":
+      `                        case "watch-later-header":
+                        case "rubato-recent":
                         case "rubato-title":
                         case "rubato-companion-work":
                         case "rubato-settled-more":
@@ -281,8 +359,23 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
                               label={gt({ context: "sidebar section" })\`Working\`}
                               count={workingThreads.length + rubatoBlocks.leadCount}
 `, 'replace'],
-    ['                              className={cn(workingThreads.length === 0 && "mt-auto")}\n',
-      '                              className={cn(rubatoSpacer === "snoozed-header" && "mt-auto")}\n', 'replace'],
+    [`                        case "snoozed-header":
+                          items.push(
+                            <SidebarSectionHeader
+                              key="snoozed-shelf-header"
+                              marker="snoozed-header"
+                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              label={gt({ context: "sidebar section" })\`Snoozed\`}
+                              count={snoozedThreads.length}
+                              toggle={{
+                                expanded: snoozedShelfExpanded,
+                                onToggle: toggleSnoozedShelf,
+                              }}
+                            />,
+                          );
+                          break;
+`, '', 'replace'],
+    ['                            folderRow ??\n', '                            (section === "watchLater" ? "shelf:watchLater" : undefined) ??\n'],
     [`                              className={cn(
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
@@ -327,7 +420,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
                     </li>
                   ) : null}
 `,
-      `                    return dock.render(items, rubatoSpacer === "working-header");
+      `                    if (!draftsPlaced) items.push(drafts);
+                    return dock.render(items, rubatoSpacer === "working-header");
                   })()}
 `, 'replace'],
   ],
@@ -338,10 +432,6 @@ import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";
 `],
     ['import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";\n',
       'import { threadModelIcon } from "./rubatoThreadModelIcon";\n'],
-    [`import {
-  SidebarThreadHostPressureIcon,
-`,
-      'import { RubatoThreadGroupMenuButton } from "./rubatoThreadGroupScope";\n'],
     ['import { MiddleTruncate } from "../ui/middle-truncate";\n',
       'import { isDefaultBranchName } from "./rubatoDefaultBranch";\n'],
     [`  const showInstanceBadge = shouldShowInstanceBadge(
@@ -377,22 +467,7 @@ export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 export const draftSurfaceClassName = "bg-transparent hover:bg-sidebar-row-hover";
 export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground";
 `, 'replace'],
-    ['  snoozeSupported: boolean;\n',
-      `  /** Rubato: show the hover Group button when thread groups are enabled (thread-groups-edits.mjs). */
-  threadGroupsEnabled?: boolean | undefined;
-`],
-    [`  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
-  const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
-`,
-      `  const showGroupButton = canTriageThread && props.threadGroupsEnabled === true && !props.preview;
-  const rubatoRow = useRubatoThreadRow(thread, {
-    working: props.navigationParent === "shelf:working", canGroup: showGroupButton, snoozeMenuOpen,
-  });
-  const { anyRowMenuOpen } = rubatoRow;
-  const hasStatusSlotControls =
-    props.settlementSupported || showSnoozeButton || showGroupButton || hasUnsentDraft;
-  const jumpHintLabel = anyRowMenuOpen ? null : props.jumpLabel;
-`, 'replace'],
+    ...rowActionEdits,
     [`      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
@@ -439,12 +514,6 @@ export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground"
       '        return rubatoRow.summary ?? subagentsBadge;\n', 'replace'],
     ['          keepLines: props.layout.keepLines,\n',
       '          keepLines: props.layout.keepLines.length > 0 ? props.layout.keepLines : ["bottom"],\n', 'replace'],
-    ['        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);\n',
-      `        : props.settlementSupported ||
-          (variantAction !== "unsettle" && (showSnoozeButton || showGroupButton));
-`, 'replace'],
-    ['          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}\n',
-      '          disabled={isRenaming || anyRowMenuOpen || sortable?.isDragging || props.preview}\n', 'replace'],
     [`            {sortable?.isDragging ? (
               dragDestination
             ) : (
@@ -453,41 +522,8 @@ export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground"
                   "relative ml-auto flex h-6 shrink-0 items-center justify-end",
 `,
       '            {rubatoRow.slimStatus(providerIcon)}\n'],
-    [`                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
-                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
-                    // The open menu takes the row's hover, so it holds the label where hover put it.
-                    snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
-`,
-      `                      ((variantAction === "settle" && (showSnoozeButton || showGroupButton)) || outline) &&
-                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
-                    // The open menu takes the row's hover, so it holds the label where hover put it.
-                    anyRowMenuOpen && "pointer-events-none absolute right-0 opacity-0",
-`, 'replace'],
-    [`                      showSnoozeButton && "group-any-hover/sidebar-row:static",
-                      controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
-                      snoozeMenuOpen && "pointer-events-auto static opacity-100",
-                    )}
-                  >
-`,
-      `                      (showSnoozeButton || showGroupButton) && "group-any-hover/sidebar-row:static",
-                      controlsTakeRoom,
-                      (showSnoozeButton || showGroupButton) && "has-[:focus-visible]:static",
-                      anyRowMenuOpen && "pointer-events-auto static opacity-100",
-                    )}
-                  >
-                    {showGroupButton ? (
-                      <RubatoThreadGroupMenuButton {...rubatoRow.groupMenu} compact />
-                    ) : null}
-`, 'replace'],
     ['      </li>\n',
       '        {rubatoRow.lines(true)}\n'],
-    [`        card={detailsTooltip}
-        disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
-`,
-      `        card={detailsTooltip}
-        disabled={isRenaming || anyRowMenuOpen || sortable?.isDragging || props.preview}
-`, 'replace'],
     ['            titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",\n',
       '            titleGrows || rubatoRow.unfolded ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",\n', 'replace'],
     [`              {/* Left of the status slot, the pin would slide when hover swaps the
@@ -501,46 +537,6 @@ export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground"
               {/* Rubato: the pin beside the time, as on v0.1.0 (sidebar-look-edits.mjs). */}
               {pinIndicator}
 `, 'replace'],
-    [`                          snoozeMenuOpen && "absolute right-0 opacity-0",
-                        ),
-                    "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
-`,
-      `                          anyRowMenuOpen && "absolute right-0 opacity-0",
-                        ),
-                    "flex items-center self-center justify-self-end tabular-nums text-secondary-label transition-opacity",
-`, 'replace'],
-    [`                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
-                      snoozeMenuOpen && "pointer-events-auto static opacity-100",
-`,
-      `                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
-                      anyRowMenuOpen && "pointer-events-auto static opacity-100",
-`, 'replace'],
-    [`                    ) : null}
-                    {showSnoozeButton ? (
-                      <SnoozeMenuButton
-                        open={snoozeMenuOpen}
-                        onOpenChange={setSnoozeMenuOpen}
-                        onSnooze={handleSnoozePreset}
-                        timestampFormat={props.timestampFormat}
-                        environmentId={thread.environmentId}
-                        onDismissWoke={handleDismissWoke}
-                      />
-                    ) : null}
-                    {props.settlementSupported ? (
-                      <SharedTooltipTrigger
-                        side="right"
-                        render={
-                          <button
-                            type="button"
-                            aria-label={gt\`Settle thread\`}
-                            onClick={handleSettleClick}
-                            onPointerDown={handleActionPointerDown}
-                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-`,
-      `                    ) : null}
-                    {showGroupButton ? (
-                      <RubatoThreadGroupMenuButton {...rubatoRow.groupMenu} />
-`],
     [`        </div>
       </ThreadHoverCardTrigger>
 `,

@@ -1,6 +1,6 @@
 // The sidebar's sections in the user's order (sidebar-blocks-edits.mjs). The
-// thread list is five blocks: Recent (all projects), the narrowed project's
-// threads (its title, pins and inbox), Working, Snoozed and Settled. Dragging a
+// thread list is a fixed Watch Later drawer followed by four movable blocks: Recent (all projects), the narrowed project's
+// threads (its title, pins and inbox), Working and Settled. Dragging a
 // block's header moves the block (RubatoSidebarBlockDrag.tsx); the order is a
 // client setting, so each device keeps its own.
 //
@@ -10,14 +10,13 @@
 // gap opens whatever order the blocks are in. Pure functions only.
 import type { SidebarListItem, SidebarListMarker, SidebarSection } from "../Sidebar.logic";
 
-export type RubatoSidebarBlock = "recent" | "threads" | "working" | "snoozed" | "settled";
+export type RubatoSidebarBlock = "recent" | "threads" | "working" | "settled";
 
 /** The order before the user moves anything: everything across projects first, then this project. */
 export const DEFAULT_SIDEBAR_BLOCK_ORDER: readonly RubatoSidebarBlock[] = [
   "recent",
   "threads",
   "working",
-  "snoozed",
   "settled",
 ];
 
@@ -79,8 +78,6 @@ export function blockOfMarker(marker: SidebarListMarker): RubatoSidebarBlock | n
       return "threads";
     case "working-header":
       return "working";
-    case "snoozed-header":
-      return "snoozed";
     case "settled-header":
       return "settled";
     default:
@@ -137,12 +134,14 @@ export function buildSidebarBlockItems(input: {
    * with the shelf open, "folded" with it closed, null when none runs. Any keeps the shelf.
    */
   readonly companions?: "shown" | "folded" | null;
-  readonly snoozed: readonly SidebarListItem[] | null;
+  readonly watchLater: readonly SidebarListItem[];
   readonly settled: readonly SidebarListItem[];
   readonly settledMore: boolean;
 }): SidebarListItem[] {
   const items: SidebarListItem[] = [];
   const marker = (name: SidebarListMarker) => items.push({ kind: "marker", marker: name });
+  marker("watch-later-header");
+  items.push(...input.watchLater);
   for (const block of input.order) {
     switch (block) {
       case "recent":
@@ -163,12 +162,6 @@ export function buildSidebarBlockItems(input: {
           if (input.companions === "shown") marker("rubato-companion-work");
         }
         break;
-      case "snoozed":
-        if (input.snoozed !== null) {
-          marker("snoozed-header");
-          items.push(...input.snoozed);
-        }
-        break;
       case "settled":
         marker("settled-header");
         marker("settled-placeholder");
@@ -183,6 +176,7 @@ export function buildSidebarBlockItems(input: {
 /** The section a marker starts, null for Recent (no thread lands there), undefined when it starts none. */
 function sectionOpenedBy(marker: SidebarListMarker): SidebarSection | null | undefined {
   switch (marker) {
+    case "watch-later-header":
     case "rubato-recent":
       return null;
     // The title heads the pins: a gap between the two is the top of the pins.
@@ -193,8 +187,6 @@ function sectionOpenedBy(marker: SidebarListMarker): SidebarSection | null | und
       return "active";
     case "working-header":
       return "working";
-    case "snoozed-header":
-      return "snoozed";
     case "settled-header":
       return "settled";
     default:
@@ -314,12 +306,13 @@ export function emitSidebarBlocks(
     readonly marker: (marker: SidebarListMarker) => void;
     readonly threads: () => void;
     readonly working: () => void;
-    readonly snoozed: () => void;
+    readonly watchLater: () => void;
     readonly settled: () => void;
   },
 ): void {
   const has = (marker: SidebarListMarker) =>
     items.some((item) => item.kind === "marker" && item.marker === marker);
+  if (has("watch-later-header")) emit.watchLater();
   for (const head of sidebarBlockHeads(items)) {
     switch (head.block) {
       case "recent":
@@ -331,9 +324,6 @@ export function emitSidebarBlocks(
         break;
       case "working":
         emit.working();
-        break;
-      case "snoozed":
-        emit.snoozed();
         break;
       case "settled":
         emit.settled();
@@ -366,6 +356,29 @@ export const SIDEBAR_BLOCK_HEAD_TEST_IDS: ReadonlyArray<readonly [string, Rubato
   ["sidebar-rubato-title", "threads"],
   ["sidebar-pinned-header", "threads"],
   ["sidebar-working-header", "working"],
-  ["sidebar-snoozed-header", "snoozed"],
   ["sidebar-settled-header", "settled"],
 ];
+
+/** Hit-test the drawer independently of dnd-kit's nearest sortable gap. The lifted
+ * row can cover the header, and a collapsed drawer has no row to land on. */
+export function watchLaterDrop(
+  list: HTMLElement | null,
+  point: { x: number; y: number },
+  source: SidebarSection | undefined,
+  folders: boolean,
+): boolean | null {
+  if (!list || !source) return null;
+  const header = list.querySelector<HTMLElement>('[data-testid="sidebar-watch-later-header"]');
+  if (!header) return null;
+  const bounds = header.getBoundingClientRect();
+  if (point.x < bounds.left || point.x > bounds.right || point.y < bounds.top) return null;
+  // The next marker or draft is stationary even while the last saved row is lifted.
+  let next = header.nextElementSibling;
+  while (next?.matches('[data-sidebar-section="watchLater"]')) next = next.nextElementSibling;
+  const bottom = next?.getBoundingClientRect().top ?? bounds.bottom;
+  if (point.y < bottom) return true;
+  // In folder mode there are no sortable inbox slots. Dropping back on the list
+  // removes the bookmark; project folder moves still get first refusal.
+  if (folders && source === "watchLater" && point.y <= list.getBoundingClientRect().bottom) return false;
+  return null;
+}

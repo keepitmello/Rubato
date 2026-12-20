@@ -12,7 +12,7 @@
 // - Settled rows fade their text to 70% gray at rest; the open and selected rows have no
 //   light-theme rim.
 // - Shelf headers read "Settled (4)" while folded and "Settled" open, with the rule running to
-//   a chevron that points up while folded; Snoozed is blue (T3 v0.1.11: a trailing count, no
+//   a chevron that points up while folded (T3 v0.1.11: a trailing count, no
 //   rule, a sideways chevron, all muted). The header component's tones are v0.1.0's.
 // - The undo notice is a card above the footer (RubatoThreadUndoNotice.tsx), and the footer
 //   pads 4px below as above.
@@ -35,27 +35,13 @@ export const sidebarLookOverlays = [
 
 export const sidebarLookEdits = {
   'apps/web/src/components/sidebar/SidebarListMarkers.tsx': [
-    ['        tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}\n',
-      [
-        '        tone={',
-        '          props.isDropTarget',
-        '            ? "accent"',
-        '            : props.dragging',
-        '              ? "emphasized"',
-        '              : shelf === "snoozed"',
-        '                ? "info"',
-        '                : "muted"',
-        '        }',
-        '',
-      ].join('\n'),
-      'replace'],
     ['        accessory={<span className="font-normal tabular-nums">{props.count}</span>}\n      >\n        {props.label}\n',
       '      >\n        {props.toggle.expanded ? props.label : `${props.label} (${props.count})`}\n',
       'replace'],
   ],
   'apps/web/src/components/ui/collapsible-section-header.tsx': [
     ['  muted: { label: "text-sidebar-muted-foreground", line: "bg-sidebar-border/50" },\n',
-      '  muted: { label: "text-sidebar-muted-foreground/60", line: "bg-sidebar-border/60" },\n  info: { label: "text-blue-600 dark:text-blue-400", line: "bg-blue-500/20 dark:bg-blue-400/15" },\n',
+      '  muted: { label: "text-sidebar-muted-foreground/60", line: "bg-sidebar-border/60" },\n',
       'replace'],
     ['!expanded && "-rotate-90")}', '!expanded && "rotate-180")}', 'replace'],
   ],

@@ -48,10 +48,8 @@ test('a folded shelf header reads "Settled (4)" with v0.1.0 tones and an upward 
   const markers = await applied('apps/web/src/components/sidebar/SidebarListMarkers.tsx');
   assert.match(markers, /\{props\.toggle\.expanded \? props\.label : `\$\{props\.label\} \(\$\{props\.count\}\)`\}/);
   assert.doesNotMatch(markers, /accessory=\{<span className="font-normal tabular-nums">\{props\.count\}/);
-  assert.match(markers, /shelf === "snoozed"\n\s+\? "info"/);
   const header = await applied('apps/web/src/components/ui/collapsible-section-header.tsx');
   assert.match(header, /muted: \{ label: "text-sidebar-muted-foreground\/60", line: "bg-sidebar-border\/60" \}/);
-  assert.match(header, /info: \{ label: "text-blue-600 dark:text-blue-400"/);
   assert.match(header, /!expanded && "rotate-180"/);
 });
 
