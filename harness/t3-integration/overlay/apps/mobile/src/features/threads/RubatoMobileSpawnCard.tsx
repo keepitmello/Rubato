@@ -13,7 +13,7 @@ import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { View } from "react-native";
 
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useProject, useThreadShell } from "../../state/entities";
@@ -197,22 +197,22 @@ export function RubatoMobileSpawnRow({ spawn, onOpen }: {
         onOpen?.();
       }}
     >
-      <WorkLogIconSlot>
-        {spawn.kind === "agent" ? (
+      {spawn.kind === "agent" ? (
+        <WorkLogIconSlot>
           <AgentModelMark
             model={spawn.model}
             dotColor={dotColor}
             surfaceColor={theme["--color-card"]}
             size={16}
           />
-        ) : (
-          <SymbolView
-            name="robot"
-            size={15}
-            tintColor={theme["--color-foreground-muted"]}
-          />
-        )}
-      </WorkLogIconSlot>
+        </WorkLogIconSlot>
+      ) : (
+        <View className="min-w-6 max-w-[76px] shrink-0 flex-row flex-wrap items-center justify-center gap-1">
+          {spawn.memberModels.map((model, index) => (
+            <ProviderIcon key={index} provider="rubato-pi" model={model} size={16} />
+          ))}
+        </View>
+      )}
       <View className="min-w-0 flex-1">
         <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
           {spawn.title}

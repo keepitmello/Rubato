@@ -50,8 +50,10 @@ describe("rubatoMobileSpawnModel", () => {
     expect(cards).toHaveLength(1);
     expect(resolveNativeMobileTeam({
       teams: [{ teamRunId: "call", name: "Design", members: ["st_owner"] }],
-      agents: [{ taskId: "st_owner", status: "running" }],
-    }, cards[0]!)).toMatchObject({ kind: "team", title: "Design", workingMemberCount: 1 });
+      agents: [{ taskId: "st_owner", status: "running", model: "openai-codex/gpt-6.3-astra" }],
+    }, cards[0]!)).toMatchObject({
+      kind: "team", title: "Design", workingMemberCount: 1, memberModels: ["openai-codex/gpt-6.3-astra"],
+    });
   });
 
   it.each(["mcp_rubato_session_team_create", "mcp_rubato_companion_team_create"])(
@@ -79,6 +81,24 @@ describe("rubatoMobileSpawnModel", () => {
     expect(resolveNativeMobileTeam(state, item("direct"))).toBeNull();
     expect(resolveNativeMobileTeam(state, item("a"))).toMatchObject({ title: "Design", memberCount: 2 });
     expect(resolveNativeMobileTeam(state, item("b"))).toBe("covered");
+  });
+
+  it("keeps one logo per member in team order, from launch through live model changes", () => {
+    const models = ["openai-codex/gpt-6.3-astra", "agy/gemini-4-neon", "openai-codex/gpt-6.3-astra"];
+    const launch = makeToolItem("mcp_rubato_session_team_create", {
+      input: { inline_spec: { members: models.map((model) => ({ model })) } },
+    });
+    expect(resolveRubatoMobileSpawn(null, launch)).toMatchObject({ memberModels: models });
+    const team = { teamRunId: "team", spawnToolCallId: "call-1", members: ["a", "b", "c"] };
+    const agents = [
+      { taskId: "b", model: models[1]! }, { taskId: "unrelated", model: "other" },
+      { taskId: "c", model: models[2]! }, { taskId: "a", model: models[0]! },
+    ];
+    expect(resolveRubatoMobileSpawn({ teams: [team], agents }, launch)).toMatchObject({ memberModels: models });
+    agents[0]!.model = "anthropic/claude";
+    expect(resolveRubatoMobileSpawn({ teams: [team], agents }, launch)).toMatchObject({
+      memberModels: [models[0], "anthropic/claude", models[2]],
+    });
   });
 
   it("recognizes native and AGY MCP Agent/task/team_create tool names across rubato servers", () => {
