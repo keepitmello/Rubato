@@ -1,6 +1,4 @@
-// Rubato: inline card in mobile ThreadFeed for Agent / task / team_create dynamic_tool calls
-// (AGY ACP and native), matching ThreadSubagentGroup's native row grammar and opening the live
-// agent conversation or thread Agents sheet on tap.
+// AGY tool calls and Pi's native member groups share one inline card.
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
@@ -29,7 +27,7 @@ import {
   type RubatoMobileSpawnCardModel,
   type RubatoMobileSpawnStatus,
 } from "./rubatoMobileSpawnModel";
-import { useRubatoThreadSessionState } from "./rubatoThreadAgents";
+import { usePublishedThreadAgents } from "./rubatoThreadAgents";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import type { SubagentRowTone } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
@@ -118,7 +116,6 @@ export function RubatoMobileSpawnCard(props: {
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
   const navigation = useNavigation();
-  const theme = useUniwindTheme();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const shell = useThreadShell(ref);
   const detailWorktree = useThreadWorktreePath(ref);
@@ -141,26 +138,17 @@ export function RubatoMobileSpawnCard(props: {
   const item =
     fetchedItem?.type === props.projectedItem.item.type ? fetchedItem : props.projectedItem.item;
 
-  const sessionState = useRubatoThreadSessionState({
+  const sessionState = usePublishedThreadAgents({
     environmentId: props.environmentId,
     threadId: props.threadId,
   });
   const spawn = useMemo(() => resolveRubatoMobileSpawn(sessionState, item), [sessionState, item]);
   if (!spawn) return null;
 
-  const tone = statusTone(spawn.status);
-  const label = statusLabel(spawn.status);
-  const dotColor = spawn.failed
-    ? theme["--color-danger"]
-    : spawn.working
-      ? theme["--color-primary"]
-      : theme["--color-foreground-muted"];
   const canOpen =
     (spawn.kind === "agent" && spawn.taskId !== null) || props.onOpenAgents !== undefined;
 
   const handlePress = () => {
-    if (!canOpen) return;
-    void Haptics.selectionAsync();
     if (spawn.kind === "agent" && spawn.taskId !== null) {
       navigation.dispatch(
         StackActions.push("RubatoAgentConversation", {
@@ -178,58 +166,77 @@ export function RubatoMobileSpawnCard(props: {
     props.onOpenAgents?.();
   };
 
-  const subtitle = spawn.kind === "team" ? teamSummaryText(spawn) : spawn.doing;
-
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
-      <WorkLogPressable
-        accessible
-        accessibilityRole={canOpen ? "button" : undefined}
-        accessibilityLabel={`${spawn.title}, ${label}`}
-        disabled={!canOpen}
-        onPress={handlePress}
-      >
-        <WorkLogIconSlot>
-          {spawn.kind === "agent" ? (
-            <AgentModelMark
-              model={spawn.model}
-              dotColor={dotColor}
-              surfaceColor={theme["--color-card"]}
-              size={16}
-            />
-          ) : (
-            <SymbolView
-              name="robot"
-              size={15}
-              tintColor={theme["--color-foreground-muted"]}
-            />
-          )}
-        </WorkLogIconSlot>
-        <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
-            {spawn.title}
-          </Text>
-          {subtitle ? (
-            <Text
-              numberOfLines={1}
-              className={
-                spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"
-              }
-            >
-              {subtitle}
-            </Text>
-          ) : null}
-        </View>
-        <SpawnElapsed
-          working={spawn.working}
-          startedAt={spawn.startedAt}
-          completedAt={spawn.completedAt}
-        />
-        <Text className={spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"}>
-          {label}
-        </Text>
-        <SubagentStatusDot tone={tone} placement="sheet" />
-      </WorkLogPressable>
+      <RubatoMobileSpawnRow spawn={spawn} onOpen={canOpen ? handlePress : undefined} />
     </WorkLogBlock>
+  );
+}
+
+export function RubatoMobileSpawnRow({ spawn, onOpen }: {
+  readonly spawn: RubatoMobileSpawnCardModel;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const theme = useUniwindTheme();
+  const tone = statusTone(spawn.status);
+  const label = statusLabel(spawn.status);
+  const dotColor = spawn.failed
+    ? theme["--color-danger"]
+    : spawn.working
+      ? theme["--color-primary"]
+      : theme["--color-foreground-muted"];
+  const subtitle = spawn.kind === "team" ? teamSummaryText(spawn) : spawn.doing;
+  return (
+    <WorkLogPressable
+      accessible
+      accessibilityRole={onOpen ? "button" : undefined}
+      accessibilityLabel={`${spawn.title}, ${label}`}
+      disabled={!onOpen}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onOpen?.();
+      }}
+    >
+      <WorkLogIconSlot>
+        {spawn.kind === "agent" ? (
+          <AgentModelMark
+            model={spawn.model}
+            dotColor={dotColor}
+            surfaceColor={theme["--color-card"]}
+            size={16}
+          />
+        ) : (
+          <SymbolView
+            name="robot"
+            size={15}
+            tintColor={theme["--color-foreground-muted"]}
+          />
+        )}
+      </WorkLogIconSlot>
+      <View className="min-w-0 flex-1">
+        <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
+          {spawn.title}
+        </Text>
+        {subtitle ? (
+          <Text
+            numberOfLines={1}
+            className={
+              spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"
+            }
+          >
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <SpawnElapsed
+        working={spawn.working}
+        startedAt={spawn.startedAt}
+        completedAt={spawn.completedAt}
+      />
+      <Text className={spawn.failed ? "text-xs text-danger" : "text-xs text-foreground-muted"}>
+        {label}
+      </Text>
+      <SubagentStatusDot tone={tone} placement="sheet" />
+    </WorkLogPressable>
   );
 }

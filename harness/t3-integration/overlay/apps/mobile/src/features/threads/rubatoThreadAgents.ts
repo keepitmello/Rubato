@@ -56,17 +56,22 @@ function publish(key: string, next: RubatoMobileSessionState) {
   if (set) for (const listener of set) listener();
 }
 
+/** Card rows observe the thread screen's poll; they never start one per member. */
+export function usePublishedThreadAgents(target: ThreadTarget | null): RubatoMobileSessionState | null {
+  const key = target ? keyOf(target) : null;
+  return useSyncExternalStore(
+    (listener) => (key ? subscribe(key, listener) : () => {}),
+    () => (key ? (cache.get(key) ?? null) : null),
+    () => null,
+  );
+}
+
 export function useRubatoThreadSessionState(target: ThreadTarget | null): RubatoMobileSessionState | null {
   const appActive = useAppActive();
   const key = target ? keyOf(target) : null;
   const environmentId = target?.environmentId ?? null;
   const threadId = target?.threadId ?? null;
-
-  const state = useSyncExternalStore(
-    (listener) => (key ? subscribe(key, listener) : () => {}),
-    () => (key ? (cache.get(key) ?? null) : null),
-    () => null,
-  );
+  const state = usePublishedThreadAgents(target);
 
   useEffect(() => {
     if (!appActive || !key || !environmentId || !threadId) return;

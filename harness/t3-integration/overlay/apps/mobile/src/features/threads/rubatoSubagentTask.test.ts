@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildThreadFeed, deriveThreadFeedPresentation } from "@t3tools/client-runtime/work-log/thread-feed";
 import { agentTurnItems } from "@t3tools/shared/rubatoAgentTranscript";
 
-import { rubatoSubagentTaskId } from "./rubatoSubagentTask";
+import { rubatoSubagentTaskId } from "@t3tools/shared/rubatoSubagentTask";
 
 describe("rubatoSubagentTaskId", () => {
   it("reads the task id the provider-pi adapter puts on a Rubato agent's card", () => {
