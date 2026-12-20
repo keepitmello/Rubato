@@ -28,7 +28,7 @@ Never write tool-call logs, intermediate attempts, commit hashes, exact counts, 
 | A judgement whose answer you would **overwrite** if it changed | `decisions/<question>.md` |
 | A fact you **look up** and update but never reverse | `reference/<topic>.md` |
 | A repeatable procedure | `skills/<name>/SKILL.md` |
-| A standing model or effort preference, seat/task rule, or model comparison | `agent_allocation_note` (find via `tool_search`), not memory files |
+| A standing model or effort preference, role/task rule, or model comparison | `agent_allocation_note` (find via `tool_search`), not memory files |
 | A durable fact or preference about the user | Leave passive observations for the dream; when the user explicitly asks to save or update shared user memory now, write it with `memory` / `memory_apply_patch` using `scope: "user"` (read-modify-write via `memory_search` with `scope: "user"` first) |
 | Ephemeral state or speculation | Nowhere |
 
@@ -66,7 +66,7 @@ A record comes back as guidance to an agent in the middle of a task, so it is wr
 
 ## Language
 
-Write memory in English, whatever language the session used: every role searches in English, and English costs fewer tokens on every read. The user's own words stay verbatim in their original language: the `## Symptom` text, and any quoted request, correction or constraint (in quotation marks or a `>` block). Never translate, trim or reword a quote; write the English around it. Words Rubato uses in Korean with a fixed meaning: 사고 = thinking when it is a model's reasoning (사고 블록, 사고 설정, 사고량) and an incident or failure otherwise (입금 미반영 사고, 막아야 할 사고 목록 = the list of failure scenarios to prevent), 꿈 = dream (the memory maintenance run), 기억 = memory, 의도/인텐트 = intent, 서브에이전트 = subagent, 팀원 = teammate, 센파이 = Senpi, 파이 = pi, 루바토 = Rubato.
+Write memory in English, whatever language the session used: every role searches in English, and English costs fewer tokens on every read. Keep the user's own words verbatim in their original language: `## Symptom` and any quoted request, correction or constraint (in quotation marks or a `>` block). Never translate, trim or reword a quote; write the English around it. Korean terms with fixed Rubato meanings to watch when translating: 사고 = thinking for model reasoning (사고 블록, 사고 설정, 사고량) and an incident/failure otherwise (막아야 할 사고 목록 = failure scenarios to prevent); 꿈 = dream (memory maintenance run); 센파이 = Senpi.
 
 ## Current answer only
 
@@ -89,6 +89,6 @@ When a thread of work closes, not every turn: per-turn writes splinter one episo
 
 ## Commands
 
-- `memory_search` in Rubato, `msearch "<query>"` from a shell elsewhere: search this project's memory together with the shared memory about the user; scope `user` (`-u`) searches only the user's, `all` (`-a`) every store. Query in English, the language the records are written in, with short anchors (a component, an error, a decision). A raw error or the user's own words also match, because `## Symptom` keeps them verbatim.
-- `memory` and `memory_apply_patch`: how a session writes memory (`scope: "project"` by default; pass `scope: "user"` only when the user explicitly asks to save or update shared user memory). Each change is committed with the `reason` you give, which is what `git log` shows later. Load them with `tool_search` when they are not active. A file written with a shell or a file tool is committed by the next writer under a generic message, so its reason is lost.
-- `rubato dream [<store>]`: show status, or run the named store now. The dream reads the sessions, not the code: it files closed judgements into the closest record, passes user observations with their task context to the shared curator, and moves records unused for 60 days to `archive/` unless they change a future decision (`rubato dream --restore` brings one back). `rubato dream --cleanup <store>` rewrites records that break this standard for review before `--land`. `rubato dream --user` reviews the shared records from their evidence. See `harness/README.md` for scheduling, the landing gate and the one-time English migration.
+- **Search**: `memory_search` in Rubato (`msearch "<query>"` from a shell). Query in English with short anchors; raw errors and verbatim user quotes match through `## Symptom`.
+- **Write**: use `memory` / `memory_apply_patch` (load via `tool_search` if inactive) so each change commits with your `reason`. Writing directly with a shell or file tool loses that reason under a generic commit message.
+- **Dream maintenance**: run `rubato dream [<store>]` to inspect or trigger maintenance; see `harness/README.md` for flags (`--restore`, `--cleanup`, `--user`), scheduling and the landing gate.
