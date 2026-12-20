@@ -66,13 +66,13 @@ export function createContextNotesTools(getController, T, notesActive = historyN
     ["notes_search_contents", "작업 노트 검색", "Search note lines by case-sensitive literal substring. Read matching files for details.",
       { query: T.String({ minLength: 1, maxLength: 2000 }), path_prefix: optional(str()),
         max_files: int(50), max_matches_per_file: int(50), recent_file_first: flag(), after_path: optional(str()) }, (c, p) => c.store.noteSearch(p)],
-    ["notes_write_file", "작업 노트 저장", "Create or replace a working note. Save goal, decisions, failed approaches, progress, next steps and original window/item references. Maximum 1,000,000 UTF-8 bytes per note.",
+    ["notes_write_file", "작업 노트 저장", "Create or replace a working note (save to now.md for a new_context checkpoint; other paths are reference material). Save goal, decisions, failed approaches, progress, next steps and original window/item references. Maximum 1,000,000 UTF-8 bytes per note.",
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { operationId: id, signal }), "sequential"],
     ["notes_append_to_file", "작업 노트에 추가", "Append exactly the supplied text, without an automatic newline. Note writes persist independently of the active context.",
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { append: true, operationId: id, signal }), "sequential"],
-    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing. First save a current working note. Transition happens at the completed tool-round boundary; no environment reset and no new session.",
+    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing. First save a current checkpoint to now.md. Transition happens at the completed tool-round boundary; no environment reset and no new session.",
       {}, (c, _p, ctx, _id, signal) => c.requestWindow(ctx, signal), "sequential"],
-    ["get_context_remaining", "남은 문맥 확인", "Get the experimental input budget, current estimate and window IDs. Save a checkpoint before the budget is exhausted.",
+    ["get_context_remaining", "남은 문맥 확인", "Get the input budget, current estimate and window IDs. Save a checkpoint to now.md before the budget is exhausted.",
       {}, (c) => ({ ...c.usage(), window: c.window, mode: "history-notes" })],
   ];
   return definitions.map(([name, label, description, properties, action, executionMode = "parallel"]) => ({
