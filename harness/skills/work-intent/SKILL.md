@@ -69,25 +69,14 @@ consequence; interrupt before it only in the narrow case [alignment](references/
 describes. Outcome-blocking choices stay open until the human resolves them or
 explicitly delegates a bounded choice. Local methods inside accepted scope stay autonomous.
 
-Wait for **explicit confirmation before activating an intent or forming a team**, in
-Pi and Codex alike. The originating request is the intent's source, not its approval;
-approval is the user's reply to the message that showed your reading. A reply approving
-the concrete combined proposal, including its named recommendation, covers both intent
-and roster; a generic earlier "implement it", silence, unrelated assent, or approval of
-only one part does not. Keep a new proposal in draft until accepted. An already active
-intent stays active when unchanged; its acceptance alone does not approve a newly proposed
-roster. Cite the actual human instruction/review, the proposal message, and the intent
-revision it covered. Store roster acceptance with the existing mission, never as another
-intent record.
+Wait for **explicit confirmation before activating an intent or forming a team**. The originating request is the source, not approval; keep new proposals in draft until the user replies to your concrete proposal:
 
-When the user accepts with a clear correction or chooses an offered alternative, apply
-exactly that change and record their reply as its authority; do not demand a ceremonial
-second yes. If the correction changes a still-unsettled material roster, commitment or
-outcome, or the reply leaves a new material cost/role/scope implication uncovered,
-clarify only that delta before dependent work. Partial approval preserves what
-was accepted; ask only for the missing decision, not the whole interview again.
-Intent/roster confirmation preserves independent frame, model, budget, delivery and
-runtime permissions.
+- **Clear approval of the combined proposal:** covers both intent and roster—activate (citing the proposal message, user reply and revision) and proceed. Store roster acceptance with the mission, never as a second intent record.
+- **Approval with a clear correction or chosen alternative:** apply that exact change, cite the user's reply as authority, and proceed—do not demand a ceremonial second yes.
+- **Partial approval or new material implication (unsettled roster, cost, scope or outcome):** keep what was accepted and clarify only the missing delta before dependent work.
+- **Not approval:** an earlier generic "implement it", silence, unrelated assent, or an already active intent by itself (unchanged active intent stays active, but still needs approval for a newly proposed roster).
+
+Intent/roster confirmation does not waive independent frame, model, budget, delivery or runtime permissions.
 
 ## Carry one reference through the work
 
