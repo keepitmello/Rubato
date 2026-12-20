@@ -12,7 +12,7 @@ export function watchLaterCopy(locale: string) {
   const ko = locale.startsWith("ko");
   return (key: typeof labels[number] | "Unsave") => {
     if (!ko) return key;
-    if (key === "Unsave") return "해제";
+    if (key === "Unsave") return "꺼내기";
     return dictionary.exact[key];
   };
 }

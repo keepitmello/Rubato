@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { mobileEdits } from '../mobile/index.mjs';
 import { sidebarLookEdits } from '../sidebar-look-edits.mjs';
 
@@ -54,9 +56,45 @@ test('six flat long-press actions and two safe swipe targets', options, () => {
   assert.deepEqual([...menu.matchAll(/id: "([^"]+)"/g)].map((match) => match[1]),
     ['settle', 'watch-later', 'pin', 'select', 'rename', 'archive']);
   assert.doesNotMatch(menu, /subactions|delete/);
-  assert.match(source, /primaryAction = canSave \? laterAction : settleAction/);
-  assert.match(source, /secondaryAction = canSave \? settleAction : null/);
+  assert.match(source, /fullSwipeAction="primary"[\s\S]*primaryAction=\{primaryAction\}\s+secondaryAction=\{secondaryAction\}/);
   assert.doesNotMatch(source, /<CustomSnoozeSheet|onDelete=\{handleDelete\}|resolveThreadSwipeButtons/);
+});
+
+test('full swipe settles active and saved rows; the second button saves or restores', options, () => {
+  const source = applied('threads/thread-list-items.tsx').split('export const ThreadListRow =')[1];
+  // Exercise the applied handlers without mounting the native menu or gesture recognizer.
+  const handlers = stripTypeScriptTypes(source.slice(source.indexOf('const saved ='), source.indexOf('const swipeAccessibilityHint =')));
+  for (const [variant, watchLater, settlementSupported, first, second] of [
+    ['card', false, true, 'Settle', 'Later'],
+    ['folder', true, true, 'Settle', 'Unsave'],
+    ['slim', false, true, 'Unsettle', 'Later'],
+    ['folder', true, false, 'Unsave', undefined],
+  ]) {
+    const calls = [];
+    const thread = { watchLater, title: 'sample' };
+    const [primary, secondary] = runInNewContext(handlers + '\n[primaryAction, secondaryAction]', {
+      thread, props: { settlementSupported }, variant, inFolder: variant === 'folder',
+      snoozedRow: false, copy: key => key, canOperateThread: true, threadCanArchive: () => true,
+      onSettleThread: row => calls.push(['Settle', row]),
+      onUnsettleThread: row => calls.push(['Unsettle', row]),
+      onWatchLater: ([row], save) => calls.push([save ? 'Later' : 'Unsave', row]),
+    });
+    assert.deepEqual([primary.label, secondary?.label], [first, second]);
+    primary.onPress();
+    secondary?.onPress();
+    assert.deepEqual(calls, [first, second].filter(Boolean).map(label => [label, thread]));
+  }
+});
+
+test('the single-line folder surface draws the native rail and ends the drawer before pins', options, () => {
+  const source = applied('threads/thread-list-items.tsx');
+  assert.match(source, /const savedChild = saved && inFolder/);
+  assert.match(source, /style=\{slimStyle\}\s*>\s*\{savedChild \? \(\s*<ThreadGroupRail end=\{props.groupEnd === true\}/);
+  assert.match(source, /savedChild \? "text-\[15px\]"[\s\S]*?numberOfLines=\{1\}/);
+  assert.match(source, /savedChild && props.groupEnd \? "mb-2"/);
+  for (const file of ['home/HomeScreen.tsx', 'threads/ThreadNavigationSidebar.tsx']) {
+    assert.match(applied(file), /variant=\{item.item.variant\}[\s\S]*?groupEnd=\{item.item.groupEnd\}/);
+  }
 });
 
 test('multi-select keeps both directions for mixed sets and never offers delete', options, () => {

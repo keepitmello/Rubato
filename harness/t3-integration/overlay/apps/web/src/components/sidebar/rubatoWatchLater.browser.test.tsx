@@ -83,6 +83,8 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
   const active = row("active", "제미나이 쿼터 조사", 12);
   vi.mocked(useQuietThreadShells).mockReturnValue([
     { ...row("later", "스크롤 속도 맞추기", 40), watchLater: true },
+    { ...row("later2", "모바일에서 긴 대화 제목이 한 줄에 들어오는지 확인하기", 50), watchLater: true },
+    { ...row("later3", "테마 색상 비교", 55), watchLater: true },
     { ...row("pinned", "모바일 알림 실험", 20), pinnedAt: at(20) },
     active,
     { ...row("working", "사이드바 스레드 UX 재구성", 4), runtime: {
@@ -99,7 +101,7 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
     </SidebarProvider>, { locale: "ko" },
   );
   const drawer = screen.getByTestId("sidebar-watch-later-toggle");
-  await expect.element(drawer).toHaveTextContent("나중에 보기 (1)");
+  await expect.element(drawer).toHaveTextContent("나중에 보기 (3)");
   await expect.element(drawer).toHaveAttribute("aria-expanded", "false");
   const pin = screen.getByText("모바일 알림 실험").first();
   await expect.element(pin).toBeVisible();
@@ -136,7 +138,45 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
     await userEvent.hover(drawer);
   }
   await userEvent.click(drawer);
-  await expect.element(screen.getByText("스크롤 속도 맞추기").first()).toBeVisible();
+  const savedTitle = screen.getByText("스크롤 속도 맞추기").first();
+  await expect.element(savedTitle).toBeVisible();
+  const children = Array.from(screen.container.querySelectorAll('[data-sidebar-section="watchLater"]'));
+  expect(children).toHaveLength(3);
+  const activeRow = title.element().closest("[data-sidebar-row]")!.getBoundingClientRect();
+  for (const [index, child] of children.entries()) {
+    const surface = child.querySelector('[data-testid="sidebar-row-outline"]')!;
+    const box = surface.getBoundingClientRect();
+    expect(box.left).toBeGreaterThan(activeRow.left);
+    expect(box.height).toBeLessThan(activeRow.height);
+    expect(box.height).toBeLessThanOrEqual(36);
+    const rail = child.querySelector(":scope > span[aria-hidden]")!;
+    expect(rail.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(rail.children).toHaveLength(index === children.length - 1 ? 1 : 2);
+  }
+  expect(pin.element().closest("[data-thread-item]")!.getBoundingClientRect().top -
+    children.at(-1)!.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(8);
+  for (const mode of ["light", "dark"] as const) {
+    root.classList.toggle("dark", mode === "dark");
+    applyThemePalette("ocean", mode);
+    await userEvent.hover(savedTitle);
+    const quick = savedTitle.element().closest("[data-thread-item]")!
+      .querySelector("[data-rubato-thread-actions]")!;
+    await vi.waitFor(() => expect(getComputedStyle(quick).opacity).toBe("1"));
+    expect(Array.from(quick.querySelectorAll("button"), (button) => button.getAttribute("aria-label")))
+      .toEqual(["나중에 보기 해제", "정리"]);
+    if (import.meta.env.VITE_RUBATO_SCREENSHOTS) {
+      await document.fonts.ready;
+      await page.screenshot({ path: `rubato-expanded-${mode}.png` });
+    }
+  }
+  await userEvent.click(savedTitle, { button: "right" });
+  await expect.element(page.getByRole("menuitem", { name: "나중에 보기 해제" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.dblClick(savedTitle);
+  await vi.waitFor(() => expect(
+    Array.from(screen.container.querySelectorAll("input"), (field) => field.value),
+  ).toContain("스크롤 속도 맞추기"));
+  await userEvent.keyboard("{Escape}");
   await userEvent.click(drawer);
   await userEvent.dblClick(title);
   await vi.waitFor(() => expect(

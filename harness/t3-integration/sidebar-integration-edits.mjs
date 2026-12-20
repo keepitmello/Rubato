@@ -288,6 +288,13 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
       '                  onPointerDownCapture={rubatoBlocks.onPointerDownCapture}\n'],
     ['                  role="presentation"\n',
       '                  data-rubato-section="cards"\n'],
+    ['                      const rowVariant = outline\n',
+      '                      const rowVariant = section === "watchLater" || outline\n', 'replace'],
+    ['                            outline?.collapsed === true || outline?.members.at(-1) === thread\n',
+      `                            section === "watchLater"
+                              ? visibleSnoozedThreads.at(-1) === thread
+                              : outline?.collapsed === true || outline?.members.at(-1) === thread
+`, 'replace'],
     ['                          variant={rowVariant}\n',
       '                          variant={section === "working" && rubatoBlocks.density === "slim" ? "slim" : rowVariant}\n', 'replace'],
     ['                          layout={rowLayout}\n',
@@ -426,6 +433,15 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `, 'replace'],
   ],
   'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
+    [`    const multiline = variant === "folder-multiline" || outline;
+    const inFolder = variant === "folder" || multiline;
+`,
+      `    const savedChild = props.section === "watchLater";
+    const multiline = variant === "folder-multiline" || (outline && !savedChild);
+    const inFolder = variant === "folder" || multiline || outline;
+`, 'replace'],
+    ['          outline && "relative",\n',
+      '          savedChild && props.lastInGroup && "mb-2",\n'],
     ['import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";\n',
       `import { useRubatoThreadRow } from "./useRubatoThreadRow";
 import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";

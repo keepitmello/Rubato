@@ -280,7 +280,7 @@ export const sidebarLookEdits = {
       [
         '            <Text',
         '              className={cn(',
-        '                "text-base",',
+        '                savedChild ? "text-[15px]" : "text-base",',
         '                inFolder && titleWeightClassName,',
         '                inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,',
         '                isRegeneratingTitle && "opacity-55",',
