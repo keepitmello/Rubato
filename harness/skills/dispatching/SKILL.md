@@ -19,7 +19,7 @@ The force of a sentence comes from its content kind and the source of its author
 
 Binding: the things you are the canon of:
 
-- The outcome and why it matters—concrete and ambitious where quality or performance matters. Leave how to build or optimize out of the brief unless a method is itself an authority-backed constraint.
+- The outcome and why it matters—concrete and ambitious where quality or performance matters. When the assignment informs a decision or explores an open space, state what would change your decision so the worker calibrates depth to what actually moves the call rather than chasing side details. Leave how to build or optimize out of the brief unless a method is itself an authority-backed constraint.
 - Done evidence: what will count as done for this outcome.
 - Write ownership sufficient to finish the outcome, and explicit off-limits paths
   that protect other sessions' work. Grant a bounded area including its necessary
