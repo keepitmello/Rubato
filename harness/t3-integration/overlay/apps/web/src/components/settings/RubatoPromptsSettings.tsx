@@ -44,6 +44,9 @@ function reportError(title: string, error: unknown) {
 
 export function RubatoPromptsSettingsPanel() {
   const ko = useKo();
+  const appliesAt = ko
+    ? "새 대화에 바로 적용돼요. 진행 중인 대화는 새 컨텍스트 창을 열거나 대화를 압축한 뒤 반영돼요."
+    : "Applies to new chats now. Open chats update at the next context window or compaction.";
   const environmentId = useReadyEnvironmentId();
   const [data, setData] = useState<RubatoPromptsState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,7 +123,7 @@ export function RubatoPromptsSettingsPanel() {
         title: updated.agents.exists
           ? (ko ? "사용자 지침을 저장했어요" : "Saved user instructions")
           : (ko ? "사용자 지침을 비웠어요" : "Cleared user instructions"),
-        description: ko ? "새 세션부터 시스템 프롬프트 끝에 추가됩니다." : "Will be appended to the system prompt in new sessions.",
+        description: appliesAt,
       });
     } catch (error) {
       reportError(ko ? "사용자 지침을 저장하지 못했어요" : "Could not save user instructions", error);
@@ -148,7 +151,7 @@ export function RubatoPromptsSettingsPanel() {
       toastManager.add({
         type: "success",
         title: ko ? "리드 시스템 프롬프트 저장 완료" : "Saved lead system prompt",
-        description: ko ? "새 세션부터 변경된 프롬프트가 적용됩니다." : "New sessions will use the updated prompt.",
+        description: appliesAt,
       });
     } catch (error) {
       reportError(ko ? "리드 시스템 프롬프트 저장 실패" : "Could not save lead system prompt", error);
@@ -168,7 +171,7 @@ export function RubatoPromptsSettingsPanel() {
       toastManager.add({
         type: "success",
         title: ko ? "기본값으로 되돌렸습니다" : "Reset to default",
-        description: ko ? "새 세션부터 기본 리드 시스템 프롬프트를 사용합니다." : "New sessions will use Rubato's built-in lead prompt.",
+        description: appliesAt,
       });
     } catch (error) {
       reportError(ko ? "기본값 복원 실패" : "Could not reset lead system prompt", error);
@@ -225,7 +228,7 @@ export function RubatoPromptsSettingsPanel() {
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
-                {ko ? "네이티브 Rubato와 Antigravity(AGY) 리드 대화에 모두 적용됩니다." : "Applies to new Native Rubato and Antigravity (AGY) lead sessions."}
+                {ko ? "네이티브 Rubato와 Antigravity(AGY) 리드 대화에 모두 적용됩니다." : "Applies to Native Rubato and Antigravity (AGY) lead sessions."}
               </span>
               <div className="flex items-center gap-2">
                 {data.agents.exists ? (
@@ -421,8 +424,8 @@ function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; r
         title={ko ? "등록한 프롬프트" : "Registered prompts"}
         description={
           ko
-            ? "새 대화의 모델 메뉴 맨 아래나 /이름 으로 고르면, 그 파일이 그 대화의 시스템 프롬프트 전부가 돼. 파일은 제자리에 두고 위치만 기억해서, 파일을 고치면 다음 새 대화부터 반영돼."
-            : "Pick one at the bottom of a new conversation's model menu or with /name; that file becomes the conversation's whole system prompt. Files stay where they are, so edits reach the next new conversation."
+            ? "새 대화의 모델 메뉴 맨 아래나 /이름 으로 고르면 그 파일이 시스템 프롬프트 전부가 돼. 새 컨텍스트 창을 열거나 대화를 압축하면 같은 파일을 다시 읽어."
+            : "Choose a file in a new chat’s model menu or with /name. It supplies the whole system prompt. Rubato reads it again at each new context window or compaction."
         }
         control={
           canRegisterSessionPromptFiles() ? (

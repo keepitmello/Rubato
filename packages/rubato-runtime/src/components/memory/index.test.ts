@@ -56,8 +56,8 @@ async function executeMemory(pi: MemoryFakeExtensionAPI, session: unknown, param
   return tool.execute("call-1", input)
 }
 
-async function composedPrompt(pi: MemoryFakeExtensionAPI, session: unknown): Promise<string> {
-  const results = await pi.dispatch("system_prompt", { type: "system_prompt", systemPrompt: "BASE" }, session)
+async function composedPrompt(pi: MemoryFakeExtensionAPI, session: unknown, boundary: string | null = null): Promise<string> {
+  const results = await pi.dispatch("system_prompt", { type: "system_prompt", systemPrompt: "BASE", project: { boundary } }, session)
   const result = results.find((value) => value !== undefined) as { systemPrompt: string } | undefined
   return result?.systemPrompt ?? "BASE"
 }
@@ -187,7 +187,7 @@ describe("resident soul.md; facts about the user stay out of the prompt", () => 
     for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content)
   }
 
-  test("#given soul.md #when the prompt is composed #then it rides the system prompt, fixed at session start", async () => {
+  test("personality refreshes only at a new window or completed compaction, including removal", async () => {
     const { pi, session, memoryHome } = setup()
     writeSelf(memoryHome, { "soul.md": "Dry humour.\n" })
 
@@ -199,6 +199,12 @@ describe("resident soul.md; facts about the user stay out of the prompt", () => 
     expect(first).toContain("Dry humour.")
     expect(first.startsWith("BASE")).toBe(true)
     expect(second).toBe(first)
+    const updated = await composedPrompt(pi, session, "window")
+    expect(updated).toContain("Edited mid-session.")
+    expect(updated).not.toContain("Dry humour.")
+    writeSelf(memoryHome, { "soul.md": "" })
+    expect(await composedPrompt(pi, session, "window")).toBe(updated)
+    expect(await composedPrompt(pi, session, "summary")).toBe("BASE")
   })
 
   test("#given a legacy user.md and a populated shared user store #when the prompt is composed #then neither is loaded", async () => {
@@ -224,7 +230,7 @@ describe("resident soul.md; facts about the user stay out of the prompt", () => 
     await pi.dispatch("session_start", {}, session)
 
     expect(await composedPrompt(pi, session)).toBe("BASE")
-    expect(pi.entries.some((entry) => entry.customType === RESIDENT_ENTRY_TYPE)).toBe(false)
+    expect(pi.entries.find((entry) => entry.customType === RESIDENT_ENTRY_TYPE)?.data).toEqual({ block: "" })
   })
 
   test("#given a resumed session that recorded its snapshot #when it starts again after an edit #then it keeps the recorded personality", async () => {

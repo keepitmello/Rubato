@@ -10,7 +10,7 @@ import { SYSTEM_PROMPT_REPLACEMENT_ENTRY } from '../../pi-runtime/features/sessi
 import { receivedRow, threadMessage, threadPage } from './thread-history.mjs';
 import { PayloadTooLargeError } from './wire.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
-import { companionProfile } from '../../companion/registry.mjs';
+import { readLeadRole, SYSTEM_PROMPT_LIMIT } from '../../rubato-pi/src/prompt-sources.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 
 const fingerprint = (stats) => [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs, stats.mode].join(':');
@@ -97,20 +97,8 @@ async function mapFiles(items, read) {
 const ARTIFACTS_SUFFIX = '-artifacts';
 
 /** A replacement prompt larger than this is refused rather than sent on every request. */
-export const SYSTEM_PROMPT_LIMIT = 512 * 1024;
+export { SYSTEM_PROMPT_LIMIT };
 const shortText = (value, limit) => typeof value === 'string' && value.trim() && value.length <= limit ? value.trim() : undefined;
-
-async function readLeadRole({ name, companionId }) {
-  if (typeof name !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(name)) throw new TypeError('Invalid lead role name');
-  const home = await realpath(companionProfile(companionId).home);
-  const file = path.join(home, 'prompt', 'lead-roles', `${name}.md`);
-  if (await realpath(file) !== file) throw new TypeError(`Lead role ${name} must be a file in the companion's roles directory`);
-  const info = await stat(file);
-  if (!info.isFile() || info.size > SYSTEM_PROMPT_LIMIT) throw new TypeError(`Lead role ${name} must be a file of at most ${SYSTEM_PROMPT_LIMIT} bytes`);
-  const value = (await readFile(file, 'utf8')).trim();
-  if (!value) throw new TypeError(`Lead role ${name} is empty`);
-  return { name, value };
-}
 
 function replacementEntry(input) {
   const text = typeof input === 'object' ? input.text : undefined;

@@ -4,7 +4,7 @@ export const SKILLS_LISTING_ENTRY_TYPE = "rubato.skills-listing";
 
 export const ROLE_PROMPT_ENTRY_TYPE = "rubato.role-prompt";
 
-// Chosen at creation. /reload refreshes the base prompt, not this lead's assigned job.
+// The assigned job is chosen at creation. Its instructions can change in the same role file.
 export const LEAD_ROLE_ENTRY_TYPE = "rubato.lead-role";
 
 export const PROJECT_CONTEXT_ENTRY_TYPE = "rubato.project-context";
@@ -32,9 +32,8 @@ const PROJECT_CONTEXT = /<project_context>[\s\S]*?<\/project_context>/;
 /**
  * Compose the product role prompt into the session system prompt (every request, every run shape).
  *
- * Project instructions, static rules and the companion's role are pinned until the next window
- * or compaction. Other roles and the skills listing stay pinned to the session. All sit ahead
- * of the whole history, so an edit on disk used to rewrite the entire cached prefix
+ * Disk-backed instructions and the skills listing are pinned until the next window
+ * or completed compaction. They sit ahead of the whole history, so an edit used to rewrite the entire cached prefix
  * on the next request or the next restart (2026-09-23: one aside-browser description, 234k tokens
  * re-written). The first composition records each one as a session entry, an absent one as "";
  * later compositions, in this process or after a restart, reuse them within that scope.
@@ -47,7 +46,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
     const promptHref = env.RUBATO_ROLE_PROMPT_MODULE;
     const roleHref = env.RUBATO_ROLE_CONTRACT_MODULE;
     if (!promptHref || !roleHref) return;
-    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, filterBrowserSkills, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast }, { resolveRole }] = await Promise.all([
+    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, filterBrowserSkills, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast, refreshPromptSource }, { resolveRole }] = await Promise.all([
       import(promptHref),
       import(roleHref),
     ]);
@@ -55,64 +54,46 @@ export function createRolePromptExtension({ env = process.env } = {}) {
     const pinned = new Map();
     const projects = new Map();
     const repin = new Set();
-    // A choice belongs to future sessions. Even /reload keeps this pin. A pre-feature
-    // conversation that already has history started without rules; pin that absence too.
-    const rules = new Map();
-    const sessionRules = (id, ctx) => {
-      if (role === COMPANION_ROLE || !loadConfirmedRules) return "";
-      if (rules.has(id)) return rules.get(id);
-      let text = recordedEntry(ctx, USER_RULES_ENTRY_TYPE);
-      if (text === undefined) {
-        const started = ctx.sessionManager?.getBranch?.()?.some((entry) => entry.type === "message" && entry.message?.role === "assistant");
-        text = started ? "" : loadConfirmedRules({ env, cwd: ctx.cwd });
-        pi.appendEntry?.(USER_RULES_ENTRY_TYPE, { value: text });
+    // null is the first window. Absence is a pin too, including across a restart.
+    const pin = (id, ctx, type, live, boundary) => {
+      if (!pinned.has(id)) pinned.set(id, new Map());
+      const session = pinned.get(id);
+      let held = session.get(type);
+      // A rewind can also return to an earlier window. Consult that branch's pins.
+      if (repin.has(id) && type !== USER_RULES_ENTRY_TYPE && type !== USER_AGENTS_ENTRY_TYPE && type !== OPENING_TURN_ENTRY_TYPE) held = undefined;
+      else if (!held || held.boundary !== boundary) held = recordedData(ctx, type, role);
+      if (held === undefined || held.boundary !== boundary) {
+        held = { value: live(), boundary };
+        try { pi.appendEntry?.(type, held); } catch {}
       }
-      rules.set(id, text);
-      return text;
+      session.set(type, held);
+      return held.value;
     };
-    // User-level ~/.rubato/AGENTS.md: pinned on first turn so edits apply to new sessions only
-    // and never invalidate an active session's cached prefix.
-    const userAgents = new Map();
-    const sessionUserAgents = (id, ctx) => {
-      if (role === COMPANION_ROLE || typeof loadUserAgents !== "function") return "";
-      if (userAgents.has(id)) return userAgents.get(id);
-      let text = recordedEntry(ctx, USER_AGENTS_ENTRY_TYPE);
-      if (text === undefined) {
-        const started = ctx.sessionManager?.getBranch?.()?.some((entry) => entry.type === "message" && entry.message?.role === "assistant");
-        const raw = started ? "" : loadUserAgents({ env });
-        text = typeof formatUserAgentsBlock === "function" ? formatUserAgentsBlock(raw) : raw;
-        pi.appendEntry?.(USER_AGENTS_ENTRY_TYPE, { value: text });
-      }
-      userAgents.set(id, text);
-      return text;
+    const userInstructions = (id, ctx, boundary) => {
+      if (role === COMPANION_ROLE) return "";
+      // Don't insert a new section ahead of an existing pre-feature conversation.
+      const legacy = () => boundary === null && ctx.sessionManager?.getBranch?.()?.some(
+        (entry) => entry.type === "message" && entry.message?.role === "assistant");
+      const rules = loadConfirmedRules && pin(id, ctx, USER_RULES_ENTRY_TYPE,
+        () => legacy() ? "" : loadConfirmedRules({ env, cwd: ctx.cwd }), boundary);
+      const agents = loadUserAgents && pin(id, ctx, USER_AGENTS_ENTRY_TYPE, () => {
+        const raw = legacy() ? "" : loadUserAgents({ env });
+        return formatUserAgentsBlock ? formatUserAgentsBlock(raw) : raw;
+      }, boundary);
+      return [rules, agents].filter(Boolean).join("\n\n");
     };
     pi.on("session_start", (event, ctx) => {
       const id = sessionIdOf(ctx);
       if (id === undefined) return;
       pinned.delete(id);
       projects.delete(id);
-      sessionRules(id, ctx);
-      sessionUserAgents(id, ctx);
       if (event?.reason === "reload") repin.add(id);
+      else repin.delete(id);
+      if (lastBoundary(ctx) === null) userInstructions(id, ctx, null);
     });
-    // No boundary means session scope; null is the first window of a window-scoped pin.
-    const pin = (id, ctx, type, live, boundary) => {
-      if (!pinned.has(id)) pinned.set(id, new Map());
-      const session = pinned.get(id);
-      let held = session.get(type);
-      // A rewind can also return to an earlier window. Consult that branch's pins.
-      if (repin.has(id)) held = undefined;
-      else if (!held || held.boundary !== boundary) held = recordedData(ctx, type);
-      if (held === undefined || (boundary !== undefined && held.boundary !== boundary)) {
-        held = { value: live(), ...(boundary === undefined ? {} : { boundary }) };
-        try { pi.appendEntry?.(type, held); } catch {}
-      }
-      session.set(type, held);
-      return held.value;
-    };
     // The engine's base options contain the files from startup, even after a compaction.
     // Discover them again before the engine renders the first request in each new window.
-    pi.on("project_context", (event, ctx) => {
+    pi.on("project_context", async (event, ctx) => {
       const id = sessionIdOf(ctx);
       if (id === undefined) return;
       const boundary = lastBoundary(ctx);
@@ -120,7 +101,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       if (previous?.boundary === boundary) return previous;
       const project = {
         boundary,
-        contextFiles: boundary === null ? undefined : event.readContextFiles?.(),
+        ...(boundary === null ? {} : await event.readWindowResources?.()),
         pinRules: (context, text) => pin(id, context, PROJECT_RULES_ENTRY_TYPE, () => text, boundary),
       };
       projects.set(id, project);
@@ -135,32 +116,31 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       const additions = base !== undefined && current.startsWith(base) ? current.slice(base.length) : "";
       const id = sessionIdOf(ctx);
       const boundary = event.project ? event.project.boundary : lastBoundary(ctx);
-      const hooks = id === undefined || typeof loadRolePrompt !== "function"
-        ? { renderCoda: false }
-        : { renderCoda: false, loadRolePrompt: () => pin(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
-          () => [loadRolePrompt(role, { env }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
-          role === COMPANION_ROLE ? boundary : undefined) };
+      const hooks = { env, renderCoda: false };
       let input = base ?? current;
       if (id !== undefined) {
+        if (loadRolePrompt) hooks.loadRolePrompt = () => pin(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
+          () => [loadRolePrompt(role, { env }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
+          boundary);
+        hooks.pinSkills = (read) => pin(id, ctx, SKILLS_LISTING_ENTRY_TYPE, read, boundary);
         const context = input.match(PROJECT_CONTEXT)?.[0] ?? "";
         const held = pin(id, ctx, PROJECT_CONTEXT_ENTRY_TYPE, () => context, boundary);
         // Restore even a deleted section on resume, before the role filters project context.
         if (context !== held) input = context
           ? input.replace(context, () => held) : `${input}\n\n${held}`;
       }
-      const rebuilt = promptForAgentStart({ ...event, systemPrompt: input }, ctx, role, { ...hooks, env });
+      // launch.mjs may have embedded a second, startup-time listing. When the last
+      // engine skill disappears, don't fall back to that stale copy.
+      if (event.project?.skills && !event.project.skills.some((skill) => !skill.disableModelInvocation)) {
+        const stale = skillsListingOf?.(input);
+        if (stale) input = without(input, stale);
+      }
+      const rebuilt = promptForAgentStart({ ...event, systemPrompt: input }, ctx, role, hooks);
       let composed = additions.trim().length > 0 ? `${rebuilt}\n\n${additions.trim()}` : rebuilt;
       if (id !== undefined) {
-        if (typeof skillsListingOf === "function") {
-          const live = skillsListingOf(composed);
-          const value = pin(id, ctx, SKILLS_LISTING_ENTRY_TYPE, () => live ?? "");
-          if (live !== undefined && live !== value) composed = value === "" ? without(composed, live) : composed.replace(live, () => value);
-        }
         repin.delete(id);
-        const block = sessionRules(id, ctx);
+        const block = userInstructions(id, ctx, boundary);
         if (block) composed = `${composed}\n\n${block}`;
-        const agentsBlock = sessionUserAgents(id, ctx);
-        if (agentsBlock) composed = `${composed}\n\n${agentsBlock}`;
       }
       // The companion's closing piece is the last thing in the prompt, after the additions too
       // (Roo build.sh: "마지막 토큰 슬롯을 루 목소리로 점유").
@@ -168,27 +148,24 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       if (typeof codaLast === "function") composed = codaLast(composed);
       return { systemPrompt: composed };
     });
-    // The opening turn: an assistant turn ahead of the whole conversation, in the model's own
-    // voice, answering the welcome that ends the preamble. Like the role prompt it is pinned to
-    // the session, so it never moves and never changes under a cached prefix. A session that
-    // already has replies when it first meets this code pins it as absent: placing it ahead of
-    // existing history would rewrite that session's whole cached prefix. `/reload` keeps it too,
-    // for the same reason.
-    const openings = new Map();
-    pi.on("context", (event, ctx) => {
-      if (typeof loadOpeningTurn !== "function") return;
+    // Context runs before the forced-prompt projection, including for a replacement prompt.
+    pi.on("context", async (event, ctx) => {
       const id = sessionIdOf(ctx);
       if (id === undefined) return;
-      let text = openings.get(id) ?? recordedEntry(ctx, OPENING_TURN_ENTRY_TYPE);
-      if (text === undefined) {
-        // The opening turn answers the product preamble; a session opened with its own whole
-        // prompt (session-prompt's replacement entry) has no preamble to answer.
-        const started = event.messages.some((message) => message?.role === "assistant");
-        const replaced = recordedEntry(ctx, SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE) !== undefined;
-        text = started || replaced ? "" : loadOpeningTurn({ env });
-        try { pi.appendEntry?.(OPENING_TURN_ENTRY_TYPE, { value: text }); } catch {}
+      const branch = ctx.sessionManager?.getBranch?.() ?? [];
+      const boundary = branch.findLast(isPromptBoundary)?.id ?? null;
+      const source = branch.findLast((entry) => entry.type === "custom" &&
+        (entry.customType === SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE || entry.customType === LEAD_ROLE_ENTRY_TYPE));
+      if (boundary !== null && source && source.data?.boundary !== boundary && refreshPromptSource &&
+          (source.data?.source || source.data?.companionId)) {
+        const value = await refreshPromptSource(source.data, { env });
+        pi.appendEntry(source.customType, { ...source.data, value, boundary });
       }
-      openings.set(id, text);
+      if (source?.customType === SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE || !loadOpeningTurn) return;
+      const text = pin(id, ctx, OPENING_TURN_ENTRY_TYPE, () => {
+        const started = boundary === null && event.messages.some((message) => message?.role === "assistant");
+        return started ? "" : loadOpeningTurn({ env });
+      }, boundary);
       if (!text) return;
       return { messages: [openingTurnMessage(text), ...event.messages] };
     });
@@ -235,7 +212,7 @@ function recordedEntry(ctx, customType) {
 }
 
 /** The latest entry of `customType` on this branch whose value is text: `{ value, boundary? }`. */
-function recordedData(ctx, customType) {
+function recordedData(ctx, customType, role) {
   let branch;
   try { branch = ctx?.sessionManager?.getBranch?.(); } catch { return undefined; }
   if (!Array.isArray(branch)) return undefined;
@@ -245,11 +222,10 @@ function recordedData(ctx, customType) {
     const value = entry.data?.value ?? entry.data?.listing;
     if (typeof value !== "string") continue;
     if ("boundary" in entry.data) return { value, boundary: entry.data.boundary };
-    if (customType === PROJECT_CONTEXT_ENTRY_TYPE || customType === PROJECT_RULES_ENTRY_TYPE) {
-      // A pre-upgrade snapshot belongs to the window it was written in, not the one we resume in.
-      return { value, boundary: branch.slice(0, index).findLast(isPromptBoundary)?.id ?? null };
-    }
-    return { value };
+    // Companion roles already used window pins. A pre-feature companion needs its pieces once.
+    if (role === COMPANION_ROLE && customType === ROLE_PROMPT_ENTRY_TYPE) return { value };
+    // A pre-upgrade snapshot belongs to the window it was written in, not the one we resume in.
+    return { value, boundary: branch.slice(0, index).findLast(isPromptBoundary)?.id ?? null };
   }
   return undefined;
 }

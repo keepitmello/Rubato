@@ -147,8 +147,8 @@ function restoreSystemMessages(current, visible, returned) {
   );
 }
 
-// Reuse stock discovery (including worktree shadowing, --no-context-files and overrides)
-// without reloading extensions, skills or the loader shared by other sessions.
+// Reuse stock discovery without reloading extensions or mutating a shared loader. Resolve
+// local skill additions/removals too; a list of yesterday's SKILL.md paths is insufficient.
 export function patchResourceLoader(source) {
   const start = "        const agentsFiles = {";
   const end = "        this.agentsFiles = resolvedAgentsFiles.agentsFiles;";
@@ -156,9 +156,39 @@ export function patchResourceLoader(source) {
   if (!body.startsWith(start) || !body.includes("loadProjectContextFiles(")) {
     throw new Error("[session-prompt:context-files] missing stock context loader");
   }
-  const next = replaceOnce(source, body + end, "        this.agentsFiles = this.readContextFiles();", "load-context-files");
+  let next = replaceOnce(source, body + end, "        this.agentsFiles = this.readContextFiles();", "load-context-files");
+  next = replaceOnce(next, "        const cliEnabledSkills = getEnabledPaths(cliExtensionPaths.skills);",
+    `        const cliEnabledSkills = getEnabledPaths(cliExtensionPaths.skills);
+        this.rubatoCliSkills = cliEnabledSkills;`, "cli-skills");
+  next = replaceOnce(next, "    updateSkillsFromPaths(skillPaths, metadataByPath) {",
+    `    updateSkillsFromPaths(skillPaths, metadataByPath) {
+        const result = this.readSkillsFromPaths(skillPaths, metadataByPath);
+        this.skills = result.skills;
+        this.skillDiagnostics = result.diagnostics;
+    }
+    readSkillsFromPaths(skillPaths, metadataByPath) {`, "read-skills");
+  next = replaceOnce(next, "        this.skills = resolvedSkills.skills.map((skill) => ({",
+    "        const skills = resolvedSkills.skills.map((skill) => ({", "local-skills");
+  next = replaceOnce(next, "        this.skillDiagnostics = resolvedSkills.diagnostics;",
+    "        return { skills, diagnostics: resolvedSkills.diagnostics };", "skill-result");
   return replaceOnce(next, "    getAgentsFiles() {", `    readContextFiles() {
 ${body}        return resolvedAgentsFiles.agentsFiles;
+    }
+    async readWindowResources() {
+        const metadata = new Map(this.resourceMetadataByPath);
+        const paths = [...this.rubatoCliSkills];
+        if (!this.noSkills) {
+            // Never install a missing package as a side effect of compaction.
+            const resolved = await this.packageManager.resolve(() => "skip");
+            for (const resource of resolved.skills) {
+                if (!resource.enabled) continue;
+                metadata.set(resource.path, resource.metadata);
+                paths.push(this.mapSkillPath(resource, metadata));
+            }
+        }
+        const skillPaths = this.mergePaths(this.mergePaths(paths, this.additionalSkillPaths),
+            [...this.extensionSkillSourceInfos.keys()]);
+        return { contextFiles: this.readContextFiles(), skills: this.readSkillsFromPaths(skillPaths, metadata).skills };
     }
     getAgentsFiles() {`, "read-context-files");
 }
@@ -172,18 +202,20 @@ export function patchRunner(source) {
      * each sees the text so far and may return \`{ systemPrompt }\` to replace it.
      * Returns undefined when no handler changed the rendered prompt.
      */
-    async emitSystemPrompt(systemPromptOptions, readContextFiles) {
+    async emitSystemPrompt(systemPromptOptions, readWindowResources) {
         const options = normalizeBuildSystemPromptOptions(systemPromptOptions);
         // Select the files before rendering so static rules see the same paths as the model.
         const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(this.createContext()));
         let project;
         for (const { handlers } of snapshotEventHandlers(this.extensions, "project_context")) {
             for (const handler of handlers) {
-                project = await handler({ type: "project_context", readContextFiles }, ctx) ?? project;
+                project = await handler({ type: "project_context", readWindowResources }, ctx) ?? project;
             }
         }
         if (project?.contextFiles)
             options.contextFiles = project.contextFiles;
+        if (project?.skills)
+            options.skills = project.skills;
         // basePrompt is the engine rendering before any handler. A handler that rebuilds the
         // prompt from scratch (the Rubato role prompt) uses it to keep what earlier handlers added.
         const basePrompt = buildSystemPrompt(options);
@@ -314,7 +346,7 @@ export function patchAgentSession(source) {
             return undefined;
         const base = this._runSystemPromptOptions ?? this._baseSystemPromptOptions;
         const composed = await runner.emitSystemPrompt({ ...base, selectedTools: this.getActiveToolNames() },
-            this._resourceLoader.readContextFiles?.bind(this._resourceLoader));
+            this._resourceLoader.readWindowResources?.bind(this._resourceLoader));
         this._composedSystemPrompt = composed;
         return composed;
     }

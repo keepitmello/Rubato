@@ -61,7 +61,7 @@ test("role prompt dump matches senpi replaceSystemPrompt for lead/owner/verifier
   }
 });
 
-test("the skills listing stays pinned to the session until /reload", async () => {
+test("the skills listing stays pinned within a window, including across restarts", async () => {
   // The listing sits ahead of the whole history; a description edited on disk must not
   // rewrite the cached prefix mid-session or on restart. /reload takes the new listing.
   const env = { RUBATO_PI_ROLE: "lead", RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
@@ -93,15 +93,16 @@ test("the skills listing stays pinned to the session until /reload", async () =>
   handlers = await boot();
   await handlers.session_start({ reason: "resume" }, ctx);
   assert.match(await compose(handlers, "edited on disk"), /first/, "a restart keeps the pinned listing");
+  branch.push({ type: "compaction", id: "new-window" });
+  assert.match(await compose(handlers, "new description"), /new description/);
+  assert.match(await compose(handlers, "edited on disk"), /new description/);
 
   await handlers.session_start({ reason: "reload" }, ctx);
   assert.match(await compose(handlers, "edited on disk"), /edited on disk/);
   assert.match(await compose(handlers, "later edit"), /edited on disk/);
 });
 
-test("the role prompt file stays pinned to the session until /reload", async (t) => {
-  // The role prompt sits ahead of the whole history; rebuilding .build on disk must reach new
-  // sessions only, not rewrite the cached prefix of a running or resumed one.
+test("the lead reads a rebuilt role on a new window without losing its assigned job", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rubato-role-pin-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".build"));
@@ -149,7 +150,7 @@ test("the role prompt file stays pinned to the session until /reload", async (t)
   branches.get("session-a").push({ type: "compaction", id: "new-window" });
   handlers = await boot();
   await handlers.session_start({ reason: "resume" }, ctxFor("session-a"));
-  assert.match(await compose(handlers, "session-a"), /first version/, "a restart keeps the pinned prompt");
+  assert.match(await compose(handlers, "session-a"), /second version/, "the first request after compaction can be a restart");
   assert.match(await compose(handlers, "session-a"), /Assigned operations brief/);
 
   await handlers.session_start({ reason: "new" }, ctxFor("session-b"));
@@ -161,6 +162,39 @@ test("the role prompt file stays pinned to the session until /reload", async (t)
   assert.equal((await compose(handlers, "session-a")).split("Assigned operations brief.").length, 2);
   write("third version");
   assert.match(await compose(handlers, "session-a"), /second version/);
+});
+
+test("the assigned role refreshes from its companion's own file and keeps the last valid brief", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-assigned-role-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const roles = join(root, "prompt", "lead-roles");
+  mkdirSync(roles, { recursive: true });
+  const file = join(roles, "ops.md");
+  writeFileSync(file, "Current operations duties.");
+  const registry = join(root, "companions.json");
+  writeFileSync(registry, JSON.stringify({ companions: [{ id: "owner", title: "Owner", home: root, memoryAgent: "owner" }] }));
+  const env = { RUBATO_COMPANIONS_FILE: registry, RUBATO_PI_ROLE: "lead",
+    RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
+  const branch = [{ type: "custom", customType: LEAD_ROLE_ENTRY_TYPE,
+    data: { name: "ops", companionId: "owner", value: "Original duties." } }];
+  const ctx = { sessionManager: { getBranch: () => branch, getSessionId: () => "assigned" } };
+  const handlers = {};
+  await createRolePromptExtensionFactories({ env })[0].factory({
+    on(name, fn) { handlers[name] = fn; },
+    appendEntry(customType, data) { branch.push({ type: "custom", customType, data }); },
+  });
+  const request = async () => {
+    await handlers.context({ messages: [] }, ctx);
+    return (await handlers.system_prompt({ systemPrompt: "" }, ctx)).systemPrompt;
+  };
+  assert.match(await request(), /Original duties/);
+  branch.push({ type: "compaction", id: "first" });
+  const updated = await request();
+  assert.match(updated, /Current operations duties/);
+  assert.doesNotMatch(updated, /Original duties/);
+  rmSync(file);
+  branch.push({ type: "compaction", id: "second" });
+  assert.equal(await request(), updated);
 });
 
 test("project instructions and rules survive a restart until a new window, compaction or /reload", async () => {
@@ -187,7 +221,7 @@ test("project instructions and rules survive a restart until a new window, compa
     current = id;
     const basePrompt = base(claude);
     const ctx = ctxFor(id);
-    const project = handlers.project_context({}, ctx);
+    const project = await handlers.project_context({}, ctx);
     const block = project.pinRules(ctx, rule === undefined ? "" : rules(rule));
     const result = await handlers.system_prompt({ systemPrompt: basePrompt + block, basePrompt, project }, ctx);
     return result.systemPrompt;
@@ -245,9 +279,7 @@ test("the replacement entry type matches the session-prompt engine patch", () =>
   assert.equal(SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE, SYSTEM_PROMPT_REPLACEMENT_ENTRY);
 });
 
-test("the opening turn leads every request of a new session and stays pinned", async (t) => {
-  // It sits ahead of the whole history, so it must never move or change under a cached prefix:
-  // edits on disk reach new sessions only, and a session that already has replies never gets it.
+test("the opening turn follows the preamble at a boundary, not mid-window or on restart", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rubato-opening-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (text) => writeFileSync(join(dir, "opening-turn.pi.md"), `${text}\n`);
@@ -291,6 +323,8 @@ test("the opening turn leads every request of a new session and stays pinned", a
 
   handlers = await boot();
   assert.deepEqual((await request(handlers, "session-a", [user, reply]))[0], first[0], "a restart keeps it");
+  branches.get("session-a").push({ type: "compaction", id: "cut" });
+  assert.equal((await request(handlers, "session-a", [user, reply]))[0].content[0].text, "I am Lea. Edited words.");
 
   const fresh = await request(handlers, "session-b", [user]);
   assert.equal(fresh[0].content[0].text, "I am Lea. Edited words.", "a new session takes the current file");
@@ -449,7 +483,7 @@ test("the role prompt names the companion's role the way harness/companion does"
   assert.equal(ROLE_PROMPT_COMPANION_ROLE, COMPANION_ROLE);
 });
 
-test("user AGENTS.md is appended for new lead sessions and pinned so edits do not break active cache", async (t) => {
+test("user AGENTS.md is appended once per window without breaking the active cache", async (t) => {
   const rubatoHome = mkdtempSync(join(tmpdir(), "rubato-user-agents-"));
   t.after(() => rmSync(rubatoHome, { recursive: true, force: true }));
   const agentsFile = join(rubatoHome, "AGENTS.md");
@@ -478,6 +512,10 @@ test("user AGENTS.md is appended for new lead sessions and pinned so edits do no
   writeFileSync(agentsFile, "Updated user rule.");
   const secondA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
   assert.equal(secondA, firstA);
+  branchA.push({ type: "compaction", id: "cut" });
+  const after = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.match(after, /Updated user rule\./);
+  assert.doesNotMatch(after, /Always answer with short bullets\./);
 
   // Brand-new session picks up the updated AGENTS.md.
   const branchB = [];
@@ -511,7 +549,7 @@ test("user AGENTS.md is appended for new lead sessions and pinned so edits do no
   assert.doesNotMatch(oldPrompt, /Updated user rule\./);
 });
 
-test("user lead system prompt override replaces default for new sessions and stays pinned", async (t) => {
+test("resetting a lead override restores the default at the next window", async (t) => {
   const rubatoHome = mkdtempSync(join(tmpdir(), "rubato-lead-override-"));
   t.after(() => rmSync(rubatoHome, { recursive: true, force: true }));
   const leadFile = join(rubatoHome, "lead-system-prompt.md");
@@ -536,10 +574,14 @@ test("user lead system prompt override replaces default for new sessions and sta
   const firstA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
   assert.match(firstA, /# Custom Lead Prompt/);
 
-  // Resetting to default on disk does not change the active session, only new ones.
+  // Resetting to default on disk does not change the active window.
   rmSync(leadFile);
   const secondA = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
   assert.equal(secondA, firstA);
+  branchA.push({ type: "compaction", id: "cut" });
+  const after = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
+  assert.doesNotMatch(after, /# Custom Lead Prompt/);
+  assert.match(after, /# Working agreement/);
 
   const branchB = [];
   const ctxB = {

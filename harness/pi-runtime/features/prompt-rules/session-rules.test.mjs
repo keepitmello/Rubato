@@ -46,6 +46,12 @@ test("lead, teammate and child pin confirmed descriptions, including the absence
     assert.equal(await fresh(), first);
     assert.equal(await (await boot(role, selected, "resume"))(), first);
     assert.equal(await (await boot(role, selected, "reload"))(), first);
+    selected.push({ type: "compaction", id: "summary" });
+    assert.ok(!(await fresh()).includes(line), "removing a choice reaches existing sessions at compaction");
+    choose("load");
+    selected.push({ type: "compaction", id: "window" });
+    assert.ok((await fresh()).includes(line), "new selections reach the first request of the new window");
+    choose("remove");
     assert.ok(!(await (await boot(role, []))()).includes(line));
   }
   choose("load");

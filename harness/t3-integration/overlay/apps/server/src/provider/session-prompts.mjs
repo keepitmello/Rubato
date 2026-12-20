@@ -4,8 +4,8 @@
 // pi-server's create `systemPrompt`, the session-prompt engine patch's replacement entry.
 //
 // The library is the files a person registered (~/.rubato/session-prompts.json): each entry names
-// a file where it already lives and the name the app shows for it. A file is read when a
-// conversation starts on it, so later edits reach the next new conversation, never a started one.
+// a file where it already lives and the name the app shows for it. The runtime resolves that
+// same choice again at a new context window or completed compaction.
 // The first read of a missing registry fills it once from where prompts used to be found: the
 // files in ~/.rubato/prompts, ~/Documents/SOUL.md and the person's own agents in
 // ~/.gemini/config/agents (Helena). An id names only a registered file, so a request reaches
@@ -218,8 +218,7 @@ export async function renameSessionPrompt(id, label, places = sessionPromptPlace
 }
 
 /**
- * The text a new session opens with. `{ id }` names a registered file and is read now, so later
- * edits to the file never reach the session; `{ text, label? }` is text handed over whole (a
+ * `{ id }` reads a registered file now; `{ text, label? }` is text handed over whole (a
  * legacy AGY thread's saved prompt). Answers `{ text, label, source? }`, pi-server's create
  * `systemPrompt`.
  */

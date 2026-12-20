@@ -8,7 +8,7 @@ const readOnly = { initialize: false };
 const places = ctx => sessionPromptPlaces({ home: dirname(ctx.home) });
 
 export const sessionPrompts = {
-  description: "System prompt files available when starting a thread. Show {id} to read one. Already-open sessions keep their original prompt.",
+  description: "Choose a registered prompt file before starting a thread. Show {id} to read one. The selected file is read again at new context windows and compactions.",
   operations: {
     register: "Add a Markdown or text file {path} to the session prompt picker.",
     rename: "Set the displayed name with {id,label}.",

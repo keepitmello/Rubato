@@ -11,6 +11,7 @@ import { usesProductTexts } from "../../companion/registry.mjs";
 
 // The companion's closing piece goes to the very end of the system prompt (companion.mjs codaLast).
 export { codaLast };
+export { refreshPromptSource } from "./prompt-sources.mjs";
 
 // The role extension is shared by leads and lightweight children. Resolve the selected records
 // through the memory runtime, without loading all the lead's memory tools into a child.
@@ -106,7 +107,7 @@ export function rubatoUserHome(env = process.env) {
   return join(homedir(), ".rubato");
 }
 
-// User-level AGENTS.md appended to non-companion system prompts for new sessions.
+// User-level AGENTS.md appended to non-companion system prompts.
 export function userAgentsPath(env = process.env) {
   if (env.RUBATO_USER_AGENTS_FILE?.trim()) return env.RUBATO_USER_AGENTS_FILE.trim();
   return join(rubatoUserHome(env), "AGENTS.md");
@@ -490,12 +491,15 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
   const recordsOnly = companion && (hooks.env ?? process.env).RUBATO_COMPANION_RECORDS_ONLY === "1";
   const extras = extractHarnessExtras(existing ?? "").filter((part) =>
     !(companion && part.startsWith(SKILLS_SECTION)) && !(recordsOnly && part.startsWith("<project_context>")));
+  const listingIndex = extras.findIndex((part) => part.startsWith(SKILLS_SECTION));
+  const takeListing = hooks.pinSkills ?? ((read) => read());
+  if (listingIndex >= 0) extras[listingIndex] = takeListing(() => extras[listingIndex]);
   parts.push(...extras);
   // Senpi only appends its own skill listing when it builds the prompt itself,
   // and launch.mjs hands it a finished one so the stock prompt never stands up.
   // Without this the session cannot see which skills exist. Skip it when the
   // incoming prompt already carried a listing, so the two never stack.
-  if (!extras.some((part) => part.startsWith(SKILLS_SECTION))) {
+  if (listingIndex < 0) {
     const listSkills = hooks.skillsSection ?? skillsSection;
     const env = hooks.env ?? process.env;
     if (companion) {
@@ -503,9 +507,9 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
         .map(dir => ({ dir, source: 'personal-companion' }));
       const product = usesProductTexts(env) ? COMPANION_PRODUCT_SKILL_DIRS : [];
       const filter = (skill, source) => COMPANION_OWN_SKILL_SOURCES.has(source) || !COMPANION_EXCLUDED_SHARED_SKILLS.has(skill.name);
-      parts.push(listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env }));
+      parts.push(takeListing(() => listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env })));
     } else {
-      parts.push(listSkills(hooks.skillDirs, { env }));
+      parts.push(takeListing(() => listSkills(hooks.skillDirs, { env })));
     }
   }
   // Print/json sessions start from a brief. Inline the dispatched and return

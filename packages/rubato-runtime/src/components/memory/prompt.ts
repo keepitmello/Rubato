@@ -6,10 +6,8 @@ import { GitMemoryRepo, selfRepoPath } from "@rubato/memory-core"
 import type { SessionEntryLike } from "./binding"
 
 // The resident layer: soul.md (what the user adds to the agent's personality) from the self store.
-// It goes into the system prompt whole, once per session: the prompt is re-composed for every
-// request, so the block is taken at session start and reused, and an edit mid-session waits for the
-// next session instead of rewriting the cached prefix. The snapshot is recorded in the session so a
-// resumed session keeps it.
+// It goes into the system prompt whole, once per window or completed compaction. Record even
+// absence so resuming the same window does not insert a new section into its cached prefix.
 //
 // Facts about the person are not resident. They live in the shared user store (USER_STORE_ID), which
 // agents search when a question needs them; a profile loaded whole into every prompt only grows. A
@@ -20,8 +18,9 @@ export const RESIDENT_ENTRY_TYPE = "rubato-memory:resident"
 export const RESIDENT_FILES = ["soul.md"] as const
 
 export interface ResidentSnapshot {
-  /** The composed block, or "" when both files are missing or empty. */
+  /** The composed block, or "" when the file is missing or empty. */
   readonly block: string
+  readonly boundary?: string
 }
 
 /** Reads soul.md from the self store's working tree; a missing or empty file adds nothing. */
@@ -44,7 +43,8 @@ export function recordedResidentSnapshot(entries: readonly SessionEntryLike[]): 
     if (entry?.type !== "custom" || entry.customType !== RESIDENT_ENTRY_TYPE) continue
     const data = entry.data
     if (data !== null && typeof data === "object" && typeof Reflect.get(data, "block") === "string") {
-      return { block: withoutUserSection(Reflect.get(data, "block") as string) }
+      const boundary = Reflect.get(data, "boundary")
+      return { block: withoutUserSection(Reflect.get(data, "block") as string), ...(typeof boundary === "string" ? { boundary } : {}) }
     }
   }
   return undefined

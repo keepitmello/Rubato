@@ -20,7 +20,8 @@ import { sessionPromptFeature } from "../session-prompt/patches.mjs";
 import { runtimeFactoriesFeature } from "../runtime-factories/feature.mjs";
 import { files, patches, promptRulesFeature } from "./feature.mjs";
 import { SOURCE as WINDOW_SOURCE } from "../../../rubato-pi/src/context-notes/protocol.mjs";
-import { SERVER_COMPACTION_BLOCK } from "./role-prompt.mjs";
+import { SERVER_COMPACTION_BLOCK, SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE } from "./role-prompt.mjs";
+import { registerSessionPrompt, sessionPromptPlaces } from "../../../t3-integration/src/session-prompts.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const sourceRoot = resolve(featureDir, "../..");
@@ -102,7 +103,7 @@ function textOf(message) {
     .join("\n");
 }
 
-async function createFixture({ cwd, agentDir, homeDir, sessionManager, flags = new Map(), tools = ["read", "todo"], extraFactories = [], env: extraEnv = {} }) {
+async function createFixture({ cwd, agentDir, homeDir, sessionManager, flags = new Map(), tools = ["read", "todo"], extraFactories = [], env: extraEnv = {}, noSkills = true }) {
   writeFileSync(join(agentDir, "models.json"), JSON.stringify({
     providers: {
       "prompt-rules-test": {
@@ -135,7 +136,7 @@ async function createFixture({ cwd, agentDir, homeDir, sessionManager, flags = n
     ],
     resourceLoaderOptions: {
       noExtensions: true,
-      noSkills: true,
+      noSkills,
       noPromptTemplates: true,
       noThemes: true,
     },
@@ -268,11 +269,20 @@ for (const role of ["lead", "companion"]) {
     const project = createInstructionProject(`project-refresh-${role}`);
     const manager = sdk.SessionManager.inMemory(project.cwd);
     const rubatoPi = resolve(sourceRoot, "../rubato-pi/src");
+    const skills = join(project.agentDir, "skills");
+    const skill = (name, description) => {
+      const dir = join(skills, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\nbody`);
+    };
+    skill("window-probe", "FIRST_DESCRIPTION");
+    skill("removed-probe", "REMOVED_DESCRIPTION");
     const fixture = await createFixture({
-      ...project, sessionManager: manager,
+      ...project, sessionManager: manager, noSkills: false,
       env: {
         RUBATO_PI_ROLE: role,
         RUBATO_COMPANION_HOME: project.homeDir,
+        RUBATO_COMPANION_SKILL_DIRS: JSON.stringify([skills]),
         RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(rubatoPi, "system-prompt.mjs")).href,
         RUBATO_ROLE_CONTRACT_MODULE: pathToFileURL(join(rubatoPi, "role-contract.mjs")).href,
       },
@@ -293,6 +303,11 @@ for (const role of ["lead", "companion"]) {
     const first = await ask();
     assert.match(first, /ROOT_AGENT_ONLY/);
     assert.match(first, /STATIC_RULE_ONLY/);
+    assert.match(first, /FIRST_DESCRIPTION/);
+    assert.match(first, /REMOVED_DESCRIPTION/);
+    skill("window-probe", "SECOND_DESCRIPTION");
+    skill("added-probe", "ADDED_DESCRIPTION");
+    rmSync(join(skills, "removed-probe"), { recursive: true });
     writeFileSync(agents, "새 창의 지침");
     writeFileSync(rule, "---\nalwaysApply: true\n---\n새 창의 규칙");
     assert.equal(await ask(), first);
@@ -300,21 +315,65 @@ for (const role of ["lead", "companion"]) {
     const next = await ask();
     assert.match(next, /새 창의 지침/);
     assert.match(next, /새 창의 규칙/);
+    assert.match(next, /SECOND_DESCRIPTION/);
+    assert.match(next, /ADDED_DESCRIPTION/);
+    assert.doesNotMatch(next, /FIRST_DESCRIPTION|REMOVED_DESCRIPTION/);
     assert.doesNotMatch(next, /ROOT_AGENT_ONLY|STATIC_RULE_ONLY/);
 
     rmSync(agents);
     rmSync(rule);
+    rmSync(skills, { recursive: true });
     assert.equal(await ask(), next, "removing a section cannot change the warm prefix");
     manager.appendCompaction("summary", manager.getLeafId(), 100);
     const compacted = await ask();
-    assert.doesNotMatch(compacted, /새 창의 지침|새 창의 규칙/);
+    assert.doesNotMatch(compacted, /새 창의 지침|새 창의 규칙|SECOND_DESCRIPTION|ADDED_DESCRIPTION/);
+    skill("after-summary", "SERVER_DESCRIPTION");
     writeFileSync(join(project.cwd, "CLAUDE.md"), "새로 추가한 지침");
     manager.appendMessage(assistant([{ ...SERVER_COMPACTION_BLOCK, raw: { content: null } }]));
     assert.equal(await ask(), compacted, "an unsuccessful server compaction is not a boundary");
     manager.appendMessage(assistant([{ ...SERVER_COMPACTION_BLOCK, raw: { content: "summary" } }]));
-    assert.equal((await ask()).split("새로 추가한 지침").length, 2, "new context is not duplicated in static rules");
+    const afterServer = await ask();
+    assert.equal(afterServer.split("새로 추가한 지침").length, 2, "new context is not duplicated in static rules");
+    assert.match(afterServer, /SERVER_DESCRIPTION/);
   });
 }
+
+test("a registered whole prompt refreshes only from its chosen file and stays standalone", async (t) => {
+  const project = createInstructionProject("registered-prompt");
+  const manager = sdk.SessionManager.inMemory(project.cwd);
+  const file = join(project.homeDir, "custom.md");
+  writeFileSync(file, "Original");
+  await registerSessionPrompt(file, sessionPromptPlaces({ home: project.homeDir }));
+  manager.appendCustomEntry(SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE, { value: "Original", source: file });
+  const fixture = await createFixture({
+    ...project, sessionManager: manager, env: {
+      RUBATO_PI_ROLE: "lead",
+      RUBATO_ROLE_PROMPT_MODULE: new URL("../../../rubato-pi/src/system-prompt.mjs", import.meta.url).href,
+      RUBATO_ROLE_CONTRACT_MODULE: new URL("../../../rubato-pi/src/role-contract.mjs", import.meta.url).href,
+    },
+  });
+  t.after(() => fixture.session.dispose());
+  const prompts = [];
+  fixture.session.agent.streamFunction = (_model, context) => {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    return complete(assistant("ok"));
+  };
+  const ask = () => fixture.session.prompt("hello");
+  await ask();
+  writeFileSync(file, "---\nname: test\n---\nChanged");
+  await ask();
+  manager.appendCompaction("window", manager.getLeafId(), 100, { source: WINDOW_SOURCE });
+  await ask();
+  writeFileSync(file, "Later");
+  await ask();
+  manager.appendCompaction("summary", manager.getLeafId(), 100);
+  await ask();
+  rmSync(file);
+  manager.appendCompaction("missing", manager.getLeafId(), 100);
+  await ask();
+  assert.deepEqual(fixture.errors, []);
+  assert.deepEqual(prompts, ["Original", "Original", "Changed", "Changed", "Later", "Later"]);
+});
 
 test("a wake-started first run waits for before_run readiness before declaring its tools", async (t) => {
   // MCP attaches in the background after session_start and used to be awaited only on

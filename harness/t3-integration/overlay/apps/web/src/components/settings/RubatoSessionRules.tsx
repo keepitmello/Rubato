@@ -27,10 +27,10 @@ export function SessionRules({ topics, save }: {
   };
   const loaded = rules.filter((r) => r.state === "on").length;
   return (
-    <SettingsSection id="memory-session-rules" title="Rules for new sessions">
+    <SettingsSection id="memory-session-rules" title="Conversation rules">
       <SettingsRow
         title="Choose what agents start with"
-        description="Rubato remembers automatically. Each rule you include takes up space in every new session. Open sessions stay as they are."
+        description="Each selected rule takes up context space. Open chats update at the next context window or compaction."
         status={rules.length > 0 ? <span className="tabular-nums">{uiText("Included")} · {loaded} / {rules.length}</span> : undefined}
       />
       {rules.length === 0 && <SettingsRow title="No rules to choose yet" description="When Rubato remembers a preference or a way you like to work, you can choose it here." />}

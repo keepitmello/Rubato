@@ -30,7 +30,7 @@ const presets = {
 };
 
 const prompts = {
-  description: "User AGENTS.md and lead system prompt for new sessions. Show {target?:'agents'|'lead'}; omit for both.",
+  description: "User AGENTS.md and lead system prompt. Edits apply to new sessions, new context windows and completed compactions. Show {target?:'agents'|'lead'}; omit for both.",
   operations: {
     "save-agents": "Replace user AGENTS.md with {text}.",
     "save-lead": "Override the lead system prompt with {text}.",
