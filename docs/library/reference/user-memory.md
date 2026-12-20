@@ -4,6 +4,6 @@ Open Memory → Me, or ask what Rubato remembers about a preference. If only you
 
 For example: “I only want short replies on my phone. Narrow that rule.” A request to forget removes the record and guards against Dream restoring it from earlier remarks. If you say the same thing again later, that counts as new evidence.
 
-**To use a rule from the first message**, select it for new sessions. Rubato loads the selected record's short description for new leads, teammates and subagents. A change to the record pauses that choice until you review it. Removing the choice leaves the record searchable.
+**To use a rule from the first message**, select it in Memory → Me. Rubato loads the selected record's short description for leads, teammates and subagents. A change to the record pauses that choice until you review it. Removing the choice leaves the record searchable.
 
-An existing conversation keeps the rules it started with, even when you resume it. Start a new chat to try the change. To change the agent's personality instead, ask to edit its personality text for new sessions.
+To change the agent's personality instead, ask to edit its personality text. Changes to either setting apply in new conversations and when an existing conversation opens a fresh context window or finishes compaction. Resuming the same window keeps its instructions.

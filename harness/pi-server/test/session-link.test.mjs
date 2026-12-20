@@ -956,7 +956,7 @@ test('a named role comes only from the sending companion home and is saved apart
   await rm(file);
   const saved = await new SessionFiles(env.sessionsDir).resolve(sessionId);
   const entries = (await readFile(saved.file, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(entries.find(e => e.customType === LEAD_ROLE_ENTRY_TYPE)?.data, { name: 'ops', value: 'Operations duties.' });
+  assert.deepEqual(entries.find(e => e.customType === LEAD_ROLE_ENTRY_TYPE)?.data, { name: 'ops', companionId: 'test-peer', value: 'Operations duties.' });
   assert.equal((await env.deliveries(sessionId))[0].data.text, 'first task');
 });
 

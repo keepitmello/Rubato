@@ -901,7 +901,7 @@ export class RubatoPiBridge {
   }
   // A new conversation's system prompt (session-prompts.mjs). The GUI server lists and registers
   // the files; the bridge reads the chosen one. The thread's session opens with it as its whole
-  // system prompt, only before the session exists: a session's prompt never changes after it starts.
+  // system prompt. The file choice is fixed, not the contents of a registered file.
   async prepareSessionPrompt(threadId, choice) {
     if (typeof threadId !== 'string' || !threadId) throw new SessionPromptError('invalid', 'threadId is missing.');
     if (this.sessions.has(threadId) || this.openings.has(threadId))

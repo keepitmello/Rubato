@@ -214,8 +214,18 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
       pi.on("system_prompt", (payload, eventCtx) => {
         if (!isRecord(payload) || typeof payload.systemPrompt !== "string") return undefined
         const id = sessionIdFrom(eventCtx)
-        const resident = id === undefined ? undefined : sessions.get(id)?.resident
-        const systemPrompt = withResidentBlock(payload.systemPrompt, resident)
+        const state = id === undefined ? undefined : sessions.get(id)
+        if (!state) return undefined
+        const boundary = isRecord(payload.project) ? payload.project.boundary : undefined
+        if ((boundary === null || typeof boundary === "string") && boundary !== (state.resident?.boundary ?? null)) {
+          const recorded = recordedResidentSnapshot(readSessionSurface(eventCtx, true).entries)
+          if (recorded && (recorded.boundary ?? null) === boundary) state.resident = recorded
+          else {
+            state.resident = { block: readResidentBlock(memoryRoot), ...(boundary ? { boundary } : {}) }
+            pi.appendEntry(RESIDENT_ENTRY_TYPE, state.resident)
+          }
+        }
+        const systemPrompt = withResidentBlock(payload.systemPrompt, state.resident)
         return systemPrompt === undefined ? undefined : { systemPrompt }
       })
 
@@ -228,8 +238,9 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
         sessions.set(surface.id, state)
         activeSession = surface.id
 
-        state.resident = recordedResidentSnapshot(surface.entries) ?? { block: readResidentBlock(memoryRoot) }
-        if (recordedResidentSnapshot(surface.entries) === undefined && state.resident.block !== "") {
+        state.resident = recordedResidentSnapshot(readSessionSurface(eventCtx, true).entries)
+        if (!state.resident) {
+          state.resident = { block: readResidentBlock(memoryRoot) }
           pi.appendEntry(RESIDENT_ENTRY_TYPE, state.resident)
         }
         void ensureSelfRepo(memoryRoot).catch((error: unknown) => {
@@ -323,10 +334,10 @@ function isMemoryToolName(value: unknown): boolean {
     || value === MEMORY_MCP_APPLY_PATCH_TOOL_NAME
 }
 
-function readSessionSurface(value: unknown): SessionSurface {
+function readSessionSurface(value: unknown, branchOnly = false): SessionSurface {
   if (!isRecord(value)) return { entries: [], id: "unknown-session", hasUI: false }
   const manager = isRecord(value.sessionManager) ? value.sessionManager : undefined
-  const getEntries = manager?.getEntries
+  const getEntries = branchOnly ? manager?.getBranch ?? manager?.getEntries : manager?.getEntries
   const entries = typeof getEntries === "function" ? Reflect.apply(getEntries, manager, []) : []
   const ui = isSessionUi(value.ui) ? value.ui : undefined
   return {

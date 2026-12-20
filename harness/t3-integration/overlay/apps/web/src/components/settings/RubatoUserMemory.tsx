@@ -1036,7 +1036,7 @@ export function PersonalitySection({ environmentId }: { environmentId: Environme
       const content = draft === "" || draft.endsWith("\n") ? draft : `${draft}\n`;
       setSaved(content);
       setDraft(content);
-      toastManager.add({ type: "success", title: result.commit ? "Saved. New conversations use it." : "No changes to save" });
+      toastManager.add({ type: "success", title: result.commit ? "Personality saved" : "No changes to save" });
     } catch (cause) {
       toastManager.add({ type: "error", title: "Could not save", description: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -1048,7 +1048,7 @@ export function PersonalitySection({ environmentId }: { environmentId: Environme
     <SettingsSection id="memory-self" title="How agents work with you">
       <SettingsRow
         title="Personality"
-        description="Added to every new conversation, exactly as you write it. Rubato never changes it on its own."
+        description="Rubato uses your exact words. Open chats update at the next context window or compaction."
       >
         {error ? <p className="pb-3 text-sm text-destructive-foreground">{error}</p> : null}
         {draft === null && !error ? (
