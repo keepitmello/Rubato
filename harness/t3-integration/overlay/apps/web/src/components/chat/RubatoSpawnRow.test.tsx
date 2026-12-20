@@ -2,11 +2,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { RubatoSessionState } from "../../state/rubatoSessionState";
+import { deriveMessagesTimelineRows } from "./MessagesTimeline.logic";
+import type { TimelineEntry } from "../../session-logic";
 
 // The panel module pulls in the thread's timeline, which a node test cannot load.
 vi.mock("./MessagesTimeline", () => ({ MessagesTimeline: () => null }));
 
-import { RubatoSpawnRow, isRubatoSpawnItem, rubatoSpawnFor, spawnCallId } from "./RubatoSpawnRow";
+vi.mock("../../state/rubatoSessionState", async (load) => ({
+  ...await load<typeof import("../../state/rubatoSessionState")>(),
+  usePublishedRubatoSessionState: () => state,
+}));
+
+import { RubatoNativeTeamSlot, RubatoSpawnRow, isRubatoSpawnItem, rubatoSpawnFor, spawnCallId } from "./RubatoSpawnRow";
 
 const AT = "2026-10-16T10:00:00.000Z";
 const state: RubatoSessionState = {
@@ -36,6 +43,33 @@ const tool = (toolName: string, nativeId: string) =>
   ({ type: "dynamic_tool", toolName, nativeItemRef: { driver: "rubato-pi", nativeId, strength: "strong" } }) as never;
 
 describe("Rubato spawn rows in the conversation", () => {
+  it.each(["showAll", "hideAll", "zen"] as const)("keeps the native team after the lead settles (%s)", (toolCallVisibility) => {
+    const member = {
+      id: "native-member", runId: "run", type: "subagent", origin: "provider_native",
+      status: "completed", subagentId: "node:member",
+      nativeItemRef: { driver: "rubato-pi", nativeId: "rubato:subagent:st_m", strength: "strong" },
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        { kind: "work", id: "work", createdAt: AT, entry: { id: "work", runId: "run", createdAt: AT,
+          tone: "tool", label: "Save", itemType: "dynamic_tool", toolLifecycleStatus: "completed" } },
+        { kind: "event", id: member.id, createdAt: AT, projectedItem: { item: member } },
+        { kind: "message", id: "answer", createdAt: AT,
+          message: { id: "answer", runId: "run", role: "assistant", text: "Started", createdAt: AT } },
+      ] as unknown as TimelineEntry[],
+      isWorking: false, toolCallVisibility, supportsConversationRollback: false, turnDiffSummaries: [],
+    });
+    const cards = rows.flatMap((row) => row.kind === "event" ? [row.projectedItem.item] : []);
+    expect(cards).toHaveLength(1);
+    const html = renderToStaticMarkup(
+      <RubatoNativeTeamSlot item={cards[0]!} threadKey="thread" threadRef={null}>
+        <span>Fallback</span>
+      </RubatoNativeTeamSlot>,
+    );
+    expect(html).toContain(">t3-v2-port<");
+    expect(html).not.toContain("Fallback");
+  });
+
   it("recognizes the spawn tools by name and keys them by the Pi call id", () => {
     expect(spawnCallId(tool("Agent", "call-agent"))).toBe("call-agent");
     expect(spawnCallId(tool("team_create", "call-team"))).toBe("call-team");

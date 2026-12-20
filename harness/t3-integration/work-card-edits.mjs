@@ -8,7 +8,7 @@
 //   (session-logic.ts), and that row is drawn as the card (TimelineV2EventRow.tsx).
 // - A companion's room reads the same calls from its session file (bridge companion/inner.mjs)
 //   and draws the card itself (RubatoSegnoChat.tsx, companion overlays).
-// Agent, task and team_create rows stay as agents-surface-edits.mjs draws them.
+// Tool launches and native team members use RubatoSpawnRow. Other subagents keep T3's link.
 export const workCardOverlays = [
   'apps/web/src/components/chat/rubatoWorkCardModel.ts',
   'apps/web/src/components/chat/rubatoWorkCardModel.test.ts',
@@ -37,7 +37,12 @@ export const workCardEdits = {
   ],
   'apps/web/src/components/chat/TimelineV2EventRow.tsx': [
     ['import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";\n',
-      'import { RubatoTimelineWorkCard } from "./RubatoWorkCard";\nimport { isRubatoLaunchItem } from "./rubatoWorkCardModel";\nimport { RubatoTimelineWorkerCard, isRubatoWorkerItem } from "./RubatoWorkerCard";\nimport { RubatoTimelineSpawnCard, isRubatoSpawnItem } from "./RubatoSpawnRow";\n'],
+      'import { RubatoTimelineWorkCard } from "./RubatoWorkCard";\nimport { isRubatoLaunchItem } from "./rubatoWorkCardModel";\nimport { RubatoTimelineWorkerCard, isRubatoWorkerItem } from "./RubatoWorkerCard";\nimport { RubatoNativeTeamSlot, RubatoTimelineSpawnCard, isRubatoSpawnItem } from "./RubatoSpawnRow";\n'],
+    ['          <V2LifecycleRow\n            key={child.id}\n',
+      '          <RubatoNativeTeamSlot key={child.id} item={child} threadKey={ctx.routeThreadKey} threadRef={ctx.threadRef}>\n'
+      + '            <V2LifecycleRow\n', 'replace'],
+    ['          />\n        ))}\n        {disclosure ? (\n',
+      '            />\n          </RubatoNativeTeamSlot>\n        ))}\n        {disclosure ? (\n', 'replace'],
     ['  const { item, visibility } = row.projectedItem;\n',
       '  const { item, visibility } = row.projectedItem;\n'
         + '  // Rubato: a launched conversation\'s card (work-card-edits.mjs).\n'

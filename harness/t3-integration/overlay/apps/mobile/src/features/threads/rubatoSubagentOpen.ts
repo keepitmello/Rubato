@@ -10,7 +10,7 @@ import type { EnvironmentId, OrchestrationV2ProviderRef } from "@t3tools/contrac
 import { useProject, useThreadShell } from "../../state/entities";
 import { useThreadWorktreePath } from "../../state/use-thread-detail";
 import { resolvePreferredThreadWorktreePath } from "../terminal/terminalLaunchContext";
-import { rubatoSubagentTaskId } from "./rubatoSubagentTask";
+import { rubatoSubagentTaskId } from "@t3tools/shared/rubatoSubagentTask";
 
 /** Only set inside an agent's own transcript; ordinary thread cards use T3's normal route. */
 export const NestedAgentCardContext = createContext<((id: string) => ReactElement | null) | null>(null);

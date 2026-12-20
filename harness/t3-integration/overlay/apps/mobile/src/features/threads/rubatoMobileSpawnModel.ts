@@ -1,10 +1,10 @@
 /**
  * Pure model for Rubato's inline mobile spawn cards (Agent / task / team_create).
  *
- * Mirrors desktop's RubatoSpawnRow matching so AGY ACP and native dynamic_tool spawn calls
- * render as standalone inline cards in mobile ThreadFeed rather than folding into "Worked for".
+ * The roster identifies native team members by task id and dynamic calls by call id.
  */
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { nativeTeamSlot } from "@t3tools/shared/rubatoSubagentTask";
 import type {
   RubatoMobileSessionAgent,
   RubatoMobileSessionState,
@@ -241,6 +241,14 @@ function teamCardFromSession(
     startedAt: nonempty(team.startedAt),
     completedAt,
   };
+}
+
+export function resolveNativeMobileTeam(
+  state: RubatoMobileSessionState | null,
+  item: OrchestrationV2TurnItem,
+): RubatoMobileSpawnTeamCard | "covered" | null {
+  const slot = nativeTeamSlot(item, state?.teams);
+  return slot === "covered" || slot === null ? slot : teamCardFromSession(slot, state?.agents ?? []);
 }
 
 export function resolveRubatoMobileSpawn(

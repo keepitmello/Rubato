@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { buildThreadFeed, deriveThreadFeedPresentation } from "@t3tools/client-runtime/work-log/thread-feed";
+import { agentTurnItems } from "@t3tools/shared/rubatoAgentTranscript";
 
 import {
   isRubatoMobileSpawnItem,
   normalizeRubatoMobileSpawnToolName,
+  resolveNativeMobileTeam,
   resolveRubatoMobileSpawn,
 } from "./rubatoMobileSpawnModel";
 
@@ -23,6 +26,61 @@ function makeToolItem(
 }
 
 describe("rubatoMobileSpawnModel", () => {
+  // The Pi adapter (including Gemini through Pi) emits only the member after the
+  // final message. Opening the Agents sheet must not consume that launch row.
+  it.each(["showAll", "hideAll", "zen"] as const)("keeps a native team outside the fold (%s)", (toolCallVisibility) => {
+    const { visibleTurnItems } = agentTurnItems([
+      { kind: "user", text: "Go", at: 1 },
+      { kind: "thinking", text: "Plan", at: 2, message: 0 },
+      { kind: "assistant", text: "Started", at: 3, message: 0 },
+      { kind: "tool", name: "eval", id: "eval", title: "Save", itemType: "dynamic_tool_call",
+        input: "{}", output: "ok", at: 4, message: 0 },
+      { kind: "tool", name: "team_create", id: "call", title: "Team", itemType: "dynamic_tool_call",
+        input: "{}", output: "ok", at: 5, message: 0,
+        child: { id: "st_owner", task: "Build", status: "running", model: null, startedAt: 5, endedAt: null } },
+    ], { taskId: "lead", threadId: "thread" });
+    const feed = buildThreadFeed(visibleTurnItems.map((row) => row.item.type === "subagent" ? {
+      ...row, item: { ...row.item, id: "native-owner" as never,
+        nativeItemRef: { driver: row.item.driver, nativeId: "rubato:subagent:st_owner", strength: "strong" as const } },
+    } : row));
+    const rows = deriveThreadFeedPresentation(feed, null, new Set(), new Set(), null, false, undefined,
+      { toolCallVisibility, hasSubagents: true, revealedMessageId: null });
+    const cards = rows.flatMap((row) => row.type === "activity-group"
+      ? row.activities.map((a) => a.projectedItem.item).filter((item) => item.type === "subagent") : []);
+    expect(cards).toHaveLength(1);
+    expect(resolveNativeMobileTeam({
+      teams: [{ teamRunId: "call", name: "Design", members: ["st_owner"] }],
+      agents: [{ taskId: "st_owner", status: "running" }],
+    }, cards[0]!)).toMatchObject({ kind: "team", title: "Design", workingMemberCount: 1 });
+  });
+
+  it.each(["mcp_rubato_session_team_create", "mcp_rubato_companion_team_create"])(
+    "keeps %s when successful tool calls are hidden",
+    (name) => {
+      const { visibleTurnItems } = agentTurnItems([
+        { kind: "user", text: "Go", at: 1 },
+        { kind: "tool", name, id: "call", title: "Team", itemType: "dynamic_tool_call",
+          input: "{}", output: "ok", at: 2, message: 0 },
+        { kind: "assistant", text: "Started", at: 3, message: 1 },
+      ], { taskId: "lead", threadId: "thread" });
+      const rows = deriveThreadFeedPresentation(buildThreadFeed(visibleTurnItems), null, new Set(),
+        new Set(), null, false, undefined, { toolCallVisibility: "hideAll", revealedMessageId: null });
+      expect(rows.filter((row) => row.type === "activity-group" &&
+        isRubatoMobileSpawnItem(row.activities[0]?.projectedItem.item))).toHaveLength(1);
+    },
+  );
+
+  it("shows one team across groups but leaves unrelated agents and missing rosters to the native row", () => {
+    const item = (id: string) => makeToolItem("unused", {
+      type: "subagent", nativeItemRef: { nativeId: `rubato:subagent:${id}` },
+    });
+    const state = { teams: [{ teamRunId: "call", name: "Design", members: ["a", "b"] }] };
+    expect(resolveNativeMobileTeam(null, item("a"))).toBeNull();
+    expect(resolveNativeMobileTeam(state, item("direct"))).toBeNull();
+    expect(resolveNativeMobileTeam(state, item("a"))).toMatchObject({ title: "Design", memberCount: 2 });
+    expect(resolveNativeMobileTeam(state, item("b"))).toBe("covered");
+  });
+
   it("recognizes native and AGY MCP Agent/task/team_create tool names across rubato servers", () => {
     expect(normalizeRubatoMobileSpawnToolName("Agent")).toBe("Agent");
     expect(normalizeRubatoMobileSpawnToolName("team_create")).toBe("team_create");

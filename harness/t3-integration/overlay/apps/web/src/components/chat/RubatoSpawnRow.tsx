@@ -1,9 +1,7 @@
 /**
- * The chat's card for a Rubato spawn. On T3's V2 orchestrator an Agent, task or team_create
- * call arrives as a plain tool row; this draws it in the same card grammar as T3's delegated
- * subagent card (V2LifecycleRow SubagentTimelineLink) — avatar with status dot, title,
- * activity/result summary, status, elapsed time, and chevron — joined on the call id the
- * roster records (state/rubatoSessionState.ts). Clicking opens that agent in the Agents surface.
+ * The chat's card for a Rubato spawn. AGY tool rows join the roster by call id;
+ * Pi projects the members instead and joins by native task id. Both use the same
+ * card and open the thread's Agents surface.
  */
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { turnItemDetailRevision, turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
@@ -15,6 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { nativeTeamSlot, rubatoSubagentTaskId } from "@t3tools/shared/rubatoSubagentTask";
 import { ChevronRightIcon } from "lucide-react";
 import { createContext, Fragment, type ReactElement, type KeyboardEvent, type SyntheticEvent, useMemo, useState } from "react";
 
@@ -243,6 +242,26 @@ function fallbackSpawnFromItem(item: OrchestrationV2TurnItem): RubatoSpawn | nul
   return row ? { kind: "agent", agent: row } : null;
 }
 
+function teamSpawn(rows: ReadonlyArray<RubatoSubagent>, id: string): RubatoSpawn | null {
+  const team = rows.find((row) => row.id === id);
+  return team ? { kind: "team", team, members: rows.filter((row) => row.parentAgentId === id) } : null;
+}
+
+/** A native member still opens as an ordinary subagent until the roster arrives. */
+export function RubatoNativeTeamSlot({ item, threadKey, threadRef, children }: {
+  item: OrchestrationV2TurnItem;
+  threadKey: string;
+  threadRef: ScopedThreadRef | null;
+  children: ReactElement;
+}) {
+  const state = usePublishedRubatoSessionState(rubatoSubagentTaskId(item.nativeItemRef) ? threadKey : null);
+  const slot = nativeTeamSlot(item, state.teams);
+  if (slot === "covered") return null;
+  if (!slot) return children;
+  const spawn = teamSpawn(rubatoAgentsFromSessionState(state), slot.teamRunId);
+  return spawn ? <RubatoSpawnRow spawn={spawn} threadRef={threadRef} /> : children;
+}
+
 /** The agent or taskforce a spawn call started, once the roster knows it. */
 export function rubatoSpawnFor(
   state: RubatoSessionState,
@@ -276,10 +295,7 @@ export function rubatoSpawnFor(
   if (!team && !agent) return item ? fallbackSpawnFromItem(item) : null;
   const rows = rubatoAgentsFromSessionState(state);
   if (team) {
-    const teamRow = rows.find((row) => row.id === team.teamRunId);
-    return teamRow
-      ? { kind: "team", team: teamRow, members: rows.filter((row) => row.parentAgentId === team.teamRunId) }
-      : (item ? fallbackSpawnFromItem(item) : null);
+    return teamSpawn(rows, team.teamRunId) ?? (item ? fallbackSpawnFromItem(item) : null);
   }
   const row = rows.find((entry) => entry.id === agent!.taskId);
   return row ? { kind: "agent", agent: row } : (item ? fallbackSpawnFromItem(item) : null);

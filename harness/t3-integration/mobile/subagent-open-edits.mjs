@@ -7,7 +7,6 @@
 // thread to set, so ThreadComposer takes `onOpenSettings` in place of the thread settings sheet.
 export const mobileSubagentOpenOverlays = [
   'apps/mobile/src/features/threads/rubatoSubagentOpen.ts',
-  'apps/mobile/src/features/threads/rubatoSubagentTask.ts',
   'apps/mobile/src/features/threads/rubatoSubagentTask.test.ts',
   'apps/mobile/src/features/threads/rubatoThreadAgentsModel.ts',
   'apps/mobile/src/features/threads/rubatoThreadAgentsModel.test.ts',
@@ -24,6 +23,21 @@ export const mobileSubagentOpenEdits = {
       'import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";\nimport { isRubatoSpawnTurnItem } from "./rubatoToolPresentation.ts";\n', 'replace'],
     ['function itemIsProminent(item: OrchestrationV2TurnItem): boolean {\n  return (\n    item.type === "fork" ||\n',
       'function itemIsProminent(item: OrchestrationV2TurnItem): boolean {\n  return (\n    isRubatoSpawnTurnItem(item) ||\n    item.type === "fork" ||\n', 'replace'],
+    // Both the initial visibility pass and the post-fold pass filter successful tools.
+    // A launch opens another conversation and is not ordinary work-log output.
+    ['function zenKeepsActivity(activity: ThreadFeedActivity): boolean {\n',
+      'function isRubatoCard(activity: ThreadFeedActivity): boolean {\n'
+      + '  const { item } = activity.projectedItem;\n'
+      + '  return isRubatoSpawnTurnItem(item) || isRubatoLaunchRow(item);\n'
+      + '}\n\n'],
+    ['    activity.prominent ||\n    activity.workEntry.questionAnswer !== undefined ||\n    item.type === "compaction" ||\n',
+      '    isRubatoCard(activity) ||\n'],
+    ['      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||\n',
+      '      : isRubatoCard(activity) || !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||\n', 'replace'],
+    ['          (activity) =>\n            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),\n',
+      '          (activity) =>\n'
+      + '            isRubatoCard(activity) ||\n'
+      + '            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadFeed.tsx': [
     ['import { ThreadSubagentGroup } from "./thread-subagent-group";\n',
@@ -40,6 +54,7 @@ export const mobileSubagentOpenEdits = {
       '  if (entry.activities[0]?.projectedItem.item.type === "subagent") {\n'
       + '    return (\n'
       + '      <ThreadSubagentGroup\n'
+      + '        onOpenAgents={props.onOpenAgents}\n'
       + '        entry={entry}\n'
       + '        environmentId={props.environmentId}\n'
       + '        onToggle={props.onToggleWorkGroup}\n'
@@ -78,12 +93,25 @@ export const mobileSubagentOpenEdits = {
   ],
   'apps/mobile/src/features/threads/thread-subagent-group.tsx': [
     ['import { useOpenThreadInspector } from "./thread-inspector-navigation";\n',
-      'import { useContext } from "react";\nimport { NestedAgentCardContext, useOpenRubatoSubagent } from "./rubatoSubagentOpen";\n'],
+      'import { useContext } from "react";\nimport { NestedAgentCardContext, useOpenRubatoSubagent } from "./rubatoSubagentOpen";\n'
+      + 'import { usePublishedThreadAgents } from "./rubatoThreadAgents";\n'
+      + 'import { resolveNativeMobileTeam } from "./rubatoMobileSpawnModel";\n'
+      + 'import { RubatoMobileSpawnRow } from "./RubatoMobileSpawnCard";\n'],
+    ['export function ThreadSubagentGroup(props: {\n',
+      'export function ThreadSubagentGroup(props: {\n  readonly onOpenAgents?: (() => void) | undefined;\n', 'replace'],
     ['  const agents = members.map((item) => {\n',
       '  // Rubato: a Rubato agent opens on the agent screen (rubatoSubagentOpen.ts).\n'
+        + '  const roster = usePublishedThreadAgents({ environmentId: props.environmentId, threadId: members[0]!.threadId });\n'
         + '  const nestedCard = useContext(NestedAgentCardContext);\n  const openRubatoAgent = useOpenRubatoSubagent(props.environmentId, members[0]!.threadId);\n'],
     ['      {agents.map((agent) => {\n',
-      '      {agents.map((agent) => {\n        const nested = nestedCard?.(agent.subagentId);\n        if (nested) return nested;\n', 'replace'],
+      '      {agents.map((agent) => {\n        const nested = nestedCard?.(agent.subagentId);\n        if (nested) return nested;\n'
+      + '        const team = resolveNativeMobileTeam(roster, agent);\n'
+      + '        if (team === "covered") return null;\n'
+      + '        if (team) {\n'
+      + '          // The Agents sheet only lists live teams. Completed cards still open the member.\n'
+      + '          const open = team.working || team.status === "idle" ? props.onOpenAgents : undefined;\n'
+      + '          return <RubatoMobileSpawnRow key={agent.id} spawn={team} onOpen={open ?? (() => openRubatoAgent(agent))} />;\n'
+      + '        }\n', 'replace'],
     ['            onPress={() => {\n              if (target === null) return;\n',
       '            onPress={() => {\n'
         + '              if (\n'

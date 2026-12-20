@@ -14,6 +14,7 @@ export const agentSessionOverlays = [
   'apps/web/src/state/rubatoAgents.ts',
   // The rows both the panel and the phone's agent screen draw (mobile/companion-edits.mjs).
   'packages/shared/src/rubatoAgentTranscript.ts',
+  'packages/shared/src/rubatoSubagentTask.ts',
   'packages/shared/src/rubatoAgentTranscript.test.ts',
   // A Rubato agent's card in the conversation opens it here, not its projected child thread.
   'apps/web/src/components/chat/rubatoSubagentPanel.ts',
@@ -23,7 +24,8 @@ export const agentSessionOverlays = [
 export const agentSessionEdits = {
   'packages/shared/package.json': [
     ['    "./textDirection": {\n',
-      '    "./rubatoAgentTranscript": {\n      "types": "./src/rubatoAgentTranscript.ts",\n      "import": "./src/rubatoAgentTranscript.ts"\n    },\n'],
+      '    "./rubatoSubagentTask": "./src/rubatoSubagentTask.ts",\n'
+      + '    "./rubatoAgentTranscript": {\n      "types": "./src/rubatoAgentTranscript.ts",\n      "import": "./src/rubatoAgentTranscript.ts"\n    },\n'],
   ],
   'apps/web/src/components/chat/V2LifecycleRow.tsx': [
     ['import { TimelineRowCtx } from "./timelineRowContext";\n',
@@ -31,14 +33,22 @@ export const agentSessionEdits = {
     ['  if (item.type === "subagent") {\n',
       '  if (item.type === "subagent") {\n    const nested = use(NestedAgentCardContext)?.(item.subagentId);\n    if (nested) return nested;\n', 'replace'],
   ],
-  // A launch inside a member transcript is a navigation target, even after its turn settles.
+  // A launch is a navigation target even after its turn settles, including in Zen.
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
+    ['import { msg, plural, part } from "gt-react";\n',
+      'import { isRubatoLaunchRow } from "@t3tools/shared/rubatoSubagentTask";\n'],
+    ['  if (entry.kind === "event") return entry.projectedItem.item.type !== "subagent";\n',
+      '  if (entry.kind === "event") return entry.projectedItem.item.type !== "subagent" || isRubatoLaunchRow(entry.projectedItem.item);\n', 'replace'],
     ['        item.status === "waiting" ||\n        (item.childThreadId && input.subagentRequests?.has(item.childThreadId))\n',
-      '        item.id.startsWith("agent-launch:") ||\n'],
+      '        isRubatoLaunchRow(item) ||\n'],
   ],
   'packages/client-runtime/src/work-log/threadFeed.ts': [
+    ['import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";\n',
+      'import { isRubatoLaunchRow } from "@t3tools/shared/rubatoSubagentTask";\n'],
     ['          // A child still working outlives its settled launching run;\n',
-      '          activity.projectedItem.item.id.startsWith("agent-launch:") ||\n'],
+      '          isRubatoLaunchRow(activity.projectedItem.item) ||\n'],
+    ['      item.status === "waiting" ||\n      display.childThreadInputs?.some(\n',
+      '      isRubatoLaunchRow(item) ||\n'],
   ],
   'apps/web/src/components/chat/useThreadLifecycle.tsx': [
     ['import type { useLocalDispatchState } from "./useLocalDispatchState";\n',
