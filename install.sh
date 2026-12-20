@@ -440,7 +440,7 @@ else
     if [ -n "$GEMINI_BRIDGE_PY" ]; then
       mkdir -p "$GEMINI_BRIDGE_DIR"
       GEMINI_BRIDGE_CHANGED=0
-      for _bf in gemini_task_bridge.py bridge_ax.py control_plane.py error_catalog.py mcp_server.py; do
+      for _bf in gemini_task_bridge.py bridge_ax.py chat_image.py control_plane.py error_catalog.py mcp_server.py; do
         [ -f "$GEMINI_BRIDGE_SRC/$_bf" ] || continue
         if ! cmp -s "$GEMINI_BRIDGE_SRC/$_bf" "$GEMINI_BRIDGE_DIR/$_bf" 2>/dev/null; then
           cp "$GEMINI_BRIDGE_SRC/$_bf" "$GEMINI_BRIDGE_DIR/$_bf"

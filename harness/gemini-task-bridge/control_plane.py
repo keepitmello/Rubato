@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import time
 from typing import Any, Callable
@@ -22,7 +23,8 @@ IN_FLIGHT_META_BYTES = 32
 MAX_RESULTS = 500
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 PAIR_LIMIT = 10
-KINDS = ("list_chats", "create_pair")
+KINDS = ("list_chats", "create_pair", "generate_image")
+UI_KINDS = ("create_pair", "generate_image")  # switch Gemini's window; run only when it is idle
 TERMINAL = ("ok", "failed", "unconfirmed")
 
 
@@ -52,7 +54,7 @@ def health_fresh(health: dict[str, Any], ttl: float) -> bool:
     return stamp is not None and 0 <= (now - stamp).total_seconds() <= ttl
 
 
-def daemon_available(bridge: tb.Bridge, cfg: dict[str, Any]) -> bool:
+def daemon_available(bridge: tb.Bridge, cfg: dict[str, Any], capability: str = CAPABILITY) -> bool:
     try:
         health = _read(bridge.root / ".daemon_health.json", MAX_REQUEST_BYTES)
     except (OSError, tb.BridgeError):
@@ -60,7 +62,7 @@ def daemon_available(bridge: tb.Bridge, cfg: dict[str, Any]) -> bool:
     if not isinstance(health, dict) or health.get("axTrusted") is not True:
         return False
     caps = health.get("capabilities")
-    return isinstance(caps, list) and CAPABILITY in caps and health_fresh(health, 3 * cfg["poll_interval_seconds"] + 10)
+    return isinstance(caps, list) and CAPABILITY in caps and capability in caps and health_fresh(health, 3 * cfg["poll_interval_seconds"] + 10)
 
 
 def validate_scope(scope: Any) -> None:
@@ -222,6 +224,8 @@ def submit(
             # receipt queryable by requestId.
         if not daemon_available(bridge, cfg):
             raise tb.BridgeError("control_plane_unavailable")
+        if kind == "generate_image" and not daemon_available(bridge, cfg, "chat_image"):
+            raise tb.BridgeError("control_plane_unavailable:daemon_too_old_for_images")
         try:
             encoded = tb.encode_json_bytes(request)
         except (UnicodeError, ValueError):
@@ -389,6 +393,203 @@ def create_pair_with_ax(
     return {"titleMode": mode_detail, "pair": pair}
 
 
+IMAGE_ASPECTS = ("1:1", "9:16", "3:4", "4:3", "16:9")
+IMAGE_REF_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".gif")
+IMAGE_MAX_REFS = 6
+IMAGE_MAX_REF_BYTES = 20 * 1024 * 1024
+IMAGE_MAX_PROMPT = 8000
+IMAGE_NAME_RE = re.compile(r"[^/\\:\x00-\x1f]{1,80}")
+IMAGE_TOKEN_RE = re.compile(r"[0-9a-f]{12}")
+DOWNLOADS = Path.home() / "Downloads"
+# File handling happens in the calling process, not in the daemon: macOS privacy protection
+# (TCC) keeps the LaunchAgent's Python out of ~/Downloads and ~/Desktop, while the agent that
+# calls the bridge already has access. The caller copies references into ~/Downloads, where
+# Gemini's open panel can pick them, and moves Gemini's saved originals to out_dir.
+
+
+def _image_spec(params: dict[str, Any], *, check_files: bool = True) -> dict[str, Any]:
+    if set(params) - {"prompt", "outDir", "refs", "aspect", "name", "waitSec", "token"}:
+        raise tb.BridgeError("invalid_image_request")
+    prompt = params.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt or len(prompt) > IMAGE_MAX_PROMPT:
+        raise tb.BridgeError("invalid_image_request:prompt")
+    out_dir = params.get("outDir")
+    if not isinstance(out_dir, str) or "\x00" in out_dir or not Path(out_dir).is_absolute():
+        raise tb.BridgeError("invalid_image_request:out_dir")
+    refs = params.get("refs") or []
+    if not isinstance(refs, list) or len(refs) > IMAGE_MAX_REFS:
+        raise tb.BridgeError("invalid_image_request:refs")
+    for ref in refs:
+        if not isinstance(ref, str) or "\x00" in ref or not Path(ref).is_absolute() \
+                or Path(ref).suffix.lower() not in IMAGE_REF_EXTS:
+            raise tb.BridgeError("invalid_image_request:refs")
+        if check_files:
+            try:
+                info = Path(ref).stat()
+            except OSError:
+                raise tb.BridgeError("invalid_image_request:refs") from None
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= IMAGE_MAX_REF_BYTES:
+                raise tb.BridgeError("invalid_image_request:refs")
+    aspect = params.get("aspect")
+    if aspect is not None and aspect not in IMAGE_ASPECTS:
+        raise tb.BridgeError("invalid_image_request:aspect")
+    name = params.get("name")
+    if name is not None and (not isinstance(name, str) or not IMAGE_NAME_RE.fullmatch(name) or name.strip(". ") == ""):
+        raise tb.BridgeError("invalid_image_request:name")
+    wait = params.get("waitSec", 300)
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not 30 <= wait <= 900:
+        raise tb.BridgeError("invalid_image_request:waitSec")
+    token = params.get("token")
+    if token is not None and (not isinstance(token, str) or not IMAGE_TOKEN_RE.fullmatch(token)):
+        raise tb.BridgeError("invalid_image_request:token")
+    return {"prompt": prompt, "outDir": out_dir, "refs": list(refs), "aspect": aspect,
+            "name": name, "waitSec": wait, "token": token}
+
+
+def _staged_ref(token: str, index: int, ref: str) -> Path:
+    return DOWNLOADS / f"gemini-ref-{token}-{index + 1}{Path(ref).suffix.lower()}"
+
+
+def _out_prefix(token: str) -> str:
+    return f"gemini-out-{token}"
+
+
+def generate_image_with_ax(
+    bridge: tb.Bridge, cfg: dict[str, Any], params: dict[str, Any], probes: dict[str, Any],
+    *, request: dict[str, Any],
+) -> dict[str, Any]:
+    spec = _image_spec(params, check_files=False)
+    if spec["token"] is None:
+        raise tb.BridgeError("invalid_image_request:token")
+    drv, pid = _pid(bridge, probes)
+    staged = [_staged_ref(spec["token"], i, ref) for i, ref in enumerate(spec["refs"])]
+    for p in staged:
+        if not p.exists():
+            raise tb.BridgeError("invalid_image_request:staged_ref_missing")
+    with tb.file_lock(bridge.root / ".gemini_ui.lock"):
+        budget = spec["waitSec"] + 40 * len(staged) + 180
+        until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=budget)
+        bridge.write_health(probes, cfg, busy_until=until.isoformat())
+        try:
+            res = drv.generate_image_chat(
+                pid, prompt=spec["prompt"], staged_refs=staged, aspect=spec["aspect"],
+                wait_s=float(spec["waitSec"]), name_prefix=_out_prefix(spec["token"]),
+            )
+        except tb.BridgeError:
+            raise
+        except Exception as exc:  # chat_image.ImageJobError and AX surprises
+            code = getattr(exc, "code", type(exc).__name__)
+            err = tb.BridgeError("no_image_generated" if code == "no_image_generated" else f"gemini_image_failed:{code}")
+            err.detail = getattr(exc, "detail", "") or ""  # type: ignore[attr-defined]
+            raise err from None
+        finally:
+            bridge.write_health(probes, cfg)
+    return {"saved": list(res["saved"]), "chatTitle": res.get("chatTitle", ""), "reply": res.get("reply", ""),
+            "seconds": res.get("seconds"), "aspect": spec["aspect"], "refCount": len(staged),
+            "outDir": spec["outDir"], "name": spec["name"], "token": spec["token"]}
+
+
+def _recover_image(req: dict[str, Any]) -> dict[str, Any]:
+    params = req["params"]
+    return {"saved": [], "outDir": params.get("outDir"), "name": params.get("name"), "token": params.get("token")}
+
+
+# ---------- caller side: staging and delivery ----------
+def _unique(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for n in range(2, 1000):
+        cand = path.with_name(f"{path.stem}-{n}{path.suffix}")
+        if not cand.exists():
+            return cand
+    raise tb.BridgeError("file_exists")
+
+
+def image_token(scope: str | None, key: str) -> str:
+    return hashlib.sha256(f"{scope or ''}|image|{key}".encode()).hexdigest()[:12]
+
+
+STAGE_GAP_S = 1.1  # date-added resolution is one second
+
+
+def submit_image(
+    bridge: tb.Bridge, cfg: dict[str, Any], params: dict[str, Any], *,
+    via: str, scope: str | None = None, idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """Validate, stage references into ~/Downloads, then queue the job (caller process)."""
+    key = idempotency_key or uuid.uuid4().hex
+    spec = _image_spec({**params, "token": image_token(scope, key)})
+    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    # Gemini's file panel hands over a multi-selection newest-first (by date added to the
+    # folder), so stage the LAST reference first and space them out: the panel then yields
+    # them in the order the caller gave. The daemon still checks the order it gets.
+    try:
+        refs = list(enumerate(spec["refs"]))
+        for n, (i, ref) in enumerate(reversed(refs)):
+            if n:
+                time.sleep(STAGE_GAP_S)
+            dst = _staged_ref(spec["token"], i, ref)
+            tmp = dst.with_name("." + dst.name + ".tmp")
+            shutil.copyfile(ref, tmp)
+            os.replace(tmp, dst)
+    except OSError:
+        _cleanup_staged(spec["token"])
+        raise
+    try:
+        return submit(bridge, cfg, "generate_image", spec, via=via, scope=scope, idempotency_key=key)
+    except tb.BridgeError:
+        _cleanup_staged(spec["token"])
+        raise
+
+
+def _cleanup_staged(token: str | None) -> None:
+    if not token or not IMAGE_TOKEN_RE.fullmatch(token):
+        return
+    for p in DOWNLOADS.glob(f"gemini-ref-{token}-*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def deliver_image(bridge: tb.Bridge, status: dict[str, Any]) -> dict[str, Any]:
+    """Move a finished job's saved originals into out_dir (idempotent) and add ``files``."""
+    if not status.get("completed") or status.get("kind") != "generate_image":
+        return status
+    result = status.get("result") if isinstance(status.get("result"), dict) else {}
+    token = result.get("token")
+    if not isinstance(token, str) or not IMAGE_TOKEN_RE.fullmatch(token):
+        return status
+    root = bridge.root / "control"
+    record = root / "delivered" / f"{status['requestId']}.json"
+    with tb.file_lock(root / ".deliver.lock", private=True):
+        _cleanup_staged(token)
+        if status.get("status") == "failed":
+            return status
+        try:
+            files = json.loads(record.read_text(encoding="utf-8"))["files"]
+        except (OSError, ValueError, KeyError):
+            saved = [Path(p) for p in result.get("saved") or []]
+            if status.get("status") == "unconfirmed":  # daemon died mid-job: take whatever was saved
+                saved = sorted(DOWNLOADS.glob(_out_prefix(token) + "-*"))
+            saved = [p for p in saved if p.parent == DOWNLOADS and p.name.startswith(_out_prefix(token)) and p.exists()]
+            files = []
+            if saved:
+                out_dir = Path(result.get("outDir") or DOWNLOADS)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                stem = result.get("name") or "gemini-" + time.strftime("%Y%m%d-%H%M%S")
+                for i, src in enumerate(saved):
+                    suffix = f"-{i + 1}" if len(saved) > 1 else ""
+                    dst = _unique(out_dir / f"{stem}{suffix}{src.suffix or '.jpeg'}")
+                    shutil.move(str(src), str(dst))
+                    files.append(str(dst))
+            if status.get("status") == "ok" and not files:
+                return {**status, "ok": False, "status": "failed", "error": "gemini_image_failed:saved_files_missing"}
+            record.parent.mkdir(mode=0o700, exist_ok=True)
+            tb.atomic_json(record, {"files": files})
+    return {**status, "files": files}
+
+
 def _finish(root: Path, path: Path, rid: str, req: dict[str, Any], status: str, **payload: Any) -> None:
     done = {"requestId": rid, "kind": req["kind"], "status": status, **payload,
             "keyHash": _key_path(root, req["source"]["scope"], req["idempotencyKey"]).name}
@@ -451,7 +652,7 @@ def _discard(bridge: tb.Bridge, path: Path, reason: str) -> None:
 
 
 def _gemini_task_running(bridge: tb.Bridge, probes: dict[str, Any]) -> bool:
-    """True while a bridge task is in Gemini or a paired chat still shows "In progress".
+    """Leave UI requests pending while the user or a bridge task is using Gemini.
 
     Creating a chat switches Gemini's window and types into it; doing that while another
     chat is generating is what froze Gemini.app 1.147, so creates wait for an idle window.
@@ -462,6 +663,8 @@ def _gemini_task_running(bridge: tb.Bridge, probes: dict[str, Any]) -> bool:
     pid = probes.get("geminiPid")
     if drv is None or not pid or not probes.get("axTrusted") or not probes.get("geminiRunning"):
         return False
+    if drv.is_frontmost(pid):
+        return True
     try:
         convs = drv.list_conversations(pid).get("conversations", [])
         titles = {p.get("geminiTitle") for p in bridge.pairs()["pairs"].values() if isinstance(p, dict)}
@@ -505,6 +708,10 @@ def process_control(bridge: tb.Bridge, cfg: dict[str, Any], probes: dict[str, An
                 except (tb.BridgeError, OSError) as exc:
                     _discard(bridge, path, str(exc))
                     continue
+            if req["kind"] == "generate_image":
+                _finish(root, path, rid, req, "unconfirmed", error="control_request_unconfirmed",
+                        result=_recover_image(req))
+                continue
             result = _recover_pair(bridge, req)
             if result is None:
                 target = {k: req["params"].get(k) for k in ("pairId", "geminiTitle")}
@@ -526,9 +733,9 @@ def process_control(bridge: tb.Bridge, cfg: dict[str, Any], probes: dict[str, An
                 if _read_done(root, rid) is not None:
                     queued.unlink()
                     continue
-                if req["kind"] == "create_pair" and created:
+                if req["kind"] in UI_KINDS and created:
                     continue
-                if req["kind"] == "create_pair":
+                if req["kind"] in UI_KINDS:
                     if busy is None:
                         busy = _gemini_task_running(bridge, probes)
                     if busy:
@@ -551,10 +758,17 @@ def process_control(bridge: tb.Bridge, cfg: dict[str, Any], probes: dict[str, An
             if req["kind"] == "create_pair":
                 created = True
                 result = create_pair_with_ax(bridge, cfg, req["params"], probes, req["source"], request=req)
+            elif req["kind"] == "generate_image":
+                created = True
+                result = generate_image_with_ax(bridge, cfg, req["params"], probes, request=req)
             else:
                 result = list_chats_with_ax(bridge, probes)
         except tb.BridgeError as exc:
-            _finish(root, path, rid, req, "failed", error=str(exc))
+            detail = getattr(exc, "detail", "")
+            extra: dict[str, Any] = {"detail": detail[-2000:]} if detail else {}
+            if req["kind"] == "generate_image" and isinstance(req["params"].get("token"), str):
+                extra["result"] = {"token": req["params"]["token"]}  # lets the caller clean up staged refs
+            _finish(root, path, rid, req, "failed", error=str(exc), **extra)
         else:
             _finish(root, path, rid, req, "ok", result=result)
     _prune(root)
@@ -609,3 +823,30 @@ def run_cli(bridge: tb.Bridge, cfg: dict[str, Any], args: Any) -> int:
               if kind == "create_pair" else list_chats_with_ax(bridge, probes))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def _public_image(status: dict[str, Any]) -> dict[str, Any]:
+    out = status
+    if isinstance(out.get("result"), dict):
+        out = {**out, "result": {k: v for k, v in out["result"].items() if k not in ("saved", "token")}}
+    return out
+
+
+def run_image_cli(bridge: tb.Bridge, cfg: dict[str, Any], args: Any) -> int:
+    if args.image_cmd == "request":
+        status = deliver_image(bridge, wait_for_request(bridge, args.request_id, args.wait))
+        return _cli_result(_public_image(status), flatten=True)
+    prompt = args.prompt
+    if args.prompt_file:
+        prompt = Path(args.prompt_file).expanduser().read_text(encoding="utf-8")
+    if prompt is None:
+        raise tb.BridgeError("invalid_image_request:prompt")
+    params = {
+        "prompt": prompt, "outDir": str(Path(args.out_dir).expanduser().resolve()),
+        "refs": [str(Path(r).expanduser().resolve()) for r in (args.ref or [])],
+        "aspect": args.aspect, "name": args.name, "waitSec": args.wait_sec,
+    }
+    status = submit_image(bridge, cfg, params, via="cli", idempotency_key=args.idempotency_key)
+    if not args.no_wait and not status["completed"]:
+        status = wait_for_request(bridge, status["requestId"], args.wait)
+    return _cli_result(_public_image(deliver_image(bridge, status)), no_wait=args.no_wait, flatten=True)

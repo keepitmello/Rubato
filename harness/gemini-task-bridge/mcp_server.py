@@ -218,6 +218,43 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "gemini_image_generate",
+        "description": (
+            "Generate or edit an image with Gemini's chat-mode \"Create image\" tool (Nano Banana), fully in the background. "
+            "Pass reference images in refs to edit them or keep a character consistent. The original images are saved into "
+            "out_dir. Image jobs share Gemini with tasks and run one at a time; if this returns completed=false, call "
+            "gemini_image_wait with the requestId. Every call without idempotency_key starts a new job, so never call it again just to keep waiting."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "minLength": 1},
+                "out_dir": {"type": "string", "minLength": 1},
+                "refs": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+                "aspect": {"type": "string", "enum": ["1:1", "9:16", "3:4", "4:3", "16:9"]},
+                "name": {"type": "string", "minLength": 1},
+                "max_draw_seconds": {"type": "number", "minimum": 30, "maximum": 900},
+                "idempotency_key": {"type": "string", "minLength": 1},
+                "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 300},
+            },
+            "required": ["prompt", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "gemini_image_wait",
+        "description": "Wait in bounded chunks for an image job from gemini_image_generate; returns the saved file paths when done.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "request_id": {"type": "string", "minLength": 1},
+                "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 300},
+            },
+            "required": ["request_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
 TOOLS_BY_NAME: dict[str, dict[str, Any]] = {spec["name"]: spec for spec in TOOL_SPECS}
 
@@ -227,6 +264,9 @@ ARG_ALIASES: dict[str, str] = {
     "taskId": "task_id",
     "idempotencyKey": "idempotency_key",
     "maxTaskMinutes": "max_task_minutes",
+    "requestId": "request_id",
+    "outDir": "out_dir",
+    "maxDrawSeconds": "max_draw_seconds",
 }
 
 
@@ -264,9 +304,15 @@ def _validate_tool_args(tool_name: str, raw_args: Any) -> dict[str, Any]:
         if ptype == "string":
             if not isinstance(val, str) or len(val) < ps.get("minLength", 0):
                 raise JsonRpcError(-32602, f"Invalid string argument: {key}")
+            if "enum" in ps and val not in ps["enum"]:
+                raise JsonRpcError(-32602, f"Invalid value for argument: {key}")
         elif ptype == "boolean":
             if not isinstance(val, bool):
                 raise JsonRpcError(-32602, f"Invalid boolean argument: {key}")
+        elif ptype == "array":
+            if not isinstance(val, list) or len(val) > ps.get("maxItems", len(val)) \
+                    or not all(isinstance(item, str) and item for item in val):
+                raise JsonRpcError(-32602, f"Invalid array argument: {key}")
         elif ptype == "number":
             if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
                 raise JsonRpcError(-32602, f"Invalid number argument: {key}")
@@ -646,6 +692,37 @@ class McpStdioServer:
             chats.append(item)
         return False, {**out, "conversations": chats}
 
+    def _image_result(self, status: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        status = cp.deliver_image(self.bridge, status)
+        out = {k: v for k, v in status.items() if k not in ("keyHash", "result")}
+        if status.get("completed") and status.get("kind") not in (None, "generate_image"):
+            raise tb.BridgeError("invalid_control_request")
+        if isinstance(status.get("result"), dict):
+            out.update({k: v for k, v in status["result"].items() if k not in ("saved", "token")})
+        if not status.get("completed"):
+            out["next"] = "Call gemini_image_wait with this requestId."
+            return False, out
+        return (not status.get("ok")), out
+
+    def _tool_image(self, args: dict[str, Any], cancel_event: threading.Event) -> tuple[bool, dict[str, Any]]:
+        owner = self.scope.scope or "default"
+        params = {
+            "prompt": args["prompt"], "outDir": args["out_dir"], "refs": args.get("refs") or [],
+            "aspect": args.get("aspect"), "name": args.get("name"), "waitSec": args.get("max_draw_seconds", 300),
+        }
+        # No idempotency_key: every call is a new job (the same prompt is a new draw).
+        status = cp.submit_image(self.bridge, self.bridge.config(), params, via="mcp", scope=owner,
+                                 idempotency_key=args.get("idempotency_key"))
+        if not status["completed"]:
+            status = cp.wait_for_request(self.bridge, status["requestId"], float(args.get("timeout_seconds", 240.0)),
+                                         lambda: cancel_event.is_set() or self.shutdown_event.is_set())
+        return self._image_result(status)
+
+    def _tool_image_wait(self, args: dict[str, Any], cancel_event: threading.Event) -> tuple[bool, dict[str, Any]]:
+        status = cp.wait_for_request(self.bridge, args["request_id"], float(args.get("timeout_seconds", 240.0)),
+                                     lambda: cancel_event.is_set() or self.shutdown_event.is_set())
+        return self._image_result(status)
+
     def _execute_tool(self, tool_name: str, args: dict[str, Any], cancel_event: threading.Event) -> tuple[bool, dict[str, Any]]:
         try:
             if tool_name == "gemini_health":
@@ -656,6 +733,10 @@ class McpStdioServer:
                 return self._tool_control("list_chats", args, cancel_event)
             if tool_name == "gemini_pair_init":
                 return self._tool_control("create_pair", args, cancel_event)
+            if tool_name == "gemini_image_generate":
+                return self._tool_image(args, cancel_event)
+            if tool_name == "gemini_image_wait":
+                return self._tool_image_wait(args, cancel_event)
             if tool_name == "gemini_send":
                 return self._tool_send(args, cancel_event)
             if tool_name == "gemini_wait":
@@ -669,7 +750,8 @@ class McpStdioServer:
             return True, {"ok": False, "error": f"{type(exc).__name__}:{exc}"}
 
     def _is_blocking_tool(self, tool_name: str, args: dict[str, Any]) -> bool:
-        if tool_name in ("gemini_wait", "gemini_pair_init", "gemini_list_chats"):
+        if tool_name in ("gemini_wait", "gemini_pair_init", "gemini_list_chats",
+                         "gemini_image_generate", "gemini_image_wait"):
             return True
         if tool_name == "gemini_send":
             if bool(args.get("wait", False)):

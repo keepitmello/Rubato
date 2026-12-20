@@ -184,6 +184,56 @@ CATALOG: dict[str, dict[str, tuple[str, str]]] = {
             "Ensure Gemini.app is open and the screen is unlocked (check with `gemini-task-bridge doctor`), fix the reported detail, and retry.",
         ),
     },
+    "invalid_image_request": {
+        "zh": (
+            "出图请求的参数不对（括号内是出错的参数）。",
+            "prompt 不能为空；out_dir 和参考图都要写绝对路径；参考图最多 6 张、必须是存在的 png/jpg/webp/heic 文件且每张不超过 20MB；aspect 只能是 1:1、9:16、3:4、4:3、16:9。",
+        ),
+        "en": (
+            "The image request has an invalid parameter (named in parentheses).",
+            "prompt must be non-empty; out_dir and refs must be absolute paths; up to 6 refs, each an existing png/jpg/webp/heic file of at most 20 MB; aspect must be one of 1:1, 9:16, 3:4, 4:3, 16:9.",
+        ),
+    },
+    "no_image_generated": {
+        "zh": (
+            "Gemini 这次只回了文字，没有出图（回复见 detail）。",
+            "多半是提示词触发了限制或被理解成了提问。按 detail 里的说法改写提示词后，换一个新的 idempotency_key 重新提交。",
+        ),
+        "en": (
+            "Gemini replied with text only and produced no image (see detail).",
+            "The prompt was probably refused or read as a question. Rewrite it based on detail and resubmit with a new idempotency_key.",
+        ),
+    },
+    "gemini_image_failed:gemini_in_use": {
+        "zh": (
+            "Gemini 已切到前台或当前对话已改变，桥接已停止操作。",
+            "先检查 Gemini 中原来的出图对话。已发送的请求可能仍在生成，确认没有发送过再重试。",
+        ),
+        "en": (
+            "Gemini came to the foreground or the conversation changed. The bridge stopped interacting with it.",
+            "Check the original Gemini chat before retrying. A submitted image may still be generating.",
+        ),
+    },
+    "gemini_image_failed:no_main_window": {
+        "zh": (
+            "没有可用的 Gemini 主窗口，桥接不会主动打开窗口。",
+            "打开 Gemini 主窗口，切回其他应用，再重试这次请求。",
+        ),
+        "en": (
+            "The Gemini main window is unavailable. The bridge will not open it automatically.",
+            "Open the Gemini main window, switch to another application, then retry this request.",
+        ),
+    },
+    "gemini_image_failed": {
+        "zh": (
+            "在 Gemini 对话模式里出图失败（括号内是失败的步骤）。",
+            "先运行 `gemini-task-bridge doctor` 确认 Gemini 正常、没锁屏；再换一个新的 idempotency_key 重试。若 Gemini 刚更新过，界面可能变了，请把括号内的步骤名告诉维护者。",
+        ),
+        "en": (
+            "Image generation in Gemini's chat mode failed (the failing step is in parentheses).",
+            "Run `gemini-task-bridge doctor` to confirm Gemini is healthy and the screen is unlocked, then retry with a new idempotency_key. If Gemini was just updated its UI may have changed; report the step name to the maintainer.",
+        ),
+    },
 }
 
 

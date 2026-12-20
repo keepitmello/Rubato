@@ -38,8 +38,8 @@ if str(SCRIPT.parent) not in sys.path:
 import bridge_ax  # noqa: E402
 import error_catalog  # noqa: E402
 
-BRIDGE_VERSION = "2.2.2"
-BRIDGE_CAPABILITIES = ("local_adapter", "task_reservations", "sent_payload_store", "daemon_control_plane")
+BRIDGE_VERSION = "2.3.2"
+BRIDGE_CAPABILITIES = ("local_adapter", "task_reservations", "sent_payload_store", "daemon_control_plane", "chat_image")
 
 LEDGER_HARD_MAX_BYTES = 32 * 1024 * 1024
 LEDGER_INTAKE_MAX_BYTES = 28 * 1024 * 1024
@@ -3006,7 +3006,7 @@ class Bridge:
         if not probes.get("geminiRunning") or not pid or drv is None:
             self.log("dispatch_waiting", reason="gemini_not_running")
             return
-        if probes.get("geminiResponsive") is False:
+        if probes.get("geminiResponsive") is False or drv.is_frontmost(pid):
             return
 
         pairs_data = self.pairs()
@@ -4765,6 +4765,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("task_id")
     p_tr.add_argument("--json", action="store_true")
 
+    p_img = sub.add_parser("image", help="Generate or edit images with Gemini chat mode (Create image)")
+    img_sub = p_img.add_subparsers(dest="image_cmd", required=True)
+    p_ig = img_sub.add_parser("generate", help="Queue one image job; waits for the saved files by default")
+    p_ig.add_argument("--prompt")
+    p_ig.add_argument("--prompt-file")
+    p_ig.add_argument("--out-dir", required=True)
+    p_ig.add_argument("--ref", action="append", default=[], help="Reference image (repeatable, up to 6)")
+    p_ig.add_argument("--aspect", choices=("1:1", "9:16", "3:4", "4:3", "16:9"))
+    p_ig.add_argument("--name", help="File name stem for the saved image(s)")
+    p_ig.add_argument("--wait-sec", type=float, default=300.0, help="How long Gemini may take to draw (30-900 s)")
+    p_ig.add_argument("--wait", type=float, default=900.0, help="How long this command waits, queue time included")
+    p_ig.add_argument("--idempotency-key")
+    p_ig.add_argument("--no-wait", action="store_true")
+    p_ig.add_argument("--json", action="store_true")
+    p_ir = img_sub.add_parser("request", help="Inspect or wait for an image job")
+    p_ir.add_argument("request_id")
+    p_ir.add_argument("--wait", type=float, default=0.0)
+    p_ir.add_argument("--json", action="store_true")
+
     p_mcp = sub.add_parser("mcp", help="Run zero-dependency stdio MCP server")
     p_mcp.add_argument("--allow-pairs", default=None)
     p_mcp.add_argument("--scope", default=None)
@@ -4814,6 +4833,11 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_send(bridge, args)
         if args.cmd == "task":
             return cmd_task(bridge, args)
+        if args.cmd == "image":
+            import control_plane
+
+            bridge.setup()
+            return control_plane.run_image_cli(bridge, bridge.config(), args)
         if args.cmd == "mcp":
             return cmd_mcp(bridge, args)
         if args.cmd == "run":
