@@ -94,7 +94,7 @@ runtime permissions.
 For managed records, [scripts/intent.mjs](scripts/intent.mjs) provides read-only listing,
 revision-aware updates, acceptance checks and a derived index. Read
 [operations](references/operations.md) before mutating records. Carry the returned
-`intent_ref` (path, ID, revision and file SHA-256) with the canonical workspace in mission,
+`intent_ref` (path, ID, revision and status) with the canonical workspace in mission,
 task briefs and board `metadata.intent_ref`. The board holds assignments, not a second
 intent. Each recipient reads the authority before dependent work and on handoff, changed
 direction or resumption, and returns evidence against the revision read. Descendants reuse
