@@ -14,27 +14,11 @@ and responsibility. These are the Pi edition's surfaces, not Codex role files.
 | Shared assignments/evidence | Team board/tasklist, including existing `metadata` |
 | Lifecycle | Existing `team_*` shutdown request/response tools |
 | Unavailable member recovery | Lead-only `team_replace_member`, keeping the same team/member address: for a failed/unavailable member, or a model change the user approved (`user_approval_ref`) |
-| Local delegation | Any teammate can spawn `Agent` support within its authority; its result lists each one with model and purpose |
+| Local delegation | Owners can spawn `Agent` support within their authority (listing each one's model and purpose in their result); standing verifiers need explicit lead approval before spawning subagents |
 
-`harness/prompts/build.sh` builds `.build/lead.pi.md`, `.build/teammate.pi.md`
-and `.build/agent.pi.md`. Owners and verifiers share the neutral teammate file;
-the runtime-assigned role identifies their different responsibility. Read the
-matching taskforce role contract. `RUBATO_PI_ROLE=owner|verifier` takes priority;
-a legacy member environment without an explicit role resolves to owner.
-Verifiers retain write tools for authorized fixtures; that does not authorize
-production repairs. Tool presence is not permission.
+Verifiers keep write tools for authorized test fixtures; tool presence is not permission to make production repairs.
 
-A custom `RUBATO_SYSTEM_PROMPT_FILE` can replace the built role prose. Runtime
-identity still names the role; inspect the actual prompt path before claiming
-a source-fragment edit is active. Newly created or resumed sessions must load the
-intended local edition. Do not infer deployment from a source file alone.
-
-Each `team_create` member declares `kind: owner|verifier` and an exact `model`
-from the same live model catalog used by `Agent`, plus optional `effort`. The current
-session is the lead and is never declared as a member. A one-off `Agent` takes an
-exact `model` or named `preset`. Omit `effort` unless a supported manual override is
-authorized; configured model defaults apply. Preserve restricted-model approval.
-Report requested settings separately from actual model and route metadata.
+Each `team_create` member declares `kind: owner|verifier`, plus a `model` picked from `Skill(model-guide)` (or omit `model` when any pool model fits so Rubato auto-picks by quota headroom and prefers cross-family for verifiers) and optional `effort`. The current session is the lead and is never declared as a member. A one-off `Agent` takes an explicit `model`/`preset`, or omits both and passes `tier` (`"main"` | `"light"`) for pool auto-pick and failover. Omit `effort` unless an override is warranted; configured defaults apply. Preserve approval-gated model rules and report requested vs actual model/route if they differ.
 
 A completed resident teammate is waiting, not broken; continue it with `team_send`.
 For a failed/lost execution or a completed session that has been disposed/evicted,
@@ -75,16 +59,11 @@ alternative session manager or become the technical integrator.
 
 ## Intent linkage and state
 
-Carry the same `intent_ref` and canonical workspace through mission, briefs and
-existing board metadata. Do not add unsupported arguments to `team_create` or
-`Agent`. The work-intent check is an explicit script, not an automatic interceptor.
-A provisioned worktree is not a new intent.
+Carry the same `intent_ref` (path, revision, status) and canonical workspace through briefs and board metadata. Do not add unsupported arguments to `team_create` or `Agent`. A provisioned worktree is not a new intent.
 
 A session ending or returning on scale or a stop does not complete an unsatisfied board
 outcome. Keep its evidence, remaining work and return reason in existing metadata.
 Refresh references on accepted intent changes and tie prior evidence to the
 revision actually checked.
 
-Launcher: `harness/scripts/rubato-pi.sh`. Session state:
-`~/.rubato-pi/agent`. Use the installed runtime's authentication and tool discovery;
-do not launch a substitute runtime to fill an observation gap.
+Use the installed runtime's authentication and tool discovery; do not launch a substitute runtime to fill an observation gap.
