@@ -1,3 +1,4 @@
+import { useWatchLaterCopy } from "./watchLaterCopy";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -9,7 +10,6 @@ import {
   resolveCompanionThreadState,
   withoutCompanionWorkThreads,
 } from "@t3tools/shared/rubatoCompanionWorkThreads";
-import type { MenuAction } from "@react-native-menu/menu";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
@@ -25,7 +25,6 @@ import { useCompanions } from "../companions/companionsStore";
 import { phoneLocale } from "../companions/copy";
 import { postRubato } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
-import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import { projectKey, toggleProjectVisibility, visibleProjects } from "./threadListVisibilityModel";
@@ -405,29 +404,6 @@ export function useCompanionWorkThreadInfo(
   }, [environmentId, threadId, store]);
 }
 
-export function useCompanionMoveMenuItems(thread: { readonly environmentId: EnvironmentId; readonly id: string }): MenuAction[] {
-  const gt = useGT();
-  const { companions } = useCompanions(true);
-  const info = useCompanionWorkThreadInfo(thread.environmentId, thread.id);
-  return useMemo(() => {
-    if (!info.isCompanionWork || !info.sessionId) return [];
-    const choices = companions.filter((c) => c.environmentId === thread.environmentId);
-    if (choices.length === 0) return [];
-    return [
-      {
-        id: "rubato-move-companion",
-        title: gt`Move to companion`,
-        image: "arrow.uturn.backward",
-        subactions: choices.map((companion) => ({
-          id: `rubato-move-companion:${companion.id}`,
-          title: companion.title ?? companion.id,
-          state: companion.id === info.companionId ? ("on" as const) : ("off" as const),
-        })),
-      },
-    ];
-  }, [companions, gt, info.companionId, info.isCompanionWork, info.sessionId, thread.environmentId]);
-}
-
 export function useThreadListVisibility(visible: boolean) {
   const { preferences, save, loaded } = useVisibilityPreferences();
   const showLeads = preferences?.rubatoShowCompanionLeads === true;
@@ -464,13 +440,13 @@ export function useThreadListVisibility(visible: boolean) {
 export function useProjectVisibilityMenu<T extends { key: string; title: string; projectRefs: readonly ProjectRef[] }>(
   scopes: readonly T[], visibility: ReturnType<typeof useThreadListVisibility>, selectProject: (key: string | null) => void,
 ) {
-  const gt = useGT();
+  const copy = useWatchLaterCopy();
   const active = scopes.some((scope) => scope.projectRefs.some((ref) => visibility.hidden.has(projectKey(ref))));
   const visibleScopes = scopes.filter((scope) => scope.projectRefs.some((ref) => !visibility.hidden.has(projectKey(ref))));
   const visibleKeys = new Set(visibleScopes.map((scope) => scope.key));
   const items: AppBarMenuItem[] = scopes.length === 0 ? [] : [{
     id: "rubato-project-visibility",
-    title: gt`Projects shown in list`,
+    title: copy("Projects shown"),
     items: [
       ...scopes.map((scope) => ({
         id: `rubato-project-visibility:${scope.key}`,
@@ -481,24 +457,8 @@ export function useProjectVisibilityMenu<T extends { key: string; title: string;
           if (visibleKeys.has(scope.key)) selectProject(null);
         },
       })),
-      ...(active ? [{ id: "rubato-project-visibility:reset", title: gt`Show all projects`, onPress: visibility.reset }] : []),
+      ...(active ? [{ id: "rubato-project-visibility:reset", title: copy("Show all projects"), onPress: visibility.reset }] : []),
     ],
   }];
   return { items, active, visibleScopes, visibleKeys };
-}
-
-export function ProjectVisibilityPill({ items, active }: { items: readonly AppBarMenuItem[]; active: boolean }) {
-  const gt = useGT();
-  const group = items[0];
-  if (!group || !("items" in group)) return null;
-  const actions = group.items.flatMap((item) => "onPress" in item ? [{
-    id: item.id, title: item.title, ...(item.selected === undefined ? {} : { state: item.selected ? "on" as const : "off" as const }),
-  }] : []);
-  return (
-    <ListFilterMenu label={gt`Projects shown`} accessibilityLabel={gt`Projects shown in list`} active={active}
-      actions={actions} onSelect={(id) => {
-        const item = group.items.find((candidate) => candidate.id === id);
-        if (item && "onPress" in item) item.onPress();
-      }} />
-  );
 }

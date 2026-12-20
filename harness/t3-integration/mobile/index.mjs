@@ -49,6 +49,8 @@ import { mobileProjectListEdits, mobileProjectListOverlays } from './project-lis
 import { mobileDefaultModelEdits, mobileDefaultModelOverlays } from './default-model-edits.mjs';
 import { mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays } from './markdown-preview-edits.mjs';
 
+import { mobileWatchLaterEdits, mobileWatchLaterOverlays } from './watch-later-edits.mjs';
+
 const tables = [
   [shellEdits, shellOverlays],
   [depsEdits, depsOverlays],
@@ -74,6 +76,7 @@ const tables = [
   [mobileProjectListEdits, mobileProjectListOverlays],
   [mobileDefaultModelEdits, mobileDefaultModelOverlays],
   [mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays],
+  [mobileWatchLaterEdits, mobileWatchLaterOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);

@@ -37,6 +37,7 @@ import { sessionPromptEdits, sessionPromptOverlays } from './session-prompt-edit
 import { stepRewindEdits, stepRewindOverlays } from './step-rewind-edits.mjs';
 import { stateRetentionEdits, stateRetentionOverlays } from './state-retention-edits.mjs';
 import { threadAutoArchiveEdits, threadAutoArchiveOverlays } from './thread-auto-archive-edits.mjs';
+import { watchLaterEdits, watchLaterOverlays } from './watch-later-edits.mjs';
 import { sidebarLookEdits, sidebarLookOverlays } from './sidebar-look-edits.mjs';
 import { threadArchiveEdits, threadArchiveOverlays } from './thread-archive-edits.mjs';
 import { composerSendEdits, composerSendOverlays } from './composer-send-edits.mjs';
@@ -1164,6 +1165,10 @@ for (const [relative, changes] of Object.entries(threadGroupsEdits)) {
 }
 overlays.push(...accountPrefsOverlays);
 for (const [relative, changes] of Object.entries(accountPrefsEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
+overlays.push(...watchLaterOverlays);
+for (const [relative, changes] of Object.entries(watchLaterEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
 // Idle threads go to the archive on their own (thread-auto-archive-edits.mjs).

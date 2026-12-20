@@ -1,5 +1,5 @@
 // Moving a sidebar section by its header (sidebar-blocks-edits.mjs): press a
-// header (Recent, the project title, Working, Snoozed, Settled) and drag; a
+// header (Recent, the project title, Working, Settled) and drag; a
 // line shows where the section lands and letting go saves the order. A short
 // press stays the header's click (collapse). This is its own gesture, not
 // dnd-kit's: the thread drag keeps the list's sortable context, and dropping a

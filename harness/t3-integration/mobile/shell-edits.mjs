@@ -386,14 +386,6 @@ export const shellEdits = {
       '  const visibility = useThreadListVisibility(visible);\n'],
     ['  const selectedProjectKey =\n    resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;',
       '  const projectVisibility = useProjectVisibilityMenu(pickableProjectGroups(projectScopes), visibility, setSelectedProjectKey);\n  const selectedProjectKey =\n    resolveHomeProjectFilterScope(projectVisibility.visibleScopes, projects, listOptions)?.key ?? null;', 'replace'],
-    ['          items: buildHomeListFilterMenuItems(',
-      '          items: [...buildHomeListFilterMenuItems(', 'replace'],
-    ['              projects: projectFilterOptions,\n',
-      '              projects: projectFilterOptions.filter(({ key }) => projectVisibility.visibleKeys.has(key)),\n', 'replace'],
-    ['            m,\n          ),\n        }}',
-      '            m,\n          ), ...projectVisibility.items],\n        }}', 'replace'],
-    ['          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,\n',
-      '          customized: selectedEnvironmentId !== null || selectedProjectKey !== null || projectVisibility.active,\n', 'replace'],
     ['        pendingTasks={pendingTasks}\n',
       '        pendingTasks={visibility.filterProjects(pendingTasks)}\n        visibleProjectKeys={projectVisibility.visibleKeys}\n        projectVisibilityMenu={projectVisibility.items}\n        projectVisibilityActive={projectVisibility.active}\n', 'replace'],
     ['        threads={threads}\n',
@@ -406,14 +398,6 @@ export const shellEdits = {
       '          projectVisibilityMenu={props.projectVisibilityMenu}\n          projectVisibilityActive={props.projectVisibilityActive}\n          projects={pickableProjectGroups(\n', 'replace'],
     ['            scopes: projectScopes,\n              threads: props.threads,',
       '            scopes: projectScopes.filter((scope) => props.visibleProjectKeys.has(scope.key)),\n              threads: props.threads,', 'replace'],
-  ],
-  'apps/mobile/src/features/home/ThreadListFilters.tsx': [
-    ['export function ThreadListFilters(props: {\n',
-      'export function ThreadListFilters(props: {\n  readonly projectVisibilityMenu: ReadonlyArray<import("../../components/ui/AppBar.types").AppBarMenuItem>;\n  readonly projectVisibilityActive: boolean;\n', 'replace'],
-    ['      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (\n',
-      '      {props.projectVisibilityMenu.length > 0 ? <ProjectVisibilityPill items={props.projectVisibilityMenu} active={props.projectVisibilityActive} /> : null}\n'],
-    ['import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";\n',
-      'import { ProjectVisibilityPill } from "../rubato-shell/threadListVisibility";\n'],
   ],
   'apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx': [
     ['import {\n  useThreadListProjectFolders,\n  useThreadList,\n  useThreadListSnoozePresets,\n} from "./useThreadList";\n',
@@ -428,12 +412,6 @@ export const shellEdits = {
       'resolveHomeProjectFilterScope(projectVisibility.visibleScopes, projects, options)', 'replace'],
     ['    threads: launchingThreads,\n    pendingTasks,\n',
       '    threads: visibility.filterThreads(launchingThreads),\n    pendingTasks: visibility.filterProjects(pendingTasks),\n', 'replace'],
-    ['        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,',
-      '        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null || projectVisibility.active,', 'replace'],
-    ['        items: buildHomeListFilterMenuItems(',
-      '        items: [...buildHomeListFilterMenuItems(', 'replace'],
-    ['          messages,\n        ),\n      }}',
-      '          messages,\n        ), ...projectVisibility.items],\n      }}', 'replace'],
   ],
   'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.tsx': [
     ['import { SettingsSwitchRow } from "./components/SettingsSwitchRow";\n',
@@ -682,26 +660,9 @@ export const shellEdits = {
       "            iconUrl={props.modelOption?.providerIconUrl}\n            model={props.selection?.model}\n            provider={props.modelOption?.providerDriver}\n            size={size}", 'replace'],
   ],
   'apps/mobile/src/features/threads/thread-list-items.tsx': [
-    ['import type { MenuAction } from "@react-native-menu/menu";\n',
-      'import { importedWorkSessionId } from "@t3tools/shared/rubatoCompanionWorkThreads";\n'
-        + 'import { moveThreadToCompanion, useCompanionMoveMenuItems } from "../rubato-shell/threadListVisibility";\n'],
     ['    readonly instance: ThreadRowProviderInstance;\n', '    readonly model?: string | undefined;\n'],
     ['          instance: providerInstance,\n', '          model: thread.modelSelection.model,\n'],
     ['            provider={agents.instance.driverKind}\n', '            model={agents.model}\n'],
-    ['  const pinMenuItems = useMemo<MenuAction[]>(\n',
-      '  const companionMoveMenuItems = useCompanionMoveMenuItems(thread);\n',
-      'before'],
-    ['  const pinMenuItems = useMemo<MenuAction[]>(\n    () =>\n      props.pinningSupported\n        ? [\n            thread.pinnedAt != null\n              ? {\n                  id: "unpin",\n                  title: gt({ context: "verb, thread action" })`Unpin`,\n                  image: "pin.slash",\n                }\n              : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },\n          ]\n        : [],\n    [gt, props.pinningSupported, thread.pinnedAt],\n  );',
-      '  const pinMenuItems = useMemo<MenuAction[]>(\n    () => [\n      ...(props.pinningSupported\n        ? [\n            thread.pinnedAt != null\n              ? {\n                  id: "unpin",\n                  title: gt({ context: "verb, thread action" })`Unpin`,\n                  image: "pin.slash",\n                }\n              : { id: "pin", title: gt({ context: "verb, thread action" })`Pin`, image: "pin" },\n          ]\n        : []),\n      ...companionMoveMenuItems,\n    ],\n    [companionMoveMenuItems, gt, props.pinningSupported, thread.pinnedAt],\n  );',
-      'replace'],
-    ['      if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);\n',
-      '      if (nativeEvent.event.startsWith("rubato-move-companion:")) {\n'
-        + '        const sessionId = importedWorkSessionId(thread.id);\n'
-        + '        const targetId = nativeEvent.event.slice("rubato-move-companion:".length);\n'
-        + '        if (sessionId && targetId) void moveThreadToCompanion(thread.environmentId, sessionId, targetId);\n'
-        + '        return;\n'
-        + '      }\n',
-      'before'],
   ],
   // Favorite rows in Thread settings (and any model row with showProvider) pass the model slug so
   // Rubato models draw their vendor mark and Antigravity models draw their maker mark.

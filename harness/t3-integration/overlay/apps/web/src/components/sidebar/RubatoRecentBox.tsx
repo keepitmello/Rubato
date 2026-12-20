@@ -28,7 +28,7 @@ export function RubatoRecentBox(props: {
   if (props.threads.length === 0) return null;
   return (
     <section aria-label="Recent threads in all projects" data-rubato-recent="" className="mx-0.5 mb-1 flex flex-col">
-      {/* The same header as the sidebar's own shelves (Settled, Snoozed). */}
+      {/* The same header as the sidebar's own shelves. */}
       <CollapsibleSectionHeader
         expanded={expanded}
         onClick={() => setExpanded(!expanded)}

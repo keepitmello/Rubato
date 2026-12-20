@@ -1,30 +1,20 @@
-// Thread group single-entry focus and quick row assignment, backed by T3's native ThreadGroup
-// (thread-groups-edits.mjs). Choosing a group from the rail's Projects window or a home group's
-// header narrows the sidebar to that group's threads (replacing any project scope); the thread
-// row's hover button adds, moves, or removes a thread from a group without right-clicking.
+// Focus one native thread group from the project rail or home group heading.
 import {
-  listedThreadGroups,
   threadGroups as groupThreadsById,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedProjectRef, ThreadGroup } from "@t3tools/contracts";
-import { CheckIcon, ListTreeIcon, PlusIcon, UngroupIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { ListTreeIcon, XIcon } from "lucide-react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { cn } from "../../lib/utils";
 import {
-  readDelegatedUnderParent,
-  readThreadShells,
   useDelegatedUnderParent,
   useServerConfigs,
   useThreadShells,
 } from "../../state/entities";
 import { ThreadGroupIcon } from "../ProjectFavicon";
-import { openThreadGroupDialog, ungrouped, useSetThreadGroups } from "../ThreadGroupDialog";
 import type { ThreadGroupDestination } from "../Sidebar.logic";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const SCOPE_STORAGE_KEY = "rubato:threadGroupScope:v1";
 
@@ -264,114 +254,5 @@ export function RubatoGroupScopeLabel(props: {
         <XIcon className="size-3" />
       </button>
     </h2>
-  );
-}
-
-// ── Hover quick button on each thread row: add, move, or remove from a thread group ──
-
-export function RubatoThreadGroupMenuButton(props: {
-  thread: EnvironmentThreadShell;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  compact?: boolean;
-}) {
-  const { thread, open, onOpenChange, compact = false } = props;
-  const setThreadGroups = useSetThreadGroups();
-  const [groups, setGroups] = useState<readonly ThreadGroup[]>([]);
-  const currentGroupId = thread.group?.id ?? null;
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      const visible = filterVisibleThreadListThreads(readThreadShells(), {
-        delegatedUnderParent: readDelegatedUnderParent(),
-      });
-      const listed = listedThreadGroups(visible);
-      if (thread.group && !listed.some((candidate) => candidate.id === thread.group!.id)) {
-        setGroups([...listed, thread.group].sort((a, b) => a.name.localeCompare(b.name)));
-      } else {
-        setGroups(listed);
-      }
-    }
-    onOpenChange(nextOpen);
-  };
-
-  const label = currentGroupId ? "Move to group" : "Add to group";
-
-  return (
-    <Menu open={open} onOpenChange={handleOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={label}
-                data-rubato-row-group-button=""
-                onClick={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => event.stopPropagation()}
-                className={cn(
-                  "inline-flex h-full cursor-pointer items-center gap-0.5 rounded-md bg-transparent px-1.5 text-xs transition-colors",
-                  currentGroupId
-                    ? "text-primary hover:text-primary/85"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              />
-            }
-          />
-        }
-        label={label}
-      >
-        <ListTreeIcon className={compact ? "size-3" : "size-3.5"} />
-      </SharedTooltipTrigger>
-      <MenuPopup side="bottom" align="end">
-        {groups.map((group) => {
-          const selected = group.id === currentGroupId;
-          return (
-            <MenuItem
-              key={group.id}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (!selected) {
-                  void setThreadGroups([{ thread, group }]);
-                }
-              }}
-            >
-              {group.icon ? (
-                <ThreadGroupIcon icon={group.icon} className="size-3.5 shrink-0" />
-              ) : (
-                <ListTreeIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-              <span className="min-w-0 flex-1 truncate">{group.name}</span>
-              {selected ? <CheckIcon className="ml-2 size-3.5 shrink-0 text-primary" /> : null}
-            </MenuItem>
-          );
-        })}
-        {groups.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem
-          onClick={(event) => {
-            event.stopPropagation();
-            openThreadGroupDialog({ kind: "add", threads: [thread] });
-          }}
-        >
-          <PlusIcon className="size-3.5 shrink-0" />
-          <span>New group…</span>
-        </MenuItem>
-        {currentGroupId !== null ? (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              onClick={(event) => {
-                event.stopPropagation();
-                void setThreadGroups(ungrouped([thread]));
-              }}
-            >
-              <UngroupIcon className="size-3.5 shrink-0" />
-              <span>Remove from group</span>
-            </MenuItem>
-          </>
-        ) : null}
-      </MenuPopup>
-    </Menu>
   );
 }

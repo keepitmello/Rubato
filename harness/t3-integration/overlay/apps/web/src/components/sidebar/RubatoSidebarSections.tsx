@@ -2,8 +2,9 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { THREAD_LIST_SETTLED_PAGE_COUNT } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { part, plural, useGT } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { BookmarkIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, RefObject } from "react";
+import { uiText } from "../../rubatoI18n";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useCompanionLeadGroups } from "../../state/rubatoCompanionLeads";
 import { RubatoCompanionWork } from "./RubatoCompanionWork";
@@ -65,6 +66,7 @@ function SettledMore({
 
 type Rows = Parameters<typeof buildSidebarBlockItems>[0];
 type SectionMarker =
+  | "watch-later-header"
   | "rubato-recent"
   | "rubato-title"
   | "rubato-companion-work"
@@ -81,6 +83,7 @@ export function useRubatoSidebarSections(input: {
   navigation: Omit<ComponentProps<typeof RubatoRecentBox>, "threads">;
   workingShelfEnabled: boolean;
   workingShelfExpanded: boolean;
+  watchLater: { count: number; expanded: boolean; toggle: () => void };
   settled: SettledPage;
 }) {
   const blocks = useRubatoSidebarBlocks(input.threadListRef);
@@ -98,7 +101,22 @@ export function useRubatoSidebarSections(input: {
     input.recentThreads.length > 0 ? (
       <RubatoRecentBox threads={input.recentThreads} {...input.navigation} />
     ) : null;
+  const drawer = (
+    <button
+      type="button"
+      data-sidebar-row="shelf:watchLater"
+      data-testid="sidebar-watch-later-toggle"
+      aria-expanded={input.watchLater.expanded}
+      onClick={input.watchLater.toggle}
+      className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] font-semibold text-sidebar-foreground hover:bg-sidebar-row-hover data-[drop]:bg-primary/10"
+    >
+      <ChevronRightIcon aria-hidden className={input.watchLater.expanded ? "size-3 rotate-90" : "size-3"} />
+      <BookmarkIcon aria-hidden className="size-4 shrink-0 text-primary" strokeWidth={1.6} />
+      <span className="truncate tabular-nums">{uiText("Watch Later")} ({input.watchLater.count})</span>
+    </button>
+  );
   const contents = {
+    "watch-later-header": drawer,
     "rubato-recent": recent,
     "rubato-title": title,
     "rubato-companion-work": <RubatoCompanionWork groups={leads} {...input.navigation} />,
@@ -110,13 +128,14 @@ export function useRubatoSidebarSections(input: {
     leadCount,
     empty: (
       <>
+        {drawer}
         {recent}
         {title}
       </>
     ),
     createDock: () => createWorkingDock(blocks.order),
     buildItems: (
-      rows: Pick<Rows, "pinned" | "active" | "working" | "snoozed" | "settled" | "settledMore">,
+      rows: Pick<Rows, "pinned" | "active" | "working" | "watchLater" | "settled" | "settledMore">,
     ) =>
       buildSidebarBlockItems({
         ...rows,

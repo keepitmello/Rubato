@@ -6,9 +6,6 @@
 //   from the rail's Projects window or from a home group's Focus button narrows the sidebar to
 //   that group's threads (replacing any project scope), hides redundant nested group headings
 //   while focused, and starts new threads directly in that group.
-// - Quick row button (sidebar/SidebarThreadRow.tsx): adds a hover Group button beside Snooze
-//   and Settle on card, outline, and folder rows so users can file, move, or ungroup threads
-//   without discovering right-click menus.
 // - Phone: hides the Environment filter when only one Mac is paired (mobile already has T3's
 //   native thread groups).
 //
@@ -86,14 +83,82 @@ export const threadGroupsEdits = {
         '',
       ].join('\n'),
       'replace'],
-  ],
-  // One Mac: no Environment filter to choose from (mobile already uses T3's native thread groups).
-  'apps/mobile/src/features/home/ThreadListFilters.tsx': [
-    ['      <ListFilterMenu\n        label={selectedEnvironment?.label ?? gt`All environments`}\n',
-      '      {props.environments.length > 1 || selectedEnvironment !== undefined ? (\n      <ListFilterMenu\n        label={selectedEnvironment?.label ?? gt`All environments`}\n',
-      'replace'],
-    ['            if (environment) props.onEnvironmentChange(environment.environmentId);\n          }\n        }}\n      />\n',
-      '            if (environment) props.onEnvironmentChange(environment.environmentId);\n          }\n        }}\n      />\n      ) : null}\n',
-      'replace'],
+    ["import { canSnooze } from \"@t3tools/client-runtime/state/thread-settled\";\n",
+      "import { uiText } from \"../../rubatoI18n\";\n", 'replace'],
+    [`import {
+  pickSnoozePreset,
+  resolveSnoozePresets,
+  snoozeWakeLabel,
+  type SnoozePreset,
+} from "../Sidebar.snooze";
+import { requestCustomSnooze } from "../customSnoozeDialogStore";
+`,
+      "import { snoozeWakeLabel } from \"../Sidebar.snooze\";\n", 'replace'],
+    ["  AlarmClockOffIcon,\n",
+      "  BookmarkIcon,\n", 'replace'],
+    [`  onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
+  onWake: () => void;
+`,
+      "  onWatchLater: (watchLater: boolean) => void;\n", 'replace'],
+    ["  const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);\n",
+      "  const allWatching = members.every((thread) => thread.watchLater);\n", 'replace'],
+    ["  const { environmentId } = members[0]!;\n",
+      "", 'replace'],
+    [`    if (!snoozed)
+      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+`,
+      "", 'replace'],
+    [`          {snoozed ? (
+            <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
+              <AlarmClockOffIcon />
+              <T>Wake group</T>
+            </MenuItem>
+          ) : (
+            <MenuSub>
+              <MenuSubTrigger
+                disabled={
+                  !props.canSettle || !members.every((t) => canSnooze(t, { now: props.snoozeNow }))
+                }
+              >
+                <ClockIcon />
+                <T>Snooze group</T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {presets.map((preset) => (
+                  <MenuItem
+                    key={preset.id}
+                    onClick={() => {
+                      const choice = pickSnoozePreset(
+                        presets,
+                        preset.id,
+                        props.timestampFormat,
+                        environmentId,
+                        m,
+                      );
+                      if (choice) props.onSnooze(choice);
+                    }}
+                  >
+                    {preset.label}
+                    <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+                  </MenuItem>
+                ))}
+                {presets.length ? <MenuSeparator /> : null}
+                <MenuItem
+                  onClick={async () => {
+                    const choice = await requestCustomSnooze();
+                    if (choice) props.onSnooze(choice);
+                  }}
+                >
+                  <T>Custom…</T>
+                </MenuItem>
+              </MenuSubPopup>
+            </MenuSub>
+          )}
+`,
+      `          <MenuItem disabled={!props.canEdit} onClick={() => props.onWatchLater(!allWatching)}>
+            <BookmarkIcon />
+            {allWatching ? uiText("Remove from Watch Later") : uiText("Watch Later")}
+          </MenuItem>
+`, 'replace'],
   ],
 };

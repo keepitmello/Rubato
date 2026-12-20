@@ -248,6 +248,7 @@ describe("the Recent box", () => {
       thread("pinned", "a", { pinnedAt: ago(0), latestRun: run(ago(1000)) }),
       thread("settled", "a", { settledOverride: "settled", latestRun: run(ago(2000)) }),
       thread("working", "b", { runtime: { status: "running" }, latestRun: run(null, ago(500)) }),
+      thread("saved", "b", { watchLater: true, latestRun: run(ago(0)) }),
       thread("old", "b", { latestRun: run(ago(5 * HOUR)) }),
       thread("new", "c", { latestRun: run(ago(HOUR)) }),
     ];

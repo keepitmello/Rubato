@@ -19,7 +19,7 @@ test('overlay replaces legacy rubato thread folders with native T3 thread groups
   assert.ok(!picker.includes('rubatoThreadFolders'), 'picker must not reference legacy rubatoThreadFolders');
   assert.ok(rail.includes('useRubatoThreadGroups'), 'rail reads native T3 thread groups');
   assert.ok(picker.includes('data-rubato-group-row='), 'picker renders thread group rows');
-  assert.ok(scope.includes('data-rubato-row-group-button='), 'scope exports hover row group button');
+  assert.ok(!scope.includes('data-rubato-row-group-button='), 'group assignment stays off row hover');
   assert.ok(scope.includes('data-rubato-group-scope-label='), 'scope exports focused group header');
 });
 
@@ -32,7 +32,7 @@ test('applied tree enables T3 threadGroupsEnabled by default', skip, async () =>
   assert.ok(!settings.includes('rubatoThreadFolders'), 'legacy rubatoThreadFolders schema removed');
 });
 
-test('applied Sidebar wires single-group focus, header jump, and row group button', skip, async () => {
+test('applied Sidebar wires single-group focus, header jump, and group menu action', skip, async () => {
   const [sidebar, groupHeader, row] = await Promise.all([
     applied('apps/web/src/components/Sidebar.tsx'),
     applied('apps/web/src/components/sidebar/SidebarThreadGroup.tsx'),
@@ -42,11 +42,11 @@ test('applied Sidebar wires single-group focus, header jump, and row group butto
   assert.ok(!sidebar.includes('rubatoThreadFolders'), 'Sidebar no longer imports legacy folders');
   assert.ok(sidebar.includes('rubatoThreadGroup !== null'), 'Sidebar narrows to focused thread group');
   assert.ok(sidebar.includes('onFocusGroup:'), 'Sidebar passes onFocusGroup to home group headers');
-  assert.ok(sidebar.includes('threadGroupsEnabled='), 'Sidebar passes threadGroupsEnabled to thread rows');
+  assert.ok(sidebar.includes('openThreadGroupDialog'), 'group assignment remains in the workspace menu');
 
   assert.ok(groupHeader.includes('data-rubato-group-focus-button='), 'group header renders Focus group button');
   assert.ok(groupHeader.includes('Focus group'), 'group header menu includes Focus group action');
 
   const rowButtonMatches = row.match(/<RubatoThreadGroupMenuButton/g) ?? [];
-  assert.equal(rowButtonMatches.length, 2, 'hover group button renders in both outline/slim and card row layouts');
+  assert.equal(rowButtonMatches.length, 0, 'neither layout adds a third hover button');
 });

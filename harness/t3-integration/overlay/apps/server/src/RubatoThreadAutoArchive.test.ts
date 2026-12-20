@@ -23,12 +23,14 @@ interface ThreadFixture {
   readonly archived?: boolean;
   readonly deleted?: boolean;
   readonly pinned?: boolean;
+  readonly watchLater?: boolean;
   readonly parent?: string;
 }
 const addThread = (thread: ThreadFixture) => Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const at = daysAgo(thread.updatedDaysAgo);
   const payload = JSON.stringify({ id: thread.id, title: thread.id, pinnedAt: thread.pinned ? at : null,
+    watchLater: thread.watchLater,
     lineage: { parentThreadId: thread.parent ?? null, relationshipToParent: thread.parent ? "subagent" : null, rootThreadId: thread.parent ?? thread.id } });
   yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode,
       interaction_mode, created_at, updated_at, archived_at, deleted_at, payload_json)
@@ -80,6 +82,8 @@ it.live("a pass picks only threads idle for the whole period, by their messages 
       { id: "queued", updatedDaysAgo: idle },
       { id: "old-run", updatedDaysAgo: idle },
       { id: "pinned", updatedDaysAgo: idle, pinned: true },
+      { id: "watch-later", updatedDaysAgo: idle * 5, watchLater: true },
+      { id: "removed-from-watch-later", updatedDaysAgo: idle, watchLater: false },
       { id: "child", updatedDaysAgo: idle, parent: "idle" },
       { id: "side-chat:tab", updatedDaysAgo: idle },
       { id: "archived", updatedDaysAgo: idle, archived: true },
@@ -94,7 +98,7 @@ it.live("a pass picks only threads idle for the whole period, by their messages 
     yield* addRun("old-run", "completed", idle + 5, idle + 4);
 
     const picked = yield* autoArchiveCandidates(Date.now());
-    assert.deepStrictEqual([...picked].sort(), ["idle", "old-run"]);
+    assert.deepStrictEqual([...picked].sort(), ["idle", "old-run", "removed-from-watch-later"]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)));
 
 it.live("a pass archives the picked threads outside the kept ones and records each archive", () =>
