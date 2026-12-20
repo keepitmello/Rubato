@@ -29,7 +29,7 @@ describe("sg manifest", () => {
     expect(slugs).toEqual(["linux-x64", "linux-x64"])
   })
 
-  it("pins ast-grep 0.43.0 assets and uses an exe name on Windows", () => {
+  it("pins ast-grep 0.51.4 assets and uses an exe name on Windows", () => {
     // given
     const asset = SG_RELEASE_ASSETS["win32-x64"]
 
@@ -37,9 +37,9 @@ describe("sg manifest", () => {
     const binaryName = sgBinaryName("win32")
 
     // then
-    expect(SG_PINNED_VERSION).toBe("0.43.0")
+    expect(SG_PINNED_VERSION).toBe("0.51.4")
     expect(binaryName).toBe("sg.exe")
-    expect(asset.url).toContain("/0.43.0/")
+    expect(asset.url).toContain(`/${SG_PINNED_VERSION}/`)
     expect(asset.sha256).toHaveLength(64)
   })
 })
