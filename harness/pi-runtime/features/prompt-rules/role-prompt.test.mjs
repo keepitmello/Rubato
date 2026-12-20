@@ -163,9 +163,7 @@ test("the role prompt file stays pinned to the session until /reload", async (t)
   assert.match(await compose(handlers, "session-a"), /second version/);
 });
 
-test("project instructions and rules stay pinned to the session until /reload", async () => {
-  // CLAUDE.md is read when the engine loads and static rules on every request; both sit ahead of
-  // the history, so an edit must reach new sessions only.
+test("project instructions and rules survive a restart until a new window, compaction or /reload", async () => {
   const env = { RUBATO_PI_ROLE: "lead", RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
   const branches = new Map();
   let current = "session-a";
@@ -188,7 +186,10 @@ test("project instructions and rules stay pinned to the session until /reload", 
   const compose = async (id, claude, rule) => {
     current = id;
     const basePrompt = base(claude);
-    const result = await handlers.system_prompt({ systemPrompt: basePrompt + (rule === undefined ? "" : rules(rule)), basePrompt }, ctxFor(id));
+    const ctx = ctxFor(id);
+    const project = handlers.project_context({}, ctx);
+    const block = project.pinRules(ctx, rule === undefined ? "" : rules(rule));
+    const result = await handlers.system_prompt({ systemPrompt: basePrompt + block, basePrompt, project }, ctx);
     return result.systemPrompt;
   };
 
@@ -204,7 +205,17 @@ test("project instructions and rules stay pinned to the session until /reload", 
   await handlers.session_start({ reason: "new" }, ctxFor("session-b"));
   const fresh = await compose("session-b", undefined, undefined);
   assert.doesNotMatch(fresh, /project_context|project_rules/);
-  assert.equal(await compose("session-b", "claude added", "rule added"), fresh, "a file added mid-session waits for a new session");
+  assert.equal(await compose("session-b", "claude added", "rule added"), fresh, "a new file waits for a boundary");
+  const branch = branches.get("session-b");
+  for (const entry of branch) delete entry.data.boundary; // simulate pins written before the upgrade
+  await handlers.session_start({ reason: "resume" }, ctxFor("session-b"));
+  assert.equal(await compose("session-b", "claude added", "rule added"), fresh);
+  branch.push({ type: "compaction", id: "summary" });
+  const updated = await compose("session-b", "claude added", "rule added");
+  assert.match(updated, /claude added/);
+  assert.match(updated, /rule added/);
+  await handlers.session_start({ reason: "resume" }, ctxFor("session-b"));
+  assert.equal(await compose("session-b", undefined, undefined), updated, "deleted files stay pinned on resume");
 
   await handlers.session_start({ reason: "reload" }, ctxFor("session-a"));
   const reloaded = await compose("session-a", "claude two", "rule two");

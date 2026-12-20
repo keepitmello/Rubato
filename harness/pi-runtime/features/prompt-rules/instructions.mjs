@@ -17,6 +17,7 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { isPromptBoundary } from "./role-prompt.mjs";
 
 const PROJECT_MARKERS = Object.freeze([
   ".git",
@@ -443,7 +444,7 @@ function formatStatic(rules, config) {
   const rendered = budgetRules(rules, config.maxRuleChars, config.maxResultChars);
   if (rendered.length === 0) return "";
   const body = neutralizeMarkers(`## Project Instructions\n${rendered.join("\n\n")}`);
-  return `\n\n${PROJECT_RULES_REGION_START}\n<project_rules>\n${body}\n</project_rules>\n${PROJECT_RULES_REGION_END}`;
+  return `${PROJECT_RULES_REGION_START}\n<project_rules>\n${body}\n</project_rules>\n${PROJECT_RULES_REGION_END}`;
 }
 
 function formatDynamic(rules, targetPath, cwd, config) {
@@ -468,7 +469,7 @@ function injectedOnBranch(ctx, maxRuleChars) {
   const rules = new Set();
   const branch = ctx?.sessionManager?.getBranch?.();
   if (!Array.isArray(branch)) return { directories, rules };
-  for (const entry of branch.slice(branch.findLastIndex((item) => item?.type === "compaction") + 1)) {
+  for (const entry of branch.slice(branch.findLastIndex(isPromptBoundary) + 1)) {
     const message = entry?.type === "message" ? entry.message : undefined;
     if (message?.role !== "toolResult" || !TRACKED_TOOLS.has(message.toolName) || !Array.isArray(message.content)) continue;
     for (const block of message.content) {
@@ -598,6 +599,7 @@ export function createInstructionExtension({ settingsManager, env = process.env 
     // pass learns them, and a tool result must not attach them again.
     let nativePaths = new Set();
     let latestRules = [];
+    let snapshot;
     const config = {
       maxRuleChars: positiveInteger(env.PI_RULES_MAX_RULE_CHARS, DEFAULT_MAX_RULE_CHARS),
       maxResultChars: positiveInteger(env.PI_RULES_MAX_RESULT_CHARS, DEFAULT_MAX_RESULT_CHARS),
@@ -614,6 +616,7 @@ export function createInstructionExtension({ settingsManager, env = process.env 
       staticInjected.clear();
       dynamicInjected.clear();
       latestRules = [];
+      snapshot = undefined;
     };
 
     pi.on("session_start", (_event, ctx) => {
@@ -626,20 +629,23 @@ export function createInstructionExtension({ settingsManager, env = process.env 
     pi.on("session_shutdown", reset);
 
     pi.on("system_prompt", async (event, ctx) => {
-      nativePaths = nativeContextPaths(event);
-      const mode = ruleMode();
-      if (mode === "off" || mode === "dynamic") return undefined;
-      const rules = loadCandidates({
-        cwd: ctx.cwd,
-        targetPath: null,
-        homeDir,
-        staticLoad: true,
-        nativePaths,
-      });
-      latestRules = rules;
-      for (const rule of rules) staticInjected.add(`${rule.realPath}\0${rule.contentHash}`);
-      const block = formatStatic(rules, config);
-      return block ? { systemPrompt: event.systemPrompt + block } : undefined;
+      // Server summaries and notes windows need not fire session_compact. A new project
+      // snapshot also starts a new set of directories and rules seen by this model.
+      const { project } = event;
+      if (snapshot && snapshot.project !== project) reset();
+      if (!project || !snapshot) {
+        nativePaths = nativeContextPaths(event);
+        const mode = ruleMode();
+        let block = "";
+        if (mode === "both" || mode === "static") {
+          latestRules = loadCandidates({ cwd: ctx.cwd, targetPath: null, homeDir, staticLoad: true, nativePaths });
+          for (const rule of latestRules) staticInjected.add(`${rule.realPath}\0${rule.contentHash}`);
+          block = formatStatic(latestRules, config);
+          if (project) block = project.pinRules(ctx, block);
+        }
+        snapshot = { project, block };
+      }
+      return snapshot.block ? { systemPrompt: `${event.systemPrompt}\n\n${snapshot.block}` } : undefined;
     });
 
     pi.on("tool_result", async (event, ctx) => {

@@ -704,7 +704,7 @@ test('usage_update reports tokens and new-window resets native session', async (
   route.close();
 });
 
-test('new_context (rubato-history-notes-v1) opens a fresh AGY native session while routine compaction and compact_context keep the existing session', async () => {
+test('new_context opens a fresh AGY session; routine compaction reuses it only with an unchanged prompt', async () => {
   assert.equal(isAgyWindowBoundary({ type: 'compaction', details: { source: CONTEXT_NOTES_SOURCE } }), true);
   assert.equal(isAgyWindowBoundary({ type: 'compaction', details: { source: FRESH_COMPANION_WINDOW_SOURCE } }), true);
   assert.equal(isAgyWindowBoundary({ type: 'compaction' }), false);
@@ -715,6 +715,8 @@ test('new_context (rubato-history-notes-v1) opens a fresh AGY native session whi
     const opened = [];
     const closed = [];
     const compactions = [];
+    const prompts = [];
+    let currentPrompt = 'Initial project instructions';
     let currentUsage = { used: 438_000, size: 1_048_576 };
     const entries = [
       { id: 'u1', type: 'message', message: { role: 'user', content: 'first' } },
@@ -737,9 +739,10 @@ test('new_context (rubato-history-notes-v1) opens a fresh AGY native session whi
         const promise = new Promise(r => { done = r; });
         return { push() {}, end(out) { done(out); }, result: promise };
       },
-      getCurrentSystemPrompt: () => 'Test',
+      getCurrentSystemPrompt: () => currentPrompt,
       markResolved: () => {},
-      open: async ({ sessionId }) => {
+      open: async ({ sessionId, systemPrompt }) => {
+        prompts.push(systemPrompt);
         const sid = sessionId ?? `native-${opened.length + 1}`;
         opened.push({ requested: sessionId, assigned: sid });
         return {
@@ -788,10 +791,12 @@ test('new_context (rubato-history-notes-v1) opens a fresh AGY native session whi
       details: { source: CONTEXT_NOTES_SOURCE, window: { number: 1 } },
     });
     entries.push({ id: 'u5', type: 'message', message: { role: 'user', content: 'wake in new window' } });
+    currentPrompt = 'New window instructions';
     currentUsage = { used: 4_200, size: 1_048_576 };
     const outFresh = await runTurn([{ role: 'user', content: 'wake in new window' }]);
     assert.equal(opened.length, 2, `ordinary=${ordinary}: new_context must open a fresh AGY native session`);
     assert.deepEqual(opened[1], { requested: undefined, assigned: 'native-2' });
+    assert.equal(prompts[1], currentPrompt);
     assert.ok(closed.includes('native-1'), `ordinary=${ordinary}: old AGY connection must be closed`);
     assert.equal(outFresh.usage.totalTokens, 4_200);
 
@@ -825,6 +830,15 @@ test('new_context (rubato-history-notes-v1) opens a fresh AGY native session whi
     await runTurn([{ role: 'user', content: 'after model switch fresh' }]);
     assert.equal(opened.length, 4, `ordinary=${ordinary}: fresh-context model switch must open native-4`);
     assert.deepEqual(opened[3], { requested: undefined, assigned: 'native-4' });
+
+    // A project edit picked up at compaction must reach the agent file on the very next call.
+    currentPrompt = 'Updated project instructions after summary';
+    entries.push({ id: 'rc4', type: 'compaction', details: { source: 'engine' } });
+    entries.push({ id: 'u9', type: 'message', message: { role: 'user', content: 'after summary' } });
+    await runTurn([entries.at(-1).message]);
+    assert.deepEqual(opened[4], { requested: undefined, assigned: 'native-5' });
+    assert.ok(closed.includes('native-4'));
+    assert.equal(prompts[4], currentPrompt);
 
     route.close();
   }
