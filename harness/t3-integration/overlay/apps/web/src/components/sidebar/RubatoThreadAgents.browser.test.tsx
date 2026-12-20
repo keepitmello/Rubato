@@ -132,7 +132,12 @@ const segnoLead = (): EnvironmentThreadShell => {
   };
 };
 
-async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}, companionOnly = false) {
+async function renderSidebar(
+  workingAgents: boolean,
+  settings: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {},
+  { companionOnly = false, lead = thread("lead-thread", "Upload check lead"), board = BOARD }:
+    { companionOnly?: boolean; lead?: EnvironmentThreadShell; board?: StatusBoard } = {},
+) {
   const previous = getClientSettings();
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, rubatoWorkingAgents: workingAgents, ...settings });
   localStorage.setItem("t3code:sidebar:working-expanded", "true");
@@ -160,7 +165,7 @@ async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DE
     latestRun: { status: "completed", completedAt: new Date().toISOString() } as never,
   };
   vi.mocked(useQuietThreadShells).mockReturnValue(companionOnly ? [segnoLead()] : [
-    thread("lead-thread", "Upload check lead"), thread("other", "Unrelated notes"),
+    lead, thread("other", "Unrelated notes"),
     segnoLead(), justFinished, otherLead("drawn-session", "Drawn's errand"), otherLead("pictured-session", "Pictured's errand"),
   ]);
   vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: scopeThreadRef(ENV, ThreadId.make("other")) });
@@ -168,7 +173,7 @@ async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DE
     activeDraftThread: null, activeThread: null, defaultProjectRef: null, defaultProjectFallbackReady: true,
     handleNewThread: vi.fn(), routeDraftId: null, routeThreadRef: null,
   });
-  vi.mocked(useStatusBoard).mockImplementation((environmentId) => (environmentId === null ? null : BOARD));
+  vi.mocked(useStatusBoard).mockImplementation((environmentId) => (environmentId === null ? null : board));
   __setSessionThreadsForTests(ENV, { "lead-session": "lead-thread", "segno-session": SEGNO_LEAD });
   const screen = await render(
     <div style={{ width: 320, height: 640, display: "flex" }}>
@@ -179,6 +184,58 @@ async function renderSidebar(workingAgents: boolean, settings: Partial<typeof DE
   );
   return { screen, restore: () => __setClientSettingsForTests(previous) };
 }
+
+describe("agent logos outside Working", () => {
+  const lead = {
+    ...makeThreadFixture({
+      environmentId: ENV, id: ThreadId.make("lead-thread"), projectId: project.id, title: "Upload check lead",
+      modelSelection: { instanceId: "rubato" as never, model: "gemini-4-neon" },
+    }),
+    runningSubagentCount: 1,
+  };
+  for (const [name, members, mark = "logo"] of [
+    ["one agent after the lead replied", [member("st_solo", { model: "openai-codex/gpt-6.3-astra" })]],
+    ["two agents using the same model", [member("st_a", {}), member("st_b", {})]],
+    ["an agent with no model yet", [member("st_unknown", { model: null })], "generic"],
+    ["only completed agents", []],
+  ] as const) {
+    it(`shows one logo per live agent for ${name}`, async () => {
+      const group = {
+        ...BOARD.groups[0]!, kind: "agents" as const, name: null,
+        members: [...members, member("st_done", { lifecycle: "ended", turnOpen: false })],
+      };
+      const { screen, restore } = await renderSidebar(true, { sidebarWorkingShelfEnabled: false }, {
+        lead: { ...lead, runningSubagentCount: members.length }, board: { ...BOARD, groups: [group] },
+      });
+      try {
+        const title = screen.getByText(lead.title).first();
+        await expect.element(title).toBeVisible();
+        const card = title.element().closest("[data-sidebar-row]")!;
+        expect(card.getAttribute("data-sidebar-parent")).not.toBe("shelf:working");
+        expect(card.querySelectorAll("[data-rubato-model-mark]")).toHaveLength(members.length);
+        if (members.length) expect(card.querySelector(`[data-rubato-model-mark="${mark}"]`)).not.toBeNull();
+        expect(card.querySelector(".lucide-bot, [data-rubato-thread-agents-toggle]")).toBeNull();
+      } finally {
+        await screen[Symbol.asyncDispose]();
+        restore();
+      }
+    });
+  }
+
+  it("keeps the accessible count without a robot while the board has no matching session", async () => {
+    const { screen, restore } = await renderSidebar(true, {}, { lead, board: { ...BOARD, groups: [] } });
+    try {
+      const title = screen.getByText(lead.title).first();
+      await expect.element(title).toBeVisible();
+      const card = title.element().closest("[data-sidebar-row]")!;
+      expect(card.querySelector('[aria-label="1 subagent running"]')?.textContent).toBe("1");
+      expect(card.querySelector(".lucide-bot")).toBeNull();
+    } finally {
+      await screen[Symbol.asyncDispose]();
+      restore();
+    }
+  });
+});
 
 describe("agents under Working threads", () => {
   it("keeps a resting lead's thread in Working with its agents inside its card, folded to logos, unfolding a line for each", async () => {
@@ -232,7 +289,7 @@ describe("agents under Working threads", () => {
   });
 
   it("keeps Working visible when the only work is a companion lead", async () => {
-    const { screen, restore } = await renderSidebar(true, {}, true);
+    const { screen, restore } = await renderSidebar(true, {}, { companionOnly: true });
     try {
       await vi.waitFor(() => {
         const dock = screen.container.querySelector("[data-rubato-working-dock]");

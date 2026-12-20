@@ -1,13 +1,14 @@
 /**
  * An agent's mark in every agent list and card: its model maker's bare logo with the agent's
  * state as a dot on the logo's lower-right corner (rubatoAgentStatus AGENT_STATE_VISUALS), so a
- * row says who is working and how it is going in one place. A model of no known maker draws a
- * quiet bot glyph. The dot's cut-out takes the surface color from --rb-mark-surface, which a
+ * row says who is working and how it is going in one place. The sidebar supplies its own
+ * fallback for unknown models. The dot's cut-out takes the surface color from --rb-mark-surface, which a
  * surface that is not --card (a popover, the sidebar) sets on itself.
  */
 import { BotIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import type { Icon } from "./Icons";
 import { modelVendorIcon } from "./chat/rubatoModelIcons";
 import { AGENT_STATE_VISUALS, type AgentDisplayState } from "./rubatoAgentStatus";
 
@@ -21,12 +22,14 @@ export type AgentModelMarkSize = keyof typeof MARK_SIZE;
 
 export function AgentModelMark({
   model,
+  fallbackIcon: Fallback = BotIcon,
   state,
   dotClassName,
   size = "md",
   className,
 }: {
   readonly model: string | null | undefined;
+  readonly fallbackIcon?: Icon;
   /** Omit to draw the logo alone (a team strip whose state sits elsewhere). */
   readonly state?: AgentDisplayState | undefined;
   /** A dot of a state outside the agent states (a launched thread waiting on a person). */
@@ -45,7 +48,7 @@ export function AgentModelMark({
       {Icon ? (
         <Icon className="size-full text-foreground" />
       ) : (
-        <BotIcon className="size-full text-muted-foreground" strokeWidth={1.75} />
+        <Fallback className="size-full text-muted-foreground" strokeWidth={1.75} />
       )}
       {state || dotClassName ? (
         <span className="absolute -right-[3px] -bottom-[3px] flex rounded-full bg-[var(--rb-mark-surface,var(--card))] p-[1.5px]">

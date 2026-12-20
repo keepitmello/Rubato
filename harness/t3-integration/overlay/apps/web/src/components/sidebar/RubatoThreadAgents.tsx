@@ -1,5 +1,5 @@
-// The agents a thread in the sidebar's Working section runs right now (state/rubatoWorkingAgents.ts),
-// inside its card (status-board-edits.mjs, rubatoWorkingDensity.ts): folded, on the card's own line,
+// Every sidebar card shares the live agent logos (state/rubatoWorkingAgents.ts).
+// In Working (status-board-edits.mjs, rubatoWorkingDensity.ts): folded, on the card's own line,
 // their models' logos and who they are ("Team imgbox", "2 agents"), so every card keeps its height;
 // unfolded, that names the first group and a line follows inside the card for each agent, by team,
 // with its logo, its name in its team and what it last said. A line opens that agent in the
@@ -18,6 +18,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { setOpenedInPanel } from "../../rubatoPanelViews";
 import { type WorkingAgent, useWorkingAgents } from "../../state/rubatoWorkingAgents";
 import { AgentModelMark } from "../rubatoAgentModelMark";
+import { RubatoIcon } from "../RubatoIcon";
 import { useSidebarFold } from "./rubatoSidebarFold";
 
 /** Logos a folded row shows before the rest becomes a count. */
@@ -46,6 +47,7 @@ export function AgentMarks({ agents, max = MARKS_SHOWN }: { agents: readonly Wor
         <AgentModelMark
           key={agent.id}
           model={agent.model}
+          fallbackIcon={RubatoIcon}
           size="sm"
           {...(agent.working === false ? { className: "opacity-55" } : {})}
         />
@@ -137,7 +139,7 @@ export function AgentLines({
             onPointerDown={keep}
             className="flex h-5 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-xs [--rb-mark-surface:transparent] hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <AgentModelMark model={agent.model} state={agent.working === false ? "waiting" : "working"} size="sm" />
+            <AgentModelMark model={agent.model} fallbackIcon={RubatoIcon} state={agent.working === false ? "waiting" : "working"} size="sm" />
             {agent.name ? (
               <span className="shrink-0 text-foreground/85" translate="no">
                 {agent.name}
@@ -183,14 +185,12 @@ export function useOpenThreadAgent(environmentId: EnvironmentId, threadId: Threa
   };
 }
 
-/** The agents a Working thread runs now; none outside Working, where the row draws T3's own badge. */
+/** A thread keeps its agents when it moves between sections. */
 export function useThreadWorkingAgents(
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  inWorking: boolean,
 ): readonly WorkingAgent[] {
-  const agents = useWorkingAgents().get(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
-  return inWorking && agents ? agents : NO_AGENTS;
+  return useWorkingAgents().get(scopedThreadKey(scopeThreadRef(environmentId, threadId))) ?? NO_AGENTS;
 }
 
 
