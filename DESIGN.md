@@ -1,5 +1,7 @@
 # Rubato UI Design System
 
+People should be able to do everything through their agent, without having to figure out how it works or make routine decisions themselves.
+
 Rubato's desktop and phone apps should feel like native iOS 26 / macOS 26 apps: Liquid Glass on the controls that float, quiet opaque content under them, `0.5px` hairlines, theme-role colour, and type doing most of the hierarchy — across all 9 built-in themes × light/dark (18 palettes). Read this before creating or revising any screen in `harness/t3-integration/overlay/` or `harness/t3-integration/mobile/`.
 
 Apple uses a different layout for each kind of screen — Messages is a stream, Phone Recents a plain chronological list, Photos a grid, Fitness a set of uneven cards, Settings grouped cards. An earlier version of this file described only the Settings grammar, and every new screen came out as grouped cards of icon-title-value rows (user, 2026-12-09: "다 그냥 설정창처럼 되는 건 내가 원한 게 아니어가지고"). So **pick the screen's kind first (section 2), then follow that kind**; the shared foundation (section 1) holds for every kind. Evidence: `rubato-lab/research/2026-12-09-ios26-surface-grammar.md` (Apple HIG and WWDC25 quotes), `2026-12-03-ui-color-aesthetics-and-hierarchy.md`, `2026-12-04-macos-system-settings-metrics.md`.

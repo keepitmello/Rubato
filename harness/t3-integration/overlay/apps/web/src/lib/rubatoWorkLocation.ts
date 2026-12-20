@@ -3,7 +3,8 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { create } from "zustand";
-import { readEnvironment, type EnvironmentPresentation } from "../state/environments";
+import { readEnvironment } from "../state/environments";
+export { machineLabel as workLocationLabel } from "./rubatoMachines";
 
 type OnLocationSaved = (target: ScopedProjectRef) => void;
 export const useWorkLocationRequest = create<{
@@ -14,13 +15,15 @@ export function openWorkLocations(project: ScopedProjectRef | null, onSaved?: On
   useWorkLocationRequest.setState({ project, onSaved });
 }
 
-// A machine name is not unique. In particular, Windows and its WSL instance can share one.
-export function workLocationLabel(env: EnvironmentPresentation, all: readonly EnvironmentPresentation[]) {
-  const descriptor = env.serverConfig?.environment;
-  const wsl = descriptor?.platform.os === "linux" && descriptor.capabilities?.windowsDrivePaths;
-  const label = wsl && !/\bwsl\b/i.test(env.label) ? `${env.label} · WSL` : env.label;
-  return all.some((other) => other.environmentId !== env.environmentId && other.label === env.label)
-    ? `${label} · ${env.environmentId.slice(-6)}` : label;
+export type WorkActivity = { state: "syncing" | "moving" | "synced" | "blocked"; error?: string };
+export const useWorkActivity = create<Readonly<Record<string, WorkActivity | undefined>>>(() => ({}));
+
+export function projectPresence(ids: readonly string[], online: boolean, activity?: WorkActivity) {
+  if (activity?.state === "moving" || activity?.state === "syncing") return activity.state;
+  if (!online) return "offline";
+  if (activity?.state === "blocked") return "blocked";
+  if (new Set(ids).size <= 1) return "single";
+  return activity?.state === "synced" ? "synced" : "multiple";
 }
 
 export function newWorkProject(

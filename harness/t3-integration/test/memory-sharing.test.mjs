@@ -148,6 +148,19 @@ test('removing only one work location keeps the other project and user memory, b
   assert.equal((await through(client.post('user-view'))).revision, git(repo, 'rev-parse', 'HEAD'));
 });
 
+test('a second desktop cannot replace a route with a stale partial list or its rollback', async t => {
+  const host = await device(t, 'host');
+  const client = await device(t, 'client');
+  const { route } = await connect(host, client);
+  const current = [{ id: 'pair', cwd: host.cwd }];
+  const retry = await host.post('work-link', { ...pair, expected: [], projects: current });
+  assert.equal(retry.unchanged, true);
+  assert.equal(retry.route.id, route.id);
+  await assert.rejects(host.post('work-link', { ...pair, expected: [], projects: [] }), /403/);
+  await assert.rejects(host.post('work-link', { ...pair, expected: [], projects: [{ id: 'other', cwd: host.cwd }] }), /403/);
+  assert.ok(shareRoute(host.root, host.cwd));
+});
+
 test('rollback after a dropped reset keeps the original route usable and preserves replay protection', async t => {
   const host = await device(t, 'origin');
   const client = await device(t, 'work');
@@ -251,7 +264,7 @@ test('linking a project also connects the user view and companion curation, neve
   assert.deepEqual(view.asks.map(ask => ask.id), ['client-request']);
   assert.doesNotMatch(JSON.stringify(view), /private-provider-log|private-request/);
   await assert.rejects(through(client.post('user-reforget', { id: 'private-request' })), /failed/);
-  const terms = [{ term: 'Tessitura' }];
+  const terms = [{ term: 'Tessitura', typed: true }, { term: 'Unverified transcript' }];
   const submitted = await through(requestSharedMemory(client.root, client.home, { op: 'dream-terms', terms }));
   assert.equal(submitted.count, 1);
   assert.equal(existsSync(path.join(host.root, 'agents', USER_STORE, 'runtime/inbox')), true);

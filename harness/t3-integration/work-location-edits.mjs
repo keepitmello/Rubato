@@ -4,6 +4,7 @@ export const workLocationOverlays = [
   'packages/client-runtime/src/state/rubatoWorkLocations.ts',
   'apps/web/src/lib/rubatoWorkLocation.ts',
   'apps/web/src/lib/rubatoWorkLocation.test.ts',
+  'apps/web/src/components/RubatoProjectPresence.tsx',
   'apps/web/src/components/RubatoWorkLocations.tsx',
   'apps/web/src/components/RubatoWorkLocations.browser.test.tsx',
 ];
@@ -16,7 +17,9 @@ export const workLocationEdits = {
     key: TrimmedNonEmptyString,
     members: Schema.Array(WorkLocationRef),
     preferred: WorkLocationRef,
+    syncFiles: Schema.optionalKey(Schema.Boolean),
   })).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  rubatoPausedWorkSync: Schema.Array(TrimmedNonEmptyString).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 `],
   ],
   'packages/client-runtime/src/state/projectGrouping.ts': [
@@ -164,6 +167,15 @@ import { readProjects } from "../state/entities";
     (!activeProjectRef || !hasWorkLocation(settings, activeProjectRef));`, 'replace'],
   ],
   'apps/web/src/components/settings/ProjectSettingsPanel.tsx': [
+    ['import { useEnvironmentsWithScope }', 'import { machineId } from "../../lib/rubatoMachines";\n'],
+    ['  const selected = groups.find((group) => group.projectKey === projectKey) ?? null;', `  const catalog = useEnvironments().environments;
+  const physicalId = (id: EnvironmentId) => {
+    const env = catalog.find(entry => entry.environmentId === id);
+    return env ? machineId(env, catalog) : id;
+  };
+`],
+    ['        (environmentId === null || member.environmentId === environmentId) &&',
+      '        (environmentId === null || physicalId(member.environmentId) === physicalId(environmentId)) &&', 'replace'],
     ['import { useEnvironmentsWithScope }', 'import { hasWorkLocation, openWorkLocations } from "../../lib/rubatoWorkLocation";\n'],
     ['  const { environments } = useEnvironments();', '  const hasLink = useClientSettings((settings) => hasWorkLocation(settings, scopeProjectRef(group.environmentId, group.id)));\n'],
     ['        <SettingsSection id="project-overview" title={gt`Project`} hideTitle>', `        {!group.isScratch && (environments.length > 1 || group.memberProjects.length > 1 || hasLink) && (

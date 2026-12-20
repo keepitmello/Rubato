@@ -13,6 +13,7 @@ import type { PeerForwarding } from "./peer/PeerForwarding.ts";
 const isWorkLocations = Schema.is(Schema.Struct({
   environments: Schema.Array(Schema.Struct({
     environmentId: Schema.String, label: Schema.String, phase: Schema.String,
+    machineId: Schema.optional(Schema.String), machineLabel: Schema.optional(Schema.String),
   })),
   projects: Schema.Array(Schema.Struct({ environmentId: Schema.String, projectId: Schema.String })),
   workLocations: Schema.optional(Schema.Unknown),
@@ -166,6 +167,11 @@ export function peerDirectory(
     }
     return {
       primaryEnvironmentId: scope.environmentId,
+      machines: [...new Set(view.environments.map(env => env.machineId ?? env.environmentId))].map(machineId => {
+        const members = view.environments.filter(env => (env.machineId ?? env.environmentId) === machineId);
+        return { machineId, label: members[0]?.machineLabel ?? members[0]?.label,
+          environmentIds: members.map(env => env.environmentId) };
+      }),
       environments: [
         ...(!connected.has(scope.environmentId) ? [{
           environmentId: scope.environmentId, isPrimary: true, canDelegate: false, workLocationConnected: false,
@@ -183,15 +189,20 @@ export function peerDirectory(
     };
   });
 
-  const select = (selector: string, requireDesktop = false) => Effect.gen(function* () {
+  const select = (selector: string, requireDesktop = false, preferDesktop = false) => Effect.gen(function* () {
     const { links } = yield* forwarding.links(scope);
     const exact = links.find((link) => link.environmentId === selector);
-    if (exact && !requireDesktop) return { environmentId: exact.environmentId, linked: true, view: undefined };
+    if (exact && !requireDesktop && !preferDesktop) return { environmentId: exact.environmentId, linked: true, view: undefined };
     const view = yield* desktop;
     const choices = [...links, ...view.environments];
     const byId = choices.find((env) => env.environmentId === selector);
     const matches = byId ? [byId] : choices.filter((env) => env.label.trim().toLowerCase() === selector.toLowerCase());
-    const ids = [...new Set(matches.map((env) => env.environmentId))];
+    const ids = [...new Set(matches.map((env) => {
+      const connected = view.environments.find((item) => item.environmentId === env.environmentId);
+      return !byId && (preferDesktop || requireDesktop) && connected?.machineId &&
+        view.environments.some(item => item.environmentId === connected.machineId)
+        ? connected.machineId : env.environmentId;
+    }))];
     if (ids.length !== 1) {
       const reason = ids.length ? `Ambiguous machine label "${selector}"` : `No linked or connected machine matches "${selector}"`;
       return yield* invalid(`${reason}. Use an exact environmentId from peer_projects. Linked machines: ${links.map((l) => `${l.label}: ${l.environmentId}`).join(", ") || "none"}.`);

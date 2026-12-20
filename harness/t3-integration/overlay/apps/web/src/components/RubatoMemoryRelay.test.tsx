@@ -54,10 +54,10 @@ it("binds only explicit folders to the original, ignores default switches and cl
   await syncWorkMemory(links, [], projects);
   const url = (env: string) => `https://${env}.example/rubato/memory/work-link`;
   expect(messages).toEqual([
-    [url("host"), { ...pair, projects: [{ id: "link", cwd: "/archive/missing" }] }],
-    [url("client"), { ...pair, projects: [{ id: "link", cwd: "/work/copy" }], route }],
-    [url("host"), { ...pair, projects: [] }],
-    [url("client"), { ...pair, projects: [], route: null }],
+    [url("host"), { ...pair, expected: [], projects: [{ id: "link", cwd: "/archive/missing" }] }],
+    [url("client"), { ...pair, expected: [], projects: [{ id: "link", cwd: "/work/copy" }], route }],
+    [url("host"), { ...pair, expected: [{ id: "link", cwd: "/archive/missing" }], projects: [] }],
+    [url("client"), { ...pair, expected: [{ id: "link", cwd: "/work/copy" }], projects: [], route: null }],
   ]);
 });
 
@@ -94,8 +94,8 @@ it("restores the original packet key when the client disconnects during reset", 
   }));
   await expect(syncWorkMemory(links, [], projects)).rejects.toThrow("connection");
   expect(hostChanges).toEqual([
-    { ...pair, projects: [] },
-    { ...pair, projects: [{ id: "link", cwd: "/archive/missing" }], restore: removed },
+    { ...pair, expected: [{ id: "link", cwd: "/archive/missing" }], projects: [] },
+    { ...pair, expected: [], projects: [{ id: "link", cwd: "/archive/missing" }], restore: removed },
   ]);
 });
 

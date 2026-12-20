@@ -86,15 +86,19 @@ const projectsParams = Type.Object({
 const workLocationParams = Type.Object({
 	operation: Type.Optional(Type.Union([
 		Type.Literal("link"),
+		Type.Literal("connect"),
+		Type.Literal("prefer"),
+		Type.Literal("sync"),
+		Type.Literal("move"),
 		Type.Literal("create_project"),
 		Type.Literal("reset"),
 	], {
-		description: "\"link\" (default): link a source project to a folder/project on another connected machine (auto-registering the remote folder, merging them in the sidebar, and syncing project + user memory automatically). \"create_project\": register a folder as a project on a machine without linking. \"reset\": unlink a project's work location and clear its shared memory route.",
+		description: "connect: attach a full-access linked peer. link (default): connect folders for automatic sync and shared project + user memory. prefer: switch new chats to an already linked targetProjectId. sync: retry or resume file sync without changing the default; matching Git projects do not need a memory link. move: transfer verified files and switch new chats, keeping the source and its history. create_project: register a folder only. reset: pause automatic sync (even without a link) and unlink any shared memory without deleting projects.",
 	})),
 	sourceEnvironmentId: optionalString("Source machine environmentId or label (defaults to the primary/local machine)."),
 	sourceProjectId: optionalString("Source project ID from peer_projects (or pass sourceWorkspaceRoot)."),
 	sourceWorkspaceRoot: optionalString("Absolute folder path of the source project (alternative to sourceProjectId)."),
-	targetEnvironmentId: optionalString("Use environmentId from peer_projects. create_project accepts linked peers; link requires a connected desktop work location."),
+	targetEnvironmentId: optionalString("Connected machine label or environmentId from peer_projects. Windows and WSL route by path or project. create_project also accepts linked peers."),
 	targetProjectId: optionalString("Existing project ID on the target machine (alternative to targetWorkspaceRoot for operation=\"link\")."),
 	targetWorkspaceRoot: optionalString("Absolute folder path on the target machine (e.g. /home/user/code/app or C:\\Users\\...\\app). Auto-registered if not yet a project."),
 	targetTitle: optionalString("Optional display title when creating/registering the target project."),
@@ -214,7 +218,7 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_projects",
 		"projects",
 		"Peer Projects & Work Locations",
-		"List local, linked and connected SSH/WSL projects, runnable peer models and work-location/memory links. Use canDelegate for peer_delegate and workLocationConnected for memory linking. Pass environmentId to page through one machine's projects.",
+		"List local, linked and connected projects. Omit environmentId for project presence, sync/transfer state, physical machines, work locations and memory links. Use canDelegate for peer_delegate and workLocationConnected for memory linking. Pass environmentId to page through one backend's projects.",
 		projectsParams,
 		{
 			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "projects", "folder", "work", "location", "memory", "list"],
@@ -225,11 +229,11 @@ export function registerPeerTools(pi, { callBridge = callPeerBridge } = {}) {
 		"peer_work_location",
 		"work_location",
 		"Peer Work Location & Memory Link",
-		"create_project registers a folder on a linked or desktop-connected machine without syncing. link and reset manage shared sidebar entries and project + user memory sync between desktop-connected work locations (see peer_projects).",
+		"Read peer_projects first. connect adds a full-access peer from peer_links to desktop work locations (targetEnvironmentId only; verify with peer_projects). Link, sync files or move a project using targetProjectId or an absolute targetWorkspaceRoot. Existing conversations and models stay on their original host; moves keep the source intact. reset stops sharing. create_project registers a folder only.",
 		workLocationParams,
 		{
 			transformParams: (p) => ({ operation: "link", ...p }),
-			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "register", "create", "add", "work", "location", "link", "memory", "sync", "share"],
+			searchKeywords: ["peer", "linked", "machine", "windows", "mac", "wsl", "ssh", "remote", "project", "register", "create", "add", "work", "location", "link", "memory", "sync", "share", "move", "transfer"],
 		},
 	);
 }

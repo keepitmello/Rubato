@@ -54,6 +54,7 @@ import { environmentServerConfigsAtom } from "~/state/server";
 import { useUiStateStore } from "~/uiStateStore";
 import { RubatoThreadLine } from "../sidebar/RubatoThreadLine";
 import { useRubatoProjectList } from "../sidebar/rubatoProjectList";
+import { RubatoProjectPresence } from "../RubatoProjectPresence";
 import { useSectionScaleFactor } from "../sidebar/RubatoSectionScale";
 import {
   anyNeedsUser,
@@ -173,6 +174,7 @@ function ProjectTab(props: {
         )}
       >
         <span>{props.group.displayName}</span>
+        <RubatoProjectPresence group={props.group} />
         {props.signal ? (
           <span
             aria-label={RUBATO_SIGNAL_LABEL[props.signal]}

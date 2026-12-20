@@ -96,6 +96,12 @@ test('the nine deferred peer tools bind the engine session, not a model-selected
   assert.match(cancelRes.content[0].text, /peer_task_cancel failed: Task already finished/);
 
   const workLocTool = registered.find((t) => t.name === 'peer_work_location');
+  for (const operation of ['connect', 'prefer', 'sync', 'move']) {
+    assert.ok(workLocTool.parameters.properties.operation.anyOf.some(choice => choice.const === operation));
+    const args = { operation, sourceProjectId: 'book', targetEnvironmentId: 'Desktop', targetWorkspaceRoot: '/home/user/book' };
+    await workLocTool.execute(operation, args, undefined, undefined, ctx);
+    assert.deepEqual(calls.at(-1), { action: 'work_location', params: { ...args, sessionId: 'engine-session' } });
+  }
   const linkRes = await workLocTool.execute('call-3', {
     sourceWorkspaceRoot: '/Users/wy/Github-repos/demo',
     targetEnvironmentId: 'WY-DESKTOP',
