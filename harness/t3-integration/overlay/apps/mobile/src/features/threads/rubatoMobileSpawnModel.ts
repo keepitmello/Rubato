@@ -48,6 +48,8 @@ export interface RubatoMobileSpawnTeamCard {
   readonly working: boolean;
   readonly failed: boolean;
   readonly memberCount: number;
+  /** Roster order, not a set of vendors: two people on one model get two marks. */
+  readonly memberModels: readonly (string | null)[];
   readonly workingMemberCount: number;
   readonly completedMemberCount: number;
   readonly failedMemberCount: number;
@@ -161,7 +163,8 @@ function extractTeamIdentity(item: Extract<OrchestrationV2TurnItem, { type: "dyn
     nonempty(input?.team_name) ??
     nonempty(input?.toolSummary);
   const rawMembers = Array.isArray(spec?.members) ? spec.members : [];
-  return { teamRunId, teamName, memberCount: rawMembers.length };
+  const memberModels = rawMembers.map((member) => nonempty(asRecord(member)?.model));
+  return { teamRunId, teamName, memberModels };
 }
 
 function extractAgentIdentity(item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>) {
@@ -214,6 +217,8 @@ function teamCardFromSession(
       agent.teamRunId === team.teamRunId ||
       agent.parentAgentId === team.teamRunId,
   );
+  const models = new Map(members.map((member) => [member.taskId, nonempty(member.model)]));
+  for (const id of models.keys()) memberIds.add(id);
   let workingMemberCount = 0;
   let completedMemberCount = 0;
   let failedMemberCount = 0;
@@ -234,7 +239,8 @@ function teamCardFromSession(
     status,
     working,
     failed,
-    memberCount: Math.max(members.length, memberIds.size),
+    memberCount: memberIds.size,
+    memberModels: Array.from(memberIds, (id) => models.get(id) ?? null),
     workingMemberCount,
     completedMemberCount,
     failedMemberCount,
@@ -292,7 +298,8 @@ export function resolveRubatoMobileSpawn(
   const fallbackStatus: RubatoMobileSpawnStatus = failedCall ? "failed" : "running";
 
   if (normalized === "team_create") {
-    const { teamRunId, teamName, memberCount } = extractTeamIdentity(item);
+    const { teamRunId, teamName, memberModels } = extractTeamIdentity(item);
+    const memberCount = memberModels.length;
     return {
       kind: "team",
       teamRunId,
@@ -301,6 +308,7 @@ export function resolveRubatoMobileSpawn(
       working: !failedCall,
       failed: failedCall,
       memberCount,
+      memberModels,
       workingMemberCount: failedCall ? 0 : memberCount,
       completedMemberCount: 0,
       failedMemberCount: failedCall ? memberCount : 0,
