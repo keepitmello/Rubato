@@ -153,6 +153,18 @@ test("actual SDK reload honors veto, closes the UI-precheck race, and only then 
 
   state.checks = 0;
   state.decisions = [undefined];
+  // A prompt can reserve the session while an async veto handler is deciding.
+  const check = session.checkReloadVeto.bind(session);
+  session.checkReloadVeto = async () => {
+    const decision = await check();
+    session._isAgentRunActive = true;
+    return decision;
+  };
+  await assert.rejects(session.reload(), /Wait for the current response/);
+  assert.equal(session.extensionRunner, initialRunner);
+  assert.equal(state.shutdowns, 0);
+  session._isAgentRunActive = false;
+  session.checkReloadVeto = check;
   assert.deepEqual(await session.reload(), { cancelled: false });
   assert.notEqual(session.extensionRunner, initialRunner);
   assert.equal(state.shutdowns, 1);

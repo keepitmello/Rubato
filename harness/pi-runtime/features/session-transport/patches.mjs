@@ -3,9 +3,9 @@
 const packageName = "@earendil-works/pi-coding-agent";
 import { PI_VERSION as version } from "../../pi-version.mjs";
 const hashes = {
-  "dist/core/agent-session.js": "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab",
-  "dist/core/agent-session.d.ts": "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7",
-  "dist/modes/rpc/rpc-mode.js": "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db",
+  "dist/core/agent-session.js": "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f",
+  "dist/core/agent-session.d.ts": "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b",
+  "dist/modes/rpc/rpc-mode.js": "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e",
   "dist/modes/rpc/rpc-mode.d.ts": "6c6799bca7017657b3e38e55638bf7233c157082aeb176b90b71343bda3482c4",
 };
 function once(source, before, after) {
@@ -69,11 +69,7 @@ const transforms = {
         throw error;
     }
     if (!transport) registerSignalHandlers();`);
-    next = once(next, `    let detachInput = () => { };
-    async function shutdown(exitCode = 0, signal) {
-        if (shuttingDown) {
-            process.exit(exitCode);
-        }`, `    let detachInput = () => { };
+    next = once(next, `    let detachInput = () => { };`, `    let detachInput = () => { };
     let hostedClose;
     const closeHostedSession = () => hostedClose ??= (async () => {
         shuttingDown = true;
@@ -91,13 +87,13 @@ const transforms = {
         } finally {
             transport.onClose?.(closeError);
         }
-    })();
-    async function shutdown(exitCode = 0, signal) {
-        if (transport) return closeHostedSession();
-        if (shuttingDown) {
-            process.exit(exitCode);
-        }`);
+    })();`);
+    next = once(next, `    async function shutdown(exitCode = 0, signal) {`,
+      `    async function shutdown(exitCode = 0, signal) {
+        if (transport) return closeHostedSession();`);
     next = once(next, `    const onInputEnd = () => {`, `    if (transport) {
+        inputReady = true;
+        checkShutdownRequested();
         return {
             dispatch: (command) => {
                 if (shuttingDown) return Promise.reject(new Error("Hosted RPC session is closed"));

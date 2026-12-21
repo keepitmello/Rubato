@@ -343,9 +343,13 @@ test("actual SDK keeps input identity and one request terminal across queue, cle
   session.agent.streamFunction = reloadGate.streamFunction;
   const reloadPrompt = session.prompt("reload-root");
   await reloadGate.didStart;
-  assert.deepEqual(await session.reload(), { cancelled: false });
+  const activeBeforeReload = session.requestTimelineSnapshot().activeRequestRunId;
+  await assert.rejects(session.reload(), /Wait for the current response/);
+  assert.equal(session.requestTimelineSnapshot().activeRequestRunId, activeBeforeReload);
   reloadGate.release();
   await reloadPrompt;
+  assert.deepEqual(await session.reload(), { cancelled: false });
+  assert.equal(session.requestTimelineSnapshot().runs.at(-1).id, activeBeforeReload);
   assert.equal(session.requestTimelineSnapshot().runs.at(-1).status, "completed");
 
   retrySettings = { enabled: true, maxRetries: 1, baseDelayMs: 1 };

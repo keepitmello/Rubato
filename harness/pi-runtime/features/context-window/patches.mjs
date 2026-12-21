@@ -384,8 +384,8 @@ function patchSdkRuntime(source) {
   unpatched(source, marker, "sdk-runtime");
   let next = replaceOnce(
     source,
-    'import { AgentSession } from "./agent-session.js";',
-    `import { AgentSession } from "./agent-session.js";\n${marker}`,
+    'import { AgentSession, markRuntimeStreamFunction } from "./agent-session.js";',
+    `import { AgentSession, markRuntimeStreamFunction } from "./agent-session.js";\n${marker}`,
     "sdk-admission-import",
   );
   next = replaceOnce(
@@ -603,8 +603,8 @@ function patchInteractivePresentation(source) {
                 : sessionEntryToContextMessages(entry);`,
     "restored-presentation");
   return replaceOnce(next,
-    "this.showStatusIndicator(new CompactionStatusIndicator(this.ui, event.reason));\n                this.ui.requestRender();",
-    "this.showStatusIndicator(new CompactionStatusIndicator(this.ui, event.reason, event.contextMode));\n                this.ui.requestRender();",
+    "this.showStatusIndicator(new CompactionStatusIndicator(this.ui, event.reason, colorFn));\n                this.ui.requestRender();",
+    "this.showStatusIndicator(new CompactionStatusIndicator(this.ui, event.reason, colorFn, event.contextMode));\n                this.ui.requestRender();",
     "progress-presentation");
 }
 
@@ -626,10 +626,10 @@ function patchCompactionComponent(source) {
 
 function patchCompactionStatus(source) {
   return replaceOnce(source,
-    `    constructor(ui, reason) {
+    `    constructor(ui, reason, colorFn) {
         const cancelHint = \`(\${keyText("app.interrupt")} to cancel)\`;
         const label = reason === "manual"`,
-    `    constructor(ui, reason, contextMode) {
+    `    constructor(ui, reason, colorFn, contextMode) {
         const cancelHint = \`(\${keyText("app.interrupt")} to cancel)\`;
         const label = contextMode === "history-notes" ? "Optimizing context..." : reason === "manual"`,
     "notes-progress");
@@ -641,8 +641,8 @@ function patchCompactionStatusTypes(source) {
       'export type CompactionStatusReason = "manual" | "threshold" | "overflow";',
       'export type CompactionStatusReason = "manual" | "threshold" | "overflow" | "extension";',
       "status-reason-types"),
-    "constructor(ui: TUI, reason: CompactionStatusReason);",
-    'constructor(ui: TUI, reason: CompactionStatusReason, contextMode?: "history-notes" | "summary");',
+    "constructor(ui: TUI, reason: CompactionStatusReason, colorFn?: (text: string) => string);",
+    'constructor(ui: TUI, reason: CompactionStatusReason, colorFn?: (text: string) => string, contextMode?: "history-notes" | "summary");',
     "status-mode-types");
 }
 
@@ -666,23 +666,23 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/modes/interactive/interactive-mode.js", "14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc", patchInteractivePresentation),
-  patch("dist/modes/interactive/components/compaction-summary-message.js", "4b8858901b0182a85a7628313d398049ee23a27c00a2fe9416eeb14edae3c087", patchCompactionComponent),
-  patch("dist/modes/interactive/components/status-indicator.js", "8b38a337bbe71204b3fc7dce61cd49195f18d176bfdab2fe2a92ff5120f54e71", patchCompactionStatus),
-  patch("dist/modes/interactive/components/status-indicator.d.ts", "282b21352f9f6e2b607169db5c6e9e089a3f8d3ca6e8c464a1e7aff4c3e6bb30", patchCompactionStatusTypes),
-  patch("dist/agent.js", "163ad28551f1c38b8eb899a5c9dd89cd9d9005fb7dd9c4abeb008ee380e98c51", patchAgentQueues, "@earendil-works/pi-agent-core"),
-  patch("dist/agent.d.ts", "1ae9fb28e132a7d0c545c96b69bca5a69db1374695853d12921bc623709a7589", patchAgentQueueTypes, "@earendil-works/pi-agent-core"),
-  patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
-  patch("dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionTypes),
-  patch("dist/core/messages.js", "8688b3f6eb28865f779cac998bd4754d1a4f08703200dfe0dd5a799aa0d42ef6", patchMessagesRuntime),
-  patch("dist/core/messages.d.ts", "fdd51b8371984b68f2631f9f64f1259ac77f2d5153068ce75d6158bca27e7a66", patchMessagesTypes),
-  patch("dist/core/sdk.js", "fe643170de3d259c7e06179d9e18270a009dfb54df915f6e3de515425b8d009b", patchSdkRuntime),
-  patch("dist/core/settings-manager.js", "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391", patchSettingsRuntime),
-  patch("dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchExtensionTypes),
-  patch("dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchRunnerRuntime),
-  patch("dist/core/extensions/runner.d.ts", "6aef77e094e73abd7e508850e45c58e244ab2d5db6c4f6278d8652ea9ded2bb1", patchRunnerTypes),
-  patch("dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionIndexTypes),
-  patch("dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchPublicIndexTypes),
+  patch("dist/modes/interactive/interactive-mode.js", "68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f", patchInteractivePresentation),
+  patch("dist/modes/interactive/components/compaction-summary-message.js", "5431ee732f8a7c755aaf8aece8a62e59c1ef2762871382efb1e287d85ec84411", patchCompactionComponent),
+  patch("dist/modes/interactive/components/status-indicator.js", "bf3ba6649b4018d3c7a795911aa6417cb9399efad56667229ef91450ec60e0d9", patchCompactionStatus),
+  patch("dist/modes/interactive/components/status-indicator.d.ts", "4d9f70860ce6c96d085b7d8995c9921e3b20e7ccafc7231fad912ba2272de485", patchCompactionStatusTypes),
+  patch("dist/agent.js", "f45ae001e2b14fced8ae151f0a00303b5fbdb5fc4b25418d45de6a5546f48a8c", patchAgentQueues, "@earendil-works/pi-agent-core"),
+  patch("dist/agent.d.ts", "05968f90cf20eec86cfd352c6a87dff94f7e177d8579c3864697e8a7bb773ace", patchAgentQueueTypes, "@earendil-works/pi-agent-core"),
+  patch("dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionRuntime),
+  patch("dist/core/agent-session.d.ts", "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b", patchAgentSessionTypes),
+  patch("dist/core/messages.js", "47736f10fc5853e140a065b7acef7a9e59d85818b82678150b9a921f9ca0308b", patchMessagesRuntime),
+  patch("dist/core/messages.d.ts", "49f13107d48bb353ad4307180f554e040250374d530ab0a9070477918bc4a114", patchMessagesTypes),
+  patch("dist/core/sdk.js", "3a7c93000e0f84b4e6c8460dfdc3aab0f823bd6490cc1cf36183e5677feffb18", patchSdkRuntime),
+  patch("dist/core/settings-manager.js", "085b382b0f94c4fcbcdefcd7085edb36821362f8460c80c3127b13cf42aa403c", patchSettingsRuntime),
+  patch("dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchExtensionTypes),
+  patch("dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", patchRunnerRuntime),
+  patch("dist/core/extensions/runner.d.ts", "70d49293940ade7d2f4372279fd9844a069eab0c4bc95461a88e57068f82fef9", patchRunnerTypes),
+  patch("dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionIndexTypes),
+  patch("dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchPublicIndexTypes),
 ]);
 
 export const feature = Object.freeze({ id: "context-window", patches, files });

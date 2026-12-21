@@ -44,7 +44,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: VERSION,
     path: "dist/modes/interactive/interactive-mode.js",
-    preimageSha256: "14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc",
+    preimageSha256: "68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f",
     apply: patchInteractiveTranscript,
   }),
 ]);

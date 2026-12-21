@@ -205,7 +205,17 @@ export function nativeBackgroundGate(session) {
 		},
 		deliver(batch) {
 			const messages = batch.map(({ message }) => message);
-			if (!session.isStreaming) return session._runAgentPrompt(messages);
+			if (!session.isStreaming) {
+				// pi 1.10 starts a custom turn with one message and consumes the nextTurn
+				// queue immediately after it. Keep this batch together across startup hooks.
+				const [message, ...rest] = messages;
+				session._pendingNextTurnMessages.unshift(...rest);
+				return session._startRun({ messageType: "custom", message }).catch(error => {
+					// Startup may have failed before consuming the queue; a retry owns the batch.
+					session._pendingNextTurnMessages = session._pendingNextTurnMessages.filter(item => !rest.includes(item));
+					throw error;
+				});
+			}
 			for (const { message, options } of batch) {
 				if (options?.deliverAs === "followUp") session.agent.followUp(message);
 				else session.agent.steer(message);

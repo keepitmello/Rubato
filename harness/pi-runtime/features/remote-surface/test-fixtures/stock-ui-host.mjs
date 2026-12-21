@@ -59,7 +59,7 @@ async function createRuntime(options = {}) {
     sessionManager: options.sessionManager ?? SessionManager.create(cwd, join(agentDir, 'sessions')),
     sessionStartEvent: options.sessionStartEvent, noTools: 'all' });
   session.agent.streamFunction = () => { throw new Error('Model calls are forbidden in this fixture'); };
-  return { session, services: { cwd, agentDir }, diagnostics: [] };
+  return { session, services: { cwd, agentDir, modelRuntime: session.modelRuntime }, diagnostics: [] };
 }
 const initial = await createRuntime();
 const runtime = new AgentSessionRuntime(initial.session, initial.services, createRuntime);
@@ -84,7 +84,7 @@ try {
   const originalBytes = await readFile(originalFile);
   const select = current.ctx.ui.select('Choose', ['A', 'B']);
   const id = current.control.snapshot().uiRequest.requestId;
-  assert.match(mode.extensionSelector.render(80).join('\n'), /Choose/);
+  assert.match(mode.extensionDialogs.at(-1).component.render(80).join('\n'), /Choose/);
   assert.equal(current.control.respondToUiRequest(id, 'invalid'), false);
   assert.equal((await send('ui.respond', { requestId: id, value: 'B' })).accepted, true);
   assert.equal(current.control.respondToUiRequest(id, 'A'), false);
@@ -94,18 +94,21 @@ try {
   assert.equal(current.control.respondToUiRequest(current.control.snapshot().uiRequest.requestId, false), true);
   assert.equal(await confirm, false);
   const input = current.ctx.ui.input('Text', 'placeholder');
-  mode.extensionInput.input.setValue('terminal answer');
-  mode.extensionInput.handleInput('\n');
+  mode.extensionDialogs.at(-1).component.input.setValue('terminal answer');
+  mode.extensionDialogs.at(-1).component.handleInput('\n');
   assert.equal(await input, 'terminal answer');
   const cancelled = current.ctx.ui.select('Cancel', ['A']);
-  mode.extensionSelector.handleInput('\x1b');
+  mode.extensionDialogs.at(-1).component.handleInput('\x1b');
   assert.equal(await cancelled, undefined);
   const abort = new AbortController();
   const aborted = current.ctx.ui.input('Abort', '', { signal: abort.signal });
   abort.abort();
   assert.equal(await aborted, undefined);
+  const local = mode.showExtensionInput('Local');
   assert.equal(await current.ctx.ui.select('Already aborted', ['A'], { signal: abort.signal }), undefined);
   assert.equal(current.control.snapshot().uiRequest, undefined);
+  mode.extensionDialogs.at(-1).component.onCancelCallback();
+  assert.equal(await local, undefined);
   assert.equal(await current.ctx.ui.input('Timeout', '', { timeout: 20 }), undefined);
   const replaced = current.ctx.ui.input('Old');
   const oldId = current.control.snapshot().uiRequest.requestId;
@@ -162,7 +165,7 @@ try {
   assert.equal(current.control, undefined);
   const eventsBeforeDisabledUi = events.length;
   const nativeOnly = current.ctx.ui.select('Native after disabling the factory', ['unchanged']);
-  mode.extensionSelector.handleInput('\n');
+  mode.extensionDialogs.at(-1).component.handleInput('\n');
   assert.equal(await nativeOnly, 'unchanged');
   assert.equal(events.length, eventsBeforeDisabledUi, 'disabled factory restores the unwrapped native UI');
   await assert.rejects(beforeDisable.newSession(), /stale/);

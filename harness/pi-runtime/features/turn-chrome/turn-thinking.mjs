@@ -39,7 +39,6 @@ export class TurnThinkingComponent extends Container {
     if (this.turnWorkCollapsed) return [];
     const parts = this.thinkingParts();
     if (parts.length === 0) return [];
-    this.mouseLayout = undefined;
     if (this.collapsed) {
       return [theme.italic(theme.fg("thinkingText", "Thinking..."))];
     }

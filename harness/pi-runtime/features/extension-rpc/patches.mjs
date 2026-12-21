@@ -3,13 +3,13 @@ import { fileURLToPath } from "node:url";
 const packageName = "@earendil-works/pi-coding-agent";
 import { PI_VERSION as version } from "../../pi-version.mjs";
 const hashes = {
-  "dist/core/extensions/loader.js": "44a356da552c9cf2ea619c61944cfb28f81b45f09b325f152c91a914bfce1bc0",
-  "dist/core/extensions/types.d.ts": "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a",
-  "dist/core/extensions/runner.js": "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36",
-  "dist/core/extensions/runner.d.ts": "6aef77e094e73abd7e508850e45c58e244ab2d5db6c4f6278d8652ea9ded2bb1",
-  "dist/modes/rpc/rpc-mode.js": "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db",
+  "dist/core/extensions/loader.js": "2e70ac3372a837139221b994a99e8430e5ef36efc3dc3b8d21de1fe186bbc461",
+  "dist/core/extensions/types.d.ts": "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29",
+  "dist/core/extensions/runner.js": "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b",
+  "dist/core/extensions/runner.d.ts": "70d49293940ade7d2f4372279fd9844a069eab0c4bc95461a88e57068f82fef9",
+  "dist/modes/rpc/rpc-mode.js": "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e",
   "dist/modes/rpc/rpc-types.d.ts": "68b6dc2e47a3969c09c961a40d0462473407b6786f3bd02715fa035e816e2af1",
-  "dist/modes/print-mode.js": "f2eb170b9620c1d37e68b788ff71257a4402a23e7f3999575feee8e5d9e13b3f",
+  "dist/modes/print-mode.js": "8cb15a868520ecc391c2ff426ff10fc992949cf402db6bfd739878afe02298ad",
 };
 function once(source, before, after) {
   const index = source.indexOf(before);
@@ -42,17 +42,12 @@ const transforms = {
   "dist/modes/rpc/rpc-mode.js": (source) => {
     let next = `import { EXTENSION_RPC_CHANNEL } from "../../rubato-features/extension-rpc/runtime.mjs";\n${source}`;
     next = once(next, "    let unsubscribeBackpressure;", "    let unsubscribeBackpressure;\n    let unsubscribeExtensionRpc;");
-    next = once(next, "        session = runtimeHost.session;\n        await session.bindExtensions({", `        session = runtimeHost.session;
+    next = once(next, "        session = runtimeHost.session;", `        session = runtimeHost.session;
         unsubscribeExtensionRpc?.();
         unsubscribeExtensionRpc = session.resourceLoader.eventBus.on(EXTENSION_RPC_CHANNEL, ({ name, data }) => {
             output({ type: "extension_event", name, data });
-        });
-        await session.bindExtensions({`);
-    // Runtime replacement callbacks may already have rebound the new session.
-    // Keep the RPC command fallback, but do not replay session_start on that session.
-    const rebind = "                if (!result.cancelled) {\n                    await rebindSession();\n                }";
-    if (next.split(rebind).length !== 5) throw new Error("extension-rpc replacement rebind anchor count mismatch");
-    next = next.replaceAll(rebind, rebind.replace("!result.cancelled", "!result.cancelled && session !== runtimeHost.session"));
+        });`);
+    // Stock now rebinds only through runtimeHost.setRebindSession.
     next = once(next, "            default: {\n                const unknownCommand = command;", `            case "extension_request": {
                 const data = await session.extensionRunner.requestRpc(command.name, command.data);
                 return success(id, "extension_request", data);

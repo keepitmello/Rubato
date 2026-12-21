@@ -86,17 +86,11 @@ function patchSessionManagerRuntime(source) {
         }`,
     "file-rollback-first-flush",
   );
-  // Stock records the entry in memory before writing it. When the write fails (a full
-  // disk), memory keeps an entry the file never got, the next entry takes it as parent,
-  // and after a restart that parent is missing from the file and the session will not open.
+  // Stock rolls back the in-memory leaf. A short filesystem write can still leave a
+  // partial JSON record, so roll the file back to its previous byte length as well.
   next = replaceOnce(
     next,
-    `    _appendEntry(entry) {
-        this.fileEntries.push(entry);
-        this.byId.set(entry.id, entry);
-        this.leafId = entry.id;
-        this._persist(entry);
-    }`,
+    `    _appendEntry(entry) {`,
     `    _appendLine(entry) {
         const length = statSync(this.sessionFile, { throwIfNoEntry: false })?.size ?? 0;
         try {
@@ -110,21 +104,7 @@ function patchSessionManagerRuntime(source) {
             throw error;
         }
     }
-    _appendEntry(entry) {
-        const previousLeafId = this.leafId;
-        this.fileEntries.push(entry);
-        this.byId.set(entry.id, entry);
-        this.leafId = entry.id;
-        try {
-            this._persist(entry);
-        }
-        catch (error) {
-            this.fileEntries.pop();
-            this.byId.delete(entry.id);
-            this.leafId = previousLeafId;
-            throw error;
-        }
-    }`,
+    _appendEntry(entry) {`,
     "append-rollback",
   );
   next = replaceOnce(
@@ -226,9 +206,9 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/core/session-manager.js", "046b6a1109ac3f0ed893bb85bf0648709362fa926a5da75761216cf2fcf9d926", patchSessionManagerRuntime),
-  patch("dist/core/session-manager.d.ts", "2288b69c82272311dc877da61ff2057bb04df49038ddef7eef6c8753c09f5313", patchSessionManagerTypes),
-  patch("dist/core/sdk.js", "fe643170de3d259c7e06179d9e18270a009dfb54df915f6e3de515425b8d009b", patchSessionSelection),
+  patch("dist/core/session-manager.js", "df73493eb63a0309db2bb1a080c5e8ccd6ab1196db787de058bc9bf2c575cef8", patchSessionManagerRuntime),
+  patch("dist/core/session-manager.d.ts", "fc74c73c4463f5351bb002e30e9d5be8f9c0787ea8ea007743f7b7380e2c2f01", patchSessionManagerTypes),
+  patch("dist/core/sdk.js", "3a7c93000e0f84b4e6c8460dfdc3aab0f823bd6490cc1cf36183e5677feffb18", patchSessionSelection),
 ]);
 
 export const feature = Object.freeze({ id: "session-catalog", patches, files });

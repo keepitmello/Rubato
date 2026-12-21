@@ -127,7 +127,6 @@ export class TurnWorkSummaryComponent extends Container {
     const head = `  • ${parts.join(" · ")}${status ? ` · ${status}` : ""}`;
     const names = compactTools(this.toolGroups, Math.max(0, width - [...head].length - 2));
     const line = truncateToWidth(theme.fg("dim", `${head}${names ? `: ${names}` : ""}`), width, "");
-    this.mouseLayout = undefined;
     return ["", line];
   }
 

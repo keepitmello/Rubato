@@ -8,8 +8,8 @@ const featureDir = dirname(fileURLToPath(import.meta.url));
 
 const AGENT_CORE_PACKAGE = "@earendil-works/pi-agent-core";
 const CODING_AGENT_PACKAGE = "@earendil-works/pi-coding-agent";
-const AGENT_JS_PREIMAGE = "163ad28551f1c38b8eb899a5c9dd89cd9d9005fb7dd9c4abeb008ee380e98c51";
-const AGENT_SESSION_JS_PREIMAGE = "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab";
+const AGENT_JS_PREIMAGE = "f45ae001e2b14fced8ae151f0a00303b5fbdb5fc4b25418d45de6a5546f48a8c";
+const AGENT_SESSION_JS_PREIMAGE = "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f";
 
 function replaceOnce(source, before, after, label) {
 	const first = source.indexOf(before);
@@ -109,7 +109,7 @@ export function patchAgentSessionBackgroundRetract(source) {
         if (options?.deliverAs === "nextTurn") {`,
 		"background-admission",
 	);
-	const expand = "        const expandPromptTemplates = options?.expandPromptTemplates ?? true;";
+	const expand = "        const expandPromptTemplates = options?.expandPromptTemplates ?? true;\n        const preflightResult = options?.preflightResult;\n        // Handle extension commands first";
 	next = replaceOnce(next, expand,
 		`        this._backgroundPreflights = (this._backgroundPreflights ?? 0) + 1;
         let released = false;
@@ -130,10 +130,10 @@ export function patchAgentSessionBackgroundRetract(source) {
     }
     async _promptWithPriority(text, options, release) {
 ${expand}`, "prompt-admission");
-	next = replaceOnce(next, "        await this._runAgentPrompt(messages);",
-		`        const run = this._runAgentPrompt(messages);
-        release();
-        await run;`, "prompt-started");
+	// _startRun reserves the run synchronously. Release queued background work as
+	// soon as pi has built the starting messages, not after the provider finishes.
+	next = replaceOnce(next, '() => preflightResult?.("started")',
+		'() => { release(); preflightResult?.("started"); }', "prompt-started");
 	const persist = "                entryId = this.sessionManager.appendCustomMessageEntry(event.message.customType, event.message.content, event.message.display, event.message.details);";
 	next = replaceOnce(next, persist,
 		`${persist}

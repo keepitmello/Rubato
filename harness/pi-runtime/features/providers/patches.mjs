@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { patchOpenAiCodexResponsesAstra, patchTransformMessagesPreserve } from "./astra-codex.mjs";
 import { patchEventStreamLocalWork, patchLazyLocalWork } from "./lazy-local-work.mjs";
-import { patchGemini4ThinkingLevel, patchGeminiMalformedResponse, patchVertexServiceAccountJson } from "./google-vertex.mjs";
+import { patchVertexServiceAccountJson } from "./google-vertex.mjs";
 
 const PACKAGE_NAME = "@earendil-works/pi-ai";
 import { PI_VERSION as PACKAGE_VERSION } from "../../pi-version.mjs";
@@ -42,39 +42,19 @@ function replaceOnce(sourceText, before, after, label) {
 
 function patchTransportErrorCause(sourceText) {
   return 'import { transportErrorMessage } from "../rubato-features/providers/transport-error.mjs";\n'
-    + replaceOnce(sourceText, "        message: error.message,", "        message: transportErrorMessage(error),", "transport-error-cause");
+    + replaceOnce(sourceText, "export function withCauseDetail(error) {", `export function withCauseDetail(error) {
+    // Both Anthropic and normalized connection errors use this helper. Never expose socket details.
+    if (/^(terminated|fetch failed|connection error\\.?)$/i.test(error.message))
+        return transportErrorMessage(error);`, "transport-error-cause");
 }
 
-function patchAnthropicTransportErrorCause(sourceText) {
-  return 'import { transportErrorMessage } from "../rubato-features/providers/transport-error.mjs";\n'
-    + replaceOnce(sourceText,
-      "output.errorMessage = error instanceof Error ? error.message : JSON.stringify(error);",
-      "output.errorMessage = error instanceof Error ? transportErrorMessage(error) : JSON.stringify(error);",
-      "anthropic-transport-error-cause");
-}
-
-// Stock 1.0.1 flushes held mid-conversation system messages at the top of the assistant
-// branch, then skips an assistant that converts to no blocks (a silent reply, or thinking
-// dropped before a compaction cut). The system message is left in front of the next user
-// message and Anthropic rejects the whole request: "role 'system' must precede an
-// 'assistant' message or end the array". pi-ai 1.8.0 flushes after the empty check.
-function patchAnthropicSystemBeforeAssistant(sourceText) {
-  const next = replaceOnce(sourceText,
-    `        else if (msg.role === "assistant") {
-            flushPendingSystemMessages();
-            const blocks = [];`,
-    `        else if (msg.role === "assistant") {
-            const blocks = [];`,
-    "anthropic-system-flush-early");
-  return replaceOnce(next,
-    `            if (blocks.length === 0)
-                continue;
-            const messageIndex = params.length;`,
-    `            if (blocks.length === 0)
-                continue;
-            flushPendingSystemMessages();
-            const messageIndex = params.length;`,
-    "anthropic-system-flush-late");
+// Rubato's fetch adapter owns the thread beta, prefix, fallback and per-request switch.
+// Disable the stock lane before both beta selection and request preparation, even for explicit compat.
+function patchAnthropicThreads(sourceText) {
+  return replaceOnce(sourceText,
+    "const threadSessionId = compat.supportsMessageThreads ? cacheSessionId : undefined;",
+    "const threadSessionId = undefined;",
+    "anthropic-rubato-threads");
 }
 
 // Stock retry classification reads only the error text, so "terminated" after committed
@@ -142,51 +122,56 @@ function patchResolveAuth(sourceText) {
   );
   next = replaceOnce(
     next,
-    `            post = await credentials.modify(providerId, async (current) => {
-                if (current?.type !== "oauth")
-                    return undefined; // logged out meanwhile
-                if (!expiresSoon(current))
-                    return undefined; // another process/request refreshed
-                try {
-                    const refreshSignal = AbortSignal.any([
-                        signal,
-                        AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS),
-                    ]);
-                    return await oauth.refresh(current, refreshSignal);`,
-    `            post = await credentials.modify(providerId, async (current) => {
-                if (slotName === undefined && current?.type !== "oauth")
-                    return undefined; // logged out meanwhile
-                const view = slotName === undefined ? current : projectSlot(current, slotName);
-                if (view?.type !== "oauth")
-                    return undefined;
-                if (!expiresSoon(view))
-                    return undefined; // another process/request refreshed
-                try {
-                    const refreshSignal = AbortSignal.any([
-                        signal,
-                        AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS),
-                    ]);
-                    const refreshed = await oauth.refresh(view, refreshSignal);
-                    return slotName === undefined ? mergeRefreshed(current, refreshed) : mergeRefreshedSlot(current, slotName, refreshed);`,
+    "function refreshStoredOAuthCredential(credentials, providerId, oauth, needsRefresh, signal) {",
+    "function refreshStoredOAuthCredential(credentials, providerId, oauth, needsRefresh, signal, slotName) {",
+    "resolve-refresh-signature",
+  );
+  // Keep stock's abortable lock wait and non-cancellable token rotation. Project and
+  // merge under that same lock, including callers refreshing the default account.
+  next = replaceOnce(
+    next,
+    `            if (current?.type !== "oauth")
+                return undefined; // logged out meanwhile
+            if (!needsRefresh(current))`,
+    `            const view = slotName === undefined ? current : projectSlot(current, slotName);
+            if (view?.type !== "oauth")
+                return undefined; // logged out meanwhile
+            if (!needsRefresh(view))`,
+    "resolve-refresh-view",
+  );
+  next = replaceOnce(
+    next,
+    "return await oauth.refresh(current, AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS));",
+    `const refreshed = await oauth.refresh(view, AbortSignal.timeout(DEFAULT_OAUTH_REFRESH_TIMEOUT_MS));
+                return slotName === undefined ? mergeRefreshed(current, refreshed) : mergeRefreshedSlot(current, slotName, refreshed);`,
     "resolve-oauth-merge",
   );
   next = replaceOnce(
     next,
-    `        if (post?.type !== "oauth")
-            return undefined; // logged out meanwhile
-        credential = post;`,
-    `        if (slotName === undefined && post?.type !== "oauth")
-            return undefined; // logged out meanwhile
-        const postView = slotName === undefined ? post : projectSlot(post, slotName);
-        if (postView?.type !== "oauth")
-            return undefined;
-        credential = postView;`,
+    `    return post?.type === "oauth" ? post : undefined;`,
+    `    const postView = slotName === undefined ? post : projectSlot(post, slotName);
+    return postView?.type === "oauth" ? postView : undefined;`,
     "resolve-oauth-post-view",
   );
   next = replaceOnce(
     next,
-    "        catch (error) {\n            if (error instanceof ModelsError)\n                throw error;\n            throw new ModelsError(\"auth\", `Credential store modify failed for ${providerId}`, { cause: error });\n        }",
-    "        catch (error) {\n            const causeText = error?.cause instanceof Error ? error.cause.message : String(error?.cause ?? \"\");\n            const text = `${error?.message ?? \"\"} ${causeText}`;\n            if (/refresh_token_reused|already been used to generate a new access token/i.test(text)) {\n                const latest = await credentials.read(providerId, { signal }).catch(() => undefined);\n                if (latest?.type === \"oauth\" && latest.refresh === stored.refresh) {\n                    await credentials.delete(providerId, { signal }).catch(() => undefined);\n                }\n                throw new ModelsError(\"oauth\", `OAuth refresh failed for ${providerId}: refresh token already used. Run /login ${providerId} again.`, { cause: error });\n            }\n            if (error instanceof ModelsError)\n                throw error;\n            throw new ModelsError(\"auth\", `Credential store modify failed for ${providerId}`, { cause: error });\n        }",
+    "        const post = await refreshStoredOAuthCredential(credentials, providerId, oauth, expiresSoon, signal);",
+    `        let post;
+        try {
+            post = await refreshStoredOAuthCredential(credentials, providerId, oauth, expiresSoon, signal, slotName);
+        }
+        catch (error) {
+            const causeText = error?.cause instanceof Error ? error.cause.message : String(error?.cause ?? "");
+            const text = \`\${error?.message ?? ""} \${causeText}\`;
+            if (/refresh_token_reused|already been used to generate a new access token/i.test(text)) {
+                const latest = await credentials.read(providerId, { signal }).catch(() => undefined);
+                if (latest?.type === "oauth" && !latest.accounts?.length && latest.refresh === stored.refresh) {
+                    await credentials.delete(providerId, { signal }).catch(() => undefined);
+                }
+                throw new ModelsError("oauth", \`OAuth refresh failed for \${providerId}: refresh token already used. Run /login \${providerId} again.\`, { cause: error });
+            }
+            throw error;
+        }`,
     "resolve-oauth-reuse",
   );
   return preserveOAuthCredentialEnv(next);
@@ -195,8 +180,8 @@ function patchResolveAuth(sourceText) {
 function patchModelsLogin(sourceText) {
   let next = replaceOnce(
     sourceText,
-    'import { ModelsError, resolveProviderAuth } from "./auth/resolve.js";\n',
-    'import { ModelsError, resolveProviderAuth } from "./auth/resolve.js";\nimport { appendLoginSlot, matchingLoginSlot } from "./rubato-features/providers/auth-pool/slots.mjs";\nimport { clearReplacedSlotState, loginIdentityResolver } from "./rubato-features/providers/auth-pool/login-identity.mjs";\n',
+    'import { ModelsError, refreshStoredOAuthCredential, resolveProviderAuth, } from "./auth/resolve.js";\n',
+    'import { ModelsError, refreshStoredOAuthCredential, resolveProviderAuth, } from "./auth/resolve.js";\nimport { appendLoginSlot, matchingLoginSlot } from "./rubato-features/providers/auth-pool/slots.mjs";\nimport { clearReplacedSlotState, loginIdentityResolver } from "./rubato-features/providers/auth-pool/login-identity.mjs";\n',
     "models-login-import",
   );
   next = replaceOnce(
@@ -285,18 +270,18 @@ function patchModelRuntimePool(sourceText) {
             assertChatModel(model);
             const prepared = await this.prepareRequest(model, options);
             return prepared.provider.stream(prepared.model, transcript, prepared.options);
-        });
+        }, undefined, options?.signal);
     }`,
     `    stream(model, context, options) {
         const transcript = normalizeContext(context);
         return lazyStream(model, async () => {
             assertChatModel(model);
             return streamWithCredentialPool(this, "stream", model, transcript, options);
-        });
+        }, undefined, options?.signal);
     }`,
     "runtime-stream-pool",
   );
-  // 1.0.1 routes virtual models first and then calls streamSimple again with the routed
+  // Stock routes virtual models first and then calls streamSimple again with the routed
   // physical model, so only the physical branch (the last lazyStream) goes through the pool.
   next = replaceOnce(
     next,
@@ -304,13 +289,13 @@ function patchModelRuntimePool(sourceText) {
             assertChatModel(model);
             const prepared = await this.prepareRequest(model, options);
             return prepared.provider.streamSimple(prepared.model, transcript, prepared.options);
-        });
+        }, undefined, options?.signal);
     }
     completeSimple(model, context, options) {`,
     `        return lazyStream(model, async () => {
             assertChatModel(model);
             return streamWithCredentialPool(this, "streamSimple", model, transcript, options);
-        });
+        }, undefined, options?.signal);
     }
     completeSimple(model, context, options) {`,
     "runtime-stream-simple-pool",
@@ -333,7 +318,7 @@ function patchModelRuntimePool(sourceText) {
 }
 
 const REGISTRATION_REFRESH = "        void this.refresh({ allowNetwork: false });\n";
-/** How many provider/virtual-model registration paths 1.0.1 ends with a refresh of its own. */
+/** How many provider/virtual-model registration paths stock ends with a refresh of its own. */
 export const REGISTRATION_REFRESH_SITES = 5;
 
 // Every provider an extension registers or removes started a whole refresh of its own: every
@@ -392,7 +377,7 @@ function patchLoaderPendingUnregister(sourceText) {
 }
 
 function patchRunnerFlushUnregister(sourceText) {
-  // 1.0.1 flushes pending virtual-model registrations right after native providers; queued
+  // Stock flushes pending virtual-model registrations right after native providers; queued
   // unregistrations still run right after provider registrations, as on 0.86.1.
   return replaceOnce(
     sourceText,
@@ -567,7 +552,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/auth/resolve.js",
-    preimageSha256: "571c448966e4dfe789ab7233a008e4c0ed9f083dedc418c49142a6b81fa3782a",
+    preimageSha256: "3fcec09018831324d9c7fb02f4aea707e8a9e4fec5a2bdf1b3d84d716fd3091e",
     apply: patchResolveAuth,
   }),
   Object.freeze({
@@ -575,7 +560,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/models.js",
-    preimageSha256: "2efdb7beab5730e2a77163c807b3648a97cd4593d0bda462eb79f69f0630613f",
+    preimageSha256: "9ae4c0e59640369a510d9c88875808db3bf0502719c490848a5f5f0dd5197ee5",
     apply: patchModelsLogin,
   }),
   Object.freeze({
@@ -583,7 +568,7 @@ export const patches = Object.freeze([
     packageName: "@earendil-works/pi-coding-agent",
     version: PACKAGE_VERSION,
     path: "dist/core/model-runtime.js",
-    preimageSha256: "da26f76339a031456f6d239a249159231776f760ab4ac538c6b54c417dea6f67",
+    preimageSha256: "e1fda34a4e82e1062442b7bda82d8cf7d443cbf4a8a05d5d7a1b7bfa3111f0f5",
     apply: patchModelRuntimePool,
   }),
   Object.freeze({
@@ -591,7 +576,7 @@ export const patches = Object.freeze([
     packageName: "@earendil-works/pi-coding-agent",
     version: PACKAGE_VERSION,
     path: "dist/core/extensions/loader.js",
-    preimageSha256: "44a356da552c9cf2ea619c61944cfb28f81b45f09b325f152c91a914bfce1bc0",
+    preimageSha256: "2e70ac3372a837139221b994a99e8430e5ef36efc3dc3b8d21de1fe186bbc461",
     apply: patchLoaderPendingUnregister,
   }),
   Object.freeze({
@@ -607,7 +592,7 @@ export const patches = Object.freeze([
     packageName: "@earendil-works/pi-coding-agent",
     version: PACKAGE_VERSION,
     path: "dist/core/agent-session.js",
-    preimageSha256: "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab",
+    preimageSha256: "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f",
     apply: patchAgentSessionAccountLane,
   }),
   Object.freeze({
@@ -615,7 +600,7 @@ export const patches = Object.freeze([
     packageName: "@earendil-works/pi-coding-agent",
     version: PACKAGE_VERSION,
     path: "dist/core/extensions/runner.js",
-    preimageSha256: "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36",
+    preimageSha256: "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b",
     apply: patchRunnerFlushUnregister,
   }),
   Object.freeze({
@@ -623,7 +608,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/api/openai-codex-responses.js",
-    preimageSha256: "53b4abdad5f2af1e5e5c12605d96bf6651d4a4b847351d87898ebb67d04236f7",
+    preimageSha256: "8bcfc825f0304c77b2d13c6bbe4502987c75c3e88c53fc87fea07d8f2c6e71ce",
     apply: patchOpenAiCodexResponsesAstra,
   }),
   Object.freeze({
@@ -631,7 +616,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/api/transform-messages.js",
-    preimageSha256: "9d747a3d64c533f7bfaf2a66e8446dc006086559d364a09d4c51d1c8c9c332e5",
+    preimageSha256: "5654d81fdacdf3f3e9ca9eb89c4dfa71b742b852163ecd49ba38307f876db63e",
     apply: patchTransformMessagesPreserve,
   }),
   Object.freeze({
@@ -639,7 +624,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/utils/event-stream.js",
-    preimageSha256: "29a6bb6b21387b8c1f2ecfb1ec508b4030aba3727373ab854d28333557f7a68e",
+    preimageSha256: "fe0d774b75db25ff0149d4267884bc4fd34db82d53c26843758d0eda2467ce65",
     apply: patchEventStreamLocalWork,
   }),
   Object.freeze({
@@ -647,7 +632,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/api/lazy.js",
-    preimageSha256: "4b8083fd71cbbe2ed01be00fc6ae9bc67f84aa7bf50ef815f7863e156a3e003c",
+    preimageSha256: "8b8cdd13fdc49ff6e1785ecbdc8e20e86206892a18079a4349ca2910afb4d4b4",
     apply: patchLazyLocalWork,
   }),
   Object.freeze({
@@ -655,7 +640,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/utils/retry.js",
-    preimageSha256: "8302372246b92d5047bb5715afeee374c672e1652d96a80268dc3b5758a7cae4",
+    preimageSha256: "63aa19ba9d4ccfea40b329747a5be0ec384b28a678579c393c4f1120dc5caa05",
     apply: patchRetrySuppression,
   }),
   Object.freeze({
@@ -663,48 +648,24 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/utils/error-body.js",
-    preimageSha256: "3fbe4d7fdaa35ef2a65bd8d84f83317d774ad49db9403b00ef663a09ce1d454b",
+    preimageSha256: "801ecb214fdd46b059454c515f09624c3c968eb669722dcec846b79017bd04f2",
     apply: patchTransportErrorCause,
   }),
   Object.freeze({
-    id: "providers:anthropic-transport-error-cause",
+    id: "providers:anthropic-rubato-threads",
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/api/anthropic-messages.js",
-    preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
-    apply: patchAnthropicTransportErrorCause,
-  }),
-  Object.freeze({
-    id: "providers:anthropic-system-before-assistant",
-    packageName: PACKAGE_NAME,
-    version: PACKAGE_VERSION,
-    path: "dist/api/anthropic-messages.js",
-    preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
-    apply: patchAnthropicSystemBeforeAssistant,
+    preimageSha256: "88582e72b2243d94ee7483530b60c5c85dbe0e15abdbc3267148f02d6d9712bf",
+    apply: patchAnthropicThreads,
   }),
   Object.freeze({
     id: "providers:vertex-service-account-json",
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/api/google-vertex.js",
-    preimageSha256: "6f6c69ece547a7851a211aa7680e90edd93748992fbc78805918b73254f81b65",
+    preimageSha256: "823498a63b69ee5c104826f5798336a9282410447c7e7caaf790054b9342c9da",
     apply: patchVertexServiceAccountJson,
-  }),
-  Object.freeze({
-    id: "providers:gemini-4-thinking-level",
-    packageName: PACKAGE_NAME,
-    version: PACKAGE_VERSION,
-    path: "dist/api/google-shared.js",
-    preimageSha256: "0254007d8b7f0ebeb2b00f6a940041012c45220369f604f999c8e7019d36972a",
-    apply: patchGemini4ThinkingLevel,
-  }),
-  Object.freeze({
-    id: "providers:gemini-malformed-response",
-    packageName: PACKAGE_NAME,
-    version: PACKAGE_VERSION,
-    path: "dist/api/google-shared.js",
-    preimageSha256: "0254007d8b7f0ebeb2b00f6a940041012c45220369f604f999c8e7019d36972a",
-    apply: patchGeminiMalformedResponse,
   }),
 ]);
 

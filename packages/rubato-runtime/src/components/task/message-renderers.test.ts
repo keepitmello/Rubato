@@ -82,7 +82,7 @@ function renderContentLines<T>(
 ): readonly string[] {
   const component = renderer(
     { role: "custom", customType, content, display: true, details, timestamp: 0 },
-    { expanded, outputPad: 0 },
+    { expanded, outputPad: 0, keyText: String, keyHint: (_, description) => description },
     TEST_THEME,
   )
   return component?.render(width) ?? []

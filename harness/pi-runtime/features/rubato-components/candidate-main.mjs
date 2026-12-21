@@ -52,6 +52,6 @@ export async function runRubatoCandidate(args = process.argv.slice(2)) {
   } });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   runRubatoCandidate().catch((error) => { console.error(error); process.exitCode = 1; });
 }

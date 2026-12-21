@@ -135,6 +135,7 @@ test("a Claude refresh sends the request's own output cap and stops after prefil
   assert.equal(warms.length, 1);
   assert.equal(calls[0].maxTokens, 64_000);
   assert.equal(calls[0].reasoning, "high");
+  assert.equal(calls[0].disableContinuation, true);
   assert.equal(calls[0].signal.aborted, true, "aborted once the prefix was processed");
   assert.equal(warms[0].note, "stopped after prefill");
   assert.equal(calls[0].warmScope, true, "payload handlers can tell the replay apart");
@@ -229,7 +230,10 @@ test("a session switched off stays off in a new runtime", () => {
 test("warming is on unless the person turned it off in settings", async () => {
   const { SettingsManager } = await import(pathToFileURL(join(runtime.codingAgentDir, "dist/core/settings-manager.js")).href);
   assert.equal(SettingsManager.inMemory({}).getCacheWarmingMode(), "idle");
-  assert.equal(SettingsManager.inMemory({ cacheWarming: "off" }).getCacheWarmingMode(), "off");
+  const settings = SettingsManager.inMemory({ cacheWarming: "off", notices: { cacheWarming: true, cacheMisses: false } });
+  assert.equal(settings.getCacheWarmingMode(), "off");
+  assert.equal(settings.getNotices().cacheWarming, true);
+  assert.equal(settings.getNotices().cacheMisses, false);
 });
 
 test("hours count from now, so a session idle for hours can still be warmed on", async (t) => {
@@ -442,6 +446,7 @@ test("a Vertex Gemini session is warmed every 10 minutes with a one-token replay
   await advance(10 * MIN);
   assert.equal(warms.length, 1);
   assert.equal(calls[0].maxTokens, 1);
+  assert.equal(calls[0].disableContinuation, true);
   await advance(10 * MIN);
   assert.equal(warms.length, 2);
 });
@@ -621,6 +626,53 @@ test("a closing runtime saves the request it warms, and the next runtime of the 
   await advance(61 * MIN);
   assert.equal(next().resumeSaved(hooks()), false, "the cache entry already expired");
   assert.equal(next().resumeSaved(hooks()), false, "nothing saved");
+});
+
+test("SDK restart restores one Rubato timer with the original cap and fresh extension hooks", async (t) => {
+  const core = (name) => import(pathToFileURL(join(runtime.codingAgentDir, "dist/core", name + ".js")));
+  const { createAgentSession } = await core("sdk");
+  const { DefaultResourceLoader } = await core("resource-loader");
+  const { SettingsManager } = await core("settings-manager");
+  const cwd = mkdtempSync(join(scratch, "sdk-"));
+  const settingsManager = SettingsManager.inMemory({ notices: { cacheWarming: false } });
+  const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
+  const selected = { ...model("anthropic"), name: "fixture", contextWindow: 1_000_000, maxTokens: 64_000, input: ["text"] };
+  const now = Date.now();
+  sessionManager.appendMessage({ role: "user", content: "hi", timestamp: now });
+  sessionManager.appendMessage({ role: "assistant", provider: selected.provider, model: selected.id,
+    api: selected.api, content: [], usage, stopReason: "stop", timestamp: now });
+  const { warmer, calls } = harness(selected.provider, now);
+  const open = async (generation) => {
+    const resourceLoader = new DefaultResourceLoader({
+      cwd, agentDir: cwd, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true,
+      noThemes: true, noContextFiles: true, extensionFactories: [{ name: "fixture", factory(pi) {
+        pi.on("before_provider_request", () => ({ generation }));
+      } }],
+    });
+    await resourceLoader.reload();
+    const { session } = await createAgentSession({ cwd, agentDir: cwd, settingsManager, sessionManager,
+      model: selected, resourceLoader, noTools: "all" });
+    session._cacheWarmer.models.getModel = () => selected;
+    session._cacheWarmer.models.streamSimple = warmer.models.streamSimple;
+    await session.bindExtensions({ mode: "rpc" });
+    return session;
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+  t.after(() => mock.timers.reset());
+  const first = await open(1);
+  await first.agent.streamFunction(selected, { messages: [] }, {
+    maxTokens: 12_345, sessionId: sessionManager.getSessionId(), signal: new AbortController().signal,
+  });
+  first.dispose();
+  const resumed = await open(2);
+  t.after(() => resumed.dispose());
+  assert.equal(resumed.cacheWarmingStatus.nextWarmAt, now + 40 * MIN);
+  await advance(40 * MIN);
+  assert.equal(calls.length, 2, "one original request, one refresh across both runtimes");
+  assert.equal(calls[1].maxTokens, 12_345);
+  assert.equal(calls[1].disableContinuation, true);
+  assert.deepEqual(await calls[1].onPayload({}), { generation: 2 });
+  assert.equal(sessionManager.getBranch().filter((e) => e.type === "usage" && e.kind === "cache_warm").length, 1);
 });
 
 test("modelSupportsWarming is true only for providers with a warming schedule or promptCache TTL", () => {

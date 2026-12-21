@@ -77,19 +77,12 @@ function patchSelectorRuntime(source) {
   );
   next = replaceOnce(
     next,
-    `        else {
-            this.searchInput.handleInput(keyData);
-            this.filterSessions(this.searchInput.getValue());
-        }
-    }
-}`,
-    `        else {
-            this.searchInput.handleInput(keyData);
-            this.filterSessions(this.searchInput.getValue());
-            if (this.searchInput.getValue().trim()) {
-                this.onNeedMore?.(true);
-            }
-        }
+    `        this.selectionTouched = false;
+        this.pendingSelectedPath = undefined;
+    }`,
+    `        this.selectionTouched = false;
+        this.pendingSelectedPath = undefined;
+        this.onNeedMore?.(true);
     }
     maybeRequestMore() {
         if (this.filteredSessions.length === 0)
@@ -97,8 +90,7 @@ function patchSelectorRuntime(source) {
         if (this.selectedIndex >= this.filteredSessions.length - 3) {
             this.onNeedMore?.(false);
         }
-    }
-}`,
+    }`,
     "search-load-more",
   );
   next = replaceOnce(
@@ -170,7 +162,7 @@ function patchSelectorRuntime(source) {
             if (pager.hasMore) {
                 this.header.setProgress(sessions.length, pager.total);
             }
-            this.sessionList.setSessions(sessions, showCwd);
+            this.sessionList.setSessions(sessions, showCwd, pager.hasMore);
             this.requestRender();`,
     "paged-progress",
   );
@@ -221,7 +213,7 @@ function patchSelectorRuntime(source) {
                     this.allSessions = sessions;
                 }
                 if (scope === this.scope) {
-                    this.sessionList.setSessions(sessions, scope === "all");
+                    this.sessionList.setSessions(sessions, scope === "all", pager.hasMore);
                     this.header.setProgress(sessions.length, pager.total);
                     this.requestRender();
                 }
@@ -277,12 +269,10 @@ function patchSelectorTypes(source) {
   );
   next = replaceOnce(
     next,
-    `    private buildTreePrefix;
-    handleInput(keyData: string): void;
+    `    private handleSearchInput;
 }
 type SessionsLoader = (onProgress?: SessionListProgress, signal?: AbortSignal) => Promise<SessionInfo[]>;`,
-    `    private buildTreePrefix;
-    handleInput(keyData: string): void;
+    `    private handleSearchInput;
     private maybeRequestMore;
 }
 type SessionsLoader = (onProgress?: SessionListProgress, page?: SessionListPageOptions, signal?: AbortSignal) => Promise<SessionInfo[] | SessionListPageResult>;`,
@@ -317,21 +307,12 @@ type SessionsLoader = (onProgress?: SessionListProgress, page?: SessionListPageO
 function patchInteractiveRuntime(source) {
   let next = replaceOnce(
     source,
-    `            const selector = new SessionSelectorComponent((onProgress, signal) => SessionManager.list(this.sessionManager.getCwd(), this.sessionManager.getSessionDir(), onProgress, signal), (onProgress, signal) => this.sessionManager.usesDefaultSessionDir()
-                ? SessionManager.listAll(onProgress, signal)
-                : SessionManager.listAll(this.sessionManager.getSessionDir(), onProgress, signal), async (sessionPath) => {`,
+    `            const selector = new SessionSelectorComponent((onProgress, signal) => SessionManager.list(this.sessionManager.getCwd(), this.sessionManager.getCustomSessionDir(), onProgress, signal), (onProgress, signal) => SessionManager.listAll(this.sessionManager.getCustomSessionDir(), onProgress, signal), async (sessionPath) => {`,
     `            const selector = new SessionSelectorComponent((onProgress, page, signal) => page
-                ? SessionManager.listPage(this.sessionManager.getCwd(), this.sessionManager.getSessionDir(), onProgress, page, signal)
-                : SessionManager.list(this.sessionManager.getCwd(), this.sessionManager.getSessionDir(), onProgress, signal), (onProgress, page, signal) => {
-                if (page) {
-                    return this.sessionManager.usesDefaultSessionDir()
-                        ? SessionManager.listAllPage(onProgress, page, signal)
-                        : SessionManager.listAllPage(this.sessionManager.getSessionDir(), onProgress, page, signal);
-                }
-                return this.sessionManager.usesDefaultSessionDir()
-                    ? SessionManager.listAll(onProgress, signal)
-                    : SessionManager.listAll(this.sessionManager.getSessionDir(), onProgress, signal);
-            }, async (sessionPath) => {`,
+                ? SessionManager.listPage(this.sessionManager.getCwd(), this.sessionManager.getCustomSessionDir(), onProgress, page, signal)
+                : SessionManager.list(this.sessionManager.getCwd(), this.sessionManager.getCustomSessionDir(), onProgress, signal), (onProgress, page, signal) => page
+                ? SessionManager.listAllPage(this.sessionManager.getCustomSessionDir(), onProgress, page, signal)
+                : SessionManager.listAll(this.sessionManager.getCustomSessionDir(), onProgress, signal), async (sessionPath) => {`,
     "interactive-page-loaders",
   );
   next = replaceOnce(
@@ -379,49 +360,32 @@ function patchPickerTypes(source) {
 }
 
 function patchPickerRuntime(source) {
-  let next = replaceOnce(
+  return replaceOnce(
     source,
-    `        let resolved = false;
-        const selector = new SessionSelectorComponent(currentSessionsLoader, allSessionsLoader, (path) => {`,
-    `        let resolved = false;
-        let selector;
-        const finish = (value) => {
-            if (resolved)
-                return;
-            resolved = true;
-            selector?.disposePaging();
-            ui.stop();
-            resolve(value);
-        };
-        selector = new SessionSelectorComponent(currentSessionsLoader, allSessionsLoader, (path) => {`,
-    "startup-finish",
-  );
-  next = replaceOnce(
-    next,
-    `            if (!resolved) {
+    `        const selector = new SessionSelectorComponent(currentSessionsLoader, allSessionsLoader, (path) => {
+            if (!resolved) {
                 resolved = true;
-                ui.stop();
-                resolve(path);
+                void stopUi().then(() => resolve(path));
             }
         }, () => {
             if (!resolved) {
                 resolved = true;
-                ui.stop();
-                resolve(null);
+                void stopUi().then(() => resolve(null));
             }
         }, () => {
-            ui.stop();
-            process.exit(0);`,
-    `            finish(path);
-        }, () => {
-            finish(null);
-        }, () => {
-            selector?.disposePaging();
-            ui.stop();
-            process.exit(0);`,
-    "startup-settle",
+            void stopUi().then(() => process.exit(0));`,
+    `        const finish = (value) => {
+            if (resolved)
+                return;
+            resolved = true;
+            selector.disposePaging();
+            void stopUi().then(() => resolve(value));
+        };
+        const selector = new SessionSelectorComponent(currentSessionsLoader, allSessionsLoader, finish, () => finish(null), () => {
+            selector.disposePaging();
+            void stopUi().then(() => process.exit(0));`,
+    "startup-finish",
   );
-  return next;
 }
 
 export const files = Object.freeze([
@@ -434,11 +398,11 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/modes/interactive/components/session-selector.js", "926e788829f9cb8eb1792f56b5b23e74f575db88606968a60948e2ce45806296", patchSelectorRuntime),
-  patch("dist/modes/interactive/components/session-selector.d.ts", "b2c8a390ad9a001c93ee0e035525ade3300d6f2d2233bb58b59691f5f8392f39", patchSelectorTypes),
-  patch("dist/modes/interactive/interactive-mode.js", "14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc", patchInteractiveRuntime),
-  patch("dist/main.js", "060521b0b81f91948d8ded9139e423e5d0c9e6808a45c81750cc30519de4d2db", patchMainRuntime),
-  patch("dist/cli/session-picker.js", "b5b3cc89815cc11f4519af27b9abb5a972a110fcfa08096f70dc0623e763cd44", patchPickerRuntime),
+  patch("dist/modes/interactive/components/session-selector.js", "d2f14f3100d11d6c10cdf38a0145cddca0ade3a21c3f03aa767b83ceefc45320", patchSelectorRuntime),
+  patch("dist/modes/interactive/components/session-selector.d.ts", "84b54d7f425fb656354db8c9ad556f3337b773bd8ffd0bff91c0136031371d64", patchSelectorTypes),
+  patch("dist/modes/interactive/interactive-mode.js", "68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f", patchInteractiveRuntime),
+  patch("dist/main.js", "4351b7e992e1b55f41c8bfcdb155d7436b3e12db9cad4d0f5e3f8d022f220c43", patchMainRuntime),
+  patch("dist/cli/session-picker.js", "2c237743eaa44a51682b7bb31a9c943727c868cd2e191ae20f33d2fb10b22d05", patchPickerRuntime),
   patch("dist/cli/session-picker.d.ts", "ceb19ff55fbeea924167a77fb7cb373e03a265226b6abec580c4f7046a831734", patchPickerTypes),
 ]);
 

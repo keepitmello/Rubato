@@ -24,6 +24,6 @@ export function patchStockUiHost(source) {
 export const patches = Object.freeze([Object.freeze({
   id: 'stock-ui-host', packageName: '@earendil-works/pi-coding-agent', version: PI_VERSION,
   path: 'dist/modes/interactive/interactive-mode.js',
-  preimageSha256: '14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc',
+  preimageSha256: '68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f',
   apply: patchStockUiHost,
 })]);

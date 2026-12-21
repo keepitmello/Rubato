@@ -68,11 +68,7 @@ function patch(id, path, preimageSha256, apply) {
 export function patchCacheWarmer(source) {
   // A restart keeps warming: the held request is saved when the runtime closes and taken up again
   // by the next runtime of the same session (persistHeld / resumeSaved below).
-  source = replaceOnce(
-    source,
-    `import { calculateCost, } from "@earendil-works/pi-ai";`,
-    `import { calculateCost, } from "@earendil-works/pi-ai";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+  source = `import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 /** Where a closing runtime leaves its held request: the session's artifacts folder, which no session scan reads. */
 export function savedWarmPath(sessionFile) {
@@ -98,9 +94,9 @@ export function savedRequestOptions(options) {
         saved[key] = value;
     }
     return JSON.parse(JSON.stringify(saved));
-}`,
-    "saved-request-helpers",
-  );  let next = replaceOnce(
+}
+${source}`;
+  let next = replaceOnce(
     source,
     `        return {
             state: refreshing ? "refreshing" : "scheduled",
@@ -120,7 +116,7 @@ export function savedRequestOptions(options) {
   );
   next = replaceOnce(
     next,
-    `/** Refresh at 90% of the TTL while preserving at least ten seconds of margin. */`,
+    `/** Prompt size of the most recent real request on the branch, as reported by the provider. */`,
     `/**
  * Marks the async work of one refresh. A Claude refresh sends the request as it was, max_tokens
  * included, so a before_provider_request handler cannot tell it from the person's request by
@@ -262,19 +258,14 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
         return preference.until;
     return Math.max(preference.until, fromInput);
 }
-/** Refresh at 90% of the TTL while preserving at least ten seconds of margin. */`,
+/** Prompt size of the most recent real request on the branch, as reported by the provider. */`,
     "policy",
   );
   next = replaceOnce(
     next,
-    `    if (!options?.reasoning || model.api !== "anthropic-messages")
-        return true;
-    return model.compat?.forceAdaptiveThinking === true;`,
-    `    if (!options?.reasoning || model.api !== "anthropic-messages")
-        return true;
-    // A Claude refresh keeps the request's own max_tokens (stopsAfterPrefill), so the thinking
-    // budget and the cache key it feeds are the ones the real request sent.
-    return true;`,
+    `        if (!isCacheWarmingReplayable(request.model, request.options)) {`,
+    `        // An uncapped Claude replay retains the original thinking budget and cache key.
+        if (!stopsAfterPrefill(request.model) && !isCacheWarmingReplayable(request.model, request.options)) {`,
     "replayable",
   );
   next = replaceOnce(
@@ -319,12 +310,12 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
   next = replaceOnce(
     next,
     `        run.phase = "idle";
-        const deadline = run.startedAt + MAX_IDLE_WARMING_AGE_MS;
+        const deadline = run.startedAt + CACHE_WARMING_MAX_IDLE_AGE_MS;
         if (run.nextWarmAt > deadline || Date.now() >= deadline) {
             this.stop("30-minute idle safety limit reached");
         }`,
     `        run.phase = "idle";
-        const deadline = run.anchoredUntil ?? run.startedAt + MAX_IDLE_WARMING_AGE_MS;
+        const deadline = run.anchoredUntil ?? run.startedAt + CACHE_WARMING_MAX_IDLE_AGE_MS;
         if (run.nextWarmAt > deadline || Date.now() >= deadline || (run.anchoredUntil !== undefined && run.nextWarmAt >= deadline)) {
             this.stop(run.anchoredUntil === undefined ? "30-minute idle safety limit reached" : "warming window ended");
         }`,
@@ -332,12 +323,12 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
   );
   next = replaceOnce(
     next,
-    `        const deadline = run.startedAt + (run.phase === "idle" ? MAX_IDLE_WARMING_AGE_MS : MAX_WARMING_AGE_MS);
+    `        const deadline = run.startedAt + (run.phase === "idle" ? CACHE_WARMING_MAX_IDLE_AGE_MS : CACHE_WARMING_MAX_AGE_MS);
         if (run.nextWarmAt > deadline || Date.now() >= deadline) {
             this.stop(run.phase === "idle" ? "30-minute idle safety limit reached" : "one-hour safety limit reached");
             return;
         }`,
-    `        const deadline = run.anchoredUntil ?? run.startedAt + (run.phase === "idle" ? MAX_IDLE_WARMING_AGE_MS : MAX_WARMING_AGE_MS);
+    `        const deadline = run.anchoredUntil ?? run.startedAt + (run.phase === "idle" ? CACHE_WARMING_MAX_IDLE_AGE_MS : CACHE_WARMING_MAX_AGE_MS);
         // The window runs up to its end: a refresh due exactly at the end is not sent.
         if (run.nextWarmAt > deadline || Date.now() >= deadline || (run.anchoredUntil !== undefined && run.nextWarmAt >= deadline)) {
             this.stop(run.anchoredUntil !== undefined
@@ -368,12 +359,7 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
   next = replaceOnce(
     next,
     `            const message = await this.models
-                .streamSimple(run.model, run.context, {
-                ...run.options,
-                maxTokens: 1,
-                maxRetries: 0,
-                signal: run.controller.signal,
-            })
+                .streamSimple(run.model, run.context, getCacheWarmingRequestOptions(run.options, run.controller.signal))
                 .result();
             if (!this.validateRun(run))
                 return;
@@ -388,12 +374,11 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
             let message;
             try {
                 message = await CACHE_WARM_SCOPE.run(true, async () => {
-                    const events = this.models.streamSimple(run.model, run.context, {
-                        ...run.options,
-                        ...(stopsAfterPrefill(run.model) ? {} : { maxTokens: 1 }),
-                        maxRetries: 0,
-                        signal: warmController.signal,
-                    });
+                    // Never replace the live provider thread with the replay's continuation.
+                    const options = stopsAfterPrefill(run.model)
+                        ? { ...run.options, disableContinuation: true, maxRetries: 0, signal: warmController.signal }
+                        : getCacheWarmingRequestOptions(run.options, warmController.signal);
+                    const events = this.models.streamSimple(run.model, run.context, options);
                     if (stopsAfterPrefill(run.model)) {
                         for await (const event of events) {
                             if (event.type === "done" || event.type === "error")
@@ -589,34 +574,18 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
   );
   return replaceOnce(
     next,
-    `        const continuationProbability = run.phase === "idle" ? IDLE_CONTINUATION_PROBABILITY : 1;
-        const economicsAvailable = promptTokens > 0 && (cacheHitCost > 0 || cacheMissCost > 0);
-        const expectedSavings = continuationProbability * missCost - warmCost;
+    `        return evaluateCacheWarming(run.model, lastPromptTokens(this.sessionManager.getBranch()), run.phase);`,
+    `        const promptTokens = lastPromptTokens(this.sessionManager.getBranch());
+        const decision = evaluateCacheWarming(run.model, promptTokens, run.phase);
+        if (run.anchoredUntil === undefined)
+            return decision;
+        // Within the user-selected window, reuse pi-ai's prices but not its idle probability.
         return {
-            phase: run.phase,
-            warmCost,
-            missCost,
-            continuationProbability,
-            expectedSavings,
-            economicsAvailable,
-            action: expectedSavings >= CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS ? "warm" : "stop",
-        };`,
-    `        const anchored = run.anchoredUntil !== undefined;
-        // Inside Rubato's user-anchored window every refresh is sent: the person asked for the
-        // cache to be there when they come back, so no continuation guess applies.
-        const continuationProbability = anchored || run.phase !== "idle" ? 1 : IDLE_CONTINUATION_PROBABILITY;
-        const economicsAvailable = promptTokens > 0 && (anchored || cacheHitCost > 0 || cacheMissCost > 0);
-        const expectedSavings = continuationProbability * missCost - warmCost;
-        return {
-            phase: run.phase,
-            warmCost,
-            missCost,
-            continuationProbability,
-            expectedSavings,
-            economicsAvailable,
-            action: anchored
-                ? (promptTokens > 0 ? "warm" : "stop")
-                : expectedSavings >= CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS ? "warm" : "stop",
+            ...decision,
+            continuationProbability: 1,
+            expectedSavings: decision.missCost - decision.warmCost,
+            economicsAvailable: promptTokens > 0,
+            action: promptTokens > 0 ? "warm" : "stop",
         };`,
     "economics",
   );
@@ -633,7 +602,7 @@ export function patchSdkResumeSaved(source) {
     `    cacheWarmer.resumeSavedRequest = () => cacheWarmer.resumeSaved({
         getModel: (provider, id) => modelRuntime.getModel(provider, id),
         currentModel: () => agent.state.model,
-        rebuildOptions: (requestModel, saved) => buildRequestOptions(requestModel, {
+        rebuildOptions: (_model, saved) => buildRequestOptions({
             ...saved,
             onPayload: transformProviderPayload,
             onResponse: handleProviderResponse,
@@ -660,16 +629,6 @@ export function patchAgentSessionResumeSaved(source) {
         }
         this._extensionRunner.reportUnhandledMcpServers();`,
     "agent-session-resume-saved",
-  );
-}
-
-/** Warm while idle by default; the person can still pick "off" or "streaming" in settings. */
-export function patchSettingsWarmingDefault(source) {
-  return replaceOnce(
-    source,
-    `        return mode !== undefined && CACHE_WARMING_MODES.includes(mode) ? mode : "streaming";`,
-    `        return mode !== undefined && CACHE_WARMING_MODES.includes(mode) ? mode : "idle";`,
-    "settings-default",
   );
 }
 
@@ -813,12 +772,11 @@ export function patchRpcCacheWarming(source) {
 }
 
 export const patches = Object.freeze([
-  patch("cache-warming:core/cache-warmer.js", "dist/core/cache-warmer.js", "9c4b000930d6d3c567073102f6b6a52660110bb0f79cf78dd72c4dd1ebc87fc0", patchCacheWarmer),
-  patch("cache-warming:core/settings-manager.js", "dist/core/settings-manager.js", "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391", patchSettingsWarmingDefault),
-  patch("cache-warming:core/session-manager.js", "dist/core/session-manager.js", "046b6a1109ac3f0ed893bb85bf0648709362fa926a5da75761216cf2fcf9d926", patchStableProjection),
-  patch("cache-warming:modes/rpc/rpc-mode.js", "dist/modes/rpc/rpc-mode.js", "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db", patchRpcCacheWarming),
-  patch("cache-warming:core/sdk.js", "dist/core/sdk.js", "fe643170de3d259c7e06179d9e18270a009dfb54df915f6e3de515425b8d009b", patchSdkResumeSaved),
-  patch("cache-warming:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionResumeSaved),
+  patch("cache-warming:core/cache-warmer.js", "dist/core/cache-warmer.js", "ffa689c2bfb3e452fcd59bfdd04daa4acaa0230725efac61ec294f79ad078750", patchCacheWarmer),
+  patch("cache-warming:core/session-manager.js", "dist/core/session-manager.js", "df73493eb63a0309db2bb1a080c5e8ccd6ab1196db787de058bc9bf2c575cef8", patchStableProjection),
+  patch("cache-warming:modes/rpc/rpc-mode.js", "dist/modes/rpc/rpc-mode.js", "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e", patchRpcCacheWarming),
+  patch("cache-warming:core/sdk.js", "dist/core/sdk.js", "3a7c93000e0f84b4e6c8460dfdc3aab0f823bd6490cc1cf36183e5677feffb18", patchSdkResumeSaved),
+  patch("cache-warming:core/agent-session.js", "dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionResumeSaved),
 ]);
 export const files = Object.freeze([]);
 export const cacheWarmingFeature = Object.freeze({ id: "cache-warming", patches, files });

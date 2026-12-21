@@ -8,9 +8,19 @@ const task = epoch => ({ customType: "rubato-runtime:wake", content: "done", det
 	{ customType: "rubato.task.completion", details: [{ agentId: "agent", runEpoch: epoch }] },
 ] });
 
+function customRuns(turns) {
+	return {
+		_pendingNextTurnMessages: [],
+		async _startRun({ messageType, message }) {
+			assert.equal(messageType, "custom");
+			turns.push([message, ...this._pendingNextTurnMessages.splice(0)]);
+		},
+	};
+}
+
 test("one idle turn across sources, not one per producer; retries and new runs differ", async () => {
 	const turns = [];
-	const gate = nativeBackgroundGate({ sessionId: "s", _runAgentPrompt: batch => turns.push(batch) });
+	const gate = nativeBackgroundGate({ sessionId: "s", ...customRuns(turns) });
 	const monitor = { customType: "senpi-monitor:notification", content: "same text" };
 	const research = { customType: "rubato:research-completion", details: { id: "r" } };
 	const batch = [terminal("a"), task(1), monitor, research, { customType: "new-tool" }];
@@ -27,7 +37,7 @@ test("one idle turn across sources, not one per producer; retries and new runs d
 test("recheck after settlement, including a peek of just one cell in the batch", async () => {
 	const turns = [];
 	const session = { sessionId: "s", _isEmittingAgentSettled: true, _deferredSettledActions: [],
-		agent: { retractBackgroundNotice() {} }, _runAgentPrompt: batch => turns.push(batch) };
+		agent: { retractBackgroundNotice() {} }, ...customRuns(turns) };
 	const gate = nativeBackgroundGate(session);
 	const notifier = new EvalNotifier({
 		getMode: () => "wake", getContext: () => ({ mode: "interactive", model: {} }),
@@ -52,7 +62,7 @@ test("an idle flush cannot enter settlement or compaction even if they begin aft
 	const turns = [];
 	const idle = Promise.withResolvers();
 	const session = { sessionId: "s", _deferredSettledActions: [], waitForIdle: () => idle.promise,
-		_runAgentPrompt: batch => turns.push(batch) };
+		...customRuns(turns) };
 	const gate = nativeBackgroundGate(session);
 	const first = gate.submit(task(1));
 	session._isEmittingAgentSettled = true;
@@ -70,7 +80,7 @@ test("an idle flush cannot enter settlement or compaction even if they begin aft
 
 test("Stop forgets uncommitted mail, research and task queues, but not persisted deliveries", async () => {
 	const queue = [], turns = [];
-	const session = { sessionId: "s", isStreaming: true, _runAgentPrompt: batch => turns.push(batch),
+	const session = { sessionId: "s", isStreaming: true, ...customRuns(turns),
 		agent: { steer: m => queue.push(m), followUp: m => queue.push(m),
 			clearBackgroundNotices: () => { queue.length = 0; }, retractBackgroundNotice() {} } };
 	const gate = nativeBackgroundGate(session);

@@ -119,7 +119,14 @@ test("actual SDK emits one abort terminal across user/provider runs and retry/co
   let blockNextAgentEnd = false;
   let signalAgentEndEntered;
   let releaseAgentEnd;
+  const starting = Promise.withResolvers();
+  const release = Promise.withResolvers();
   const extension = (pi) => {
+    pi.on("before_agent_start", async (event) => {
+      if (event.messageType !== "user" || event.prompt !== "stop before request") return;
+      starting.resolve();
+      await release.promise;
+    });
     pi.on("agent_end", async (event) => {
       extensionAgentEnds.push(event);
       if (blockNextAgentEnd) {
@@ -316,4 +323,24 @@ test("actual SDK emits one abort terminal across user/provider runs and retry/co
     2,
     "only active and late-boundary user aborts use agent_end",
   );
+
+  const settled = [];
+  session.subscribe((event) => { if (event.type === "agent_settled") settled.push(event.aborted); });
+  let requests = 0;
+  session.agent.streamFunction = (_model, _context, { signal }) => {
+    if (signal.aborted) return terminalStream(assistant("aborted"));
+    requests++;
+    return terminalStream(assistant());
+  };
+  const startup = session.prompt("stop before request");
+  await starting.promise;
+  const stop = session.abort();
+  release.resolve();
+  await Promise.all([startup, stop]);
+  assert.equal(requests, 0);
+  assert.equal(extensionAgentEnds.at(-1).abortSource, "user");
+  assert.equal(extensionSessionAborts.length, 3, "startup abort joins agent_end instead of announcing another stop");
+  await session.prompt("next");
+  assert.equal(requests, 1);
+  assert.deepEqual(settled, [true, false]);
 });

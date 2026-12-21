@@ -151,8 +151,6 @@ export class ToolGroupComponent extends Container {
     const count = this.tools.length;
     const label = `${count} ${count === 1 ? "tool" : "tools"}`;
     const line = `${dim(`  • ${label}`)}  ${this.formatNames()}`;
-    // Container.handleMouse reads this layout; a collapsed group does not use it.
-    this.mouseLayout = undefined;
     return [truncateToWidth(line, width, "")];
   }
 

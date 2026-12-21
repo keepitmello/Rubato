@@ -44,7 +44,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: VERSION,
     path: "dist/models.js",
-    preimageSha256: "2efdb7beab5730e2a77163c807b3648a97cd4593d0bda462eb79f69f0630613f",
+    preimageSha256: "9ae4c0e59640369a510d9c88875808db3bf0502719c490848a5f5f0dd5197ee5",
     apply: patchThinkingLevels,
   }),
 ]);

@@ -95,14 +95,14 @@ export declare function defineTool<TParams`,
   );
   return replaceOnce(
     next,
-    `export type ToolInfo = Pick<ToolDefinition, "name" | "description" | "parameters" | "promptGuidelines"> & {
+    `export type ToolInfo = Pick<ToolDefinition, "name" | "description" | "parameters" | "outputSchema" | "promptGuidelines" | "reachesTools"> & {
     exposure: ToolExposure;
     namespace?: ToolNamespace;
     annotations?: ToolAnnotations;
     sourceInfo: SourceInfo;
 };`,
     `/** Tool info with normalized exposure and source metadata. */
-export type ToolInfo = Pick<ToolDefinition, "name" | "label" | "description" | "parameters" | "promptGuidelines"> & {
+export type ToolInfo = Pick<ToolDefinition, "name" | "label" | "description" | "parameters" | "outputSchema" | "promptGuidelines" | "reachesTools"> & {
     namespace?: ToolNamespace;
     annotations?: ToolAnnotations;
     sourceInfo: SourceInfo;
@@ -145,10 +145,12 @@ export class AgentSession {`,
             name: definition.name,
             description: definition.description,
             parameters: definition.parameters,
+            outputSchema: definition.outputSchema,
             promptGuidelines: definition.promptGuidelines,
             exposure: this._getToolExposure(definition.name),
             ...(definition.namespace ? { namespace: definition.namespace } : {}),
             ...(definition.annotations ? { annotations: { ...definition.annotations } } : {}),
+            ...(definition.reachesTools ? { reachesTools: definition.reachesTools } : {}),
             sourceInfo,
         }));`,
     `        return Array.from(this._toolDefinitions.values()).map(({ definition, sourceInfo }) => {
@@ -158,9 +160,11 @@ export class AgentSession {`,
                 label: definition.label,
                 description: definition.description,
                 parameters: definition.parameters,
+                outputSchema: definition.outputSchema,
                 promptGuidelines: definition.promptGuidelines,
                 ...(definition.namespace ? { namespace: definition.namespace } : {}),
                 ...(definition.annotations ? { annotations: { ...definition.annotations } } : {}),
+                ...(definition.reachesTools ? { reachesTools: definition.reachesTools } : {}),
                 sourceInfo,
                 exposure,
                 declaredExposure: definition.exposure === "search" ? "search" : "direct",
@@ -255,12 +259,12 @@ export const files = Object.freeze(RUNTIME_FILES.map((name) => Object.freeze({
 
 export const patches = Object.freeze([
   patch("tool-search:core/extensions/types.js", "dist/core/extensions/types.js", "447039081a7808371e07d85bacc719a11eea7b66f291b9949de33ef952a809fc", patchTypesRuntime),
-  patch("tool-search:core/extensions/types.d.ts", "dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchTypesDeclarations),
-  patch("tool-search:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSession),
+  patch("tool-search:core/extensions/types.d.ts", "dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchTypesDeclarations),
+  patch("tool-search:core/agent-session.js", "dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSession),
   patch("tool-search:core/extensions/index.js", "dist/core/extensions/index.js", "9a99fd14edb60079a3c604d6045cbad7d461c3ba1ce88331f5d549372f14c46d", patchExtensionRuntimeIndex),
-  patch("tool-search:core/extensions/index.d.ts", "dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionTypesIndex),
-  patch("tool-search:index.js", "dist/index.js", "5482298b995db935f7b96f5d6056fa1c36ac6fc80456be594ef65b83c62b0d30", patchRootRuntimeIndex),
-  patch("tool-search:index.d.ts", "dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchRootTypesIndex),
+  patch("tool-search:core/extensions/index.d.ts", "dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionTypesIndex),
+  patch("tool-search:index.js", "dist/index.js", "f3613e52d6c59b3dab0cce11218b30c2a798596bb118f223e50aa7525d857d32", patchRootRuntimeIndex),
+  patch("tool-search:index.d.ts", "dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchRootTypesIndex),
 ]);
 
 export const toolSearchFeature = Object.freeze({ id: "tool-search", files, patches });

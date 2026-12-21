@@ -84,7 +84,7 @@ const errorLines = (component) => component.render(80)
 test("the live TUI drops a retried attempt's Error line and keeps the final one", async () => {
   const { AssistantMessageComponent, InteractiveMode } = await staged();
   const host = {
-    isInitialized: true, footer: { invalidate() {} }, ui: { requestRender() {} }, pendingTools: new Map(),
+    isInitialized: true, programStatus: { handleEvent() {} }, footer: { invalidate() {} }, ui: { requestRender() {} }, pendingTools: new Map(),
     defaultEditor: { onEscape: undefined }, session: { retryAttempt: 0, abortRetry() {} },
     // The real retry indicator spins timers; stop it so the run can exit.
     maybeSuggestBugReport() {}, showStatusIndicator: (indicator) => indicator.dispose(),
@@ -110,7 +110,7 @@ test("resuming a session replays only the errors that ended their turn", async (
   // Some of these are getters on the real class; own data properties shadow them.
   const host = Object.create(InteractiveMode.prototype, Object.getOwnPropertyDescriptors({
     chatContainer: new Container(), pendingTools: new Map(), ui: { requestRender() {} },
-    settingsManager: { getShowCacheMissNotices: () => false, getShowImages: () => false, getImageWidthCells: () => 0 },
+    settingsManager: { getNotices: () => ({ cacheMisses: false }), getShowImages: () => false, getImageWidthCells: () => 0 },
     hideThinkingBlock: false, hiddenThinkingLabel: "Thinking...", outputPad: 1, toolOutputExpanded: false,
     getMarkdownThemeWithSettings: () => undefined, getMarkdownTransformers: () => [],
     getRegisteredToolDefinition: () => undefined, sessionManager: { getCwd: () => scratch },

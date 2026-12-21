@@ -150,13 +150,9 @@ export async function processResponsesStream(openaiStream, output, stream, model
 	);
 	next = replaceOnce(
 		next,
-		`    let sawTerminalResponseEvent = false;
-    const outputSlots = new Map();
-    const reasoningBlocksById = new Map();`,
-		`    let sawTerminalResponseEvent = false;
+		`    const reasoningBlocksById = new Map();`,
+		`    const reasoningBlocksById = new Map();
     let nativeImageBase64Chars = 0;
-    const outputSlots = new Map();
-    const reasoningBlocksById = new Map();
     const nativeImageCharsByOutputIndex = new Map();
     const finalizedNativeImageOutputIndexes = new Set();`,
 		"native-image-state",
@@ -244,11 +240,9 @@ export async function processResponsesStream(openaiStream, output, stream, model
 	);
 	next = replaceOnce(
 		next,
+		`        backfillReasoningSignatures(response.output ?? []);`,
 		`        backfillReasoningSignatures(response.output ?? []);
-        if (response?.id) {`,
-		`        backfillReasoningSignatures(response.output ?? []);
-        backfillNativeImageGenerationCalls(response.output ?? []);
-        if (response?.id) {`,
+        backfillNativeImageGenerationCalls(response.output ?? []);`,
 		"native-image-backfill",
 	);
 	next = replaceOnce(
@@ -284,25 +278,6 @@ export async function processResponsesStream(openaiStream, output, stream, model
 	);
 	next = replaceOnce(
 		next,
-		`                    if (customInputProperty !== undefined) {
-                        output.push({
-                            type: "custom_tool_call",
-                            id: itemId,
-                            call_id: callId,`,
-		`                    if (customInputProperty !== undefined) {
-                        // Codex custom_tool_call item ids must be ctc_*. The Responses
-                        // normalizer prefixes fc_* for function_call pairing; sending that
-                        // id here 400s with invalid_id_prefix.
-                        if (itemId && !itemId.startsWith("ctc_"))
-                            itemId = undefined;
-                        output.push({
-                            type: "custom_tool_call",
-                            id: itemId,
-                            call_id: callId,`,
-		"custom-tool-call-ctc-id",
-	);
-	next = replaceOnce(
-		next,
 		"    const transformedMessages = transformMessages(normalizedContext.messages, model, normalizeToolCallId);",
 		"    const transformedMessages = transformMessages(normalizedContext.messages, model, normalizeToolCallId, options);",
 		"transform-messages-options",
@@ -333,134 +308,58 @@ export interface Usage {`,
 }
 
 export function patchAnthropicMessagesNative(source) {
+	// Use stock's wire-index map: skipped and interleaved blocks need not have
+	// the same index in output.content. Never publish unfinished JSON on partials.
 	let next = replaceOnce(
 		source,
-		`                    else if (event.content_block.type === "tool_use") {
-                        const block = {
-                            type: "toolCall",
-                            id: event.content_block.id,
-                            name: isOAuth
-                                ? fromClaudeCodeName(event.content_block.name, currentTools)
-                                : event.content_block.name,
-                            arguments: event.content_block.input ?? {},
-                            partialJson: "",
-                            index: event.index,
-                        };
-                        output.content.push(block);
-                        stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
-                    }
-                }`,
-		`                    else if (event.content_block.type === "tool_use") {
-                        const block = {
-                            type: "toolCall",
-                            id: event.content_block.id,
-                            name: isOAuth
-                                ? fromClaudeCodeName(event.content_block.name, currentTools)
-                                : event.content_block.name,
-                            arguments: event.content_block.input ?? {},
-                            partialJson: "",
-                            index: event.index,
-                        };
-                        output.content.push(block);
-                        stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
+		`import { parseJsonWithRepair } from "../utils/json-parse.js";`,
+		`import { parseJsonWithRepair, parseStreamingJson } from "../utils/json-parse.js";`,
+		"native-block-import",
+	);
+	next = replaceOnce(
+		next,
+		`                        stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
+                    }`,
+		`                        stream.push({ type: "toolcall_start", contentIndex: output.content.length - 1, partial: output });
                     }
                     else {
-                        const block = {
+                        output.content.push({
                             type: "providerNative",
                             subtype: event.content_block.type,
                             raw: event.content_block,
-                            index: event.index,
-                        };
-                        output.content.push(block);
-                    }
-                }`,
+                        });
+                        openBlocks.set(event.index, { contentIndex: output.content.length - 1 });
+                    }`,
 		"native-block-start",
 	);
 	next = replaceOnce(
 		next,
-		`                    else if (event.delta.type === "input_json_delta") {
-                        const index = blocks.findIndex((b) => b.index === event.index);
-                        const block = blocks[index];
-                        if (block && block.type === "toolCall") {
-                            block.partialJson += event.delta.partial_json;
-                            block.arguments = parseStreamingJson(block.partialJson);
-                            stream.push({
-                                type: "toolcall_delta",
-                                contentIndex: index,
-                                delta: event.delta.partial_json,
-                                partial: output,
-                            });
+		`                        if (open?.block.type === "toolCall" && open.arguments !== undefined) {`,
+		`                        if (open?.block.type === "providerNative" && (open.block.subtype === "server_tool_use" || open.block.subtype === "mcp_tool_use")) {
+                            const state = openBlocks.get(event.index);
+                            state.partialJson = (state.partialJson ?? "") + event.delta.partial_json;
                         }
-                    }`,
-		`                    else if (event.delta.type === "input_json_delta") {
-                        const index = blocks.findIndex((b) => b.index === event.index);
-                        const block = blocks[index];
-                        if (block && block.type === "toolCall") {
-                            block.partialJson += event.delta.partial_json;
-                            block.arguments = parseStreamingJson(block.partialJson);
-                            stream.push({
-                                type: "toolcall_delta",
-                                contentIndex: index,
-                                delta: event.delta.partial_json,
-                                partial: output,
-                            });
-                        }
-                        else if (block && block.type === "providerNative" && typeof block.raw === "object" && block.raw !== null && (block.raw.type === "server_tool_use" || block.raw.type === "mcp_tool_use")) {
-                            block.partialJson = (block.partialJson ?? "") + event.delta.partial_json;
-                        }
-                    }`,
+                        else if (open?.block.type === "toolCall" && open.arguments !== undefined) {`,
 		"native-block-delta",
 	);
 	next = replaceOnce(
 		next,
-		`                        else if (block.type === "toolCall") {
-                            block.arguments = parseStreamingJson(block.partialJson);
-                            // Finalize in-place and strip the scratch buffer so replay only
-                            // carries parsed arguments.
-                            delete block.partialJson;
-                            stream.push({
-                                type: "toolcall_end",
-                                contentIndex: index,
-                                toolCall: block,
-                                partial: output,
-                            });
+		`                        else if (block.type === "toolCall" && open.arguments !== undefined) {`,
+		`                        else if (block.type === "providerNative" && open.partialJson !== undefined) {
+                            block.raw = { ...block.raw, input: parseStreamingJson(open.partialJson) };
                         }
-                    }`,
-		`                        else if (block.type === "toolCall") {
-                            block.arguments = parseStreamingJson(block.partialJson);
-                            // Finalize in-place and strip the scratch buffer so replay only
-                            // carries parsed arguments.
-                            delete block.partialJson;
-                            stream.push({
-                                type: "toolcall_end",
-                                contentIndex: index,
-                                toolCall: block,
-                                partial: output,
-                            });
-                        }
-                        else if (block.type === "providerNative") {
-                            const partialJson = block.partialJson;
-                            delete block.partialJson;
-                            if (partialJson !== undefined && typeof block.raw === "object" && block.raw !== null) {
-                                block.raw = { ...block.raw, input: parseStreamingJson(partialJson) };
-                            }
-                        }
-                    }`,
+                        else if (block.type === "toolCall" && open.arguments !== undefined) {`,
 		"native-block-stop",
 	);
 	next = replaceOnce(
 		next,
-		// 1.0.1 passes a tool-definition converter (inline tool_addition definitions) as the
-		// sixth argument instead of a nativeToolChanges flag; the model still goes last.
-		`        ? (tools) => convertTools(tools, isOAuthToken, compat.supportsEagerToolInputStreaming, compat.supportsStrictTools)
-        : undefined);`,
-		`        ? (tools) => convertTools(tools, isOAuthToken, compat.supportsEagerToolInputStreaming, compat.supportsStrictTools)
-        : undefined, model);`,
+		`nativeToolChanges ? convertToolDefinitions : undefined);`,
+		`nativeToolChanges ? convertToolDefinitions : undefined, model);`,
 		"convert-messages-model",
 	);
 	next = replaceOnce(
 		next,
-		`function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowEmptySignature = false, managedProvider, \n/** Converts tool definitions for native \`tool_addition\` blocks; undefined when tool changes are not native. */\nconvertToolDefinitions) {`,
+		`function convertMessages(transformedMessages, claudeCodeToolNames, cacheControl, allowEmptySignature = false, managedProvider, \n/** Converts tool definitions for native \`tool_addition\` blocks; undefined when tool changes are not native. */\nconvertToolDefinitions) {`,
 		`const REPLAYABLE_ANTHROPIC_PROVIDER_NATIVE_TYPES = new Set([
     "server_tool_use",
     "web_search_tool_result",
@@ -497,13 +396,11 @@ function isAnthropicWebSearchReplayBlock(raw) {
         return true;
     return raw.type === "server_tool_use" && raw.name === "web_search";
 }
-function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowEmptySignature = false, managedProvider, \n/** Converts tool definitions for native \`tool_addition\` blocks; undefined when tool changes are not native. */\nconvertToolDefinitions, model) {`,
+function convertMessages(transformedMessages, claudeCodeToolNames, cacheControl, allowEmptySignature = false, managedProvider, \n/** Converts tool definitions for native \`tool_addition\` blocks; undefined when tool changes are not native. */\nconvertToolDefinitions, model) {`,
 		"convert-messages-helpers",
 	);
 	next = replaceOnce(
 		next,
-		// providers moves the assistant-branch flush below the empty check, so match only
-		// the lines both layouts share.
 		`            const blocks = [];
             for (const block of msg.content) {`,
 		`            const blocks = [];
@@ -517,7 +414,7 @@ function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowE
                     blocks.push({
                         type: "tool_use",
                         id: block.id,
-                        name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
+                        name: claudeCodeToolNames ? toClaudeCodeName(block.name) : block.name,
                         input: block.arguments ?? {},
                     });
                 }
@@ -528,7 +425,7 @@ function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowE
                     blocks.push({
                         type: "tool_use",
                         id: block.id,
-                        name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
+                        name: claudeCodeToolNames ? toClaudeCodeName(block.name) : block.name,
                         input: block.arguments ?? {},
                     });
                 }
@@ -726,7 +623,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-ai",
 		version: VERSION,
 		path: "dist/api/openai-responses-shared.js",
-		preimageSha256: "8744ad2ce9ce2512993360600760f5bcdbeb520d0a641c655b2a0b7cbe9db10a",
+		preimageSha256: "b3a84cba157b7284d56ecf1b32d5204076d93e41668a7f05a747d069bbff9e43",
 		apply: patchOpenAiResponsesShared,
 	}),
 	Object.freeze({
@@ -734,7 +631,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-ai",
 		version: VERSION,
 		path: "dist/types.d.ts",
-		preimageSha256: "c1cad96358be23269443a25171c76d6456c00dcc2ec7ef7b1dad812bcb2ea0f0",
+		preimageSha256: "00a1cb4f061b4a9191b680311bc36582936d77ef3e1b6ef884141e201a6f4959",
 		apply: patchPiAiTypes,
 	}),
 	Object.freeze({
@@ -742,7 +639,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-ai",
 		version: VERSION,
 		path: "dist/api/anthropic-messages.js",
-		preimageSha256: "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96",
+		preimageSha256: "88582e72b2243d94ee7483530b60c5c85dbe0e15abdbc3267148f02d6d9712bf",
 		apply: patchAnthropicMessagesNative,
 	}),
 	Object.freeze({
@@ -750,7 +647,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-ai",
 		version: VERSION,
 		path: "dist/api/google-shared.js",
-		preimageSha256: "0254007d8b7f0ebeb2b00f6a940041012c45220369f604f999c8e7019d36972a",
+		preimageSha256: "0d621e846d7a06ae2079ce0627591083111e7c6b0d6610d4f9d1271d6af68a08",
 		apply: patchGoogleSharedMedia,
 	}),
 	Object.freeze({
@@ -758,7 +655,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-coding-agent",
 		version: VERSION,
 		path: "dist/core/tools/read.js",
-		preimageSha256: "6be7949968968f42a17ccbe341008db3f061cc1d757b42ff1d269bb0d4cc66f1",
+		preimageSha256: "0fa71ef3202dbb88ad002d14cc211ab12ed1a6d2336ff07441810016027122bb",
 		apply: patchReadMedia,
 	}),
 	Object.freeze({
@@ -766,7 +663,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-coding-agent",
 		version: VERSION,
 		path: "dist/core/agent-session.js",
-		preimageSha256: "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab",
+		preimageSha256: "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f",
 		// The page already has a pixel and byte budget. Keep normalizing if an
 		// extension replaces it, or the destination specifies its own limits.
 		apply: (source) => replaceOnce(
@@ -782,7 +679,7 @@ export const patches = Object.freeze([
 		packageName: "@earendil-works/pi-coding-agent",
 		version: VERSION,
 		path: "dist/modes/interactive/components/tool-execution.js",
-		preimageSha256: "84c0b25031d0702f7599f6a779642c3bf7822e1f89919a543901da733e817941",
+		preimageSha256: "d3a8bafd64d526ad1ace264b0d6e75a7fe099c1ad9ac0ccbd9eb8845235a29c9",
 		apply: patchToolExecutionMedia,
 	}),
 ]);

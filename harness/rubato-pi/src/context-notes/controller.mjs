@@ -166,9 +166,21 @@ function storageFull(error) {
 // other processes can still consume it while a turn is running.
 export function assertStorageAvailable(file, statfs = statfsSync) {
   if (!file) return;
-  // A new session gets its journal pathname before the first write creates the
-  // file. Its directory already exists and is on the journal's volume.
-  const { bavail, bsize } = statfs(dirname(file));
+  // Pi creates the session directory lazily on first write. Probe the closest
+  // existing ancestor on that volume, without creating a journal on read.
+  let dir = dirname(file);
+  let stats;
+  for (;;) {
+    try {
+      stats = statfs(dir);
+      break;
+    } catch (error) {
+      const parent = dirname(dir);
+      if (error?.code !== "ENOENT" || parent === dir) throw error;
+      dir = parent;
+    }
+  }
+  const { bavail, bsize } = stats;
   const available = Number(bavail) * Number(bsize);
   if (available < 256 * 1024 * 1024) {
     throw Object.assign(new Error(`디스크 여유 공간이 ${Math.max(0, Math.floor(available / 1024 / 1024))}MB뿐이에요. ` +

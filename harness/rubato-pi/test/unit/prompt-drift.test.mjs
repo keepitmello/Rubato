@@ -43,7 +43,7 @@ async function loadEngineBuilder() {
 //   drop = 의도적으로 버린다. 역할 프롬프트 조각이 더 나은 판을 이미 갖고 있다.
 const ENGINE_BLOCKS = [
   {
-    probe: "You are an expert coding assistant",
+    probe: "You are a coding assistant running inside pi",
     fate: "drop",
     why: "base.pi.md 의 Working agreement 가 대체한다",
   },
@@ -53,7 +53,7 @@ const ENGINE_BLOCKS = [
     why: "도구 스키마는 API 로 따로 간다. 프롬프트 목록은 중복이다",
   },
   {
-    probe: "you may have access to other custom tools",
+    probe: "Additional tools may be available.",
     fate: "drop",
     why: "위 <tools> 목록의 꼬리. 목록을 버렸으니 같이 버린다",
   },

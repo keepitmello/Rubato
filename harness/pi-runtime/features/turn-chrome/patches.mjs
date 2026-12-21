@@ -76,9 +76,11 @@ const TE_GETTER = [
   "    getCallRenderer() {",
 ].join("\n");
 
-const TE_RENDER = "    render(width) {\n        if (this.hideComponent) {\n            return [];\n        }\n";
+const TE_RENDER = "    render(width) {\n        if (this.argsPending)\n            this.updateDisplay();\n        if (this.hideComponent) {\n            return [];\n        }\n";
 const TE_RENDER_NEXT = [
   "    render(width) {",
+  "        if (this.argsPending)",
+  "            this.updateDisplay();",
   "        if (this.hideComponent) {",
   "            return [];",
   "        }",
@@ -122,8 +124,8 @@ export function patchToolExecution(source) {
 const AM_THEME_IMPORT = 'import { getMarkdownTheme, theme } from "../theme/theme.js";\n';
 const AM_PHASE_IMPORT = 'import { isToolUseEllipsisFiller, phaseForTextContent } from "../../../rubato-features/turn-chrome/assistant-phase.mjs";\n';
 
-const AM_FIELDS = "    isStreaming = false;\n    thinkingVisibilityOverrides = new Map();";
-const AM_FIELDS_NEXT = "    isStreaming = false;\n    turnWorkCollapsed = false;\n    hideProgress = false;\n    showAbortWithTools = false;\n    hostThinking = false;\n    errorRetried = false;\n    thinkingVisibilityOverrides = new Map();";
+const AM_FIELDS = "    isStreaming = false;";
+const AM_FIELDS_NEXT = "    isStreaming = false;\n    turnWorkCollapsed = false;\n    hideProgress = false;\n    showAbortWithTools = false;\n    hostThinking = false;\n    errorRetried = false;";
 
 const AM_METHODS_AT = "    setOutputPad(padding) {";
 const AM_METHODS = [
@@ -188,17 +190,11 @@ const AM_METHODS = [
   "    setOutputPad(padding) {",
 ].join("\n");
 
-const AM_VISIBLE = '        const hasVisibleContent = message.content.some((c) => (c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim()));';
-const AM_VISIBLE_NEXT = '        const hasVisibleContent = message.content.some((c) => !this.isHiddenByTurnChrome(message, c) && ((c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim())));';
-
 const AM_TEXT = '            if (content.type === "text" && content.text.trim()) {';
 const AM_TEXT_NEXT = '            if (content.type === "text" && content.text.trim() && !this.isHiddenByTurnChrome(message, content)) {';
 
 const AM_THINKING_SKIP = "                if (thinkingBlocks.length === 0) {\n                    continue;\n                }";
 const AM_THINKING_SKIP_NEXT = "                if (thinkingBlocks.length === 0 || this.turnWorkCollapsed || this.hostThinking) {\n                    continue;\n                }";
-
-const AM_AFTER = '                const hasVisibleContentAfter = message.content\n                    .slice(i + 1)\n                    .some((c) => (c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim()));';
-const AM_AFTER_NEXT = '                const hasVisibleContentAfter = message.content\n                    .slice(i + 1)\n                    .some((c) => !this.isHiddenByTurnChrome(message, c) && ((c.type === "text" && c.text.trim()) || (c.type === "thinking" && c.thinking.trim())));';
 
 // Abort is a turn-level event. interactive-mode no longer stamps every pending
 // tool with it, so the message itself must own the one line.
@@ -213,10 +209,8 @@ export function patchAssistantMessage(source) {
   let next = replaceOnce(source, AM_THEME_IMPORT, AM_THEME_IMPORT + AM_PHASE_IMPORT, "assistant-phase-import");
   next = replaceOnce(next, AM_FIELDS, AM_FIELDS_NEXT, "assistant-turn-fields");
   next = replaceOnce(next, AM_METHODS_AT, AM_METHODS, "assistant-turn-methods");
-  next = replaceOnce(next, AM_VISIBLE, AM_VISIBLE_NEXT, "assistant-visible-filter");
   next = replaceOnce(next, AM_TEXT, AM_TEXT_NEXT, "assistant-text-filter");
   next = replaceOnce(next, AM_THINKING_SKIP, AM_THINKING_SKIP_NEXT, "assistant-thinking-skip");
-  next = replaceOnce(next, AM_AFTER, AM_AFTER_NEXT, "assistant-spacer-filter");
   next = replaceOnce(next, AM_ABORT, AM_ABORT_NEXT, "assistant-abort-once");
   next = replaceOnce(next, AM_ERROR, AM_ERROR_NEXT, "assistant-retried-error");
   return next;
@@ -419,11 +413,11 @@ const IM_TOOL_START_NEXT = [
 ].join("\n");
 
 const IM_TOOL_END = [
-  "                    component.updateResult({ ...event.result, isError: event.isError });",
+  "                    component.updateResult({ ...event.result, isError: event.isError, durationMs: event.durationMs });",
   "                    this.pendingTools.delete(event.toolCallId);",
 ].join("\n");
 const IM_TOOL_END_NEXT = [
-  "                    component.updateResult({ ...event.result, isError: event.isError });",
+  "                    component.updateResult({ ...event.result, isError: event.isError, durationMs: event.durationMs });",
   "                    // The group line carries counts, colors and diff totals.",
   "                    this.activeToolGroup?.refresh();",
   "                    this.pendingTools.delete(event.toolCallId);",
@@ -445,11 +439,11 @@ const IM_AGENT_END_NEXT = [
   "                this.turnThinking = undefined;",
 ].join("\n");
 
-const IM_RENDER_ITEMS = "    renderSessionItems(items, options = {}) {\n        this.pendingTools.clear();";
-const IM_RENDER_ITEMS_NEXT = "    renderSessionItems(items, options = {}) {\n        this.pendingTools.clear();\n        this.closeToolGroup();\n        this.turnWorkSummary = undefined;\n        this.turnThinking = undefined;\n        const retriedErrors = retriedErrorMessages(items);";
+const IM_RENDER_ITEMS = "    renderSessionItems(items, messageMeta, options = {}) {\n        this.pendingTools.clear();";
+const IM_RENDER_ITEMS_NEXT = "    renderSessionItems(items, messageMeta, options = {}) {\n        this.pendingTools.clear();\n        this.closeToolGroup();\n        this.turnWorkSummary = undefined;\n        this.turnThinking = undefined;\n        const retriedErrors = retriedErrorMessages(items);";
 
-const IM_HISTORY_ASSISTANT = '            if (message.role === "assistant") {\n                this.addMessageToChat(message);';
-const IM_HISTORY_ASSISTANT_NEXT = '            if (message.role === "assistant") {\n                if (assistantPaintsText(message))\n                    this.closeToolGroup();\n                this.addMessageToChat(message);\n                if (retriedErrors.has(message))\n                    this.chatContainer.children.at(-1)?.setErrorRetried?.(true);';
+const IM_HISTORY_ASSISTANT = '            if (message.role === "assistant") {\n                const meta = messageMeta?.get(message);\n                this.addMessageToChat(message, {\n                    messageId: meta?.id,\n                    timestamp: meta?.timestamp,\n                });';
+const IM_HISTORY_ASSISTANT_NEXT = '            if (message.role === "assistant") {\n                if (assistantPaintsText(message))\n                    this.closeToolGroup();\n                const meta = messageMeta?.get(message);\n                this.addMessageToChat(message, {\n                    messageId: meta?.id,\n                    timestamp: meta?.timestamp,\n                });\n                if (retriedErrors.has(message))\n                    this.chatContainer.children.at(-1)?.setErrorRetried?.(true);';
 
 const IM_HISTORY_TOOL = [
   "                        this.chatContainer.addChild(component);",
@@ -489,11 +483,11 @@ export const files = Object.freeze(OWNED.map((name) => Object.freeze({
 
 export const patches = Object.freeze([
   patch("turn-chrome:tool-execution", "dist/modes/interactive/components/tool-execution.js",
-    "84c0b25031d0702f7599f6a779642c3bf7822e1f89919a543901da733e817941", patchToolExecution),
+    "d3a8bafd64d526ad1ace264b0d6e75a7fe099c1ad9ac0ccbd9eb8845235a29c9", patchToolExecution),
   patch("turn-chrome:assistant-message", "dist/modes/interactive/components/assistant-message.js",
-    "edbd1e712234609d2ad1078edcf960e3b6f549669075f1c5d1a7a4481e2b3d19", patchAssistantMessage),
+    "e0eb20c46afce9bfe0294b2a4f8412312f2575c01344107f7a43ee4eccd71dd5", patchAssistantMessage),
   patch("turn-chrome:interactive", "dist/modes/interactive/interactive-mode.js",
-    "14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc", patchInteractiveTurnChrome),
+    "68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f", patchInteractiveTurnChrome),
 ]);
 
 export const feature = Object.freeze({ id: "turn-chrome", patches, files });

@@ -181,7 +181,7 @@ test("stock lifecycle events drive prompt context, compact cancellation, post-co
   const promptInput = await fixture.session.extensionRunner.emitInput("hello", undefined, "interactive");
   assert.deepEqual(promptInput, { action: "continue" });
   // 0.86.0: 세 번째 인자가 systemPrompt 문자열에서 systemPromptOptions 객체로 바뀌었다.
-  const prompt = await fixture.session.extensionRunner.emitBeforeAgentStart("hello", undefined, { cwd: fixture.cwd });
+  const prompt = await fixture.session.extensionRunner.emitBeforeAgentStart({ messageType: "user", prompt: "hello" }, { cwd: fixture.cwd });
   // Hook output is this turn's news: context and systemMessage ride the turn's hidden
   // message, and the session system prompt stays untouched so the cached prefix holds.
   assert.deepEqual(prompt.messages?.map(({ content }) => content), ["prompt-context\n\nprompt-system"]);
@@ -243,7 +243,7 @@ test("bash timeout mutates missing values and preserves explicit values without 
   const explicit = { command: "sleep 1", timeout: 7 };
   await fixture.session.extensionRunner.emitToolCall({ type: "tool_call", toolCallId: "bash-2", toolName: "bash", input: explicit });
   assert.equal(explicit.timeout, 7);
-  const prompt = await fixture.session.extensionRunner.emitBeforeAgentStart("prompt", undefined, { cwd: fixture.cwd });
+  const prompt = await fixture.session.extensionRunner.emitBeforeAgentStart({ messageType: "user", prompt: "prompt" }, { cwd: fixture.cwd });
   assert.equal(prompt.systemPromptOptions.forceSystemPrompt, undefined, "no prompt contribution once the bash schema carries the timeout semantics");
 });
 

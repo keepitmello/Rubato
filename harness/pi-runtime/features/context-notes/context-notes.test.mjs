@@ -294,7 +294,7 @@ test("actual SDK injects stable history identity and keeps notes through reload 
     });
     return {
       ...result,
-      services: { cwd: runtimeCwd, agentDir: runtimeAgentDir },
+      services: { cwd: runtimeCwd, agentDir: runtimeAgentDir, modelRuntime: result.session.modelRuntime },
       diagnostics: [],
     };
   };

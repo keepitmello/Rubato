@@ -46,7 +46,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: VERSION,
     path: "dist/terminal.js",
-    preimageSha256: "e3a594cb638d57da4e195bee6a4ad10e4ebeb3335dbf2bd9990d913ef03ee4fb",
+    preimageSha256: "9c20cce6eecc0f2b386d805b7b8a4de532c27451c0b46098a9d5f96d51f46461",
     apply: patchTerminalTitle,
   }),
 ]);

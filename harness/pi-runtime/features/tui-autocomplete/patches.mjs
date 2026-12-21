@@ -71,8 +71,8 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("tui-autocomplete:provider", "dist/autocomplete.js", "ae2966443cdea6f65445f181f5ef159abb362388afed69afd344b728b5dafb55", patchTuiAutocomplete),
-  patch("tui-autocomplete:editor", "dist/components/editor.js", "fde684babdeae2c1def1b3f7bb31ba8f7fcc7e4a0e038fd146b63f8f5be274b7", patchTuiEditor),
+  patch("tui-autocomplete:provider", "dist/autocomplete.js", "b42e20a04df31aebdf16cc43e72cbe8bf3ae05f717cf9f75a50130622a9fcb5f", patchTuiAutocomplete),
+  patch("tui-autocomplete:editor", "dist/components/editor.js", "f53dbde3af597d2a071f1c9b4da8e3f9019b1a5da42a5b063d3ec1356ed30d49", patchTuiEditor),
 ]);
 
 export const feature = Object.freeze({ id: "tui-autocomplete", patches, files });

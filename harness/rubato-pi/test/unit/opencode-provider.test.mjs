@@ -15,7 +15,7 @@ import providerOverlayImpl from "../../src/extensions/provider-overlay.mjs";
 import { kRubatoStream } from "../../src/rubato-stream.mjs";
 
 const MUSE_ID = "muse-spark-1.3-contributor-free";
-const ZEN_URL = "https://opencode.ai/zen/v1";
+const ZEN_URL = "https://opencode.ai/inference/openai/v1";
 
 function recordingPi() {
   const calls = [];
@@ -59,7 +59,7 @@ async function opencodeProvider() {
 
 function museModel(opencode) {
   const model = opencode.getModels().find((entry) => entry.id === MUSE_ID);
-  assert.ok(model, "pinned catalog 에 muse-spark-1.3-contributor-free 가 없다");
+  assert.ok(model, "OpenCode catalog 에 muse-spark-1.3-contributor-free 가 없다");
   return { ...model, provider: opencode.id, baseUrl: model.baseUrl };
 }
 
@@ -93,7 +93,7 @@ test("directProviders 에서 opencode 는 Vertex 바로 앞이고 앞 순서는 
   assert.equal(providers[6].id, "google-vertex");
 });
 
-test("OpenCode 는 pinned Muse Spark 1.3 Free 를 그대로 싣는다", async () => {
+test("OpenCode 는 Muse Spark 1.3 Free 의 식별자와 무료 요금을 유지한다", async () => {
   const { opencode } = await opencodeProvider();
   assert.equal(opencode.name, "OpenCode Zen");
   assert.equal(opencode[kRubatoStream], true);

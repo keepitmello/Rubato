@@ -345,8 +345,8 @@ test("actual terminal renders notes transitions, not the model's raw window carr
   const { InteractiveMode } = await import(pathToFileURL(join(dist, "modes/interactive/interactive-mode.js")));
   const { CompactionSummaryMessageComponent } = await import(pathToFileURL(join(dist,
     "modes/interactive/components/compaction-summary-message.js")));
-  const { CompactionStatusIndicator } = await import(pathToFileURL(join(dist,
-    "modes/interactive/components/status-indicator.js")));
+  const statuses = [];
+  const programStatus = { handleEvent: (event) => statuses.push(event.type) };
   initTheme("dark");
   const summary = contextProtocol.encodeBootstrap(
     contextProtocol.nextWindow(contextProtocol.initialWindow()), "PRIVATE NOTE PATH");
@@ -356,7 +356,7 @@ test("actual terminal renders notes transitions, not the model's raw window carr
     InteractiveMode.prototype.renderSessionEntries.call({ renderSessionItems: (items) => restored.push(...items) }, [entry]);
     const live = [];
     await InteractiveMode.prototype.handleEvent.call({
-      isInitialized: true,
+      isInitialized: true, programStatus,
       settingsManager: { getShowTerminalProgress: () => false },
       clearStatusIndicator() {},
       sessionManager: { buildContextEntries: () => [entry] },
@@ -378,9 +378,17 @@ test("actual terminal renders notes transitions, not the model's raw window carr
       }
     }
   }
-  const status = new CompactionStatusIndicator({ requestRender() {} }, "extension", "history-notes");
+  let status;
+  await InteractiveMode.prototype.handleEvent.call({
+    isInitialized: true, programStatus, defaultEditor: {},
+    editor: { embedWorkingStatus: true, setWorkingStatusIndicator() {}, borderColor: (text) => `<border>${text}</border>` },
+    settingsManager: { getShowTerminalProgress: () => false },
+    footer: { invalidate() {} }, ui: { requestRender() {} },
+    showStatusIndicator(indicator) { status = indicator; },
+  }, { type: "compaction_start", reason: "extension", contextMode: "history-notes" });
   try {
-    assert.match(status.render(100).join("\n"), /Optimizing context/);
+    assert.deepEqual(statuses, ["compaction_end", "compaction_end", "compaction_start"]);
+    assert.match(status.renderInBorder(100), /<border>Optimizing context\.\.\.<\/border>/);
     assert.doesNotMatch(status.render(100).join("\n"), /compacting/i);
   } finally { status.dispose(); }
 });

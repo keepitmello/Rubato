@@ -532,7 +532,7 @@ test("피커는 현재 세대만 남기고 getModels 저장분은 그대로다",
   for (const legacy of ["claude-fable-5", "claude-opus-4-6"]) {
     assert.ok(anthropicPicker.includes(legacy), `${legacy} 를 그 버전 그대로 고를 수 있어야 한다`);
   }
-  assert.ok(anthropic.getModels().some((model) => model.id === "claude-sonnet-4-5"));
+  assert.ok(anthropic.getModels().some((model) => model.id === "claude-sonnet-4-6"));
   assert.ok(anthropic.getModels().some((model) => model.id === "claude-fable-5"), "pin 저장분의 Fable 5를 지우면 안 된다");
   assert.ok(anthropic.getModels().some((model) => model.id === "claude-fable-5-1"), "Fable 5.1 파생이 없다");
   // `[sub]` 는 명단에 든 행마다 붙는다. 세대가 바뀌어도 명단만 고치면 따라온다.
@@ -580,14 +580,14 @@ test("직결 provider 는 pinned 의 다른 면을 잃지 않는다", async () =
     assert.equal(typeof provider.auth, "object", `${provider.id} 의 auth 가 사라졌다`);
     assert.equal(typeof provider.getModels, "function");
     // OpenCode 의 pin factory 는 provider.baseUrl 을 안 싣고, 모델이 Zen 주소를 갖는다.
-    // Anthropic 계열은 `/zen`, Responses 계열(Muse)은 `/zen/v1` 이다.
+    // pi 1.10부터 API 별로 `/inference` 아래 주소가 다르다.
     if (provider.id === "opencode") {
       const models = provider.getModels();
       assert.ok(models.length > 0, "opencode catalog 가 비었다");
-      assert.ok(models.every((model) => typeof model.baseUrl === "string" && model.baseUrl.startsWith("https://opencode.ai/zen")));
+      assert.ok(models.every((model) => typeof model.baseUrl === "string" && model.baseUrl.startsWith("https://opencode.ai/inference/")));
       assert.equal(
         models.find((model) => model.id === "muse-spark-1.3-contributor-free")?.baseUrl,
-        "https://opencode.ai/zen/v1",
+        "https://opencode.ai/inference/openai/v1",
       );
     } else if (provider.id === "google-vertex") {
       // Vertex 의 pin factory 도 provider.baseUrl 이 없다. 모델이 지역 틀을 갖고 SDK 가 채운다.

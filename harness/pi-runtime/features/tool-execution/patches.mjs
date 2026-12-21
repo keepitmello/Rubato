@@ -192,8 +192,8 @@ function patchRunner(source) {
 function patchAgentSession(source) {
   let next = replaceOnce(
     source,
-    `import { contentText, getCurrentSystemMessage, retryDelayMs } from "@earendil-works/pi-ai";`,
-    `import { contentText, getCurrentSystemMessage, retryDelayMs, validateToolArguments } from "@earendil-works/pi-ai";`,
+    `import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs } from "@earendil-works/pi-ai";`,
+    `import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs, validateToolArguments } from "@earendil-works/pi-ai";`,
     "validation-import",
   );
   next = replaceOnce(
@@ -293,11 +293,9 @@ function corePatch(id, path, preimageSha256, apply) {
 function patchAgentLoop(source) {
   return replaceOnce(
     source,
-    `async function prepareToolCall(currentContext, assistantMessage, toolCall, config, signal, tools = currentContext.tools ?? []) {
-    const tool = tools.find((t) => t.name === toolCall.name);
+    `    const tool = tools.find((t) => t.name === toolCall.name);
     if (!tool) {`,
-    `async function prepareToolCall(currentContext, assistantMessage, toolCall, config, signal, tools = currentContext.tools ?? []) {
-    let tool = tools.find((t) => t.name === toolCall.name);
+    `    let tool = tools.find((t) => t.name === toolCall.name);
     if (!tool && config.resolveInactiveTool) {
         tool = await config.resolveInactiveTool(toolCall.name);
     }
@@ -408,17 +406,17 @@ export const files = Object.freeze([
 
 export const patches = Object.freeze([
   patch("tool-execution:core/extensions/types.js", "dist/core/extensions/types.js", "447039081a7808371e07d85bacc719a11eea7b66f291b9949de33ef952a809fc", patchTypesRuntime),
-  patch("tool-execution:core/extensions/types.d.ts", "dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchTypesDeclarations),
-  patch("tool-execution:core/extensions/loader.js", "dist/core/extensions/loader.js", "44a356da552c9cf2ea619c61944cfb28f81b45f09b325f152c91a914bfce1bc0", patchLoader),
-  patch("tool-execution:core/extensions/runner.js", "dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchRunner),
-  patch("tool-execution:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSession),
-  patch("tool-execution:core/agent-session.d.ts", "dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionDeclarations),
+  patch("tool-execution:core/extensions/types.d.ts", "dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchTypesDeclarations),
+  patch("tool-execution:core/extensions/loader.js", "dist/core/extensions/loader.js", "2e70ac3372a837139221b994a99e8430e5ef36efc3dc3b8d21de1fe186bbc461", patchLoader),
+  patch("tool-execution:core/extensions/runner.js", "dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", patchRunner),
+  patch("tool-execution:core/agent-session.js", "dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSession),
+  patch("tool-execution:core/agent-session.d.ts", "dist/core/agent-session.d.ts", "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b", patchAgentSessionDeclarations),
   patch("tool-execution:core/extensions/index.js", "dist/core/extensions/index.js", "9a99fd14edb60079a3c604d6045cbad7d461c3ba1ce88331f5d549372f14c46d", patchExtensionRuntimeIndex),
-  patch("tool-execution:core/extensions/index.d.ts", "dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionTypesIndex),
-  patch("tool-execution:index.js", "dist/index.js", "5482298b995db935f7b96f5d6056fa1c36ac6fc80456be594ef65b83c62b0d30", patchRootRuntimeIndex),
-  corePatch("tool-execution:agent-loop.js", "dist/agent-loop.js", "65def8c7f3fa01e38fe05467520efc8673c22ea8197833a3b04b29c8a60cb1e3", patchAgentLoop),
-  corePatch("tool-execution:agent.js", "dist/agent.js", "163ad28551f1c38b8eb899a5c9dd89cd9d9005fb7dd9c4abeb008ee380e98c51", patchAgent),
-  patch("tool-execution:index.d.ts", "dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchRootTypesIndex),
+  patch("tool-execution:core/extensions/index.d.ts", "dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionTypesIndex),
+  patch("tool-execution:index.js", "dist/index.js", "f3613e52d6c59b3dab0cce11218b30c2a798596bb118f223e50aa7525d857d32", patchRootRuntimeIndex),
+  corePatch("tool-execution:agent-loop.js", "dist/agent-loop.js", "804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e", patchAgentLoop),
+  corePatch("tool-execution:agent.js", "dist/agent.js", "f45ae001e2b14fced8ae151f0a00303b5fbdb5fc4b25418d45de6a5546f48a8c", patchAgent),
+  patch("tool-execution:index.d.ts", "dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchRootTypesIndex),
 ]);
 
 export const toolExecutionFeature = Object.freeze({ id: "tool-execution", files, patches });

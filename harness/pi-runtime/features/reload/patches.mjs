@@ -131,14 +131,15 @@ function patchExtensionIndexTypes(source) {
 function patchAgentSessionRuntime(source) {
   let next = replaceOnce(
     source,
+    // Keep stock busy checks after the awaited veto, immediately before shutdown.
     `    async reload(options) {
-        const oldRunner = this._extensionRunner;`,
+        if (this.isStreaming) {`,
     `    async reload(options) {
         const veto = await this.checkReloadVeto();
         if (veto.cancelled) {
             return veto;
         }
-        const oldRunner = this._extensionRunner;`,
+        if (this.isStreaming) {`,
     "session-internal-gate",
   );
   next = replaceOnce(
@@ -396,16 +397,16 @@ function patchPublicIndexTypes(source) {
 }
 
 export const patches = Object.freeze([
-  patch("dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchExtensionTypes),
-  patch("dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchRunnerRuntime),
-  patch("dist/core/extensions/runner.d.ts", "6aef77e094e73abd7e508850e45c58e244ab2d5db6c4f6278d8652ea9ded2bb1", patchRunnerTypes),
-  patch("dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionIndexTypes),
-  patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
-  patch("dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionTypes),
-  patch("dist/modes/interactive/interactive-mode.js", "14508d43f3dd47faa6b10c4a6537740f1cf238eee3fc873a9e0648125214bbcc", patchInteractiveRuntime),
-  patch("dist/modes/rpc/rpc-mode.js", "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db", patchRpcModeRuntime),
+  patch("dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchExtensionTypes),
+  patch("dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", patchRunnerRuntime),
+  patch("dist/core/extensions/runner.d.ts", "70d49293940ade7d2f4372279fd9844a069eab0c4bc95461a88e57068f82fef9", patchRunnerTypes),
+  patch("dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionIndexTypes),
+  patch("dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionRuntime),
+  patch("dist/core/agent-session.d.ts", "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b", patchAgentSessionTypes),
+  patch("dist/modes/interactive/interactive-mode.js", "68afc9835bcebaf433b56222ac8ee5f6405312140b4bf13576c56a0ba786607f", patchInteractiveRuntime),
+  patch("dist/modes/rpc/rpc-mode.js", "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e", patchRpcModeRuntime),
   patch("dist/modes/rpc/rpc-types.d.ts", "68b6dc2e47a3969c09c961a40d0462473407b6786f3bd02715fa035e816e2af1", patchRpcTypes),
   patch("dist/modes/rpc/rpc-client.js", "6cbb7d183db13468af61af733013a97ee6f5547ccd44edb1f85647f8bd6f218c", patchRpcClientRuntime),
   patch("dist/modes/rpc/rpc-client.d.ts", "85ec53b3f019e0176bdbb8f843a213d8ae8aa0bba937dce40291e1315b762b1b", patchRpcClientTypes),
-  patch("dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchPublicIndexTypes),
+  patch("dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchPublicIndexTypes),
 ]);
