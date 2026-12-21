@@ -102,8 +102,6 @@ Commit only when the approved delivery contract requires it. If it names a branc
 commit, deliver that commit before reporting done; otherwise return the authorized
 artifact/evidence without inventing external delivery permission.
 
-Leave a reproducible result: changed or established facts, artifact state, commands
-and decisive output, intent/criterion revision, remaining uncertainty, peer dependencies
-and any required decision. Preserve honest no-finding and conflict returns.
+End with a compact fact card (Skill(dispatched)): changed or established facts and mechanism, artifact state, decisive checks, intent/criterion revision, remaining uncertainty, peer dependencies, any required decision, and paths to detail artifacts for bulky logs or inventories. Preserve honest no-finding and conflict returns.
 Carry every open item your subagents returned into this result: resolved, left open
 with its reason, or handed on. A subagent's open item does not disappear in your summary.

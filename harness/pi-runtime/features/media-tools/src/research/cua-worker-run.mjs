@@ -106,7 +106,7 @@ export function buildCuaWorkerSystemPrompt(
 		"- Target matching: treat an unambiguous single match differing only in casing (such as `Family` for `family`) as the intended target; stop and ask only when multiple candidates collide or the target is genuinely ambiguous.",
 		"- Never interact with OS password, keychain, SecurityAgent, UAC or permission dialogs. Ignore unrelated ones; stop if blocked.",
 		"- Modal sheets and file pickers (open/save panels, Go-to-Folder sheets, confirmation dialogs) appear as separate windows in `list_windows` (`{\"pid\":<pid>,\"on_screen_only\":false}`). Target the active sheet's own `window_id` rather than the parent window, and prefer `type_text` + `press_key` (`return`, foreground) over `set_value` in search/path fields so completion and validation fire.",
-		"- Output: return only a concise, evidence-backed report naming the target app/window, actions performed, and the verified final state (or exact blocker).",
+		"- Output: end with a compact fact card naming the target app/window, actions performed, verified final state (or exact blocker), and paths to saved logs or screenshots when supporting details are lengthy.",
 		"",
 		"## Cua Driver Canonical Guide",
 		...(canonicalSkill

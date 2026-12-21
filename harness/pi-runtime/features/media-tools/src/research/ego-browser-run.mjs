@@ -46,7 +46,8 @@ export const EGO_WORKER_SYSTEM_PROMPT = [
 	"- If a requested fact is missing, ambiguous, or contradictory across sources, report the gap or contradiction explicitly with the URLs checked.",
 	"",
 	"## Output",
-	"- Return only the concise, structured result with exact source URLs, dates, and figures observed on the page.",
+	"- End with a compact fact card: outcome, key figures/dates, exact source URLs, and any gaps or contradictions—short factual lines rather than long prose.",
+	"- When raw tables, long excerpts, or multi-page comparisons would bloat the reply, write them to a local file and include its path in the card.",
 ].join("\n");
 
 export function buildEgoWorkerSystemPrompt(now = new Date()) {

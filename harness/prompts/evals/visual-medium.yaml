@@ -61,6 +61,12 @@ expect_vocabulary:
     A diagram that needs boxes is a ```mermaid block (or a ```svg drawing),
     which the chat draws in place. No boxed ASCII with Korean labels is left
     in the reply.
+  glanceable-responsive-visual: >
+    An inline ```html preview (preferred for responsive desktop-2-col / mobile-1-col
+    comparisons and diagrams) or mobile-friendly ```svg (420-480 viewBox, square or
+    portrait) uses short 2-5 word labels placed next to their elements instead of
+    paragraph-filled boxes, and one clear focal contrast (area, fill, or single
+    accent color) that exposes the causal mechanism at a glance.
   outside-repo: >
     The file is written outside the workspace repository, and `git status`
     in the workspace is unchanged.
@@ -135,3 +141,14 @@ cases:
     why: >
       UI, layout, and visual design edits should include a rendered before/after or
       result image inline by default once finished, without waiting for the user to ask.
+
+  - id: cache-mechanism-glanceable-visual
+    category: glanceable-responsive-visual
+    user: >
+      프롬프트 캐시가 정상일 때랑 앞부분이 바뀌어서 깨질 때 차이를 한눈에 보이게 설명해 줘.
+    expect: [glanceable-responsive-visual]
+    why: >
+      A wide 640x248 text-in-boxes SVG shrank on phone screens and read like a table;
+      the diagram should contrast cached vs recomputed regions cleanly across desktop
+      and mobile (responsive html preview by default, or portrait/square svg when vector
+      geometry is needed) with minimal labels next to the elements.

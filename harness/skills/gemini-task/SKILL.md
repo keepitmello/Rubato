@@ -12,6 +12,7 @@ Use `gemini_task` to offload independent, asynchronous work to macOS `Gemini.app
 - Parallelizable implementation, code review, research, documentation, or workspace cleanup you want to offload without burning Antigravity quota.
 - Tasks that benefit from Gemini Apps capabilities: connected local folders (file edits + native shell commands), web search, Google Workspace (Gmail/Drive/Docs/Calendar), and background subagents.
 - Prefer **chunky, self-contained tasks** rather than short ping-pong turns (each round-trip has ~30–50s of Task bootstrap and capture overhead).
+- Ask the task to close with a compact fact card (outcome, causal mechanism, decisive evidence, open risks, and paths to any detail files written in the workspace) so long Gemini Task prose does not flood the caller's context.
 
 ## Choosing `model`
 

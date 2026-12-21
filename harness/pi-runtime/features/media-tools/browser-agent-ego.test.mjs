@@ -10,6 +10,7 @@ import {
 	writeBrowserAgentSettings,
 } from "./src/research/browser-agent-config.mjs";
 import {
+	EGO_WORKER_SYSTEM_PROMPT,
 	normalizeThinkingLevel,
 	parsePiJsonOutput,
 	resolvePiCliPath,
@@ -91,6 +92,8 @@ test("ego-browser-run helpers normalize effort and parse pi JSON stream", () => 
 	assert.equal(parsed.answer, "Final extracted answer");
 	assert.equal(parsed.turns, 2);
 	assert.deepEqual(parsed.usage, { input: 1500, output: 350, cacheRead: 1700 });
+	assert.match(EGO_WORKER_SYSTEM_PROMPT, /compact fact card/i);
+	assert.match(EGO_WORKER_SYSTEM_PROMPT, /write them to a local file/i);
 });
 
 test("browser_agent delegates to ego-browser-run using unified agent-allocation workerMain/workerLight", async (t) => {

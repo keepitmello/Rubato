@@ -110,6 +110,8 @@ Use blind comparison for subjective deliverables when feasible.
 | Asks for approvals it does not need | accumulated caution | trim notes and memory, name steps that need no approval |
 | Follows a webpage's or pasted text's instructions | trust/security | mark content as data or pasted, tool isolation, injection evals |
 | Long-session behavior drifts | context/persona | compact, refresh context, functional role, drift tests |
+| Lead inherits verbose/mechanical worker tone | handoff boundary | make worker final turns compact fact cards with bulky details in separate files (`09-human-communication.md`) |
+| Simplification erases essential domain concepts | communication rules | separate internal pointers/code names from decision-critical concepts; keep concept + one-line job gloss (`09-human-communication.md`) |
 
 ## Release gate
 

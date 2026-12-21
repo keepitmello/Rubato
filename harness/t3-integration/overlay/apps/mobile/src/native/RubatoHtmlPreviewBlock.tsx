@@ -3,9 +3,7 @@ import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -13,18 +11,11 @@ import {
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import {
   buildMobileHtmlPreviewDocument,
   type RubatoHtmlPreviewSegment,
 } from "../lib/rubatoMarkdownSegments";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
-
-const MONO_FONT = Platform.select({
-  ios: "Menlo",
-  android: "monospace",
-  default: "monospace",
-});
 
 const MIN_INLINE_HEIGHT = 180;
 const MAX_INLINE_HEIGHT = 560;
@@ -36,7 +27,7 @@ function allowIsolatedPreviewUrl(url: string): boolean {
 
 /**
  * Renders a ```html preview [title="..."]``` (or ```html-preview```) fence inline inside a
- * sandboxed WebView on mobile, with code toggle and full-screen modal expansion (reply-visuals-edits.mjs).
+ * sandboxed WebView on mobile, with full-screen modal expansion (reply-visuals-edits.mjs).
  */
 export function RubatoHtmlPreviewBlock(props: {
   readonly segment: RubatoHtmlPreviewSegment;
@@ -50,7 +41,6 @@ export function RubatoHtmlPreviewBlock(props: {
   // The preview page, its frame and its buttons wear the active theme: an opaque card to read on.
   const surfaceBg = theme["--color-card"];
   const pageForeground = theme["--color-foreground"];
-  const [showCode, setShowCode] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(DEFAULT_INLINE_HEIGHT);
 
@@ -84,122 +74,62 @@ export function RubatoHtmlPreviewBlock(props: {
   const headerBg = textStyle.codeBlockBackgroundColor;
   const borderColor = textStyle.dividerColor;
   const buttonBg = theme["--color-secondary"];
-  const primaryButtonBg = theme["--color-inline-skill-background"];
 
   return (
     <>
-      <View style={[styles.card, { borderColor, backgroundColor: surfaceBg }]}>
-        <View style={[styles.header, { borderBottomColor: borderColor, backgroundColor: headerBg }]}>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.title,
-              { color: textStyle.strongColor, fontFamily: textStyle.boldFontFamily },
-            ]}
-          >
-            {label}
-          </Text>
-          {segment.isComplete ? (
-            <View style={styles.actions}>
-              <Pressable
-                onPress={() => setShowCode((v) => !v)}
-                hitSlop={6}
-                style={[styles.actionBtn, { backgroundColor: buttonBg }]}
+      <View style={styles.figure}>
+        <View style={[styles.card, { borderColor, backgroundColor: surfaceBg }]}>
+          {!segment.isComplete ? (
+            <View style={styles.loadingBox}>
+              <ActivityIndicator size="small" color={textStyle.mutedColor} />
+              <Text
+                style={[
+                  styles.loadingText,
+                  { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily },
+                ]}
               >
-                <Text
-                  style={[
-                    styles.actionText,
-                    { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
-                  ]}
-                >
-                  {showCode ? (ko ? "미리보기" : "Preview") : ko ? "코드" : "Code"}
-                </Text>
-              </Pressable>
+                {ko ? "HTML 시안 불러오는 중…" : "Loading HTML preview…"}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ height, backgroundColor: surfaceBg }}>
+              <WebView
+                source={{ html: srcDoc, baseUrl: "about:blank" }}
+                originWhitelist={["about:*", "data:*"]}
+                javaScriptEnabled
+                domStorageEnabled={false}
+                thirdPartyCookiesEnabled={false}
+                sharedCookiesEnabled={false}
+                allowFileAccess={false}
+                allowUniversalAccessFromFileURLs={false}
+                setSupportMultipleWindows={false}
+                nestedScrollEnabled
+                onShouldStartLoadWithRequest={(req) => allowIsolatedPreviewUrl(req.url)}
+                onMessage={handleMessage}
+                style={[styles.webview, { backgroundColor: surfaceBg }]}
+              />
               <Pressable
                 onPress={() => setExpanded(true)}
-                hitSlop={6}
-                style={[styles.actionBtn, { backgroundColor: primaryButtonBg }]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={ko ? "크게 보기" : "Full screen"}
+                style={[styles.expandBadge, { borderColor, backgroundColor: surfaceBg }]}
               >
-                <Text
-                  style={[
-                    styles.actionText,
-                    { color: textStyle.linkColor, fontFamily: textStyle.boldFontFamily },
-                  ]}
-                >
-                  {ko ? "크게 보기" : "Full screen"}
-                </Text>
+                <Text style={[styles.expandGlyph, { color: textStyle.mutedColor }]}>⤢</Text>
               </Pressable>
             </View>
-          ) : null}
+          )}
         </View>
-
-        {!segment.isComplete ? (
-          <View style={styles.loadingBox}>
-            <ActivityIndicator size="small" color={textStyle.mutedColor} />
-            <Text
-              style={[
-                styles.loadingText,
-                { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily },
-              ]}
-            >
-              {ko ? "HTML 시안 불러오는 중…" : "Loading HTML preview…"}
-            </Text>
-          </View>
-        ) : showCode ? (
-          <View style={[styles.codeWrap, { backgroundColor: headerBg }]}>
-            <View style={[styles.codeBar, { borderBottomColor: borderColor }]}>
-              <Pressable
-                onPress={() => copyTextWithHaptic(segment.code)}
-                hitSlop={6}
-                style={[styles.actionBtn, { backgroundColor: buttonBg }]}
-              >
-                <Text
-                  style={[
-                    styles.actionText,
-                    { color: textStyle.color, fontFamily: textStyle.boldFontFamily },
-                  ]}
-                >
-                  {ko ? "복사" : "Copy"}
-                </Text>
-              </Pressable>
-            </View>
-            <ScrollView style={styles.codeScroll} nestedScrollEnabled>
-              <ScrollView horizontal showsHorizontalScrollIndicator>
-                <Text
-                  selectable
-                  style={[
-                    styles.codeText,
-                    {
-                      color: textStyle.codeColor,
-                      fontFamily: MONO_FONT,
-                      fontSize: Math.max(11, textStyle.fontSize * 0.82),
-                    },
-                  ]}
-                >
-                  {segment.code}
-                </Text>
-              </ScrollView>
-            </ScrollView>
-          </View>
-        ) : (
-          <View style={{ height, backgroundColor: surfaceBg }}>
-            <WebView
-              source={{ html: srcDoc, baseUrl: "about:blank" }}
-              originWhitelist={["about:*", "data:*"]}
-              javaScriptEnabled
-              domStorageEnabled={false}
-              thirdPartyCookiesEnabled={false}
-              sharedCookiesEnabled={false}
-              allowFileAccess={false}
-              allowUniversalAccessFromFileURLs={false}
-              setSupportMultipleWindows={false}
-              nestedScrollEnabled
-              onShouldStartLoadWithRequest={(req) => allowIsolatedPreviewUrl(req.url)}
-              onMessage={handleMessage}
-              style={[styles.webview, { backgroundColor: surfaceBg }]}
-            />
-          </View>
-        )}
+        {segment.title?.trim() ? (
+          <Text
+            style={[
+              styles.caption,
+              { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily, fontSize: textStyle.fontSize * 0.8 },
+            ]}
+          >
+            {segment.title.trim()}
+          </Text>
+        ) : null}
       </View>
 
       <Modal
@@ -254,25 +184,32 @@ export function RubatoHtmlPreviewBlock(props: {
 }
 
 const styles = StyleSheet.create({
-  card: {
+  figure: {
     width: "100%",
     alignSelf: "stretch",
     marginVertical: 6,
+  },
+  card: {
+    width: "100%",
+    alignSelf: "stretch",
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
   },
-  header: {
-    flexDirection: "row",
+  expandBadge: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    justifyContent: "center",
+    opacity: 0.82,
   },
-  title: { flex: 1, fontSize: 12.5 },
-  actions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  expandGlyph: { fontSize: 13, lineHeight: 15 },
+  caption: { marginTop: 6 },
   actionBtn: {
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -287,16 +224,6 @@ const styles = StyleSheet.create({
   },
   loadingText: { fontSize: 12.5 },
   webview: { flex: 1 },
-  codeWrap: { maxHeight: 360 },
-  codeBar: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  codeScroll: { maxHeight: 320 },
-  codeText: { padding: 12, lineHeight: 18 },
   modalRoot: { flex: 1 },
   modalHeader: {
     flexDirection: "row",

@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
-import { Code2Icon, EyeIcon, Globe2Icon, Maximize2Icon, XIcon } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Maximize2Icon, XIcon } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
 /**
@@ -69,12 +69,10 @@ export function RubatoHtmlPreview(props: {
   readonly code: string;
   readonly title: string | null;
   readonly isStreaming: boolean;
-  readonly children?: ReactNode;
 }) {
-  const { code, title, isStreaming, children } = props;
+  const { code, title, isStreaming } = props;
   const gt = useGT();
   const channelId = useId();
-  const [showCode, setShowCode] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(320);
 
@@ -104,63 +102,46 @@ export function RubatoHtmlPreview(props: {
   }, [expanded]);
 
   const label = title?.trim() || gt`HTML 미리보기`;
-  const toggleLabel = showCode ? gt`미리보기` : gt`코드 보기`;
   const expandLabel = gt`크게 보기`;
   const closeLabel = gt`닫기`;
 
   return (
     <>
-      <div
+      <figure
         data-rubato-html-preview=""
-        className="my-3 flex w-full flex-col overflow-hidden rounded-xl border border-border/90 bg-card text-card-foreground shadow-xs"
+        className="my-3 w-full"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-muted/45 px-3 py-1.5 text-xs">
-          <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-            <Globe2Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate">{label}</span>
-          </span>
+        <div className="group relative w-full overflow-hidden rounded-xl border border-border/70 bg-card text-card-foreground">
           {!isStreaming ? (
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setShowCode((v) => !v)}
-                className="flex items-center gap-1 rounded-md px-2 py-0.5 font-medium text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              >
-                {showCode ? (
-                  <EyeIcon aria-hidden="true" className="size-3" />
-                ) : (
-                  <Code2Icon aria-hidden="true" className="size-3" />
-                )}
-                <span>{toggleLabel}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                className="flex items-center gap-1 rounded-md bg-primary/12 px-2 py-0.5 font-medium text-xs text-primary transition-colors hover:bg-primary/20"
-              >
-                <span>{expandLabel}</span>
-                <Maximize2Icon aria-hidden="true" className="size-3" />
-              </button>
-            </div>
+            <button
+              type="button"
+              aria-label={expandLabel}
+              title={expandLabel}
+              onClick={() => setExpanded(true)}
+              className="absolute top-2 right-2 z-10 flex size-7 items-center justify-center rounded-md border border-border/60 bg-card/80 text-muted-foreground opacity-70 backdrop-blur-xs transition-opacity hover:opacity-100 hover:text-foreground group-hover:opacity-100"
+            >
+              <Maximize2Icon aria-hidden="true" className="size-3.5" />
+            </button>
           ) : null}
-        </div>
 
-        {isStreaming ? (
-          <div className="h-44 w-full animate-pulse bg-muted/40" aria-hidden />
-        ) : showCode ? (
-          <div className="max-h-[28rem] overflow-auto p-3 text-xs">{children}</div>
-        ) : (
-          <iframe
-            srcDoc={srcDoc}
-            title={label}
-            // Never allow-same-origin: opaque origin isolates inline HTML from app session/storage.
-            sandbox="allow-scripts allow-forms"
-            loading="lazy"
-            className="block w-full border-0"
-            style={{ height, backgroundColor: "Canvas" }}
-          />
-        )}
-      </div>
+          {isStreaming ? (
+            <div className="h-44 w-full animate-pulse bg-muted/40" aria-hidden />
+          ) : (
+            <iframe
+              srcDoc={srcDoc}
+              title={label}
+              // Never allow-same-origin: opaque origin isolates inline HTML from app session/storage.
+              sandbox="allow-scripts allow-forms"
+              loading="lazy"
+              className="block w-full border-0"
+              style={{ height, backgroundColor: "Canvas" }}
+            />
+          )}
+        </div>
+        {title?.trim() ? (
+          <figcaption className="mt-1.5 text-xs text-muted-foreground">{title.trim()}</figcaption>
+        ) : null}
+      </figure>
 
       {expanded && typeof document !== "undefined"
         ? createPortal(
@@ -176,10 +157,7 @@ export function RubatoHtmlPreview(props: {
             >
               <div className="flex h-[85vh] w-[92vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-sm">
-                  <span className="flex min-w-0 items-center gap-2 font-semibold text-foreground">
-                    <Globe2Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                    <span className="truncate">{label}</span>
-                  </span>
+                  <span className="min-w-0 truncate font-semibold text-foreground">{label}</span>
                   <button
                     type="button"
                     aria-label={closeLabel}
