@@ -23,6 +23,7 @@ import {
 import { spawnTeamMembers, type SpawnMembersResult, type SpawnedMember } from "./spawn-members"
 import { parseTeamMemberTaskIdentity } from "./liveness-ownership"
 import { ensureTeamRuntimeDirs, resolveTeamRuntimeDirs, teamStorageBaseDir, withTeamRuntimeMutation } from "./storage"
+import { createTeamTask } from "./tasks"
 
 const MS_PER_MINUTE = 60_000
 
@@ -64,6 +65,22 @@ export async function createTeam(
   const teamRunId = runtimeState.teamRunId
   await ensureTeamRuntimeDirs(deps.stateDir, teamRunId, spec.members.map((member) => member.name))
 
+  // Seed one initial in-progress board task per member so a single team_create call is immediately
+  // visible on the board and wakes the lead cleanly via team-batch-wake once members close their work.
+  const initialBoardTaskIds = new Map<string, string>()
+  for (const member of spec.members) {
+    const seeded = await createTeamTask(
+      { teamRunId, config },
+      {
+        subject: member.task_summary?.trim() || excerptPrompt(member.prompt ?? `${member.name} assignment`),
+        description: member.prompt ?? `Assigned work for ${member.name}.`,
+        status: "in_progress",
+        owner: member.name,
+      },
+    )
+    initialBoardTaskIds.set(member.name, seeded.id)
+  }
+
   const result = await spawnTeamMembers({
     spec,
     teamRunId,
@@ -73,6 +90,7 @@ export async function createTeam(
     maxParallel: deps.taskSettings.team.max_parallel_members,
     deadlineAt: now() + deps.taskSettings.team.max_wall_clock_minutes * MS_PER_MINUTE,
     now,
+    initialBoardTaskIds,
     ...(deps.memberExtension !== undefined ? {
       memberExtension: {
         ...deps.memberExtension,
@@ -107,7 +125,7 @@ export async function createTeam(
   }
 
   const activated = await activateTeam(teamRunId, result.spawned, config)
-  return { runtimeState: activated, memberTaskIds, members: toCreatedMemberInfos(spec, result.spawned, activated) }
+  return { runtimeState: activated, memberTaskIds, members: toCreatedMemberInfos(spec, result.spawned, activated, initialBoardTaskIds) }
 }
 
 const PROMPT_EXCERPT_MAX = 120
@@ -124,14 +142,17 @@ function toCreatedMemberInfos(
   spec: TeamSpec,
   spawned: ReadonlyMap<string, SpawnedMember>,
   state: RuntimeState,
+  initialBoardTaskIds: ReadonlyMap<string, string>,
 ): CreatedMemberInfo[] {
   return spec.members.flatMap((member) => {
     const outcome = spawned.get(member.name)
     if (outcome === undefined) return []
     const stateMember = state.members.find((candidate) => candidate.name === member.name)
+    const boardTaskId = initialBoardTaskIds.get(member.name)
     return [{
       name: member.name,
       taskId: outcome.taskId,
+      ...(boardTaskId !== undefined ? { boardTaskId } : {}),
       status: stateMember?.status ?? outcome.status,
       role: { kind: member.kind, model: member.model },
       ...(outcome.resolvedModel !== undefined ? { model: outcome.resolvedModel } : {}),

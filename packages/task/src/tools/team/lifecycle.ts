@@ -98,6 +98,7 @@ export type TeamCreateMemberView = {
   readonly status: string
   readonly role: string
   readonly task_id: string
+  readonly board_task_id?: string
   readonly model?: ResolvedModelRecord
   readonly prompt_excerpt?: string
   readonly task_summary?: string
@@ -114,10 +115,10 @@ export type TeamDeleteDetails =
   | { readonly kind: "invalid_state"; readonly team_run_id: string; readonly code: string; readonly reason: string }
 
 const CREATE_DESCRIPTION = [
-  "Create a team run from a named spec or an inline spec. The current session is the team lead.",
-  "Pass inline_spec for an ad hoc team or team_name for a named spec; inline_spec takes precedence when both are provided. Members run as background children; you coordinate them with the other team_* tools.",
+  "Create a team run from inline_spec or team_name (inline_spec takes precedence). The current session is the team lead; members run as background children with one initial board task auto-seeded per member so batch completion wakes the lead automatically.",
+  "Follow Skill(agent-taskforce), Skill(model-guide), and Skill(dispatching); no separate roster approval is needed when using authorized models from Settings › Models on a clear goal or discovery step.",
   "Returns invalid_arguments for malformed input, spec_error for invalid specs, and runtime_error for spawn/bounds failures.",
-  "Before choosing the execution shape, read the installed agent-taskforce skill and its Pi adapter. Investigate available facts, resolve the intent, and present its readable summary with the minimal model/role roster. Wait for explicit confirmation of both intent and roster before calling. Carry the newly accepted intent_ref in member briefs. This tool does not load skills or enforce human approval for you. To change a running team's roster, add with team_add_member or remove with team_shutdown_request (find them via tool_search); do not create a second team.",
+  "Modify a running team with team_add_member or team_shutdown_request (tool_search), not a second team. Shut down finished members and delete finished teams with team_delete so teams stay lean.",
 ].join(" ")
 
 const DELETE_DESCRIPTION = "Delete a team run and cancel its members (terminal, not resumable). Lead-only. Pass force=true to tear it down while members are still active."
@@ -227,6 +228,7 @@ export async function runTeamCreate(
       status: member.status,
       role: formatMemberRole(member.role),
       task_id: member.taskId,
+      ...(member.boardTaskId !== undefined ? { board_task_id: member.boardTaskId } : {}),
       ...(member.model !== undefined ? { model: member.model } : {}),
       ...(member.promptExcerpt !== undefined ? { prompt_excerpt: member.promptExcerpt } : {}),
       ...(member.taskSummary !== undefined ? { task_summary: member.taskSummary } : {}),

@@ -1,6 +1,6 @@
 ---
 name: agent-taskforce
-description: "Read when work splits into outcomes that can progress on their own, long execution would crowd the user conversation, an independent check could change acceptance, a second Agent is about to go toward the same goal, or the user asks for 클롱이 (a continuing companion reviewer). Chooses between direct work, subagents, an owner-only team, or a team with a verifier, and confirms one readable intent/roster proposal with the user."
+description: "Read when spinning up or operating a team (`team_create`) for a shared board, owner-level subagent fan-out, direct peer coordination, independent standing verification, or when the user asks for 클롱이 (a continuing companion reviewer). Chooses the leanest shape (direct work, Agent workers, owner-only team, or team with a verifier) and keeps active teams clean."
 ---
 
 # Agent Taskforce

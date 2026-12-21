@@ -1,6 +1,6 @@
 ---
 name: dispatching
-description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn or AgentSend; before a second session toward the same goal, read agent-taskforce too."
+description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn, AgentSend, or team_create; read agent-taskforce when using teams."
 ---
 
 # Dispatching
@@ -11,7 +11,7 @@ Use this before handing work to another session (teammate, subagent, or freehand
 
 Name what separation adds—complementary model strengths (direction/framing vs optimizing toward a clear goal), parallel exploration, or isolated context—against briefing, re-reading, integration, waiting and contention. Keep coupled judgment and implementation in one strong session when separation adds no real value. You own direction and success criteria because you hold the user's whole picture; when direction is still open, ask for evidence, hypotheses and a recommendation rather than the final call.
 
-A single subagent, or a team owner fanning out parallel `Agent` slices inside its accepted boundary, needs no extra team ceremony. A root lead about to send a second session toward the same goal, or holding work that splits into independent outcomes, reads Skill(agent-taskforce) first.
+Spinning up one or multiple parallel `Agent` workers (and reusing them via `AgentSend`), or a team owner fanning out parallel `Agent` slices inside its accepted boundary, needs no extra team ceremony. Read Skill(agent-taskforce) when spinning up or operating a team (`team_create`) for its shared board, direct peer messaging, owner-level subagent fan-out, or batch completion.
 
 ## What binds, and what is a lead
 

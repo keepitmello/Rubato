@@ -1,6 +1,6 @@
 ---
 name: work-intent
-description: "Resolve and preserve the user's intended result: investigate available evidence first, recommend a direction, and combine remaining human decisions with intent/roster confirmation before staffing. Read before starting whenever you would have to decide what to make or how far to go, and for durable work, continuing owners or a referenced intent. A request that already says what to make and how far stays inline."
+description: "Resolve and preserve the user's intended result: investigate available evidence first (via parallel Agent workers or a discovery team when helpful), recommend a direction, and confirm open human decisions before dependent build work. Read before starting whenever you would have to decide what to make or how far to go, or for durable cross-session intent. A request that already says what to make and how far stays inline."
 ---
 
 # Work intent
@@ -53,12 +53,13 @@ Implementation methods remain revisable; avoid freezing guessed file layouts in 
 
 ## Show your reading and wait for acceptance
 
-Whenever you would have to decide what to make or how far to go, team or not, show the
-user your reading of it before starting anything: the intended result, the recommended
-direction and why, what stays unchanged, and how completion will be checked. For a
-taskforce, add the smallest role/model/effort roster with plain-language responsibilities
-so it is **one combined proposal**. For non-team work, do not invent a roster: the
-proposal is shorter, but it is still shown and answered before dependent work. Write it
+Whenever you would have to decide what to make or how far to go, team or not, gather
+available evidence first (using parallel `Agent` workers or a lightweight discovery team
+when helpful rather than digging solo) and show the user your reading before dependent
+build work: the intended result, the recommended direction and why, what stays unchanged,
+and how completion will be checked. When the goal is already clear and you staff from
+authorized models in `Settings › Models`, launching a team needs no separate roster
+approval (only approval-gated models still require explicit approval). Write proposals
 in the user's language with [the message guide](templates/approval-message.md), not as a
 dump of parser headings, IDs or paths; omit inapplicable parts. Avoid a questionnaire, a
 second intent-only approval, or technical-detail overload. The user should be able to
@@ -69,7 +70,7 @@ consequence; interrupt before it only in the narrow case [alignment](references/
 describes. Outcome-blocking choices stay open until the human resolves them or
 explicitly delegates a bounded choice. Local methods inside accepted scope stay autonomous.
 
-Wait for **explicit confirmation before activating an intent or forming a team**. The originating request is the source, not approval; keep new proposals in draft until the user replies to your concrete proposal:
+Wait for **explicit confirmation before activating an intent for an open direction**. The originating request is the source, not approval; keep open-direction proposals in draft until the user replies to your concrete proposal:
 
 - **Clear approval of the combined proposal:** covers both intent and roster—activate (citing the proposal message, user reply and revision) and proceed. Store roster acceptance with the mission, never as a second intent record.
 - **Approval with a clear correction or chosen alternative:** apply that exact change, cite the user's reply as authority, and proceed—do not demand a ceremonial second yes.
