@@ -17,7 +17,7 @@ A single subagent, or a team owner fanning out parallel `Agent` slices inside it
 
 Force comes from content kind and authority source, never from tone.
 
-Binding (what you are the canon of):
+Binding (what you are the canon of—keep it minimal: only real user commitments, safety limits and write fences belong here, while existing code habits and past failure lessons stay provisional context to weigh, because unnecessary locks narrow what the worker discovers):
 
 - **Outcome & why it matters**: concrete and ambitious where quality or performance matters. When the assignment informs a decision or explores an open space, state what would change your decision so the worker calibrates depth to what moves the call rather than chasing side details. Omit how to build or optimize unless the method is itself an authority-backed constraint.
 - **Done evidence**: observable checks or artifacts that count as done. State your own quality concerns as observable checks, not mechanism prohibitions.
@@ -50,8 +50,10 @@ Read `references/follow-ups.md` when feedback revises a choice inside the brief'
 
 Let it work—notices arrive on their own; do not poll transcripts, logs or result files. Time and spend stay with you: if a worker runs longer than the work warrants, ask what it is doing and what blocks it, and stop it when continuing no longer pays. When it reports a block, respond at the brief level (decision, boundary, peer evidence), not by dictating its next debugging command.
 
-## When it comes back short
+## Reviewing the return
 
-Judge the return against the assignment—scale returns, stops, observation limits and preview checkpoints are valid returns, not proof of full completion, and the lead decides what reaches the user. Do not relabel an avoidable, inspectable defect as taste, or an optional improvement as a required repair.
+Separate verified facts (measurements, code truth, uncovered defects) from the worker's proposed direction. Before adopting a recommendation or forwarding it to the user, hold it against the user's real goal and check whether it stayed inside an unexamined premise of the current system—if a broader angle is worth testing, send a follow-up via `AgentSend` (or wait for parallel peers to land) rather than relaying the first plausible answer.
+
+Judge completeness against the assignment—scale returns, stops, observation limits and preview checkpoints are valid returns, not proof of full completion, and the lead decides what reaches the user. Do not relabel an avoidable, inspectable defect as taste, or an optional improvement as a required repair.
 
 When a required result is missing, diagnose the cause with the same session first (target defect, invalid check, environment/permission gap, brief conflict, oversized scope, or refuted approach) before choosing in-scope repair, revised approach, peer evidence, reassignment or stop; running long, a failed test or repeated advice is not proof of model incapability. Do not resend an unchanged brief to a fresh worker. Send supported in-scope fixes back to the implementation owner to repair and recheck rather than taking over, and do not treat an auxiliary tool failure as permission to rebuild or install environments.
