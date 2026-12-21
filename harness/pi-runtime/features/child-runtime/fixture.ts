@@ -449,6 +449,7 @@ export default function fixtureProvider(pi) {
       appendFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ tools, grandchild }) + "\\n");
       const stream = new AssistantMessageEventStream();
       const usage = { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      if (grandchild) usage.cost.output = usage.cost.total = 0.125;
       // The member delegates once; its subagent answers; everything else ends the turn.
       const delegate = !grandchild && !text.includes("toolResult");
       const content = delegate
@@ -492,6 +493,16 @@ export default function fixtureProvider(pi) {
         RUBATO_PI_ROLE: "owner",
       },
     }), "member runner start", 5_000)
+    // The member's own task manager receives the real child stream. Its pi.appendUsage
+    // must be visible on the RPC wire exactly once, not repeated at agent_end.
+    const subagentCosts: number[] = []
+    let usageReceived!: () => void
+    const recorded = new Promise<void>((resolve) => { usageReceived = resolve })
+    handle.subscribe((event) => {
+      if (event.type !== "entry_appended" || event.entry.type !== "usage" || event.entry.kind !== "subagent") return
+      subagentCosts.push(event.entry.usage.cost.total)
+      usageReceived()
+    })
     assert.ok(descriptor)
     assert.equal(basename(descriptor.args[0] ?? ""), "child-rpc-entry.mjs", JSON.stringify(descriptor.args))
     await withTimeout(handle.waitForIdle(), "member fixture completion", 30_000)
@@ -506,8 +517,9 @@ export default function fixtureProvider(pi) {
       if (!grandchildRan) await new Promise((resolve) => setTimeout(resolve, 200))
     }
     assert.equal(grandchildRan, true, JSON.stringify(await readCaptures()))
+    await withTimeout(recorded, "member subagent usage", 10_000)
     await withTimeout(handle.terminate({ sigkillDelayMs: 500 }), "member terminate", 2_000)
-    return { entry: basename(descriptor.args[0] ?? ""), tools, grandchildRan }
+    return { entry: basename(descriptor.args[0] ?? ""), tools, grandchildRan, subagentCosts }
   } finally {
     if (handle?.exitOutcome() === undefined && handle?.pid !== undefined) {
       try { process.kill(handle.pid, "SIGKILL") } catch {}

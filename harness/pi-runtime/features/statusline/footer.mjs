@@ -54,11 +54,12 @@ export function paintStatusLines({
   theme,
   footerData,
   width,
+  stats,
   speedText = "Speed —",
   nowMs = Date.now(),
 } = {}) {
   if (!ctx) return ["✦ — · Speed —"];
-  const usage = ctx.getContextUsage?.();
+  const usage = stats ? stats.contextUsage : ctx.getContextUsage?.();
   const remaining = remainingPercent(usage?.percent);
   const window = usage?.contextWindow ?? ctx.model?.contextWindow;
   const branchEntries = ctx.sessionManager?.getBranch?.() ?? [];
@@ -93,6 +94,12 @@ export function paintStatusLines({
   const repo = repoBasename(ctx.cwd);
   if (repo) identity.push({ text: repo, color: "text" });
   const metrics = [{ text: speedText ?? formatFooterMetrics(), color: "dim" }];
+  // Stock caches all entries (including off-branch spend) per leaf. Cache lifetime and
+  // context above stay local to this conversation, never to its subagents.
+  const cost = stats?.usageTotals?.cost;
+  if (Number.isFinite(cost) && cost > 0) {
+    metrics.push({ text: cost < 0.001 ? "<$0.001" : "$" + cost.toFixed(3), color: "dim" });
+  }
   const mark = theme?.fg ? theme.fg("dim", BRAND_NAME) : BRAND_NAME;
   const lines = layoutStatusLines(paint(identity), paint(metrics), width, mark);
   const statusLine = extensionStatusLine(footerData?.getExtensionStatuses?.());
@@ -104,6 +111,7 @@ export function renderRubatoStatusline(component, width, theme = component?.them
   try {
     const lines = paintStatusLines({
       ctx: ctxFromSession(component?.session),
+      stats: component?.getSessionStats?.(),
       theme,
       footerData: component?.footerData,
       width,

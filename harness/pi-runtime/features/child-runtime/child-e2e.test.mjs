@@ -30,6 +30,7 @@ test("staged stock child fixture consumes the in-process and RPC runner seams", 
     })
     const env = {
       HOME: join(scratch, "home"),
+      TMPDIR: scratch,
       PATH: process.env.PATH,
       PI_OFFLINE: "1",
       NO_COLOR: "1",
@@ -63,6 +64,7 @@ test("staged stock child fixture consumes the in-process and RPC runner seams", 
     assert.equal(receipt.member.entry, "child-rpc-entry.mjs")
     assert.equal(receipt.member.tools.includes("Agent"), true)
     assert.equal(receipt.member.grandchildRan, true)
+    assert.deepEqual(receipt.member.subagentCosts, [0.125])
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

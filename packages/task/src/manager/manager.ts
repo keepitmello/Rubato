@@ -49,6 +49,7 @@ import { reattachManagedTask, respawnManagedTask } from "./manager-respawn"
 import { NameRegistry } from "./names"
 import { TaskSequence } from "./task-sequence"
 import { createRunStatsTracker, type RunStatsTracker } from "../run-stats"
+import { createChildUsageListener } from "./child-usage"
 import { subscribeTranscriptLog } from "./transcript-log"
 import type {
   ContinueResult,
@@ -608,7 +609,7 @@ class TaskManagerImpl implements TaskManager {
       now: this.#now,
       isAttached: (taskId) => this.#live.has(taskId),
       attachLive: (fresh, attachedHandle) => {
-        const unsubscribe = this.#subscribeChildFacts(attachedHandle, fresh.task_id)
+        const unsubscribe = this.#subscribeChildFacts(attachedHandle, fresh)
         this.#live.set(fresh.task_id, { handle: attachedHandle, model: fresh.model, unsubscribe })
         this.#attachChildSubscribers(fresh.task_id, attachedHandle)
         return unsubscribe
@@ -725,7 +726,7 @@ class TaskManagerImpl implements TaskManager {
       return { ok: false, error: "task was cancelled during launch" }
     }
 
-    const unsubscribe = this.#subscribeChildFacts(handle, record.task_id)
+    const unsubscribe = this.#subscribeChildFacts(handle, record)
     this.#live.set(record.task_id, {
       handle,
       model,
@@ -776,11 +777,13 @@ class TaskManagerImpl implements TaskManager {
     if (updated !== current) this.#options.store.replace(updated)
   }
 
-  // One child subscription feeds BOTH durable facts: the JSONL transcript log and the run-stats
-  // tracker whose snapshot lands on the terminal record. The stats listener also adopts turns the
+  // Each handle feeds the transcript log, per-run stats and the parent's live usage entries.
+  // Only per-run stats reset on revive. The stats listener also adopts turns the
   // child starts on its own after its run settled. Looked up per event so a revive can
   // swap in a fresh tracker without resubscribing.
-  #subscribeChildFacts(handle: ManagedChildHandle, taskId: string): () => void {
+  #subscribeChildFacts(handle: ManagedChildHandle, record: TaskRecord): () => void {
+    const taskId = record.task_id
+    const reportUsage = createChildUsageListener(record, this.#options.onChildUsage)
     const modelApplied = handle.onDeferredModelApplied?.((applied) => this.#saveChildModel(taskId, applied, handle))
     const transcript = subscribeTranscriptLog(handle, this.#options.store, taskId)
     this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
@@ -789,6 +792,7 @@ class TaskManagerImpl implements TaskManager {
       // adopted first so the new run's stats tracker sees the turn from its start.
       if (event.type === "agent_start" && handle.isRunActive?.() === false) this.#steering.adoptWake(taskId)
       this.#runStats.get(taskId)?.accept(event)
+      reportUsage?.(event)
     })
     return () => {
       modelApplied?.()
@@ -929,7 +933,7 @@ class TaskManagerImpl implements TaskManager {
       return
     }
 
-    const unsubscribe = this.#subscribeChildFacts(handle, context.record.task_id)
+    const unsubscribe = this.#subscribeChildFacts(handle, context.record)
     this.#live.set(context.record.task_id, {
       handle,
       model: context.model,
@@ -1141,7 +1145,7 @@ class TaskManagerImpl implements TaskManager {
         }
       }
 
-      const unsubscribe = this.#subscribeChildFacts(handle, taskId)
+      const unsubscribe = this.#subscribeChildFacts(handle, committed)
       this.#live.set(taskId, { handle, model: committed.model, unsubscribe })
       this.#attachChildSubscribers(taskId, handle)
       this.#runStats.set(taskId, createRunStatsTracker(this.#now(), this.#now))
