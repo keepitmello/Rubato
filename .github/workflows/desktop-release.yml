@@ -142,7 +142,7 @@ jobs:
 
           PREV_HAS_APK="false"
           if [[ -n "${PREV_TAG}" ]]; then
-            ASSET_NAMES="$(gh release view "${PREV_TAG}" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            ASSET_NAMES="$(gh release view "${PREV_TAG}" --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null || true)"
             if grep -qx 'Rubato.apk' <<<"${ASSET_NAMES}" && grep -qx 'Rubato.json' <<<"${ASSET_NAMES}"; then
               PREV_HAS_APK="true"
             fi
@@ -796,7 +796,9 @@ jobs:
     name: Build iOS (TestFlight)
     needs: [preflight]
     if: ${{ needs.preflight.outputs.run_ios == 'true' }}
-    runs-on: xcode-27
+    # The standard arm64 image ships Xcode 26 with Swift 6.2+; the
+    # separate xcode-27 pool is not needed to build or submit Rubato.
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - name: Checkout Rubato
@@ -845,10 +847,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/Library/Caches/RubatoXcodeCAS
-          key: xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          key: xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
           restore-keys: |
-            xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-
-            xcode-cas-${{ runner.os }}-xcode27-
+            xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-
+            xcode-cas-${{ runner.os }}-xcode26-
 
       - name: Check signing secrets and prepare temporary keychain
         shell: bash
@@ -926,7 +928,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/Library/Caches/RubatoXcodeCAS
-          key: xcode-cas-${{ runner.os }}-xcode27-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
+          key: xcode-cas-${{ runner.os }}-xcode26-${{ needs.preflight.outputs.t3_pin }}-${{ hashFiles('harness/t3-integration/mobile/deps-edits.mjs', 'harness/t3-integration/mobile/deps-lock.json') }}
 
   publish-mobile-ota:
     name: Publish Mobile OTA (iOS & Android JS update)
