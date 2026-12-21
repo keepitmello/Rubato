@@ -1,6 +1,6 @@
 {
   "name": "@rubato/runtime",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "type": "module",
   "private": true,
   "description": "Rubato runtime adapter for Senpi.",
