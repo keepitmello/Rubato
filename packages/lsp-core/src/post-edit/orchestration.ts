@@ -8,6 +8,19 @@ export type PostEditDiagnosticsOutcome =
 	| {
 			readonly kind: "not_configured";
 			readonly extension: string;
+	  }
+	| {
+			readonly kind: "not_installed";
+			readonly serverId?: string;
+			readonly message: string;
+	  }
+	| {
+			readonly kind: "freshness_timeout";
+			readonly message: string;
+	  }
+	| {
+			readonly kind: "error";
+			readonly message: string;
 	  };
 
 export type DiagnosticsRunner = (filePath: string) => Promise<PostEditDiagnosticsOutcome>;
@@ -17,13 +30,23 @@ export interface PostEditDiagnosticsBlock {
 	readonly diagnostics: string;
 }
 
+export type PostEditDiagnosticsNoticeKind = "not_installed" | "freshness_timeout" | "error";
+
+export interface PostEditDiagnosticsNotice {
+	readonly filePath: string;
+	readonly kind: PostEditDiagnosticsNoticeKind;
+	readonly message: string;
+	readonly serverId?: string;
+}
+
 export interface PostEditDiagnosticsObservation {
 	readonly filePath: string;
-	readonly kind: "block" | "clean" | "not_configured";
+	readonly kind: "block" | "clean" | "not_configured" | PostEditDiagnosticsNoticeKind;
 }
 
 export interface PostEditDiagnosticsResult {
 	readonly blocks: readonly PostEditDiagnosticsBlock[];
+	readonly notices: readonly PostEditDiagnosticsNotice[];
 	readonly observations: readonly PostEditDiagnosticsObservation[];
 }
 
@@ -64,6 +87,7 @@ export async function collectPostEditDiagnostics(
 	const filePaths = firstSeenDiagnosticTargets(input.filePaths, cache);
 	const results = await runBoundedDiagnostics(filePaths, input.runDiagnostics, input.maxConcurrency);
 	const blocks: PostEditDiagnosticsBlock[] = [];
+	const notices: PostEditDiagnosticsNotice[] = [];
 	const observations: PostEditDiagnosticsObservation[] = [];
 
 	for (const result of results) {
@@ -76,6 +100,31 @@ export async function collectPostEditDiagnostics(
 				cache.notConfiguredExtensions.add(classification.extension);
 				observations.push({ filePath: result.filePath, kind: "not_configured" });
 				break;
+			case "not_installed":
+				notices.push({
+					filePath: result.filePath,
+					kind: "not_installed",
+					message: classification.message,
+					...(classification.serverId === undefined ? {} : { serverId: classification.serverId }),
+				});
+				observations.push({ filePath: result.filePath, kind: "not_installed" });
+				break;
+			case "freshness_timeout":
+				notices.push({
+					filePath: result.filePath,
+					kind: "freshness_timeout",
+					message: classification.message,
+				});
+				observations.push({ filePath: result.filePath, kind: "freshness_timeout" });
+				break;
+			case "error":
+				notices.push({
+					filePath: result.filePath,
+					kind: "error",
+					message: classification.message,
+				});
+				observations.push({ filePath: result.filePath, kind: "error" });
+				break;
 			case "block":
 				blocks.push({ filePath: result.filePath, diagnostics: classification.diagnostics });
 				observations.push({ filePath: result.filePath, kind: "block" });
@@ -87,7 +136,7 @@ export async function collectPostEditDiagnostics(
 		}
 	}
 
-	return { blocks, observations };
+	return { blocks, notices, observations };
 }
 
 function firstSeenDiagnosticTargets(
@@ -139,14 +188,15 @@ async function collectFileDiagnostics(
 	try {
 		return normalizeDiagnosticsOutcome(await runDiagnostics(filePath));
 	} catch (error) {
-		if (error instanceof Error) return formatDiagnosticsError(error);
-		return normalizeDiagnosticsText(String(error));
+		const message = error instanceof Error ? formatDiagnosticsError(error) : normalizeDiagnosticsText(String(error));
+		return { kind: "error", message: message.length > 0 ? message : "LSP diagnostics failed" };
 	}
 }
 
 function normalizeDiagnosticsOutcome(outcome: PostEditDiagnosticsOutcome): PostEditDiagnosticsOutcome {
 	if (typeof outcome === "string") return normalizeDiagnosticsText(outcome);
-	return outcome;
+	if (outcome.kind === "not_configured") return outcome;
+	return { ...outcome, message: normalizeDiagnosticsText(outcome.message) };
 }
 
 function normalizeDiagnosticsText(text: string): string {
@@ -163,9 +213,35 @@ function classifyDiagnostics(
 ):
 	| { readonly kind: "clean" }
 	| { readonly kind: "not_configured"; readonly extension: string }
+	| { readonly kind: "not_installed"; readonly serverId?: string; readonly message: string }
+	| { readonly kind: "freshness_timeout"; readonly message: string }
+	| { readonly kind: "error"; readonly message: string }
 	| { readonly kind: "block"; readonly diagnostics: string } {
 	if (typeof outcome !== "string") {
-		return { kind: "not_configured", extension: outcome.extension };
+		switch (outcome.kind) {
+			case "not_configured":
+				return { kind: "not_configured", extension: outcome.extension };
+			case "not_installed":
+				return {
+					kind: "not_installed",
+					...(outcome.serverId === undefined ? {} : { serverId: outcome.serverId }),
+					message: outcome.message.length > 0 ? outcome.message : "LSP server is not installed",
+				};
+			case "freshness_timeout":
+				return {
+					kind: "freshness_timeout",
+					message: outcome.message.length > 0 ? outcome.message : "Timed out waiting for fresh diagnostics",
+				};
+			case "error":
+				return {
+					kind: "error",
+					message: outcome.message.length > 0 ? outcome.message : "LSP diagnostics failed",
+				};
+			default: {
+				const exhaustive: never = outcome;
+				return exhaustive;
+			}
+		}
 	}
 	const diagnostics = outcome;
 	if (diagnostics.length === 0 || diagnostics === CLEAN_DIAGNOSTICS_TEXT) return { kind: "clean" };

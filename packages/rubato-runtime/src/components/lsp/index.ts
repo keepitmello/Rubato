@@ -166,25 +166,75 @@ async function runLspDiagnosticsForPostEdit(filePath: string, cwd = process.cwd(
 	return postEditOutcomeFromDaemonResult(result);
 }
 
-function postEditOutcomeFromDaemonResult(result: {
+export function postEditOutcomeFromDaemonResult(result: {
 	readonly content: readonly { readonly type: string; readonly text?: string }[];
+	readonly isError?: boolean;
 	readonly details?: unknown;
 }): PostEditDiagnosticsOutcome {
-	const availability = notConfiguredAvailability(result.details);
-	if (availability !== undefined) return { kind: "not_configured", extension: availability.extension };
-	return result.content
-		.filter((block) => block.type === "text")
+	const text = result.content
+		.filter((block): block is { readonly type: string; readonly text: string } => block.type === "text" && typeof block.text === "string")
 		.map((block) => block.text)
-		.join("\n");
+		.join("\n")
+		.trim();
+	const details = isRecord(result.details) ? result.details : undefined;
+	const detailsError = typeof details?.["error"] === "string" ? details["error"].trim() : "";
+	const message = text.length > 0 ? text : detailsError;
+
+	const availability = missingDependencyAvailability(details);
+	if (availability?.kind === "not_configured") {
+		return { kind: "not_configured", extension: availability.extension };
+	}
+	if (availability?.kind === "not_installed") {
+		return {
+			kind: "not_installed",
+			...(availability.serverId === undefined ? {} : { serverId: availability.serverId }),
+			message: message.length > 0 ? message : "LSP server is not installed",
+		};
+	}
+
+	const errorKind = typeof details?.["errorKind"] === "string" ? details["errorKind"] : undefined;
+	if (errorKind === "freshness_timeout") {
+		return {
+			kind: "freshness_timeout",
+			message: message.length > 0 ? message : "Timed out waiting for fresh diagnostics",
+		};
+	}
+	if (errorKind === "missing_dependency") {
+		return {
+			kind: "not_installed",
+			message: message.length > 0 ? message : "LSP server is not installed",
+		};
+	}
+	if (errorKind !== undefined || result.isError === true) {
+		return {
+			kind: "error",
+			message: message.length > 0 ? message : "LSP diagnostics failed",
+		};
+	}
+	return text;
 }
 
-function notConfiguredAvailability(details: unknown): { readonly extension: string } | undefined {
-	if (!isRecord(details)) return undefined;
+function missingDependencyAvailability(
+	details: Record<string, unknown> | undefined,
+):
+	| { readonly kind: "not_configured"; readonly extension: string }
+	| { readonly kind: "not_installed"; readonly serverId?: string }
+	| undefined {
+	if (details === undefined) return undefined;
 	const availability = details["availability"];
 	if (!isRecord(availability)) return undefined;
-	if (availability["kind"] !== "not_configured") return undefined;
-	const extension = availability["extension"];
-	return typeof extension === "string" && extension.length > 0 ? { extension } : undefined;
+	if (availability["kind"] === "not_configured") {
+		const extension = availability["extension"];
+		return typeof extension === "string" && extension.length > 0 ? { kind: "not_configured", extension } : undefined;
+	}
+	if (availability["kind"] === "not_installed") {
+		const serverId = availability["serverId"];
+		return {
+			kind: "not_installed",
+			...(typeof serverId === "string" && serverId.length > 0 ? { serverId } : {}),
+		};
+	}
+	return undefined;
 }
 
 function isToolResultLike(value: unknown): value is ToolResultLike {

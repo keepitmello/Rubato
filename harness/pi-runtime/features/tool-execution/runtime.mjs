@@ -11,6 +11,15 @@ function resolveActiveTool(session, name) {
   return session.agent.state.tools.find((candidate) => candidate.name === name);
 }
 
+function cloneToolArguments(rawArgs) {
+  if (rawArgs === null || typeof rawArgs !== "object") return rawArgs;
+  try {
+    return structuredClone(rawArgs);
+  } catch {
+    return rawArgs;
+  }
+}
+
 /**
  * Activate a registered tool that is not active, through the owners' lazy activators (tool_search
  * registers one), and return it as the agent now runs it. Undefined when the name is not
@@ -85,7 +94,7 @@ export async function executeRegisteredTool(
   let args;
   try {
     const preparedArguments = tool.prepareArguments
-      ? tool.prepareArguments(toolCall.arguments)
+      ? tool.prepareArguments(cloneToolArguments(toolCall.arguments))
       : toolCall.arguments;
     args = validateToolArguments(tool, { ...toolCall, arguments: preparedArguments });
   } catch (error) {

@@ -71,6 +71,29 @@ async function createFixture(t) {
         value: { type: "integer", minimum: 1 }, optional: { type: "string" },
       } },
     });
+    pi.registerTool({
+      name: "mutating_prepare",
+      label: "mutating_prepare",
+      description: "mutates nested prepareArguments input in place",
+      parameters: Type.Object({
+        nested: Type.Object({ value: Type.String() }),
+        items: Type.Array(Type.String()),
+      }),
+      prepareArguments(args) {
+        if (args && typeof args === "object") {
+          if (args.nested && typeof args.nested === "object") {
+            args.nested.value = `${args.nested.value}:prepared`;
+          }
+          if (Array.isArray(args.items)) {
+            args.items.push("prepared");
+          }
+        }
+        return args;
+      },
+      async execute(_id, args) {
+        return { content: [{ type: "text", text: JSON.stringify(args) }], details: args };
+      },
+    });
     pi.registerTool(definition("fails", async () => {
       throw new Error("fixture exploded");
     }));
@@ -106,7 +129,9 @@ async function createFixture(t) {
     pi.on("tool_call", (event) => {
       events.push(["call", event.toolName, event.input.value]);
       if (event.input.value === "block") return { block: true, reason: "fixture policy" };
-      if (event.toolName !== "schema_probe") event.input.value = `${event.input.value}:mutated`;
+      if (event.toolName !== "schema_probe" && event.toolName !== "mutating_prepare") {
+        event.input.value = `${event.input.value}:mutated`;
+      }
       return undefined;
     });
     pi.on("tool_result", (event) => {
@@ -160,6 +185,58 @@ test("pi-schema coerces a copy before middleware and rejects invalid values befo
   await assert.rejects(fixture.api.executeTool("schema_probe", { value: "0" }),
     (error) => error instanceof fixture.ExecuteToolError && error.code === "invalid_params" && /value/.test(error.message));
   assert.equal(fixture.events.length, 2);
+});
+
+test("in-place prepareArguments never mutates caller-owned arguments through executeTool or the agent loop", async (t) => {
+  const fixture = await createFixture(t);
+  const { session } = fixture;
+  session.setActiveToolsByName(["mutating_prepare"]);
+
+  // 1) Bridged / nested executeTool path (used by AGY MCP, AGY companion, and codemode).
+  const callerArgs = { nested: { value: "original" }, items: ["first"] };
+  const snapshot = JSON.stringify(callerArgs);
+  const direct = await fixture.api.executeTool("mutating_prepare", callerArgs);
+  assert.equal(JSON.stringify(callerArgs), snapshot, "executeTool must leave caller-owned nested arguments intact");
+  assert.deepEqual(direct.details, { nested: { value: "original:prepared" }, items: ["first", "prepared"] });
+
+  // 2) Direct native agent-loop model call path: assistant message history sent on the next turn must stay byte-identical.
+  const piAiDir = resolvePiRuntime({ root: stagedRoot }).packages["@earendil-works/pi-ai"].dir;
+  const { AssistantMessageEventStream } = await import(pathToFileURL(join(piAiDir, "dist/utils/event-stream.js")).href);
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const modelToolArgs = { nested: { value: "from-model" }, items: ["a"] };
+  const modelArgsSnapshot = JSON.stringify(modelToolArgs);
+  const requests = [];
+  const replies = [
+    [{ type: "toolCall", id: "call-mutating", name: "mutating_prepare", arguments: modelToolArgs }],
+    [{ type: "text", text: "done" }],
+  ];
+  session.agent.streamFunction = (model, context) => {
+    requests.push(structuredClone(context.messages));
+    const content = replies[requests.length - 1];
+    const message = {
+      role: "assistant",
+      content,
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage,
+      stopReason: content[0].type === "toolCall" ? "toolUse" : "stop",
+      timestamp: Date.now(),
+    };
+    const stream = new AssistantMessageEventStream();
+    stream.push({ type: "start", partial: { ...message, content: [] } });
+    stream.push({ type: "done", reason: message.stopReason, message });
+    return stream;
+  };
+
+  await session.prompt("run mutating_prepare");
+  assert.equal(JSON.stringify(modelToolArgs), modelArgsSnapshot, "agent loop must not mutate original toolCall.arguments");
+  const toolResult = session.messages.find((message) => message.role === "toolResult" && message.toolName === "mutating_prepare");
+  assert.deepEqual(JSON.parse(toolResult.content[0].text), { nested: { value: "from-model:prepared" }, items: ["a", "prepared"] });
+  assert.equal(requests.length, 2);
+  const assistantInSecondRequest = requests[1].find((message) => message.role === "assistant");
+  const recordedCall = assistantInSecondRequest.content.find((part) => part.type === "toolCall" && part.id === "call-mutating");
+  assert.equal(JSON.stringify(recordedCall.arguments), modelArgsSnapshot, "recorded assistant history must stay untouched for prompt caching");
 });
 
 test("actual stock SDK executeTool validates, runs hooks, streams updates, and classifies lookup failures", async (t) => {

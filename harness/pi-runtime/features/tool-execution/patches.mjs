@@ -290,9 +290,36 @@ function corePatch(id, path, preimageSha256, apply) {
 
 // Stock looks a model's tool call up only among active tools and answers "Tool X not found"
 // otherwise, even for a registered tool the model knew by name. Ask the session once.
+// Also isolate tool.prepareArguments from the assistant message's recorded toolCall.arguments
+// object so an in-place argument normalizer cannot rewrite history and bust prompt caches.
 function patchAgentLoop(source) {
-  return replaceOnce(
+  let next = replaceOnce(
     source,
+    `function prepareToolCallArguments(tool, toolCall) {
+    if (!tool.prepareArguments) {
+        return toolCall;
+    }
+    const preparedArguments = tool.prepareArguments(toolCall.arguments);`,
+    `function cloneToolArguments(rawArgs) {
+    if (rawArgs === null || typeof rawArgs !== "object") {
+        return rawArgs;
+    }
+    try {
+        return structuredClone(rawArgs);
+    }
+    catch {
+        return rawArgs;
+    }
+}
+function prepareToolCallArguments(tool, toolCall) {
+    if (!tool.prepareArguments) {
+        return toolCall;
+    }
+    const preparedArguments = tool.prepareArguments(cloneToolArguments(toolCall.arguments));`,
+    "clone-prepare-arguments",
+  );
+  return replaceOnce(
+    next,
     `    const tool = tools.find((t) => t.name === toolCall.name);
     if (!tool) {`,
     `    let tool = tools.find((t) => t.name === toolCall.name);
