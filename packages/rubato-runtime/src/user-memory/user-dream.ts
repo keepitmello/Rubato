@@ -39,7 +39,7 @@ import { resurrections } from "./guard"
 import { consolidationGuide } from "../dream/consolidation"
 import { blockingTombstone, matchedTerms, readLedger, type Ledger } from "./ledger"
 import { collectPending, consumeInputs, currentEvidence, dayConflicts, evidenceOrderProblem, hasPending, readInputsLedger, recordFailure, type Correction, type Observation, type PendingInputs } from "./observations"
-import { listRecords, type RecordMeta } from "./records"
+import { listRecords, type UserRecord } from "./records"
 import { isRulePath, reconcileRuleChoices } from "./rule-choices"
 import { ensureUserStore, readJsonFile, userStore, writeJsonFile, type UserStore } from "./store"
 import { mergeSummary, readSummary, writeSummary, type SummaryOut } from "./summary"
@@ -414,7 +414,7 @@ export async function directWrittenPaths(
   git: Git,
   repo: string,
   revision: string,
-  current: readonly RecordMeta[],
+  current: readonly UserRecord[],
 ): Promise<string[]> {
   const existing = new Set(current.filter((record) => isDirectTrackablePath(record.path)).map((record) => record.path))
   if (existing.size === 0) return []
@@ -461,8 +461,8 @@ function renderDirectRecords(paths: readonly string[]): string {
 }
 
 async function directDeletionProblem(
-  before: readonly RecordMeta[],
-  after: readonly RecordMeta[],
+  before: readonly UserRecord[],
+  after: readonly UserRecord[],
   directPaths: readonly string[],
   ledger: Ledger,
   outDir: string,
