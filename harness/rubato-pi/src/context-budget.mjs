@@ -3,13 +3,15 @@
 // 작업 노트/원문 기록은 모든 모델이 쓴다. 창을 끝내는 방식만 모델의 경제성으로 고른다
 // (2026-09-23 핸드오프 §4, 사용자 결정):
 //
-//   notes-rollover     Codex(openai-codex/* — Sol·Terra·Luna·Astra, `-sub` 포함): 같은 레인·272K 창이라
-//                      한 전략이다. 90% 목표, 95% 비상선, 90~95% 는 노트 갱신 + new_context 전용 구간.
-//                      Grok: 200K 가격 경계에서는 자르지 않고 300K 부터 자연 경계에서 전환,
-//                      320K 에서 적극 유도, 400K 비상선.
+//   notes-rollover     Codex(openai-codex/* — Sol·Terra·Luna·Astra, `-sub` 포함): 90% 목표, 95% 비상선,
+//                      90~95% 는 노트 갱신 + new_context 전용 구간.
+//                      AGY·Gemini 4·Helium(agy/*, gemini-4-*, gemini-helium): Antigravity 512K 창 기준
+//                      90%(460.8K) 목표, 95%(486.4K) 비상선. UI 링도 512K 로 표시한다.
+//                      Grok(xai/cursor grok-*): xAI 캐시 키 보호용 물리 창(500K)은 유지하면서
+//                      300K 자연 경계, 320K 적극 유도, 400K 비상선(UI 링 표시 분모 400K).
 //   server-compaction  Claude: Anthropic 서버 컴팩션이 창을 소유한다. 자동 임계점은 없고
 //                      서버 trigger 는 아래 비상선(hardSafetyLine)만 쓴다.
-//   hard-safety        그 밖의 모든 모델(DeepSeek, Gemini …): 자동 전환 없음. 모델이 부르는
+//   hard-safety        그 밖의 모든 모델(DeepSeek, 구세대 Gemini …): 자동 전환 없음. 모델이 부르는
 //                      new_context 만 있고, 물리 한도 직전의 비상선만 둔다.
 //
 // 비상선 = 창 - 출력 예약 - 여유분. 고정 숫자가 아니라 창에서 계산한다. 출력 예약은
@@ -52,12 +54,28 @@ export const GROK_HARD_TOKENS = 400_000;
 // 500K 창 기준 비율. 더 작은 창의 Grok 이 오면 같은 모양으로 줄인다.
 const GROK_REFERENCE_WINDOW = 500_000;
 
+// Antigravity(agy) 공식 Neon/Gemini 4 문맥 한도(512K)에 맞춘 운영 창.
+// 90%(460.8K) 전환 유도 · 95%(486.4K) 비상선으로 Antigravity 자체 손실 압축 전에 새 창을 연다.
+export const AGY_CONTEXT_WINDOW = 512_000;
+
+export function agyEffectiveContextWindow(size) {
+  return Number.isFinite(size) && size > 0
+    ? Math.min(Math.trunc(size), AGY_CONTEXT_WINDOW)
+    : AGY_CONTEXT_WINDOW;
+}
+
 const SERVER_COMPACTION_IDS = new Set(ANTHROPIC_SERVER_COMPACTION_MODEL_IDS);
 
 function wireModelId(model) {
   const id = typeof model?.id === "string" ? model.id : model?.modelId;
   if (typeof id !== "string") return "";
   return id.replace(/-sub2?$/, "");
+}
+
+function normalizedBaseId(model) {
+  const raw = wireModelId(model);
+  if (!raw) return "";
+  return raw.split("/").pop().replace(/-(?:low|medium|high|xhigh)$/, "");
 }
 
 export function isAnthropicServerCompactionModel(model) {
@@ -71,14 +89,41 @@ function isCodex(model) {
 }
 
 function isGrok(model) {
-  const id = wireModelId(model);
-  return (model?.provider === "xai" || model?.provider === "cursor") && id.startsWith("grok-4.7");
+  const id = normalizedBaseId(model);
+  return (model?.provider === "xai" || model?.provider === "cursor") && id.startsWith("grok-");
+}
+
+// All Antigravity (agy) models plus Gemini 4 / Helium on any Google provider share the 512K
+// rollover window so future Gemini 4 / AGY releases inherit the same behavior automatically.
+export function isAgyOrGemini4(model) {
+  if (!model || typeof model !== "object") return false;
+  if (model.provider === "agy" && wireModelId(model) !== "") return true;
+  const id = normalizedBaseId(model);
+  return id.startsWith("gemini-4-") || id === "gemini-helium";
 }
 
 export function contextStrategy(model) {
   if (isAnthropicServerCompactionModel(model)) return SERVER_COMPACTION_STRATEGY;
-  if (isCodex(model) || isGrok(model)) return NOTES_ROLLOVER_STRATEGY;
+  if (isCodex(model) || isGrok(model) || isAgyOrGemini4(model)) return NOTES_ROLLOVER_STRATEGY;
   return HARD_SAFETY_STRATEGY;
+}
+
+/**
+ * UI 컨텍스트 링과 상태바에 표시할 유효 문맥 창 분모.
+ * - AGY / Gemini 4 / Helium: 최대 512K 로 클램프.
+ * - Grok: xAI 캐시 키 보호용 물리 창(500K)은 유지하되 UI 분모는 실제 강제 한도(400K)에 맞춘다.
+ */
+export function displayContextWindow(model) {
+  const full = Number(model?.contextWindow);
+  if (!Number.isSafeInteger(full) || full <= 0) {
+    return isAgyOrGemini4(model) ? AGY_CONTEXT_WINDOW : undefined;
+  }
+  if (isAgyOrGemini4(model)) return Math.min(full, AGY_CONTEXT_WINDOW);
+  if (isGrok(model)) {
+    const scale = Math.min(1, full / GROK_REFERENCE_WINDOW);
+    return Math.floor(GROK_HARD_TOKENS * scale);
+  }
+  return full;
 }
 
 function envInteger(env, name, minimum, maximum) {
@@ -152,6 +197,7 @@ export function windowBudget(model, config = {}) {
   const settings = { ...contextBudgetSettings({}), ...config };
   const strategy = contextStrategy(model);
   const safetyLine = hardSafetyLine(model, settings);
+  const budgetWindow = isAgyOrGemini4(model) ? Math.min(full, AGY_CONTEXT_WINDOW) : full;
   let soft, target, hard;
   if (strategy === NOTES_ROLLOVER_STRATEGY && isGrok(model)) {
     const scale = Math.min(1, full / GROK_REFERENCE_WINDOW);
@@ -161,8 +207,8 @@ export function windowBudget(model, config = {}) {
   } else if (strategy === NOTES_ROLLOVER_STRATEGY) {
     // Codex-aligned stages on the physical window: reminder at target-6144,
     // rollover-only buffer from 90%, harness line at 95%.
-    target = Math.floor(full * 0.9);
-    hard = Math.floor(full * 0.95);
+    target = Math.floor(budgetWindow * 0.9);
+    hard = Math.floor(budgetWindow * 0.95);
     soft = target;
   } else if (strategy === HARD_SAFETY_STRATEGY) {
     soft = target = hard = safetyLine;
@@ -177,14 +223,14 @@ export function windowBudget(model, config = {}) {
   const ratio = settings.noteNudgeRatio ?? DEFAULT_NOTE_NUDGE_RATIO;
   return {
     strategy,
-    full,
+    full: budgetWindow,
     soft,
     target,
     hard,
     reminder,
     reminderAt: soft === undefined ? undefined : soft - reminder,
-    nudgeTokens: ratio > 0 ? Math.floor(full * ratio) : undefined,
-    nudgeUserTokens: ratio > 0 ? Math.floor(full * ratio / NOTE_NUDGE_USER_DIVISOR) : undefined,
+    nudgeTokens: ratio > 0 ? Math.floor(budgetWindow * ratio) : undefined,
+    nudgeUserTokens: ratio > 0 ? Math.floor(budgetWindow * ratio / NOTE_NUDGE_USER_DIVISOR) : undefined,
     nudgeUserTurns: NOTE_NUDGE_USER_TURNS,
     safetyLine,
   };

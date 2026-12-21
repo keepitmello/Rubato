@@ -18,6 +18,7 @@ import {
 } from "../statusline.mjs";
 import { getInstalledRemoteSurface } from "./remote-surface.mjs";
 import { BRAND_NAME } from "../brand.mjs";
+import { displayContextWindow } from "../context-budget.mjs";
 import {
   createBackgroundTracker,
   WAKE_SOURCE_STATE_EVENT,
@@ -153,7 +154,8 @@ export function paintStatusLines({
   if (!ctx) return undefined;
   const usage = ctx.getContextUsage?.();
   const remaining = remainingPercent(usage?.percent);
-  const window = usage?.contextWindow ?? ctx.model?.contextWindow;
+  const rawWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
+  const window = (ctx.model ? displayContextWindow({ ...ctx.model, contextWindow: rawWindow }) : undefined) ?? rawWindow;
   const branchEntries = ctx.sessionManager?.getBranch?.() ?? [];
   const cachePolicy = resolveCachePolicy(ctx.model);
   const cacheLifetime = cacheStatus(branchEntries, cachePolicy, nowMs);
