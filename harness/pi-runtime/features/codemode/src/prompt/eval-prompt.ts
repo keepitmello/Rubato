@@ -71,13 +71,9 @@ type Context = Readonly<Record<string, ContextValue>>;
 const EVAL_PROMPT_TEMPLATE = `Run one step of code in a persistent kernel.
 
 <instruction>
-**One eval call = one cell = everything up to your next decision.** Top-level names persist per language across eval calls{{#if spawns}}, tool calls and \`task\` subagents{{else}} and tool calls{{/if}}. Reuse helpers; rebuild only after \`reset\`, a kernel restart, or a \`NameError\`/\`ReferenceError\`. Check a sentinel before re-running to avoid duplicate side effects.
+Top-level names persist per language across eval calls{{#if spawns}}, tool calls and \`task\` subagents{{else}} and tool calls{{/if}}. Reuse helpers; rebuild only after \`reset\`, a kernel restart, or a \`NameError\`/\`ReferenceError\`. Check a sentinel before re-running side effects.
 
-Shell commands, file reads, edits and code search can all happen inside a cell: \`tool.<name>(args)\` calls any tool in your list by name, and \`parallel(thunks)\` runs calls at the same time. A failed call returns with \`hasError: true\` rather than throwing.
-
-What an eval call costs: each call is a full model round-trip — the whole conversation is re-read before your cell runs, and you wait for the reply — while the work inside a cell (shell commands, file reads, searches, tool calls) is comparatively free. So the expensive thing is coming back to decide, not doing more in one go: gather what a decision could plausibly need in the cell you are already writing, and come back for another call when the next step depends on what this one shows you.
-
-What a cell returns or prints is added to your context and stays there; a value kept in a variable stays in the kernel whether you return it or not. So return what you want to read now, and keep the rest in variables to slice or search later instead of re-reading a file or re-running a command whose output you already hold.
+Inside a cell, \`tool.<name>(args)\` calls any declared tool (failures return \`{ hasError: true }\` instead of throwing) and \`parallel(thunks)\` runs calls concurrently. Batch independent steps into one cell to avoid extra model round-trips. Returned or printed values enter context; keep bulky output in kernel variables and return only what you need now.
 {{#if hostLine}}
 Host: {{hostLine}} — cells execute here; \`tool.<name>()\` shell commands must fit this platform, even when the code you are writing targets another machine.
 {{/if}}
@@ -91,22 +87,7 @@ A cell that outlives the foreground window detaches (kernel stays busy; other la
 {{#if rb}}Ruby: sync, keyword args{{#if spawns}} (e.g. \`output("id", limit: 2)\`){{/if}}; last expression auto-displays unless \`nil\`, assignment, or definition.{{/if}}
 {{#if jl}}Julia: sync, keyword args{{#if spawns}} (e.g. \`output("id", limit=2)\`){{/if}}; last expression auto-displays unless assignment or definition.{{/if}}
 On error, fix and re-run only the failing step; a normal error keeps state; timeout/stop says if the kernel restarted.
-{{#if js}}
-
-One cell can look in several places at once and then act on what it found, for example:
-\`\`\`js
-const lines = (r) => (r.hasError ? [] : r.text.trim().split("\\n")); // rg finding nothing exits 1
-const [defs, uses] = await parallel([
-  () => tool.bash({ command: 'rg -l "function retryPolicy" src' }),
-  () => tool.bash({ command: 'rg -lF "retryPolicy(" src test' }),
-]);
-const target = lines(defs)[0]; // the file that defines it
-if (!target) throw new Error("nothing defines retryPolicy: not editing");
-await tool.apply_patch({ input: \`*** Begin Patch\\n*** Update File: \${target}\\n@@\\n-  maxAttempts: 3,\\n+  maxAttempts: 5,\\n*** End Patch\` });
-const test = await tool.bash({ command: "npm test -- retryPolicy" });
-return { edited: target, callers: lines(uses).filter((f) => f !== target), test: test.text.slice(-2000) };
-\`\`\`
-{{/if}}</instruction>
+</instruction>
 
 <prelude>
 {{#ifAll py js}}Same helpers + arg order. Python: sync, trailing kwargs. JS: async, one trailing object literal (extras throw).{{else}}{{#if py}}Sync; options = trailing kwargs.{{/if}}{{#if js}}Async/\`await\`able; options = one trailing object literal, never positional (extras throw).{{/if}}{{/ifAll}}{{#if rb}} Ruby: sync, trailing keyword args.{{/if}}{{#if jl}} Julia: sync, trailing keyword args.{{/if}}

@@ -16,6 +16,31 @@ import { createCodemodeSessionManager } from "./src/extension/session-manager.ts
 import { EvalDetachedCellManager } from "./src/tool/detached-cell-manager.ts";
 import { createEvalTool } from "./src/tool/eval-tool.ts";
 import { clampEvalSummary } from "./src/tool/eval-request.ts";
+import { installModelGuideRuntime } from "../session-link/model-guide-runtime.mjs";
+import { installDispatchReminder } from "../companion-home/dispatch-reminder.mjs";
+
+test("eval fills omitted run labels without exposing source, and only infers a clear language", async () => {
+	const calls = [];
+	const tool = createEvalTool({
+		enabledLanguages: { py: true, js: true, jl: false, rb: false },
+		proxyExecutor: (params) => { calls.push(params); return params; },
+	});
+	const args = Object.freeze({ code: `const secret = 'hidden'` });
+	assert.deepEqual(await tool.execute("js", args), { ...args, language: "js", summary: "eval (js)" });
+	assert.equal((await tool.execute("py", { code: "from pathlib import Path", summary: "   " })).language, "py");
+	assert.equal((await tool.execute("given", { code: "print(1)", language: "py" })).summary, "eval (py)");
+	for (const code of ["print(1)", "read('src')", "x = 2", "await tool.read({path})"]) {
+		await assert.rejects(tool.execute("ambiguous", { code }), /language.*py or js.*No code ran/);
+	}
+	await assert.rejects(tool.execute("invalid", { ...args, language: "other" }), /language/);
+	await assert.rejects(tool.execute("empty", {}), /requires code/);
+	for (const action of ["peek", "stop"]) {
+		await assert.rejects(tool.execute("control", { action }), /requires cell_id/);
+	}
+	assert.equal(calls.length, 3);
+	const single = createEvalTool({ enabledLanguages: { js: true }, proxyExecutor: (params) => params });
+	assert.equal((await single.execute("one", { code: "x + 1" })).language, "js");
+});
 
 test("preparing eval never edits the assistant arguments already written to the journal", () => {
 	const tool = createEvalTool({ enabledLanguages: defaultCodemodeSettings.languages });
@@ -361,6 +386,46 @@ test("persistent JS eval composes generic tools, detach control, notifications, 
 		);
 		assert.match(textOf(second), /42/);
 
+		// The prelude read() does not call tool.read. A single real cell can
+		// open both skills, including in an in-memory ACP session.
+		const skills = resolve(import.meta.dirname, "../../../skills");
+		const skillCell = await runEval(definition, "skills", {
+			code: `for (const name of ["dispatching", "model-guide"]) print(await read(${JSON.stringify(skills)} + "/" + name + "/SKILL.md"))`,
+		}, context);
+		assert.equal(skillCell.details.summary, "eval (js)");
+		for (const companion of [false, true]) {
+			const env = { HOME: cwd };
+			const hooks = {};
+			const pi = { on(name, handler) { (hooks[name] ??= []).push(handler); } };
+			installModelGuideRuntime(pi, { companion, env, connected: new Set(["agy"]) });
+			if (companion) installDispatchReminder(pi, { env });
+			const branch = [];
+			const ctx = { sessionManager: { getBranch: () => branch } };
+			const run = async (name, event) => {
+				for (const handler of hooks[name]) {
+					const update = await handler(event, ctx);
+					if (update?.block) return update;
+					if (update) event = { ...event, ...update };
+				}
+				return event;
+			};
+			const spawn = () => run("tool_call", { toolName: companion ? "session_create" : "Agent", input: { fresh: true } });
+			const event = { ...skillCell, role: "toolResult", toolName: "eval", toolCallId: "skills" };
+			await run("agent_start", {});
+			await run("tool_result", { ...event, isError: true });
+			await run("tool_result", { ...event, details: {} });
+			assert.equal((await spawn()).block, true);
+			const result = await run("tool_result", event);
+			assert.match(textOf(result), /Model allocation from Settings/);
+			assert.equal((await spawn()).block, undefined);
+			branch.push({ type: "message", message: result });
+			await run("session_tree", {});
+			assert.equal((await spawn()).block, undefined);
+			branch.push({ type: "compaction", id: "cut" });
+			assert.equal((await spawn()).block, true);
+			await run("agent_end", {});
+		}
+
 		const evalUpdates = [];
 		const nested = await runEval(
 			definition,
@@ -465,6 +530,7 @@ test("eval prompt description avoids all-caps pressure boosters while keeping Bu
 	);
 	assert.doesNotMatch(bunPrompt.description, /\b(MUST READ|MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/);
 	assert.doesNotMatch(bunPrompt.description, /\bONE trailing object literal\b/);
+	assert.doesNotMatch(bunPrompt.description, /retryPolicy|apply_patch/);
 	assert.match(bunPrompt.description, /Read the bun-1-4 skill at \/tmp\/bun-1-4\/SKILL\.md before your first js cell\./);
 	assert.match(bunPrompt.description, /one trailing object literal/);
 });
