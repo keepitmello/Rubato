@@ -45,6 +45,7 @@ function expand(text, ctx) {
       'steps.meta.outputs.version': ctx.version, 'steps.meta.outputs.tag': `v${ctx.version}`, 'steps.meta.outputs.t3_pin': 'pin',
       'inputs.version': ctx.inputsVersion ?? '', 'inputs.dry_run': ctx.dryRun ?? '', 'runner.temp': ctx.runnerTemp,
       'github.ref': ctx.ref ?? `refs/tags/v${ctx.version}`,
+      'needs.preflight.outputs.tag': `v${ctx.version}`, 'steps.draft.outputs.tag': `v${ctx.version}`,
     };
     if (expr in known) return known[expr];
     if (expr === '!inputs.dry_run') return String(!(ctx.dryRun === 'true'));
@@ -144,6 +145,17 @@ test('only a runner acquisition failure on the newest release retries unassigned
     { message: 'Cancelled by user' }, { mac: { runner_id: 5 } }, { mac: { steps: [{}] } },
     { mac: { conclusion: 'failure' } }, { windows: 'failure' },
   ]) assert.deepEqual(await replay(scenario), []);
+});
+
+test('iOS is assigned to the standard Apple runner and does not restore Xcode 27 compilation cache', () => {
+  const jobs = workflow().jobs;
+  const ios = jobs['build-ios'];
+  assert.equal(ios['runs-on'], jobs['build-macos']['runs-on']);
+  assert.match(ios['runs-on'], /^macos-/);
+  const cache = ios.steps.filter((step) => step.with?.path?.includes('RubatoXcodeCAS'));
+  assert.equal(cache.length, 2);
+  assert.equal(cache[0].with.key, cache[1].with.key);
+  assert.doesNotMatch(JSON.stringify(cache), /xcode27/);
 });
 
 test('a tag release never publishes an unsigned macOS app (missing signing secrets fail the build)', { skip: !posix && 'bash' }, (t) => {
@@ -562,4 +574,59 @@ test('publish-release builds a draft, uploads and verifies every asset, and only
   assert.match(cond, /run_macos != 'true' \|\| needs\.build-macos\.result == 'success'/, 'planned macOS must succeed');
   assert.match(cond, /run_windows != 'true' \|\| needs\.build-windows\.result == 'success'/, 'planned Windows must succeed');
   assert.match(cond, /!inputs\.dry_run/);
+});
+
+test('a nested Windows artifact publishes only when every uploaded file is present on the draft', { skip: !posix && 'bash' }, (t) => {
+  const { steps } = workflow().jobs['publish-release'];
+  const version = JSON.parse(readFileSync(path.join(repo, 'package.json'), 'utf8')).version;
+  const stage = stepNamed({ steps }, /^Stage release files/);
+  const publishSteps = steps.slice(steps.indexOf(stage)).map(({ run }) => expand(run, { version }));
+  for (const lostAsset of ['', 'Rubato-arm64.dmg.blockmap']) {
+    const work = scratch(t, 'rb-accept-publish-');
+    const nestedAssets = [
+      'mac/Rubato-arm64.dmg', 'mac/Rubato-arm64.zip', 'mac/Rubato-arm64.dmg.blockmap', 'mac/latest-mac.yml',
+      'win/release-windows/Rubato-x64.exe', 'win/release-windows/latest.yml',
+      'win/wsl/wsl-runtime.tar.gz', 'win/wsl/wsl-runtime.tar.gz.sha256',
+      'android/Rubato.apk', 'android/Rubato.json',
+    ];
+    for (const relative of nestedAssets) {
+      const file = path.join(work, 'release-downloads', relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, relative);
+    }
+    mkdirSync(path.join(work, 'scripts'));
+    writeFileSync(path.join(work, 'scripts', 'stage-release-assets.mjs'),
+      readFileSync(path.join(repo, 'scripts', 'stage-release-assets.mjs')));
+    writeFileSync(path.join(work, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  'api repos/test/rubato/releases') ;;
+  'release create') echo create >> calls ;;
+  'release upload')
+    echo upload >> calls
+    shift 3
+    for file; do
+      test "$file" = --clobber && continue
+      test -f "$file" || exit 1
+      name="\${file##*/}"
+      test "$name" = "$LOST_ASSET" || printf '%s\\n' "$name" >> remote
+    done
+    ;;
+  'release view') echo verify >> calls; cat remote ;;
+  'release edit') echo publish >> calls ;;
+  *) exit 1 ;;
+esac
+`);
+    chmodSync(path.join(work, 'gh'), 0o755);
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', publishSteps.join('\n')], {
+      cwd: work, encoding: 'utf8',
+      env: {
+        PATH: `${work}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+        GITHUB_REPOSITORY: 'test/rubato', GITHUB_OUTPUT: 'output', GITHUB_SHA: 'test-sha', GITHUB_REF_TYPE: 'tag',
+        RUN_MACOS: 'true', RUN_WINDOWS: 'true', RUN_ANDROID: 'true', CARRY_ANDROID_FROM: '', LOST_ASSET: lostAsset,
+      },
+    });
+    assert.equal(result.status, lostAsset ? 1 : 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(path.join(work, 'calls'), 'utf8'), `create\nupload\nverify\n${lostAsset ? '' : 'publish\n'}`);
+    if (lostAsset) assert.ok(result.stdout.includes(`missing required asset: ${lostAsset}`));
+  }
 });
