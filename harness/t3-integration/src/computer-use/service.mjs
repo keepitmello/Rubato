@@ -1,6 +1,6 @@
 // Settings > Models > Computer use: server half for platform/installation status of the isolated
 // Cua Driver worker. Model and effort selection live in Settings > Models > Agent allocation
-// (workerMain / workerLight).
+// (Browser & Computer Use).
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';

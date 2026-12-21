@@ -58,10 +58,10 @@ Run `<onboard> status --json`. If no provider is ready, ask which to connect. Fo
 
 `<onboard> setup --phone skip --json` runs the same setup as the agent tool. Use the person's phone choice as above. Follow the returned next actions, then `<onboard> setup --json` to resume. Only repeat a failed part manually if needed:
 
-- `install-aside` installs the default browser and CLI on both macOS and Windows and fills missing browser instructions. Keep an explicit ego (lite) choice; `install-ego` remains available. Do not overwrite custom instructions.
+- Setup uses ego (lite) on macOS and Windows unless the user selected Aside. `install-ego` opens the ego (lite) installer. With Aside selected, `install-aside` installs the browser and CLI and fills missing browser instructions without overwriting custom ones.
 - `setup-computer-use` installs and starts Cua Driver and checks permissions. On macOS the person grants Accessibility and Screen Recording.
 - Segno starts on a fresh setup. Respect an existing off switch. Only use `enable-segno` on request.
-- `configure-models` fills missing Dream, title/summary and worker roles. `smoke` uses real models on synthetic data; a saved configuration is not proof of a working model.
+- `configure-models` checks the effective Dream, title/summary, and worker models without pinning the recommendations. `smoke` uses real models on synthetic data; a saved configuration is not proof of a working model.
 
 ## Bring over existing work
 

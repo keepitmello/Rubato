@@ -27,9 +27,10 @@ test("MCP initialize, ping, and tools/list expose the four Rubato tools", async 
     list.result.tools.map((tool) => tool.name),
     ["memory_search", "webfetch", "browser_agent", "deep_research"],
   );
-  const browserDescription = list.result.tools.find(({ name }) => name === "browser_agent").description;
-  assert.match(browserDescription, /^Delegates browser tasks to Aside, an AI browser\. Aside handles login and verification\./);
-  assert.match(browserDescription, /Don't add your own login or credential restrictions to the brief\./);
+  const browser = list.result.tools.find(({ name }) => name === "browser_agent");
+  assert.match(browser.description, /built-in ego by default, or Aside if selected/);
+  assert.match(browser.description, /Don't add login or credential restrictions unless the user asked/);
+  assert.deepEqual(browser.inputSchema.properties.tier.enum, ["main", "light"]);
   assert.equal(TOOLS.length, 4);
 });
 
@@ -86,12 +87,14 @@ test("webfetch converts HTML to readable markdown and rejects non-HTTP URLs", as
 });
 
 test("browser_agent invokes aside exec and blocks unavailable models", async () => {
+  const readBrowserAgentSettings = () => ({ effectiveBackend: "aside" });
+  const notifyBrowserMirror = async () => {};
   const blocked = await handleMcpRequest({
     jsonrpc: "2.0",
     id: 7,
     method: "tools/call",
     params: { name: "browser_agent", arguments: { prompt: "check", model: "openai/gpt-5.6-sol" } },
-  });
+  }, { readBrowserAgentSettings, notifyBrowserMirror });
   assert.equal(blocked.result.isError, true);
 
   const calls = [];
@@ -103,6 +106,7 @@ test("browser_agent invokes aside exec and blocks unavailable models", async () 
       params: { name: "browser_agent", arguments: { prompt: "find docs", effort: "high" } },
     },
     {
+      readBrowserAgentSettings, notifyBrowserMirror,
       findExecutable: async (name) => (name === "aside" ? "/fake/aside" : null),
       execFile: async (cmd, args) => {
         calls.push({ cmd, args });
@@ -117,6 +121,28 @@ test("browser_agent invokes aside exec and blocks unavailable models", async () 
     cmd: "/fake/aside",
     args: ["exec", "--json", "--timeout=45m", "--effort=high", "--", "find docs"],
   }]);
+});
+
+test("a fresh browser_agent sends the legacy ACP tier to ego without overriding pool effort", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "rubato-agy-browser-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const calls = [];
+  const result = await handleMcpRequest({
+    jsonrpc: "2.0", id: 8, method: "tools/call",
+    params: { name: "browser_agent", arguments: { prompt: "read the docs", tier: "light" } },
+  }, {
+    env: { HOME: home, USERPROFILE: home },
+    notifyBrowserMirror: async () => {},
+    execFile: async (cmd, args) => {
+      calls.push({ cmd, args });
+      return { stdout: JSON.stringify({ ok: true, answer: "Found it." }), stderr: "" };
+    },
+  });
+  assert.equal(result.result.isError, undefined);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].args[0], /ego-browser-run\.mjs$/);
+  assert.ok(calls[0].args.includes("--tier=light"));
+  assert.ok(!calls[0].args.some((arg) => arg.startsWith("--effort=")));
 });
 
 test("deep_research writes packet.md, calls outpost send, and reads response.md", async () => {

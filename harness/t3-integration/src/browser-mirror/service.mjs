@@ -9,8 +9,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   asideCliSearchDirs,
+  defaultBackendForPlatform,
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import { withEgoWorkerFrame } from "../../../pi-runtime/features/media-tools/src/research/ego-app-lifetime.mjs";
 import { readWorkerProgressSteps, stopWorker, UNCONFIRMED_SHUTDOWN, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
 import { resolveFfmpegCommand } from "../../../pi-runtime/features/media-tools/src/read-media/ffmpeg.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
@@ -353,6 +355,7 @@ export function createBrowserMirrorService({
   let selectedSpaceId = null;
   let latestFrame = null;
   let captureInFlight = null;
+  let egoTakeover = false;
   let lastCaptureError = null;
 
   function isPidAlive(pid) {
@@ -426,9 +429,9 @@ export function createBrowserMirrorService({
 
   function resolveDefaultBackend() {
     try {
-      return readSettings({ env }).effectiveBackend === "ego" ? "ego" : "aside";
+      return readSettings({ env, platform }).effectiveBackend ?? defaultBackendForPlatform(platform);
     } catch {
-      return "aside";
+      return defaultBackendForPlatform(platform);
     }
   }
 
@@ -489,6 +492,10 @@ export function createBrowserMirrorService({
       entry.workerPid = job.pid;
     }
     sessions.set(id, entry);
+    if (backend === "ego") {
+      egoTakeover = false;
+      selectedSpaceId = null;
+    }
     activeSessionId = id;
     selectedBackendOverride = backend;
     autoOpenSeq += 1;
@@ -511,8 +518,9 @@ export function createBrowserMirrorService({
           const job = browserJob(entry);
           if (!job || (job.backend === "ego" && !job.live)) throw new Error("Invalid browser worker.");
           if (entry.backend === "ego") {
-            const receipt = await stopWorkerFn(job.dir);
+            const receipt = await stopWorkerFn(job.dir, { keepBrowser: true });
             if (receipt?.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);
+            egoTakeover = receipt?.stopped === true;
           } else {
             if (!job.sessionId || entry.asideSessionId !== job.sessionId) throw new Error("Cannot stop Aside yet. Wait for the task to finish.");
             await execFile("aside", ["session", "stop", entry.asideSessionId], {
@@ -771,7 +779,12 @@ export function createBrowserMirrorService({
       return latestFrame;
     }
     if (captureInFlight) return captureInFlight;
-    captureInFlight = runCaptureOnce(backend, excludeTargetIds)
+    const capture = () => runCaptureOnce(backend, excludeTargetIds);
+    captureInFlight = (backend === "ego" && input.workerOnly === true
+      ? withEgoWorkerFrame(capture, { env, platform, takeover: egoTakeover }).then(frame => frame ?? {
+        ok: false, empty: true, backend, tabs: [], error: "No active Ego Browser task space yet.",
+      })
+      : capture())
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         lastCaptureError = message;
@@ -887,7 +900,7 @@ export function createBrowserMirrorService({
     recording.lastError = null;
 
     const backend = resolveEffectiveBackend(input.backend);
-    const workerOnly = backend === "aside" && input.workerOnly !== false;
+    const workerOnly = input.workerOnly !== false;
     void captureFrame({ backend, force: true, workerOnly });
     recording.timer = setInterval(() => {
       if (!recording.active) return;

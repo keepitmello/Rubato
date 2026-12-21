@@ -43,21 +43,22 @@ export function saveWorkerResult(dir, result) {
 	renameSync(`${path}.tmp`, path);
 }
 
-export function requestWorkerStop(dir) {
+export function requestWorkerStop(dir, { keepBrowser = false } = {}) {
 	const files = workerFiles(dir);
 	if (existsSync(files.result)) return;
-	try { writeFileSync(files.stop, "", { mode: 0o600, flag: "wx" }); }
+	try { writeFileSync(files.stop, keepBrowser ? "keep-browser" : "", { mode: 0o600, flag: "wx" }); }
 	catch (error) { if (error.code !== "EEXIST") throw error; }
 }
 
 export const UNCONFIRMED_SHUTDOWN = "Worker exit is not confirmed. Do not take over the UI yet.";
 
-export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
+export async function stopWorker(dir, { signal, timeoutMs = 10_000, keepBrowser, exited } = {}) {
 	const files = workerFiles(dir);
 	signal?.throwIfAborted();
-	requestWorkerStop(dir);
+	requestWorkerStop(dir, { keepBrowser });
 	const deadline = Date.now() + timeoutMs;
 	while (!existsSync(files.result)) {
+		if (exited?.()) throw new Error("Worker exited without confirming shutdown.");
 		if (Date.now() >= deadline) throw new Error("Worker stop is not confirmed. Do not take over its UI yet.");
 		await sleep(100, undefined, { signal });
 	}
@@ -66,13 +67,15 @@ export async function stopWorker(dir, { signal, timeoutMs = 10_000 } = {}) {
 
 // On Windows killing the outer PID skips JS cleanup and can orphan a detached
 // provider. Give the worker its normal shutdown path before verified escalation.
-export async function cancelInlineDesktop(dir, identity, { timeoutMs = 10000, terminate = terminateTree } = {}) {
+export async function cancelInlineDesktop(dir, identity, {
+	timeoutMs = 10_000, terminate = terminateTree, exited, kind = "Desktop",
+} = {}) {
 	let receipt;
-	try { receipt = await stopWorker(dir, { timeoutMs }); }
+	try { receipt = await stopWorker(dir, { timeoutMs, exited }); }
 	catch (error) {
 		if (!identity) throw error;
 		await terminate([identity]);
-		if (!existsSync(workerFiles(dir).result)) throw new Error("Desktop worker terminated without a receipt. Verify the desktop before retrying.");
+		if (!existsSync(workerFiles(dir).result)) throw new Error(`${kind} worker terminated without a receipt. Verify its state before retrying.`);
 		receipt = JSON.parse(readFileSync(workerFiles(dir).result, "utf8"));
 	}
 	if (receipt.shutdownConfirmed === false) throw new Error(UNCONFIRMED_SHUTDOWN);

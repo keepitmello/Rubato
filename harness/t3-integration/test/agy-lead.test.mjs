@@ -25,6 +25,10 @@ const fakeAgy = (directory) => {
   return file;
 };
 const agentFile = (home, name = LEAD_AGENT) => path.join(home, '.gemini', 'config', 'agents', `${name}.md`);
+const selectAside = (home) => {
+  mkdirSync(path.join(home, '.rubato'), { recursive: true });
+  writeFileSync(path.join(home, '.rubato', 'browser-agent.json'), JSON.stringify({ backend: 'aside' }));
+};
 
 test('the lead agent comes from the canonical lead prompt and inherits the installed MCP registry', async () => {
   const text = await renderLeadAgent();
@@ -69,7 +73,7 @@ test('the agy lead names the Rubato route for browser, delegation and computer u
 test('the agent file is ours only while it carries the generated mark', async (t) => {
   const home = scratch(t);
   assert.equal(await installLeadAgent(home), 'written');
-  assert.equal(readFileSync(agentFile(home), 'utf8'), await renderLeadAgent());
+  assert.equal(readFileSync(agentFile(home), 'utf8'), await renderLeadAgent(undefined, { home }));
   assert.equal(await installLeadAgent(home), 'unchanged');
   writeFileSync(agentFile(home, 'my-agent'), 'mine\n');
   writeFileSync(agentFile(home), '---\nname: rubato-lead\n---\nmy own lead\n');
@@ -81,7 +85,7 @@ test('the agent file is ours only while it carries the generated mark', async (t
 test('a generated lead with the old MCP name list is repaired at install time', async (t) => {
   const home = scratch(t);
   const file = agentFile(home);
-  const current = await renderLeadAgent();
+  const current = await renderLeadAgent(undefined, { home });
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, current.replace('inheritMcp: true', `mcpServers: [${MCP_SERVER_NAME}]`));
 
@@ -144,9 +148,10 @@ test('the installer offers the lead once and only adds the local AGY approval ad
   assert.equal(Object.keys(instances)[0], 'rubato');
   assert.deepEqual(instances[LEAD_INSTANCE_ID], withApproval(leadInstance(agy)));
   assert.deepEqual(instances['agy-mine'], withApproval(mine));
-  assert.equal(readFileSync(agentFile(home), 'utf8'), await renderLeadAgent());
+  assert.equal(readFileSync(agentFile(home), 'utf8'), await renderLeadAgent(undefined, { home }));
   assert.equal(readFileSync(agentFile(home, 'my-agent'), 'utf8'), 'mine\n');
-  assert.equal(lstatSync(path.join(home, '.gemini', 'config', 'skills', 'aside')).isSymbolicLink(), true);
+  assert.equal(lstatSync(path.join(home, '.gemini', 'config', 'skills', 'laws')).isSymbolicLink(), true);
+  assert.equal(existsSync(path.join(home, '.gemini', 'config', 'skills', 'aside')), false);
   const mcp = JSON.parse(readFileSync(path.join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8'));
   assert.equal(mcp.mcpServers[MCP_SERVER_NAME].disabled, false);
 
@@ -294,6 +299,7 @@ test('findAgy and model-core resolve T3 managed Windows agy.exe runtime when bin
 test('installLeadSkills symlinks Rubato skills and never overwrites user-owned entries', { skip: process.platform === 'win32' }, async (t) => {
   const root = scratch(t);
   const home = path.join(root, 'home');
+  selectAside(home);
   const destSkills = path.join(home, '.gemini', 'config', 'skills');
   mkdirSync(destSkills, { recursive: true });
   // User-owned directory and external symlink must be kept untouched.
@@ -324,6 +330,7 @@ test('installLeadSkills symlinks Rubato skills and never overwrites user-owned e
 test('the agy lead reads the user\'s ~/.agents/skills copy first, like the Pi lead', { skip: process.platform === 'win32' }, async (t) => {
   const root = scratch(t);
   const home = path.join(root, 'home');
+  selectAside(home);
   const userSkills = path.join(home, '.agents', 'skills');
   const writeSkill = (name, description) => {
     mkdirSync(path.join(userSkills, name), { recursive: true });
@@ -435,14 +442,15 @@ test('resolvePlainNodeExecutable skips Node versions below Pi requirement (^24.1
   assert.equal(resolvePlainNodeExecutable(oldDir), undefined);
 });
 
-test('renderLeadAgent includes the skill catalog with paths and descriptions before voice', async () => {
-  const text = await renderLeadAgent();
+test('renderLeadAgent includes the active skill catalog with paths and descriptions before voice', async (t) => {
+  const text = await renderLeadAgent(undefined, { home: scratch(t) });
   const skillsIdx = text.indexOf('# Skills');
   assert.ok(skillsIdx > text.indexOf('# Here'), '# Skills follows # Here');
-  for (const name of AGY_SKILLS) {
+  for (const name of AGY_SKILLS.filter((name) => name !== 'aside')) {
     const entry = `- ${name} (\`~/.gemini/config/skills/${name}/SKILL.md\`): `;
     assert.ok(text.includes(entry), `missing skill catalog entry for ${name}`);
   }
+  assert.ok(!text.includes('- aside (`~/.gemini/config/skills/aside/SKILL.md`)'));
   assert.ok(text.includes('Resolve and preserve the user\'s intended result'), 'includes work-intent description');
   assert.ok(text.includes('Chooses the leanest shape (direct work, Agent workers, owner-only team, or team with a verifier)'), 'includes agent-taskforce description');
 });

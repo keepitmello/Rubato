@@ -23,18 +23,18 @@ test("macOS service supports switching between aside and ego with simplified bac
   });
 
   const s0 = await service.handle("status");
-  assert.equal(s0.effectiveBackend, "aside");
+  assert.equal(s0.effectiveBackend, "ego");
   assert.equal(s0.asideSupported, true);
   assert.deepEqual(s0.installed, { aside: true, ego: true });
   assert.equal("egoModels" in s0, false);
   assert.equal("validTiers" in s0, false);
 
-  const s1 = await service.handle("update", { backend: "ego" });
-  assert.equal(s1.effectiveBackend, "ego");
-  assert.equal(s1.backend, "ego");
+  const s1 = await service.handle("update", { backend: "aside" });
+  assert.equal(s1.effectiveBackend, "aside");
+  assert.equal((await service.handle("status")).backend, "aside");
 });
 
-test("Windows service defaults to aside and allows switching between aside and ego", async (t) => {
+test("Windows service defaults to ego and allows switching between aside and ego", async (t) => {
   const configPath = makeTmp(t);
   const service = createBrowserAgentService({
     configPath,
@@ -48,7 +48,7 @@ test("Windows service defaults to aside and allows switching between aside and e
   );
   assert.equal(statusRes.status, 200);
   const statusBody = await statusRes.json();
-  assert.equal(statusBody.effectiveBackend, "aside");
+  assert.equal(statusBody.effectiveBackend, "ego");
   assert.equal(statusBody.asideSupported, true);
   assert.deepEqual(statusBody.installed, { aside: true, ego: true });
 

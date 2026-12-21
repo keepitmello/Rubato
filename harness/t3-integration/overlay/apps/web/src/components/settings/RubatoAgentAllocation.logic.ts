@@ -16,11 +16,11 @@ export const SEAT_FOLLOWS: Readonly<Record<SeatId, SeatId | null>> = {
   subagentMain: "leadMain",
   subagentLight: "leadLight",
   workerMain: null,
-  workerLight: "workerMain",
+  workerLight: null,
 };
 
-/** The 3 user-facing model pools shown in Settings › Models. */
-export const POOL_SEAT_IDS: readonly SeatId[] = ["leadMain", "leadLight", "workerMain"];
+/** The four user-facing model pools shown in Settings › Models. */
+export const POOL_SEAT_IDS = ["leadMain", "leadLight", "workerMain", "workerLight"] as const;
 
 /** A seat's whole name, where it stands alone (rules, "Same as"). */
 export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
@@ -30,8 +30,8 @@ export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
   verifier: "Team verifier",
   subagentMain: "Subagent main",
   subagentLight: "Subagent light",
-  workerMain: "Browser & Desktop",
-  workerLight: "Browser & Computer use light",
+  workerMain: "Research",
+  workerLight: "Browser & Computer Use",
 };
 
 export const EMPTY_ALLOCATION: Allocation = {
@@ -48,27 +48,6 @@ export const EMPTY_ALLOCATION: Allocation = {
   rules: [],
   considerQuota: false,
 };
-
-export interface WorkerGroupEnvironment {
-  readonly browserBackend?: "aside" | "ego" | null;
-  readonly computerUseSupported?: boolean | null;
-}
-
-/**
- * Caption for the unified Browser & Computer use seat pair, or null when neither
- * built-in browser (ego lite) nor native computer use is active on this host.
- */
-export function resolveWorkerGroupCaption({
-  browserBackend = null,
-  computerUseSupported = null,
-}: WorkerGroupEnvironment = {}): string | null {
-  const usesAside = browserBackend === "aside";
-  const supportsComputerUse = computerUseSupported !== false;
-  if (usesAside && !supportsComputerUse) return null;
-  if (usesAside) return "Desktop apps (Aside uses its own browser models)";
-  if (!supportsComputerUse) return "Built-in browser (ego lite)";
-  return "When controlling the browser or desktop apps";
-}
 
 export const EMPTY_SEAT: AllocationSeat = {
   models: [],

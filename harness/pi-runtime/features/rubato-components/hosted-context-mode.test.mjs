@@ -160,12 +160,12 @@ for (const route of ["native", "agy"]) for (const role of ["ordinary", "companio
           operation: "import", input: { ids: [remote.id], drafts: [] } }));
         assert.equal(imported.result.job.results[0].reason, remote.unavailable);
         assert.equal(imported.result.job.skipped, 1);
-        assert.equal(onboarding.values.steps.browser.backend, "aside");
+        assert.equal(onboarding.values.steps.browser.backend, "ego");
         assert.equal(onboarding.values.steps.phone.state, "ask");
         assert.equal(onboarding.values.steps.auxiliary.done, false);
-        await invoke(RUBATO_CONTROL, { action: "change", domain: "browser", operation: "update", input: { backend: "ego" } });
+        await invoke(RUBATO_CONTROL, { action: "change", domain: "browser", operation: "update", input: { backend: "aside" } });
         const current = JSON.parse(await invoke(RUBATO_CONTROL, { action: "show", domain: "browser" }));
-        assert.equal(current.values.backend, "ego");
+        assert.equal(current.values.backend, "aside");
         assert.equal(current.values.configPath, join(home, ".rubato", "browser-agent.json"));
         const result = JSON.parse(await invoke(RUBATO_GUIDE, { question: "가이드 모델 설정" }));
         assert.equal(result.results[0].id, "ask-rubato");

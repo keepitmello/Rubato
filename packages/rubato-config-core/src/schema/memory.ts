@@ -1,5 +1,6 @@
 import * as z from "zod"
 
+import { DEFAULT_DREAM_CANDIDATES } from "../../../model-core/src/dream-defaults.mjs"
 import { REASONING_LEVELS, type ReasoningLevel } from "./reasoning-vocabulary"
 
 // ---------------------------------------------------------------------------
@@ -73,12 +74,11 @@ export const RubatoMemoryDreamModelSchema = z.union([
   }).strict(),
 ])
 
-/** The ladder the dream runs on when `dream.models` is unset: DeepSeek first, then Grok, then Haiku. */
-export const DEFAULT_DREAM_MODELS: readonly { readonly model: string; readonly reasoning: ReasoningLevel }[] = Object.freeze([
-  { model: "b-ai/deepseek-v4.1-flash", reasoning: "medium" },
-  { model: "xai/grok-4.7", reasoning: "medium" },
-  { model: "anthropic/claude-haiku-5-5", reasoning: "off" },
-])
+/** Fallback when no connected providers can be detected. Standalone providers are opt-in. */
+export const DEFAULT_DREAM_MODELS: readonly { readonly model: string; readonly reasoning?: ReasoningLevel }[] = Object.freeze(
+  DEFAULT_DREAM_CANDIDATES.filter(({ standaloneOnly }) => !standaloneOnly).map(({ model, thinking }) =>
+    thinking === undefined ? { model } : { model, reasoning: z.enum(REASONING_LEVELS).parse(thinking) }),
+)
 
 const defaultDreamModels = (): RubatoMemoryDreamModel[] => DEFAULT_DREAM_MODELS.map((rung) => ({ ...rung }))
 
@@ -91,6 +91,8 @@ export const RubatoMemoryDreamSchema = z.preprocess(
   z.object({
     // Models the dream child runs on, in fallback order.
     models: z.array(RubatoMemoryDreamModelSchema).default(defaultDreamModels),
+    // The version on which Settings saved this explicit ladder, not an opt-out from future notices.
+    models_defaults_version: z.number().int().min(1).optional(),
     // Optional model ladders for skill proposal Stage 1 (find) and Stage 2 (draft).
     // When omitted, both stages fall back to `models` in order.
     skill_triage_models: z.array(RubatoMemoryDreamModelSchema).optional(),
@@ -105,6 +107,7 @@ export const RubatoMemoryDreamLayerSchema = z.preprocess(
   dropLegacyDreamKeys,
   z.object({
     models: z.array(RubatoMemoryDreamModelSchema).optional(),
+    models_defaults_version: z.number().int().min(1).optional(),
     skill_triage_models: z.array(RubatoMemoryDreamModelSchema).optional(),
     skill_draft_models: z.array(RubatoMemoryDreamModelSchema).optional(),
     stores: z.record(z.string(), RubatoMemoryDreamStoreSchema.partial()).optional(),

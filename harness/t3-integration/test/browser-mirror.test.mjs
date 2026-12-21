@@ -17,6 +17,20 @@ const MARKER = "RUBATO_MIRROR_JSON:";
 const TINY_PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
 
+test("the fresh mirror picks ego without opening the app for idle worker-only polling", async (t) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "rubato-ego-mirror-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const svc = createBrowserMirrorService({
+    platform: "darwin", env: { HOME: home },
+    execFile: async () => assert.fail("an idle worker-only poll must not start the browser"),
+  });
+  t.after(() => svc.dispose());
+  assert.equal(svc.getStatus().effectiveBackend, "ego");
+  const frame = await svc.captureFrame({ workerOnly: true, force: true });
+  assert.equal(frame.empty, true);
+  assert.equal(frame.backend, "ego");
+});
+
 test("parseMarkedJson extracts JSON even with noisy stdout lines", () => {
   const out = "warning: something\n" + MARKER + '{"ok":true,"url":"https://example.com"}\ntrailer';
   assert.deepEqual(parseMarkedJson(out), { ok: true, url: "https://example.com" });
@@ -216,7 +230,7 @@ test("recording captures frames and encodes mp4 via ffmpeg", async () => {
   });
 
   try {
-    const started = await svc.startRecording({ backend: "ego" });
+    const started = await svc.startRecording({ backend: "ego", workerOnly: false });
     assert.equal(started.ok, true);
     // Capture a second frame explicitly so frameCount >= 2 deterministically
     await svc.captureFrame({ backend: "ego", force: true });

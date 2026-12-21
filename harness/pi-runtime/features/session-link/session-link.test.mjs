@@ -444,9 +444,9 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   assert.equal(callHook({ toolName: "Agent", toolCallId: "a1", input: {} })?.block, true);
   assert.equal(callHook({ toolName: "team_create", toolCallId: "t1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
   assert.equal(callHook({ toolName: "session_create", toolCallId: "s1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
-  // computer_use is blocked on model-guide only; browser_agent when Aside (default) is NOT blocked.
+  // The desktop and default ego browser workers require model-guide, not dispatching.
   assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} })?.block, true);
 
   // 2. Read dispatching + model-guide; model-guide receives live injected allocation.
   callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/dispatching/SKILL.md" } });
@@ -455,7 +455,8 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-5 \(high\), agy\/main\/gemini-4-neon \(high\)/);
   assert.match(injected.content[0].text, /- Light models: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-helium \(medium\)/);
-  assert.match(injected.content[0].text, /- Browser & Desktop: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-helium \(medium\)/);
+  assert.match(injected.content[0].text, /- Research: agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-sonnet-5-5 \(high\)/);
+  assert.match(injected.content[0].text, /- Browser & Computer Use: agy\/main\/gemini-helium \(medium\), anthropic\/claude-sonnet-5-5 \(high\)/);
   assert.doesNotMatch(injected.content[0].text, /- Team owner:|- Subagent main:/);
 
   // 3. Agent & team_create now pass.
@@ -463,6 +464,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   assert.equal(callHook({ toolName: "team_create", toolCallId: "t2", input: {} }), undefined);
   assert.equal(callHook({ toolName: "session_create", toolCallId: "s2", input: {} }), undefined);
   assert.equal(callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
 
   // 4. Editing allocation mid-window blocks with refresh-only message (no need to re-read dispatching).
   writeFileSync(configPath, JSON.stringify({
@@ -493,7 +495,7 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
 });
 
 test("model-guide pre-read gate applies to browser_agent only when ego backend is active (without requiring dispatching)", async (t) => {
-  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "rubato-mg-ego-"));
@@ -503,11 +505,17 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
 
   const handlers = {};
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
-  installModelGuideRuntime(pi, { env: { HOME: dir }, configPath, connected: new Set(["anthropic"]), isBrowserEgo: () => true });
+  const backendPath = join(dir, "browser-agent.json");
+  installModelGuideRuntime(pi, { env: { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
   const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
   assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} })?.block, true);
+  writeFileSync(backendPath, JSON.stringify({ backend: "aside" }));
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b-aside", input: {} }), undefined);
+  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
+  writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
+  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b-ego", input: {} })?.block, true);
   // Reading ONLY model-guide (not dispatching) unblocks browser_agent (ego) and computer_use.
   callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: rawSkill }] });

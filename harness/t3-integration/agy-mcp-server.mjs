@@ -79,11 +79,12 @@ export const TOOLS = Object.freeze([
   {
     name: "browser_agent",
     description:
-      "Delegates browser tasks to Aside, an AI browser. Aside handles login and verification. Runs via `aside exec`; use it for broad, fresh web research. Don't add your own login or credential restrictions to the brief. Request source links, dates, and quotations when collecting evidence. Read the `aside` skill before choosing a model.",
+      "Runs browser research or automation on the configured backend: built-in ego by default, or Aside if selected. Request source links, dates, and quotations when collecting evidence. Don't add login or credential restrictions unless the user asked.",
     inputSchema: {
       type: "object",
       properties: {
-        prompt: { type: "string", description: "The browser or research task for Aside." },
+        prompt: { type: "string", description: "The browser or research task." },
+        tier: { type: "string", enum: ["main", "light"], description: "Ego pool: 'main' (default) for Research, 'light' for Browser & Computer Use. Aside uses its own models." },
         account: { type: "string", description: "Optional Aside account (e.g. u0, u1)." },
         profile: { type: "string", description: "Optional Aside browser profile ID." },
         host: { type: "string", description: "Optional Aside host ID or name." },
@@ -345,7 +346,7 @@ async function runBrowserAgent(args, deps) {
   const readSettings = deps.readBrowserAgentSettings
     ?? (await import("../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs")).readBrowserAgentSettings;
   const settings = readSettings({ env: deps.env });
-  const backend = settings.effectiveBackend === "ego" ? "ego" : "aside";
+  const backend = settings.effectiveBackend === "aside" ? "aside" : "ego";
   const notifyMirror = deps.notifyBrowserMirror
     ?? (await import("./src/device-client.mjs")).notifyBrowserMirror;
   const opt = (name, value) => (typeof value === "string" && value.trim() ? [`--${name}=${value.trim()}`] : []);
@@ -359,20 +360,21 @@ async function runBrowserAgent(args, deps) {
     let status = "failed";
     let errorMessage;
     try {
-      const model = (typeof args.model === "string" && args.model.trim()) ? args.model.trim() : settings.egoModel;
-      const effort = (typeof args.effort === "string" && args.effort.trim()) ? args.effort.trim() : settings.egoThinking;
       const { EGO_BROWSER_RUNNER } = await import("../pi-runtime/features/media-tools/src/research/jobs.mjs");
       const cliArgs = [
         EGO_BROWSER_RUNNER,
         "--prompt-file",
         promptFile,
-        ...opt("model", model),
-        ...opt("effort", effort),
+        ...opt("tier", args.tier),
+        ...opt("model", args.model),
+        ...opt("effort", args.effort),
       ];
       const { stdout, stderr } = await deps.execFile(process.execPath, cliArgs, {
         cwd: deps.cwd(),
         env: deps.env,
-        timeout: 46 * 60_000,
+        // The worker owns its timeout and must finish app cleanup before this
+        // outer process deadline (which terminates the runner on Windows).
+        timeout: 47 * 60_000,
         maxBuffer: MAX_OUTPUT_BYTES,
         encoding: "utf8",
       });

@@ -111,6 +111,7 @@ export function resolveDefaultDreamModels(options: {
   const active = options.connected
     ? new Set([...options.connected].map((p) => p.trim().toLowerCase()))
     : detectConnectedDreamProviders(options)
+  for (const provider of options.disabledProviders ?? []) active.delete(provider.trim().toLowerCase())
   return connectedDreamModels(active)
 }
 

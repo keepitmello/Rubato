@@ -102,12 +102,8 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
     { model: "agy/main/gemini-4-neon", effort: "high" },
     { model: "openai-codex/gpt-6.3-astra", effort: "high" },
   ]);
-  assert.deepEqual(adopted.allocation.seats.workerMain.models, [
-    { model: "anthropic/claude-sonnet-5-5", effort: "high" },
-    { model: "agy/main/gemini-helium", effort: "medium" },
-    { model: "openai-codex/gpt-6.1-terra", effort: "high" },
-  ]);
-  assert.equal(adopted.allocation.seats.workerLight, null);
+  assert.deepEqual(adopted.allocation.seats.workerMain, adopted.defaults.seats.workerMain);
+  assert.deepEqual(adopted.allocation.seats.workerLight, adopted.defaults.seats.workerLight);
 });
 
 test("RubatoModelsPage and RubatoOnboardingPage use ProviderModelPicker + TraitsPicker for default model and show computer-use auto model name", () => {

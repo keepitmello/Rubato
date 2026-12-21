@@ -40,6 +40,8 @@ import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
 import { apiRoute as msearchApiRoute, readCodexCredential, readEnvFile as readMsearchEnvFile } from '../../../msearch/src/ai.mjs';
 import { loadConfig as loadMsearchConfig, VALID_SEARCH_ROUTES } from '../../../msearch/src/config.mjs';
 import { rerankEnabled as msearchRerankEnabled } from '../../../msearch/src/rerank.mjs';
+import { DEFAULTS_VERSION } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
+import { DREAM_MODELS_VERSION_KEY, dreamModelsPath, readUserDreamConfig, userDreamLayers } from './dream-config.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -239,7 +241,8 @@ export function createMemoryService(options = {}) {
   async function status() {
     const [cliStatus, { text }] = await Promise.all([shared('dream-status', () => cli(['--json'], 120_000)), readConfigText()]);
     const config = parseConfig(text);
-    const dream = config.memory?.dream ?? {};
+    const layers = userDreamLayers(config, env);
+    const dream = layers.findLast(({ value }) => value?.memory?.dream?.models !== undefined)?.value.memory.dream;
     const stores = await Promise.all((cliStatus.stores ?? []).map(async (entry) => ({
       ...entry,
       running: STORE_NAME.test(entry.store) ? await runningState(entry.store) : null,
@@ -515,7 +518,15 @@ export function createMemoryService(options = {}) {
   async function setConfig(input) {
     const edits = [];
     let savedApiKey;
-    if (input.models !== undefined) edits.push([['memory', 'dream', 'models'], ladderInput(input.models)]);
+    if (input.models !== undefined) {
+      const models = ladderInput(input.models);
+      // Read the selected user layer rather than hiding an edit behind a profile override.
+      let document;
+      try { document = readUserDreamConfig(env); }
+      catch { throw new MemoryRequestError(409, 'config-parse', 'Rubato configuration is invalid or unreadable. Fix it before saving here.'); }
+      const keys = dreamModelsPath(document.layers);
+      edits.push([keys, models], [[...keys.slice(0, -1), DREAM_MODELS_VERSION_KEY], DEFAULTS_VERSION]);
+    }
     if (input.skillTriageModels === null) edits.push([['memory', 'dream', 'skill_triage_models'], undefined]);
     else if (input.skillTriageModels !== undefined) edits.push([['memory', 'dream', 'skill_triage_models'], ladderInput(input.skillTriageModels, 'Skill finder')]);
     if (input.skillDraftModels === null) edits.push([['memory', 'dream', 'skill_draft_models'], undefined]);
@@ -1114,7 +1125,8 @@ export function createMemoryService(options = {}) {
 
   // The dream's ladder, as the user set it (memory.dream.models), else what the CLI resolves.
   async function memoryLadder() {
-    const configured = parseConfig((await readConfigText()).text)?.memory?.dream?.models;
+    const layers = userDreamLayers(parseConfig((await readConfigText()).text), env);
+    const configured = layers.findLast(({ value }) => value?.memory?.dream?.models !== undefined)?.value.memory.dream.models;
     const rungs = (Array.isArray(configured) ? configured : []).map((entry) => (typeof entry === 'string' ? { model: entry } : entry))
       .filter((entry) => typeof entry?.model === 'string' && MODEL_ID.test(entry.model))
       .map((entry) => ({ model: entry.model, reasoning: REASONING.has(entry.reasoning) ? entry.reasoning : null }));

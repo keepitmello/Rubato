@@ -8,7 +8,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { saveWorkerResult, watchWorkerStop, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
+import { acquireEgoApp } from "./ego-app-lifetime.mjs";
+import { requestWorkerStop, saveWorkerResult, watchWorkerStop, workerError, workerFiles, workerProgress, workerProcessCleanup } from "./worker-control.mjs";
 import {
 	DEFAULT_BROWSER_TIER,
 	DEFAULT_EGO_THINKING,
@@ -50,7 +51,7 @@ export const EGO_WORKER_SYSTEM_PROMPT = [
 	"- When raw tables, long excerpts, or multi-page comparisons would bloat the reply, write them to a local file and include its path in the card.",
 ].join("\n");
 
-export function buildEgoWorkerSystemPrompt(now = new Date()) {
+export function buildEgoWorkerSystemPrompt(now = new Date(), taskSpaceName) {
 	const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 	const localDate = now.toLocaleString("en-CA", {
 		timeZone: tz,
@@ -61,7 +62,8 @@ export function buildEgoWorkerSystemPrompt(now = new Date()) {
 		minute: "2-digit",
 		hour12: false,
 	});
-	return `${EGO_WORKER_SYSTEM_PROMPT}\n\n## Current time\n- Local date/time: ${localDate} (${tz})`;
+	const space = taskSpaceName ? `\n\nUse ${JSON.stringify(taskSpaceName)} as the name when creating this worker's TaskSpace.` : "";
+	return `${EGO_WORKER_SYSTEM_PROMPT}${space}\n\n## Current time\n- Local date/time: ${localDate} (${tz})`;
 }
 
 export function resolvePiCliPath(env = process.env) {
@@ -151,7 +153,7 @@ function parseCliArgs(argv) {
 		sessionFile: "",
 		agySessionId: "",
 		tier: DEFAULT_BROWSER_TIER,
-		effort: DEFAULT_EGO_THINKING,
+		effort: "",
 		timeoutMs: DEFAULT_TIMEOUT_MS,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
@@ -202,6 +204,7 @@ function runPiEgoAttempt({
 	prompt,
 	timeoutMs,
 	progress,
+	systemPrompt,
 }) {
 	return new Promise((resolveAttempt) => {
 		const providerOverlay = resolveRubatoProviderOverlayPath();
@@ -214,7 +217,7 @@ function runPiEgoAttempt({
 			...(sessionFile ? ["--session", sessionFile] : ["--no-session"]),
 			"--tools", "bash,read",
 			"--thinking", thinking,
-			"--system-prompt", buildEgoWorkerSystemPrompt(),
+			"--system-prompt", systemPrompt,
 			"--model", model,
 			"--mode", "json",
 			"--print", prompt,
@@ -308,7 +311,7 @@ function runPiEgoAttempt({
 	});
 }
 
-async function main() {
+export async function runEgoBrowserWorker({ acquireApp = acquireEgoApp } = {}) {
 	const opts = parseCliArgs(process.argv.slice(2));
 	const tier = normalizeBrowserTier(opts.tier, DEFAULT_BROWSER_TIER);
 	const explicitEffort = typeof opts.effort === "string" && opts.effort.trim()
@@ -373,47 +376,84 @@ async function main() {
 	}
 	const progress = dir ? workerProgress(dir) : () => {};
 	const piCli = resolvePiCliPath();
-	const outcome = await runWorkerWithFailover({
-		candidates,
-		dir,
-		runCandidate: async (candidateModel, _idx, entry) => {
-			const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_EGO_THINKING);
-			if (isAgyModel(candidateModel)) {
-				const res = await runAgyWorker({
-					prompt,
-					systemPrompt: buildEgoWorkerSystemPrompt(),
+	const deadline = Date.now() + opts.timeoutMs;
+	let lease;
+	let outcome;
+	let stopped = false;
+	const requestStop = () => {
+		stopped = true;
+		if (dir && existsSync(dir)) requestWorkerStop(dir);
+	};
+	process.on("SIGTERM", requestStop);
+	process.on("SIGINT", requestStop);
+	try {
+		lease = await acquireApp({ env: workerEnv });
+		const systemPrompt = buildEgoWorkerSystemPrompt(new Date(), lease.space);
+		outcome = await runWorkerWithFailover({
+			candidates,
+			dir,
+			runCandidate: async (candidateModel, _idx, entry) => {
+				if (stopped || (dir && existsSync(workerFiles(dir).stop))) {
+					return { ok: false, stopped: true, error: "Browser worker stopped." };
+				}
+				const timeoutMs = deadline - Date.now();
+				if (timeoutMs <= 0) return { ok: false, timedOut: true, error: "ego browser worker timed out." };
+				const candidateThinking = normalizeThinkingLevel(entry?.effort ?? explicitEffort, DEFAULT_EGO_THINKING);
+				if (isAgyModel(candidateModel)) {
+					const res = await runAgyWorker({
+						prompt: opts.agySessionId
+							? `Use ${JSON.stringify(lease.space)} if you need to create the browser TaskSpace for this run.\n\n${prompt}`
+							: prompt,
+						systemPrompt,
+						model: candidateModel,
+						effort: candidateThinking,
+						cwd: process.cwd(),
+						env: workerEnv,
+						timeoutMs,
+						resumeSessionId: opts.agySessionId,
+						onProgress: progress,
+						watchStop: dir ? (cb) => watchWorkerStop(dir, cb) : undefined,
+					});
+					return {
+						...res,
+						effortSetting: res.effortSetting ?? candidateThinking,
+						...(res.sessionId ? { agySessionId: res.sessionId } : {}),
+					};
+				}
+				if (!piCli) {
+					return { ok: false, turns: 0, error: "Could not locate @earendil-works/pi-coding-agent CLI to run the ego browser worker." };
+				}
+				const res = await runPiEgoAttempt({
+					piCli,
+					workerEnv,
+					dir,
+					sessionFile,
+					thinking: candidateThinking,
 					model: candidateModel,
-					effort: candidateThinking,
-					cwd: process.cwd(),
-					env: workerEnv,
-					timeoutMs: opts.timeoutMs,
-					resumeSessionId: opts.agySessionId,
-					onProgress: progress,
-					watchStop: dir ? (cb) => watchWorkerStop(dir, cb) : undefined,
+					prompt,
+					timeoutMs,
+					progress,
+					systemPrompt,
 				});
-				return {
-					...res,
-					effortSetting: res.effortSetting ?? candidateThinking,
-					...(res.sessionId ? { agySessionId: res.sessionId } : {}),
-				};
-			}
-			if (!piCli) {
-				return { ok: false, turns: 0, error: "Could not locate @earendil-works/pi-coding-agent CLI to run the ego browser worker." };
-			}
-			const res = await runPiEgoAttempt({
-				piCli,
-				workerEnv,
-				dir,
-				sessionFile,
-				thinking: candidateThinking,
-				model: candidateModel,
-				prompt,
-				timeoutMs: opts.timeoutMs,
-				progress,
-			});
-			return { ...res, effortSetting: candidateThinking };
-		},
-	});
+				return { ...res, effortSetting: candidateThinking };
+			},
+		});
+	} catch (error) {
+		outcome = { ok: false, error: workerError(error, prompt) };
+	} finally {
+		try {
+			const keepBrowser = outcome?.stopped && dir && existsSync(workerFiles(dir).stop)
+				&& readFileSync(workerFiles(dir).stop, "utf8") === "keep-browser";
+			await lease?.release({ preserveApp: keepBrowser || outcome?.shutdownConfirmed === false });
+		}
+		catch (error) {
+			const cleanupError = `Ego app cleanup was not confirmed: ${workerError(error, prompt)}`;
+			process.stderr.write(`${cleanupError}\n`);
+			outcome = { ...outcome, shutdownConfirmed: false, cleanupError };
+		}
+		process.off("SIGTERM", requestStop);
+		process.off("SIGINT", requestStop);
+	}
 
 	const shutdown = outcome.shutdownConfirmed === false ? { shutdownConfirmed: false, cleanupError: outcome.cleanupError } : {};
 	if (outcome.ok) {
@@ -438,6 +478,7 @@ async function main() {
 		model: outcome.model,
 		turns: outcome.turns,
 		usage: outcome.usage,
+		...(outcome.timedOut ? { timedOut: true } : {}),
 		...(outcome.stopped ? { stopped: true } : {}),
 		...(outcome.attemptedModels ? { attemptedModels: outcome.attemptedModels } : {}),
 		...(outcome.partialSteps ? { partialSteps: outcome.partialSteps } : {}),
@@ -446,5 +487,5 @@ async function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main();
+	runEgoBrowserWorker();
 }

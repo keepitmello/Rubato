@@ -24,17 +24,21 @@ function makeTmpDir(t) {
 	return dir;
 }
 
-test("browser-agent config defaults to aside on both macOS and Windows", (t) => {
+test("browser-agent config defaults to ego with no setting on macOS and Windows", (t) => {
 	const dir = makeTmpDir(t);
 	const configPath = join(dir, "browser-agent.json");
-
-	const mac = readBrowserAgentSettings({ configPath, platform: "darwin" });
-	assert.equal(mac.effectiveBackend, "aside");
-	assert.equal(mac.asideSupported, true);
-
-	const win = readBrowserAgentSettings({ configPath, platform: "win32" });
-	assert.equal(win.effectiveBackend, "aside");
-	assert.equal(win.asideSupported, true);
+	for (const platform of ["darwin", "win32"]) {
+		const options = { configPath, platform };
+		const fresh = readBrowserAgentSettings(options);
+		assert.equal(fresh.effectiveBackend, "ego");
+		assert.equal(fresh.savedBackend, null);
+		assert.equal(fresh.asideSupported, true);
+		assert.equal(writeBrowserAgentSettings({ backend: "aside" }, options).effectiveBackend, "aside");
+		assert.equal(writeBrowserAgentSettings({}, options).savedBackend, "aside");
+		const reset = writeBrowserAgentSettings({ backend: null }, options);
+		assert.equal(reset.savedBackend, null);
+		assert.equal(reset.effectiveBackend, "ego");
+	}
 });
 
 test("inactiveBrowserCommand allows ego-browser inside an active ego worker even when aside is selected", (t) => {

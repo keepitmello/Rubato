@@ -97,7 +97,7 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
 		/^- browser_agent — Run a web research or browser automation task asynchronously on the configured browser backend/m,
 	);
-	assert.match(browserMatches[0].doc.description, /Choose 'tier' \('main' default, or 'light'/);
+	assert.match(browserMatches[0].doc.description, /omit 'tier' for Research or choose 'light' for quick lookups and browser automation/);
 	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
 	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);
@@ -167,6 +167,20 @@ test("stop uses only local, verified receipts, even after reopening a conversati
 	assert.equal((await jobs.stop(id)).status, "stopped");
 	jobs.close();
 	await assert.rejects(jobs.stop(id), /belongs to this conversation/);
+});
+
+test("stopping an ego worker for CLI takeover leaves its browser open", async (t) => {
+	const { transcript, jobHarness } = fixture(t);
+	const jobs = jobHarness();
+	const id = "browser-takeover";
+	const dir = join(researchArtifacts(transcript), id);
+	mkdirSync(dir, { recursive: true });
+	put(join(dir, "job.json"), { id, dir, name: BROWSER_AGENT, backend: "ego" });
+	jobs.open(transcript, () => {});
+	const stopping = jobs.stop(id);
+	assert.equal(readFileSync(workerFiles(dir).stop, "utf8"), "keep-browser");
+	saveWorkerResult(dir, { stopped: true });
+	assert.equal((await stopping).status, "stopped");
 });
 
 test("recovered ego stops preserve exit evidence when only runner stdout survives", async (t) => {

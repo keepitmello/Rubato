@@ -73,7 +73,7 @@ export function asideSupportedOnPlatform(platform = process.platform) {
 
 export function defaultBackendForPlatform(platform = process.platform) {
 	void platform;
-	return "aside";
+	return "ego";
 }
 
 export function asideCliSearchDirs({ platform = process.platform, env = process.env } = {}) {
@@ -163,10 +163,10 @@ export function writeBrowserAgentSettings(patch, {
 	const resolvedPath = configPath ?? browserAgentConfigPath(env);
 	const current = readBrowserAgentSettings({ configPath: resolvedPath, platform, env });
 
-	let nextBackend = current.effectiveBackend;
+	let nextBackend = current.savedBackend;
 	if (patch.backend !== undefined) {
 		if (patch.backend === null || patch.backend === "") {
-			nextBackend = current.defaultBackend;
+			nextBackend = null;
 		} else if (typeof patch.backend === "string" && VALID_BACKENDS.includes(patch.backend)) {
 			nextBackend = patch.backend;
 		} else {
@@ -174,9 +174,7 @@ export function writeBrowserAgentSettings(patch, {
 		}
 	}
 
-	const payload = {
-		backend: nextBackend,
-	};
+	const payload = nextBackend ? { backend: nextBackend } : {};
 
 	mkdirSync(dirname(resolvedPath), { recursive: true, mode: 0o700 });
 	const tmpPath = `${resolvedPath}.${randomUUID()}.tmp`;

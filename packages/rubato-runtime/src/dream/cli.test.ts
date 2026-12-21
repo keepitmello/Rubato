@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { dreamLadder, resolveDefaultDreamModels } from "./ladder"
+import { DEFAULT_DREAM_MODELS } from "@rubato/config-core"
+import { DEFAULT_DREAM_CANDIDATES, dreamLadder, resolveDefaultDreamModels } from "./ladder"
 
 const dirs: string[] = []
 afterEach(() => {
@@ -55,13 +56,14 @@ describe("rubato dream --json status", () => {
   })
   test("#given no dream models in the config #when status is read #then the default ladder is reported as models", () => {
     expect(dreamStatus(undefined)).toEqual({
-      models: [
-        { model: "b-ai/deepseek-v4.1-flash", thinking: "medium" },
-        { model: "xai/grok-4.7", thinking: "medium" },
-        { model: "anthropic/claude-haiku-5-5", thinking: "off" },
-      ],
+      models: dreamLadder(DEFAULT_DREAM_MODELS),
       stores: [],
     })
+  })
+
+  test("an empty Dream ladder also follows defaults with no connected providers", () => {
+    const config = JSON.stringify({ memory: { dream: { models: [] } } })
+    expect(dreamStatus(config)).toEqual(dreamStatus(undefined))
   })
 
   test("#given memory.dream.models in the user config #when status is read #then that ladder is reported in order", () => {
@@ -302,10 +304,7 @@ describe("resolveDefaultDreamModels and connected-only dream defaults", () => {
         }))
       },
     ) as { models: { model: string; thinking?: string }[] }
-    expect(status.models).toEqual([
-      { model: "xai/grok-4.7", thinking: "medium" },
-      { model: "openai-codex/gpt-6.2-sol", thinking: "medium" },
-    ])
+    expect(status.models).toEqual(resolveDefaultDreamModels({ connected: new Set(["openai-codex", "xai"]) }))
     expect(status.models.some((m) => m.model.startsWith("b-ai/"))).toBe(false)
     expect(status.models.some((m) => m.model.startsWith("anthropic/"))).toBe(false)
   })
@@ -317,5 +316,36 @@ describe("resolveDefaultDreamModels and connected-only dream defaults", () => {
     expect(resolveDefaultDreamModels({ connected: new Set(["cursor"]) })).toEqual([
       { model: "cursor/grok-4.7", thinking: "low" },
     ])
+  })
+
+  test("connected defaults honor subscription-first Dream priority and each approved effort", () => {
+    const connected = new Set(DEFAULT_DREAM_CANDIDATES.map((candidate) => candidate.provider))
+    const ladder = resolveDefaultDreamModels({ connected })
+    expect(ladder.map(({ model }) => model.split("/")[0])).toEqual([
+      "openai-codex", "agy", "anthropic", "b-ai", "opengateway", "xai", "google", "google-vertex", "opencode", "nanogpt",
+    ])
+    expect(ladder.map(({ thinking }) => thinking)).toEqual(["medium", "medium", "off", "medium", "low", "medium", "medium", "medium", undefined, "low"])
+  })
+
+  test("the fallback ladder does not reintroduce disabled providers", () => {
+    const status = dreamStatus(JSON.stringify({ providers: { disabled: ["openai-codex", "agy"] } })) as { models: { model: string }[] }
+    expect(status.models.map(({ model }) => model)).toEqual(
+      DEFAULT_DREAM_MODELS.map(({ model }) => model).filter((model) => !/^(openai-codex|agy)\//.test(model)),
+    )
+  })
+
+  test("a Senpi model override runs in its stated order even with connected defaults", () => {
+    const override = ["google/gemini-4-hydrogen", "openai-codex/gpt-6.2-sol"]
+    const status = dreamStatus(
+      JSON.stringify({ "[senpi]": { memory: { dream: { models: override } } } }),
+      [],
+      (home) => {
+        mkdirSync(join(home, ".rubato-pi", "agent"), { recursive: true })
+        writeFileSync(join(home, ".rubato-pi", "agent", "auth.json"), JSON.stringify({
+          "openai-codex": { type: "oauth", access: "oa" },
+        }))
+      },
+    ) as { models: { model: string; thinking?: string }[] }
+    expect(status.models).toEqual(dreamLadder(override))
   })
 })

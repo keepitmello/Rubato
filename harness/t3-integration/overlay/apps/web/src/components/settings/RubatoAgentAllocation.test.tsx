@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("AgentAllocationView", () => {
-  it("renders notes first, 3 unordered model pools without role rows/labels/toggles, and Rubato recommended Apply", () => {
+  it("renders notes first, four model pools without per-role rows, and Rubato recommended Apply", () => {
     const onSave = vi.fn();
     const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
@@ -182,6 +182,7 @@ describe("AgentAllocationView", () => {
       version: 2,
       acknowledgedVersion: 1,
       summary: "Main now uses GPT 6.3 Astra (medium); Light uses GPT 6.3 Astra (low).",
+      targets: { dream: true, allocation: false },
     };
 
     const { container, unmount } = renderView({
@@ -196,6 +197,7 @@ describe("AgentAllocationView", () => {
 
     expect(container.textContent).toContain("New recommended defaults available");
     expect(container.textContent).toContain(defaultsUpdate.summary);
+    expect(container.textContent).toContain("Adopting resets your Memory Dream models. Your other settings stay.");
 
     const adoptBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
       btn.textContent?.includes("Use recommended defaults"),
@@ -215,7 +217,7 @@ describe("AgentAllocationView", () => {
     unmount();
   });
 
-  it("shows unified Browser & Computer use group with live environment captions and hides it when Aside + unsupported", () => {
+  it("shows both worker pools with their own model and role description", () => {
     const defaults: Allocation = {
       ...EMPTY_ALLOCATION,
       seats: {
@@ -223,42 +225,26 @@ describe("AgentAllocationView", () => {
         workerMain: {
           models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
         },
+        workerLight: {
+          models: [{ model: "openai-codex/gpt-6.2-sol", effort: "medium" }],
+        },
       },
     };
 
-    const egoSupported = renderView({
+    const { container, unmount } = renderView({
       stored: EMPTY_ALLOCATION,
       defaults,
-      models: MODELS,
+      models: [...MODELS, { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" }],
       onSave: vi.fn(),
-      browserBackend: "ego",
-      computerUseSupported: true,
     });
-    expect(egoSupported.container.textContent).toContain("Browser & Desktop");
-    expect(egoSupported.container.textContent).toContain("When controlling the browser or desktop apps");
-    egoSupported.unmount();
-
-    const asideSupported = renderView({
-      stored: EMPTY_ALLOCATION,
-      defaults,
-      models: MODELS,
-      onSave: vi.fn(),
-      browserBackend: "aside",
-      computerUseSupported: true,
-    });
-    expect(asideSupported.container.textContent).toContain("Desktop apps (Aside uses its own browser models)");
-    asideSupported.unmount();
-
-    const asideUnsupported = renderView({
-      stored: EMPTY_ALLOCATION,
-      defaults,
-      models: MODELS,
-      onSave: vi.fn(),
-      browserBackend: "aside",
-      computerUseSupported: false,
-    });
-    expect(asideUnsupported.container.textContent).not.toContain("Browser & Desktop");
-    asideUnsupported.unmount();
+    const rows = [...container.querySelectorAll("button")].map((button) => button.textContent ?? "");
+    const research = rows.find((text) => text.includes("Multi-site research and synthesis"));
+    const desktop = rows.find((text) => text.includes("plus desktop app control"));
+    expect(research).toContain("Research");
+    expect(research).toContain("Claude Opus 5.5");
+    expect(desktop).toContain("Browser & Computer Use");
+    expect(desktop).toContain("GPT-6.2 Sol");
+    unmount();
   });
 });
 
@@ -274,14 +260,14 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
     { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
     { slug: "agy/main/gemini-4-neon", name: "Gemini 4 Neon" },
     { slug: "agy/main/gemini-4-carbon", name: "Gemini 4 Carbon" },
+    { slug: "agy/main/gemini-helium", name: "Gemini Helium" },
     { slug: "agy/main/gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
     { slug: "opengateway/deepseek/deepseek-v4.1-flash-eco", name: "DeepSeek V4.1-Flash" },
     { slug: "xai/grok-4.7", name: "Grok 4.7" },
     { slug: "nanogpt/z-ai/glm-5.3-uncensored", name: "GLM-5.3" },
   ];
 
-  it("renders all 14 verified 2026-12-15 models with Intelligence (AA), OSWorld, Speed, and Price columns", () => {
-    expect(MODEL_BENCHMARKS.length).toBe(14);
+  it("renders all benchmark models with Intelligence (AA), OSWorld, Speed, and Price columns", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -290,7 +276,7 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
     });
 
     const rows = container.querySelectorAll("tbody tr");
-    expect(rows.length).toBe(14);
+    expect(rows.length).toBe(MODEL_BENCHMARKS.length);
     expect(container.textContent).toContain("Model benchmarks (2026-12-15)");
     expect(container.textContent).toContain("Intelligence (AA)");
     expect(container.textContent).toContain("OSWorld");

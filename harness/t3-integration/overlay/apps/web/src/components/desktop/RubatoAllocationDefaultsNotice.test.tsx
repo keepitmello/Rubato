@@ -26,7 +26,8 @@ vi.mock("../../state/session", async () => {
     usePreparedConnection: () => Option.some({ baseUrl: "http://127.0.0.1:3773" }),
   };
 });
-vi.mock("../../state/rubatoAgentAllocation", () => ({
+vi.mock("../../state/rubatoAgentAllocation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../state/rubatoAgentAllocation")>(),
   rubatoAgentAllocation: {
     status: (...args: unknown[]) => fake.status(...args),
     adoptDefaults: (...args: unknown[]) => fake.adoptDefaults(...args),

@@ -1,4 +1,4 @@
-// Settings > Browser: Aside by default, ego (lite) on request.
+// Settings > Browser: ego (lite) by default, Aside on request.
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -134,7 +134,7 @@ export function RubatoBrowserAgentSettingsSection({
       {activeBackend === "ego" ? (
         <SettingsRow
           title="Models"
-          description="Browser & Computer use (Main / Light) models are managed in Settings › Models."
+          description="Set the Research and Browser & Computer Use pools in Settings › Models."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>
               Open Models

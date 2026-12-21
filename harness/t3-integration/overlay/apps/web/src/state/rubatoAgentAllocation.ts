@@ -46,11 +46,18 @@ export interface Allocation {
 }
 
 export interface DefaultsUpdateInfo {
-  /** True iff the user has customized seats and hasn't acknowledged the current upstream defaults version. */
+  /** True when a saved allocation or Dream model ladder can adopt newer recommendations. */
   readonly available: boolean;
   readonly version: number;
   readonly acknowledgedVersion: number | null;
   readonly summary: string;
+  readonly targets?: { readonly allocation: boolean; readonly dream: boolean };
+}
+
+export function defaultsUpdateImpact({ targets }: DefaultsUpdateInfo): string {
+  if (!targets?.dream) return "Adopting resets your model pools. Your rules and notes stay.";
+  if (!targets.allocation) return "Adopting resets your Memory Dream models. Your other settings stay.";
+  return "Adopting resets your model pools and Memory Dream models. Your rules and notes stay.";
 }
 
 export interface AgentAllocationStatus {

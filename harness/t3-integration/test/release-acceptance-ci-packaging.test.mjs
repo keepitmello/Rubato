@@ -515,6 +515,28 @@ test('Settings › About in a packaged app shows the release from bundle.json an
   assert.equal(existsSync(ran), false, 'a packaged app restarts through the app (drain + relaunch), not the checkout updater (gui-update.sh)');
 });
 
+test('Windows stages a flat release artifact containing both installer and WSL files', (t) => {
+  const windows = workflow().jobs['build-windows'];
+  const stage = stepNamed(windows, /^Stage WSL release assets/);
+  const upload = windows.steps.find((step) => step.with?.name === 'release-windows-x64');
+  const runner = scratch(t, 'rb-accept-release-assets-');
+  const wsl = path.join(runner, 'wsl');
+  const output = path.join(runner, 'release-windows');
+  mkdirSync(wsl);
+  mkdirSync(output);
+  const inputs = { 'wsl-runtime.tar.gz': 'fixture WSL archive', 'wsl-runtime.tar.gz.sha256': 'fixture checksum' };
+  for (const [name, content] of Object.entries(inputs)) writeFileSync(path.join(wsl, name), content);
+
+  const staged = spawnSync('bash', ['-c', stage.run], { encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: runner } });
+  assert.equal(staged.status, 0, staged.stderr);
+  const paths = expand(upload.with.path, { runnerTemp: runner }).trim().split('\n');
+  assert.deepEqual([...new Set(paths.map((entry) => path.dirname(entry)))], [output]);
+  for (const [name, content] of Object.entries(inputs)) {
+    assert.ok(paths.includes(path.join(output, name)));
+    assert.equal(readFileSync(path.join(output, name), 'utf8'), content);
+  }
+});
+
 test('publish-release builds a draft, uploads and verifies every asset, and only then flips it public in one step', () => {
   const publish = workflow().jobs['publish-release'];
   const steps = publish.steps.map((step) => ({ name: step.name ?? '', run: step.run ?? '' }));
