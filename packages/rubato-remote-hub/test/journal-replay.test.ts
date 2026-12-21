@@ -72,7 +72,7 @@ describe("event journal, replay, snapshot, and retention", () => {
     const journal = new EventJournal(journalPath, snapshotPath, HOST_ID, { maxAgeMs: 60_000 })
     await journal.load()
     const [live, dead, recent] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
-      "33333333-3333-4333-8333-333333333333"] as never[]
+      "33333333-3333-4333-8333-333333333333"] as const
     for (const id of [live, dead, recent]) await journal.append(id, "session.changed", { id })
     await journal.drain()
     const old = new Date(Date.now() - 3_600_000)

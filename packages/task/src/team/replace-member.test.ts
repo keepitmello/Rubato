@@ -86,6 +86,7 @@ describe("same-team member recovery", () => {
     h.manager.setStatus(h.input.expectedTaskId, "error")
     const sent = await owner.send("verifier", "Correction C is ready for recheck.")
     // Simulate a crash reservation whose envelope never reached the failed session.
+    if (!("message_id" in sent.details)) throw new Error("expected message_id in send details")
     await reserveMessageForDelivery(h.teamRunId, "verifier", sent.details.message_id, h.config)
 
     const replaced = await replaceTeamMember(h.input, h.deps)

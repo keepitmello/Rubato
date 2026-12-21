@@ -199,7 +199,7 @@ export function livenessContent(details: TeamMemberLivenessDetails): string {
 }
 
 function messageDeliveryKeys(message: Record<string, unknown>): readonly string[] {
-  if (isTeamMemberLivenessMessageType(message.customType)) {
+  if (typeof message.customType === "string" && isTeamMemberLivenessMessageType(message.customType)) {
     const key = readDeliveryKey(message.details)
     return key === undefined ? [] : [key]
   }
