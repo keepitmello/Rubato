@@ -106,6 +106,7 @@ test('only a runner acquisition failure on the newest release retries unassigned
   assert.deepEqual(retry.on.workflow_run.workflows, [wf.name]);
   const job = retry.jobs.retry;
   assert.match(job.if, /workflow_run\.conclusion == 'failure'/);
+  assert.match(job.if, /workflow_run\.conclusion == 'cancelled'/);
   assert.match(job.if, /workflow_run\.run_attempt == 1/);
   assert.match(job.if, /workflow_run\.event == 'push'/);
   assert.match(job.if, /head_repository\.full_name == github\.repository/);
@@ -539,13 +540,17 @@ test('Windows stages a flat release artifact containing both installer and WSL f
 
 test('publish-release builds a draft, uploads and verifies every asset, and only then flips it public in one step', () => {
   const publish = workflow().jobs['publish-release'];
+  const download = publish.steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
+  assert.notEqual(download, -1);
+  assert.notEqual(publish.steps[download].with['merge-multiple'], true, 'downloads must not silently overwrite duplicate names');
   const steps = publish.steps.map((step) => ({ name: step.name ?? '', run: step.run ?? '' }));
   const indexOf = (re) => steps.findIndex((step) => re.test(step.run));
+  const stage = indexOf(/node scripts\/stage-release-assets\.mjs release-downloads release-assets/);
   const create = indexOf(/gh release create[^\n]*--draft|gh release create[\s\S]*?--draft/);
   const upload = indexOf(/gh release upload[\s\S]*--clobber/);
   const verify = steps.findIndex((step) => /latest-mac\.yml/.test(step.run) && /latest\.yml/.test(step.run) && /Rubato\.apk/.test(step.run));
   const publishIdx = indexOf(/gh release edit[^\n]*--draft=false/);
-  assert.ok(create >= 0, 'release is created as a draft');
+  assert.ok(stage > download && create > stage, 'artifacts are staged and validated before creating a draft');
   assert.ok(upload >= create, 'assets are uploaded after the draft exists');
   assert.ok(verify > upload, 'verification runs after upload');
   assert.ok(publishIdx > verify, 'publishing happens only after verification');

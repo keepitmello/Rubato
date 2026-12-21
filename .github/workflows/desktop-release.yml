@@ -107,6 +107,7 @@ jobs:
       - name: Verify overlay registration and harness tests
         shell: bash
         run: |
+          node --test scripts/stage-release-assets.test.mjs
           node --test harness/t3-integration/test/apply.test.mjs
           node --test harness/companion/test/media-retain.test.mjs
 
@@ -997,12 +998,19 @@ jobs:
       - name: Checkout Rubato
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
+          path: release-downloads
           pattern: release-*
-          merge-multiple: true
+
+      - name: Stage release files without name collisions
+        run: node scripts/stage-release-assets.mjs release-downloads release-assets
 
       - name: Create draft release and upload every asset
         id: draft
@@ -1029,12 +1037,8 @@ jobs:
             echo "Reusing existing draft release ${TAG}"
           fi
 
-          shopt -s nullglob
+          shopt -s dotglob
           ASSETS=(release-assets/*)
-          if [[ "${#ASSETS[@]}" -eq 0 ]]; then
-            echo "::error::No release assets were downloaded"
-            exit 1
-          fi
           for attempt in 1 2 3; do
             if gh release upload "${TAG}" "${ASSETS[@]}" --clobber; then
               break
@@ -1097,6 +1101,7 @@ jobs:
             need_name Rubato.json
           fi
           # Every file we collected (including blockmaps) must have landed on the draft.
+          shopt -s dotglob
           for f in release-assets/*; do
             need_name "$(basename "${f}")"
           done
