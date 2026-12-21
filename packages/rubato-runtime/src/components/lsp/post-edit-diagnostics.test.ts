@@ -3,7 +3,12 @@ import type { PostEditDiagnosticsOutcome } from "@rubato/lsp-core/post-edit"
 
 import { FakeExtensionAPI } from "../../../test-support/fake-extension-api"
 import type { ComponentContext } from "../../extension/types"
-import { createLspComponent, createLspPostEditSessionState, handlePostEditDiagnosticsToolResult } from "./index"
+import {
+  createLspComponent,
+  createLspPostEditSessionState,
+  handlePostEditDiagnosticsToolResult,
+  postEditOutcomeFromDaemonResult,
+} from "./index"
 
 interface WidgetCall {
   readonly key: string
@@ -115,10 +120,77 @@ describe("rubato-runtime lsp post-edit diagnostics", () => {
     expect(result?.content?.slice(1)).toEqual([
       { type: "text", text: "\n\nLSP errors detected in src/a.ts, please fix:\ndiagnostic for src/a.ts" },
       { type: "text", text: "\n\nLSP errors detected in src/b.ts, please fix:\ndiagnostic for src/b.ts" },
-      { type: "text", text: "\n\nLSP errors detected in src/c.ts, please fix:\nserver exploded" },
+      { type: "text", text: "\n\nLSP diagnostics unavailable for src/c.ts (LSP error):\nserver exploded" },
       { type: "text", text: "\n\nLSP errors detected in src/d.ts, please fix:\ndiagnostic for src/d.ts" },
       { type: "text", text: "\n\nLSP errors detected in src/f.ts, please fix:\ndiagnostic for src/f.ts" },
     ])
+  })
+
+  it("#given missing server and freshness timeout daemon results #when post-edit diagnostics run #then they are not misreported as source errors", async () => {
+    // given
+    const notInstalledOutcome = postEditOutcomeFromDaemonResult({
+      content: [{ type: "text", text: "LSP server 'pyright' for .py is NOT INSTALLED." }],
+      details: {
+        errorKind: "missing_dependency",
+        availability: { kind: "not_installed", serverId: "pyright" },
+      },
+    })
+    const timeoutOutcome = postEditOutcomeFromDaemonResult({
+      content: [{ type: "text", text: "Timed out waiting for fresh diagnostics for src/slow.ts" }],
+      isError: true,
+      details: { errorKind: "freshness_timeout" },
+    })
+    const genericErrorOutcome = postEditOutcomeFromDaemonResult({
+      content: [{ type: "text", text: "Daemon socket closed" }],
+      isError: true,
+    })
+    const event = {
+      type: "tool_result",
+      toolCallId: "patch-1",
+      toolName: "apply_patch",
+      input: {
+        filePaths: ["src/missing.py", "src/slow.ts", "src/broken.rs", "src/real.ts"],
+      },
+      content: [{ type: "text", text: "Patched files." }],
+      isError: false,
+    }
+
+    // when
+    const result = await handlePostEditDiagnosticsToolResult(
+      event,
+      sessionContext("outcome-session"),
+      async (filePath) => {
+        if (filePath === "src/missing.py") return notInstalledOutcome
+        if (filePath === "src/slow.ts") return timeoutOutcome
+        if (filePath === "src/broken.rs") return genericErrorOutcome
+        return "error[typescript] (2322) at 1:1: type mismatch"
+      },
+      createLspPostEditSessionState(),
+    )
+
+    // then
+    expect(result?.content?.slice(1)).toEqual([
+      {
+        type: "text",
+        text: "\n\nLSP diagnostics unavailable for src/missing.py (language server 'pyright' is not installed):\nLSP server 'pyright' for .py is NOT INSTALLED.",
+      },
+      {
+        type: "text",
+        text: "\n\nLSP diagnostics incomplete for src/slow.ts (timed out waiting for fresh diagnostics):\nTimed out waiting for fresh diagnostics for src/slow.ts",
+      },
+      {
+        type: "text",
+        text: "\n\nLSP diagnostics unavailable for src/broken.rs (LSP error):\nDaemon socket closed",
+      },
+      {
+        type: "text",
+        text: "\n\nLSP errors detected in src/real.ts, please fix:\nerror[typescript] (2322) at 1:1: type mismatch",
+      },
+    ])
+    for (const noticeBlock of result?.content?.slice(1, 4) ?? []) {
+      expect(noticeBlock.text).not.toContain("LSP errors detected")
+      expect(noticeBlock.text).not.toContain("please fix")
+    }
   })
 
   it("#given post-edit sessions #when session events fire #then only that session cache resets or deletes", async () => {

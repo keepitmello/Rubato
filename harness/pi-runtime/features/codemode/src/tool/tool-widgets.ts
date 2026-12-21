@@ -99,7 +99,11 @@ function renderWith<TParams extends TSchema, TDetails, TState>(
 ): string[] | undefined {
 	let preparedArgs: unknown = summary.args;
 	try {
-		if (definition.prepareArguments !== undefined) preparedArgs = definition.prepareArguments(preparedArgs);
+		if (definition.prepareArguments !== undefined) {
+			const inputCopy =
+				preparedArgs !== null && typeof preparedArgs === "object" ? structuredClone(preparedArgs) : preparedArgs;
+			preparedArgs = definition.prepareArguments(inputCopy);
+		}
 		if (!Check(definition.parameters, preparedArgs)) return undefined;
 	} catch {
 		return undefined;

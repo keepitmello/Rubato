@@ -74,23 +74,40 @@ describe("collectPostEditDiagnostics", () => {
 		expect(result.blocks).toEqual([
 			{ filePath: "a.ts", diagnostics: "diagnostic for a.ts" },
 			{ filePath: "b.ts", diagnostics: "diagnostic for b.ts" },
-			{ filePath: "c.ts", diagnostics: "server exploded" },
 			{ filePath: "d.ts", diagnostics: "diagnostic for d.ts" },
 			{ filePath: "f.ts", diagnostics: "diagnostic for f.ts" },
+		]);
+		expect(result.notices).toEqual([
+			{ filePath: "c.ts", kind: "error", message: "server exploded" },
+		]);
+		expect(result.observations).toEqual([
+			{ filePath: "a.ts", kind: "block" },
+			{ filePath: "b.ts", kind: "block" },
+			{ filePath: "c.ts", kind: "error" },
+			{ filePath: "d.ts", kind: "block" },
+			{ filePath: "e.ts", kind: "clean" },
+			{ filePath: "f.ts", kind: "block" },
 		]);
 	});
 
 	it("#given structured not_configured diagnostics #when cache is reused and reset #then only not_configured is cached", async () => {
 		const cache = createPostEditNotConfiguredCache();
 		const calls: string[] = [];
-		const responses = new Map<string, string | { readonly kind: "not_configured"; readonly extension: string }>([
+		const responses = new Map<
+			string,
+			| string
+			| { readonly kind: "not_configured"; readonly extension: string }
+			| { readonly kind: "not_installed"; readonly serverId?: string; readonly message: string }
+			| { readonly kind: "freshness_timeout"; readonly message: string }
+		>([
 			["a.foo", { kind: "not_configured", extension: ".foo" }],
 			["b.foo", "diagnostic should be skipped"],
-			["c.bar", "LSP server 'bar' for .bar is NOT INSTALLED."],
+			["c.bar", { kind: "not_installed", serverId: "bar", message: "LSP server 'bar' for .bar is NOT INSTALLED." }],
+			["d.baz", { kind: "freshness_timeout", message: "Timed out waiting for fresh diagnostics" }],
 		]);
 
 		const first = await collectPostEditDiagnostics({
-			filePaths: ["a.foo", "c.bar"],
+			filePaths: ["a.foo", "c.bar", "d.baz"],
 			cache,
 			runDiagnostics: async (filePath: string) => {
 				calls.push(filePath);
@@ -98,8 +115,12 @@ describe("collectPostEditDiagnostics", () => {
 			},
 		});
 
-		expect(calls).toEqual(["a.foo", "c.bar"]);
-		expect(first.blocks).toEqual([{ filePath: "c.bar", diagnostics: "LSP server 'bar' for .bar is NOT INSTALLED." }]);
+		expect(calls).toEqual(["a.foo", "c.bar", "d.baz"]);
+		expect(first.blocks).toEqual([]);
+		expect(first.notices).toEqual([
+			{ filePath: "c.bar", kind: "not_installed", serverId: "bar", message: "LSP server 'bar' for .bar is NOT INSTALLED." },
+			{ filePath: "d.baz", kind: "freshness_timeout", message: "Timed out waiting for fresh diagnostics" },
+		]);
 
 		const cached = await collectPostEditDiagnostics({
 			filePaths: ["b.foo"],
@@ -111,7 +132,8 @@ describe("collectPostEditDiagnostics", () => {
 		});
 
 		expect(cached.blocks).toEqual([]);
-		expect(calls).toEqual(["a.foo", "c.bar"]);
+		expect(cached.notices).toEqual([]);
+		expect(calls).toEqual(["a.foo", "c.bar", "d.baz"]);
 
 		responses.set("a.foo", "No diagnostics found");
 		resetPostEditNotConfiguredCache(cache);
@@ -125,7 +147,7 @@ describe("collectPostEditDiagnostics", () => {
 		});
 
 		expect(second.blocks).toEqual([{ filePath: "b.foo", diagnostics: "diagnostic should be skipped" }]);
-		expect(calls).toEqual(["a.foo", "c.bar", "a.foo", "b.foo"]);
+		expect(calls).toEqual(["a.foo", "c.bar", "d.baz", "a.foo", "b.foo"]);
 	});
 
 	it("#given non-not_configured failures #when cache is reused #then every failure retries", async () => {
@@ -137,7 +159,7 @@ describe("collectPostEditDiagnostics", () => {
 			cache,
 			runDiagnostics: async () => {
 				calls += 1;
-				return "LSP server 'foo' for .foo is NOT INSTALLED.";
+				return { kind: "not_installed", serverId: "foo", message: "LSP server 'foo' for .foo is NOT INSTALLED." };
 			},
 		});
 		const second = await collectPostEditDiagnostics({
@@ -150,8 +172,12 @@ describe("collectPostEditDiagnostics", () => {
 		});
 
 		expect(calls).toBe(2);
-		expect(first.blocks).toEqual([{ filePath: "a.foo", diagnostics: "LSP server 'foo' for .foo is NOT INSTALLED." }]);
-		expect(second.blocks).toEqual([{ filePath: "b.foo", diagnostics: "daemon unavailable" }]);
+		expect(first.blocks).toEqual([]);
+		expect(first.notices).toEqual([
+			{ filePath: "a.foo", kind: "not_installed", serverId: "foo", message: "LSP server 'foo' for .foo is NOT INSTALLED." },
+		]);
+		expect(second.blocks).toEqual([]);
+		expect(second.notices).toEqual([{ filePath: "b.foo", kind: "error", message: "daemon unavailable" }]);
 		expect([...cache.notConfiguredExtensions]).toEqual([]);
 	});
 });

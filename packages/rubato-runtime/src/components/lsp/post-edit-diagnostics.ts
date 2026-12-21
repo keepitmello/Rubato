@@ -2,6 +2,8 @@ import {
 	collectPostEditDiagnostics,
 	createPostEditNotConfiguredCache,
 	resetPostEditNotConfiguredCache,
+	type PostEditDiagnosticsBlock,
+	type PostEditDiagnosticsNotice,
 	type PostEditDiagnosticsOutcome,
 	type PostEditNotConfiguredCache,
 } from "@rubato/lsp-core/post-edit";
@@ -30,11 +32,6 @@ export interface ToolResultLike {
 export interface PostEditDiagnosticsResult {
 	content?: ToolResultLike["content"];
 	widgetLines: readonly string[] | undefined;
-}
-
-interface DiagnosticBlock {
-	filePath: string;
-	diagnostics: string;
 }
 
 export interface LspPostEditSessionState {
@@ -92,22 +89,72 @@ export async function appendPostEditDiagnostics(
 		cache,
 		maxConcurrency: POST_EDIT_DIAGNOSTICS_CONCURRENCY,
 	});
-	const blocks: readonly DiagnosticBlock[] = result.blocks;
 
-	if (blocks.length === 0) {
+	if (result.blocks.length === 0 && result.notices.length === 0) {
 		return { widgetLines: undefined };
 	}
+
+	const entries = renderOrderedPostEditEntries(result.observations, result.blocks, result.notices);
 
 	return {
 		content: [
 			...event.content,
-			...blocks.map(({ filePath, diagnostics }) => ({
+			...entries.map((text) => ({
 				type: "text" as const,
-				text: `\n\nLSP errors detected in ${filePath}, please fix:\n${diagnostics}`,
+				text,
 			})),
 		],
 		widgetLines: undefined,
 	};
+}
+
+function renderOrderedPostEditEntries(
+	observations: readonly { readonly kind: string }[],
+	blocks: readonly PostEditDiagnosticsBlock[],
+	notices: readonly PostEditDiagnosticsNotice[],
+): readonly string[] {
+	const rendered: string[] = [];
+	let blockIndex = 0;
+	let noticeIndex = 0;
+	for (const observation of observations) {
+		if (observation.kind === "block") {
+			const block = blocks[blockIndex];
+			blockIndex += 1;
+			if (block !== undefined) {
+				rendered.push(`\n\nLSP errors detected in ${block.filePath}, please fix:\n${block.diagnostics}`);
+			}
+			continue;
+		}
+		if (
+			observation.kind === "not_installed" ||
+			observation.kind === "freshness_timeout" ||
+			observation.kind === "error"
+		) {
+			const notice = notices[noticeIndex];
+			noticeIndex += 1;
+			if (notice !== undefined) {
+				rendered.push(formatPostEditNotice(notice));
+			}
+		}
+	}
+	return rendered;
+}
+
+function formatPostEditNotice(notice: PostEditDiagnosticsNotice): string {
+	switch (notice.kind) {
+		case "not_installed": {
+			const serverLabel = notice.serverId ? `language server '${notice.serverId}'` : "language server";
+			return `\n\nLSP diagnostics unavailable for ${notice.filePath} (${serverLabel} is not installed):\n${notice.message}`;
+		}
+		case "freshness_timeout":
+			return `\n\nLSP diagnostics incomplete for ${notice.filePath} (timed out waiting for fresh diagnostics):\n${notice.message}`;
+		case "error":
+			return `\n\nLSP diagnostics unavailable for ${notice.filePath} (LSP error):\n${notice.message}`;
+		default: {
+			const exhaustive: never = notice.kind;
+			return exhaustive;
+		}
+	}
 }
 
 export function syncPostEditDiagnosticsWidget(
