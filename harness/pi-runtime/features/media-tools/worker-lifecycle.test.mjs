@@ -43,6 +43,16 @@ function run(t, runner, f) {
 		`);
 		imports.push("--require", mock);
 	}
+	if (runner === EGO_BROWSER_RUNNER) {
+		// Import the real runner without calling vendor commands or touching the
+		// machine's browser profile. The browser adapter is exercised separately.
+		const wrapper = join(f.dir, "ego-fixture.mjs");
+		writeFileSync(wrapper, `
+			import { runEgoBrowserWorker } from ${JSON.stringify(new URL("./src/research/ego-browser-run.mjs", import.meta.url).href)};
+			await runEgoBrowserWorker({ acquireApp: async () => ({ space: "fixture", release: async () => {} }) });
+		`);
+		runner = wrapper;
+	}
 	const child = spawn(process.execPath, [...imports, runner, "--prompt-file", f.prompt, "--model", "fixture/model", "--timeout-ms", "30000"], {
 		env, stdio: ["ignore", "pipe", "pipe"],
 	});

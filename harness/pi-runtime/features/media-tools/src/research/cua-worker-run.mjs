@@ -14,7 +14,6 @@ import {
 	DEFAULT_COMPUTER_USE_THINKING,
 	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
-	normalizeComputerUseTier,
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { normalizeThinkingLevel, parsePiJsonOutput, resolvePiCliPath } from "./ego-browser-run.mjs";
@@ -323,7 +322,7 @@ export function runPiCuaAttempt({
 async function main() {
 	const started = Date.now();
 	const opts = parseCliArgs(process.argv.slice(2));
-	const tier = normalizeComputerUseTier(opts.tier, DEFAULT_COMPUTER_USE_TIER);
+	const tier = DEFAULT_COMPUTER_USE_TIER;
 	const explicitEffort = typeof opts.effort === "string" && opts.effort.trim()
 		? normalizeThinkingLevel(opts.effort, DEFAULT_COMPUTER_USE_THINKING)
 		: undefined;
@@ -351,7 +350,7 @@ async function main() {
 	} else if (primarySpec) {
 		candidates = [primarySpec];
 	} else {
-		candidates = resolveComputerUseCandidates({ tier, env: workerEnv, explicitEffort });
+		candidates = resolveComputerUseCandidates({ env: workerEnv, explicitEffort });
 	}
 	const initialModel = candidates[0]?.model || "";
 	const initialEffort = normalizeThinkingLevel(candidates[0]?.effort ?? explicitEffort, DEFAULT_COMPUTER_USE_THINKING);

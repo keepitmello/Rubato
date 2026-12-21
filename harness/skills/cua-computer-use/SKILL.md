@@ -17,7 +17,7 @@ Cua Driver's own installed `cua-driver` skill (`~/.cua-driver/skills/cua-driver/
 
 In Rubato, find `computer_use` with `tool_search` and hand the native app task to it instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back a compact fact card (target app/window, actions performed, verified final state, and paths to any saved logs or screenshots), keeping raw window trees and long dumps out of the main context.
 
-- Pick `tier` to match the job (`main` default for multi-step app control, recovery, or visual inspection; `light` for a quick read or single toggle) instead of guessing raw model IDs. Both map to Settings › Models › Agent allocation (Browser & Computer use).
+- Omit `tier`. All desktop tasks use the Browser & Computer Use pool in Settings › Models. For allocation and model overrides, see `model-guide`.
 - Desktop tasks share one lease across apps and conversations. Other tasks wait until the active worker finishes.
 - Pass `continue_id` from a completed run to resume the worker conversation. Reobserve the current window in the new driver session. Never resume a task marked `delivery_uncertain`.
 - Fall back to direct `cua-driver` CLI calls only when debugging the daemon/permissions or after stopping a stuck worker.

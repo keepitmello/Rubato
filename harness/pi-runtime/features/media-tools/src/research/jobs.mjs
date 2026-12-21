@@ -73,7 +73,6 @@ import {
 	DEFAULT_COMPUTER_USE_THINKING,
 	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
-	normalizeComputerUseTier,
 	resolveComputerUseCandidates,
 } from "./computer-use-config.mjs";
 import { formatWorkerCandidateSpec, isAgyModel } from "./worker-models.mjs";
@@ -256,7 +255,7 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		}
 		const prompt = (params.prompt ?? "").trim();
 		if (!prompt) throw new Error("A computer-use task is required.");
-		const tier = normalizeComputerUseTier(params.tier, DEFAULT_COMPUTER_USE_TIER);
+		const tier = DEFAULT_COMPUTER_USE_TIER;
 		const resumed = readContinueContext(run, params.continue_id, "cua");
 		if (typeof params.continue_id === "string" && params.continue_id.trim() && !resumed) {
 			throw new Error(`Cannot continue computer_use worker "${params.continue_id.trim()}": finished computer_use worker session not found.`);
@@ -268,7 +267,6 @@ export async function prepareResearch(name, params, cwd, run, options = {}) {
 		const explicitEffort = typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : undefined;
 		const pools = explicitModel ? [] : await Promise.resolve(readPools()).catch(() => []);
 		const baseCandidates = resolveComputerUseCandidates({
-			tier,
 			pools,
 			explicitModel: explicitModel || undefined,
 			explicitEffort,
@@ -735,7 +733,8 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				result = json(final);
 				if (result?.shutdownConfirmed !== true) result = { shutdownConfirmed: false };
 			} else {
-				result = await stopWorker(dir, { signal });
+				const ego = job.backend === "ego";
+				result = await stopWorker(dir, { signal, keepBrowser: ego, ...(ego && { timeoutMs: 65_000 }) });
 			}
 			const shutdownConfirmed = result.shutdownConfirmed !== false;
 			const status = !shutdownConfirmed ? "unconfirmed" : result.stopped ? "stopped" : result.ok ? "completed" : "failed";
@@ -831,6 +830,14 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 						void cancelInlineDesktop(dir, identity).then(() => fail(signal.reason), fail);
 						return;
 					}
+					if (name === BROWSER_AGENT && job.backend === "ego") {
+						// In particular, terminating the runner directly on Windows skips
+						// the shared Ego app lease release.
+						const exited = () => Boolean(job.pid) && !isAlive(job.pid);
+						void cancelInlineDesktop(dir, identity, { timeoutMs: 90_000, exited, kind: "Browser" })
+							.then(() => fail(signal.reason), fail);
+						return;
+					}
 					// A browser task nobody waits for should not keep running; an Outpost request
 					// may already be sent, so it finishes on its own receipt.
 					if (name === BROWSER_AGENT && job.pid) {
@@ -840,7 +847,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				}, { once: true });
 			});
 			spawnPhase(job, "send", request.command, request.args, request.stripElectronNode ? { stripElectronNode: true } : undefined);
-			if (name === COMPUTER_USE && job.pid) identity = processIdentity(job.pid);
+			if ((name === COMPUTER_USE || job.backend === "ego") && job.pid) identity = processIdentity(job.pid);
 			if (name === BROWSER_AGENT && notifyMirror) {
 				// Observe cancellation immediately, even while the local bridge is slow.
 				await Promise.race([outcome, notifyMirror("session-start", {

@@ -1,6 +1,6 @@
 import {
   EFFORTS, POOL_NAMES, RULE_KINDS, SEAT_FOLLOWS, SEAT_IDS, SEAT_NAMES, TOOL_SEATS,
-  normalizeAllocation, resolveSeat, WORKER_TIERS, workerSeatForTier,
+  normalizeAllocation, resolveSeat, WORKER_TIERS,
 } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
 import { catalogSlugs, isProductCatalogSlug } from "../../../packages/model-core/src/product-model-catalog.mjs";
 
@@ -79,10 +79,10 @@ const reads = {
 };
 
 export const models = {
-  description: "Model pools, role assignments, thinking, title, dream and shared browser/computer use. Show {section?} for one role. For the new conversation model use server.patch defaultModelSelection; for companions use companions.",
+  description: "Model pools (including Research and Browser & Computer Use), role assignments, thinking, title and Dream. Show {section?} for one area. For the new conversation model use server.patch defaultModelSelection; for companions use companions.",
   operations: {
-    allocation: "Patch {seats?:{roleId:{models:[{model,effort?}]}|null},rules?:[rule],considerQuota?:boolean}. null follows defaults. Or {reset:true}, {adoptDefaults:true}, {dismissDefaultsUpdate:true}.",
-    "computer-use": "Shared browser/desktop pool: {tier:'main'|'light',models:[{model,effort?}]|null}. null restores defaults.",
+    allocation: "Patch {seats?:{roleId:{models:[{model,effort?}]}|null},rules?:[rule],considerQuota?:boolean}. null follows defaults. Or {reset:true}, {adoptDefaults:true} (model pools and Memory Dream; keeps rules and notes), {dismissDefaultsUpdate:true}.",
+    "computer-use": "Browser & Computer Use pool: {models:[{model,effort?}]|null}. null restores defaults. Legacy tier 'main' or 'light' both edit this pool.",
     thinking: "New conversations: {defaultLevel} or {model,level}; level:null clears that model's override.",
     title: "Titles and summaries: {models?:[{model,reasoning?}]|null,language?:language code or name|null}. null resets.",
     dream: "Set ordered fallback lists: {models?,skillTriageModels?,skillDraftModels?}, each [{model,reasoning?}]. Set either skill list to null to reset.",
@@ -95,7 +95,7 @@ export const models = {
     await Promise.all([
       customModels(ctx).then(rows => { custom = rows; }, () => { unavailable.push("customModels"); }),
       ...Object.entries(reads).filter(([key]) => section === undefined || section === key ||
-        (key === "allocation" && section === "computerUse")).map(async ([key, path]) => {
+        (key === "allocation" && (section === "computerUse" || section === "dream"))).map(async ([key, path]) => {
         try {
           const state = await post(ctx, path);
           if (key === "dream") {
@@ -127,8 +127,9 @@ export const models = {
       case "allocation": return changeAllocation(ctx, input, custom);
       case "computer-use": {
         fields(input, ["tier", "models"]);
-        if (!WORKER_TIERS.includes(input.tier)) throw new Error(`Choose ${WORKER_TIERS.join(", ")}.`);
-        const id = workerSeatForTier(input.tier);
+        if (!("models" in input)) throw new Error("Supply models (or null to follow defaults).");
+        if ("tier" in input && !WORKER_TIERS.includes(input.tier)) throw new Error(`Choose ${WORKER_TIERS.join(", ")}.`);
+        const [id] = TOOL_SEATS.computer_use;
         return changeAllocation(ctx, { seats: { [id]: input.models === null ? null : { models: input.models } } }, custom);
       }
       case "thinking":

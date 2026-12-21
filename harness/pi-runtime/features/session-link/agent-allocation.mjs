@@ -8,15 +8,15 @@
 //
 // Node built-ins only: it ships as a runtime file beside the session-link extension (feature.mjs).
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 export const ALLOCATION_VERSION = 1;
-/** Bumped whenever upstream seat defaults change so customized users see a one-time notice. */
-export const DEFAULTS_VERSION = 6;
+/** Bumped when recommended model defaults change so customized users see a one-time notice. */
+export const DEFAULTS_VERSION = 7;
 export const DEFAULTS_UPDATE_SUMMARY =
-  "Switched Antigravity Light and Browser & Desktop defaults from Neon Low to Gemini Helium Medium (faster at lower cost), and ultra-light utilities to Gemini Helium Low.";
+  "Research and Browser & Computer Use now have separate model pools. Memory Dream now prefers GPT-6.2 Sol at medium effort.";
 
 /** Seats in page order. A seat with nothing stored follows the one named here. */
 export const SEAT_IDS = Object.freeze([
@@ -29,12 +29,13 @@ export const SEAT_IDS = Object.freeze([
   "workerMain",
   "workerLight",
 ]);
-/** The 3 user-facing model pools shown in Settings › Models. */
-export const POOL_SEAT_IDS = Object.freeze(["leadMain", "leadLight", "workerMain"]);
+/** The four user-facing model pools shown in Settings › Models. */
+export const POOL_SEAT_IDS = Object.freeze(["leadMain", "leadLight", "workerMain", "workerLight"]);
 export const POOL_NAMES = Object.freeze({
   leadMain: "Primary models",
   leadLight: "Light models",
-  workerMain: "Browser & Desktop",
+  workerMain: "Research",
+  workerLight: "Browser & Computer Use",
 });
 export const SEAT_FOLLOWS = Object.freeze({
   leadMain: null,
@@ -44,7 +45,7 @@ export const SEAT_FOLLOWS = Object.freeze({
   subagentMain: "leadMain",
   subagentLight: "leadLight",
   workerMain: null,
-  workerLight: "workerMain",
+  workerLight: null,
 });
 export const SEAT_NAMES = Object.freeze({
   leadMain: "Lead main",
@@ -53,8 +54,8 @@ export const SEAT_NAMES = Object.freeze({
   verifier: "Team verifier",
   subagentMain: "Subagent main",
   subagentLight: "Subagent light",
-  workerMain: "Browser & Computer use main",
-  workerLight: "Browser & Computer use light",
+  workerMain: POOL_NAMES.workerMain,
+  workerLight: POOL_NAMES.workerLight,
 });
 /** Which seats each spawning tool fills. */
 export const TOOL_SEATS = Object.freeze({
@@ -62,7 +63,7 @@ export const TOOL_SEATS = Object.freeze({
   team_create: Object.freeze(["owner", "verifier"]),
   Agent: Object.freeze(["subagentMain", "subagentLight"]),
   browser_agent: Object.freeze(["workerMain", "workerLight"]),
-  computer_use: Object.freeze(["workerMain", "workerLight"]),
+  computer_use: Object.freeze(["workerLight"]),
 });
 export const WORKER_TIERS = Object.freeze(["main", "light"]);
 export const DEFAULT_WORKER_TIER = "main";
@@ -151,28 +152,29 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
 ]);
 const DEFAULT_WORKER_MAIN = Object.freeze([
   {
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.2-sol",
+    effort: "medium",
+    singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
+  },
+  {
+    provider: "agy",
+    model: "agy/main/gemini-4-neon",
+    effort: "medium",
+    singleReserve: { model: "agy/main/gemini-helium", effort: "medium" },
+  },
+  {
     provider: "anthropic",
     model: "anthropic/claude-sonnet-5-5",
     effort: "high",
     singleReserve: { model: "anthropic/claude-opus-5-5", effort: "high" },
   },
   {
-    provider: "agy",
-    model: "agy/main/gemini-helium",
-    effort: "medium",
-    singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" },
-  },
-  {
-    provider: "openai-codex",
-    model: "openai-codex/gpt-6.1-terra",
-    effort: "high",
-    singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
-  },
-  {
     provider: "xai",
     model: "xai/grok-4.7",
     effort: "low",
     singleReserve: null,
+    standaloneOnly: true,
   },
   {
     provider: "cursor",
@@ -184,10 +186,10 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
 ]);
 const DEFAULT_WORKER_LIGHT = Object.freeze([
   {
-    provider: "anthropic",
-    model: "anthropic/claude-haiku-5-5",
+    provider: "openai-codex",
+    model: "openai-codex/gpt-6.1-terra",
     effort: "high",
-    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "medium" },
+    singleReserve: { model: "openai-codex/gpt-6.3-astra", effort: "medium" },
   },
   {
     provider: "agy",
@@ -196,16 +198,23 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
     singleReserve: null,
   },
   {
-    provider: "openai-codex",
-    model: "openai-codex/gpt-6.1-terra",
-    effort: "high",
-    singleReserve: { model: "openai-codex/gpt-6.1-terra", effort: "medium" },
-  },
-  {
     provider: "xai",
     model: "xai/grok-4.7",
     effort: "low",
     singleReserve: null,
+  },
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
+  },
+  {
+    provider: "cursor",
+    model: "cursor/grok-4.7",
+    effort: "low",
+    singleReserve: null,
+    standaloneOnly: true,
   },
 ]);
 // API-only fallback when no subscription provider is connected.
@@ -250,6 +259,12 @@ const DEFAULT_API_LIGHT = Object.freeze([
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
 const DEFAULT_API_WORKER_LIGHT = Object.freeze([
+  {
+    provider: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    effort: "high",
+    singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
+  },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   {
     provider: "opengateway",
@@ -258,6 +273,8 @@ const DEFAULT_API_WORKER_LIGHT = Object.freeze([
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
   },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
+  { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
+  { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "nanogpt", model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low", singleReserve: null },
 ]);
@@ -647,6 +664,7 @@ export function defaultAllocation(connected = new Set()) {
   seats.leadMain = defaultSeat(DEFAULT_LEAD_MAIN, DEFAULT_API_MAIN, connected);
   seats.leadLight = defaultSeat(DEFAULT_LEAD_LIGHT, DEFAULT_API_LIGHT, connected);
   seats.workerMain = defaultSeat(DEFAULT_WORKER_MAIN, DEFAULT_API_MAIN, connected);
+  seats.workerLight = defaultSeat(DEFAULT_WORKER_LIGHT, DEFAULT_API_WORKER_LIGHT, connected);
   return { seats, rules: [], considerQuota: false };
 }
 
@@ -687,7 +705,14 @@ export function recommendedModelsBySeat(defaults) {
 
 function readStored(configPath) {
   try {
-    return { raw: JSON.parse(readFileSync(configPath, "utf8")), configError: null };
+    if (!lstatSync(configPath).isFile()) return { raw: null, configError: "unreadable" };
+    const raw = JSON.parse(readFileSync(configPath, "utf8"));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)
+        || (raw.seats !== undefined && (!raw.seats || typeof raw.seats !== "object" || Array.isArray(raw.seats)))
+        || (raw.rules !== undefined && !Array.isArray(raw.rules))) {
+      return { raw: null, configError: "invalid" };
+    }
+    return { raw, configError: null };
   } catch (error) {
     if (error?.code === "ENOENT") return { raw: null, configError: null };
     return { raw: null, configError: error instanceof SyntaxError ? "invalid" : "unreadable" };
@@ -734,7 +759,7 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
     };
   const custom = hasCustomSeats(stored);
   const defaultsUpdate = {
-    available: custom && (acknowledgedVersion ?? 1) < DEFAULTS_VERSION,
+    available: custom && Math.max(acknowledgedVersion ?? 1, normalizeVersion(raw?.seatsDefaultsVersion) ?? 1) < DEFAULTS_VERSION,
     version: DEFAULTS_VERSION,
     acknowledgedVersion,
     summary: DEFAULTS_UPDATE_SUMMARY,
@@ -756,49 +781,38 @@ export function readAllocation({ env = process.env, configPath, connected } = {}
  * keeping rules/notes (`adoptDefaults: true`), dismiss the defaults update notice
  * (`dismissDefaultsUpdate: true` / `acknowledgeDefaultsVersion`), or remove the file (`reset: true`).
  */
-export function writeAllocation(input, { env = process.env, configPath, connected } = {}) {
+export function writeAllocation(input, { env = process.env, configPath, connected, defaultsTargets } = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Agent allocation must be an object.");
   const path = configPath ?? allocationPath(env);
   if (input.reset === true) {
     rmSync(path, { force: true });
     return readAllocation({ env, configPath: path, connected });
   }
-  const { raw: existingRaw } = readStored(path);
+  const { raw: existingRaw, configError } = readStored(path);
   const existingStored = existingRaw === null ? null : normalizeAllocation(existingRaw);
   const existingAck = existingRaw === null ? null : normalizeVersion(existingRaw.acknowledgedDefaultsVersion);
 
-  if (input.adoptDefaults === true) {
-    const rules = existingStored?.rules ?? [];
-    const considerQuota = existingStored?.considerQuota === true;
-    if (rules.length === 0 && !considerQuota) {
-      rmSync(path, { force: true });
-    } else {
-      writeFileAtomic(path, {
-        version: ALLOCATION_VERSION,
-        acknowledgedDefaultsVersion: DEFAULTS_VERSION,
-        seats: {},
-        rules,
-        ...(considerQuota ? { considerQuota: true } : {}),
-      });
-    }
-    return readAllocation({ env, configPath: path, connected });
-  }
-
-  if (input.dismissDefaultsUpdate === true || input.acknowledgeDefaultsVersion !== undefined) {
-    if (existingStored === null) return readAllocation({ env, configPath: path, connected });
-    const ack = normalizeVersion(input.acknowledgeDefaultsVersion) ?? DEFAULTS_VERSION;
-    const kept = Object.fromEntries(
-      Object.entries(existingStored.seats)
-        .filter(([, seat]) => seat !== null)
-        .map(([id, seat]) => [id, serializeSeat(seat)]),
-    );
-    writeFileAtomic(path, {
+  const adopt = input.adoptDefaults === true;
+  if (adopt || input.dismissDefaultsUpdate === true || input.acknowledgeDefaultsVersion !== undefined) {
+    if (configError) throw new Error(`Agent allocation file is ${configError} (${path}).`);
+    if (!existingRaw && !defaultsTargets?.dream) return readAllocation({ env, configPath: path, connected });
+    const ack = Math.max(existingAck ?? 1, adopt ? DEFAULTS_VERSION : (normalizeVersion(input.acknowledgeDefaultsVersion) ?? DEFAULTS_VERSION));
+    const next = {
       version: ALLOCATION_VERSION,
+      ...existingRaw,
       acknowledgedDefaultsVersion: ack,
-      seats: kept,
-      rules: existingStored.rules,
-      ...(existingStored.considerQuota === true ? { considerQuota: true } : {}),
-    });
+    };
+    if (adopt && (defaultsTargets?.allocation ?? true)) {
+      // Old seat notes still count as user notes when the seat is removed. Keep the rest of the
+      // document in its original shape, including rules this version doesn't interpret.
+      const rules = next.rules ?? [];
+      const knownNotes = new Set(rules.map(normalizeRule).filter((r) => r?.kind === "note").map((r) => r.text));
+      const migrated = (existingStored?.rules ?? []).filter((r) => r.kind === "note" && !knownNotes.has(r.text));
+      next.seats = Object.fromEntries(Object.entries(next.seats ?? {}).filter(([id]) => !SEAT_IDS.includes(id)));
+      if (migrated.length > 0) next.rules = [...rules, ...migrated];
+      delete next.seatsDefaultsVersion;
+    }
+    writeFileAtomic(path, next);
     return readAllocation({ env, configPath: path, connected });
   }
 
@@ -810,13 +824,14 @@ export function writeAllocation(input, { env = process.env, configPath, connecte
   );
   const nextHasCustom = Object.keys(kept).length > 0;
   const prevHasCustom = hasCustomSeats(existingStored);
-  let ack = normalizeVersion(input.acknowledgedDefaultsVersion);
-  if (ack === null) {
-    ack = nextHasCustom && !prevHasCustom ? DEFAULTS_VERSION : existingAck;
-  }
+  // A new seat customization isn't stale, but saving it must not dismiss a pending Dream notice.
+  const ack = nextHasCustom && !prevHasCustom && !defaultsTargets?.dream ? DEFAULTS_VERSION : existingAck;
+  const seatsVersion = nextHasCustom && !prevHasCustom && defaultsTargets?.dream
+    ? DEFAULTS_VERSION : normalizeVersion(existingRaw?.seatsDefaultsVersion);
   writeFileAtomic(path, {
     version: ALLOCATION_VERSION,
     ...(ack !== null ? { acknowledgedDefaultsVersion: ack } : {}),
+    ...(nextHasCustom && seatsVersion !== null ? { seatsDefaultsVersion: seatsVersion } : {}),
     seats: kept,
     rules,
     ...(considerQuota ? { considerQuota: true } : {}),
@@ -835,6 +850,7 @@ export function mutateAllocationNotes({ action, text } = {}, { env = process.env
   if (configError) throw new Error(`Agent allocation file is ${configError} (${path}).`);
   const existingStored = existingRaw === null ? normalizeAllocation({}) : normalizeAllocation(existingRaw);
   const existingAck = existingRaw === null ? null : normalizeVersion(existingRaw.acknowledgedDefaultsVersion);
+  const seatsVersion = normalizeVersion(existingRaw?.seatsDefaultsVersion);
   const keptSeats = Object.fromEntries(
     Object.entries(existingStored.seats)
       .filter(([, seat]) => seat !== null)
@@ -861,6 +877,7 @@ export function mutateAllocationNotes({ action, text } = {}, { env = process.env
     writeFileAtomic(path, {
       version: ALLOCATION_VERSION,
       ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
+      ...(seatsVersion !== null ? { seatsDefaultsVersion: seatsVersion } : {}),
       seats: keptSeats,
       rules: nextRules,
       ...(existingStored.considerQuota === true ? { considerQuota: true } : {}),
@@ -882,6 +899,7 @@ export function mutateAllocationNotes({ action, text } = {}, { env = process.env
       writeFileAtomic(path, {
         version: ALLOCATION_VERSION,
         ...(existingAck !== null ? { acknowledgedDefaultsVersion: existingAck } : {}),
+        ...(seatsVersion !== null ? { seatsDefaultsVersion: seatsVersion } : {}),
         seats: keptSeats,
         rules: nextRules,
         ...(existingStored.considerQuota === true ? { considerQuota: true } : {}),
@@ -1190,7 +1208,7 @@ export function resolveSeatCandidates({
 }
 
 /**
- * Ordered `(model, effort)` candidate chain for the unified Browser & Computer use worker.
+ * Ordered `(model, effort)` candidate chain for the selected browser worker pool.
  * Respects the seat's model pool, optional `pools` for quota headroom, `avoid` rules,
  * and connected-provider defaults so 0-turn failover can walk the entire pool.
  */

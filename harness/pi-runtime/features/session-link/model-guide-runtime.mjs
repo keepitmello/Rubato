@@ -6,9 +6,7 @@
 //    team_create, and re-requires only model-guide if ~/.rubato/agent-allocation.json changed mid-window.
 // 3. Registers the deferred `agent_allocation_note` tool (behind tool_search) to save standing model
 //    preferences into ~/.rubato/agent-allocation.json without materializing untouched default seats.
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { readBrowserAgentSettings } from "../media-tools/src/research/browser-agent-config.mjs";
 import {
   LIVE_ALLOCATION_START,
   allocationConfigStamp,
@@ -36,7 +34,7 @@ export const MODEL_GUIDE_REFRESH_BLOCK =
   `Re-read ~/.agents/skills/${MODEL_GUIDE_SKILL}/SKILL.md for the current allocation (no need to re-read ${DISPATCH_SKILL}), then retry.`;
 export const WORKER_MODEL_GUIDE_BLOCK =
   `Before running this worker, read Skill(${MODEL_GUIDE_SKILL}) (~/.agents/skills/${MODEL_GUIDE_SKILL}/SKILL.md) ` +
-  `for the user's current Browser & Computer use allocation, rules, and notes, then retry.`;
+  `for the user's current worker model pools, rules, and notes, then retry.`;
 export const WORKER_MODEL_GUIDE_REFRESH_BLOCK =
   `Settings › Models › Agent allocation changed since you last read Skill(${MODEL_GUIDE_SKILL}). ` +
   `Re-read ~/.agents/skills/${MODEL_GUIDE_SKILL}/SKILL.md for the current allocation, then retry.`;
@@ -45,16 +43,6 @@ const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create"]);
 const WORKER_GUIDE_ONLY_TOOLS = new Set(["browser_agent", "computer_use"]);
 const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep)\b[^|;&<>]*/;
 
-function isBrowserAgentEgo(env = process.env) {
-  const path = env.RUBATO_BROWSER_AGENT_CONFIG
-    ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato", "browser-agent.json");
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
-    return parsed?.backend === "ego";
-  } catch {
-    return false;
-  }
-}
 const NOTE_KEYWORDS = Object.freeze([
   "model", "allocation", "note", "preference", "memory", "model-guide", "effort", "seat", "standing", "rule",
   "모델", "배치", "메모", "선호", "규칙", "기억", "저장",
@@ -195,8 +183,7 @@ export function createAllocationNoteTool({ env = process.env, configPath } = {})
  * gating for `Agent` and `team_create` (with mid-window allocation change detection), and the
  * deferred `agent_allocation_note` tool.
  */
-export function installModelGuideRuntime(pi, { env = process.env, configPath, connected, companion = false, isBrowserEgo, injectionOnly = false } = {}) {
-  const browserIsEgo = typeof isBrowserEgo === "function" ? isBrowserEgo : () => isBrowserAgentEgo(env);
+export function installModelGuideRuntime(pi, { env = process.env, configPath, connected, companion = false, injectionOnly = false } = {}) {
   let readDispatching = false;
   let readModelGuideStamp = null;
   let windowBoundary;
@@ -270,7 +257,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
       return undefined;
     }
     if (!injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName)) {
-      if (event.toolName === "browser_agent" && !browserIsEgo()) return undefined;
+      if (event.toolName === "browser_agent" && readBrowserAgentSettings({ env }).effectiveBackend !== "ego") return undefined;
       const currentStamp = allocationConfigStamp({ env, configPath });
       const guideMissing = readModelGuideStamp === null;
       const guideStale = !guideMissing && readModelGuideStamp !== currentStamp;

@@ -108,7 +108,7 @@ test("normalizing keeps valid models and efforts, migrates legacy usual/reserve 
 test("a fresh install starts from its connected providers across all 8 combinations + API-only fallbacks", (t) => {
   assert.equal(SEAT_IDS.length, 8);
 
-  // 1. All-3: Claude + AGY + Codex in one unified model pool
+  // 1. Subscription defaults for the two independent worker pools.
   const all3 = defaultAllocation(new Set(["anthropic", "agy", "openai-codex"]));
   assert.deepEqual(all3.seats.leadMain, {
     models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
@@ -117,9 +117,11 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: SOL62, effort: "medium" }],
   });
   assert.deepEqual(all3.seats.workerMain, {
-    models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: TERRA61, effort: "high" }],
+    models: [{ model: SOL62, effort: "medium" }, { model: NEON, effort: "medium" }, { model: SONNET, effort: "high" }],
   });
-  assert.equal(all3.seats.workerLight, null);
+  assert.deepEqual(all3.seats.workerLight, {
+    models: [{ model: TERRA61, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: SONNET, effort: "high" }],
+  });
 
   // 2. Claude-only
   const claudeOnly = defaultAllocation(new Set(["anthropic"]));
@@ -132,10 +134,10 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(claudeOnly.seats.workerMain, {
     models: [{ model: SONNET, effort: "high" }, { model: OPUS, effort: "high" }],
   });
-  assert.equal(claudeOnly.seats.workerLight, null);
+  assert.deepEqual(claudeOnly.seats.workerLight.models, [{ model: SONNET, effort: "high" }, { model: HAIKU, effort: "high" }]);
   assert.deepEqual(claudeOnly.rules, []);
 
-  // 3. AGY-only (never uses Hydrogen in AGY agent seats; uses Helium Medium for Light/Worker)
+  // 3. AGY-only
   const agyOnly = defaultAllocation(new Set(["agy"]));
   assert.deepEqual(agyOnly.seats.leadMain, {
     models: [{ model: NEON, effort: "high" }],
@@ -144,9 +146,9 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: HELIUM, effort: "medium" }],
   });
   assert.deepEqual(agyOnly.seats.workerMain, {
-    models: [{ model: HELIUM, effort: "medium" }, { model: NEON, effort: "medium" }],
+    models: [{ model: NEON, effort: "medium" }, { model: HELIUM, effort: "medium" }],
   });
-  assert.equal(agyOnly.seats.workerLight, null);
+  assert.deepEqual(agyOnly.seats.workerLight.models, [{ model: HELIUM, effort: "medium" }]);
 
   // 4. Codex-only
   const codexOnly = defaultAllocation(new Set(["openai-codex"]));
@@ -157,24 +159,24 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: SOL62, effort: "medium" }],
   });
   assert.deepEqual(codexOnly.seats.workerMain, {
-    models: [{ model: TERRA61, effort: "high" }, { model: ASTRA, effort: "medium" }],
+    models: [{ model: SOL62, effort: "medium" }, { model: ASTRA, effort: "medium" }],
   });
-  assert.equal(codexOnly.seats.workerLight, null);
+  assert.deepEqual(codexOnly.seats.workerLight.models, [{ model: TERRA61, effort: "high" }, { model: ASTRA, effort: "medium" }]);
 
   // 5. Claude + AGY
   const claudeAgy = defaultAllocation(new Set(["anthropic", "agy"]));
   assert.deepEqual(claudeAgy.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }]);
-  assert.deepEqual(claudeAgy.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }]);
+  assert.deepEqual(claudeAgy.seats.workerMain.models, [{ model: NEON, effort: "medium" }, { model: SONNET, effort: "high" }]);
 
   // 6. Claude + Codex
   const claudeCodex = defaultAllocation(new Set(["anthropic", "openai-codex"]));
   assert.deepEqual(claudeCodex.seats.leadMain.models, [{ model: OPUS, effort: "high" }, { model: ASTRA, effort: "high" }]);
-  assert.deepEqual(claudeCodex.seats.workerMain.models, [{ model: SONNET, effort: "high" }, { model: TERRA61, effort: "high" }]);
+  assert.deepEqual(claudeCodex.seats.workerMain.models, [{ model: SOL62, effort: "medium" }, { model: SONNET, effort: "high" }]);
 
   // 7. AGY + Codex
   const agyCodex = defaultAllocation(new Set(["agy", "openai-codex"]));
   assert.deepEqual(agyCodex.seats.leadMain.models, [{ model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }]);
-  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: HELIUM, effort: "medium" }, { model: TERRA61, effort: "high" }]);
+  assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: SOL62, effort: "medium" }, { model: NEON, effort: "medium" }]);
 
   // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
   const apiMulti = defaultAllocation({ subscription: new Set(), api: new Set(["b-ai", "google", "xai", "nanogpt"]) });
@@ -197,7 +199,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
       { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
     ],
   });
-  assert.equal(openGatewayOnly.seats.workerLight, null);
+  assert.deepEqual(openGatewayOnly.seats.workerLight.models, [...openGatewayOnly.seats.workerMain.models].reverse());
   assert.deepEqual(defaultAllocation(new Set()).seats.leadMain, { models: [] });
 
   const home = tempHome(t);
@@ -237,12 +239,16 @@ test("detectConnectedAuth distinguishes OAuth subscriptions (xAI, Cursor, Codex,
   const { allocation } = readAllocation({ env: { HOME: home } });
   // Primary includes Codex only (xAI and Cursor are standaloneOnly so they do not dilute flagship models or add old-gen models)
   assert.deepEqual(allocation.seats.leadMain.models.map((e) => e.model), [ASTRA, SOL62]);
-  // Light & Browser/Desktop include xAI OAuth (low) alongside Codex, never Cursor old-gen models or API-only OpenGateway
+  // Light and Browser & Computer Use include xAI OAuth (low); Research only uses it as a fallback.
   assert.deepEqual(allocation.seats.leadLight.models, [
     { model: SOL62, effort: "medium" },
     { model: "xai/grok-4.7", effort: "low" },
   ]);
   assert.deepEqual(allocation.seats.workerMain.models, [
+    { model: SOL62, effort: "medium" },
+    { model: ASTRA, effort: "medium" },
+  ]);
+  assert.deepEqual(allocation.seats.workerLight.models, [
     { model: TERRA61, effort: "high" },
     { model: "xai/grok-4.7", effort: "low" },
   ]);
@@ -273,16 +279,20 @@ test("detectConnectedAuth distinguishes OAuth subscriptions (xAI, Cursor, Codex,
   assert.deepEqual(xaiOnly.allocation.seats.leadMain.models, [{ model: "xai/grok-4.7", effort: "low" }]);
 });
 
-test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota headroom, avoid rules, and overrides", () => {
+test("worker candidates use separate pools with quota headroom, avoid rules, and explicit overrides", () => {
   const all3 = { ...defaultAllocation(new Set(["anthropic", "agy", "openai-codex"])), considerQuota: true };
   const mainChain = resolveWorkerCandidates({ tier: "main", allocation: all3 });
   assert.deepEqual(mainChain, [
+    { model: SOL62, effort: "medium" },
+    { model: NEON, effort: "medium" },
     { model: SONNET, effort: "high" },
-    { model: HELIUM, effort: "medium" },
-    { model: TERRA61, effort: "high" },
   ]);
   const lightChain = resolveWorkerCandidates({ tier: "light", allocation: all3 });
-  assert.deepEqual(lightChain, mainChain);
+  assert.deepEqual(lightChain, [
+    { model: TERRA61, effort: "high" },
+    { model: HELIUM, effort: "medium" },
+    { model: SONNET, effort: "high" },
+  ]);
   const spreadChain = resolveWorkerCandidates({
     tier: "main",
     allocation: all3,
@@ -291,12 +301,13 @@ test("resolveWorkerCandidates resolves unified Browser & Desktop pool with quota
       { label: "Neon", tier: 0, score: 90, out: false },
     ],
   });
-  assert.deepEqual(spreadChain.map((c) => c.model), [HELIUM, SONNET, TERRA61]);
+  assert.deepEqual(spreadChain.map((c) => c.model), [NEON, SONNET, SOL62]);
   const withAvoid = {
     ...all3,
     rules: [{ kind: "avoid", seat: "workerMain", models: [SONNET] }],
   };
-  assert.deepEqual(resolveWorkerCandidates({ tier: "main", allocation: withAvoid }).map((c) => c.model), [HELIUM, TERRA61]);
+  assert.deepEqual(resolveWorkerCandidates({ tier: "main", allocation: withAvoid }).map((c) => c.model), [SOL62, NEON]);
+  assert.deepEqual(resolveWorkerCandidates({ tier: "light", allocation: withAvoid }), lightChain);
   assert.deepEqual(
     resolveWorkerCandidates({ tier: "main", allocation: all3, explicitModel: "xai/grok-4.7", explicitEffort: "low" }),
     [{ model: "xai/grok-4.7", effort: "low" }],
@@ -523,7 +534,8 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   const renderedSingle = injectModelGuideAllocation(rawSkill, singleModelOnly);
   assert.match(renderedSingle, /- Primary models: anthropic\/claude-opus-5-5 \(high\)/);
   assert.match(renderedSingle, /- Light models: anthropic\/claude-sonnet-5-5 \(high\)/);
-  assert.match(renderedSingle, /- Browser & Desktop: anthropic\/claude-sonnet-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Research: anthropic\/claude-sonnet-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Browser & Computer Use: no model set/);
   assert.match(renderedSingle, /- Note: Prefer Opus for architecture\./);
   assert.doesNotMatch(renderedSingle, /## Weigh quota headroom/);
 });
@@ -538,10 +550,13 @@ test("migration preserves both full legacy model lists when settings are saved",
   }));
 
   writeAllocation({ dismissDefaultsUpdate: true }, { configPath, connected: new Set() });
-  const saved = JSON.parse(readFileSync(configPath, "utf8"));
-  assert.deepEqual(saved.seats.leadMain.models, [...usual, ...reserve]);
+  const dismissed = JSON.parse(readFileSync(configPath, "utf8"));
+  assert.deepEqual(dismissed.seats.leadMain, { usual, reserve, spreadQuota: false });
   const { stored } = readAllocation({ configPath, connected: new Set() });
   assert.deepEqual(stored.seats.leadMain.models, [...usual, ...reserve]);
+  writeAllocation(stored, { configPath, connected: new Set() });
+  const saved = JSON.parse(readFileSync(configPath, "utf8"));
+  assert.deepEqual(saved.seats.leadMain.models, [...usual, ...reserve]);
 });
 
 test("dropdown recommendations keep the effort of connected single-provider fallback models", (t) => {
@@ -553,7 +568,7 @@ test("dropdown recommendations keep the effort of connected single-provider fall
   assert.ok(codex.defaults.seats.workerMain.models.every((entry) => entry.model.startsWith("openai-codex/")));
 
   const gateway = readAllocation({ env, connected: new Set(["opengateway"]) });
-  for (const seatId of ["leadMain", "leadLight", "workerMain"]) {
+  for (const seatId of ["leadMain", "leadLight", "workerMain", "workerLight"]) {
     for (const entry of gateway.defaults.seats[seatId].models) {
       assert.deepEqual(gateway.recommendedModels[seatId].find((item) => item.model === entry.model), entry);
     }

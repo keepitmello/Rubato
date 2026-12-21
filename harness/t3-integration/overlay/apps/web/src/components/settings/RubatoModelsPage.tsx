@@ -1,6 +1,6 @@
 // Settings > Models: unified home for all role-based model assignments. New conversations (default
-// model and thinking effort) opens the page; then agent allocation (including the unified Browser &
-// Computer use seat pair) with an on-demand model comparison sheet, and the background workers
+// model and thinking effort) opens the page; then agent allocation with an on-demand model
+// comparison sheet, and the background workers
 // (titles, memory dream), each folded to a one-line summary, with links to Companions
 // and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
@@ -16,17 +16,10 @@ import {
   resolveDefaultProviderModelSelection,
 } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
-import {
-  rubatoBrowserAgentSettings,
-  type BrowserAgentSettingsStatus,
-} from "../../state/rubatoBrowserAgentSettings";
-import {
-  rubatoComputerUseSettings,
-  type ComputerUseSettingsStatus,
-} from "../../state/rubatoComputerUseSettings";
 import { rubatoMemory, type DreamModel } from "../../state/rubatoMemory";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { ALLOCATION_DEFAULTS_HANDLED_EVENT } from "../desktop/RubatoAllocationDefaultsNotice";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -114,21 +107,13 @@ export function RubatoModelsPage() {
     [providers],
   );
 
-  const [browserStatus, setBrowserStatus] = useState<BrowserAgentSettingsStatus | null>(null);
-  const [computerUseStatus, setComputerUseStatus] = useState<ComputerUseSettingsStatus | null>(null);
   const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
   const [dreamModelsCustom, setDreamModelsCustom] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (environmentId === null) return;
-    const [b, c, m] = await Promise.all([
-      rubatoBrowserAgentSettings.status(environmentId).catch(() => null),
-      rubatoComputerUseSettings.status(environmentId).catch(() => null),
-      rubatoMemory.status(environmentId).catch(() => null),
-    ]);
-    if (b) setBrowserStatus(b);
-    if (c) setComputerUseStatus(c);
+    const m = await rubatoMemory.status(environmentId).catch(() => null);
     if (m?.models) {
       setDreamModels(m.models);
       setDreamModelsCustom(Boolean(m.customModels));
@@ -139,6 +124,11 @@ export function RubatoModelsPage() {
     void loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    const refreshDreamModels = () => void loadAll();
+    window.addEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, refreshDreamModels);
+    return () => window.removeEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, refreshDreamModels);
+  }, [loadAll]);
   const effectiveDreamModels = useMemo(() => {
     if (!dreamModels) return null;
     return dreamModelsCustom ? dreamModels : filterDefaultLadderToCatalogue(dreamModels, catalogue);
@@ -273,8 +263,6 @@ export function RubatoModelsPage() {
       <RubatoAgentAllocationSection
         environmentId={environmentId}
         models={catalogue}
-        browserBackend={browserStatus?.effectiveBackend ?? null}
-        computerUseSupported={computerUseStatus?.supported ?? null}
         headerAction={compareButton}
         topContent={
           showCompare ? (

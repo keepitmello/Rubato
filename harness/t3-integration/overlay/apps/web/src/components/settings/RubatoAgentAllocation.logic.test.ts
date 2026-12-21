@@ -11,7 +11,6 @@ import {
   removeSeatModel,
   replaceRule,
   resolveAllocationModelName,
-  resolveWorkerGroupCaption,
   SEAT_FOLLOWS,
   seatLists,
   seatRecommendedEntries,
@@ -156,10 +155,10 @@ describe("notes and exception rules splitting", () => {
   });
 });
 
-describe("unified Browser & Computer use seats", () => {
+describe("independent Research and Browser & Computer Use pools", () => {
   it("resolves untouched workerMain/workerLight from defaults without materializing them on unrelated edits", () => {
     expect(SEAT_FOLLOWS.workerMain).toBeNull();
-    expect(SEAT_FOLLOWS.workerLight).toBe("workerMain");
+    expect(SEAT_FOLLOWS.workerLight).toBeNull();
 
     const defaults = {
       ...EMPTY_ALLOCATION,
@@ -171,11 +170,16 @@ describe("unified Browser & Computer use seats", () => {
             { model: "openai-codex/gpt-6.2-sol", effort: "high" as const },
           ],
         },
+        workerLight: {
+          models: [{ model: "openai-codex/gpt-6.1-terra", effort: "high" as const }],
+        },
       },
     };
 
     expect(seatLists(EMPTY_ALLOCATION, defaults, "workerMain")).toEqual(defaults.seats.workerMain);
-    expect(seatLists(EMPTY_ALLOCATION, defaults, "workerLight")).toEqual(defaults.seats.workerMain);
+    expect(seatLists(EMPTY_ALLOCATION, defaults, "workerLight")).toEqual(defaults.seats.workerLight);
+    const withResearchEdit = withSeat(EMPTY_ALLOCATION, "workerMain", { models: [] });
+    expect(seatLists(withResearchEdit, defaults, "workerLight")).toEqual(defaults.seats.workerLight);
 
     const withLeadEdit = withSeat(EMPTY_ALLOCATION, "leadMain", {
       models: [{ model: "anthropic/claude-opus-5-5", effort: "high" }],
@@ -183,19 +187,6 @@ describe("unified Browser & Computer use seats", () => {
     const withNoteEdit = addNote(withLeadEdit, "Prefer Neon for quick checks");
     expect(withNoteEdit.seats.workerMain).toBeNull();
     expect(withNoteEdit.seats.workerLight).toBeNull();
-  });
-
-  it("resolves the 4th group caption for every browser backend and computer-use combination", () => {
-    expect(resolveWorkerGroupCaption({ browserBackend: "ego", computerUseSupported: true })).toBe(
-      "When controlling the browser or desktop apps",
-    );
-    expect(resolveWorkerGroupCaption({ browserBackend: "aside", computerUseSupported: true })).toBe(
-      "Desktop apps (Aside uses its own browser models)",
-    );
-    expect(resolveWorkerGroupCaption({ browserBackend: "ego", computerUseSupported: false })).toBe(
-      "Built-in browser (ego lite)",
-    );
-    expect(resolveWorkerGroupCaption({ browserBackend: "aside", computerUseSupported: false })).toBeNull();
   });
 
   it("filters auto-defaults and recommendations strictly to models in the live catalogue", () => {

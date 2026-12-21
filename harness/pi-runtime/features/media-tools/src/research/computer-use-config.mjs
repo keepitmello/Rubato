@@ -2,28 +2,22 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-	DEFAULT_WORKER_TIER,
 	EFFORTS,
 	WORKER_TIERS,
-	normalizeWorkerTier,
 } from "../../../session-link/agent-allocation.mjs";
 import { resolveUnifiedWorkerCandidates } from "./worker-models.mjs";
 
 export const DEFAULT_COMPUTER_USE_THINKING = "medium";
 export const VALID_THINKING_LEVELS = EFFORTS;
 export const VALID_COMPUTER_USE_TIERS = WORKER_TIERS;
-export const DEFAULT_COMPUTER_USE_TIER = DEFAULT_WORKER_TIER;
-
-export function normalizeComputerUseTier(tier, fallback = DEFAULT_COMPUTER_USE_TIER) {
-	return normalizeWorkerTier(tier, fallback);
-}
+// Existing calls may still send either tier, but native desktop work uses one pool.
+export const DEFAULT_COMPUTER_USE_TIER = "light";
 
 export function computerUseSupportedOnPlatform(platform = process.platform) {
 	return platform === "darwin" || platform === "win32";
 }
 
 export function resolveComputerUseCandidates({
-	tier = DEFAULT_COMPUTER_USE_TIER,
 	env = process.env,
 	platform = process.platform,
 	explicitModel,
@@ -33,7 +27,7 @@ export function resolveComputerUseCandidates({
 	pools,
 } = {}) {
 	return resolveUnifiedWorkerCandidates({
-		tier: normalizeComputerUseTier(tier, DEFAULT_COMPUTER_USE_TIER),
+		tier: DEFAULT_COMPUTER_USE_TIER,
 		env,
 		platform,
 		explicitModel,

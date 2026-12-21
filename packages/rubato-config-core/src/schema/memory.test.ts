@@ -3,17 +3,13 @@ import { describe, expect, test } from "bun:test"
 import { DEFAULT_DREAM_MODELS, RubatoMemorySettingsLayerSchema, RubatoMemorySettingsSchema } from "./memory"
 
 describe("RubatoMemorySettingsSchema", () => {
-  test("#given an empty memory block #when parsed #then no store is named and the dream runs on DeepSeek, then Grok, then Haiku under review", () => {
+  test("#given an empty memory block #when parsed #then no store is named and the Dream uses the shared fallback ladder", () => {
     // when
     const parsed = RubatoMemorySettingsSchema.parse({})
 
     // then
     expect(parsed.agent).toBe("auto")
-    expect(parsed.dream.models).toEqual([
-      { model: "b-ai/deepseek-v4.1-flash", reasoning: "medium" },
-      { model: "xai/grok-4.7", reasoning: "medium" },
-      { model: "anthropic/claude-haiku-5-5", reasoning: "off" },
-    ])
+    expect(parsed.dream.models).toEqual([...DEFAULT_DREAM_MODELS])
     expect(parsed.dream.stores).toEqual({})
   })
 

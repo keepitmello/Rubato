@@ -1,20 +1,50 @@
 // Settings > Models: server half for the agent allocation (~/.rubato/agent-allocation.json, owned by
 // pi-runtime/features/session-link/agent-allocation.mjs).
-// Browser agent, titles, dream, effort, and companion models keep their own canonical services
-// and are composed together on the unified Settings > Models page.
+// Dream settings keep their own config file. Only the defaults notice/actions are shared.
 import {
   readAllocation,
   writeAllocation,
 } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
+import { clearDreamDefaults, dreamDefaultsPlan, readUserDreamConfig } from '../memory/dream-config.mjs';
 
 export function createModelsService({ allocationPath, connected, env = process.env } = {}) {
+  const options = { env, configPath: allocationPath, connected };
+  function inspect() {
+    const status = readAllocation(options);
+    let dreamDocument, dreamEdits = [];
+    try {
+      dreamDocument = readUserDreamConfig(env);
+      dreamEdits = dreamDefaultsPlan(dreamDocument, status.defaultsUpdate);
+    } catch { /* An unreadable/invalid config is not a safe Dream adoption target. */ }
+    const targets = { allocation: status.defaultsUpdate.available, dream: dreamEdits.length > 0 };
+    return {
+      status: {
+        ...status,
+        defaultsUpdate: { ...status.defaultsUpdate, available: targets.allocation || targets.dream, targets },
+      },
+      dreamDocument,
+      dreamEdits,
+    };
+  }
   return {
     async handle(action, input = {}) {
       if (action === 'allocation-status') {
-        return readAllocation({ env, configPath: allocationPath, connected });
+        return inspect().status;
       }
       if (action === 'allocation-update') {
-        return writeAllocation(input, { env, configPath: allocationPath, connected });
+        const { status, dreamDocument, dreamEdits } = inspect();
+        const { available, targets } = status.defaultsUpdate;
+        const adopting = input?.adoptDefaults === true && input.reset !== true;
+        const defaultsAction = adopting || input?.dismissDefaultsUpdate === true || input?.acknowledgeDefaultsVersion !== undefined;
+        if (defaultsAction && status.configError) {
+          throw new Error(`Agent allocation file is ${status.configError} (${status.configPath}).`);
+        }
+        // The page also exposes a manual allocation-only reset when no update is pending.
+        const defaultsTargets = { ...targets, allocation: targets.allocation || (!available && status.hasCustomSeats) };
+        if (adopting && !available && !defaultsTargets.allocation) return status;
+        if (adopting && targets.dream) clearDreamDefaults(dreamDocument, dreamEdits);
+        writeAllocation(input, { ...options, defaultsTargets });
+        return inspect().status;
       }
       const err = new Error(`Unknown models action: ${action}`);
       err.status = 404;

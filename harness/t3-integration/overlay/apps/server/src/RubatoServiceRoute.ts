@@ -334,7 +334,7 @@ export const rubatoCallRouteLayer = serviceRouteLayer({
   name: "call",
 });
 
-// Settings > General > Browser agent: Aside by default, with ego (lite) optional on both platforms.
+// Settings > General > Browser agent: ego (lite) by default, Aside on request.
 export const rubatoBrowserAgentRouteLayer = serviceRouteLayer({
   route: "/rubato/browser-agent",
   file: "browser-agent/service.mjs",

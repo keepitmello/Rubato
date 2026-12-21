@@ -35,7 +35,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { migrateUserConfigDreamModels, RubatoMemorySettingsSchema } from "@rubato/config-core"
+import { DEFAULT_DREAM_MODELS, mergeRubatoConfigRecords, migrateUserConfigDreamModels, resolveRubatoConfigView, RubatoMemorySettingsSchema } from "@rubato/config-core"
 import { buildIdentityPaths, GitMemoryRepo, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
 
 import { shareRoute } from "../../../../harness/msearch/src/authority.mjs"
@@ -142,18 +142,23 @@ async function main(argv: readonly string[]): Promise<number> {
   const dream = memory.dream
   const disabledProviders = userConfig.providers?.disabled
   const connectedProviders = detectConnectedDreamProviders({ env, disabledProviders })
-  const hasExplicitDreamModels = loadedConfig.layers.some((layer) => {
-    const raw = (layer.config as { memory?: { dream?: { models?: unknown } } })?.memory?.dream?.models
-    return Array.isArray(raw) && raw.length > 0
+  const raw = loadedConfig.layers.reduce<Record<string, unknown>>(
+    (config, layer) => mergeRubatoConfigRecords(config, layer.config), {},
+  )
+  const selected = resolveRubatoConfigView({
+    config: raw, harness: "senpi", ...(loadedConfig.profile === undefined ? {} : { profile: loadedConfig.profile }),
   })
+  const explicit = (selected.config as { memory?: { dream?: { models?: unknown } } }).memory?.dream?.models
+  const hasExplicitDreamModels = Array.isArray(explicit) && explicit.length > 0
   const connectedDefaults = hasExplicitDreamModels
     ? []
     : resolveDefaultDreamModels({ env, connected: connectedProviders, disabledProviders })
+  const disabled = new Set((disabledProviders ?? []).map((provider) => provider.trim().toLowerCase()))
   const models = hasExplicitDreamModels
     ? dreamLadder(dream.models)
     : connectedDefaults.length > 0
       ? connectedDefaults
-      : dreamLadder(dream.models)
+      : dreamLadder(DEFAULT_DREAM_MODELS).filter(({ model }) => !disabled.has(model.split("/")[0]!))
   const memoryRoot = resolveMemoryRoot(env, homedir())
   const route = shareRoute(memoryRoot, homedir())
   const minGapMs = dream.min_hours_between * 60 * 60_000

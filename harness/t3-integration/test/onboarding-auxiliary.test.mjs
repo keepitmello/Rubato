@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { connectedDreamModels } from '../../../packages/model-core/src/dream-defaults.mjs';
 import { defaultAllocation, readAllocation } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
-import { loadTitleModels, resolveDefaultTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
+import { resolveDefaultTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
 import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from '../src/onboarding/auxiliary.mjs';
 
 function fixture(t, platform = process.platform, connectedProviders = ['openai-codex']) {
@@ -20,19 +20,23 @@ function fixture(t, platform = process.platform, connectedProviders = ['openai-c
 
 for (const platform of ['darwin', 'win32']) {
   for (const id of ['openai-codex', 'anthropic', 'agy']) {
-    test(`${platform}: ${id} alone supplies real defaults across all three settings`, async (t) => {
-      const { home, root, options, config, workers } = fixture(t, platform, [id]);
-      assert.equal((await auxiliaryStatus(options)).done, false);
+    test(`${platform}: ${id} alone supplies defaults for Dream, Titles, and both worker pools without writing them`, async (t) => {
+      const { root, options, config, workers } = fixture(t, platform, [id]);
       assert.equal(existsSync(root), false);
       const connected = new Set([id]);
       const result = await configureAuxiliary(options);
       assert.equal(result.done, true);
       assert.deepEqual(result.dreamModels, connectedDreamModels(connected).map(({ model, thinking }) => ({ model, reasoning: thinking })));
-      assert.deepEqual(loadTitleModels({ home, connected: new Set() }), resolveDefaultTitleModels({ connected }));
-      assert.deepEqual(readAllocation({ env: options.env, connected: new Set() }).stored.seats.workerMain, defaultAllocation(connected).seats.workerMain);
-      const before = [config, workers].map((file) => readFileSync(file, 'utf8'));
-      assert.deepEqual(await configureAuxiliary(options), result);
-      assert.deepEqual([config, workers].map((file) => readFileSync(file, 'utf8')), before);
+      assert.deepEqual(result.titleModels, resolveDefaultTitleModels({ connected }).map(({ provider, id, reasoning }) => ({
+        model: `${provider}/${id}`, ...(reasoning && { reasoning }),
+      })));
+      assert.deepEqual(result.workers, defaultAllocation(connected).seats.workerMain.models);
+      assert.deepEqual(result.lightWorkers, defaultAllocation(connected).seats.workerLight.models);
+      assert.equal(readAllocation({ env: options.env, connected }).stored, null);
+      assert.deepEqual(await auxiliaryStatus(options), result);
+      assert.equal(existsSync(config), false);
+      assert.equal(existsSync(workers), false);
+      assert.equal(existsSync(root), false);
     });
   }
 }
@@ -51,6 +55,23 @@ test('disabled providers never enter; JSONC, manual settings and worker rules su
   assert.ok(result.titleModels.every(({ model }) => model.startsWith('openai-codex/')));
   assert.equal(readFileSync(workers, 'utf8'), manual);
   assert.match(readFileSync(config, 'utf8'), /stay here[\s\S]+min_hours_between":\s*14/);
+});
+
+test('changing connected providers changes the effective defaults; neither worker pool may be unusable', async (t) => {
+  const { options, root, workers } = fixture(t, process.platform, ['anthropic']);
+  const before = await configureAuxiliary(options);
+  const after = await auxiliaryStatus({ ...options, connectedProviders: ['openai-codex'] });
+  for (const key of ['dreamModels', 'titleModels', 'workers', 'lightWorkers']) {
+    assert.notDeepEqual(before[key], after[key]);
+    assert.ok(after[key].every(({ model }) => model.startsWith('openai-codex/')));
+  }
+  mkdirSync(root);
+  for (const seat of ['workerMain', 'workerLight']) {
+    const manual = JSON.stringify({ seats: { [seat]: { models: [{ model: 'agy/main/custom' }] } } });
+    writeFileSync(workers, manual);
+    assert.equal((await configureAuxiliary(options)).done, false);
+    assert.equal(readFileSync(workers, 'utf8'), manual);
+  }
 });
 
 test('explicit unavailable model, empty array, and invalid settings are not replaced', async (t) => {

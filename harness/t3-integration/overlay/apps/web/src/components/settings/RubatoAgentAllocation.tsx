@@ -1,5 +1,5 @@
-// Settings > Models > Agent allocation: standing model preferences (Model notes) and 3 unordered
-// model pools (Primary models, Light models, Browser & Desktop). Callers pick from the right pool
+// Settings > Models > Agent allocation: standing model preferences and four model pools.
+// Callers pick from the right pool
 // for any role based on task, notes, and quota. The setting itself, its defaults and the text
 // agents read at spawn time live in
 // harness/pi-runtime/features/session-link/agent-allocation.mjs.
@@ -16,6 +16,7 @@ import {
   type AllocationSeat,
   type AgentAllocationStatus,
   type DefaultsUpdateInfo,
+  defaultsUpdateImpact,
   rubatoAgentAllocation,
   type SeatId,
 } from "../../state/rubatoAgentAllocation";
@@ -45,7 +46,6 @@ import {
   removeSeatModel,
   replaceRule,
   resolveAllocationModelName,
-  resolveWorkerGroupCaption,
   ruleSummary,
   SEAT_FULL_NAME,
   seatLists,
@@ -54,7 +54,6 @@ import {
   seatUpstreamDefault,
   setSeatModelEffort,
   splitNotesAndRules,
-  type WorkerGroupEnvironment,
   withSeat,
 } from "./RubatoAgentAllocation.logic";
 import { DEFAULT_CHOICES, EFFORT_LABEL, offeredLevels } from "./RubatoEffortSettings.logic";
@@ -67,10 +66,11 @@ export interface AllocationModel {
   readonly capabilities?: unknown;
 }
 
-const POOL_TEXT: Readonly<Record<"leadMain" | "leadLight" | "workerMain", { readonly title: string; readonly description: string }>> = {
-  leadMain: { title: "Primary models", description: "Design, coding, analysis, and multi-step work." },
-  leadLight: { title: "Light models", description: "Lookups, summaries, and simpler checks." },
-  workerMain: { title: "Browser & Desktop", description: "When controlling the browser or desktop apps" },
+const POOL_DESCRIPTIONS: Readonly<Record<(typeof POOL_SEAT_IDS)[number], string>> = {
+  leadMain: "Design, coding, analysis, and multi-step work.",
+  leadLight: "Lookups, summaries, and simpler checks.",
+  workerMain: "Multi-site research and synthesis in the built-in browser.",
+  workerLight: "Quick lookups and automation in the built-in browser, plus desktop app control.",
 };
 
 const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
@@ -80,8 +80,8 @@ const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
   verifier: "Not used as Team verifier",
   subagentMain: "Not used as Subagent main",
   subagentLight: "Not used as Subagent light",
-  workerMain: "Not used in Browser & Desktop",
-  workerLight: "Not used as Browser & Computer use light",
+  workerMain: "Not used in Research",
+  workerLight: "Not used in Browser & Computer Use",
 };
 
 const DEFAULT_EFFORT = "__default__";
@@ -528,7 +528,7 @@ function RuleEditor({
               <SelectValue>{SEAT_FULL_NAME[rule.seat]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(POOL_SEAT_IDS.includes(rule.seat) ? POOL_SEAT_IDS : [...POOL_SEAT_IDS, rule.seat]).map((seat) => (
+              {(POOL_SEAT_IDS.some((seat) => seat === rule.seat) ? POOL_SEAT_IDS : [...POOL_SEAT_IDS, rule.seat]).map((seat) => (
                 <SelectItem key={seat} value={seat}>
                   {SEAT_FULL_NAME[seat]}
                 </SelectItem>
@@ -745,7 +745,7 @@ function DefaultsUpdateBanner({
             <p className="text-[12px] leading-[17px] text-foreground/90">{defaultsUpdate.summary}</p>
           ) : null}
           <p className="text-[11px] leading-[16px] text-muted-foreground">
-            Your customized seats were kept. Adopting updates seats to the new defaults while preserving your rules and notes.
+            {defaultsUpdateImpact(defaultsUpdate)}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
@@ -809,8 +809,6 @@ export function AgentAllocationView({
   updatingDefaults = false,
   onAdoptDefaults,
   onDismissDefaultsUpdate,
-  browserBackend = null,
-  computerUseSupported = null,
   initiallyOpen = [],
 }: {
   readonly stored: Allocation;
@@ -822,8 +820,6 @@ export function AgentAllocationView({
   readonly updatingDefaults?: boolean;
   readonly onAdoptDefaults?: () => void;
   readonly onDismissDefaultsUpdate?: () => void;
-  readonly browserBackend?: WorkerGroupEnvironment["browserBackend"];
-  readonly computerUseSupported?: WorkerGroupEnvironment["computerUseSupported"];
   /** Seat ids, or `rule-<index>`, shown open on first render. */
   readonly initiallyOpen?: readonly string[];
 }) {
@@ -837,16 +833,9 @@ export function AgentAllocationView({
   const { notes, exceptionRules } = splitNotesAndRules(stored.rules);
   const rulesInitiallyOpen = initiallyOpen.some((id) => id.startsWith("rule-"));
   const [rulesOpen, setRulesOpen] = useState(rulesInitiallyOpen);
-  const workerCaption = resolveWorkerGroupCaption({ browserBackend, computerUseSupported });
-  const visiblePools: ReadonlyArray<{
-    readonly seatId: "leadMain" | "leadLight" | "workerMain";
-    readonly title: string;
-    readonly description: string;
-  }> = [
-    { seatId: "leadMain", ...POOL_TEXT.leadMain },
-    { seatId: "leadLight", ...POOL_TEXT.leadLight },
-    ...(workerCaption ? [{ seatId: "workerMain" as const, title: POOL_TEXT.workerMain.title, description: workerCaption }] : []),
-  ];
+  const visiblePools = POOL_SEAT_IDS.map((seatId) => ({
+    seatId, title: SEAT_FULL_NAME[seatId], description: POOL_DESCRIPTIONS[seatId],
+  }));
   const rulesSummary =
     exceptionRules.length === 0
       ? "None"
@@ -974,15 +963,11 @@ export function AgentAllocationView({
 export function RubatoAgentAllocationSection({
   environmentId,
   models,
-  browserBackend = null,
-  computerUseSupported = null,
   headerAction,
   topContent,
 }: {
   readonly environmentId: EnvironmentId | null;
   readonly models: readonly AllocationModel[];
-  readonly browserBackend?: WorkerGroupEnvironment["browserBackend"];
-  readonly computerUseSupported?: WorkerGroupEnvironment["computerUseSupported"];
   readonly headerAction?: ReactNode;
   readonly topContent?: ReactNode;
 }) {
@@ -1061,7 +1046,7 @@ export function RubatoAgentAllocationSection({
 
   const combinedHeaderAction = (
     <div className="flex items-center gap-1.5">
-      {status ? (
+      {status?.hasCustomSeats && !status.defaultsUpdate?.available ? (
         <Button
           size="xs"
           variant="outline"
@@ -1069,7 +1054,7 @@ export function RubatoAgentAllocationSection({
           onClick={() => void adoptDefaults()}
         >
           <RotateCcwIcon className="size-3" aria-hidden />
-          Use recommended defaults
+          Reset model pools
         </Button>
       ) : null}
       {headerAction}
@@ -1103,8 +1088,6 @@ export function RubatoAgentAllocationSection({
             updatingDefaults={updatingDefaults}
             onAdoptDefaults={() => void adoptDefaults()}
             onDismissDefaultsUpdate={() => void dismissDefaultsUpdate()}
-            browserBackend={browserBackend}
-            computerUseSupported={computerUseSupported}
           />
         </>
       ) : (

@@ -9,6 +9,7 @@ import { createAuthService } from '../auth/service.mjs';
 import { createBrowserAgentService } from '../browser-agent/service.mjs';
 import { createCompanionService } from '../companion/service.mjs';
 import { companionEnv, DEFAULT_COMPANION_ID } from '../../../companion/registry.mjs';
+import { defaultBackendForPlatform } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { readDisabledProviders } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
 import { applyBrowserSoul, installAside, installFfmpeg, probeAside, probeBrowserSoul, probeComputerUse, probeFfmpeg, setupComputerUse } from './installers.mjs';
@@ -77,6 +78,7 @@ function agySignedIn({ env, platform }) {
 
 export function createOnboardingService(options = {}) {
   const { platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = options;
+  const defaultBrowserBackend = defaultBackendForPlatform(platform);
   const context = { platform, env, harnessDir };
   const auth = options.authService ?? createAuthService({ env });
   const browser = options.browserService ?? createBrowserAgentService({ platform, env });
@@ -144,7 +146,7 @@ export function createOnboardingService(options = {}) {
 
   async function browserStatus() {
     const state = await readBrowser();
-    const backend = state.effectiveBackend ?? 'aside';
+    const backend = state.effectiveBackend ?? defaultBrowserBackend;
     const aside = backend === 'aside' ? await (options.probeAside ?? probeAside)(context) : null;
     const installed = { aside: aside?.done ?? Boolean(state.installed?.aside), ego: Boolean(state.installed?.ego) };
     const soul = probeBrowserSoul(context);
@@ -168,7 +170,7 @@ export function createOnboardingService(options = {}) {
       probe(async () => auxiliaryStep({ ...context, connectedProviders: (await auth).connectedProviders })),
       phone && phone !== 'skip' ? probe(() => readPhone({ ...context, phone })) : phoneStatus({ phone }),
     ]);
-    const steps = { models, browser: { backend: 'aside', installed: { aside: false, ego: false }, ...browser },
+    const steps = { models, browser: { backend: defaultBrowserBackend, installed: { aside: false, ego: false }, ...browser },
       computerUse, segno, auxiliary, phone: { phone, ...mobile } };
     const totalCount = Object.keys(steps).length;
     const completedCount = Object.values(steps).filter(s => s.done).length;
@@ -257,7 +259,12 @@ export function createOnboardingService(options = {}) {
       }
       if (action === 'apply-browser-soul') {
         let result;
-        try { result = applyBrowserSoul({ ...context, target: input.target ?? 'auto' }); }
+        try {
+          const target = input.target == null || input.target === 'auto'
+            ? (await browserStatus()).backend
+            : input.target;
+          result = applyBrowserSoul({ ...context, target });
+        }
         catch (error) { throw new OnboardingError('browser-soul-failed', error.message, 500); }
         return { ...result, status: await buildStatus() };
       }

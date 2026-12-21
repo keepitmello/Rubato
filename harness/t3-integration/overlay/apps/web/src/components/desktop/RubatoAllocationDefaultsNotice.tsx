@@ -4,7 +4,7 @@ import { Option } from "effect";
 import { useEffect, useRef } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { type DefaultsUpdateInfo, rubatoAgentAllocation } from "../../state/rubatoAgentAllocation";
+import { type DefaultsUpdateInfo, defaultsUpdateImpact, rubatoAgentAllocation } from "../../state/rubatoAgentAllocation";
 import { usePreparedConnection } from "../../state/session";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -133,13 +133,11 @@ export function RubatoAllocationDefaultsNotice() {
         stackedThreadToast({
           type: "info",
           title: "Recommended model defaults updated",
-          description: info.summary ? (
+          description: (
             <span className="block space-y-0.5">
-              <span className="block">{info.summary}</span>
-              <span className="block">Your customized seats were kept.</span>
+              {info.summary ? <span className="block">{info.summary}</span> : null}
+              <span className="block">{defaultsUpdateImpact(info)}</span>
             </span>
-          ) : (
-            "Your customized seats were kept. You can adopt the new defaults while keeping your rules and notes."
           ),
           timeout: 0,
           actionProps: {

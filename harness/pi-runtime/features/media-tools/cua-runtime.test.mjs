@@ -242,7 +242,13 @@ test('Windows inline cancellation requests a mailbox receipt before escalating',
 		await sleep(25);
 		confirmed = true;
 	} }), /without a receipt/);
-	assert.ok(confirmed);
+  assert.ok(confirmed);
+});
+
+test('a worker that already exited without a receipt does not wait for the stop timeout', async t => {
+	const dir = fixture(t);
+	await assert.rejects(cancelInlineDesktop(dir, null, { exited: () => true, timeoutMs: 90_000 }),
+		/exited without confirming shutdown/);
 });
 
 test('a crashed outer worker leaves a stoppable provider; reused PIDs never fence a new job', async t => {

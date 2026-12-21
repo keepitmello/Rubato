@@ -81,7 +81,7 @@ export function RubatoBrowserMirrorOverlay({
 
   const [status, setStatus] = useState<BrowserMirrorStatus | null>(null);
   const [frame, setFrame] = useState<BrowserMirrorFrame | null>(null);
-  const [backend, setBackend] = useState<BrowserMirrorBackend>("aside");
+  const [backend, setBackend] = useState<BrowserMirrorBackend>("ego");
   const [interactive, setInteractive] = useState(true);
   const [showControls, setShowControls] = useState(false);
   const [urlInput, setUrlInput] = useState("");
@@ -117,8 +117,8 @@ export function RubatoBrowserMirrorOverlay({
         );
         if (signal?.aborted) return;
         setStatus(nextStatus);
-        const eff = nextStatus.effectiveBackend ?? "aside";
-        if (nextStatus.activeSession?.status === "running" && eff !== backendRef.current) {
+        const eff = nextStatus.effectiveBackend;
+        if (eff !== backendRef.current) {
           setBackend(eff);
           backendRef.current = eff;
         }

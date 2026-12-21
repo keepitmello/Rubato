@@ -641,8 +641,8 @@ test("auth usage ends with every seat from Settings › Models in quota-aware or
     "Team verifier → anthropic/claude-opus-5-5 (high)",
     "Subagent main → anthropic/claude-opus-5-5 (high)",
     "Subagent light → anthropic/claude-sonnet-5-5 (high)",
-    "Browser & Computer use main → default model",
-    "Browser & Computer use light → default model",
+    "Research → default model",
+    "Browser & Computer Use → default model",
     "Only with the user's approval: xai/grok-4.7",
   ].join("\n"));
 });

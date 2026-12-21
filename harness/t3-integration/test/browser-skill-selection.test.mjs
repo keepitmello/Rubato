@@ -28,7 +28,7 @@ test('browser selection controls both skill sources and direct CLI calls across 
   const listing = '<available_skills><skill><name>ego-browser</name></skill><skill><name>aside</name></skill></available_skills>';
   for (const backend of [undefined, 'aside', 'ego', 'aside']) {
     if (backend) writeFileSync(config, JSON.stringify({ backend }));
-    const enabled = backend === 'ego';
+    const enabled = backend !== 'aside';
     const skillDirs = [{ dir: join(home, '.agents', 'skills'), source: 'agents' }];
     const expected = enabled ? 'ego-browser' : 'aside';
     const other = enabled ? 'aside' : 'ego-browser';

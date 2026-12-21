@@ -39,6 +39,29 @@ function fixture(t, platform, overrides = {}) {
 }
 
 for (const platform of ['darwin', 'win32']) {
+  test(platform + ': fresh onboarding and control setup use ego, never the Aside installer', async t => {
+    let installed = false;
+    const { service, called, env } = fixture(t, platform, {
+      getBrowserStatus: () => ({ installed: { aside: true, ego: installed } }),
+      installEgo: () => { called.push('ego'); installed = true; return { launched: true }; },
+    });
+    const request = async (path, init) => {
+      const res = await handleOnboardingRequest(service, new Request('http://localhost' + path, {
+        method: init?.method, body: JSON.stringify(init?.body),
+      }));
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const show = await control({ action: 'show', domain: 'onboarding' }, { env, request });
+    assert.equal(show.values.steps.browser.backend, 'ego');
+    assert.equal(show.values.steps.browser.done, false);
+    const setup = await control({ action: 'change', domain: 'onboarding', operation: 'setup', input: { phone: 'skip' } }, { env, request });
+    assert.equal(setup.result.steps.browser.done, true);
+    assert.deepEqual(called.filter(value => ['ego', 'aside'].includes(value)), ['ego']);
+    await assert.rejects(service.handle('install-aside'), { code: 'backend' });
+    await assert.rejects(service.handle('apply-browser-soul'), { code: 'browser-soul-failed' });
+  });
+
   test(platform + ': one control conversation sets up, inspects and applies its own edits without another planner or editor', async t => {
     const { service, env, called, state } = fixture(t, platform, {
       registeredProjectPaths: () => [],

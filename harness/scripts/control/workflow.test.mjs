@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { catalogSlugs } from "../../../packages/model-core/src/product-model-catalog.mjs";
 import { createMcpProducerRegistry } from "../../pi-runtime/features/mcp-producers/registry.mjs";
 import { createMcpService } from "../../pi-runtime/features/mcp/service.mjs";
-import { readAllocation, workerSeatForTier } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
+import { readAllocation, TOOL_SEATS } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
 import { createEffortSettings } from "../../t3-integration/src/auth/effort.mjs";
 import { createAuthService } from "../../t3-integration/src/auth/service.mjs";
 import { createMemoryService } from "../../t3-integration/src/memory/service.mjs";
@@ -47,16 +47,19 @@ test("control publishes the workflow catalog and keeps MCP credentials and skill
   assert.equal(JSON.stringify([saved, listed, skill]).includes(opts.env.FIXTURE_SECRET), false);
 });
 
-test("role patches use live pools, keep notes, do not pin unrelated defaults and reach both worker tiers", async t => {
+test("role patches keep notes and both legacy computer-use tiers edit only the desktop pool", async t => {
   const ctx = fixture(t);
   const { choices } = await models.show(ctx, { section: "allocation" });
   assert.ok(choices.models.includes(primary));
   const rules = [{ kind: "note", text: "Prefer local testing" }];
   await models.change(ctx, "allocation", { seats: { leadMain: { models: [primary] } }, rules, considerQuota: true });
-  for (const tier of choices.workerTiers) {
-    await models.change(ctx, "computer-use", { tier, models: [{ model: fallback, effort: "high" }] });
+  await models.change(ctx, "allocation", { seats: { workerMain: { models: [primary] } } });
+  const [computerUsePool] = TOOL_SEATS.computer_use;
+  for (const tier of [undefined, ...choices.workerTiers]) {
+    await models.change(ctx, "computer-use", { ...(tier && { tier }), models: [{ model: fallback, effort: "high" }] });
     const { values } = await models.show(ctx, { section: "computerUse" });
-    assert.deepEqual(values.resolved[workerSeatForTier(tier)].models, [{ model: fallback, effort: "high" }]);
+    assert.deepEqual(values.resolved[computerUsePool].models, [{ model: fallback, effort: "high" }]);
+    assert.equal(values.resolved.workerMain.models[0].model, primary);
     assert.equal(typeof values.computerUse.supported, "boolean");
   }
   const { stored } = readAllocation({ env: ctx.env });

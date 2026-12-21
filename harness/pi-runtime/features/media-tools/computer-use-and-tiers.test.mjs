@@ -12,6 +12,7 @@ import {
 } from "./src/research/browser-agent-config.mjs";
 import {
 	VALID_COMPUTER_USE_TIERS,
+	DEFAULT_COMPUTER_USE_TIER,
 	computerUseSupportedOnPlatform,
 	readComputerUseSettings,
 	resolveComputerUseCandidates,
@@ -52,7 +53,7 @@ test("browser-agent-config stores only backend selection and ignores legacy 4-ti
 		assert.deepEqual([...VALID_COMPUTER_USE_TIERS], ["main", "light"]);
 	}));
 
-test("unified worker candidate resolution follows Dec 15 defaults across subscription and API-only combinations", () =>
+test("worker candidate resolution follows split defaults across subscription and API-only combinations", () =>
 	withTempDir((dir) => {
 		const authPath = join(dir, "auth.json");
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: dir, PATH: "" };
@@ -65,7 +66,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		}));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
 		]));
 		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
@@ -75,7 +76,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		// Codex only
 		writeFileSync(authPath, JSON.stringify({ "openai-codex": { access: "t1" } }));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
-			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
 			{ model: "openai-codex/gpt-6.3-astra", effort: "medium" },
 		]));
 		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
@@ -91,7 +92,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		]));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "light", env })), byModel([
 			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
-			{ model: "anthropic/claude-opus-5-5", effort: "high" },
+			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
 		]));
 
 		// API-only: DeepSeek + Google + xAI
@@ -103,7 +104,7 @@ test("unified worker candidate resolution follows Dec 15 defaults across subscri
 		]));
 		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
 			{ model: "b-ai/deepseek-v4.1-flash", effort: null },
-			{ model: "google/gemini-4-hydrogen", effort: "high" },
+			{ model: "google/gemini-4-hydrogen", effort: "medium" },
 			{ model: "xai/grok-4.7", effort: "low" },
 		]));
 
@@ -248,8 +249,9 @@ test("computer-use status service and parallel job session isolation work end-to
 				assert.equal(r1.result.ok, true);
 				assert.equal(r2.result.ok, true);
 				assert.notEqual(r1.result.session, r2.result.session);
-				assert.equal(r1.result.tier, "main");
-				assert.equal(r2.result.tier, "light");
+				assert.equal(r1.result.tier, DEFAULT_COMPUTER_USE_TIER);
+				assert.equal(r2.result.tier, DEFAULT_COMPUTER_USE_TIER);
+				for (const { args } of launched) assert.ok(args.includes("--model=anthropic/claude-haiku-5-5"));
 			} finally {
 				if (prevAlloc === undefined) delete process.env.RUBATO_AGENT_ALLOCATION_CONFIG;
 				else process.env.RUBATO_AGENT_ALLOCATION_CONFIG = prevAlloc;
@@ -326,6 +328,12 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 						reserve: [{ model: "openai-codex/gpt-6.2-sol", effort: "high" }],
 						spreadQuota: true,
 					},
+					workerLight: {
+						models: [
+							{ model: "anthropic/claude-haiku-5-5", effort: "high" },
+							{ model: "agy/main/gemini-helium", effort: "medium" },
+						],
+					},
 				},
 				rules: [],
 			}));
@@ -349,7 +357,7 @@ test("prepareResearch passes quota pools into browser_agent (ego) and computer_u
 
 			if (computerUseSupportedOnPlatform()) {
 				const cuaSpread = await prepareResearch(COMPUTER_USE, { prompt: "CUA spread", tier: "main" }, dir, runSpread, { readPools: spreadPools });
-				assert.ok(cuaSpread.args.includes("--model=agy/main/gemini-4-neon"));
+				assert.ok(cuaSpread.args.includes("--model=agy/main/gemini-helium"));
 				assert.ok(cuaSpread.args.includes("--effort=medium"));
 			}
 

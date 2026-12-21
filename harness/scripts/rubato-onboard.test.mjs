@@ -67,7 +67,7 @@ test("headless agent onboarding completes models, browser, and segno via JSON CL
     onboardingService: f.onboardingService,
   };
 
-  // 1. Initial status shows models, browser, segno incomplete with actionable nextActions.
+  // 1. Initial status recognizes the installed default browser without writing settings.
   {
     const io = capture();
     const code = await onboardMain(["status", "--json"], { ...deps, ...io });
@@ -75,8 +75,8 @@ test("headless agent onboarding completes models, browser, and segno via JSON CL
     const data = JSON.parse(io.out());
     assert.equal(data.platform, "win32");
     assert.equal(data.steps.models.done, false);
-    assert.equal(data.steps.browser.backend, "aside");
-    assert.equal(data.steps.browser.done, false);
+    assert.equal(data.steps.browser.backend, "ego");
+    assert.equal(data.steps.browser.done, true);
     assert.equal(data.steps.segno.done, false);
     assert.ok(data.missing.includes("models"));
     assert.ok(data.nextActions.some((a) => a.step === "models"));
@@ -107,11 +107,14 @@ test("headless agent onboarding completes models, browser, and segno via JSON CL
   // 3. Configure browser backend headlessly.
   {
     const io = capture();
-    const code = await onboardMain(["set-browser", "--backend", "ego", "--json"], { ...deps, ...io });
+    const code = await onboardMain(["set-browser", "--backend", "aside", "--json"], { ...deps, ...io });
     assert.equal(code, 0);
     const res = JSON.parse(io.out());
     assert.equal(res.ok, true);
-    assert.equal(res.browser.effectiveBackend, "ego");
+    assert.equal(res.browser.effectiveBackend, "aside");
+    assert.equal((await f.onboardingService.handle("status")).steps.browser.backend, "aside");
+    const reset = await f.browserService.handle("update", { backend: null });
+    assert.equal(reset.effectiveBackend, "ego");
   }
 
   // 4. Enable Segno companion.

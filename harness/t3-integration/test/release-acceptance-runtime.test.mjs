@@ -520,7 +520,9 @@ test('a Windows build\'s runtime archive (packaging\'s packBundleArchive) unpack
     assert.equal(boot.mode, 'packaged');
     assert.equal(env.RUBATO_BUNDLE_DIR, target, 'the app hands the unpacked runtime on as RUBATO_BUNDLE_DIR');
     assert.ok(phases.has('extracting') && done === 1, `the window followed the unpack: ${[...phases]} done=${done}`);
-    assert.deepEqual(treeOf(target, new Set(['.rubato-bundle-ready.json'])), treeOf(dir), 'the unpacked runtime is the staged bundle, byte for byte');
+    assert.ok(existsSync(path.join(target, unpack.FILE_INDEX)), 'the archive includes its runtime file index');
+    assert.deepEqual(treeOf(target, new Set([unpack.READY_MARKER, unpack.FILE_INDEX])), treeOf(dir),
+      'the unpacked runtime payload is the staged bundle, byte for byte');
     console.log(`# unpacked ${packed.fileCount} entries (${(packed.archiveBytes / 1e6).toFixed(1)} MB archive) in ${unpackMs} ms`);
 
     // Every later reader finds it the same way, also without RUBATO_BUNDLE_DIR (runtime-paths.mjs inside it).
