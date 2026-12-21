@@ -65,7 +65,7 @@ export function createEvalTool(options: CreateEvalToolOptions): ToolDefinition<E
 		...(options.renderers?.renderCall === undefined ? {} : { renderCall: options.renderers.renderCall }),
 		...(options.renderers?.renderResult === undefined ? {} : { renderResult: options.renderers.renderResult }),
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
-			const request = parseEvalRequest(params);
+			const request = parseEvalRequest(params, languages);
 			if (isEvalControlRequest(request)) return await executeEvalControl(cellManager, request);
 			if (options.proxyExecutor) return await options.proxyExecutor(request, signal);
 			if (!languages.includes(request.language))

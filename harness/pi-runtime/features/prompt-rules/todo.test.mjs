@@ -97,6 +97,34 @@ test("append accepts owner objects and rejects invalid owner values", async () =
   );
 });
 
+test("omitted phase closes only open tasks in the sole phase, including the implicit list", async () => {
+  const { run } = makeHarness();
+  await assert.rejects(run({ op: "done" }), /No todo phases.*init/);
+  await run({ op: "append", items: ["확인", "보류"] });
+  await run({ op: "drop", task: "보류" });
+  const done = await run({ op: "done" });
+  assert.deepEqual(done.details.phases[0].tasks.map(t => t.status), ["completed", "abandoned"]);
+  await run({ op: "init", phase: "테스트", items: ["첫째"] });
+  await run({ op: "append", items: ["둘째"] });
+  await run({ op: "done", task: "첫째" });
+  const dropped = await run({ op: "drop" });
+  assert.deepEqual(dropped.details.phases[0].tasks.map(t => t.status), ["completed", "abandoned"]);
+  assert.deepEqual((await run({ op: "rm" })).details.phases, []);
+});
+
+test("ambiguous or mistyped targets do not close todo items", async () => {
+  const { run, entries } = makeHarness();
+  await run({ op: "init", items: ["하나"] });
+  await assert.rejects(run({ op: "done", task: "" }), /Missing task/);
+  await assert.rejects(run({ op: "drop", items: ["하나"] }), /Use task/);
+  await assert.rejects(run({ op: "done", phase: "오타" }), /not found.*view/);
+  await run({ op: "append", phase: "다음", items: ["둘"] });
+  await assert.rejects(run({ op: "done" }), /Specify.*다음/);
+  await assert.rejects(run({ op: "drop" }), /Specify.*다음/);
+  assert.equal(entries.length, 2);
+  assert.equal((await run({ op: "done", task: "둘" })).details.phases[1].tasks[0].status, "completed");
+});
+
 test("unified slim descriptions lead Agent with delegation outcome and todo with owner tagging", () => {
   assert.match(SLIM_DESCRIPTIONS.Agent, /^Assign a self-contained investigation, measurement, or implementation to a worker/);
   assert.match(SLIM_DESCRIPTIONS.todo, /owner: 'direct'\|'worker'\|'team'/);

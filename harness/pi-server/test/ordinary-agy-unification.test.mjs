@@ -36,6 +36,7 @@ import {
   parseOrdinaryAgyModel,
 } from '../src/hosted-runtime.mjs';
 import { scheduledAgy } from '../src/scheduled-agy.mjs';
+import { installModelGuideRuntime, MODEL_GUIDE_REFRESH_BLOCK } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
 
 function makeSessionManager(id = 'ordinary-session') {
   let sessionId = id;
@@ -76,6 +77,82 @@ function makeStreamFactory() {
     };
   };
 }
+
+test('stock ACP reads satisfy the active session gate only on success and deliver the live allocation before spawn', async t => {
+  const manager = makeSessionManager();
+  const agentDir = await mkdtemp(path.join(tmpdir(), 'rb-skill-read-'));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const configPath = path.join(agentDir, 'agent-allocation.json');
+  const settings = { rules: [{ kind: 'approval', models: ['vendor/restricted'] }] };
+  await writeFile(configPath, JSON.stringify(settings));
+  const gate = sessionManager => {
+    const handlers = {};
+    installModelGuideRuntime({ on: (name, fn) => { handlers[name] = fn; } },
+      { env: { HOME: agentDir }, configPath, connected: new Set(['agy']) });
+    const ctx = { sessionManager };
+    handlers.agent_start({}, ctx);
+    return { call: toolName => handlers.tool_call({ toolName, input: {} }, ctx), end: handlers.agent_end };
+  };
+  const current = gate(manager), other = gate(makeSessionManager('other'));
+  const results = [], settingsSent = [];
+  let accept = false;
+  const route = createCompanionAgyProvider({
+    ordinary: true, account: { model: HYDROGEN }, sessionManager: manager,
+    createAssistantMessageEventStream: makeStreamFactory(), getCurrentSystemPrompt: () => 'system',
+    markResolved(block) { block.resolved = true; },
+    open: async () => ({
+      sessionId: 'reader', close() {},
+      steer(blocks) { if (accept) settingsSent.push(blocks[0].text); return accept; },
+      async prompt({ onUpdate, authorizeRead }) {
+        let n = 0;
+        const read = async (name, status, request = false) => {
+          const toolCallId = `c${n++}`, rawInput = { Path: `/skills/${name}/SKILL.md` };
+          onUpdate({ sessionUpdate: 'tool_call', toolCallId, kind: 'read', rawInput });
+          if (request) assert.equal(await authorizeRead({ toolCallId, rawInput }), false);
+          const end = { sessionUpdate: 'tool_call_update', toolCallId, status };
+          onUpdate(end);
+          onUpdate(end);
+        };
+        await read('dispatching', 'completed');
+        await read('model-guide', 'completed'); // steering rejected
+        assert.equal(current.call('Agent').block, true);
+        accept = true;
+        await read('model-guide', 'failed');
+        await read('model-guide', 'cancelled');
+        await read('model-guide', 'completed', true); // denied
+        assert.equal(current.call('team_create').block, true);
+        await read('model-guide', 'completed');
+        assert.equal(settingsSent.length, 1);
+        assert.match(settingsSent[0], /Only with the user's approval: vendor\/restricted/);
+        for (const tool of ['team_create', 'Agent', 'session_create']) {
+          assert.equal(current.call(tool), undefined);
+          assert.equal(other.call(tool).block, true);
+        }
+        await writeFile(configPath, JSON.stringify({ ...settings, acknowledgedDefaultsVersion: 1 }, null, 2));
+        assert.equal(current.call('team_create'), undefined);
+        await writeFile(configPath, JSON.stringify({ ...settings, considerQuota: true }));
+        assert.equal(current.call('Agent').reason, MODEL_GUIDE_REFRESH_BLOCK);
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+      },
+    }),
+  });
+  t.after(() => route.close());
+  manager.addUser('read skills');
+  const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read skills' }] }, {
+    providerExecCwd: agentDir, providerExecAgentDir: agentDir, providerNativeReadAllowed: () => true,
+    providerAuthorizeNativeRead: async () => false,
+    providerExecuteTool: () => assert.fail('must not replay native reads'),
+    providerOpenSessionMcp: async () => ({ url: 'http://localhost/', headers: [{ value: 'test' }], close() {} }),
+    onToolResult: result => results.push(result),
+  });
+  const output = await stream.result;
+  assert.equal(output.stopReason, 'stop', output.errorMessage);
+  assert.equal(results.filter(result => result.details.modelGuideAllocationStamp).length, 1);
+  current.end();
+  manager.getBranch().push({ type: 'message', message: output },
+    ...results.map(message => ({ type: 'message', message })));
+  assert.equal(gate(manager).call('Agent').reason, MODEL_GUIDE_REFRESH_BLOCK);
+});
 
 test('ordinary ACP keeps native reads in the journal without executing a second Rubato read', async t => {
   const manager = makeSessionManager();

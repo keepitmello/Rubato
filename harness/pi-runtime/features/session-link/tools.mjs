@@ -451,12 +451,24 @@ function sessionTools(getLink, { companion }) {
         if (self && params.targets.some((target) => target.sessionId === self)) {
           throw new Error("session_wait cannot wait on this conversation itself");
         }
-        const result = await untilAborted(() => link().wait({
-          targets: params.targets.map((target) => ({ sessionId: target.sessionId, ...(target.afterCursor === undefined ? {} : { afterCursor: target.afterCursor }) })),
-          ...(params.timeoutMs === undefined ? {} : { timeoutMs: params.timeoutMs }),
+        // Task completions wake the parent at a tool boundary. Blocking on an
+        // unrelated conversation here would delay that delivery for a mixed list.
+        const agents = params.targets.filter(target => /^st_[0-9a-z]+$/i.test(target.sessionId));
+        const targets = params.targets.filter(target => !agents.includes(target));
+        const timeoutMs = agents.length ? 0 : params.timeoutMs;
+        const result = await untilAborted(() => targets.length ? link().wait({
+          targets: targets.map((target) => ({ sessionId: target.sessionId, ...(target.afterCursor === undefined ? {} : { afterCursor: target.afterCursor }) })),
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
           // Optional in the engine: lets an abort end the engine-side wait too.
           ...(signal ? { signal } : {}),
-        }), signal);
+        }) : { wake: null, timedOut: false, polls: [] }, signal);
+        if (agents.length) {
+          const details = { ...result, agentIds: agents.map(target => target.sessionId) };
+          const lead = "st_ IDs are tasks, not conversations. Subagent completion goes automatically to the parent; teams send an aggregate notice. " +
+            "End your turn if waiting for your own tasks, or use session_read with the st_ ID for current status." +
+            (targets.length ? " Other conversations were checked once; pass only those IDs to wait longer." : "");
+          return { content: [text(`${lead}\n${UNTRUSTED}\n${json(details)}`)], details };
+        }
         const lead = result.wake
           ? `${result.wake.sessionId} woke the wait: ${result.wake.reason}.`
           : result.timedOut ? "Timed out; no target finished and no question to the user was seen." : "No target finished and no question to the user was seen.";
