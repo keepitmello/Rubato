@@ -5,7 +5,7 @@
 | Shape | When to use | Verification |
 |---|---|---|
 | **Direct work** | Scope is settled and fits cleanly in this conversation | Lead checks directly |
-| **One-off subagent (`Agent`)** | Isolated noisy lookup, parallel evidence, or 1-pass fresh review | Sender checks result |
+| **One-off subagent (`Agent`)** | Separable codebase digging, measurement, bounded implementation, parallel evidence, or 1-pass fresh review | Sender checks result |
 | **Owner-only team (`team_create`)** | Long execution would bury this conversation, or 2+ independent outcomes can progress in parallel | Owner local checks; optional 1-pass fresh review at delivery |
 | **Team + standing verifier** | High-consequence hard invariants (money, ledgers, auth/security, migrations, multi-owner integration) | Standing t=0 verifier |
 
