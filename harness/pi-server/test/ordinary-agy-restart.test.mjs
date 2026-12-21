@@ -13,7 +13,10 @@ test('an ordinary thread keeps its Antigravity model and effort across an engine
   { skip: !candidate, timeout: 45_000 }, async t => {
     const root = await mkdtemp('/tmp/rbagy-ord-');
     // A signed-in default model, as on a real machine: opening falls back to it before AGY is registered.
-    const env = { HOME: root, RUBATO_T3_STATE_DIR: path.join(root, 't3'), PI_OFFLINE: '1', ANTHROPIC_API_KEY: 'test-key' };
+    const env = {
+      HOME: root, RUBATO_T3_STATE_DIR: path.join(root, 't3'), PI_OFFLINE: '1', ANTHROPIC_API_KEY: 'test-key',
+      RUBATO_PROMPTS_DIR: path.resolve(import.meta.dirname, '../../prompts'),
+    };
     const before = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
     Object.assign(process.env, env);
     let engine, client;

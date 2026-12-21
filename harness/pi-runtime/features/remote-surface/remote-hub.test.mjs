@@ -163,6 +163,7 @@ test("candidate remote-surface local hub scenarios", { timeout: 90000 }, async (
   const continued = new Promise((resolve) => { continueStream = resolve; });
   let submitPromise;
   let livePromise;
+  let seqBeforeDisconnect;
 
   t.after(async () => {
     try { getInstalledRemoteSurface({ liveSessionId: LIVE_SESSION_ID })?.stop(); } catch {}
@@ -260,6 +261,9 @@ test("candidate remote-surface local hub scenarios", { timeout: 90000 }, async (
     const active = await continued;
     const surface = getInstalledRemoteSurface({ liveSessionId: LIVE_SESSION_ID });
     assert.ok(surface);
+    // Reconnection can beat the dispatch promise settling. Bookmark before disconnecting,
+    // not after waiting for the interrupted RPC, or we miss the only new snapshot.
+    seqBeforeDisconnect = Math.max(0, ...recorder.outgoing.filter((frame) => frame?.kind === "surface.snapshot").map((frame) => frame.sourceSeq ?? 0));
     surface.connection.close();
     await waitUntil(() => surface.registered === false, { label: "surface disconnected" });
     assert.equal(session.isStreaming, true, "run continues after surface disconnect");
@@ -270,12 +274,12 @@ test("candidate remote-surface local hub scenarios", { timeout: 90000 }, async (
   await t.test("reconnect and receive current state", async () => {
     const surface = getInstalledRemoteSurface({ liveSessionId: LIVE_SESSION_ID });
     assert.ok(surface);
-    const seqBefore = Math.max(0, ...recorder.outgoing.filter((frame) => frame?.kind === "surface.snapshot").map((frame) => frame.sourceSeq ?? 0));
     await waitUntil(() => surface.registered === true, { timeoutMs: 15000, label: "surface reconnected" });
-    await waitUntil(() => recorder.outgoing.some((frame) => frame?.kind === "surface.snapshot" && (frame.sourceSeq ?? 0) > seqBefore), {
+    const newerSnapshot = (frame) => frame?.kind === "surface.snapshot" && (frame.sourceSeq ?? 0) > seqBeforeDisconnect;
+    await waitUntil(() => recorder.outgoing.some(newerSnapshot), {
       label: "snapshot after reconnect",
     });
-    const snapshot = [...recorder.outgoing].reverse().find((frame) => frame?.kind === "surface.snapshot" && (frame.sourceSeq ?? 0) > seqBefore);
+    const snapshot = [...recorder.outgoing].reverse().find(newerSnapshot);
     assert.equal(snapshot.kind, "surface.snapshot");
     const entries = snapshot.state?.entries ?? [];
     assert.ok(Array.isArray(entries));
