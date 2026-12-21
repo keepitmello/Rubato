@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "../host-sdk.ts";
-import { EVAL_SUMMARY_MAX_LENGTH, type EvalControlInput, type EvalToolInput, type EvalToolRequest } from "./types.ts";
+import { EVAL_SUMMARY_MAX_LENGTH, type EvalControlInput, type EvalLanguage, type EvalToolInput, type EvalToolRequest } from "./types.ts";
 
 const NON_INTERACTIVE_MODES = new Set(["print", "json"]);
 
@@ -16,7 +16,17 @@ export function clampEvalSummary(value: unknown): string | undefined {
 	return `${normalized.slice(0, EVAL_SUMMARY_MAX_LENGTH - ELLIPSIS.length)}${ELLIPSIS}`;
 }
 
-export function parseEvalRequest(params: unknown): EvalToolRequest {
+// Never try multiple kernels: even a cell that eventually errors can have side effects.
+function inferLanguage(code: string, enabled: readonly EvalLanguage[]): EvalLanguage | undefined {
+	if (enabled.length === 1) return enabled[0];
+	if (enabled.some((language) => language !== "js" && language !== "py")) return undefined;
+	const source = code.trimStart();
+	if (/^(?:(?:const|let|var)\s+[\w$]+\s*=|(?:async\s+)?function\s+[\w$]+\s*\(|\/\/|import\s+[\w$]+\s+from\s+["'])/u.test(source)) return "js";
+	if (/^(?:from\s+[\w.]+\s+import\s+|import\s+[\w.]+[ \t]*(?:as\s+|[,#;\r\n]|$)|(?:async\s+)?def\s+\w+\s*\()/u.test(source)) return "py";
+	return undefined;
+}
+
+export function parseEvalRequest(params: unknown, enabled: readonly EvalLanguage[]): EvalToolRequest {
 	if (!isRecord(params)) throw new TypeError("eval parameters must be an object");
 	if (params.action === "peek" || params.action === "stop") {
 		if (typeof params.cell_id !== "string" || params.cell_id.length === 0)
@@ -25,17 +35,15 @@ export function parseEvalRequest(params: unknown): EvalToolRequest {
 	}
 	if (params.action !== undefined && params.action !== "run")
 		throw new TypeError(`Unknown eval action "${String(params.action)}"`);
-	if (!isEvalLanguage(params.language)) throw new TypeError("eval run requires language");
 	if (typeof params.code !== "string") throw new TypeError("eval run requires code");
-	const summary = clampEvalSummary(params.summary);
-	if (summary === undefined)
-		throw new TypeError(
-			"eval run requires summary — one line in the user's language: what this cell does and for what purpose",
-		);
+	const language = params.language === undefined ? inferLanguage(params.code, enabled) : params.language;
+	if (!isEvalLanguage(language)) throw new TypeError(`Specify language for eval run: ${enabled.join(" or ")}. No code ran.`);
+	// Keep source (which can contain credentials) out of the activity label.
+	const summary = clampEvalSummary(params.summary) ?? `eval (${language})`;
 	if (params.on_timeout !== undefined && params.on_timeout !== "detach" && params.on_timeout !== "error")
 		throw new TypeError(`Unknown eval on_timeout value "${String(params.on_timeout)}"`);
 	return {
-		language: params.language,
+		language,
 		code: params.code,
 		summary,
 		...(params.action === "run" ? { action: "run" as const } : {}),

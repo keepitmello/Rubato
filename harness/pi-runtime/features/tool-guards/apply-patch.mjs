@@ -94,7 +94,7 @@ export function getApplyPatchWireMode(model) {
   return isGpt && FREEFORM_APIS.has(model?.api) ? "freeform" : "json";
 }
 
-export function createApplyPatchTool(variant = "json") {
+export function createApplyPatchTool(variant = "json", canPreview) {
   return {
     name: APPLY_PATCH_NAME,
     label: "ApplyPatch",
@@ -121,6 +121,7 @@ export function createApplyPatchTool(variant = "json") {
       });
       const result = await applyPatchDetailed(ctx.cwd, input, {
         signal,
+        canPreview: (filePath) => canPreview?.(filePath, ctx),
         onProgress(progress) {
           onUpdate?.({
             content: [{ type: "text", text: `Applying patch (${progress.applied + progress.failed}/${progress.total})` }],
@@ -149,11 +150,12 @@ function hasFailures(details) {
   return Array.isArray(details?.result?.failures) && details.result.failures.length > 0;
 }
 
-export function registerApplyPatchExtension(pi) {
+export function registerApplyPatchExtension(pi, canPreview) {
   const state = { wireMode: "json", activeVariant: "json" };
+  const preview = (filePath, ctx) => pi.getActiveTools().includes("read") && canPreview?.(filePath, ctx);
   const variants = {
-    json: createApplyPatchTool("json"),
-    freeform: createApplyPatchTool("freeform"),
+    json: createApplyPatchTool("json", preview),
+    freeform: createApplyPatchTool("freeform", preview),
   };
   pi.registerTool(variants.json);
 

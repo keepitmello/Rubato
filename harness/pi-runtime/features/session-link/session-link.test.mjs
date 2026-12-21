@@ -402,6 +402,24 @@ test("session_create descriptions carry no dynamic allocation suffix (live alloc
   assert.doesNotMatch(ordinary, /Model allocation/);
 });
 
+test("a task child sees the allocation when reading model-guide without inheriting settings tools or additional gates", async () => {
+  const pi = fakePi();
+  installModelGuideRuntime(pi, { injectionOnly: true, env: { HOME: "/nonexistent-rubato-test" }, connected: new Set(["agy"]) });
+  assert.equal(pi.tools.size, 0);
+  const call = pi.handlers.get("tool_call")[0];
+  const result = pi.handlers.get("tool_result")[0];
+  assert.equal(call({ toolName: "Agent" }, ctx), undefined);
+  const path = "~/.agents/skills/model-guide/SKILL.md";
+  const rawSkill = (await import("node:fs")).readFileSync(new URL("../../../skills/model-guide/SKILL.md", import.meta.url), "utf8");
+  const read = { toolCallId: "read", toolName: "read", input: { path } };
+  call(read, ctx);
+  const response = result({ ...read, content: [{ type: "text", text: rawSkill }] });
+  assert.match(response.content[0].text, /Model allocation from Settings/);
+  assert.equal(result({ toolName: "eval", details: { statusEvents: [
+    { op: "read", chars: 5, path: `${path} backup` }, { op: "read", chars: 0, path },
+  ] } }), undefined);
+});
+
 test("model-guide runtime injects live allocation on read, gates Agent/team_create, refreshes mid-window, and saves notes without materializing seats", async (t) => {
   const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -539,6 +557,38 @@ test("engine refusals surface as tool errors carrying their code, and a wait on 
   await assert.rejects(execute(pi, "session_wait", { targets: [{ sessionId: SELF }] }), /itself/);
   assert.equal(calls.length, before);
   await assert.rejects(execute(pi, "session_send", { sessionId: "01b", text: "x" }, { cwd: "/w", sessionManager: {} }), /no session id/);
+});
+
+test("agent waits redirect to automatic delivery without an agent lookup, including over ACP", async () => {
+  const { link, calls } = fakeLink({ wait: { wake: null, timedOut: true, polls: [] } });
+  const pi = install(link);
+  const agents = [{ sessionId: "st_01a2997a" }, { sessionId: "st_01a2" }];
+  const result = await execute(pi, "session_wait", { targets: agents });
+  assert.match(result.content[0].text, /automatically/);
+  assert.match(result.content[0].text, /session_read/);
+  assert.deepEqual(result.details.agentIds, agents.map(a => a.sessionId));
+  assert.equal(calls.length, 0);
+  await assert.rejects(execute(pi, "session_wait", { targets: [...agents, { sessionId: SELF }] }), /itself/);
+  const mcp = createSessionMcpTools({
+    listTools: () => [...pi.tools.values()],
+    executeTool: (name, args) => execute(pi, name, args),
+    deferredInvoker: true,
+  });
+  const other = { sessionId: "companion:work", afterCursor: "previous" };
+  const mixed = await mcp.call("call_tool", { name: "session_wait", arguments: { targets: [...agents, other] } });
+  assert.match(mixed.content[0].text, /automatically/);
+  assert.deepEqual(calls, [{ method: "wait", args: { targets: [other], timeoutMs: 0 } }]);
+  await assert.rejects(execute(pi, "session_wait", { targets: agents }, ctx, AbortSignal.abort()), /aborted/);
+  const companion = fakePi();
+  createSessionLinkFactories({ sessionLink: link, companion: true })[0].factory(companion);
+  assert.equal(companion.tools.has("session_wait"), false);
+  const companionMcp = createSessionMcpTools({
+    listTools: () => [...companion.tools.values()],
+    executeTool: assert.fail,
+    deferredInvoker: true,
+  });
+  const denied = await companionMcp.call("call_tool", { name: "session_wait", arguments: { targets: agents } });
+  assert.match(denied.content[0].text, /not available/);
 });
 
 test("an abort ends a waiting tool call without waiting for the engine", async () => {

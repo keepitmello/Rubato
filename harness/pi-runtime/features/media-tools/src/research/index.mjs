@@ -178,7 +178,9 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 					content: [{ type: "text", text: job.existing
 						? `${label} (${job.id}) was already queued in this conversation. Rubato did not send it again.`
 						: `${label} started (${job.id}). Rubato will bring the result back to this conversation when it finishes. Do not poll it or resend this request; a different question can run alongside it.`
-							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions. To stop before taking over the UI directly via CLI, call ${WORKER_STOP} with this id. After it finishes, pass this id as continue_id for follow-up steps in the same worker session.` : "") }],
+							+ (job.progress ? `\nProgress: ${job.progress}\nRead this file only if you need to inspect actions.`
+								+ (job.backend === "aside" ? " Wait for Aside to finish before taking over the browser."
+									: ` To stop before taking over the UI directly via CLI, call ${WORKER_STOP} with this id. After it finishes, pass this id as continue_id for follow-up steps in the same worker session.`) : "") }],
 					details: { ...job, status: "running" },
 				};
 			} catch (error) {

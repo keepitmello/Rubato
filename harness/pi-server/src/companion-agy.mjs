@@ -68,6 +68,7 @@ export function isAgyWindowBoundary(entry) {
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
 const AUDIO_CLIPS = Symbol.for('rubato.agy.audioClips');
+const NATIVE_SKILL_READ = Symbol.for('rubato.agy.skillRead');
 // Age is evidence for the silent token-expiry bug (#48319) only after an empty end_turn.
 // It is not a lifetime limit: replacing a healthy worker injects a native restart notice.
 const AGY_EMPTY_RETRY_MIN_AGE_MS = 55 * 60 * 1000;
@@ -1720,7 +1721,20 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (text?.length) entry.text = text.join('\n');
             if (!['completed', 'failed', 'cancelled'].includes(update.status)) return;
             entry.finished = true;
-            entry.resolve({ isError: update.status !== 'completed', details: { nativeRead: true },
+            const details = { nativeRead: true };
+            // Stock read_file has already returned to the model. Send only the live
+            // settings (not the file contents) via the same mid-turn path as media.
+            const completed = update.status === 'completed' && (!entry.requested || entry.authorized === true) && !signal.aborted;
+            if (completed && sessionManager?.[NATIVE_SKILL_READ]) {
+              try {
+                const stamp = sessionManager[NATIVE_SKILL_READ].complete(entry.path, text =>
+                  connection?.steer?.([{ type: 'text', text }]) === true);
+                if (stamp) details.modelGuideAllocationStamp = stamp;
+              } catch {
+                // A failed live update must neither grant a guide read nor strand the journal promise.
+              }
+            }
+            entry.resolve({ isError: !completed, details,
               content: [{ type: 'text', text: entry.text || `Antigravity read: ${update.status}` }] });
           };
           const authorizeRead = async call => {
@@ -1729,7 +1743,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 !sameReadPath(entry.path, call.rawInput?.Path) ||
                 call.locations?.some(loc => !sameReadPath(loc.path, entry.path))) return false;
             entry.requested = true;
-            return await options.providerAuthorizeNativeRead?.(entry.id, entry.path) === true && !entry.finished;
+            entry.authorized = await options.providerAuthorizeNativeRead?.(entry.id, entry.path) === true && !entry.finished;
+            return entry.authorized;
           };
           const settleReads = async () => {
             for (const [toolCallId, entry] of reads) {

@@ -188,6 +188,72 @@ export function seekSequenceWithFuzz(lines, pattern, start, eof) {
   return undefined;
 }
 
+function clip(line) {
+  const text = line.length > 180 ? `${line.slice(0, 179).toWellFormed()}…` : line;
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]/g, "�");
+}
+
+// Rank only for diagnostics. Sample a fixed number of rows so a failed large
+// hunk does not require comparing every file line with every expected line.
+function pairs(line) {
+  const set = new Set();
+  for (let i = 1; i < Math.min(line.length, 256); i++) set.add(line.slice(i - 1, i + 1));
+  return set;
+}
+
+function closestStart(lines, pattern, start) {
+  const samples = [];
+  const stride = Math.max(1, Math.ceil(pattern.length / 7));
+  for (let offset = 0; offset < pattern.length; offset += stride) {
+    const expected = normalizeSeekLine(pattern[offset]);
+    if (expected) samples.push({ offset, expected, wanted: pairs(expected) });
+  }
+  const scores = new Float64Array(lines.length - start);
+  for (let i = start; i < lines.length; i++) {
+    const actual = normalizeSeekLine(lines[i]);
+    let seen;
+    for (const { offset, expected, wanted } of samples) {
+      const candidate = i - offset - start;
+      if (candidate < 0) break;
+      if (actual === expected) {
+        // Repeated substrings can have identical pair sets (e.g. 4000 and
+        // 40000); exact neighboring rows are stronger evidence than those ties.
+        scores[candidate] += 2;
+      } else if (wanted.size && actual.length > 1) {
+        seen ??= pairs(actual);
+        let shared = 0;
+        for (const pair of seen) if (wanted.has(pair)) shared++;
+        const lengthRatio = Math.min(actual.length, expected.length) / Math.max(actual.length, expected.length);
+        scores[candidate] += lengthRatio * 2 * shared / (wanted.size + seen.size);
+      }
+    }
+  }
+  let best = 0;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
+  return start + best;
+}
+
+function nearMatch(lines, pattern, start, eof) {
+  if (!lines.length) return "Actual: empty file.";
+  let index = eof ? Math.max(0, lines.length - pattern.length) : closestStart(lines, pattern, start);
+  // For a long hunk show the first difference, not just its matching prefix.
+  for (const expected of pattern) {
+    if (index >= lines.length || normalizeSeekLine(lines[index]) !== normalizeSeekLine(expected)) break;
+    index++;
+  }
+  const first = Math.max(0, Math.min(index - 2, lines.length - 5));
+  const rows = lines.slice(first, first + 5).map((line, i) => `${first + i + 1}: ${clip(line)}`);
+  return `Closest actual lines:\n${rows.join("\n")}`;
+}
+
+// Defer both ranking and disclosure until the caller checks read access.
+export class PatchMismatch extends Error {
+  constructor(message, excerpt) {
+    super(message);
+    this.excerpt = excerpt;
+  }
+}
+
 export function replaceChunks(content, filePath, chunks) {
   const hasBom = content.startsWith("\uFEFF");
   const body = hasBom ? content.slice(1) : content;
@@ -202,7 +268,8 @@ export function replaceChunks(content, filePath, chunks) {
   for (const chunk of chunks) {
     for (const context of chunk.changeContexts) {
       const found = seekSequenceWithFuzz(originalLines, [context], lineIndex, false);
-      if (!found) throw new Error(`Failed to find context '${context}' in ${filePath}`);
+      if (!found) throw new PatchMismatch(`Failed to find context '${clip(context)}' in ${filePath}`,
+        () => nearMatch(originalLines, [context], lineIndex, false));
       fuzz += found.fuzz;
       lineIndex = found.index + 1;
     }
@@ -218,7 +285,11 @@ export function replaceChunks(content, filePath, chunks) {
       if (newLines.at(-1) === "") newLines = newLines.slice(0, -1);
       found = seekSequenceWithFuzz(originalLines, pattern, lineIndex, chunk.isEndOfFile);
     }
-    if (!found) throw new Error(`Failed to find expected lines in ${filePath}:\n${chunk.oldLines.join("\n")}`);
+    if (!found) {
+      const expected = chunk.oldLines.slice(0, 3).map(clip).join("\n") + (chunk.oldLines.length > 3 ? "\n…" : "");
+      throw new PatchMismatch(`Failed to find expected lines in ${filePath}:\n${expected}`,
+        () => nearMatch(originalLines, pattern, lineIndex, chunk.isEndOfFile));
+    }
     fuzz += found.fuzz;
     replacements.push({ start: found.index, oldLength: pattern.length, newLines });
     lineIndex = found.index + pattern.length;

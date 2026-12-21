@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,6 +9,7 @@ import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
+import { saveWorkerResult, workerFiles } from "./src/research/worker-control.mjs";
 import { importHarnessModule, resolveHarnessRoot } from "./src/harness-root.mjs";
 import { COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, GEMINI_TASK_RUNNER, RESEARCH_COMPLETION, BROWSER_AGENT, WORKER_STOP, researchArtifacts, researchJobs } from "./src/research/jobs.mjs";
 
@@ -103,6 +104,11 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 	const task = "find the source; echo do not run this as shell";
 	const result = await tools.get(BROWSER_AGENT).execute("call-1", { prompt: task, effort: "high" }, undefined, undefined, ctx);
 	assert.equal(result.details.status, "running");
+	assert.doesNotMatch(result.content[0].text, /worker_stop|continue_id/);
+	const stop = () => tools.get(WORKER_STOP).execute("stop", { id: result.details.id });
+	const unsupported = await stop();
+	assert.equal(unsupported.isError, true);
+	assert.match(unsupported.content[0].text, /Aside/);
 	assert.equal(calls[0].command, "aside");
 	assert.deepEqual(calls[0].args.slice(-3), ["--effort=high", "--", task]);
 	assert.deepEqual(await collectPendingWork([{ rpcHandlers }], () => {}), { active: 1, undelivered: 0 });
@@ -118,6 +124,67 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 	hooks.get("session_start")({}, ctx);
 	await sleep(30);
 	assert.equal(sent.length, 1);
+	assert.equal((await stop()).details.status, "completed");
+	assert.ok(!existsSync(workerFiles(dirname(calls[0].out)).stop));
+});
+
+test("stop uses only local, verified receipts, even after reopening a conversation", async (t) => {
+	const { transcript, otherTranscript, jobHarness } = fixture(t);
+	const jobs = jobHarness();
+	const id = "desktop-job";
+	const dir = join(researchArtifacts(transcript), id);
+	const other = join(researchArtifacts(otherTranscript), id);
+	for (const path of [dir, other]) mkdirSync(path, { recursive: true });
+	jobs.open(transcript, assert.fail, new Set([id]));
+	const record = { id, dir, name: COMPUTER_USE, backend: "cua" };
+	put(join(other, "job.json"), { ...record, dir: other });
+	saveWorkerResult(other, { stopped: true });
+	for (const invalid of [null, { ...record, dir: other }, { ...record, id: "wrong-job" }]) {
+		put(join(dir, "job.json"), invalid);
+		await assert.rejects(jobs.stop(id), /belongs to this conversation/);
+	}
+	await assert.rejects(jobs.stop("../desktop-job"), /valid worker/);
+	put(join(dir, "job.json"), record);
+	if (process.platform !== "win32") {
+		symlinkSync(workerFiles(other).result, workerFiles(dir).result);
+		await assert.rejects(jobs.stop(id), /belongs to this conversation/);
+		rmSync(workerFiles(dir).result);
+	}
+	const final = join(dir, "final.json");
+	for (const result of [{ ok: true }, { stopped: true }]) {
+		put(final, { ...result, shutdownConfirmed: true });
+		assert.equal((await jobs.stop(id)).status, result.ok ? "completed" : "stopped");
+	}
+	put(final, { stopped: true, shutdownConfirmed: false });
+	assert.equal((await jobs.stop(id)).shutdownConfirmed, false);
+	put(final, { ok: false, error: "missing receipt" });
+	assert.equal((await jobs.stop(id)).shutdownConfirmed, false);
+	saveWorkerResult(dir, { ok: true });
+	assert.equal((await jobs.stop(id)).status, "completed");
+	assert.equal(existsSync(workerFiles(dir).stop), false);
+	assert.equal(existsSync(workerFiles(other).stop), false);
+	jobs.open(otherTranscript, assert.fail, new Set([id]));
+	assert.equal((await jobs.stop(id)).status, "stopped");
+	jobs.close();
+	await assert.rejects(jobs.stop(id), /belongs to this conversation/);
+});
+
+test("recovered ego stops preserve exit evidence when only runner stdout survives", async (t) => {
+	const { transcript, jobHarness } = fixture(t);
+	const jobs = jobHarness();
+	const id = "browser-job";
+	const dir = join(researchArtifacts(transcript), id);
+	mkdirSync(dir, { recursive: true });
+	put(join(dir, "job.json"), { id, dir, name: BROWSER_AGENT, backend: "ego", phase: "send" });
+	put(join(dir, "send.exit.json"), { code: 1 });
+	for (const confirmed of [true, false]) {
+		put(join(dir, "send.stdout"), { stopped: true, ...(confirmed ? {} : { shutdownConfirmed: false }) });
+		jobs.open(transcript, () => {});
+		await until(() => !jobs.active);
+		assert.equal((await jobs.stop(id)).status, confirmed ? "stopped" : "unconfirmed");
+		assert.equal(existsSync(workerFiles(dir).stop), false);
+		rmSync(join(dir, "final.json"));
+	}
 });
 
 test("separate research questions in one conversation run in parallel", async (t) => {

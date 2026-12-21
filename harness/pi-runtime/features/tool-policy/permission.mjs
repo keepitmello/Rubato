@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { hasToolHook } from "./hooks.mjs";
 
 const PRESETS = new Set(["full-access", "workspace", "read-only", "ask"]);
 export const DEFAULT_PERMISSION_PRESET = "full-access";
@@ -284,6 +285,33 @@ export async function showPermissionPrompt(ctx, request) {
   return { reply: choice === "Allow once" ? "once" : choice === "Allow always" ? "always" : "reject" };
 }
 
+function previewAllowed(filePath, cwd, rules, approved = []) {
+  const absolute = path.resolve(cwd, filePath);
+  const resolved = normalizePath(absolute);
+  const paths = new Set([filePath, absolute, resolved, path.relative(cwd, absolute), path.relative(normalizePath(cwd), resolved)]);
+  for (const candidate of paths) {
+    for (const request of parsePermissionRequests("read", { path: candidate }, cwd)) {
+      if (request.patterns.some((pattern) =>
+        evaluatePermission(request.permission, pattern, rules, approved).action !== "allow")) return false;
+    }
+  }
+  return true;
+}
+
+// One instance per session. A preview cannot run read hooks or request approval;
+// in either case leave recovery to an ordinary read. Children have no permission
+// extension in their stock profile, but still respect the agent's read hooks.
+export function createPatchReadPolicy(agentDir, { child = false } = {}) {
+  let allowed = child ? (filePath, cwd) => previewAllowed(filePath, cwd, rulesForPreset(DEFAULT_PERMISSION_PRESET)) : undefined;
+  return {
+    permission: createPermissionExtension({ setPreviewCheck: (check) => { allowed = check; } }),
+    async canPreview(filePath, ctx) {
+      if (await hasToolHook(agentDir, "read")) return false;
+      return allowed?.(filePath, ctx.cwd) === true;
+    },
+  };
+}
+
 export function createPermissionExtension(options = {}) {
   return function permissionExtension(pi) {
     let staticRules = rulesForPreset(DEFAULT_PERMISSION_PRESET);
@@ -307,6 +335,7 @@ export function createPermissionExtension(options = {}) {
         ...flagRules,
       ];
       approved = [...(configured.approved ?? [])];
+      options.setPreviewCheck?.((filePath, cwd) => previewAllowed(filePath, cwd, staticRules, approved));
       initialApprovedCount = approved.length;
       pending = new Map();
       const disabled = disabledTools(pi.getAllTools().map(({ name }) => name), staticRules);
@@ -360,6 +389,7 @@ export function createPermissionExtension(options = {}) {
     });
 
     pi.on("session_shutdown", async (_event, ctx) => {
+      options.setPreviewCheck?.(undefined);
       for (const entry of pending.values()) entry.reject();
       pending.clear();
       const added = approved.slice(initialApprovedCount);

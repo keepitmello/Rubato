@@ -11,6 +11,7 @@ export {
 export {
   DEFAULT_PERMISSION_PRESET,
   PermissionDeniedError,
+  createPatchReadPolicy,
   createPermissionExtension,
   evaluatePermission,
   isExternalPath,

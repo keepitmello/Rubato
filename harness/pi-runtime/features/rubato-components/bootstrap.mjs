@@ -13,7 +13,7 @@ import terminal from "../terminal/src/index.ts";
 import mediaTools from "../media-tools/src/index.mjs";
 import { importHarnessModule } from "../media-tools/src/harness-root.mjs";
 import { loopGuardExtension, registerApplyPatchExtension, toolPairGuardExtension } from "../tool-guards/index.mjs";
-import { createBashTimeoutExtension, createGuiCommandGuardExtension, createHooksExtension, createPermissionExtension } from "../tool-policy/index.mjs";
+import { createBashTimeoutExtension, createGuiCommandGuardExtension, createHooksExtension, createPatchReadPolicy } from "../tool-policy/index.mjs";
 import { createProvidersExtension } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/providers/extension.mjs";
 import { createProviderExecution } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/provider-execution/extension.mjs";
 import { createGptAccountExtension } from "../../node_modules/@earendil-works/pi-ai/dist/rubato-features/providers/auth-pool/gpt-account.mjs";
@@ -24,7 +24,7 @@ import { createConfigReloadExtensionFactories } from "../config-reload/index.mjs
 import { createGoalExtension, createUserCommandsAgentFactories } from "../user-commands-agent/index.mjs";
 import { createUserCommandSessionFactories } from "../user-commands-session/index.mjs";
 import { createSessionTitleFactories } from "../session-title/index.mjs";
-import { createSessionLinkFactories } from "../session-link/index.mjs";
+import { createSessionLinkFactories, installModelGuideRuntime } from "../session-link/index.mjs";
 import { createCompanionMessengerFactories } from "../companion-messenger/index.mjs";
 import { createCompanionHomeFactories } from "../companion-home/index.mjs";
 import { createCompanionCallFactories } from "../companion-home/call.mjs";
@@ -84,6 +84,8 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
   // Pi tears a session down one extension at a time in this list's order. This signal's extension
   // goes first so the components stop waking the session before anything else starts closing it.
   const sessionClosing = createSessionClosing();
+  const patchPolicy = createPatchReadPolicy(agentDir);
+  const patchExtension = (pi) => registerApplyPatchExtension(pi, patchPolicy.canPreview);
   const componentFactory = servers.wrapFactory(createRubatoComponentExtension({ resolveCwd: () => cwd, env, sessionClosing, createTaskOptions: ({ createTaskRunnerFactories }) => ({
     // Stock ExtensionAPI does not expose Senpi's registration-time pi.cwd.
     // Bind task storage to this session, never the hosting process directory.
@@ -101,7 +103,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
         agentDir,
         isTrusted: async (handler) => handler.source?.sourcePath === join(agentDir, "hooks.json"),
       }) },
-      { name: "rubato-permission", factory: createPermissionExtension() },
+      { name: "rubato-permission", factory: patchPolicy.permission },
       { name: "providers", factory: createProvidersExtension({ ...providerOptions,
         agentDir,
         modelRuntime,
@@ -110,7 +112,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
         agentDir,
         env: { ...env, ...providerOptions.env, RUBATO_PI_CODING_AGENT_DIR: agentDir },
       }) },
-      { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
+      { name: "rubato-gpt-apply-patch", factory: patchExtension },
       { name: "rubato-todo", factory: createTodoExtension() },
       { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
       ...createSessionLinkFactories({ sessionLink, companion: false, env }),
@@ -136,7 +138,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       agentDir,
       isTrusted: async (handler) => handler.source?.sourcePath === join(agentDir, "hooks.json"),
     }) },
-    { name: "rubato-permission", factory: createPermissionExtension() },
+    { name: "rubato-permission", factory: patchPolicy.permission },
     { name: "providers", factory: createProvidersExtension({ ...providerOptions,
       routeFactories: { ...providerOptions.routeFactories, cursor: providerExecution.cursorRouteFactory },
       agentDir,
@@ -148,7 +150,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     }) },
     { name: "provider-execution", factory: providerExecution.extension },
     { name: "service-tier", factory: serviceTier.extension },
-    { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
+    { name: "rubato-gpt-apply-patch", factory: patchExtension },
     // The compaction overlay reads the session's resolved mode from `env`. A hosted worker's
     // env is its own copy, so writing it reaches only this worker; the server's shared
     // process.env is never written.
@@ -262,10 +264,14 @@ export function createRubatoChildExtensionFactories({ cwd, agentDir, settingsMan
   const servers = createMcpProducerRegistry({ registrationCwd: cwd });
   const toolSearch = new ToolSearchService();
   const components = ["ast-grep", ...(sharesParentTools ? [] : ["lsp"]), ...(member ? ["task"] : [])];
+  const patchPolicy = createPatchReadPolicy(agentDir, { child: true });
   const componentFactory = servers.wrapFactory(createRubatoChildComponentExtension({ resolveCwd: () => cwd, env, components,
     ...(createTaskOptions === undefined ? {} : { createTaskOptions }) }), { sourcePath: join(here, "extensions/rubato.js"), registrationCwd: cwd });
   const extensionFactories = [
-    { name: "rubato-gpt-apply-patch", factory: registerApplyPatchExtension },
+    { name: "rubato-gpt-apply-patch", factory: (pi) => registerApplyPatchExtension(pi, patchPolicy.canPreview) },
+    // Children have no session-link extension. Show the same allocation on skill reads
+    // without adding a settings mutation tool or new spawn requirements to their profile.
+    { name: "rubato-child-model-guide", factory: (pi) => installModelGuideRuntime(pi, { env, injectionOnly: true }) },
     { name: "rubato-todo", factory: createTodoExtension() },
     { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
     { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },

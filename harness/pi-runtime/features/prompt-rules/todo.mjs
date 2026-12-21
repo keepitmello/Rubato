@@ -163,9 +163,13 @@ function exactTask(phases, content) {
 }
 
 function exactPhase(phases, name) {
-  if (!name) throw new Error("Missing phase name");
+  if (name === undefined) {
+    if (phases.length === 1) return phases[0];
+    if (!phases.length) throw new Error("No todo phases. Use init to create a list first.");
+    throw new Error(`Specify an exact task or phase. Phases: ${phases.map((phase) => phase.name).join(", ")}`);
+  }
   const phase = findPhase(phases, name);
-  if (!phase) throw new Error(`Phase "${name}" not found`);
+  if (!phase) throw new Error(`Phase "${name}" not found. Use view to check exact phase names.`);
   return phase;
 }
 
@@ -224,8 +228,13 @@ function apply(phases, params) {
     hit.task.status = "in_progress";
   } else if (params.op === "done" || params.op === "drop") {
     const status = params.op === "done" ? "completed" : "abandoned";
-    if (params.task) exactTask(next, params.task).task.status = status;
-    else for (const task of exactPhase(next, params.phase).tasks) task.status = status;
+    if (params.task !== undefined) exactTask(next, params.task).task.status = status;
+    else {
+      if (params.items || params.list) throw new Error("Use task for one exact item or phase for a whole phase.");
+      for (const task of exactPhase(next, params.phase).tasks) {
+        if (params.phase !== undefined || task.status === "pending" || task.status === "in_progress") task.status = status;
+      }
+    }
   } else if (params.op === "rm") {
     if (params.task) {
       const hit = exactTask(next, params.task);

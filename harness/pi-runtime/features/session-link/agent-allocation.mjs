@@ -7,8 +7,8 @@
 // and prompts carry no copy of it.
 //
 // Node built-ins only: it ships as a runtime file beside the session-link extension (feature.mjs).
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -701,15 +701,12 @@ function writeFileAtomic(path, payload) {
   renameSync(tmp, path);
 }
 
-/** Lightweight stamp of the allocation file on disk, for mid-window change detection. */
+/** Re-saving unchanged settings or acknowledging defaults doesn't change a model choice. */
 export function allocationConfigStamp({ env = process.env, configPath } = {}) {
-  const path = configPath ?? allocationPath(env);
-  try {
-    const info = statSync(path);
-    return `${info.mtimeMs}:${info.size}:${info.ino}`;
-  } catch {
-    return "missing";
-  }
+  const { raw, configError } = readStored(configPath ?? allocationPath(env));
+  if (configError) return configError;
+  if (raw === null) return "missing";
+  return createHash("sha256").update(JSON.stringify(normalizeAllocation(raw))).digest("hex");
 }
 
 /**

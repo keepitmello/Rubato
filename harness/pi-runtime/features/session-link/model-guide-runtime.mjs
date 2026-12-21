@@ -16,11 +16,13 @@ import {
   mutateAllocationNotes,
   readAllocation,
   readCachedQuotaLine,
+  renderLiveAllocationForModelGuide,
 } from "./agent-allocation.mjs";
 
 export const DISPATCH_SKILL = "dispatching";
 export const MODEL_GUIDE_SKILL = "model-guide";
 export const ALLOCATION_NOTE_TOOL = "agent_allocation_note";
+const NATIVE_SKILL_READ = Symbol.for("rubato.agy.skillRead");
 
 export const AGENT_DISPATCH_BLOCK =
   `Before spawning an agent or team, read Skill(${DISPATCH_SKILL}) (~/.agents/skills/${DISPATCH_SKILL}/SKILL.md) ` +
@@ -68,8 +70,9 @@ const MODEL_GUIDE_PATTERN = skillPattern(MODEL_GUIDE_SKILL);
 export function isSkillPath(target, skillName) {
   if (typeof target !== "string") return false;
   const cleaned = target.trim().replace(/^@/, "");
-  const pattern = skillName === DISPATCH_SKILL ? DISPATCH_PATTERN : skillName === MODEL_GUIDE_SKILL ? MODEL_GUIDE_PATTERN : skillPattern(skillName);
-  return pattern.test(cleaned);
+  const path = cleaned.replaceAll("\\", "/");
+  const suffix = `${skillName}/SKILL.md`;
+  return path === suffix || path.endsWith(`/${suffix}`);
 }
 
 /** Whether this tool call opens the named skill's SKILL.md via read or a read-only shell command. */
@@ -81,6 +84,14 @@ export function opensSkillCall(event, skillName) {
     return SHELL_READER.test(command) && pattern.test(command);
   }
   return false;
+}
+
+// The eval prelude reads files itself. Only successful kernel reads are evidence,
+// not path literals in code or text returned by an arbitrary tool.
+export function evalReadSkill(event, name) {
+  return event?.toolName === "eval" && !event.isError && !event.details?.isError &&
+    Array.isArray(event.details?.statusEvents) &&
+    event.details.statusEvents.some(item => item?.op === "read" && item.chars > 0 && isSkillPath(item.path, name));
 }
 
 function isWindowBoundary(entry) {
@@ -96,11 +107,12 @@ function isWindowBoundary(entry) {
  * Returns `undefined` when no branch API is present; returns `{ boundary, dispatching, modelGuideStamp }`
  * when present (for in-memory AGY sessions, branch is `[]` and boundary is `null`).
  */
-export function currentSkillWindow(ctx, { env = process.env, configPath } = {}) {
+export function currentSkillWindow(ctx, { env = process.env, configPath, knownBoundary } = {}) {
   const branch = ctx?.sessionManager?.getBranch?.();
   if (!Array.isArray(branch)) return undefined;
   const start = branch.findLastIndex(isWindowBoundary);
   const boundary = start < 0 ? null : String(branch[start].id ?? start);
+  if (boundary === knownBoundary) return undefined;
   const opened = new Map();
   let dispatching = false;
   let modelGuideStamp = null;
@@ -113,14 +125,17 @@ export function currentSkillWindow(ctx, { env = process.env, configPath } = {}) 
         if (opensSkillCall(call, DISPATCH_SKILL)) opened.set(block.id, DISPATCH_SKILL);
         else if (opensSkillCall(call, MODEL_GUIDE_SKILL)) opened.set(block.id, MODEL_GUIDE_SKILL);
       }
-    } else if (message?.role === "toolResult" && !message.isError && opened.has(message.toolCallId)) {
+    } else if (message?.role === "toolResult" && !message.isError) {
       const skill = opened.get(message.toolCallId);
-      if (skill === DISPATCH_SKILL) dispatching = true;
-      else if (skill === MODEL_GUIDE_SKILL) {
-        const recorded = typeof message.details?.modelGuideAllocationStamp === "string"
-          ? message.details.modelGuideAllocationStamp
-          : allocationConfigStamp({ env, configPath });
-        modelGuideStamp = recorded;
+      if (skill === DISPATCH_SKILL || evalReadSkill(message, DISPATCH_SKILL)) dispatching = true;
+      if (skill === MODEL_GUIDE_SKILL || evalReadSkill(message, MODEL_GUIDE_SKILL)) {
+        const recorded = message.details?.modelGuideAllocationStamp;
+        if (typeof recorded === "string") modelGuideStamp = recorded;
+        else if (!message.details?.nativeRead && message.toolName !== "eval") {
+          // Legacy Rubato reads predate recorded allocation stamps. Stock ACP reads
+          // without a stamp only saw a placeholder, never the user's allocation.
+          modelGuideStamp = allocationConfigStamp({ env, configPath });
+        }
       }
     }
   }
@@ -180,14 +195,37 @@ export function createAllocationNoteTool({ env = process.env, configPath } = {})
  * gating for `Agent` and `team_create` (with mid-window allocation change detection), and the
  * deferred `agent_allocation_note` tool.
  */
-export function installModelGuideRuntime(pi, { env = process.env, configPath, connected, companion = false, isBrowserEgo } = {}) {
+export function installModelGuideRuntime(pi, { env = process.env, configPath, connected, companion = false, isBrowserEgo, injectionOnly = false } = {}) {
   const browserIsEgo = typeof isBrowserEgo === "function" ? isBrowserEgo : () => isBrowserAgentEgo(env);
   let readDispatching = false;
   let readModelGuideStamp = null;
   let windowBoundary;
   const reading = new Map(); // toolCallId -> "dispatching" | "model-guide"
+  let nativeManager;
+
+  // ACP reads don't go through Pi's tool_result. Bind only to the active session;
+  // the provider can be shared between parent and child sessions.
+  const nativeSkillRead = (path, deliver) => {
+    if (isSkillPath(path, DISPATCH_SKILL)) readDispatching = true;
+    if (!isSkillPath(path, MODEL_GUIDE_SKILL)) return;
+    const stamp = allocationConfigStamp({ env, configPath });
+    const { allocation } = readAllocation({ env, configPath, connected });
+    const live = renderLiveAllocationForModelGuide(allocation, { quotaLine: readCachedQuotaLine({ env }) });
+    if (!deliver(live)) return;
+    readModelGuideStamp = stamp;
+    return stamp;
+  };
+  const nativeReads = {
+    complete: nativeSkillRead,
+    current: () => ({ dispatching: readDispatching, modelGuideStamp: readModelGuideStamp }),
+  };
+  const unbindNativeRead = () => {
+    if (nativeManager?.[NATIVE_SKILL_READ] === nativeReads) delete nativeManager[NATIVE_SKILL_READ];
+    nativeManager = undefined;
+  };
 
   const resetWindow = () => {
+    unbindNativeRead();
     readDispatching = false;
     readModelGuideStamp = null;
     reading.clear();
@@ -195,8 +233,8 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   };
 
   const syncWindow = (ctx) => {
-    const win = currentSkillWindow(ctx, { env, configPath });
-    if (!win || win.boundary === windowBoundary) return;
+    const win = currentSkillWindow(ctx, { env, configPath, knownBoundary: windowBoundary });
+    if (!win) return;
     readDispatching = win.dispatching;
     readModelGuideStamp = win.modelGuideStamp;
     reading.clear();
@@ -209,11 +247,17 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   pi.on("agent_start", (_event, ctx) => {
     reading.clear();
     syncWindow(ctx);
+    unbindNativeRead();
+    if (ctx?.sessionManager) {
+      nativeManager = ctx.sessionManager;
+      nativeManager[NATIVE_SKILL_READ] = nativeReads;
+    }
   });
+  pi.on("agent_end", unbindNativeRead);
 
   pi.on("tool_call", (event, ctx) => {
     syncWindow(ctx);
-    if (GATED_SPAWN_TOOLS.has(event?.toolName)) {
+    if (!injectionOnly && GATED_SPAWN_TOOLS.has(event?.toolName)) {
       // In companion sessions, dispatch-reminder.mjs owns the Korean DISPATCH_BLOCK on session_create.
       if (companion && event.toolName === "session_create") return undefined;
       const currentStamp = allocationConfigStamp({ env, configPath });
@@ -225,7 +269,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
       if (guideStale) return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
       return undefined;
     }
-    if (WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName)) {
+    if (!injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName)) {
       if (event.toolName === "browser_agent" && !browserIsEgo()) return undefined;
       const currentStamp = allocationConfigStamp({ env, configPath });
       const guideMissing = readModelGuideStamp === null;
@@ -242,11 +286,9 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   pi.on("tool_result", (event) => {
     const skill = reading.get(event?.toolCallId);
     reading.delete(event?.toolCallId);
-    if (!skill || event?.isError) return undefined;
-    if (skill === DISPATCH_SKILL) {
-      readDispatching = true;
-      return undefined;
-    }
+    if (event?.isError) return undefined;
+    if (skill === DISPATCH_SKILL || evalReadSkill(event, DISPATCH_SKILL)) readDispatching = true;
+    if (skill !== MODEL_GUIDE_SKILL && !evalReadSkill(event, MODEL_GUIDE_SKILL)) return undefined;
     const stamp = allocationConfigStamp({ env, configPath });
     readModelGuideStamp = stamp;
     let allocation;
@@ -265,6 +307,12 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
       if (injected !== part.text) changed = true;
       return { ...part, text: injected };
     });
+    // A helper may return just a slice, or save the text in its persistent kernel.
+    // In either case the caller still needs the current model rules before dispatch.
+    if (!changed && event.toolName === "eval") {
+      nextContent.push({ type: "text", text: renderLiveAllocationForModelGuide(allocation, { quotaLine }) });
+      changed = true;
+    }
     const nextDetails = {
       ...(event.details && typeof event.details === "object" ? event.details : {}),
       modelGuideAllocationStamp: stamp,
@@ -272,7 +320,12 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     return changed ? { content: nextContent, details: nextDetails } : { details: nextDetails };
   });
 
-  if (typeof pi.registerTool === "function") {
+  if (!injectionOnly && typeof pi.registerTool === "function") {
     pi.registerTool(createAllocationNoteTool({ env, configPath }));
   }
+}
+
+/** A companion's separate brief/holder guard needs reads before ACP journals the turn. */
+export function activeSkillReads(ctx) {
+  return ctx?.sessionManager?.[NATIVE_SKILL_READ]?.current();
 }

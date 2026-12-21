@@ -4,7 +4,7 @@
 import { mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { normalizePatchText, parsePatch, replaceChunks } from "./patch-format.mjs";
+import { normalizePatchText, parsePatch, PatchMismatch, replaceChunks } from "./patch-format.mjs";
 
 const mutationTails = new Map();
 
@@ -193,7 +193,7 @@ function patchResult(summaries, appliedFiles, failures, fuzz, appliedOperations)
   };
 }
 
-export async function applyPatchDetailed(cwd, patchText, { signal, onProgress } = {}) {
+export async function applyPatchDetailed(cwd, patchText, { signal, onProgress, canPreview } = {}) {
   throwIfAborted(signal);
   const hunks = parseNonEmptyPatch(patchText);
   const summaries = [];
@@ -221,11 +221,17 @@ export async function applyPatchDetailed(cwd, patchText, { signal, onProgress } 
         failures.push(abortedFailure(operationIndex, hunk));
         break;
       }
+      let message = error instanceof Error ? error.message : String(error);
+      if (error instanceof PatchMismatch) {
+        try {
+          if (await canPreview?.(hunk.filePath) === true) message += `\n${error.excerpt()}`;
+        } catch { /* An unavailable read check must not expose content or mask the patch error. */ }
+      }
       failures.push({
         operationIndex,
         filePath: hunk.filePath,
         operation: hunk.type,
-        message: error instanceof Error ? error.message : String(error),
+        message,
         code: errorCode(error),
       });
     }

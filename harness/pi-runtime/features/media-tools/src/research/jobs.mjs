@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
-	closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync,
+	closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
 	realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { copyFile } from "node:fs/promises";
@@ -420,10 +420,14 @@ function geminiTaskResult(path, acceptAnswer = () => true) {
 
 function egoBrowserResult(path, acceptAnswer = () => true) {
 	const result = json(path);
+	// The runner omits shutdownConfirmed on a clean exit; missing stdout
+	// is not an exit receipt.
+	const shutdownConfirmed = result?.shutdownConfirmed ?? (result?.ok === true || result?.stopped === true ? true : undefined);
 	if (result?.ok === true && typeof result.answer === "string" && result.answer.trim() && acceptAnswer()) {
 		return {
 			ok: true,
 			backend: "ego",
+			shutdownConfirmed,
 			tier: result.tier,
 			answer: result.answer,
 			model: result.model,
@@ -436,6 +440,7 @@ function egoBrowserResult(path, acceptAnswer = () => true) {
 	return {
 		ok: false,
 		backend: "ego",
+		shutdownConfirmed,
 		tier: result?.tier,
 		model: result?.model,
 		effortSetting: result?.effortSetting,
@@ -619,6 +624,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 				return {
 					ok: true,
 					backend: "ego",
+					shutdownConfirmed: result.shutdownConfirmed,
 					tier: result.tier ?? job.tier,
 					response,
 					model: result.model ?? job.model,
@@ -631,6 +637,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			return {
 				ok: false,
 				backend: "ego",
+				shutdownConfirmed: result.shutdownConfirmed,
 				tier: result.tier ?? job.tier,
 				model: result.model ?? job.model,
 				effortSetting: result.effortSetting ?? job.effort,
@@ -705,15 +712,34 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 	return {
 		get active() { return jobs.size; },
 		async stop(id, signal) {
+			signal?.throwIfAborted();
 			if (!isId(id)) throw new Error("A valid worker job id is required.");
-			const job = jobs.get(id) ?? (sessionFile ? json(join(researchArtifacts(sessionFile), id, "job.json")) : undefined);
-			if (!job || !["ego", "cua"].includes(job.backend)) {
-				throw new Error("No browser (ego) or computer-use worker with that id belongs to this conversation.");
+			const missing = "No browser or computer-use worker with that id belongs to this conversation.";
+			const dir = sessionFile ? join(researchArtifacts(sessionFile), id) : waiters.has(id) ? jobs.get(id)?.dir : undefined;
+			if (!dir) throw new Error(missing);
+			const files = workerFiles(dir);
+			const record = join(dir, "job.json");
+			const final = join(dir, "final.json");
+			for (const path of [dirname(dirname(dir)), dirname(dir), dir, record, files.result, final]) {
+				if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(missing);
 			}
-			const result = await stopWorker(job.dir, { signal });
+			const job = jobs.get(id) ?? json(record);
+			if (job?.id !== id || job.dir !== dir || !["ego", "cua", "aside"].includes(job.backend)) throw new Error(missing);
+			// A final error can mean the runner lost its child. Only a receipt, an
+			// explicit shutdown confirmation or a completed Aside answer permits takeover.
+			let result;
+			if (job.backend === "aside") {
+				result = json(final);
+				if (result?.ok !== true) throw new Error("This tool cannot stop a live Aside session. Wait for its completion before taking over the browser.");
+			} else if (!existsSync(files.result) && existsSync(final)) {
+				result = json(final);
+				if (result?.shutdownConfirmed !== true) result = { shutdownConfirmed: false };
+			} else {
+				result = await stopWorker(dir, { signal });
+			}
 			const shutdownConfirmed = result.shutdownConfirmed !== false;
 			const status = !shutdownConfirmed ? "unconfirmed" : result.stopped ? "stopped" : result.ok ? "completed" : "failed";
-			return { id, status, shutdownConfirmed, progress: workerFiles(job.dir).progress };
+			return { id, status, shutdownConfirmed, progress: files.progress };
 		},
 		close() {
 			clearInterval(timer);
@@ -782,7 +808,7 @@ export function researchJobs({ start = launch, isAlive = alive, now = Date.now, 
 			}
 			jobs.set(id, job);
 			watch();
-			return { id, ...(job.run ? { run: job.run } : {}),
+			return { id, ...(job.run ? { run: job.run } : {}), ...(job.backend === "aside" ? { backend: job.backend } : {}),
 				...(["ego", "cua", "aside"].includes(job.backend) ? { progress: workerFiles(dir).progress } : {}) };
 		},
 		// For a session without a transcript: run the job and resolve with { job, result }.
