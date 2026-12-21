@@ -180,14 +180,14 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
   ].join('\n\n');
 }
 
-// 정본 build.sh 의 리드 순서 그대로, 역할 조각 뒤에 agy 문단과 스킬 목록을 끼운다. 말투가 마지막인
-// 이유도 build.sh 와 같다.
-export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
-  'core-lead.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
-export const TEAMMATE_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
-  'core-teammate.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
-export const WORKER_PIECES = Object.freeze(['preamble.pi.md', 'base.pi.md', 'brief-exchange.pi.md',
-  'core-agent.pi.md', 'calm.pi.md', 'voice.md']);
+// 정본 build.sh 의 순서 그대로, 역할 조각을 공통 계약보다 먼저 두고 브리프 교환 뒤에 agy 문단과
+// 스킬 목록을 끼운다. 말투가 마지막인 이유도 build.sh 와 같다.
+export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'core-lead.pi.md', 'base.pi.md',
+  'brief-exchange.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+export const TEAMMATE_PIECES = Object.freeze(['preamble.pi.md', 'core-teammate.pi.md', 'base.pi.md',
+  'brief-exchange.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+export const WORKER_PIECES = Object.freeze(['preamble.pi.md', 'core-agent.pi.md', 'base.pi.md',
+  'brief-exchange.pi.md', 'calm.pi.md', 'voice.md']);
 
 export function formatUserAgentsBlock(text) {
   const trimmed = typeof text === 'string' ? text.trim() : '';

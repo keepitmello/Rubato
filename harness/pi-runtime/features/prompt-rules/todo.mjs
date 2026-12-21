@@ -3,13 +3,16 @@ import { Type } from "typebox";
 export const TODO_STATE_ENTRY_TYPE = "senpi.todo-state";
 const DEFAULT_PHASE = "Tasks";
 const STATUSES = new Set(["pending", "in_progress", "completed", "abandoned"]);
+const OWNERS = new Set(["direct", "worker", "team"]);
+const isDelegatedOwner = (owner) => owner === "worker" || owner === "team";
 
 export const TODO_TOOL_DESCRIPTION = `Tasks are referenced by their verbatim content string, never by an auto-generated id.
 Task and phase text uses the user's conversational language (Korean conversation -> Korean tasks).
+Items accept either a string or {content, owner: "direct" | "worker" | "team"}. As lead, explicitly choose owner per outcome rather than defaulting everything to direct; worker/team items stay pending until dispatched and can run in parallel.
 
 Operations:
-- init: replace the list with list: [{phase, items}] or items: string[]
-- start: mark one exact task in progress
+- init: replace the list with list: [{phase, items}] or items: (string | {content, owner})[]
+- start: mark one exact task in progress (worker/team items can be in progress concurrently)
 - done/drop: close an exact task, or every task in an exact phase
 - append: add unique tasks to a phase
 - rm: remove a task, clear a phase, or clear everything
@@ -21,9 +24,23 @@ export const TASK_MANAGEMENT_SECTION = `
 <Task_Management>
 ## Todo Management
 
-Use the todo tool for multi-step work. Mark each item done when it finishes and reconcile the list against the newest user message before ending a turn.
+Use the todo tool for multi-step work. As lead, tag each planned outcome with owner ("direct", "worker", or "team") rather than defaulting everything to direct work—worker/team items stay pending until dispatched and can run in parallel. Mark each item done when it finishes and reconcile the list against the newest user message before ending a turn.
 </Task_Management>
 `;
+
+const OwnerSchema = Type.Union([
+  Type.Literal("direct"),
+  Type.Literal("worker"),
+  Type.Literal("team"),
+]);
+
+const TaskItemInput = Type.Union([
+  Type.String(),
+  Type.Object({
+    content: Type.String(),
+    owner: Type.Optional(OwnerSchema),
+  }),
+]);
 
 const Params = Type.Object({
   op: Type.Union([
@@ -37,9 +54,9 @@ const Params = Type.Object({
   ]),
   list: Type.Optional(Type.Array(Type.Object({
     phase: Type.String(),
-    items: Type.Array(Type.String(), { minItems: 1 }),
+    items: Type.Array(TaskItemInput, { minItems: 1 }),
   }))),
-  items: Type.Optional(Type.Array(Type.String())),
+  items: Type.Optional(Type.Array(TaskItemInput)),
   task: Type.Optional(Type.String()),
   phase: Type.Optional(Type.String()),
 });
@@ -47,7 +64,11 @@ const Params = Type.Object({
 function clone(phases) {
   return phases.map((phase) => ({
     name: phase.name,
-    tasks: phase.tasks.map((task) => ({ content: task.content, status: task.status })),
+    tasks: phase.tasks.map((task) => ({
+      content: task.content,
+      status: task.status,
+      ...(task.owner ? { owner: task.owner } : {}),
+    })),
   }));
 }
 
@@ -56,7 +77,19 @@ function parseTask(value, lenient = false) {
   const status = value.status === "cancelled"
     ? "abandoned"
     : (STATUSES.has(value.status) ? value.status : (lenient ? "pending" : undefined));
-  return status ? { content: value.content, status } : undefined;
+  const owner = OWNERS.has(value.owner) ? value.owner : undefined;
+  return status ? { content: value.content, status, ...(owner ? { owner } : {}) } : undefined;
+}
+
+function parseTaskInput(value) {
+  if (typeof value === "string") return { content: value, status: "pending" };
+  if (value && typeof value === "object" && typeof value.content === "string") {
+    if (value.owner !== undefined && !OWNERS.has(value.owner)) {
+      throw new Error(`Invalid task owner "${value.owner}". Expected "direct", "worker", or "team".`);
+    }
+    return { content: value.content, status: "pending", ...(value.owner ? { owner: value.owner } : {}) };
+  }
+  throw new Error("Invalid todo item; expected a string or { content, owner? }.");
 }
 
 function parsePhases(value) {
@@ -110,11 +143,12 @@ function findPhase(phases, name) {
 
 function normalizeProgress(phases) {
   const tasks = phases.flatMap((phase) => phase.tasks);
-  const inProgress = tasks.filter((task) => task.status === "in_progress");
-  for (const task of inProgress.slice(1)) task.status = "pending";
-  if (inProgress.length === 0) {
-    const next = tasks.find((task) => task.status === "pending");
-    if (next) next.status = "in_progress";
+  const directInProgress = tasks.filter((task) => task.status === "in_progress" && !isDelegatedOwner(task.owner));
+  for (const task of directInProgress.slice(1)) task.status = "pending";
+  const anyInProgress = tasks.some((task) => task.status === "in_progress");
+  if (!anyInProgress) {
+    const firstOpen = tasks.find((task) => task.status === "pending");
+    if (firstOpen && !isDelegatedOwner(firstOpen.owner)) firstOpen.status = "in_progress";
   }
 }
 
@@ -148,10 +182,11 @@ function init(params) {
       phases.push(phase);
       byName.set(entry.phase, phase);
     }
-    for (const content of entry.items) {
-      if (tasks.has(content)) continue;
-      tasks.add(content);
-      phase.tasks.push({ content, status: "pending" });
+    for (const rawItem of entry.items) {
+      const parsed = parseTaskInput(rawItem);
+      if (tasks.has(parsed.content)) continue;
+      tasks.add(parsed.content);
+      phase.tasks.push(parsed);
     }
   }
   normalizeProgress(phases);
@@ -164,8 +199,9 @@ function apply(phases, params) {
   if (params.op === "view") return next;
   if (params.op === "append") {
     if (!params.items?.length) throw new Error("Missing items for append operation");
-    for (const content of params.items) {
-      if (findTask(next, content)) throw new Error(`Task "${content}" already exists`);
+    const parsedItems = params.items.map(parseTaskInput);
+    for (const item of parsedItems) {
+      if (findTask(next, item.content)) throw new Error(`Task "${item.content}" already exists`);
     }
     const active = next.flatMap((phase) => phase.tasks.map((task) => ({ phase, task })))
       .find(({ task }) => task.status === "in_progress" || task.status === "pending");
@@ -175,11 +211,15 @@ function apply(phases, params) {
       phase = { name, tasks: [] };
       next.push(phase);
     }
-    phase.tasks.push(...params.items.map((content) => ({ content, status: "pending" })));
+    phase.tasks.push(...parsedItems);
   } else if (params.op === "start") {
     const hit = exactTask(next, params.task);
-    for (const phase of next) {
-      for (const task of phase.tasks) if (task.status === "in_progress") task.status = "pending";
+    if (!isDelegatedOwner(hit.task.owner)) {
+      for (const phase of next) {
+        for (const task of phase.tasks) {
+          if (task.status === "in_progress" && !isDelegatedOwner(task.owner)) task.status = "pending";
+        }
+      }
     }
     hit.task.status = "in_progress";
   } else if (params.op === "done" || params.op === "drop") {
@@ -211,7 +251,8 @@ function summary(phases, readOnly) {
     for (const phase of phases) {
       for (const task of phase.tasks) {
         if (task.status === "pending" || task.status === "in_progress") {
-          lines.push(`  - ${task.content} [${task.status}] (${phase.name})`);
+          const ownerTag = task.owner ? ` [${task.owner}]` : "";
+          lines.push(`  - ${task.content}${ownerTag} [${task.status}] (${phase.name})`);
         }
       }
     }
@@ -221,8 +262,9 @@ function summary(phases, readOnly) {
     lines.push(`  ${phase.name}:`);
     for (const task of phase.tasks) {
       const mark = task.status === "completed" ? "[X]" : "[ ]";
+      const ownerTag = task.owner ? ` [${task.owner}]` : "";
       const suffix = task.status === "in_progress" ? " (in progress)" : task.status === "abandoned" ? " (dropped)" : "";
-      lines.push(`    - ${mark} ${task.content}${suffix}`);
+      lines.push(`    - ${mark} ${task.content}${ownerTag}${suffix}`);
     }
   }
   return lines.join("\n");

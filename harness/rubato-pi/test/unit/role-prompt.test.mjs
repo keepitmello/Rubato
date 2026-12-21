@@ -30,6 +30,11 @@ test("roles share only the intended source fragments and preserve voice", () => 
   for (const [role, fragments] of cases) {
     for (const fragment of fragments) assert.ok(built(role).includes(source(fragment).trim()));
     assert.ok(built(role).startsWith(source("preamble.pi.md").trim()), "the preamble is the first thing read");
+    const roleCore = fragments.find((fragment) => fragment.startsWith("core-"));
+    assert.ok(
+      built(role).indexOf(source(roleCore).trim()) < built(role).indexOf(source("base.pi.md").trim()),
+      `${role}: ${roleCore} must precede base.pi.md so role identity leads before shared rules`,
+    );
     assert.ok(built(role).trim().endsWith(`${source("calm.pi.md").trim()}\n\n${voice}`), "calm sits right before voice");
   }
   // How to hand over information reaches the roles that answer a person; an agent answers its lead.

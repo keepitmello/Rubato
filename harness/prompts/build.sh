@@ -66,7 +66,7 @@ fresh() {
 # (harness/companion/companion.mjs PIECES).
 for role in lead teammate agent; do
   delivery=(); [ "$role" = agent ] || delivery=(delivery.pi.md)
-  parts=(preamble.pi.md base.pi.md brief-exchange.pi.md "core-$role.pi.md" ${delivery[@]+"${delivery[@]}"} calm.pi.md voice.md)
+  parts=(preamble.pi.md "core-$role.pi.md" base.pi.md brief-exchange.pi.md ${delivery[@]+"${delivery[@]}"} calm.pi.md voice.md)
   if ! fresh "$OUT/$role.pi.md" "${parts[@]}"; then
     emit "$role.pi.md" "${parts[@]}"
   fi
