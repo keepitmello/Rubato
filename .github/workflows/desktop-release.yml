@@ -393,7 +393,7 @@ jobs:
           node harness/t3-integration/packaging/build-wsl-runtime.mjs "$T3_DIR" "$RUNNER_TEMP/wsl" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-wsl-runtime
+          name: release-windows-wsl-runtime
           path: ${{ runner.temp }}/wsl/wsl-runtime.tar.gz*
           if-no-files-found: error
           compression-level: 0
@@ -495,7 +495,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: windows-wsl-runtime
+          name: release-windows-wsl-runtime
           path: ${{ runner.temp }}/wsl
 
       - name: Build, optionally sign, and verify Windows NSIS package
@@ -582,8 +582,6 @@ jobs:
             ${{ runner.temp }}/release-windows/*.exe
             ${{ runner.temp }}/release-windows/*.blockmap
             ${{ runner.temp }}/release-windows/latest.yml
-            ${{ runner.temp }}/wsl/wsl-runtime.tar.gz
-            ${{ runner.temp }}/wsl/wsl-runtime.tar.gz.sha256
           if-no-files-found: error
 
   build-android:
