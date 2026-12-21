@@ -409,7 +409,7 @@ test('the continue words are Pi\'s continue only when the continue route marked 
   assert.deepEqual(client.commands.at(-1), { type: 'prompt', message: STEP_CONTINUE_TEXT });
   stepContinues.add('t1');
   await conn.request({ type: 'prompt', message: STEP_CONTINUE_TEXT });
-  assert.deepEqual(client.commands.at(-1), { type: 'continue' });
+  assert.deepEqual(client.commands.at(-1), { type: 'continue', resume: true });
   assert.equal(stepContinues.has('t1'), false);
 });
 
@@ -433,7 +433,20 @@ test('reattaching the thread\'s session keeps a Continue on its way', async () =
   const { STEP_CONTINUE_TEXT } = await import('../src/rpc-connection.mjs');
   await conn.request({ type: 'switch_session', sessionPath: 's1' });
   await conn.request({ type: 'prompt', message: STEP_CONTINUE_TEXT });
-  assert.deepEqual(client.commands.at(-1), { type: 'continue' });
+  assert.deepEqual(client.commands.at(-1), { type: 'continue', resume: true });
+});
+
+test('a marked Continue whose session has nothing left to resume settles cleanly instead of hanging', async () => {
+  const stepContinues = new Set(['t1']);
+  const { client, conn, records } = await attached({ continue: { continued: false }, get_messages: { messages: [] } });
+  conn.bridge.stepContinues = stepContinues;
+  const { STEP_CONTINUE_TEXT } = await import('../src/rpc-connection.mjs');
+  await conn.request({ type: 'prompt', message: STEP_CONTINUE_TEXT });
+  await conn.inbound;
+  assert.ok(client.commands.some((command) => command.type === 'continue' && command.resume === true));
+  const types = records.map((record) => record.type);
+  assert.ok(types.includes('agent_start'), `expected agent_start in ${JSON.stringify(types)}`);
+  assert.ok(types.includes('agent_settled'), `expected agent_settled in ${JSON.stringify(types)}`);
 });
 
 test('reattaching to a session restores its agents and speed from the records the engine still holds', async () => {

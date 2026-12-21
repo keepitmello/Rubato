@@ -1286,6 +1286,30 @@ test("WSL runtime resources ship as a checked pair, never a bare or mismatched s
   await assert.rejects(wslRuntimeResources(dir), /ENOENT/);
   await writeFile(`${archive}.sha256`, createHash("sha256").update("runtime").digest("hex") + "\n");
   assert.deepEqual((await wslRuntimeResources(dir)).map(resource => resource.to), [name, `${name}.sha256`]);
+  assert.deepEqual(
+    (await wslRuntimeResources(dir, { includeArchive: false })).map(resource => resource.to),
+    [`${name}.sha256`],
+    "on-demand mode ships only the verified sha256 file while still validating the archive",
+  );
   await writeFile(archive, "broken");
   await assert.rejects(wslRuntimeResources(dir), /SHA-256 mismatch/);
+  await assert.rejects(wslRuntimeResources(dir, { includeArchive: false }), /SHA-256 mismatch/);
+});
+
+test("shouldStripPath removes wrong-platform onnxruntime-node binaries, coverage, .bin duplicates, and Windows .pdb symbols", () => {
+  // Windows x64 keeps only win32/x64 onnxruntime-node and strips linux/arm64 + .pdb + coverage + .bin
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll", "win32", "x64"), false);
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/onnxruntime.dll", "win32", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so", "win32", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/libonnxruntime.so", "win32", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/node-pty/prebuilds/win32-x64/conpty.pdb", "win32", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/fluent-ffmpeg/coverage/lcov.info", "win32", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/.bin/esbuild", "win32", "x64"), true);
+
+  // Linux x64 (WSL runtime) keeps linux/x64 onnxruntime-node and strips win32 + linux/arm64 + .dll/.exe
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime.so", "linux", "x64"), false);
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/libonnxruntime.so", "linux", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll", "linux", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/native.dll", "linux", "x64"), true);
+  assert.equal(shouldStripPath("node_modules/some-pkg/tool.exe", "linux", "x64"), true);
 });

@@ -849,8 +849,14 @@ export class RubatoRpcConnection {
       const continuing = this.bridge.stepContinues?.delete(this.threadId)
         && command.message === STEP_CONTINUE_TEXT && !command.images?.length;
       if (continuing) {
-        // A step rewind's continue: no message for Pi, it runs on from the tool results.
-        await this.client.command({ type: 'continue' });
+        // Resume / step-rewind continue: pass `resume: true` so interrupted turns (aborted/error/user/unanswered toolCall)
+        // continue cleanly instead of failing with "Only a conversation that stops at a tool result can continue without a message".
+        const answer = await this.client.command({ type: 'continue', resume: true });
+        if (answer?.continued === false) {
+          this.asked = false;
+          await this.bridge.backfillThread?.(this.threadId, this.sessionId, { everyHole: true })?.catch?.((error) => this.log('backfill failed', error));
+          for (const event of [{ type: 'agent_start' }, { type: 'agent_settled' }]) this.enqueue(() => this.process(event));
+        }
         return { disposition: 'started' };
       }
       // T3's continuation after an app restart, as the adapter marked it (pi-adapter-edits.mjs), never

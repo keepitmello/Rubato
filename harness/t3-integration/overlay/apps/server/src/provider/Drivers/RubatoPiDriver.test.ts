@@ -308,3 +308,39 @@ export function createBridge() {
   assert.strictEqual(calls[0]?.model, "b-ai/deepseek-v4.1-flash");
   assert.strictEqual(calls[0]?.operation, "generateThreadTitle");
 }).pipe(Effect.scoped, Effect.provide(layer)));
+
+it.live("recovers from a transient startup catalogue failure via background backoff retry", () => Effect.gen(function* () {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-recover-"));
+  const bridgeModule = join(folder, "bridge.mjs");
+  writeFileSync(bridgeModule, `
+const model = { provider: "stub", id: "recovered-model", name: "Recovered", reasoning: true, contextWindow: 100000 };
+export function createBridge() {
+  let attempts = 0;
+  return {
+    claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
+    async catalogue() {
+      attempts += 1;
+      if (attempts === 1) throw new Error("The Rubato app's engine did not come up");
+      return { models: [model], model, slashCommands: [], skills: [] };
+    },
+    async close() {},
+  };
+}
+`);
+  const instance = yield* RubatoPiDriver.create({
+    instanceId: ProviderInstanceId.make("rubato-recover-test"),
+    displayName: "Rubato",
+    enabled: true,
+    environment: [],
+    config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder },
+  });
+  // Poll snapshot up to 4s until background retry (first backoff = 1s) brings status to ready.
+  let snapshot = yield* instance.snapshot.getSnapshot;
+  const deadline = Date.now() + 4_000;
+  while (snapshot.status !== "ready" && Date.now() < deadline) {
+    yield* Effect.sleep("100 millis");
+    snapshot = yield* instance.snapshot.getSnapshot;
+  }
+  assert.strictEqual(snapshot.status, "ready");
+  assert.strictEqual(snapshot.models.some((m) => m.slug === "stub/recovered-model"), true);
+}).pipe(Effect.scoped, Effect.provide(layer)));

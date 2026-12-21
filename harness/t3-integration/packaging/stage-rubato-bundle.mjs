@@ -50,7 +50,7 @@ export function parseTarget(rawTarget) {
 }
 
 const TEST_DIR_NAMES = new Set(["test", "tests", "__tests__", "__mocks__", "evals", "fixtures", ".git", ".github", ".venv", "__pycache__", ".pytest_cache"]);
-const NODE_MODULES_STRIP_DIRS = new Set(["test", "tests", "__tests__", "__mocks__", "fixtures", "example", "examples", "docs", "doc", ".github", ".vscode"]);
+const NODE_MODULES_STRIP_DIRS = new Set(["test", "tests", "__tests__", "__mocks__", "fixtures", "example", "examples", "docs", "doc", "coverage", ".github", ".vscode"]);
 const NODE_MODULES_STRIP_EXT_RE = /\.(?:md|markdown|scss|sass|less|h|hpp|cc|cpp|ts|tsx|mts|cts|tsbuildinfo|gyp|gypi|flow)$/i;
 const NODE_MODULES_STRIP_NAME_RE = /^(?:\.eslintrc.*|\.prettierrc.*|\.nycrc.*|\.npmignore|\.editorconfig|Makefile|CMakeLists\.txt|tsconfig(?:\.[^.]+)?\.json)$/i;
 const LICENSE_FILE_RE = /^(?:license|licence|notice)/i;
@@ -69,6 +69,7 @@ const DEV_ONLY_FILE_RE = /\.d\.[cm]?ts$/i;
 const PREBUILD_SEGMENT_RE = /(?:^|\/)prebuilds\/(darwin|linux|win32|freebsd|android)-([a-z0-9_+]+)(?:\/|$)/i;
 const VENDOR_RIPGREP_RE = /(?:^|\/)vendor\/ripgrep\/(arm64|x64)-(darwin|linux|win32)(?:\/|$)/i;
 const PLATFORM_PKG_RE = /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+-(darwin|linux|win32|freebsd|android)-(arm64|x64|ia32|arm|s390x|ppc64)(?:-gnu|-musl|-msvc)?(?:\/|$)/i;
+const ONNX_RUNTIME_BIN_RE = /(?:^|\/)onnxruntime-node\/bin\/napi-v\d+\/(darwin|linux|win32)\/(arm64|x64|ia32|arm)(?:\/|$)/i;
 
 /**
  * Decide whether a relative POSIX path inside the staged bundle should be stripped
@@ -100,6 +101,7 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
     // stripping it at any depth shipped v0.1.5/v0.1.6 with no working model catalogue.
     const lastNm = segments.lastIndexOf("node_modules");
     const inPkg = segments.slice(lastNm + 1);
+    if (inPkg[0] === ".bin") return true;
     const pkgLen = inPkg[0]?.startsWith("@") ? 2 : 1;
     if (inPkg.length > pkgLen + 1 && NODE_MODULES_STRIP_DIRS.has(inPkg[pkgLen])) return true;
     if (!LICENSE_FILE_RE.test(base) && (NODE_MODULES_STRIP_EXT_RE.test(base) || NODE_MODULES_STRIP_NAME_RE.test(base))) {
@@ -137,9 +139,29 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
     }
   }
 
+  // Check onnxruntime-node multi-platform native binaries (bin/napi-v6/<platform>/<arch>/)
+  const onnxMatch = rel.match(ONNX_RUNTIME_BIN_RE);
+  if (onnxMatch) {
+    const plat = onnxMatch[1].toLowerCase();
+    const arch = onnxMatch[2].toLowerCase();
+    if (plat !== targetPlatform || arch !== targetArch) {
+      return true;
+    }
+  }
+
   // Strip wrong-platform compiled native binaries by extension
   const lowerBase = base.toLowerCase();
-  if (targetPlatform === "linux" && lowerBase.endsWith(".dylib")) return true;
+  if (targetPlatform === "linux") {
+    if (
+      lowerBase.endsWith(".dylib") ||
+      lowerBase.endsWith(".dll") ||
+      lowerBase.endsWith(".exe") ||
+      lowerBase.endsWith(".pdb") ||
+      lowerBase.endsWith(".lib")
+    ) {
+      return true;
+    }
+  }
   if (targetPlatform === "darwin") {
     if (
       lowerBase.endsWith(".dll") ||
@@ -154,6 +176,7 @@ export function shouldStripPath(relativePosixPath, targetPlatform, targetArch) {
   } else if (targetPlatform === "win32") {
     if (
       lowerBase.endsWith(".dylib") ||
+      lowerBase.endsWith(".pdb") ||
       lowerBase.endsWith(".so") ||
       /\.so\.[0-9.]+$/.test(lowerBase)
     ) {

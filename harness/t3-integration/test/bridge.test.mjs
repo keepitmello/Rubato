@@ -2154,3 +2154,21 @@ test('windowFromModels and EventProjection.usage normalize AGY/Gemini 4 to 512K 
   );
   assert.equal(events.at(-1)?.payload?.usage?.maxTokens, GROK_HARD_TOKENS);
 });
+
+test('viaInventory retries Windows named-pipe ENOENT and EBUSY failures before succeeding', async (t) => {
+  const { bridge } = await setup(t);
+  let attempts = 0;
+  bridge.connection = async () => ({
+    client: { connected: true },
+    async close() {},
+    async list() {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error('connect ENOENT \\\\.\\pipe\\rubato-pi-agent'), { code: 'ENOENT' });
+      if (attempts === 2) throw Object.assign(new Error('connect EBUSY \\\\.\\pipe\\rubato-pi-agent'), { code: 'EBUSY' });
+      return [{ sessionId: 'recovered' }];
+    },
+  });
+  const result = await bridge.viaInventory((client) => client.list());
+  assert.deepEqual(result, [{ sessionId: 'recovered' }]);
+  assert.equal(attempts, 3);
+});

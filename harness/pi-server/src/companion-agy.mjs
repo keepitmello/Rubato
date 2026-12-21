@@ -767,7 +767,15 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     // A prompt covers the whole agent turn, including tools and live steers.
     // Its lifetime belongs to completion, cancellation, or child exit, not a
     // wall-clock deadline. Setup/configuration RPCs still have a bounded wait.
-    async request(method, params, timeoutMs = method === 'session/prompt' ? undefined : 30_000) {
+    async request(
+      method,
+      params,
+      timeoutMs = method === 'session/prompt'
+        ? undefined
+        : (method === 'session/new' || method === 'session/resume' || method === 'session/load' || method === 'session/fork')
+          ? 60_000
+          : 30_000,
+    ) {
       if (closed) throw closed;
       const id = ++sequence;
       const timer = timeoutMs === undefined ? undefined

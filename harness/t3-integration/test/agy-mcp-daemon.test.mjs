@@ -788,3 +788,32 @@ test("normalizeSessionCwd rejects filesystem root and nonexistent directories", 
   }
 });
 
+test("resolveDaemonNode prefers RUBATO_ENGINE_NODE and resolveDaemonTarget falls back when connection.json runtimeRoot is stale", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "agy-fallback-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agentDir = path.join(root, "agent");
+  const liveRuntime = path.join(root, "new-runtime");
+  await Promise.all([
+    mkdir(path.join(agentDir, "server"), { recursive: true }),
+    mkdir(liveRuntime, { recursive: true }),
+  ]);
+  await writeFile(
+    path.join(agentDir, "server", "connection.json"),
+    JSON.stringify({ runtimeRoot: path.join(root, "deleted-old-runtime") }),
+  );
+  const { resolveDaemonNode, resolveDaemonTarget } = await import("../agy-mcp-client.mjs");
+  const chosenNode = resolveDaemonNode({
+    ...process.env,
+    RUBATO_ENGINE_NODE: process.execPath,
+  });
+  assert.equal(chosenNode, process.execPath);
+
+  const { realpath } = await import("node:fs/promises");
+  const target = await resolveDaemonTarget({
+    ...process.env,
+    RUBATO_PI_CODING_AGENT_DIR: agentDir,
+    RUBATO_PI_ENGINE_DIR: liveRuntime,
+  });
+  assert.equal(target.runtimeRoot, await realpath(liveRuntime));
+});
+

@@ -38,6 +38,60 @@ test('with the app owning the engine, discovery starts nothing and waits for the
   assert.equal(descriptor.serverId, server.descriptor.serverId);
 });
 
+test('with the app owning the engine, discovery waits past a stale runtimeRoot until the expected runtime comes up', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-ao-stale-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const agentDir = path.join(root, 'agent');
+  const oldRuntime = path.join(root, 'rt-old');
+  const newRuntime = path.join(root, 'rt-new');
+  const { mkdir, realpath, writeFile } = await import('node:fs/promises');
+  const { createServer } = await import('node:net');
+  await Promise.all([
+    mkdir(path.join(agentDir, 'server'), { recursive: true }),
+    mkdir(oldRuntime, { recursive: true }),
+    mkdir(newRuntime, { recursive: true }),
+  ]);
+  const [realOld, realNew] = await Promise.all([realpath(oldRuntime), realpath(newRuntime)]);
+  const descriptorPath = path.join(agentDir, 'server', 'connection.json');
+  const env = { ...process.env, HOME: root, RUBATO_ENGINE_OWNER: 'app' };
+  const launchd = { manages: () => false, kickstart: async () => false };
+  const nodeBin = path.join(root, 'must-not-run');
+
+  const listen = async (sockPath) => {
+    const srv = createServer();
+    await new Promise((resolve, reject) => srv.listen(sockPath, resolve).once('error', reject));
+    t.after(() => new Promise((resolve) => srv.close(() => resolve())));
+    return srv;
+  };
+  const staleSock = path.join(root, 'stale.sock');
+  const freshSock = path.join(root, 'fresh.sock');
+  await listen(staleSock);
+  await writeFile(descriptorPath, JSON.stringify({
+    version: 1,
+    serverId: 'stale-srv',
+    socketPath: staleSock,
+    runtimeRoot: realOld,
+    pid: process.pid,
+    token: 'tok-old',
+  }));
+
+  const waiting = ensureProfileEngine({ descriptorPath, env, nodeBin, runtimeRoot: newRuntime, timeoutMs: 10_000, launchd });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await listen(freshSock);
+  await writeFile(descriptorPath, JSON.stringify({
+    version: 1,
+    serverId: 'fresh-srv',
+    socketPath: freshSock,
+    runtimeRoot: realNew,
+    pid: process.pid,
+    token: 'tok-new',
+  }));
+
+  const descriptor = await waiting;
+  assert.equal(descriptor.serverId, 'fresh-srv');
+  assert.equal(descriptor.runtimeRoot, realNew);
+});
+
 function startSupervised(root) {
   const agentDir = path.join(root, 'agent');
   const child = spawn(process.execPath, [cli, '--agent-dir', agentDir, '--supervised'], {

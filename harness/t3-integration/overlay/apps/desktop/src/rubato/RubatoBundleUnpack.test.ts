@@ -250,6 +250,65 @@ describe("unpackArchivedBundle", () => {
     expect(await unpackArchivedBundle(f.unpackPlan(), { deps: { isAlive: () => true, pollMs: 5 } })).toBe(f.target);
     expect(NodeFS.existsSync(lock)).toBe(false);
   });
+
+  it("reuses unchanged small and large files from an existing ready runtime via hardlinks and survives donor removal", async () => {
+    const bigSha = NodeCrypto.createHash("sha256").update(BIG).digest("hex");
+    const v1Entries: Entry[] = [
+      { name: "bundle.json", data: JSON.stringify({ version: "0.2.5", commit: "aaa111" }) },
+      { name: "harness/rubato-pi/src/runtime-paths.mjs", data: "export const x = 1;\n" },
+      { name: "engine/pi/big.bin", data: BIG },
+    ];
+    const f1 = fixture(v1Entries);
+    const m1Path = NodePath.join(f1.resources, "rubato-bundle.json");
+    const m1 = JSON.parse(NodeFS.readFileSync(m1Path, "utf8"));
+    m1.largeFiles = { "engine/pi/big.bin": { size: BIG.length, sha256: bigSha } };
+    NodeFS.writeFileSync(m1Path, JSON.stringify(m1));
+    const dir1 = await unpackArchivedBundle(f1.unpackPlan());
+
+    // v2 changes bundle.json only; small & large unchanged files should be hardlinked from dir1.
+    const v2Resources = NodePath.join(f1.root, "resources-v2");
+    NodeFS.mkdirSync(v2Resources, { recursive: true });
+    const v2Entries: Entry[] = [
+      { name: "bundle.json", data: JSON.stringify({ version: "0.2.6", commit: "bbb222" }) },
+      { name: "harness/rubato-pi/src/runtime-paths.mjs", data: "export const x = 1;\n" },
+      { name: "engine/pi/big.bin", data: BIG },
+    ];
+    const archive2 = NodeZlib.zstdCompressSync(tarOf(v2Entries));
+    NodeFS.writeFileSync(NodePath.join(v2Resources, "rubato-bundle.tar.zst"), archive2);
+    const sha2 = NodeCrypto.createHash("sha256").update(archive2).digest("hex");
+    NodeFS.writeFileSync(NodePath.join(v2Resources, "rubato-bundle.json"), JSON.stringify({
+      schema: 1,
+      archive: "rubato-bundle.tar.zst",
+      version: "0.2.6",
+      commit: "bbb222",
+      sha256: sha2,
+      fileCount: 3,
+      unpackedBytes: BIG.length + 128,
+      largeFiles: { "engine/pi/big.bin": { size: BIG.length, sha256: bigSha } },
+    }));
+    const plan2 = planArchivedBundle({ env: f1.env, resourcesPath: v2Resources });
+    if (plan2.kind !== "unpack") throw new Error(`expected unpack plan, got ${plan2.kind}`);
+    const dir2 = await unpackArchivedBundle(plan2);
+
+    const small1 = NodeFS.statSync(NodePath.join(dir1, "harness", "rubato-pi", "src", "runtime-paths.mjs"));
+    const small2 = NodeFS.statSync(NodePath.join(dir2, "harness", "rubato-pi", "src", "runtime-paths.mjs"));
+    const big1 = NodeFS.statSync(NodePath.join(dir1, "engine", "pi", "big.bin"));
+    const big2 = NodeFS.statSync(NodePath.join(dir2, "engine", "pi", "big.bin"));
+    const meta1 = NodeFS.statSync(NodePath.join(dir1, "bundle.json"));
+    const meta2 = NodeFS.statSync(NodePath.join(dir2, "bundle.json"));
+
+    expect(small2.ino).toBe(small1.ino);
+    expect(small2.nlink).toBeGreaterThanOrEqual(2);
+    expect(big2.ino).toBe(big1.ino);
+    expect(big2.nlink).toBeGreaterThanOrEqual(2);
+    expect(meta2.ino).not.toBe(meta1.ino);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(dir2, "bundle.json"), "utf8")).version).toBe("0.2.6");
+
+    // Deleting the donor runtime must not affect the new runtime's hardlinked files.
+    NodeFS.rmSync(dir1, { recursive: true, force: true });
+    expect(NodeFS.readFileSync(NodePath.join(dir2, "harness", "rubato-pi", "src", "runtime-paths.mjs"), "utf8")).toBe("export const x = 1;\n");
+    expect(NodeFS.readFileSync(NodePath.join(dir2, "engine", "pi", "big.bin")).equals(BIG)).toBe(true);
+  });
 });
 
 describe("extractTar", () => {

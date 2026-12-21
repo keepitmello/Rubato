@@ -282,3 +282,33 @@ test("bundle-archive: strictly rejects path traversal, absolute paths, drive let
     );
   }
 });
+
+test("bundle-archive: records >1MiB largeFiles digests in manifest and rejects invalid largeFiles entries", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rubato-bundle-large-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const src = path.join(root, "src");
+  await mkdir(path.join(src, "engine", "pi"), { recursive: true });
+  const smallBuf = Buffer.from("small file\n");
+  const largeBuf = Buffer.alloc(1_200_000, 0x5a);
+  await writeFile(path.join(src, "small.txt"), smallBuf);
+  await writeFile(path.join(src, "engine", "pi", "big.node"), largeBuf);
+
+  const packed = await packBundleArchive(src, {
+    archivePath: path.join(root, BUNDLE_ARCHIVE_FILENAME),
+    manifestPath: path.join(root, BUNDLE_ARCHIVE_MANIFEST),
+    manifestMeta: { version: "0.2.7", commit: "deadbeef", t3Commit: null, platform: "win32", arch: "x64" },
+  });
+
+  const expectedLargeSha = createHash("sha256").update(largeBuf).digest("hex");
+  assert.deepEqual(packed.manifest.largeFiles, {
+    "engine/pi/big.node": { size: largeBuf.length, sha256: expectedLargeSha },
+  });
+  assert.deepEqual(validateBundleArchiveManifest(packed.manifest), []);
+
+  const invalidManifest = {
+    ...packed.manifest,
+    largeFiles: { "engine/pi/big.node": { size: -1, sha256: "not-hex" } },
+  };
+  assert.ok(validateBundleArchiveManifest(invalidManifest).length > 0);
+});
