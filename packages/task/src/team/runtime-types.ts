@@ -71,6 +71,7 @@ export type CreatedMemberRole = { readonly kind: "owner" | "verifier"; readonly 
 export type CreatedMemberInfo = {
   readonly name: string
   readonly taskId: string
+  readonly boardTaskId?: string
   readonly status: RuntimeMemberStatus
   readonly role: CreatedMemberRole
   readonly model?: ResolvedModelRecord

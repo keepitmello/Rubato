@@ -5,7 +5,9 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readMemberTaskMap } from "./member-map"
 import { normalizeSenpiTeamSpec } from "./normalize"
 import { createTeam } from "./runtime"
-import { resolveTeamRuntimeDirs } from "./storage"
+import { toTeamCoreConfig } from "./runtime-config"
+import { resolveTeamRuntimeDirs, teamStorageBaseDir } from "./storage"
+import { listTeamTasks } from "./tasks"
 import {
   FakeTeamManager,
   cleanupTeamRuntimeTmp,
@@ -234,6 +236,44 @@ describe("createTeam", () => {
     // then
     expect(manager.started[0]?.cwd).toBe(worktreePath)
     expect((await stat(worktreePath)).isDirectory()).toBe(true)
+  })
+
+  test("#given members with summaries #when created #then one in_progress board task is auto-seeded per member and referenced in bootstrap", async () => {
+    // given
+    const stateDir = stateDirConfig(tempProjectDir())
+    const settings = taskSettings()
+    const spec = normalizeSenpiTeamSpec(
+      {
+        members: [
+          { name: "alpha", kind: "owner", model: "rubato-mock/mock-1", prompt: "investigate update bottleneck", task_summary: "Windows update bottleneck" },
+          { name: "beta", kind: "verifier", model: "rubato-mock/mock-1", prompt: "verify regression tests" },
+        ],
+      },
+      "squad",
+    )
+    const manager = new FakeTeamManager()
+
+    // when
+    const created = await createTeam(spec, "project", {
+      manager,
+      stateDir,
+      taskSettings: settings,
+      leadSessionId: "lead-session",
+      spawnDepth: 1,
+    })
+
+    // then
+    const config = toTeamCoreConfig(settings, teamStorageBaseDir(stateDir))
+    const boardTasks = await listTeamTasks({ teamRunId: created.runtimeState.teamRunId, config })
+    expect(boardTasks).toHaveLength(2)
+    expect(boardTasks.map((t) => ({ owner: t.owner, status: t.status, subject: t.subject }))).toEqual([
+      { owner: "alpha", status: "in_progress", subject: "Windows update bottleneck" },
+      { owner: "beta", status: "in_progress", subject: "verify regression tests" },
+    ])
+    expect(created.members[0]?.boardTaskId).toBe(boardTasks[0]?.id)
+    expect(created.members[1]?.boardTaskId).toBe(boardTasks[1]?.id)
+    expect(manager.started[0]?.prompt).toContain(`#${boardTasks[0]?.id}`)
+    expect(manager.started[1]?.prompt).toContain(`#${boardTasks[1]?.id}`)
   })
 
 })

@@ -444,7 +444,7 @@ test('renderLeadAgent includes the skill catalog with paths and descriptions bef
     assert.ok(text.includes(entry), `missing skill catalog entry for ${name}`);
   }
   assert.ok(text.includes('Resolve and preserve the user\'s intended result'), 'includes work-intent description');
-  assert.ok(text.includes('Chooses between direct work, subagents, an owner-only team, or a team with a verifier'), 'includes agent-taskforce description');
+  assert.ok(text.includes('Chooses the leanest shape (direct work, Agent workers, owner-only team, or team with a verifier)'), 'includes agent-taskforce description');
 });
 
 test('a fresh install offers Clarity alongside the Korean writing skill', async (t) => {
