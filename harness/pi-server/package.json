@@ -13,18 +13,19 @@
   },
   "dependencies": {
     "@earendil-works/chord": "1.0.1",
-    "@earendil-works/pi-agent-core": "1.0.1",
+    "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-client": "1.0.1",
-    "@earendil-works/pi-coding-agent": "1.0.1",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-protocol": "1.0.1",
     "@earendil-works/pi-server": "1.0.1",
     "proper-lockfile": "4.1.2"
   },
   "overrides": {
-    "@earendil-works/pi-ai": "1.0.1",
-    "@earendil-works/pi-codemode": "1.0.1",
-    "@earendil-works/pi-mcp": "1.0.1",
-    "@earendil-works/pi-telemetry": "1.0.1",
-    "@earendil-works/pi-tui": "1.0.1"
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-codemode": "1.10.0",
+    "@earendil-works/pi-mcp": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@earendil-works/pi-telemetry": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0"
   }
 }

@@ -509,10 +509,7 @@ if [ "$need_deps" = 1 ]; then
   # 판으로 남고, 그 상태로 도는 시험은 전부 버전 미스매치로 죽는다.
   "$NPM" ci --prefix "$HARNESS/pi-runtime" >/dev/null 2>&1 \
     && ok "pi-runtime 의존성" || fail "pi-runtime 의존성 설치에 실패했습니다. 소스는 받았지만 업데이트는 완료되지 않았습니다."
-  # pi-server 의 package-lock.json 은 레포에 없다 (.gitignore 가 막고 예외는
-  # pi-runtime·rubato-pi 둘뿐). `npm ci` 는 잠금이 없거나 package.json 과
-  # 어긋나면 EUSAGE 로 죽으므로, 여기서는 잠금 없이도 맞추는 `npm install` 을 쓴다.
-  "$NPM" install --prefix "$HARNESS/pi-server" >/dev/null 2>&1 \
+  "$NPM" ci --prefix "$HARNESS/pi-server" >/dev/null 2>&1 \
     && ok "pi-server 의존성" || fail "pi-server 의존성 설치에 실패했습니다. 소스는 받았지만 업데이트는 완료되지 않았습니다."
 fi
 

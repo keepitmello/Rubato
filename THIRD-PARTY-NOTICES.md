@@ -70,7 +70,9 @@ or a retained package production dependency.
 
 These are declared `dependencies` of first-party packages under `packages/`, excluding nested skill `package.json` files. The complete transitive lockfile policy is machine-validated from `third_party/npm-license-policy.json`.
 
-### @earendil-works/pi-tui@1.0.1
+The engine includes minimatch, @isaacs/nonrecursive-glob-match and lru-cache under the [Blue Oak Model License 1.0.0](https://blueoakcouncil.org/license/1.0.0).
+
+### @earendil-works/pi-tui@1.10.0
 - License: MIT, from package metadata. The inspected package did not include a separate LICENSE file.
 - Copyright: Mario Zechner and pi contributors.
 - Upstream URL: https://github.com/earendil-works/pi/tree/main/packages/tui

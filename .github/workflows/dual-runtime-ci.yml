@@ -42,14 +42,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: dual-runtime-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'harness/companion/call-agent/package.json', 'packages/rubato-config-core/package.json') }}
+          key: dual-runtime-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'harness/companion/call-agent/package.json', 'packages/rubato-config-core/package.json') }}
           restore-keys: |
             dual-runtime-npm-${{ runner.os }}-
       - name: Install isolated Pi server dependencies
         # pi-server loads Rubato's engine features from harness/pi-runtime (session titles,
         # providers), so their dependencies have to be there too.
         run: |
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           # The companion's call-stack test loads the LiveKit adapter.
           npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
@@ -107,7 +107,7 @@ jobs:
             ~/.cache/rubato-t3-tools
             ~/.npm
             ~/.bun/install/cache
-          key: t3-integration-deps-${{ runner.os }}-${{ env.T3_REVISION }}-${{ env.PNPM_SPEC }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
+          key: t3-integration-deps-${{ runner.os }}-${{ env.T3_REVISION }}-${{ env.PNPM_SPEC }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'bun.lock') }}
           restore-keys: |
             t3-integration-deps-${{ runner.os }}-${{ env.T3_REVISION }}-
             t3-integration-deps-${{ runner.os }}-
@@ -122,7 +122,7 @@ jobs:
           export PATH="$HOME/.cache/rubato-t3-tools/node_modules/.bin:$PATH"
           echo "$HOME/.cache/rubato-t3-tools/node_modules/.bin" >> "$GITHUB_PATH"
           pnpm --dir "$T3_SOURCE" install --frozen-lockfile --ignore-scripts --store-dir "$PNPM_STORE_DIR" 2>&1 | tee "$RUNNER_TEMP/t3-install.log"
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           npm --prefix harness/companion/call-agent install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           bun install --frozen-lockfile

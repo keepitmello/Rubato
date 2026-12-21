@@ -59,7 +59,7 @@ jobs:
           path: |
             ~/.npm
             ~/.bun/install/cache
-          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
+          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'bun.lock') }}
           restore-keys: |
             stock-pi-deps-${{ runner.os }}-
       - name: Dependency-free migration regressions and delegation contracts
@@ -79,7 +79,7 @@ jobs:
         run: |
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           # The terminal backpressure tests start harness/pi-server's host.
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           # The session-rules test runs the user-memory CLI with bun, which imports the
           # @rubato/* workspace packages.
           bun install --frozen-lockfile --ignore-scripts
@@ -90,7 +90,7 @@ jobs:
           path: |
             ~/.npm
             ~/.bun/install/cache
-          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json', 'bun.lock') }}
+          key: stock-pi-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'bun.lock') }}
       - name: Compose role prompts and skills into the standard install location
         run: |
           bash harness/prompts/build.sh
@@ -139,13 +139,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: stock-pi-pty-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package.json') }}
+          key: stock-pi-pty-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json') }}
           restore-keys: |
             stock-pi-pty-npm-${{ runner.os }}-
       - name: Install runtime and server dependencies
         run: |
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
-          npm --prefix harness/pi-server install --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
       - name: Run native senpi-pty tests on macOS
         working-directory: harness/pi-runtime
         run: |
