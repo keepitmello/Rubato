@@ -13,28 +13,24 @@ const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 레지스트리 tarball 의 SRI. 락이 진짜 값을 들고 있는지 보는 독립 기준이라
 // 락에서 읽으면 동어반복이 된다 — 그래서 손으로 박는다.
 //
-// **핀을 올릴 때 여기도 같이 갱신해야 한다.** `pi-coding-agent` 의
-// `npm-shrinkwrap.json` 이 형제 패키지들을 integrity 없이 싣기 때문에
-// `npm install` 로는 락에 이 값이 안 채워지고, 채우는 사람이 여기를 잊으면
-// 이 테스트가 낡은 값을 들고 조용히 통과한다 (2026-09-20 0.86.1 에서 실측).
-// 값은 `curl -sL $(npm view <pkg>@<ver> dist.tarball) | openssl dgst -sha512 -binary | openssl base64 -A`.
-// 1.0.1 ships no npm-shrinkwrap.json, so pi's siblings are hoisted next to it and only our
-// lock pins them. Values are the registry's dist.integrity for 1.0.1.
+// Independently fetched via npm registry package metadata (dist.integrity).
 const expectedIntegrity = {
-  "@earendil-works/chord":
-    "sha512-woq15kjUZ38fUIMqFrFzTeT0fYYM0CfGS2ELCUE5Ufni32tdxfs0Av2+zz8PXFNxyiC3SB1EnyGPp63CLtp8Fg==",
   "@earendil-works/pi-agent-core":
-    "sha512-os85rJM2hgCOOLdtcQ5WxRRhAbQiTNq9+48/pj6dOUU7czJhU8NTdHmDs41hBfAXR/ZQgstIgrjowEICEXimbQ==",
+    "sha512-dxsOeeJIWmTJyWPFvQkfCZcQCLlmqcmRRNnxjzJ6RbgedqqPqs1XfxyXgKd1zllgk7oXAk54Iw6tFb+1F6GC5g==",
   "@earendil-works/pi-ai":
-    "sha512-eSA53pdfDLuQTTJn3yz1VC8BBmcX33OKkk8WihOXdVBvbgqqC4zuR6Sf+TeeWuAmh8LuqARoK14R1s2HZqVcsw==",
+    "sha512-hLqgzg3X5kNHgNAHo38LX/er0U3nDpsoO/bWRpGu79LcHzXv95oN1kuGx3xJBBIOu4TdEWhbZ0os2Bz7DEon8g==",
   "@earendil-works/pi-codemode":
-    "sha512-RpZKpdKceYmIODfqKLJtZWUvfkbDGmEHxEEEYN+i21OFm8uY0sTcBMP4oaLf6SkBVBMPae1Z9GtW27+dIRAYPw==",
+    "sha512-IRnv8LrzH/6W7Eb84MZpOMZiMazBX6BrOvOeOGOoFVF09Aan7nAvv4RuFJ68PB33Jpt+GeZsdWKLqdA0ymXXBA==",
+  "@earendil-works/pi-coding-agent":
+    "sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg==",
   "@earendil-works/pi-mcp":
-    "sha512-XuhcCpNT9FgsMQTzjmwy2hbakg9CODcDHtC+KeHfr37HjKdj4QsfOrOThxLXYRN4kmC5HDvFyLzthAnHe/T4jw==",
+    "sha512-GI0f3pUrA1i2wk3kVlMslHeRwc+euBygW2EiZTWrUxRdRxgVZUSy4Z8sq87YwDpzYnUd0y22Atmm9ZGvzQJyVA==",
+  "@earendil-works/pi-schema":
+    "sha512-G3moKAoiX9rrv6OXdT4JFyOuzJB7rqbqWE2iYFS+gu0brg+vttdL3iitEoTqztcmPBVMHwtmCSt0fDE1f7WCBQ==",
   "@earendil-works/pi-telemetry":
-    "sha512-SuJ/4KyqZ6j6Whlau710DmusWDKMWCxKXpWqZclY/Cl3tGUuX8IFmbTbW2VRoVuoJpZYVMg6DJmt1mwHMUt9uw==",
+    "sha512-70R8gy/oSRns1e58w1JJQiQjOtWcUdd7+uw5JJmtwRXkPZRsQGsJsmrZVs2qzlzadUKv8eNS9H7E4odUTXIqHw==",
   "@earendil-works/pi-tui":
-    "sha512-Rk/pWLoDKWI7WvywhLxf+DTYppS7XWTN5IacpqlD+QF+CbrT/y5CCnAHqPEoF41y+XtQJKbNjjzUuJE4yq0Dfg==",
+    "sha512-EGXnXCExtIJ8Zl0VjSyeFz64rJ7Zu4Myheknr53R2AsfcPOrnoKbC1NlrNFK5H92B8S9SInXbOQVCMOWcsPIdg==",
 };
 
 function cleanEnv(profile) {

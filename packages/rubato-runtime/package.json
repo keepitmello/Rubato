@@ -23,7 +23,7 @@
     "test": "bun test src/**/*.test.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-tui": "1.0.1",
+    "@earendil-works/pi-tui": "1.10.0",
     "@rubato/ast-grep-mcp": "workspace:*",
     "@rubato/delegate-core": "workspace:*",
     "@rubato/lsp-core": "workspace:*",
@@ -39,7 +39,7 @@
     "typebox": "1.3.16"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.0.1"
+    "@earendil-works/pi-coding-agent": "1.10.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
@@ -47,7 +47,7 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.0.1",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "terser": "5.50.0"
   }
 }

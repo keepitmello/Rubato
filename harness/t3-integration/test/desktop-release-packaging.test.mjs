@@ -813,8 +813,8 @@ test("desktop-release.yml & release-cache-warm.yml workflow contracts", async ()
 
   // Lockfile-less runtime installs must refresh packuments against restored npm caches (avoid ETARGET on version bumps)
   for (const [label, text] of [["desktop-release.yml", yml], ["release-cache-warm.yml", warmYml]]) {
-    for (const pkg of ["harness/pi-server", "harness/companion/call-agent"]) {
-      const re = new RegExp(`npm install --prefix ${pkg.replace(/\//g, "\\/")}[^\\n]+`, "g");
+    for (const [pkg, method] of [["harness/pi-server", "ci"], ["harness/companion/call-agent", "install"]]) {
+      const re = new RegExp(`npm ${method} --prefix ${pkg.replace(/\//g, "\\/")}[^\\n]+`, "g");
       const matches = text.match(re) ?? [];
       assert.equal(matches.length, text === yml ? 3 : 2, `${label} should install ${pkg} for each runtime`);
       for (const cmd of matches) {

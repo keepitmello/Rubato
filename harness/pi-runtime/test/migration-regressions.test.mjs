@@ -1,7 +1,7 @@
 // Dependency-free regression tests. Production modules are imported unchanged;
 // only network/build work and the Pi validator/agent interface are test doubles.
 import assert from "node:assert/strict";
-import { PI_VERSION } from "../resolve-runtime.mjs";
+import { PI_PACKAGES, PI_VERSION } from "../resolve-runtime.mjs";
 import test from "node:test";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
@@ -88,14 +88,22 @@ test("update installs every harness package the installer does", async () => {
     /harness\/\(rubato-pi\|pi-runtime\|pi-server\)\/package/,
     "and their package files must be what turns the dependency step on",
   );
-  // `npm ci` needs a committed lock file. pi-server's is gitignored, so naming it
-  // there would abort the update on any checkout that never made one by hand —
-  // including the fresh clone whose package.json change is what turns this step on.
-  assert.match(
-    update,
-    /"\$NPM" install --prefix "\$HARNESS\/pi-server"/,
-    "pi-server has no committed lock, so it must install rather than npm ci",
-  );
+  const serverLock = JSON.parse(await readFile(join(repoRoot, "harness/pi-server/package-lock.json"), "utf8"));
+  assert.equal(serverLock.lockfileVersion, 3);
+  assert.match(update, /"\$NPM" ci --prefix "\$HARNESS\/pi-server"/);
+  assert.match(install, /npm ci --prefix "\$HARNESS\/pi-server"/);
+});
+
+test("the host uses one current core and one internally aligned legacy transport", async () => {
+  const { packages } = JSON.parse(await readFile(join(repoRoot, "harness/pi-server/package-lock.json"), "utf8"));
+  function versions(name) {
+    return Object.entries(packages).filter(([path]) => path.endsWith(`node_modules/${name}`)).map(([, pkg]) => pkg.version);
+  }
+  for (const name of PI_PACKAGES) assert.deepEqual(versions(name), [PI_VERSION], name);
+  const transport = packages[""].dependencies["@earendil-works/pi-server"];
+  for (const name of ["chord", "pi-client", "pi-protocol", "pi-server"]) {
+    assert.deepEqual(versions(`@earendil-works/${name}`), [transport], name);
+  }
 });
 
 test("rubato launch rebuilds a stale stock-engine before the session starts", async () => {

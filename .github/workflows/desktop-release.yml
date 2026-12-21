@@ -246,7 +246,7 @@ jobs:
         run: |
           T0="$(date +%s)"
           bun install --frozen-lockfile --ignore-scripts
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
+          npm ci --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
@@ -385,7 +385,7 @@ jobs:
           git -C "$T3_DIR" fetch --depth=1 "$T3_UPSTREAM_REPO" "$T3_PIN"
           git -C "$T3_DIR" checkout --detach "$T3_PIN"
           bun install --frozen-lockfile --ignore-scripts
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
+          npm ci --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
           npm ci --prefix harness/pi-runtime --workspaces=false
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           node harness/t3-integration/apply.mjs --t3 "$T3_DIR"
@@ -480,7 +480,7 @@ jobs:
         run: |
           T0="$(date +%s)"
           bun install --frozen-lockfile --ignore-scripts
-          npm install --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
+          npm ci --prefix harness/pi-server --workspaces=false --no-audit --no-fund --prefer-online
           npm ci --prefix harness/pi-runtime --workspaces=false --prefer-offline
           npm install --prefix harness/companion/call-agent --workspaces=false --no-audit --no-fund --prefer-online
           echo "[timing] Rubato runtime npm installs took $(( $(date +%s) - T0 ))s"
