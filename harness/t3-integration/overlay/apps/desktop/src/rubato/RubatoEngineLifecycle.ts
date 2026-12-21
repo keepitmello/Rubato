@@ -153,6 +153,7 @@ export function engineLaunch(deps: EngineLifecycleDeps) {
     return { command: deps.execPath, flags, env };
   }
   delete env.ELECTRON_RUN_AS_NODE;
+  env.RUBATO_ENGINE_NODE = node;
   // Node 24's V8 HeapSizeFromPhysicalMemory starts with RAM / 4 * (sizeof(void*) / 4)
   // before capping old space at 4 GiB. Keep that x64 sizing rule without the cap.
   // On Windows Node 24 uses total physical memory, not the free RAM at app launch.
@@ -368,11 +369,26 @@ export interface PackagedBoot {
 function runNodeScript(script: string, env: NodeJS.ProcessEnv): Promise<number | null> {
   return new Promise((resolve) => {
     const child = NodeChildProcess.spawn(process.execPath, [script], { env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: "ignore", windowsHide: true });
+      stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    let stderr = "";
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      if (stderr.length < 4096) stderr += chunk.slice(0, 4096 - stderr.length);
+    });
     const timer = setTimeout(() => { child.kill(); }, 60_000);
     timer.unref?.();
-    child.once("exit", (code) => { clearTimeout(timer); resolve(code); });
-    child.once("error", () => { clearTimeout(timer); resolve(null); });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code !== 0 && stderr.trim()) {
+        console.error(`rubato: ${NodePath.basename(script)} stderr: ${stderr.trim()}`);
+      }
+      resolve(code);
+    });
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      console.error(`rubato: ${NodePath.basename(script)} failed to spawn: ${err.message}`);
+      resolve(null);
+    });
   });
 }
 

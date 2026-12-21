@@ -23,6 +23,7 @@ const END_OF_ARCHIVE_BLOCKS = Buffer.alloc(TAR_BLOCK_SIZE * 2);
 const MAX_USTAR_NAME_BYTES = 100;
 const MAX_OCTAL_SIZE = 0o77777777777; // 8 GiB - 1
 const SMALL_FILE_THRESHOLD = 512 * 1024;
+const LARGE_FILE_MANIFEST_THRESHOLD = 1024 * 1024;
 const MAX_INFLIGHT_BYTES = 32 * 1024 * 1024;
 const DEFAULT_ZSTD_LEVEL = 6;
 const DEFAULT_EXTRACT_CONCURRENCY = 32;
@@ -399,6 +400,25 @@ export function validateBundleArchiveManifest(manifest) {
       errors.push(`Manifest field "${numField}" must be a non-negative integer`);
     }
   }
+  if (manifest.largeFiles !== undefined) {
+    if (!manifest.largeFiles || typeof manifest.largeFiles !== "object" || Array.isArray(manifest.largeFiles)) {
+      errors.push(`Manifest field "largeFiles" must be an object when present`);
+    } else {
+      for (const [rel, meta] of Object.entries(manifest.largeFiles)) {
+        if (
+          !meta ||
+          typeof meta !== "object" ||
+          !Number.isSafeInteger(meta.size) ||
+          meta.size < 0 ||
+          typeof meta.sha256 !== "string" ||
+          !SHA256_HEX_RE.test(meta.sha256)
+        ) {
+          errors.push(`Manifest field "largeFiles[${rel}]" must have integer size and 64-char hex sha256`);
+          break;
+        }
+      }
+    }
+  }
   return errors;
 }
 
@@ -460,10 +480,16 @@ export async function packBundleArchive(
   const entries = await collectSourceEntries(resolvedSource);
   let fileCount = 0;
   let unpackedBytes = 0;
+  const largeFiles = {};
   for (const entry of entries) {
     if (entry.type === "file") {
       fileCount += 1;
       unpackedBytes += entry.size;
+      if (entry.size > LARGE_FILE_MANIFEST_THRESHOLD) {
+        const fileHash = createHash("sha256");
+        for await (const chunk of createReadStream(entry.full)) fileHash.update(chunk);
+        largeFiles[entry.relPosix] = { size: entry.size, sha256: fileHash.digest("hex") };
+      }
     } else if (entry.type === "symlink") {
       fileCount += 1;
     }
@@ -507,6 +533,7 @@ export async function packBundleArchive(
     archiveBytes,
     fileCount,
     unpackedBytes,
+    ...(Object.keys(largeFiles).length > 0 ? { largeFiles } : {}),
   };
 
   if (resolvedManifest) {

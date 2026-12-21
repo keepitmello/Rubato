@@ -24,9 +24,15 @@ import * as NodeZlib from "node:zlib";
 export const BUNDLE_DIR_ENV = "RUBATO_BUNDLE_DIR";
 export const ARCHIVE_MANIFEST = "rubato-bundle.json";
 export const READY_MARKER = ".rubato-bundle-ready.json";
+export const FILE_INDEX = ".rubato-bundle-files.json";
 export const BUNDLE_MANIFEST = "bundle.json";
 /** A lock or staging folder older than this belongs to a process that is no longer unpacking. */
 export const STALE_LOCK_MS = 10 * 60_000;
+
+export interface FileDigestMeta {
+  readonly size: number;
+  readonly sha256: string;
+}
 
 export interface ArchivedBundleManifest {
   readonly schema: 1;
@@ -40,6 +46,8 @@ export interface ArchivedBundleManifest {
   readonly fileCount: number | null;
   /** Bytes of those files unpacked, when packaging recorded it (progress and disk-space message). */
   readonly unpackedBytes: number | null;
+  /** Optional SHA-256 index for files > 1 MiB so incremental updates can hardlink them without writing. */
+  readonly largeFiles?: Readonly<Record<string, FileDigestMeta>>;
 }
 
 export type ArchivedBundlePlan =
@@ -99,9 +107,22 @@ export function readArchivedBundleManifest(resourcesPath: string): ArchivedBundl
   for (const key of ["version", "commit"]) {
     if (!nonEmpty(value[key])) throw new BundleArchiveError("corrupt", `${file} has no ${key}`);
   }
+  let largeFiles: Record<string, FileDigestMeta> | undefined;
+  if (value.largeFiles && typeof value.largeFiles === "object" && !Array.isArray(value.largeFiles)) {
+    const parsed: Record<string, FileDigestMeta> = {};
+    for (const [rel, meta] of Object.entries(value.largeFiles as Record<string, unknown>)) {
+      const entry = meta as { size?: unknown; sha256?: unknown } | null;
+      if (entry && typeof entry.size === "number" && Number.isSafeInteger(entry.size) && entry.size >= 0
+        && typeof entry.sha256 === "string" && /^[0-9a-f]{64}$/i.test(entry.sha256)) {
+        parsed[rel] = { size: entry.size, sha256: entry.sha256.toLowerCase() };
+      }
+    }
+    if (Object.keys(parsed).length > 0) largeFiles = parsed;
+  }
   return {
     schema: 1, archive, version: value.version as string, commit: value.commit as string,
     sha256: value.sha256.toLowerCase(), fileCount: count(value.fileCount), unpackedBytes: count(value.unpackedBytes),
+    ...(largeFiles ? { largeFiles } : {}),
   };
 }
 
@@ -300,7 +321,12 @@ const inside = (root: string, target: string): boolean => {
   return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
 };
 
-export interface ExtractStats { files: number; directories: number; links: number; bytes: number }
+export interface ExtractStats { files: number; directories: number; links: number; bytes: number; hardlinked?: number }
+
+export interface DonorRuntime {
+  readonly dir: string;
+  readonly files: Readonly<Record<string, FileDigestMeta>>;
+}
 
 export interface ExtractOptions {
   /** Called with the running totals as entries finish (not throttled). */
@@ -309,6 +335,12 @@ export interface ExtractOptions {
   readonly smallFileBytes?: number;
   /** Parallel small-file writes. */
   readonly concurrency?: number;
+  /** Previous unpacked runtime whose unchanged files may be hardlinked instead of rewritten. */
+  readonly donor?: DonorRuntime | null;
+  /** Optional SHA-256 index for large files (> smallFileBytes) from rubato-bundle.json. */
+  readonly largeFileDigests?: Readonly<Record<string, FileDigestMeta>>;
+  /** Called for each extracted regular file with its relative POSIX path, size and lowercase SHA-256. */
+  readonly onFileDigest?: (relative: string, meta: FileDigestMeta) => void;
 }
 
 /**
@@ -319,7 +351,10 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
   const smallFileBytes = options.smallFileBytes ?? 1024 * 1024;
   const concurrency = options.concurrency ?? 48;
   const posix = process.platform !== "win32";
-  const stats: ExtractStats = { files: 0, directories: 0, links: 0, bytes: 0 };
+  const donor = options.donor ?? null;
+  const largeFileDigests = options.largeFileDigests;
+  const onFileDigest = options.onFileDigest;
+  const stats: ExtractStats = { files: 0, directories: 0, links: 0, bytes: 0, hardlinked: 0 };
   const made = new Set<string>([root]);
   const pending = new Set<Promise<void>>();
   let failure: unknown = null;
@@ -461,16 +496,76 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
         const pieces: Buffer[] = [];
         await pipeData(size, (piece) => { pieces.push(Buffer.from(piece)); });
         const data = pieces.length === 1 ? pieces[0]! : Buffer.concat(pieces, size);
+        const digest = (donor || onFileDigest) ? NodeCrypto.createHash("sha256").update(data).digest("hex") : null;
+        if (digest && onFileDigest) onFileDigest(relative, { size, sha256: digest });
+        const donorMeta = digest ? donor?.files[relative] : undefined;
+        const donorPath = donor && donorMeta && donorMeta.size === size && donorMeta.sha256 === digest
+          ? NodePath.join(donor.dir, ...relative.split("/"))
+          : null;
         await drainTo(concurrency - 1);
-        track(NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode }).then(() => entryFinished("file", size)));
+        track((async () => {
+          if (donorPath) {
+            try {
+              await NodeFSP.link(donorPath, at);
+              stats.hardlinked = (stats.hardlinked ?? 0) + 1;
+              entryFinished("file", size);
+              return;
+            } catch {
+              // Donor vanished, cross-volume, or locked: fall back to writing fresh bytes.
+            }
+          }
+          await NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode });
+          entryFinished("file", size);
+        })());
       } else {
-        const handle = await NodeFSP.open(at, "w", fileMode);
-        try {
-          await pipeData(size, async (piece) => {
-            for (let offset = 0; offset < piece.length;) offset += (await handle.write(piece, offset)).bytesWritten;
-          });
-        } finally { await handle.close(); }
-        entryFinished("file", size);
+        const expectedLarge = largeFileDigests?.[relative];
+        const donorMeta = donor?.files[relative];
+        let canHardlinkLarge = false;
+        let donorPath: string | null = null;
+        if (
+          donor &&
+          expectedLarge &&
+          donorMeta &&
+          expectedLarge.size === size &&
+          donorMeta.size === size &&
+          expectedLarge.sha256 === donorMeta.sha256
+        ) {
+          const candidate = NodePath.join(donor.dir, ...relative.split("/"));
+          try {
+            const st = await NodeFSP.stat(candidate);
+            if (st.isFile() && st.size === size) {
+              canHardlinkLarge = true;
+              donorPath = candidate;
+            }
+          } catch { /* donor file absent */ }
+        }
+        if (canHardlinkLarge && donorPath) {
+          const fileHash = NodeCrypto.createHash("sha256");
+          await pipeData(size, (piece) => { fileHash.update(piece); });
+          const actualDigest = fileHash.digest("hex");
+          if (actualDigest !== expectedLarge!.sha256) {
+            throw new BundleArchiveError("corrupt", `large file SHA-256 mismatch for ${relative}`);
+          }
+          try {
+            await NodeFSP.link(donorPath, at);
+            stats.hardlinked = (stats.hardlinked ?? 0) + 1;
+          } catch {
+            await NodeFSP.copyFile(donorPath, at);
+          }
+          onFileDigest?.(relative, { size, sha256: actualDigest });
+          entryFinished("file", size);
+        } else {
+          const fileHash = onFileDigest ? NodeCrypto.createHash("sha256") : null;
+          const handle = await NodeFSP.open(at, "w", fileMode);
+          try {
+            await pipeData(size, async (piece) => {
+              fileHash?.update(piece);
+              for (let offset = 0; offset < piece.length;) offset += (await handle.write(piece, offset)).bytesWritten;
+            });
+          } finally { await handle.close(); }
+          if (fileHash && onFileDigest) onFileDigest(relative, { size, sha256: fileHash.digest("hex") });
+          entryFinished("file", size);
+        }
       }
       continue;
     }
@@ -532,6 +627,39 @@ export const defaultUnpackDeps = (): UnpackDeps => ({
 
 const lockPath = (baseDir: string, hash: string) => NodePath.join(baseDir, `.extract-${hash}.lock`);
 export const stagingPrefix = (hash: string) => `.staging-${hash}-`;
+
+/** Find the newest already-unpacked ready runtime in `baseDir` that carries a file-digest index. */
+export async function findDonorRuntime(baseDir: string, excludeDir: string): Promise<DonorRuntime | null> {
+  let names: string[];
+  try { names = await NodeFSP.readdir(baseDir); } catch { return null; }
+  const candidates: Array<{ dir: string; mtimeMs: number }> = [];
+  const excludeNorm = NodePath.resolve(excludeDir).toLowerCase();
+  for (const name of names) {
+    if (!/^[0-9a-f]{12}$/i.test(name)) continue;
+    const dir = NodePath.join(baseDir, name);
+    if (NodePath.resolve(dir).toLowerCase() === excludeNorm) continue;
+    const readyPath = NodePath.join(dir, READY_MARKER);
+    const indexPath = NodePath.join(dir, FILE_INDEX);
+    if (!NodeFS.existsSync(readyPath) || !NodeFS.existsSync(indexPath)) continue;
+    try {
+      const st = await NodeFSP.stat(readyPath);
+      candidates.push({ dir, mtimeMs: st.mtimeMs });
+    } catch { /* ignore */ }
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const candidate of candidates) {
+    try {
+      const raw = JSON.parse(await NodeFSP.readFile(NodePath.join(candidate.dir, FILE_INDEX), "utf8")) as {
+        schema?: unknown;
+        files?: Record<string, FileDigestMeta>;
+      };
+      if (raw?.schema === 1 && raw.files && typeof raw.files === "object") {
+        return { dir: candidate.dir, files: raw.files };
+      }
+    } catch { /* try older candidate */ }
+  }
+  return null;
+}
 
 async function removeOwnStaleStaging(baseDir: string, hash: string, keep: string): Promise<void> {
   let names: string[] = [];
@@ -600,9 +728,14 @@ export async function unpackArchivedBundle(
     const decompress = NodeZlib.createZstdDecompress();
     const decompressed = input.pipe(decompress);
     input.once("error", (error) => decompress.destroy(error));
+    const donor = await findDonorRuntime(baseDir, bundleDir);
+    const fileDigests: Record<string, FileDigestMeta> = {};
     let stats: ExtractStats;
     try {
       stats = await extractTar(decompressed as AsyncIterable<Buffer>, staging, {
+        donor,
+        ...(manifest.largeFiles ? { largeFileDigests: manifest.largeFiles } : {}),
+        onFileDigest: (rel, meta) => { fileDigests[rel] = meta; },
         onEntry: (current) => {
           const now = deps.now();
           if (now - lastReport < deps.progressEveryMs) return;
@@ -627,9 +760,10 @@ export async function unpackArchivedBundle(
     if (!NodeFS.existsSync(NodePath.join(staging, BUNDLE_MANIFEST))) {
       throw new BundleArchiveError("corrupt", "archive has no bundle.json at its root");
     }
+    await NodeFSP.writeFile(NodePath.join(staging, FILE_INDEX), `${JSON.stringify({ schema: 1, files: fileDigests })}\n`);
     await NodeFSP.writeFile(NodePath.join(staging, READY_MARKER), `${JSON.stringify({
       schema: 1, sha256: manifest.sha256, version: manifest.version, commit: manifest.commit,
-      files: stats.files, bytes: stats.bytes, unpackedAt: new Date(deps.now()).toISOString(),
+      files: stats.files, bytes: stats.bytes, hardlinked: stats.hardlinked ?? 0, unpackedAt: new Date(deps.now()).toISOString(),
     }, null, 2)}\n`);
     try { await renameWithRetry(staging, bundleDir); } catch (error) {
       if (!isReadyBundleDir(bundleDir, manifest.sha256)) throw error;

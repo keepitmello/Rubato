@@ -302,7 +302,8 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, f
   await mkdir(agentsSkillsDir, { recursive: true });
   const linked = [];
   const kept = [];
-  for (const name of names.sort()) {
+  const sorted = names.sort();
+  const syncOne = async (name) => {
     const target = join(skillsDir, name);
     const at = join(agentsSkillsDir, name);
     let info = null;
@@ -313,19 +314,19 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, f
           let current = null;
           try { current = resolve(dirname(at), await readlink(at)); } catch { /* broken */ }
           const ours = current !== null && inside(managedRoot, current, platform);
-          if (!ours && current !== null && existsSync(current)) { kept.push(name); continue; }
+          if (!ours && current !== null && existsSync(current)) { kept.push(name); return; }
           await rm(at, { recursive: true, force: true });
         } else if (info.isDirectory()) {
           const markerPath = join(at, MANAGED_SKILL_MARKER);
-          if (!existsSync(markerPath)) { kept.push(name); continue; }
+          if (!existsSync(markerPath)) { kept.push(name); return; }
           const marker = await readJson(markerPath);
           if (fingerprint && marker?.fingerprint === fingerprint && marker?.source === target) {
-            continue;
+            return;
           }
           await rm(at, { recursive: true, force: true });
         } else {
           kept.push(name);
-          continue;
+          return;
         }
       }
       await cp(target, at, { recursive: true });
@@ -335,18 +336,33 @@ async function linkSkills({ skillsDir, agentsSkillsDir, managedRoot, platform, f
         "utf8",
       );
       linked.push(name);
-      continue;
+      return;
     }
     if (info) {
-      if (!info.isSymbolicLink()) { kept.push(name); continue; }
+      if (!info.isSymbolicLink()) { kept.push(name); return; }
       const current = resolve(dirname(at), await readlink(at));
-      if (current === target) { kept.push(name); continue; }
+      if (current === target) { kept.push(name); return; }
       const ours = inside(managedRoot, current, platform);
-      if (!ours && existsSync(current)) { kept.push(name); continue; }
+      if (!ours && existsSync(current)) { kept.push(name); return; }
       await rm(at, { force: true });
     }
     await symlink(target, at, "dir");
     linked.push(name);
+  };
+  if (platform === "win32") {
+    const concurrency = 8;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, sorted.length) }, async () => {
+      while (cursor < sorted.length) {
+        const next = sorted[cursor++];
+        await syncOne(next);
+      }
+    });
+    await Promise.all(workers);
+    linked.sort();
+    kept.sort();
+  } else {
+    for (const name of sorted) await syncOne(name);
   }
   return { linked, kept };
 }

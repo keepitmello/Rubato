@@ -50,6 +50,9 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
   // Every engine start (CLI and T3 bridge) passes here, before pi discovers agentDir/extensions.
   removeRetiredAgentExtensions(agentDir);
   const expectedRoot = runtimeRoot && await realpath(runtimeRoot);
+  const appOwned = appOwnsEngine(env);
+  const matchesExpectedAppRoot = (descriptor) =>
+    !appOwned || !expectedRoot || !descriptor?.runtimeRoot || descriptor.runtimeRoot === expectedRoot;
   const accept = descriptor => {
     if (requireTerminal && (!descriptor.terminalSocketPath || descriptor.runtimeRoot !== expectedRoot)) {
       throw new Error('This profile still has an older engine running. Finish its active work and restart the profile engine before using the shared CLI. No second engine was started.');
@@ -57,7 +60,7 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
     return descriptor;
   };
   const live = await liveDescriptor(descriptorPath);
-  if (live) return accept(live);
+  if (live && matchesExpectedAppRoot(live)) return accept(live);
   let operation = openings.get(descriptorPath);
   if (!operation) {
     operation = (async () => {
@@ -70,11 +73,11 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
       const newLog = async () => { try { return (await readFile(logFile)).subarray(logStart).toString('utf8').slice(-800).trim(); } catch { return ''; } };
       // The packaged desktop app starts, supervises and stops its own engine (desktop
       // RubatoEngineLifecycle.ts); a second engine started here would fight it for the profile.
-      if (appOwnsEngine(env)) {
+      if (appOwned) {
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 100));
           const ready = await liveDescriptor(descriptorPath);
-          if (ready) return ready;
+          if (ready && matchesExpectedAppRoot(ready)) return ready;
         }
         const tail = await newLog();
         throw new Error(`The Rubato app's engine did not come up${tail ? `\n${tail}` : ''}`);

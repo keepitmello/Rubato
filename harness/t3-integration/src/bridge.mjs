@@ -59,9 +59,10 @@ export function textGenerationCandidates({ model, reasoning, ladder = loadTitleM
   return candidates;
 }
 
-// 소켓이 끊기면 pi-client 는 이 문구들로 던진다. 서버가 다시 떠도 이미 만들어 둔
-// 클라이언트는 되살아나지 않으니, 붙잡고 있던 것을 버리고 새 연결로 한 번 더 친다.
-const TRANSPORT_FAILURE = /transport closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|socket (?:closed|hang)|DisconnectedError|Client is disconnected|not supported on Windows/i;
+// 소켓이 끊기면 pi-client 는 이 문구들로 던진다. Windows named pipe 는 서버 전환 중
+// ENOENT/EBUSY 를 던진다. 서버가 다시 떠도 이미 만들어 둔 클라이언트는 되살아나지 않으니,
+// 붙잡고 있던 것을 버리고 새 연결로 다시 친다.
+const TRANSPORT_FAILURE = /transport closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|EBUSY|connect ENOENT|\\\\\.\\pipe\\.*ENOENT|ENOENT.*\\\\\.\\pipe\\|socket (?:closed|hang)|DisconnectedError|Client is disconnected|not supported on Windows/i;
 // How long a failed cache probe waits before the ring's next poll asks again (probeCache).
 const CACHE_PROBE_RETRY_MS = 5 * 60_000;
 // The longest a provider keeps a prompt cache without a refresh (Anthropic's hour; the
@@ -452,14 +453,19 @@ export class RubatoPiBridge {
   // 요청 하나가 통째로 실패하고, 화면에는 모델 목록이 통째로 빈 채로 남았다.
   // 그 한 번을 새 연결로 되받는다. 서버가 다시 떠야 하면 ensureDescriptor 가 띄운다.
   async viaInventory(call) {
-    try { return await call(await this.connection()); }
-    catch (error) {
-      if (this.closed || !TRANSPORT_FAILURE.test(String(error?.message ?? error))) throw error;
-      const stale = this.inventoryClient;
-      this.inventoryClient = undefined;
-      await stale?.abandon().catch(() => {});
-      return call(await this.connection());
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try { return await call(await this.connection()); }
+      catch (error) {
+        lastError = error;
+        if (this.closed || attempt >= 2 || !TRANSPORT_FAILURE.test(String(error?.message ?? error))) throw error;
+        const stale = this.inventoryClient;
+        this.inventoryClient = undefined;
+        await stale?.abandon().catch(() => {});
+        if (attempt > 0) await delay(250 * attempt);
+      }
     }
+    throw lastError;
   }
   /**
    * One Pi RPC stream for T3's V2 orchestrator (rpc-connection.mjs): the Rubato provider

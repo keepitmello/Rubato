@@ -33,6 +33,8 @@ export const bundledRuntimeOverlays = [
   'apps/desktop/src/rubato/RubatoUpdateSplashIcon.ts',
   'apps/desktop/src/rubato/RubatoUpdateCleanup.ts',
   'apps/desktop/src/rubato/RubatoUpdateCleanup.test.ts',
+  'apps/desktop/src/rubato/RubatoWslArchive.ts',
+  'apps/desktop/src/rubato/RubatoWslArchive.test.ts',
 ];
 
 const stopEngine = (indent) => [

@@ -567,8 +567,20 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     // Fast-path: when the engine is already warm (or in tests), initial catalogue finishes in a few ms
     // and create() returns populated. On a cold packaged app boot where pi-server is starting in
     // parallel, cap the wait at 400ms so the T3 HTTP server opens immediately while refreshFor
-    // finishes in the background and publishes the ready snapshot.
-    const initialRefresh = yield* refreshFor(config.catalogueCwd).pipe(Effect.forkScoped);
+    // finishes in the background and publishes the ready snapshot. If an update/cold boot makes
+    // the first probe fail transiently, retry with bounded backoff so the provider never stays stuck
+    // in `error` with an empty model list.
+    const initialRefresh = yield* Effect.gen(function* () {
+      let snapshot = yield* refreshFor(config.catalogueCwd);
+      if (!enabled) return snapshot;
+      for (const waitMs of [1_000, 2_000, 4_000, 8_000, 15_000]) {
+        if (snapshot.status === "ready") return snapshot;
+        yield* Effect.sleep(`${waitMs} millis`);
+        if (current.status === "ready") return current;
+        snapshot = yield* refreshFor(config.catalogueCwd);
+      }
+      return snapshot;
+    }).pipe(Effect.forkScoped);
     yield* Fiber.await(initialRefresh).pipe(Effect.timeoutOption("400 millis"));
     return instance;
   }),

@@ -419,6 +419,7 @@ export async function stageWslServer(resolvedT3, runtime, version) {
   });
   await cp(path.join(resolvedT3, "apps/server/dist"), path.join(runtime, "apps/server/dist"), {
     recursive: true, dereference: true,
+    filter: (src) => !src.endsWith(".map"),
   });
   const dependencies = buildStagedPackageDeps(selectedServer, parsePnpmCatalog(workspace));
   await writeFile(path.join(runtime, "package.json"), JSON.stringify({
@@ -503,9 +504,10 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
       `${JSON.stringify({ name: "rubato-server", version, private: true, type: "module", dependencies: serverDeps }, null, 2)}\n`,
       "utf8",
     );
-    // DesktopWslServerTree extracts this same archive for Linux Node, not the Electron app.
+    // Packaged Windows builds run WSL from the dedicated Linux wsl-runtime.tar.gz archive
+    // (wsl-engine-edits.mjs forbids mounted Windows fallback), so server.asar only needs win32-x64 natives.
     await installHoistedProdDeps(serverStageDir, {
-      pnpmBin, cleanEnv, allowBuildsYaml, platform, arch, includeWsl: true,
+      pnpmBin, cleanEnv, allowBuildsYaml, platform, arch, includeWsl: false,
     });
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
     await rm(`${serverAsarPath}.unpacked`, { recursive: true, force: true });
@@ -542,15 +544,19 @@ export async function windowsNodeResources(exe, run = spawnSync) {
   return [{ from: exe, to: "engine/node.exe" }, { from: license, to: "engine/LICENSE" }];
 }
 
-export async function wslRuntimeResources(dir) {
+export async function wslRuntimeResources(dir, { includeArchive = true } = {}) {
   if (!dir) throw new Error("Windows packaging requires RUBATO_WSL_RUNTIME_DIR from build-wsl-runtime.mjs");
   const name = "wsl-runtime.tar.gz";
   const archive = path.resolve(dir, name);
   const expected = (await readFile(`${archive}.sha256`, "utf8")).trim();
-  const digest = createHash("sha256");
-  for await (const chunk of createReadStream(archive)) digest.update(chunk);
-  if (expected !== digest.digest("hex")) throw new Error("WSL runtime SHA-256 mismatch");
-  return [name, `${name}.sha256`].map(to => ({ from: path.resolve(dir, to), to }));
+  if (!/^[a-f0-9]{64}$/i.test(expected)) throw new Error("Invalid WSL runtime SHA-256");
+  if (includeArchive || existsSync(archive)) {
+    const digest = createHash("sha256");
+    for await (const chunk of createReadStream(archive)) digest.update(chunk);
+    if (expected !== digest.digest("hex")) throw new Error("WSL runtime SHA-256 mismatch");
+  }
+  const files = includeArchive ? [name, `${name}.sha256`] : [`${name}.sha256`];
+  return files.map(to => ({ from: path.resolve(dir, to), to }));
 }
 
 export async function buildDesktopRelease({
@@ -585,8 +591,9 @@ export async function buildDesktopRelease({
     JSON.parse(await readFile(path.join(resolvedRepo, "package.json"), "utf8")).version;
 
   const cleanEnv = sanitizeBuilderEnv(env, parsed.platform);
+  const embedWslArchive = cleanEnv.RUBATO_EMBED_WSL_RUNTIME === "1";
   const extraResources = parsed.platform === "win32" ? [
-    ...await wslRuntimeResources(env.RUBATO_WSL_RUNTIME_DIR),
+    ...await wslRuntimeResources(env.RUBATO_WSL_RUNTIME_DIR, { includeArchive: embedWslArchive }),
     ...await windowsNodeResources(process.execPath),
   ] : [];
 
@@ -683,7 +690,7 @@ export async function buildDesktopRelease({
 
   const unpackedAppPath = resolveUnpackedAppPath(resolvedOutput, parsed.platform, parsed.arch);
   if (parsed.platform === "win32") {
-    await wslRuntimeResources(path.join(unpackedAppPath, "resources"));
+    await wslRuntimeResources(path.join(unpackedAppPath, "resources"), { includeArchive: embedWslArchive });
     await windowsNodeResources(path.join(unpackedAppPath, "resources", "engine", "node.exe"));
     const packagedAppAsar = path.join(unpackedAppPath, "resources", "app.asar");
     if (existsSync(packagedAppAsar)) {

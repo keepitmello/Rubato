@@ -33,6 +33,15 @@ Var pid
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
   !insertmacro _CHECK_APP_RUNNING
+  ; Also stop any lingering bundled pi-server running from $INSTDIR\resources\engine\node.exe so
+  ; NSIS can overwrite node.exe cleanly and the updated app never races a stale engine on owner.lock.
+  ${If} ${FileExists} "$INSTDIR\resources\engine\node.exe"
+    ${If} $IsPowerShellAvailable == 0
+      Push $0
+      nsExec::Exec /TIMEOUT=10000 `"$PowerShellPath" -NoProfile -NonInteractive -C "$$target = [IO.Path]::GetFullPath('$INSTDIR\resources\engine\node.exe'); Get-CimInstance -ClassName Win32_Process -Filter \"Name='node.exe'\" -ErrorAction SilentlyContinue | ? { $$_.ExecutablePath -and ([IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$target) } | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+      Pop $0
+    ${EndIf}
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\resources\rubato\*.*"
     Push $0
     Push $1

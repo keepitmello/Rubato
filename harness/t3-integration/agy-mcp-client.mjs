@@ -125,6 +125,13 @@ export function resolveDaemonNode(
   platform = process.platform,
   { readVersion = readNodeBinaryVersion, execPath = process.execPath, isElectron = Boolean(process.versions.electron) } = {},
 ) {
+  const bundledNode = env.RUBATO_ENGINE_NODE?.trim();
+  if (bundledNode) {
+    try {
+      accessSync(bundledNode, platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK);
+      if (isSupportedPiNodeVersion(readVersion(bundledNode))) return bundledNode;
+    } catch { /* fall through to process.execPath / PATH */ }
+  }
   if (!isElectron && isSupportedPiNodeVersion(process.version)) return execPath;
   const pathValue = env.PATH ?? env.Path ?? process.env.PATH ?? process.env.Path;
   if (pathValue) {
@@ -185,12 +192,27 @@ export async function resolveDaemonTarget(env = process.env) {
   const home = env.HOME || homedir();
   const agentDir = await realpath(env.RUBATO_PI_CODING_AGENT_DIR || path.join(home, ".rubato-pi", "agent"));
   const connectionPath = path.join(agentDir, "server", "connection.json");
-  const raw = await readFile(connectionPath, "utf8");
-  const descriptor = JSON.parse(raw);
-  if (!descriptor || typeof descriptor.runtimeRoot !== "string" || !descriptor.runtimeRoot.trim()) {
-    throw new Error("The Rubato engine does not advertise its installed runtime");
+  let runtimeRoot = null;
+  let connectionError = null;
+  try {
+    const raw = await readFile(connectionPath, "utf8");
+    const descriptor = JSON.parse(raw);
+    if (!descriptor || typeof descriptor.runtimeRoot !== "string" || !descriptor.runtimeRoot.trim()) {
+      throw new Error("The Rubato engine does not advertise its installed runtime");
+    }
+    runtimeRoot = await realpath(descriptor.runtimeRoot);
+  } catch (error) {
+    connectionError = error;
+    const fallbackRoot = env.RUBATO_PI_ENGINE_DIR?.trim() || env.RUBATO_STOCK_ENGINE_DIR?.trim();
+    if (fallbackRoot) {
+      try {
+        runtimeRoot = await realpath(fallbackRoot);
+      } catch { /* keep connectionError */ }
+    }
   }
-  const runtimeRoot = await realpath(descriptor.runtimeRoot);
+  if (!runtimeRoot) {
+    throw connectionError ?? new Error("The Rubato engine does not advertise its installed runtime");
+  }
   const daemonDir = typeof env.RUBATO_AGY_DAEMON_DIR === "string" && env.RUBATO_AGY_DAEMON_DIR.trim()
     ? path.resolve(env.RUBATO_AGY_DAEMON_DIR.trim())
     : path.join(agentDir, "server");
