@@ -4,6 +4,8 @@ export { TERMINAL_AWAITED_WAKES_REQUEST } from "./host/monitor-state-event.ts";
 
 /** Answered for a one-shot run deciding whether it may exit (extension-rpc `*.pending-work`). */
 export const TERMINAL_PENDING_WORK_REQUEST = "rubato.terminal.pending-work";
+/** Drops persisted monitors/background sessions before an intentional unload (e.g. thread archive). */
+export const TERMINAL_CLEAR_PERSISTED_REQUEST = "rubato.terminal.clear-persisted";
 
 /**
  * A background session with no kill deadline (`run_in_background`) holds a one-shot run for
@@ -43,6 +45,12 @@ export interface TerminalPendingWork {
 	 * engine restart reopens the session so they are restarted, since unloading kills them.
 	 */
 	readonly watching: number;
+	/**
+	 * Live background bash sessions, bounded or unbounded, regardless of the one-shot 30-minute
+	 * hold cap. A one-shot run uses `active`; a resident host keeps the runtime loaded while any
+	 * live background session runs so long uploads/builds/watchers are not evicted mid-flight.
+	 */
+	readonly runningBackgrounds: number;
 }
 
 /**
@@ -65,7 +73,8 @@ export function terminalPendingWork(input: {
 	readonly nowMs: number;
 }): TerminalPendingWork {
 	const watching = input.monitors.length;
-	if (!input.delivers) return { active: 0, undelivered: 0, watching };
+	const runningBackgrounds = input.backgrounds.length;
+	if (!input.delivers) return { active: 0, undelivered: 0, watching, runningBackgrounds };
 	const backgrounds = input.backgrounds.filter(
 		(entry) => entry.bounded || input.nowMs < entry.startedAtMs + UNBOUNDED_BACKGROUND_HOLD_MS,
 	).length;
@@ -73,7 +82,12 @@ export function terminalPendingWork(input: {
 		(entry) =>
 			!entry.reported && (!entry.persistent || input.nowMs < entry.startedAtMs + PERSISTENT_MONITOR_HOLD_MS),
 	).length;
-	return { active: backgrounds + monitors, undelivered: input.queuedMonitorEvents ? 1 : 0, watching };
+	return {
+		active: backgrounds + monitors,
+		undelivered: input.queuedMonitorEvents ? 1 : 0,
+		watching,
+		runningBackgrounds,
+	};
 }
 
 export interface AwaitedWake {

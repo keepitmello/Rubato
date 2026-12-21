@@ -242,6 +242,18 @@ export class TerminalManifestWriter {
 	recordBackgroundExit(id: string): Promise<void> {
 		return this.#backgrounds.delete(id) ? this.#persist() : Promise.resolve();
 	}
+
+	/** Clear all persisted monitors and background sessions for an intentional session cleanup. */
+	async clear(): Promise<void> {
+		if (this.#timer !== undefined) {
+			clearTimeout(this.#timer);
+			this.#timer = undefined;
+		}
+		this.#pending.clear();
+		this.#entries.clear();
+		this.#backgrounds.clear();
+		await this.#persist();
+	}
 	#absorbPending(): void {
 		for (const [monitorId, checkpoint] of this.#pending) {
 			const entry = this.#entries.get(monitorId);

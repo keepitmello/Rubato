@@ -65,7 +65,7 @@ export class SessionClient {
   // so it has the session deadline, not the directory/management one.
   attach(id) { return this.call(Management, 'attach', [id], false, this.sessionTimeoutMs); }
   detach() { return this.call(Management, 'detach', []); }
-  unload(id) { return this.call(Management, 'unload', [id]); }
+  unload(id, options) { return this.call(Management, 'unload', options === undefined ? [id] : [id, options]); }
   discard(id) { return this.call(Management, 'discard', [id]); }
   threadRequests() { return this.call(Management, 'threadRequests', []); }
   settleThreadRequests(ids) { return this.call(Management, 'settleThreadRequests', [ids]); }

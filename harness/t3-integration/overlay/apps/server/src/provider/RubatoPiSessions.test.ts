@@ -3,7 +3,7 @@
 // from their session (pi-adapter-edits.mjs nativeSessionId).
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EventId, ProjectId, ProviderInstanceId, ThreadId, type OrchestrationV2AppThread } from "@t3tools/contracts";
+import { EventId, ProjectId, ProviderInstanceId, ProviderSessionId, ThreadId, type OrchestrationV2AppThread } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,7 +15,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { appThreadOfSession, piSessionOfThread, repairCwdJoinedNativeIds, threadOfPiSession } from "./RubatoPiSessions.ts";
+import { appThreadOfSession, cleanupArchivedOrDeletedThread, piSessionOfThread, repairCwdJoinedNativeIds, threadOfPiSession } from "./RubatoPiSessions.ts";
 
 const layer = (() => {
   const database = SqlitePersistence.layerMemory;
@@ -115,5 +115,65 @@ it.layer(layer)("Rubato native ids", (it) => {
           FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${raced}`;
       assert.deepEqual(row, { native_id: "01a27900-0000-7000-8000-00000000000b", status: "running" });
       assert.equal(yield* threadOfPiSession("01a27900-0000-7000-8000-00000000000b"), raced);
+    }));
+
+  it.effect("cleanupArchivedOrDeletedThread releases T3 session and unloads engine session on archive/delete, skipping companions and active turns", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ordinary = yield* threadOnNativeId("cleanup-ordinary", "sess-ordinary");
+      const companion = yield* threadOnNativeId("cleanup-companion", "sess-companion");
+      const running = yield* threadOnNativeId("cleanup-running", "sess-running");
+      const deleted = yield* threadOnNativeId("cleanup-deleted", "sess-deleted");
+      const released: Array<{ id: string; reason: string; detail?: string | undefined }> = [];
+      const unloaded: Array<{ sessionId: string; options: unknown }> = [];
+      const fakeBridge = {
+        companionSession: async (id: string) => id === "sess-companion",
+        unloadSession: async (sessionId: string, options?: { readonly clearTerminal?: boolean }) => {
+          unloaded.push({ sessionId, options });
+        },
+      };
+      const psId = ProviderSessionId.make("ps-live");
+      const makeDeps = (runs: ReadonlyArray<{ readonly status: string }>) => ({
+        orchestrator: {
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: { modelSelection: { instanceId } },
+              runs,
+              providerSessions: [{ id: psId }],
+            }),
+        },
+        providerSessions: {
+          isLive: () => Effect.succeed(true),
+          release: (args: { readonly providerSessionId: ProviderSessionId; readonly reason: "manual_shutdown"; readonly detail?: string }) =>
+            Effect.sync(() => {
+              released.push({ id: args.providerSessionId, reason: args.reason, detail: args.detail });
+            }),
+        },
+        registry: { listInstances: Effect.succeed([{ instanceId, enabled: true }]) },
+        sql,
+        bridgeFor: () => fakeBridge as never,
+      });
+
+      // 1. Archiving an idle ordinary thread releases the T3 session and unloads the engine session with clearTerminal.
+      assert.isTrue(yield* cleanupArchivedOrDeletedThread({ threadId: ordinary, reason: "thread.archived", ...makeDeps([]) }));
+      assert.deepEqual(released, [{ id: psId, reason: "manual_shutdown", detail: "thread.archived" }]);
+      assert.deepEqual(unloaded, [{ sessionId: "sess-ordinary", options: { clearTerminal: true } }]);
+
+      // 2. Archiving a thread with an active turn leaves it alone.
+      released.length = 0;
+      unloaded.length = 0;
+      assert.isFalse(yield* cleanupArchivedOrDeletedThread({ threadId: running, reason: "thread.archived", ...makeDeps([{ status: "running" }]) }));
+      assert.deepEqual(released, []);
+      assert.deepEqual(unloaded, []);
+
+      // 3. Archiving a companion room leaves it alone.
+      assert.isFalse(yield* cleanupArchivedOrDeletedThread({ threadId: companion, reason: "thread.archived", ...makeDeps([]) }));
+      assert.deepEqual(released, []);
+      assert.deepEqual(unloaded, []);
+
+      // 4. Deleting a thread releases and unloads cleanly.
+      assert.isTrue(yield* cleanupArchivedOrDeletedThread({ threadId: deleted, reason: "thread.deleted", ...makeDeps([]) }));
+      assert.deepEqual(released, [{ id: psId, reason: "manual_shutdown", detail: "thread.deleted" }]);
+      assert.deepEqual(unloaded, [{ sessionId: "sess-deleted", options: { clearTerminal: true } }]);
     }));
 });

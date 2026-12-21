@@ -890,7 +890,7 @@ test('collectSessionPendingWork aggregates awaited wakes and all *.pending-work 
         {
           rpcHandlers: new Map([
             ['rubato.terminal.awaited-wakes', async () => ({ items: [{ id: 'bash_1', description: 'build' }] })],
-            ['rubato.terminal.pending-work', async () => ({ active: 1, undelivered: 0, watching: 2 })],
+            ['rubato.terminal.pending-work', async () => ({ active: 1, undelivered: 0, watching: 2, runningBackgrounds: 3 })],
           ]),
         },
         {
@@ -907,6 +907,7 @@ test('collectSessionPendingWork aggregates awaited wakes and all *.pending-work 
     active: 4,
     undelivered: 1,
     watching: 2,
+    runningBackgrounds: 3,
   });
 });
 

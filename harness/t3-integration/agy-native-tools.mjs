@@ -205,6 +205,8 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
   let undelivered = 0;
   // Live watches do not hold a turn open, but sleeping the thread would kill them.
   let watching = 0;
+  // Live background bash sessions (including unbounded ones past the 30m one-shot cap) also die on sleep.
+  let runningBackgrounds = 0;
   if (Array.isArray(extensions)) for (const ext of extensions) {
     const handlers = ext?.rpcHandlers;
     if (!handlers || typeof handlers.entries !== 'function') continue;
@@ -238,6 +240,9 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
         if (typeof res?.watching === 'number' && Number.isFinite(res.watching) && res.watching > 0) {
           watching += Math.floor(res.watching);
         }
+        if (typeof res?.runningBackgrounds === 'number' && Number.isFinite(res.runningBackgrounds) && res.runningBackgrounds > 0) {
+          runningBackgrounds += Math.floor(res.runningBackgrounds);
+        }
       } catch { /* best-effort */ }
     }
   }
@@ -247,7 +252,7 @@ export async function collectSessionPendingWork(session, { detachedEvalIds } = {
       items.push({ id: `eval:${cellId}`, description: `Detached eval cell ${cellId}` });
     }
   }
-  return { items, active, undelivered, watching };
+  return { items, active, undelivered, watching, runningBackgrounds };
 }
 
 function trackEvalDetachment(activeDetachedEvals, args, result) {
@@ -300,11 +305,12 @@ export async function handleAgyLeadControlRequest(session, req, res, { getPendin
   const pathname = typeof req.url === 'string' ? req.url.split('?')[0] : '';
   if (pathname === '/pending-work' && (req.method === 'GET' || req.method === 'POST')) {
     const work = getPendingWork ? await getPendingWork() : await collectSessionPendingWork(session);
-    // `pending` keeps the thread awake (RubatoAgyIdle.ts); a live watch dies if it sleeps.
+    // `pending` keeps the thread awake (RubatoAgyIdle.ts); a live watch or background session dies if it sleeps.
     const watching = work.watching ?? 0;
-    const pending = work.active > 0 || work.undelivered > 0 || work.items.length > 0 || watching > 0;
+    const runningBackgrounds = work.runningBackgrounds ?? 0;
+    const pending = work.active > 0 || work.undelivered > 0 || work.items.length > 0 || watching > 0 || runningBackgrounds > 0;
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ pending, active: work.active, undelivered: work.undelivered, watching, items: work.items }));
+    res.end(JSON.stringify({ pending, active: work.active, undelivered: work.undelivered, watching, runningBackgrounds, items: work.items }));
     return;
   }
   if (req.method !== 'POST') {
