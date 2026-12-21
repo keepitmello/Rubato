@@ -42,6 +42,7 @@ import { loadConfig as loadMsearchConfig, VALID_SEARCH_ROUTES } from '../../../m
 import { rerankEnabled as msearchRerankEnabled } from '../../../msearch/src/rerank.mjs';
 import { DEFAULTS_VERSION } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { DREAM_MODELS_VERSION_KEY, dreamModelsPath, readUserDreamConfig, userDreamLayers } from './dream-config.mjs';
+import { matchesLegacyDreamDefaults } from '../../../../packages/model-core/src/dream-defaults.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
@@ -248,9 +249,12 @@ export function createMemoryService(options = {}) {
       running: STORE_NAME.test(entry.store) ? await runningState(entry.store) : null,
       lastGuiRun: STORE_NAME.test(entry.store) ? await lastGuiRun(entry.store) : null,
     })));
+    const isLegacySnapshot =
+      dream?.[DREAM_MODELS_VERSION_KEY] === undefined
+      && matchesLegacyDreamDefaults(dream?.models);
     return {
       models: ladderOf(cliStatus),
-      customModels: Boolean(Array.isArray(dream?.models) && dream.models.length > 0),
+      customModels: Boolean(Array.isArray(dream?.models) && dream.models.length > 0 && !isLegacySnapshot),
       skillTriageModels: optionalLadderOf(cliStatus.skillTriageModels),
       skillDraftModels: optionalLadderOf(cliStatus.skillDraftModels),
       stores,

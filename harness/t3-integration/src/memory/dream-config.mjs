@@ -103,7 +103,9 @@ export function dreamDefaultsPlan(document, { acknowledgedVersion, version }) {
   if (!pins.every(({ value }) => {
     const dream = value.memory.dream;
     if (dream[DREAM_MODELS_VERSION_KEY] !== undefined) return dream[DREAM_MODELS_VERSION_KEY] < version;
-    return acknowledgedVersion !== null || matchesLegacyDreamDefaults(dream.models);
+    // Uncustomized v6 onboarding snapshots auto-follow the upstream ladder at runtime without
+    // nagging the user; only users with an explicit allocation version (custom setup) see a notice.
+    return acknowledgedVersion !== null;
   })) return [];
   return pins.flatMap(({ path, value }) => [
     [...path, 'memory', 'dream', 'models'],

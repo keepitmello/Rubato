@@ -49,29 +49,17 @@ function fixture(t, extraEnv, extension = 'jsonc') {
   };
 }
 
-for (const update of ['dismissDefaultsUpdate', 'adoptDefaults']) {
-  test(`v6 Dream-only onboarding snapshot: ${update} works without an allocation file`, async (t) => {
-    const f = fixture(t);
-    const original = `{\n  // retain my config comment\n  "memory": ${JSON.stringify({ dream: { ...otherDream, models: pinnedV6 } })}\n}\n`;
-    writeFileSync(f.configFile, original);
-    assert.equal(existsSync(f.allocationFile), false);
-    const before = await f.status();
-    assert.equal(before.hasCustomSeats, false);
-    assert.deepEqual(before.defaultsUpdate.targets, { allocation: false, dream: true });
-    assert.equal(before.defaultsUpdate.available, true);
-    const result = await f.update({ [update]: true });
-    assert.equal(result.defaultsUpdate.available, false);
-    assert.equal(result.defaultsUpdate.acknowledgedVersion, DEFAULTS_VERSION);
-    assert.equal(f.readAllocation().acknowledgedDefaultsVersion, DEFAULTS_VERSION);
-    const saved = readFileSync(f.configFile, 'utf8');
-    if (update === 'dismissDefaultsUpdate') assert.equal(saved, original);
-    else {
-      assert.match(saved, /retain my config comment/);
-      assert.deepEqual(f.readConfig(), { memory: { dream: otherDream } });
-    }
-    assert.deepEqual((await f.status()).defaultsUpdate, result.defaultsUpdate);
-  });
-}
+test('v6 Dream-only onboarding snapshot auto-tracks upstream defaults without a notice', async (t) => {
+  const f = fixture(t);
+  const original = `{\n  // retain my config comment\n  "memory": ${JSON.stringify({ dream: { ...otherDream, models: pinnedV6 } })}\n}\n`;
+  writeFileSync(f.configFile, original);
+  assert.equal(existsSync(f.allocationFile), false);
+  const before = await f.status();
+  assert.equal(before.hasCustomSeats, false);
+  assert.deepEqual(before.defaultsUpdate.targets, { allocation: false, dream: false });
+  assert.equal(before.defaultsUpdate.available, false);
+  assert.equal(readFileSync(f.configFile, 'utf8'), original);
+});
 
 test('combined v6 defaults adoption removes only allocation seats and applicable Dream model pins', async (t) => {
   const f = fixture(t, { RUBATO_PROFILE: 'work' }, 'json');
@@ -126,7 +114,7 @@ test('writing a current Dream customization in the effective user layer preserve
 
 test('saving fresh seats neither hides the stale Dream notice nor makes those seats adoptable', async (t) => {
   const f = fixture(t);
-  f.setConfig({ memory: { dream: { models: pinnedV6 } } });
+  f.setConfig({ memory: { dream: { models: customDream, models_defaults_version: staleVersion } } });
   const seat = { models: [{ model: 'openai-codex/custom', effort: 'high' }] };
   const fresh = await f.update({ seats: { workerMain: seat } });
   assert.deepEqual(fresh.defaultsUpdate.targets, { allocation: false, dream: true });

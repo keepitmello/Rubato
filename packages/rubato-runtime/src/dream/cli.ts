@@ -42,6 +42,7 @@ import { shareRoute } from "../../../../harness/msearch/src/authority.mjs"
 import type { SharedProject } from "./shared"
 import { loadSenpiRubatoConfig } from "../components/config-resolution"
 import { detectConnectedDreamProviders, dreamLadder, resolveDefaultDreamModels } from "./ladder"
+import { matchesLegacyDreamDefaults } from "../../../model-core/src/dream-defaults.mjs"
 import {
   dreamDir,
   dreamWindowOpen,
@@ -148,8 +149,12 @@ async function main(argv: readonly string[]): Promise<number> {
   const selected = resolveRubatoConfigView({
     config: raw, harness: "senpi", ...(loadedConfig.profile === undefined ? {} : { profile: loadedConfig.profile }),
   })
-  const explicit = (selected.config as { memory?: { dream?: { models?: unknown } } }).memory?.dream?.models
-  const hasExplicitDreamModels = Array.isArray(explicit) && explicit.length > 0
+  const selectedDream = (selected.config as { memory?: { dream?: { models?: unknown; models_defaults_version?: unknown } } }).memory?.dream
+  const explicit = selectedDream?.models
+  const isLegacyOnboardingSnapshot =
+    selectedDream?.models_defaults_version === undefined
+    && matchesLegacyDreamDefaults(explicit)
+  const hasExplicitDreamModels = Array.isArray(explicit) && explicit.length > 0 && !isLegacyOnboardingSnapshot
   const connectedDefaults = hasExplicitDreamModels
     ? []
     : resolveDefaultDreamModels({ env, connected: connectedProviders, disabledProviders })
