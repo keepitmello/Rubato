@@ -9,6 +9,7 @@ export type { RunnerOutcome } from "../runners/in-process/child-handle"
 // ChildSessionEvent and rpc AgentSessionEvent) remain assignable to this widened shape.
 export type ManagedChildEvent = {
   readonly type: string
+  readonly entry?: unknown
   readonly message?: unknown
   readonly toolCallId?: string
   readonly toolName?: string

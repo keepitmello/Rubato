@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import type { ToolDefinition, UsageRecord } from "@earendil-works/pi-coding-agent"
 
 import type { IdleInjectionCoordinator } from "./idle-injection-coordinator"
 
@@ -34,6 +34,7 @@ export interface SenpiExtensionAPI {
   registerRemovedToolHint?(name: string, hint: string): void
   registerMessageRenderer?(customType: string, renderer: unknown): void
   appendEntry?(customType: string, data?: unknown): void
+  appendUsage?(record: UsageRecord): void
   registerEntryRenderer?(customType: string, renderer: unknown): void
   registerMcpServer?(name: string, config: Record<string, unknown>): void
 }

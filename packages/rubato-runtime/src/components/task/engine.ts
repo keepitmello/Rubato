@@ -196,6 +196,11 @@ export function composeTaskEngine(deps: ComposeTaskEngineDeps): TaskEngine {
   const resolveRegistry: ResolveModelRegistry = () => runtime.modelRegistry()
   const planner = createTaskChildPlanner(agents, resolveRegistry)
   const manager = createTaskManager({
+    onChildUsage(parentSessionId, record) {
+      // A resident child can outlive its parent's active session. Never charge the next one.
+      if (runtime.sessionId() !== parentSessionId || runtime.parentState().kind === "session_shutdown") return
+      deps.pi.appendUsage?.(record)
+    },
     store: storeChain.store,
     runners: { "in-process": factories.inProcess(runnerContext), process: factories.process(runnerContext) },
     rpcRespawnRunner: factories.rpcRespawn?.(runnerContext) ?? buildRpcProcessRunner(runnerContext),

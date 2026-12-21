@@ -198,7 +198,7 @@ type UsageFacts = {
   readonly cacheWrite?: number
 }
 
-function readUsage(message: Record<string, unknown>): UsageFacts {
+export function readUsage(message: Record<string, unknown>): UsageFacts {
   const usage = message.usage
   if (!isRecord(usage)) return {}
   return {

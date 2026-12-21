@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import type { ToolDefinition, UsageRecord } from "@earendil-works/pi-coding-agent"
 import type { RubatoTaskSettings } from "@rubato/config-core"
 
 import type { ResolvedModelRecord, TaskRecord, TaskRunStats, TaskStatus } from "../state"
@@ -175,6 +175,7 @@ export type TrustedRespawnLaunch = {
 export type TrustedRespawnLaunchResolver = (record: TaskRecord) => Promise<TrustedRespawnLaunch | undefined>
 
 export type TaskManagerOptions = {
+  readonly onChildUsage?: (parentSessionId: string, record: UsageRecord) => void
   readonly store: TaskRecordStore
   readonly runners: Readonly<Record<ExecutionMode, ManagedRunner>>
   readonly planner: ChildPlanner
