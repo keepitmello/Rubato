@@ -510,11 +510,12 @@ test('real built Rubato candidate starts and resumes through official server', {
     baseUrl: 'http://127.0.0.1:9/v1', api: 'openai-completions', apiKey: 'unused',
     models: [{ id: 'local', contextWindow: 128000, maxTokens: 2048 }],
   } } }));
-  t.after(() => rm(profile, { recursive: true, force: true }));
   const env = await setup(t, { workerFactory: (metadata) => new RpcWorker(metadata, {
     cliPath: path.join(process.env.RUBATO_TEST_CANDIDATE, 'rubato-features/rubato-components/candidate-main.mjs'),
     args: ['--offline', '--provider', 'fixture', '--model', 'local'],
     env: { RUBATO_CANDIDATE_AGENT_DIR: profile, HOME: profile, PI_OFFLINE: '1' } }) });
+  // Node runs after hooks in registration order. Stop the RPC writer before deleting its HOME.
+  t.after(() => rm(profile, { recursive: true, force: true }));
   const client = await env.client();
   const created = await client.create({ cwd: env.root, title: 'Real Rubato control path' });
   await client.attach(created.sessionId);

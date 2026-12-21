@@ -96,30 +96,34 @@ test("in-memory goal store uses absolute agentDir, not a relative extensions pat
   assert.equal(ref.baseDir.includes("no-session"), true);
 });
 
+async function goalNotice(fixture, command) {
+  // A command submitted during agent_settled is deferred. prompt() returning there
+  // does not mean that this command has run or that its notice has been posted.
+  const index = fixture.notices.length;
+  await fixture.session.prompt(command);
+  await until(() => fixture.notices.length > index, `notice for ${command}`);
+  return fixture.notices[index].message;
+}
+
 test("/goal sets, shows, pauses, and clears a persistent goal", async () => {
   const leakDir = join(runtimeRoot, "extensions", "goal", "no-session");
   const leakBefore = existsSync(leakDir) ? readdirSync(leakDir).sort() : [];
   const fixture = await session({ only: ["rubato-goal"] });
-  await fixture.session.prompt("/goal ship the stock-pi adapter");
+  const setNotice = await goalNotice(fixture, "/goal ship the stock-pi adapter");
   await waitIdle(fixture.session);
-  const setNotice = fixture.notices.at(-1)?.message ?? "";
   assert.match(setNotice, /Objective: ship the stock-pi adapter/);
   assert.match(setNotice, /Status: active/);
-  await fixture.session.prompt("/goal");
-  assert.match(fixture.notices.at(-1).message, /ship the stock-pi adapter/);
+  assert.match(await goalNotice(fixture, "/goal"), /ship the stock-pi adapter/);
   const continuation = fixture.session.messages.find((message) => message.customType === "goal-continuation" || message.role === "custom");
   assert.ok(continuation, "goal continuation should land in session messages");
 
-  await fixture.session.prompt("/goal pause");
-  assert.match(fixture.notices.at(-1).message, /paused/);
-  await fixture.session.prompt("/goal resume");
-  assert.match(fixture.notices.at(-1).message, /active/);
+  assert.match(await goalNotice(fixture, "/goal pause"), /paused/);
+  assert.equal((await readGoal(goalStoreRef(fixture.session.sessionManager, fixture.agentDir))).status, "paused");
+  assert.match(await goalNotice(fixture, "/goal resume"), /active/);
   // The resumed goal runs its own turns (the fixture model only talks) until it blocks; clearing it then is deterministic.
   await until(async () => (await readGoal(goalStoreRef(fixture.session.sessionManager, fixture.agentDir)))?.status === "blocked", "the resumed goal runs out its turns");
-  await fixture.session.prompt("/goal clear");
-  assert.match(fixture.notices.at(-1).message, /Goal cleared/);
-  await fixture.session.prompt("/goal");
-  assert.match(fixture.notices.at(-1).message, /No goal is currently set/);
+  assert.match(await goalNotice(fixture, "/goal clear"), /Goal cleared/);
+  assert.match(await goalNotice(fixture, "/goal"), /No goal is currently set/);
   const stored = readdirSync(join(fixture.agentDir, "extensions", "goal", "no-session")).filter((name) => name.endsWith(".json"));
   assert.ok(stored.length >= 1, "goal json must live under agentDir");
   const leakAfter = existsSync(leakDir) ? readdirSync(leakDir).sort() : [];
@@ -134,18 +138,15 @@ test("/goal wake-source counts clear on session_start so codemode can republish"
       emitWake = (data) => pi.events.emit(WAKE_SOURCE_STATE_EVENT, data);
     } }],
   });
-  await wake.session.prompt("/goal keep the wake snapshot");
+  await goalNotice(wake, "/goal keep the wake snapshot");
   await waitIdle(wake.session);
   emitWake({ source: "senpi-codemode", activeCount: 2 });
-  await wake.session.prompt("/goal");
-  assert.match(wake.notices.at(-1).message, /Wake sources: senpi-codemode=2/);
+  assert.match(await goalNotice(wake, "/goal"), /Wake sources: senpi-codemode=2/);
   await wake.session.reload();
   await waitIdle(wake.session);
-  await wake.session.prompt("/goal");
-  assert.doesNotMatch(wake.notices.at(-1).message, /Wake sources: senpi-codemode=2/);
+  assert.doesNotMatch(await goalNotice(wake, "/goal"), /Wake sources: senpi-codemode=2/);
   emitWake({ source: "senpi-codemode", activeCount: 2 });
-  await wake.session.prompt("/goal");
-  assert.match(wake.notices.at(-1).message, /Wake sources: senpi-codemode=2/);
+  assert.match(await goalNotice(wake, "/goal"), /Wake sources: senpi-codemode=2/);
 });
 
 test("/goal does not append a create_goal nag onto todo tool results", async () => {

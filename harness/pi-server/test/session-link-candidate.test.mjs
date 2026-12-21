@@ -85,8 +85,9 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
     await rm(socketPath, { force: true });
     await rm(socketPath + '.tty', { force: true });
-    await rm(home, { recursive: true, force: true });
-    restoreEnv();
+    // A background Git initialization can still be finishing in the fixture's memory store.
+    try { await rm(home, { recursive: true, force: true, maxRetries: 5 }); }
+    finally { restoreEnv(); }
   });
 
   await writeFile(modelsPath(agentDir), JSON.stringify({ providers: { fixture: {
