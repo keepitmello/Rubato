@@ -89,18 +89,25 @@ test('thread cards hide the execution environment badge by default on desktop an
   assert.match(desktopLayout, /hidden: \["environment:wide", "branch:wide"\],/);
   assert.doesNotMatch(desktopLayout, /bottom: \[\s*"environment:wide"/);
   const mobileLayout = await applied('packages/client-runtime/src/threadRowLayout.ts');
-  assert.match(mobileLayout, /hidden: \["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"\],/);
+  assert.match(mobileLayout, /hidden: \["environment:wide", "branch:wide", "terminals", "subagents", "issues"\],/);
   assert.doesNotMatch(mobileLayout, /bottom: \[\s*"environment:wide"/);
 });
 
-test('mobile thread rows use three-tier hierarchy and keep working status badges vivid', skip, async () => {
+test('mobile thread rows keep titles legible and working status badges vivid', skip, async () => {
   const mobileItems = await applied('apps/mobile/src/features/threads/thread-list-items.tsx');
   assert.match(mobileItems, /const READ_TITLE_ALPHA = 0\.88;/);
-  assert.match(mobileItems, /const WORKING_TITLE_ALPHA = 0\.62;/);
   assert.match(mobileItems, /const WORKING_PROJECT_ICON_OPACITY = 0\.72;/);
   assert.doesNotMatch(mobileItems, /FADED_CARD_STYLE/);
-  assert.match(mobileItems, /const titleWeightClassName = !recede\s*\?\s*"font-t3-semibold"\s*:\s*!fadeCard\s*\?\s*"font-t3-medium"\s*:\s*undefined;/);
+  assert.match(mobileItems, /const titleWeightClassName = !recede \|\| !grouped \? "font-t3-semibold" : "font-t3-medium";/);
   assert.match(mobileItems, /<View style=\{syncDimmed \? SYNC_DIMMED_STYLE : undefined\}>/);
   assert.match(mobileItems, /style=\{content\.titleStyle\}/);
   assert.match(mobileItems, /content\.projectIconOpacity === undefined/);
+});
+
+test('the desktop only shelves standalone work and the phone keeps work inline', skip, async () => {
+  const desktop = await applied('apps/web/src/components/Sidebar.tsx');
+  const phone = await applied('apps/mobile/src/features/threads/threadList.ts');
+  assert.match(desktop, /workingPlacement: "standalone"/);
+  assert.match(phone, /workingPlacement: .*"inline"/);
+  assert.match(desktop, /workingThreads.length \+ rubatoBlocks.leadCount/);
 });

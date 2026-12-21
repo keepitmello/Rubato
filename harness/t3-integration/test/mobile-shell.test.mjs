@@ -73,18 +73,33 @@ test('the phone opens on companions, then threads and usage, with pull requests 
     await readFile(new URL(`../overlay/apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/${icon}.xml`, import.meta.url));
 });
 
-test('a thread\'s folded agents sit on its row\'s logo line, so the row keeps the height of one without agents', {skip: !process.env.T3_SOURCE}, async () => {
+test('phone rows reserve the title line for the title and a compact agent count; group elbows meet', {skip: !process.env.T3_SOURCE}, async () => {
   const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
   const relative = 'apps/mobile/src/features/threads/thread-list-items.tsx';
   const text = mobileEdits[relative].reduce(
     (out, [anchor, addition, mode]) => mode === 'replace' ? out.replace(anchor, addition) : out.replace(anchor, addition + anchor),
     execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${relative}`], {encoding: 'utf8', maxBuffer: 1 << 28}));
-  // The line that holds the provider's logo takes the summary first; no line is added for it.
-  assert.match(text, /rubatoSummaryLine = props\.rubatoAgentsSummary\n\s+\? \(\(\["bottom", "middle", "top"\] as const\)\.find\(\(line\) => lines\[line\]\?\.some\(\(token\) => token\.id === "agents"\)\)/);
-  assert.match(text, /\{line === rubatoSummaryLine \? \(\n\s+<View className="min-w-0 shrink flex-row items-center">\{props\.rubatoAgentsSummary\}<\/View>/);
-  assert.match(text, /<ThreadRowLines\n\s+content=\{rowItemContent\}\n\s+layout=\{props\.outline\?\.differences\.layout \?\? rowLayout\}\n\s+rubatoAgentsSummary=\{props\.rubatoAgentsSummary\}/);
+  assert.match(text, /isTitleLine && props.rubatoAgentsSummary/);
+  assert.match(text, /layout=\{grouped \? PHONE_GROUP_ROW : rowLayout\}/);
+  assert.match(text, /top: \["projectIcon", "title:truncate", "pullRequest", "agents", "time"\]/);
+  assert.match(text, /grouped \? "min-h-\[54px\] justify-center" : "min-h-\[68px\] justify-center"/);
+  const rail = text.slice(text.indexOf('function ThreadGroupRail('), text.indexOf('const GROUP_MENU_ACTION_IDS'));
+  assert.match(rail, /needsOffscreenAlphaCompositing/);
+  assert.match(rail, /props.end \? null : \([\s\S]*?top: 0,\s+bottom: 0,\s+borderLeftWidth: 1/);
+  assert.match(rail, /height: "50%",\s+borderLeftWidth: 1,\s+borderBottomWidth: 1,\s+borderBottomLeftRadius: GROUP_RAIL_RADIUS/);
+  assert.match(text, /grouped && rowAppearance.swipeContainerStyle[\s\S]*?marginVertical: 0/);
   const home = mobileEdits['apps/mobile/src/features/home/HomeScreen.tsx'].map(([, addition]) => addition).join('\n');
   assert.ok(home.includes('rubatoAgentsSummary={rubatoAgentsSummary}'));
+  assert.ok(home.includes('showTrailingDivider={false}'));
+  const agents = await readFile(new URL('../overlay/apps/mobile/src/features/rubato-shell/workingAgents.tsx', import.meta.url), 'utf8');
+  assert.match(agents, /usePhoneFold\(`companion-open:.*`, false\)/);
+  assert.match(agents, /usePhoneFold\(`agents:.*`, false\)/);
+  for (const file of ['home/HomeScreen.tsx', 'threads/ThreadNavigationSidebar.tsx']) {
+    const screen = mobileEdits[`apps/mobile/src/features/${file}`].map(([, addition]) => addition).join('\n');
+    assert.match(screen, /workingFilter=\{workingFilter\}/);
+    assert.match(screen, /usePhoneWorkList\(\{/);
+    assert.match(screen, /<PhoneCompanionWork/);
+  }
 });
 
 test('returning to Threads from another tab on iPhone stays on the list with the tab bar visible', () => {

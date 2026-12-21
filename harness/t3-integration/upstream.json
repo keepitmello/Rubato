@@ -1,6 +1,8 @@
 {
   "upstreamCommit": "e305ce735b1616446523182d6b9b661a346db173",
   "targets": {
+    "apps/mobile/src/features/settings/ThreadSettingsSections.tsx": "5668a862ead567cb4c81b2d48c7a5a8a933214a6c866e9f0a890e14dd51f6741",
+    "packages/client-runtime/src/state/threadList.ts": "9dbf778802a18e5e41ba95c74d2e1cf35def44cf1d89b0007e1f4645459276c8",
     "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.types.ts": "a33b169416316ceea041a9ffc248df8d404fa6e88e3d2c79a164b45a8bc7e43a",
     "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.tsx": "6781f019f5a672762c64503bc1df3e8332d7bb734f155e59f6be54654af33d26",
     "apps/mobile/src/features/threads/threadList.ts": "c43cc89a70f668209a2413370015b91d5e1423a0ca87856e717dc6f406a1c110",

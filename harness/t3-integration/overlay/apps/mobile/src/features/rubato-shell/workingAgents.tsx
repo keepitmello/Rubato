@@ -1,10 +1,9 @@
 // Rubato: what runs under the phone's thread list, as on the desktop's sidebar (apps/web
 // RubatoThreadAgents.tsx, RubatoCompanionWork.tsx):
-// - in a thread's row that has agents at work, their models' logos and who they are ("Team imgbox",
-//   "2 agents") on the row's bottom line left of the provider's logo, so the row keeps its height; a
+// - in a thread's row that has agents at work, their count beside the title; a
 //   tap unfolds a line per agent by team below the row (its logo, its name in its team, what it last
 //   said), and a line opens that agent;
-// - at the end of Working, the leads companions started, which the list leaves out, under their
+// - below the ordinary threads, the leads companions started, which the list leaves out, under their
 //   companion's mark (its SVG icon, else its picture) while they run: as a card a lead is two lines,
 //   as tall as the person's own rows (its project's icon, title and status; its agents or last words
 //   beside its model's logo), and its agents unfold below it.
@@ -53,13 +52,12 @@ import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
-import { companionIconSvg, workingInspection } from "./workingAgentsModel";
+import { companionIconSvg, withCompanionWork, workingFilterCount, workingInspection } from "./workingAgentsModel";
 
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
 const POLL_MS = 5_000;
 const MAX_FOLDS = 200;
 /** Logos a folded row shows before the rest becomes a count. */
-const MARKS_SHOWN = 4;
 const LEAD_MARKS_SHOWN = 3;
 const NO_AGENTS: readonly WorkingAgent[] = [];
 const NO_FOLDS: readonly string[] = [];
@@ -361,7 +359,7 @@ function AgentLines(props: {
   );
 }
 
-/** Who the agents are, in words, beside their logos ("Team imgbox · 2 agents"). */
+/** A compact count on the title line. The slim companion layout uses logos instead. */
 function AgentsSummary(props: {
   inspection: ReturnType<typeof useMemberInspection>;
   environmentId: string;
@@ -405,33 +403,28 @@ function AgentsSummary(props: {
       }
     >
       {/* Unfolded, the lines below show the logos, and this names the first group they fall in. */}
-      {props.open && !props.slim ? null : <AgentMarks agents={props.agents} max={props.slim ? LEAD_MARKS_SHOWN : MARKS_SHOWN} size={14} />}
-      {props.slim ? null : (
+      {props.slim ? <AgentMarks agents={props.agents} max={LEAD_MARKS_SHOWN} size={14} /> : (
         <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
-          {(props.open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
+          {props.open ? groups.slice(0, 1).map(groupLabel).join("") :
+            l(`에이전트 ${props.agents.length}개`, props.agents.length === 1 ? "1 agent" : `${props.agents.length} agents`)}
         </Text>
       )}
-      <SymbolView name={props.open ? "chevron.up" : "chevron.down"} size={10} tintColorClassName="text-foreground-muted" />
+      <SymbolView name={props.open ? "chevron.down" : "chevron.right"} size={10} tintColorClassName="text-foreground-muted" />
     </Pressable>
   );
 }
 
-/**
- * A thread row with the agents it runs inside it: folded, their logos and who they are on the row's
- * bottom line, left of the provider's logo, so the row keeps the height of one without agents;
- * unfolded, a line per agent by team below it, and the row's divider moves below them.
- */
+/** A folded row takes no extra line. Opening it reveals the teams and their agents. */
 export function ThreadRowWithAgents(props: {
   environmentId: string;
   threadId: string;
   pane: Pane;
-  showTrailingDivider: boolean;
-  renderRow: (showTrailingDivider: boolean, agentsSummary?: ReactElement) => ReactElement;
+  renderRow: (agentsSummary?: ReactElement) => ReactElement;
 }) {
   const agents = useThreadAgents(props.environmentId, props.threadId);
   const [open, toggle] = usePhoneFold(`agents:${props.environmentId}:${props.threadId}`, false);
   const inspection = useMemberInspection(agents);
-  if (agents.length === 0) return props.renderRow(props.showTrailingDivider);
+  if (agents.length === 0) return props.renderRow();
   const summary = (
     <AgentsSummary
       inspection={inspection}
@@ -442,10 +435,10 @@ export function ThreadRowWithAgents(props: {
       onToggle={toggle}
     />
   );
-  if (!open) return props.renderRow(props.showTrailingDivider, summary);
+  if (!open) return props.renderRow(summary);
   return (
     <View className={props.pane === "sidebar" ? undefined : "bg-screen"}>
-      {props.renderRow(false, summary)}
+      {props.renderRow(summary)}
       {/* Past the project's icon, under the row. */}
       <View className={props.pane === "sidebar" ? "-mt-1 pb-2 pl-9 pr-3" : "-mt-1.5 pb-2.5 pl-11 pr-5"}>
         <AgentGroups
@@ -457,7 +450,6 @@ export function ThreadRowWithAgents(props: {
           pane={props.pane}
         />
       </View>
-      {props.showTrailingDivider && props.pane !== "sidebar" ? <View className="ml-5 h-px bg-border-subtle" /> : null}
     </View>
   );
 }
@@ -473,9 +465,10 @@ export interface PhoneCompanionLeads {
 }
 
 /** The companions' leads at work, by companion, from the work the list leaves out. */
-export function usePhoneCompanionLeads(
+function usePhoneCompanionLeads(
   work: readonly HiddenCompanionWork<EnvironmentThreadShell>[],
   visible: boolean,
+  workingOnly: boolean,
 ): PhoneCompanionLeads {
   const agents = useSyncExternalStore(subscribeAgents, readAgents, readAgents);
   const { companions } = useCompanions(visible);
@@ -494,12 +487,42 @@ export function usePhoneCompanionLeads(
         work,
         (thread) => agents.get(threadKey(thread.environmentId, thread.id)) ?? NO_AGENTS,
         companions.map((companion) => ({ id: companion.id, title: companion.title, environmentId: companion.environmentId })),
-        { now, dismissedByEnvironment },
+        { now, dismissedByEnvironment, ...(workingOnly ? { idleTtlMs: 0 } : {}) },
       ),
       art: new Map(companions.map((companion) => [`${companion.environmentId}:${companion.id}`, companion.art ?? null] as const)),
     }),
-    [work, agents, companions, now, dismissedByEnvironment],
+    [work, agents, companions, now, dismissedByEnvironment, workingOnly],
   );
+}
+
+/** Home and the navigation drawer must show the same scope, count and companion rows. */
+export function usePhoneWorkList<I extends { readonly type: string; readonly key: string }>(input: {
+  items: readonly I[];
+  projects: Parameters<typeof useWorkingAgentsPoll>[0];
+  visible: boolean;
+  work: readonly HiddenCompanionWork<EnvironmentThreadShell>[];
+  environmentId: string | null;
+  projectRefs: readonly { environmentId: string; projectId: string }[] | null;
+  searching: boolean;
+  liveCount: number;
+  workingOnly: boolean;
+  toggleWorkingFilter: () => void;
+}) {
+  useWorkingAgentsPoll(input.projects, input.visible);
+  const scoped = input.searching ? [] : input.work.filter(({ thread }) =>
+    (input.environmentId === null || thread.environmentId === input.environmentId) &&
+    (input.projectRefs === null || input.projectRefs.some((ref) =>
+      ref.environmentId === thread.environmentId && ref.projectId === thread.projectId)),
+  );
+  const leads = usePhoneCompanionLeads(scoped, input.visible, input.workingOnly);
+  const count = workingFilterCount(input.liveCount, leads.groups);
+  return {
+    leads,
+    items: withCompanionWork(input.items, leads.groups.length),
+    workingFilter: input.searching || (!count && !input.workingOnly)
+      ? undefined
+      : { count, selected: input.workingOnly, toggle: input.toggleWorkingFilter },
+  };
 }
 
 function formatElapsedMs(at: number): string {
@@ -576,7 +599,7 @@ function CompanionGroup(props: {
   onSelectThread: (thread: EnvironmentThreadShell) => void;
 }) {
   const { companion, leads, visibleLeads, overflowIdleLeads, idleCount } = props.group;
-  const [open, toggle] = usePhoneFold(`companion:${companion.environmentId}:${companion.id}`, true);
+  const [open, toggle] = usePhoneFold(`companion-open:${companion.environmentId}:${companion.id}`, false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const openedSwipe = useRef<SwipeableMethods | null>(null);
   const idleLeads = useMemo(() => leads.filter((lead) => !lead.active), [leads]);

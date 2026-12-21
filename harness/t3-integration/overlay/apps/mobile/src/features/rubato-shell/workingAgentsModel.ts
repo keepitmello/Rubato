@@ -1,5 +1,4 @@
-// The phone's Working section with what runs under it (workingAgents.tsx): the list items T3
-// builds, with the companions' leads at work as one more item at the end of Working. Pure.
+// Phone thread list: the companion block is independent of any shelf.
 import { workingMember, type WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
 
 /** Resolve the deepest open branch still on the board; a settled branch returns to its parent. */
@@ -19,62 +18,22 @@ export interface CompanionWorkListItem {
 }
 
 type ListItem = { readonly type: string; readonly key: string };
-type WorkingHeader = {
-  readonly type: "list-working-shelf";
-  readonly key: "list-working-shelf";
-  readonly count: number;
-  readonly expanded: boolean;
-  readonly disabled: boolean;
-};
-
-const SHELF_HEADERS = new Set(["list-working-shelf", "list-snoozed-shelf", "list-settled-shelf"]);
-
-/** The keys of the thread rows under Working's header. */
-export function workingRowKeys(items: readonly ListItem[]): ReadonlySet<string> {
-  const keys = new Set<string>();
-  let inWorking = false;
-  for (const item of items) {
-    if (SHELF_HEADERS.has(item.type)) inWorking = item.type === "list-working-shelf";
-    else if (inWorking && item.type === "list-thread") keys.add(item.key);
-  }
-  return keys;
+/** Idle leads remain available under their companion but do not inflate the working filter. */
+export function workingFilterCount(
+  liveCount: number,
+  groups: readonly { readonly leads: readonly unknown[]; readonly idleCount: number }[],
+) {
+  return groups.reduce((sum, group) => sum + group.leads.length - group.idleCount, liveCount);
 }
 
-/**
- * The list with the companions' leads (`leads` of them) at the end of Working: its header counts
- * them, and an open shelf shows them after its own rows. A list without Working gets the header,
- * before Snoozed and Settled, as the shelf would sit. No leads, or the shelf turned off, leaves the
- * list as it is.
- */
 export function withCompanionWork<I extends ListItem>(
   items: readonly I[],
-  leads: number,
-  shelf: { readonly enabled: boolean; readonly expanded: boolean },
-): readonly (I | WorkingHeader | CompanionWorkListItem)[] {
-  if (leads === 0 || !shelf.enabled) return items;
+  groupCount: number,
+): readonly (I | CompanionWorkListItem)[] {
+  if (!groupCount) return items;
   const block: CompanionWorkListItem = { type: "rubato-companion-work", key: COMPANION_WORK_KEY };
-  const out: (I | WorkingHeader | CompanionWorkListItem)[] = [...items];
-  const header = out.findIndex((item) => item.type === "list-working-shelf");
-  if (header === -1) {
-    const next = out.findIndex((item) => SHELF_HEADERS.has(item.type));
-    const at = next === -1 ? out.length : next;
-    const added: WorkingHeader = {
-      type: "list-working-shelf",
-      key: "list-working-shelf",
-      count: leads,
-      expanded: shelf.expanded,
-      disabled: false,
-    };
-    out.splice(at, 0, ...(shelf.expanded ? [added, block] : [added]));
-    return out;
-  }
-  const current = out[header] as unknown as WorkingHeader;
-  out[header] = { ...current, count: current.count + leads };
-  if (!shelf.expanded) return out;
-  let end = header + 1;
-  while (end < out.length && !SHELF_HEADERS.has(out[end]!.type)) end += 1;
-  out.splice(end, 0, block);
-  return out;
+  const at = items.findIndex(({ type }) => type === "list-snoozed-shelf" || type === "list-settled-shelf");
+  return at < 0 ? [...items, block] : [...items.slice(0, at), block, ...items.slice(at)];
 }
 
 /**
