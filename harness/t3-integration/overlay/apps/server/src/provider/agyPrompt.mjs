@@ -74,7 +74,7 @@ export async function readAgentBody(home, agent = "rubato-lead") {
 async function installHashedAgent(home, prefix, description, text) {
   const name = `${prefix}-${hash(text)}`;
   const file = path.join(home, ".gemini", "config", "agents", `${name}.md`);
-  const content = `${agentHeader(name, description, true)}\n${text}`;
+  const content = `${agentHeader(name, description, true, { nativeRead: true })}\n${text}`;
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, content, { flag: "wx", mode: 0o600 }).catch(async error => {
     if (error.code !== "EEXIST") throw error;

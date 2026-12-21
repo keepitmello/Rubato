@@ -381,6 +381,26 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
 const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
 const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
+const COMPANION_READ_TOOLS = Object.freeze(COMPANION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
+const WIN_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+const WIN_UNC_PATH = /^\\\\/;
+
+export function isAbsoluteReadPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return false;
+  return path.isAbsolute(filePath) || WIN_DRIVE_PATH.test(filePath) || WIN_UNC_PATH.test(filePath);
+}
+
+/**
+ * Matches two absolute read paths across Windows slash/case variations while still
+ * rejecting relative paths or distinct targets.
+ */
+export function sameReadPath(a, b, platform = process.platform) {
+  if (!isAbsoluteReadPath(a) || !isAbsoluteReadPath(b)) return false;
+  const useWin = platform === 'win32' || WIN_DRIVE_PATH.test(a) || WIN_DRIVE_PATH.test(b) ||
+    WIN_UNC_PATH.test(a) || WIN_UNC_PATH.test(b);
+  if (useWin) return path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
+  return path.posix.normalize(a) === path.posix.normalize(b);
+}
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
 const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
@@ -848,7 +868,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   signal?.throwIfAborted();
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
-  nativeRead = nativeRead && ordinary && !scheduled;
+  nativeRead = Boolean(nativeRead);
   const name = `rubato-companion-${digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
   // Both room types inherit only their scoped MCP, never account-wide rubato-tools.
   // Custom /system-prompt & role prompts stay isolated here, never
@@ -859,12 +879,15 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
   const { relSlot } = await prepareAgyAppDataSlot({ account, geminiDir, slotId, sessionId });
+  const nativeReadNote = nativeRead
+    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
+    : '';
   const agentText = [
     agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName], nativeRead }), '',
     isSession
-      ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).`
+      ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
       : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
-        'Use its `reply` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.',
+        `Use its \`reply\` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
     '', systemPrompt, '',
   ].join('\n');
   // Content-addressed agents survive reconnects. Never overwrite a person's file,
@@ -1470,10 +1493,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             : undefined;
           const checkpoint = branch?.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_AGY_SESSION_ENTRY);
           let state = sessionManager ? checkpoint?.data : saved;
-          // Do not replace a live/resumable MCP reader or enable a tool the session
-          // disabled. A newly restricted room must drop its native capability.
-          const nativeRead = Boolean(ordinary && !scheduled && (!state || state.nativeRead) &&
-            options.providerNativeReadAllowed?.() && !await hasToolHook(options.providerExecAgentDir, 'read'));
+          // Native read_file stays on by default across ordinary, companion, scheduled and
+          // existing chats, falling back to Rubato's MCP reader only when custom file rules,
+          // restricted permission presets or a read hook must be enforced.
+          const nativeRead = Boolean(options.providerNativeReadAllowed?.() &&
+            !await hasToolHook(options.providerExecAgentDir, 'read'));
           const key = digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary,
             options.providerExecCwd, systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
@@ -1701,8 +1725,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           };
           const authorizeRead = async call => {
             const entry = reads.get(call.toolCallId);
-            if (!entry || entry.finished || entry.requested || !path.isAbsolute(entry.path) ||
-                entry.path !== call.rawInput?.Path || call.locations?.some(loc => loc.path !== entry.path)) return false;
+            if (!entry || entry.finished || entry.requested || !isAbsoluteReadPath(entry.path) ||
+                !sameReadPath(entry.path, call.rawInput?.Path) ||
+                call.locations?.some(loc => !sameReadPath(loc.path, entry.path))) return false;
             entry.requested = true;
             return await options.providerAuthorizeNativeRead?.(entry.id, entry.path) === true && !entry.finished;
           };
@@ -1752,7 +1777,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               },
               deferredInvoker: true,
               nativeRead,
-              alwaysLoad: nativeRead ? ORDINARY_READ_TOOLS : isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD,
+              alwaysLoad: nativeRead
+                ? (isSession ? ORDINARY_READ_TOOLS : COMPANION_READ_TOOLS)
+                : (isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD),
             });
             return {
               name: isSession ? 'rubato_session' : 'rubato_companion',

@@ -19,11 +19,13 @@ import {
   createCompanionAgyProvider,
   getDefaultSpeedStore,
   isContextNotesReminderMessage,
+  isAbsoluteReadPath,
   listConfiguredAgyAccounts,
   listConfiguredAgyModels,
   openCompanionAgy,
   prepareAgyAppDataSlot,
   resolveCompanionAgy,
+  sameReadPath,
   transcriptPrompt,
 } from '../src/companion-agy.mjs';
 import {
@@ -154,8 +156,76 @@ test('ordinary ACP keeps native reads in the journal without executing a second 
   assert.deepEqual(await run('restricted', false), []);
   assert.ok(declarations.at(-1).alwaysLoad.includes('read'));
   assert.equal(opened.at(-1).sessionId, undefined);
-  assert.deepEqual(await run('resume legacy', true), []);
-  assert.equal(opened.length, 2, 'a legacy checkpoint retains its tool prefix');
+  const upgraded = await run('resume legacy', true);
+  assert.equal(upgraded.length, 2, 'permitted chats upgrade to native read_file instead of staying on legacy MCP read');
+  assert.equal(opened.at(-1).nativeRead, true);
+});
+
+test('companion and scheduled AGY routes also enable native read_file when permitted and include audio capability guidance', async t => {
+  for (const [label, opts] of [
+    ['companion', { companionId: 'segno' }],
+    ['scheduled', { scheduled: scheduledAgy('agy/main/gemini-4-neon') }],
+  ]) {
+    const manager = makeSessionManager(`mgr-${label}`);
+    const agentDir = await mkdtemp(path.join(tmpdir(), `rb-agy-${label}-`));
+    t.after(() => rm(agentDir, { recursive: true, force: true }));
+    const opened = [];
+    const declarations = [];
+    const route = createCompanionAgyProvider({
+      account: { model: 'gemini-4-neon' },
+      ...opts,
+      sessionManager: manager,
+      createAssistantMessageEventStream: makeStreamFactory(),
+      getCurrentSystemPrompt: () => 'System prompt',
+      markResolved() {},
+      open: async o => {
+        opened.push(o);
+        return {
+          sessionId: `sid-${label}`,
+          close() {},
+          async prompt({ onUpdate }) {
+            onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+          },
+        };
+      },
+    });
+    t.after(() => route.close());
+    manager.addUser('watch clip.mp4');
+    const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'watch clip.mp4' }] }, {
+      providerExecCwd: agentDir,
+      providerExecAgentDir: agentDir,
+      providerNativeReadAllowed: () => true,
+      providerExecuteTool: () => assert.fail('unexpected tool execution'),
+      providerOpenSessionMcp: async decl => {
+        declarations.push(decl);
+        return { url: 'http://localhost/', headers: [{ value: 't' }], close() {} };
+      },
+    });
+    const out = await stream.result;
+    assert.equal(out.stopReason, 'stop', out.errorMessage);
+    assert.equal(opened[0].nativeRead, true, `${label} enables nativeRead`);
+    assert.equal(declarations[0].nativeRead, true, `${label} projects media_plan`);
+    assert.ok(declarations[0].alwaysLoad.includes('media_plan'), `${label} loads media_plan`);
+    assert.ok(!declarations[0].alwaysLoad.includes('read'), `${label} hides MCP read`);
+  }
+});
+
+test('sameReadPath normalizes Windows slashes and drive case without accepting relative or different paths', () => {
+  assert.equal(isAbsoluteReadPath('C:\\Users\\keepi\\Downloads\\clip.mp4'), true);
+  assert.equal(isAbsoluteReadPath('C:/Users/keepi/Downloads/clip.mp4'), true);
+  assert.equal(isAbsoluteReadPath('\\\\server\\share\\clip.mp4'), true);
+  assert.equal(isAbsoluteReadPath('clip.mp4'), false);
+  assert.equal(
+    sameReadPath('C:/Users/keepi/Downloads/Clip.MP4', 'c:\\Users\\keepi\\Downloads\\clip.mp4', 'win32'),
+    true,
+  );
+  assert.equal(
+    sameReadPath('C:\\Users\\keepi\\Downloads\\a.mp4', 'C:\\Users\\keepi\\Downloads\\b.mp4', 'win32'),
+    false,
+  );
+  assert.equal(sameReadPath('/tmp/a.mp4', '/tmp/./a.mp4', 'darwin'), true);
+  assert.equal(sameReadPath('/tmp/a.mp4', '/tmp/A.mp4', 'darwin'), false);
+  assert.equal(sameReadPath('a.mp4', 'a.mp4', 'win32'), false);
 });
 
 test('a Rubato read hook keeps the MCP reader, unrelated hooks do not', async t => {

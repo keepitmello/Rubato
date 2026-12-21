@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
+import { ensureFfmpeg, ffmpegInstallHint, resetFfmpegCache, resolveFfmpegCommand } from "./ffmpeg.mjs";
 import { frameSize, mediaBudget, mediaPlan } from "./plan.mjs";
 
 /**
@@ -129,7 +130,11 @@ export function mediaKind(path) {
 // The current ACP checkpoint also governs tool.read inside a cell. Do not
 // transcode a native reader's media through the legacy text batch path.
 export function usesNativeFileRead(ctx) {
-	if (ctx?.model?.api !== "rubato-ordinary-acp") return false;
+	if (ctx?.sessionManager?.[Symbol.for("rubato.agy.nativeRead")] === true) return true;
+	const api = String(ctx?.model?.api ?? "");
+	if (api !== "rubato-ordinary-acp" && api !== "rubato-companion-acp" && !api.startsWith("rubato-scheduled-acp-")) {
+		return false;
+	}
 	const checkpoint = ctx.sessionManager?.getBranch?.().findLast(entry =>
 		entry.type === "custom" && entry.customType === "rubato.companion-agy-session");
 	return checkpoint?.data?.nativeRead === true;
@@ -256,9 +261,9 @@ export function encodeArgs({ input, output, kind, start, duration, wavCodec }) {
 	return args;
 }
 
-function run(command, args, signal) {
+function execCommand(command, args, signal) {
 	return new Promise((resolve, reject) => {
-		execFile(command, args, { signal, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+		execFile(command, args, { signal, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
 			if (error) {
 				error.stderr = String(stderr ?? "");
 				reject(error);
@@ -267,6 +272,42 @@ function run(command, args, signal) {
 			resolve(String(stdout ?? ""));
 		});
 	});
+}
+
+async function run(command, args, signal) {
+	if (command !== "ffmpeg" && command !== "ffprobe") {
+		return execCommand(command, args, signal);
+	}
+	const bin = await resolveFfmpegCommand(command, { signal });
+	try {
+		return await execCommand(bin, args, signal);
+	} catch (error) {
+		if (error?.code !== "ENOENT") throw error;
+		resetFfmpegCache();
+		const ensured = await ensureFfmpeg({ signal });
+		if (!ensured.ok) {
+			error.autoInstallReason = ensured.reason;
+			error.installHint = ensured.hint;
+			throw error;
+		}
+		return execCommand(ensured[command], args, signal);
+	}
+}
+
+function missingFfmpegResult(kind, { native, error } = {}) {
+	const reason = error?.autoInstallReason ? ` (${error.autoInstallReason})` : "";
+	if (native) {
+		return {
+			content: [text(
+				`Optional media metadata/audio extraction needs ffmpeg and ffprobe, which could not be installed automatically${reason}. ` +
+				`Open the original media directly with native read_file instead — it natively reads video (frames and audio) and audio files without ffmpeg.`,
+			)],
+		};
+	}
+	const hint = error?.installHint || ffmpegInstallHint();
+	return {
+		content: [text(`Reading ${kind} needs ffmpeg and ffprobe on PATH${reason} (${hint}).`)],
+	};
 }
 
 export function formatTime(seconds, { precise = false } = {}) {
@@ -363,7 +404,7 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		}
 	} catch (error) {
 		if (!isWholeFile || !passthroughMime || estimateOnly) {
-			if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg and ffprobe on PATH (macOS: brew install ffmpeg).`)] };
+			if (error?.code === "ENOENT") return missingFfmpegResult(kind, { native, error });
 			throw new Error(`ffprobe could not read ${name}: ${String(error?.stderr || error?.message).trim()}`);
 		}
 	}
@@ -433,7 +474,7 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 				frames = page.frames;
 				end = start + page.duration;
 			} catch (error) {
-				if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
+				if (error?.code === "ENOENT") return missingFfmpegResult(kind, { native, error });
 				throw new Error(`ffmpeg could not extract frames from ${name}: ${String(error?.stderr || error?.message).trim()}`);
 			}
 			if (frames.length === 0) return noSpace();
@@ -444,7 +485,7 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 					await exec("ffmpeg", encodeArgs({ input: path, output: audioOut, kind: "audio", start, duration: end - start, wavCodec }), signal);
 					audioBytes = await readFile(audioOut);
 				} catch (error) {
-					if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
+					if (error?.code === "ENOENT") return missingFfmpegResult(kind, { native, error });
 					throw new Error(`ffmpeg could not extract audio from ${name}: ${String(error?.stderr || error?.message).trim()}`);
 				}
 			}
@@ -495,7 +536,7 @@ export async function readMediaFile(path, model, { offset, limit, fps: requested
 		try {
 			await exec("ffmpeg", encodeArgs({ input: path, output, kind, start, duration: end - start, wavCodec }), signal);
 		} catch (error) {
-			if (error?.code === "ENOENT") return { content: [text(`Reading ${kind} needs ffmpeg on PATH (macOS: brew install ffmpeg).`)] };
+			if (error?.code === "ENOENT") return missingFfmpegResult(kind, { native, error });
 			throw new Error(`ffmpeg could not re-encode ${name}: ${String(error?.stderr || error?.message).trim()}`);
 		}
 		if (clips) {

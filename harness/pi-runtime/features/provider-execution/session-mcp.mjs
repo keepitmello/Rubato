@@ -73,7 +73,7 @@ export function listSessionMcpTools(session, { nativeRead = false } = {}) {
     projected.push({
       name: 'media_plan', [MEDIA_PLAN]: true,
       description: 'Optional video/audio metadata, token estimate and remaining window for read_file. ' +
-        'Returns text, including native VideoOptions in milliseconds. read_file can open the original directly without a plan.',
+        'Returns text, including native VideoOptions in milliseconds. read_file opens video (frames and audio) and audio directly without a plan or external tools.',
       parameters: { type: 'object', required: ['path'], additionalProperties: false, properties: {
         path: fields.path, offset: fields.offset, limit: fields.limit, fps: fields.fps, layers: fields.layers,
         resolution: { type: 'string', enum: ['low', 'high'], description: 'Native video MediaResolution' },

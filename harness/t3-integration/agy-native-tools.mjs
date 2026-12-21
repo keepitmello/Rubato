@@ -29,7 +29,9 @@ import {
   createSessionMcpTools,
   listDirectSessionMcpTools,
   listSessionMcpTools,
+  nativeReadAllowed,
 } from '../pi-runtime/features/provider-execution/session-mcp.mjs';
+import { hasToolHook } from '../pi-runtime/features/tool-policy/hooks.mjs';
 import { slimToolDescription } from '../pi-runtime/features/parity-gaps/slim.mjs';
 import {
   BROKEN_ENV_FACTORY_NAME,
@@ -416,10 +418,10 @@ export function withSlimToolDescription(tool) {
 }
 
 /** Match Rubato's own direct lead tool surface for agy's always-loaded prefix. */
-export const agyLeadAlwaysLoadTools = (session, env = process.env) => {
+export const agyLeadAlwaysLoadTools = (session, env = process.env, { nativeRead = false } = {}) => {
   const names = listDirectSessionMcpTools(session)
     .filter(tool => !isSessionRecordTool(tool.name))
-    .map(tool => tool.name);
+    .map(tool => (nativeRead && tool.name === 'read' ? 'media_plan' : tool.name));
   if (isUnattendedEnv(env) && !names.includes(REPORT_BROKEN_ENV_TOOL)) {
     const available = listSessionMcpTools(session).some(tool => tool.name === REPORT_BROKEN_ENV_TOOL);
     if (available) names.push(REPORT_BROKEN_ENV_TOOL);
@@ -428,9 +430,9 @@ export const agyLeadAlwaysLoadTools = (session, env = process.env) => {
 };
 
 /** Direct tool surface for AGY team members: workspace tools plus shared board and team_send. */
-export const agyMemberAlwaysLoadTools = session => {
-  const names = new Set(agyLeadAlwaysLoadTools(session));
-  const available = new Set(listSessionMcpTools(session).map(tool => tool.name));
+export const agyMemberAlwaysLoadTools = (session, { nativeRead = false } = {}) => {
+  const names = new Set(agyLeadAlwaysLoadTools(session, process.env, { nativeRead }));
+  const available = new Set(listSessionMcpTools(session, { nativeRead }).map(tool => tool.name));
   for (const name of TEAM_MEMBER_DIRECT_TOOLS) {
     if (available.has(name)) names.add(name);
   }
@@ -1491,6 +1493,11 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     }
     leadControlServer?.close();
     leadControlServer = null;
+    const audioClips = sessionManager?.[Symbol.for('rubato.agy.audioClips')];
+    if (audioClips instanceof Set) {
+      delete sessionManager[Symbol.for('rubato.agy.audioClips')];
+      for (const cleanup of audioClips) await cleanup().catch(() => {});
+    }
     unsubscribeExtensionRpc?.();
     flushSessionState();
     try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'quit' }); }
@@ -1558,15 +1565,22 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
         publishedControlThreadId = knownThreadId;
       }
     }
+    const nativeRead = Boolean(id && nativeReadAllowed(session) && !await hasToolHook(agentDir, 'read'));
+    if (nativeRead && sessionManager) {
+      sessionManager[Symbol.for('rubato.agy.nativeRead')] = true;
+      sessionManager[Symbol.for('rubato.agy.audioClips')] = new Set();
+    }
     const tools = createSessionMcpTools({
       signal: active.signal,
-      listTools: () => listSessionMcpTools(session).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withSlimToolDescription(tool)),
+      listTools: () => listSessionMcpTools(session, { nativeRead }).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withSlimToolDescription(tool)),
       executeTool: async (name, args, options) => {
         const result = await session.executeTool(name, args, options);
         return childWake && name === 'read' && !result.isError
           ? deliverAgyChildMedia(result, childWake, options.signal) : result;
       },
-      alwaysLoad: isMember ? agyMemberAlwaysLoadTools(session) : agyLeadAlwaysLoadTools(session, toolEnv),
+      alwaysLoad: isMember
+        ? agyMemberAlwaysLoadTools(session, { nativeRead })
+        : agyLeadAlwaysLoadTools(session, toolEnv, { nativeRead }),
     });
     return {
       ...(mailbox ? withBackgroundWait(tools, mailbox, { taskStateDir: resolveTaskStateDir(workspace) }) : tools),
