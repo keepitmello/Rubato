@@ -18,6 +18,7 @@ import {
 } from "./notify.ts";
 import {
 	TERMINAL_AWAITED_WAKES_REQUEST,
+	TERMINAL_CLEAR_PERSISTED_REQUEST,
 	TERMINAL_PENDING_WORK_REQUEST,
 	terminalAwaitedWakes,
 	terminalPendingWork,
@@ -441,6 +442,13 @@ export function registerTerminalExtension(pi: ExtensionAPI, host: TerminalExtens
 	pi.rpc?.handle(TERMINAL_AWAITED_WAKES_REQUEST, () => ({
 		items: terminalAwaitedWakes({ ...heldWork(), setSinceMs: state.lastPersonInputAtMs }),
 	}));
+	pi.rpc?.handle(TERMINAL_CLEAR_PERSISTED_REQUEST, async () => {
+		const writer = state.manifestWriter;
+		const sessionKey = sessionKeyOf(state.ctx);
+		detachManifestWriter(state, sessionKey);
+		if (writer) await writer.clear();
+		return { cleared: true };
+	});
 
 	pi.on("session_start", async (event, ctx) => {
 		state.ctx = ctx;

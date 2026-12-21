@@ -922,8 +922,8 @@ export class RubatoRpcConnection {
       const total = Number(details?.total);
       return Number.isFinite(total) && total > 0;
     } catch {
-      // A missed idle probe is not a reason to tear down a live ACP attachment.
-      return this.isAgy && !this.closed && !this.engineLost();
+      // A missed idle probe is not a reason to tear down a live attachment (native or AGY).
+      return !this.closed && !this.engineLost();
     }
   }
   /** A control typed as a prompt; the adapter's turn for it settles once Pi reads idle. */

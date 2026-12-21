@@ -22,6 +22,8 @@ export const UI_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
 export const PENDING_WORK_REQUEST = 'rubato.task.pending-work';
 /** Answered by the terminal extension: background commands and monitors whose completion will wake the session. */
 export const TERMINAL_PENDING_WORK_REQUEST = 'rubato.terminal.pending-work';
+/** Clears persisted terminal monitors/background sessions before an intentional unload (e.g. thread archive). */
+export const TERMINAL_CLEAR_PERSISTED_REQUEST = 'rubato.terminal.clear-persisted';
 /** Answered by the research/media extension: active browser_agent, computer_use, deep_research, and gemini_task jobs. */
 export const RESEARCH_PENDING_WORK_REQUEST = 'rubato.research.pending-work';
 /** Answered by the codemode extension: active detached eval cells and queued completion notifications. */

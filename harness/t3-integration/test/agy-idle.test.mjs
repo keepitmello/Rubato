@@ -28,6 +28,7 @@ test("collectSessionPendingWork and control server /pending-work cover agents, t
   let taskActive = 1;
   let terminalActive = 0;
   let terminalWatching = 0;
+  let terminalRunningBackgrounds = 0;
   let researchActive = 0;
   const detachedEvalIds = new Set();
 
@@ -37,7 +38,7 @@ test("collectSessionPendingWork and control server /pending-work cover agents, t
         {
           rpcHandlers: new Map([
             ["rubato.task.pending-work", async () => ({ active: taskActive, undelivered: 0 })],
-            ["rubato.terminal.pending-work", async () => ({ active: terminalActive, undelivered: 0, watching: terminalWatching })],
+            ["rubato.terminal.pending-work", async () => ({ active: terminalActive, undelivered: 0, watching: terminalWatching, runningBackgrounds: terminalRunningBackgrounds })],
             ["rubato.terminal.awaited-wakes", async () => ({
               items: terminalActive > 0 ? [{ id: "mon_1", description: "deploy watcher" }] : [],
             })],
@@ -96,8 +97,16 @@ test("collectSessionPendingWork and control server /pending-work cover agents, t
   assert.equal(body.watching, 1);
   assert.deepEqual(body.items, []);
 
-  // 6. All background work settled -> eligible for idle sleep.
+  // 5b. A live unbounded background bash past its 30m one-shot cap still blocks sleep.
   terminalWatching = 0;
+  terminalRunningBackgrounds = 1;
+  body = await probe();
+  assert.equal(body.pending, true);
+  assert.equal(body.active, 0);
+  assert.equal(body.runningBackgrounds, 1);
+
+  // 6. All background work settled -> eligible for idle sleep.
+  terminalRunningBackgrounds = 0;
   body = await probe();
   assert.equal(body.pending, false);
   assert.equal(body.active, 0);

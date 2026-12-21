@@ -202,6 +202,10 @@ export interface PiBridge {
   isAgyStream?(threadId: string): boolean;
   /** Whether the thread's live Pi runtime has pending background work that will wake it or holds a live watch. */
   hasPendingWork?(threadId: string): Promise<boolean>;
+  /** Whether `sessionId` is a companion's conversation. */
+  companionSession?(sessionId: string): Promise<boolean>;
+  /** Unloads an idle, unattached engine session (e.g. when a thread is archived or deleted). */
+  unloadSession?(sessionId: string, options?: {readonly clearTerminal?: boolean}): Promise<void>;
   /** A typed `/rewind N`: refuses when the thread has fewer than N turns before the running one. */
   checkRewind?: (threadId: string, turns: number) => Promise<void>;
   /** A typed `/rewind N`: once its turn settled, T3 reverts it and the N turns before it (RubatoPiSessions.ts). */
@@ -437,9 +441,11 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       // Keep the stream attached while Pi has pending background work (browser_agent, computer_use,
       // deep_research, gemini_task, detached eval, background bash/monitors, subagents, teams, goals).
       hasPendingBackgroundWork: (threadId) =>
-        Effect.tryPromise(() => bridge.hasPendingWork?.(threadId) ?? Promise.resolve(false)).pipe(
-          Effect.orElseSucceed(() => false),
-        ),
+        bridge.hasPendingWork === undefined
+          ? Effect.succeed(false)
+          : Effect.tryPromise(() => bridge.hasPendingWork!(threadId)).pipe(
+              Effect.orElseSucceed(() => true),
+            ),
       // T3's resume (a step rewind's continue, a stopped run resumed) is the engine's continue:
       // the bridge turns this marked prompt into it, so Pi gets no new message (rpc-connection.mjs).
       resumeRecord: (threadId) => {

@@ -504,6 +504,57 @@ test('AGY model sessions stay resident for agyIdleMs after last activity without
   );
 });
 
+test('long-running background bash past one-shot cap keeps runtime resident until explicit unload (e.g. thread archive)', async (t) => {
+  const logs = [];
+  const env = await setup(t, { idleMs: 30, pollMs: 0, log: (msg) => logs.push(msg) });
+  const client = await env.client();
+  const session = await client.create({ cwd: env.root, title: 'Long background upload' });
+  await client.attach(session.sessionId);
+  await client.command({ type: 'prompt', message: 'running-bg-terminal' });
+  await until(async () => !(await client.snapshot()).state.isStreaming);
+  const original = await client.snapshot();
+  const pending = await client.command({ type: 'get_pending_work' });
+  assert.equal(pending.active, 0, 'one-shot active count can be 0 past 30m cap');
+  assert.equal(pending.runningBackgrounds, 1);
+  assert.equal(pending.streamBlocking, 1);
+  assert.equal(pending.total, 1);
+  await client.detach();
+  await delay(120);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'running background bash keeps detached runtime resident past idleMs',
+  );
+  // Explicit unload (used on thread archive/delete) closes it immediately even with runningBackgrounds > 0.
+  await client.unload(session.sessionId, { clearTerminal: true });
+  await until(async () => (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId === null);
+});
+
+test('companion sessions never idle-unload and refuse explicit unload', async (t) => {
+  const env = await setup(t, { idleMs: 25, pollMs: 0 });
+  const client = await env.client();
+  const session = await client.create({ cwd: env.root, title: 'Segno' });
+  // Mark session as a companion conversation in its file metadata before attaching.
+  const file = (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.sessionFile;
+  const handle = env.host.liveRuntimes().find((h) => h.metadata.id === session.sessionId);
+  assert.equal(handle, undefined);
+  await client.attach(session.sessionId);
+  const live = env.host.liveRuntimes().find((h) => h.metadata.id === session.sessionId);
+  assert.ok(live);
+  live.metadata.companion = true;
+  const original = await client.snapshot();
+  await client.detach();
+  await delay(120);
+  assert.equal(
+    (await client.list()).find((entry) => entry.sessionId === session.sessionId)?.runtimeId,
+    original.runtimeId,
+    'companion runtime stays resident even with zero attachments and zero pending work',
+  );
+  await assert.rejects(() => client.unload(session.sessionId), /Companion sessions cannot be unloaded/);
+  // Clean up reference so teardown closes cleanly.
+  assert.ok(file === undefined || typeof file === 'string');
+});
+
 test('real built Rubato candidate starts and resumes through official server', { skip: !process.env.RUBATO_TEST_CANDIDATE }, async (t) => {
   const profile = await mkdtemp(path.join(tmpdir(), 'rb-profile-'));
   await writeFile(path.join(profile, 'models.json'), JSON.stringify({ providers: { fixture: {

@@ -702,7 +702,16 @@ export class RubatoPiBridge {
     const rpc = this.rpcFor(threadId);
     if (!rpc || rpc.closed) return false;
     if (rpc.fold?.hasAgentsUnderWay() === true) return true;
-    return rpc.hasPendingWork();
+    try {
+      return await rpc.hasPendingWork();
+    } catch {
+      return !rpc.closed && !(typeof rpc.engineLost === 'function' && rpc.engineLost());
+    }
+  }
+  /** Unloads an idle, unattached engine session (used when a thread is archived or deleted). */
+  async unloadSession(sessionId, options) {
+    if (typeof sessionId !== 'string' || !sessionId) return;
+    await this.viaInventory((client) => client.unload(sessionId, options));
   }
   // 앱에 실어 보내는 목록. 앱이 만든 세션은 정책과 무관하게 앱의 것이다.
   async inventory() {

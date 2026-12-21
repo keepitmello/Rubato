@@ -9,7 +9,7 @@
  *   3. the thread id itself for a session the inventory imported:
  *      `import:<instance>:<serverId>:<sessionId>`.
  */
-import { CommandId, MessageId, OrchestrationMessageContext, ProviderInstanceId, RunId, ThreadId, TurnItemId,
+import { CommandId, MessageId, OrchestrationMessageContext, ProviderInstanceId, type ProviderSessionId, RunId, ThreadId, TurnItemId,
   type OrchestrationV2Run } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Clock from "effect/Clock";
@@ -18,10 +18,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { AgentAwarenessRelay } from "../relay/AgentAwarenessRelay.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { backgroundNoticeCommand, formatRubatoSessionPrompt, rememberRubatoSessionPrompt } from "./RubatoBackgroundNotice.ts";
 import { RubatoThreadImportError, RubatoThreadImporter, importFailure, isRubatoRun, nextTurnItemOrdinal, saidRunId,
@@ -649,6 +651,120 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
   yield* bind;
   const changes = yield* registry.value.subscribeChanges;
   yield* Effect.forkScoped(Effect.forever(PubSub.take(changes).pipe(Effect.andThen(bind))));
+  const providerSessions = yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2);
+  if (Option.isSome(orchestrator)) {
+    const orch = orchestrator.value;
+    const psm = Option.getOrUndefined(providerSessions);
+    const watchCleanup = Effect.gen(function* () {
+      const [head] = yield* sql.value<{ readonly cursor: number }>`
+        SELECT coalesce(max(sequence), 0) AS cursor FROM orchestration_v2_events`;
+      yield* Stream.runForEach(
+        orch.streamStoredEventsFrom({ afterSequence: head?.cursor ?? 0 }),
+        (stored) => {
+          const type = stored.event.type;
+          if (type !== "thread.archived" && type !== "thread.deleted") return Effect.void;
+          return cleanupArchivedOrDeletedThread({
+            threadId: stored.event.threadId,
+            reason: type,
+            orchestrator: orch,
+            providerSessions: psm,
+            registry: registry.value,
+            sql: sql.value,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("rubato thread cleanup after archive/delete failed", {
+                threadId: stored.event.threadId,
+                eventType: type,
+                cause,
+              }),
+            ),
+          );
+        },
+      );
+    });
+    yield* Effect.forkScoped(
+      watchCleanup.pipe(
+        Effect.catchCause(() => Effect.sleep("3 seconds")),
+        Effect.forever,
+      ),
+    );
+  }
+});
+
+/**
+ * Releases a thread's live T3 provider session and unloads its idle Rubato engine runtime
+ * (clearing persisted terminal manifests so archived/deleted background jobs do not linger or
+ * trigger fake restart notices later). Companions and threads with active turns are left alone.
+ */
+export const cleanupArchivedOrDeletedThread = Effect.fn("RubatoPiSessions.cleanupArchivedOrDeletedThread")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly reason: "thread.archived" | "thread.deleted";
+  readonly orchestrator: {
+    readonly getThreadRecords: (
+      threadId: ThreadId,
+      kinds: ReadonlyArray<"runs" | "providerSessions">,
+    ) => Effect.Effect<{
+      readonly thread: { readonly modelSelection: { readonly instanceId: string } };
+      readonly runs: ReadonlyArray<{ readonly status: string }>;
+      readonly providerSessions: ReadonlyArray<{ readonly id: ProviderSessionId }>;
+    }, unknown>;
+  };
+  readonly providerSessions?: {
+    readonly isLive: (id: ProviderSessionId) => Effect.Effect<boolean, unknown>;
+    readonly release: (args: {
+      readonly providerSessionId: ProviderSessionId;
+      readonly reason: "manual_shutdown";
+      readonly detail?: string;
+    }) => Effect.Effect<void, unknown>;
+  } | undefined;
+  readonly registry: {
+    readonly listInstances: Effect.Effect<ReadonlyArray<{ readonly instanceId: string; readonly enabled: boolean }>, unknown>;
+  };
+  readonly sql: SqlClient.SqlClient;
+  readonly bridgeFor?: (instance: unknown) => PiBridge | undefined;
+}) {
+  const records = yield* input.orchestrator
+    .getThreadRecords(input.threadId, ["runs", "providerSessions"])
+    .pipe(Effect.option);
+  if (Option.isNone(records)) return false;
+  if (input.reason === "thread.archived" && records.value.runs.some((run) => BUSY_RUN.has(run.status))) {
+    return false;
+  }
+  const session = yield* piSessionOfThread(input.threadId).pipe(
+    Effect.provideService(SqlClient.SqlClient, input.sql),
+    Effect.orElseSucceed(() => null),
+  );
+  const instances = yield* input.registry.listInstances.pipe(Effect.orElseSucceed(() => []));
+  const resolveBridge = input.bridgeFor ?? ((instance: unknown) => rubatoBridgeFor(instance as never));
+  const instance =
+    instances.find((entry) => entry.instanceId === records.value.thread.modelSelection.instanceId) ??
+    instances.find((entry) => entry.enabled && resolveBridge(entry) !== undefined);
+  const bridge = instance ? resolveBridge(instance) : undefined;
+  if (session && bridge?.companionSession) {
+    const isCompanion = yield* Effect.tryPromise(() => bridge.companionSession!(session.sessionId)).pipe(
+      Effect.orElseSucceed(() => false),
+    );
+    if (isCompanion) return false;
+  }
+  if (input.providerSessions) {
+    for (const ps of records.value.providerSessions) {
+      const live = yield* input.providerSessions.isLive(ps.id).pipe(Effect.orElseSucceed(() => false));
+      if (!live) continue;
+      yield* input.providerSessions
+        .release({
+          providerSessionId: ps.id,
+          reason: "manual_shutdown",
+          detail: input.reason,
+        })
+        .pipe(Effect.catchCause(() => Effect.void));
+    }
+  }
+  if (session && bridge?.unloadSession) {
+    yield* Effect.tryPromise(() => bridge.unloadSession!(session.sessionId, { clearTerminal: true })).pipe(
+      Effect.catchCause(() => Effect.void),
+    );
+  }
+  return true;
 });
 
 /** The thread that shows a Pi session nothing is bound to (the inventory's id scheme). */

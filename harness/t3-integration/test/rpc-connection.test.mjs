@@ -936,6 +936,8 @@ test('RpcConnection tracks live AGY model state across get_state/set_model and q
   // Switching mid-thread to a non-AGY model clears isAgy; switching back restores it.
   await conn.request({ type: 'set_model', provider: 'anthropic', modelId: 'claude-sonnet-5-5' });
   assert.equal(conn.isAgy, false);
+  pendingResponse = new Error('transient probe failure');
+  assert.equal(await conn.hasPendingWork(), true, 'a failed probe keeps a live native stream until the next check too');
   await conn.request({ type: 'set_model', provider: 'agy', modelId: 'main/gemini-4-neon' });
   // fakeClient returns the canned set_model result unless provider matches; test direct state update via get_state.
   client.replies.get_state = { isStreaming: false, model: { provider: 'rubato-companion-acp-segno', id: 'gemini-4-neon', api: 'rubato-companion-acp' } };

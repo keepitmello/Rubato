@@ -9,10 +9,11 @@ import { Server } from '@earendil-works/pi-server';
 import { Directory, Management, Control, COMMANDS, INPUT_COMMANDS, UI_METHODS, PiCommandRejected, json,
   AUTO_COMPACT_GET_REQUEST, AUTO_COMPACT_PENDING_WORK_REQUEST, AUTO_COMPACT_SET_REQUEST,
   AWAITED_WAKES_REQUEST, CODEMODE_PENDING_WORK_REQUEST, GOAL_PENDING_REQUEST,
-  PENDING_WORK_REQUEST, RESEARCH_PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST } from './contracts.mjs';
+  PENDING_WORK_REQUEST, RESEARCH_PENDING_WORK_REQUEST, TERMINAL_CLEAR_PERSISTED_REQUEST,
+  TERMINAL_PENDING_WORK_REQUEST } from './contracts.mjs';
 
 export { AWAITED_WAKES_REQUEST, CODEMODE_PENDING_WORK_REQUEST, PENDING_WORK_REQUEST,
-  RESEARCH_PENDING_WORK_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
+  RESEARCH_PENDING_WORK_REQUEST, TERMINAL_CLEAR_PERSISTED_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
 import { SessionFiles } from './session-files.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { forkSessionFile } from './session-link.mjs';
@@ -114,7 +115,7 @@ export function surfaceErrorReasons(ServerClass) {
 
 /** Owns ONE runtime handle acquired by the official SessionRouter. */
 class RuntimeHandle {
-  constructor(metadata, worker, { idleMs, agyIdleMs = null, now = Date.now, changed, adopt }) {
+  constructor(metadata, worker, { idleMs, agyIdleMs = null, now = Date.now, changed, adopt, log = () => {} }) {
     this.metadata = metadata;
     this.worker = worker;
     this.idleMs = idleMs;
@@ -122,6 +123,7 @@ class RuntimeHandle {
     this.now = now;
     this.changed = changed;
     this.adopt = adopt;
+    this.log = log;
     this.attachments = 0;
     this.calls = 0;
     this.running = true;
@@ -214,6 +216,8 @@ class RuntimeHandle {
   }
   scheduleUnload() {
     clearTimeout(this.timer);
+    // A companion's runtime stays resident until explicit stop or engine shutdown.
+    if (this.metadata?.companion === true) return;
     if (this.closed || this.attachments || this.calls || this.running || this.pendingUi.size || this.idleMs === null) return;
     let delay = this.idleMs;
     if (isAgyModel(this.latestState?.model) && this.agyIdleMs !== null) {
@@ -234,12 +238,14 @@ class RuntimeHandle {
    * owns no children; a failed lookup cannot establish that. Retry on the normal idle timer.
    */
   async unloadWhenIdle() {
+    if (this.metadata?.companion === true) return;
     if (this.closed || this.attachments || this.calls || this.running || this.pendingUi.size) return;
     const timer = this.timer;
     const { total, taskStatusUnknown } = await this.pendingWorkDetails();
     // An attach/turn/detach during the probe may have armed a new idle window.
     if (timer !== this.timer || this.closed || this.attachments || this.calls || this.running || this.pendingUi.size) return;
     if (total > 0 || taskStatusUnknown) { this.deferredUnloads = (this.deferredUnloads ?? 0) + 1; this.scheduleUnload(); return; }
+    this.log(`session ${this.metadata.id} unloaded after idle`);
     void this.close();
   }
   /**
@@ -268,15 +274,17 @@ class RuntimeHandle {
     const undelivered = count(tasks?.undelivered) + count(terminal?.undelivered)
       + count(research?.undelivered) + count(codemode?.undelivered);
     const watching = count(terminal?.watching);
+    const runningBackgrounds = count(terminal?.runningBackgrounds);
     const goalActive = goal?.pending === true ? 1 : 0;
     const autoCompactActive = count(autoCompact?.active);
     const warmingDue = ['scheduled', 'refreshing'].includes(warming?.status?.state) ? 1 : 0;
-    const streamBlocking = active + undelivered + watching + goalActive + autoCompactActive;
+    const streamBlocking = active + undelivered + watching + runningBackgrounds + goalActive + autoCompactActive;
     return {
       ...(taskStatusUnknown ? { taskStatusUnknown: true } : {}),
       active,
       undelivered,
       watching,
+      runningBackgrounds,
       goal: goalActive,
       autoCompact: autoCompactActive,
       warming: warmingDue,
@@ -600,7 +608,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
         void refresh().catch(onError);
       };
       const handle = new RuntimeHandle(metadata, workerFactory(metadata, prepared.get(metadata.id)?.creation), {
-        idleMs, agyIdleMs: resolvedAgyIdleMs, now, changed: publish, adopt,
+        idleMs, agyIdleMs: resolvedAgyIdleMs, now, changed: publish, adopt, log,
       });
       handle.worker.presentationOwner = presentations.get(metadata.id);
       try { await handle.start(); } catch (error) { await handle.close(); throw error; }
@@ -741,10 +749,14 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
               await refresh();
               return null;
             },
-            unload: async (id) => {
+            unload: async (id, options) => {
               const handle = handles.get(id);
               if (!handle) { await files.resolve(id); return null; }
+              if (handle.metadata?.companion === true) throw invalid('Companion sessions cannot be unloaded');
               if (handle.running || handle.calls || handle.attachments || handle.pendingUi.size) throw invalid('Only idle, unattached sessions may be unloaded');
+              if (options?.clearTerminal === true) {
+                await handle.worker.request({ type: 'extension_request', name: TERMINAL_CLEAR_PERSISTED_REQUEST }).catch(() => {});
+              }
               await handle.close(); return null;
             },
             // The app takes what it should do with conversations' threads and settles each request it
