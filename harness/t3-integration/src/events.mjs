@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { modelDisplayLabel } from './model-catalog-order.mjs';
 import { assistantPhaseOf, toolActivityOf, waitActivityOf } from './activity.mjs';
+import { displayContextWindow } from '../../rubato-pi/src/context-budget.mjs';
 
 export const textOf = (message, type = 'text') => typeof message?.content === 'string'
   ? type === 'text' ? message.content : ''
@@ -422,7 +423,7 @@ export const windowFromModels = (identity, models) => {
   const provider = identity.slice(0, slash);
   const id = identity.slice(slash + 1);
   const match = models.find((item) => item?.provider === provider && item?.id === id);
-  const window = asInt(match?.contextWindow);
+  const window = asInt(match ? (displayContextWindow(match) ?? match.contextWindow) : undefined);
   return window > 0 ? window : undefined;
 };
 
@@ -529,7 +530,12 @@ export class EventProjection {
   usage(raw, message) {
     if (message?.stopReason === 'error' || message?.stopReason === 'aborted') return;
     const rawWindow = asInt(raw?.contextWindow);
-    if (rawWindow > 0) this.maxTokens = rawWindow;
+    if (rawWindow > 0) {
+      const normalized = message?.provider && message?.model
+        ? displayContextWindow({ provider: message.provider, id: message.model, contextWindow: rawWindow })
+        : undefined;
+      this.maxTokens = asInt(normalized) ?? rawWindow;
+    }
     const snapshot = tokenUsageFrom(raw, {
       maxTokens: this.maxTokens,
       compactsAutomatically: this.compactsAutomatically,

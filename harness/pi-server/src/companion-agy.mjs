@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { AGY_GEMINI_MODEL, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { AGY_CONTEXT_WINDOW, agyEffectiveContextWindow } from '../../rubato-pi/src/context-budget.mjs';
 import { isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { assertRequestWireBytes, usesAcpHistory } from '../../rubato-pi/src/context-notes/request-budget.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
@@ -511,7 +512,7 @@ export async function listConfiguredAgyModels(env = process.env) {
         thinkingLevelMap: agyThinkingLevelMap(geminiModel),
         startThinkingLevel: (geminiModel === 'gemini-4-neon' || geminiModel === 'gemini-helium') ? 'high' : 'medium',
         input: ['text', 'image'],
-        contextWindow: 1_048_576,
+        contextWindow: AGY_CONTEXT_WINDOW,
         maxTokens: geminiModel === 'gemini-helium' ? 131_072 : 65_536,
         cost,
         agyAccount,
@@ -637,7 +638,10 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
         }
         if (updateSessionId === sessionId) {
           if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
-            usage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+            usage = {
+              used: update.used,
+              ...(Number.isFinite(update.size) ? { size: agyEffectiveContextWindow(update.size) } : {}),
+            };
           }
           if (isActive()) onUpdate(update);
         }
@@ -1416,7 +1420,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
         input: ['text', 'image'],
         reasoning: Boolean(ordinary),
         ...(ordinary ? { thinkingLevelMap: agyThinkingLevelMap(account.model) } : {}),
-        contextWindow: 1_048_576,
+        contextWindow: AGY_CONTEXT_WINDOW,
         maxTokens: ordinary ? 65_536 : 8192,
         cost,
       }],
@@ -1866,7 +1870,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 return;
               }
               if (update?.sessionUpdate === 'usage_update' && Number.isFinite(update.used)) {
-                midTurnUsage = { used: update.used, ...(Number.isFinite(update.size) ? { size: update.size } : {}) };
+                midTurnUsage = {
+                  used: update.used,
+                  ...(Number.isFinite(update.size) ? { size: agyEffectiveContextWindow(update.size) } : {}),
+                };
                 inFlightDeltaTokens = 0;
                 inFlightDeltaBytes = 0;
                 return;
@@ -1967,7 +1974,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (Number.isFinite(connection.usage?.used)) {
               const used = connection.usage.used;
               const size = Number.isFinite(connection.usage?.size) && connection.usage.size > 0
-                ? Math.trunc(connection.usage.size)
+                ? agyEffectiveContextWindow(connection.usage.size)
                 : undefined;
               if (size) {
                 model.contextWindow = size;

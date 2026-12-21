@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
 import { isAgyModelId } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveAgentDir } from '../../rubato-pi/src/runtime-paths.mjs';
+import { displayContextWindow } from '../../rubato-pi/src/context-budget.mjs';
 import { loadLanguage, loadTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
 function t3BridgeLog(message, extra) {
   try {
@@ -1431,7 +1432,7 @@ export class RubatoPiBridge {
       context.usageModel = selection.model;
       // Pi reloads the new model's remembered tier on model_select.
       context.fastMode = undefined;
-      context.projection.configureUsage({ maxTokens: applied?.contextWindow });
+      context.projection.configureUsage({ maxTokens: displayContextWindow(applied) ?? applied?.contextWindow });
     }
     const { thinking, tier } = applySelectionOptions(piSelectionOptions(selection.model, selection.options));
     if (thinking !== undefined && thinking !== context.thinkingLevel) {

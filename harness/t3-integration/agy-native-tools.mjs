@@ -12,6 +12,7 @@ import { SessionClient } from '../pi-server/src/client.mjs';
 import { ORDINARY_SESSION_LINK_METHODS } from '../pi-server/src/session-link.mjs';
 import { validExternalOrigin } from '../pi-server/src/external-follow.mjs';
 import { clearCompanionEnv } from '../companion/registry.mjs';
+import { AGY_CONTEXT_WINDOW } from '../rubato-pi/src/context-budget.mjs';
 import { stockPiSupportEnv } from '../rubato-pi/src/launch.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RESEARCH_COMPLETION } from '../pi-runtime/features/media-tools/src/research/jobs.mjs';
@@ -1361,7 +1362,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   const { session, extensionsResult } = await sdk.createAgentSession({
     model: id ? {
       provider: 'agy', api: 'rubato-ordinary-acp', id, name: id, input: ['text', 'image'],
-      reasoning: true, contextWindow: 1_048_576, maxTokens: 65_536,
+      reasoning: true, contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 65_536,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     } : undefined,
     cwd: workspace, agentDir, settingsManager, modelRuntime, resourceLoader,

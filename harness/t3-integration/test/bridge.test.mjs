@@ -11,7 +11,8 @@ import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
 import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
-import { errorDetail, EventProjection, sessionMessageId } from '../src/events.mjs';
+import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
+import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS } from '../../rubato-pi/src/context-budget.mjs';
 import {t3Modules} from './t3-source.mjs';
 import { CODEX_ULTRAFAST_MODEL_IDS } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
@@ -2129,4 +2130,27 @@ test('generateText walks Rubato title models before falling back to the requeste
     bridge.generateText({ model: 'b-ai/deepseek-v4.1-flash', prompt: 'Name this thread', operation: 'generateThreadTitle' }),
     /anthropic\/claude-haiku-5-5 failed; opengateway\/deepseek\/deepseek-v4\.1-flash-eco failed; b-ai\/deepseek-v4\.1-flash failed/,
   );
+});
+
+test('windowFromModels and EventProjection.usage normalize AGY/Gemini 4 to 512K and Grok to 400K', () => {
+  assert.equal(
+    windowFromModels('agy/main/gemini-4-neon', [{ provider: 'agy', id: 'main/gemini-4-neon', contextWindow: 1_048_576 }]),
+    AGY_CONTEXT_WINDOW,
+  );
+  assert.equal(
+    windowFromModels('xai/grok-4.7', [{ provider: 'xai', id: 'grok-4.7', contextWindow: 500_000 }]),
+    GROK_HARD_TOKENS,
+  );
+  const events = [];
+  const projection = new EventProjection({ threadId: 't-ctx', sessionId: 's-ctx', instanceId: 'i-ctx', emit: (e) => events.push(e) });
+  projection.usage(
+    { input: 120_000, output: 1_000, contextWindow: 1_048_576 },
+    { provider: 'agy', model: 'main/gemini-4-neon', stopReason: 'stop' },
+  );
+  assert.equal(events.at(-1)?.payload?.usage?.maxTokens, AGY_CONTEXT_WINDOW);
+  projection.usage(
+    { input: 200_000, output: 1_000, contextWindow: 500_000 },
+    { provider: 'xai', model: 'grok-4.7', stopReason: 'stop' },
+  );
+  assert.equal(events.at(-1)?.payload?.usage?.maxTokens, GROK_HARD_TOKENS);
 });

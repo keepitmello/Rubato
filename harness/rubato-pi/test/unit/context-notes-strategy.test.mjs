@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
+import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS, displayContextWindow, windowBudget } from "../../src/context-budget.mjs";
 import { ContextNotesController, GUIDANCE, guidanceFor, periodicNotesNudge } from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { CHECKPOINT_NOTE, NUDGE_ENTRY, REMINDER_ENTRY, messageText } from "../../src/context-notes/protocol.mjs";
@@ -346,4 +347,47 @@ test("an existing Claude session with a server compaction block opens in notes a
   assert.equal(c.store.readItem({ window_id: c.window.windowId, item_id: f.entries[0].id }).content.includes("before notes existed"), true);
   await c.turnEnd({}, f.ctx);
   assert.equal(c.window.number, 0);
+});
+
+test("AGY, Gemini 4 series, Helium, and future Gemini 4 models roll over at 90%/95% of 512K and display 512K", async (t) => {
+  const candidates = [
+    { provider: "agy", id: "main/gemini-4-neon", contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 65_536 },
+    { provider: "agy", id: "sub/gemini-4-carbon", contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 65_536 },
+    { provider: "agy", id: "main/gemini-4-argon", contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 65_536 },
+    { provider: "agy", id: "main/gemini-4-hydrogen", contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 65_536 },
+    { provider: "agy", id: "main/gemini-helium", contextWindow: AGY_CONTEXT_WINDOW, maxTokens: 131_072 },
+    { provider: "agy", id: "main/gemini-4-xenon", contextWindow: 1_048_576, maxTokens: 65_536 },
+    { provider: "google", id: "gemini-4-hydrogen", contextWindow: 1_048_576, maxTokens: 65_536 },
+  ];
+  for (const model of candidates) {
+    const budget = windowBudget(model);
+    assert.equal(budget.strategy, "notes-rollover", `${model.provider}/${model.id}`);
+    assert.equal(budget.full, AGY_CONTEXT_WINDOW, `${model.provider}/${model.id} full`);
+    assert.equal(budget.target, Math.floor(AGY_CONTEXT_WINDOW * 0.9), `${model.provider}/${model.id} 90%`);
+    assert.equal(budget.hard, Math.floor(AGY_CONTEXT_WINDOW * 0.95), `${model.provider}/${model.id} 95%`);
+    assert.equal(displayContextWindow(model), AGY_CONTEXT_WINDOW, `${model.provider}/${model.id} display`);
+    assert.equal(guidanceFor(model), GUIDANCE, `${model.provider}/${model.id} 90%/95% guidance`);
+  }
+  const f = setup(t, candidates[0]);
+  f.work(200_000); f.save();
+  f.work(Math.floor(AGY_CONTEXT_WINDOW * 0.9) + 1_000);
+  await f.c.turnEnd({}, f.ctx);
+  assert.equal(f.c.checkpointRequested, true);
+  assert.equal(f.sent.length, 1);
+  f.save();
+  await f.c.turnEnd({}, f.ctx);
+  assert.equal(f.c.window.number, 1);
+});
+
+test("Grok (including future grok-* models) keeps 500K wire window while displaying its 400K hard limit", () => {
+  for (const model of [
+    GROK,
+    { provider: "cursor", id: "grok-4.7-high-fast", contextWindow: 500_000, maxTokens: 65_536 },
+    { provider: "xai", id: "grok-4.8", contextWindow: 500_000, maxTokens: 65_536 },
+  ]) {
+    const budget = windowBudget(model);
+    assert.equal(budget.strategy, "notes-rollover", `${model.provider}/${model.id}`);
+    assert.equal(budget.hard, GROK_HARD_TOKENS, `${model.provider}/${model.id} hard`);
+    assert.equal(displayContextWindow(model), GROK_HARD_TOKENS, `${model.provider}/${model.id} display`);
+  }
 });

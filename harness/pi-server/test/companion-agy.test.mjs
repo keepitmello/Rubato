@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
+import { AGY_CONTEXT_WINDOW } from '../../rubato-pi/src/context-budget.mjs';
 import { SOURCE as CONTEXT_NOTES_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import {
   acpModelSelection,
@@ -688,19 +689,19 @@ test('usage_update reports tokens and new-window resets native session', async (
   const out1 = await runTurn('first');
   assert.equal(out1.usage.input, 412_000);
   assert.equal(out1.usage.totalTokens, 412_000);
-  assert.equal(out1.usage.contextWindow, 1_048_576);
+  assert.equal(out1.usage.contextWindow, AGY_CONTEXT_WINDOW);
   assert.deepEqual(compactions, []);
   assert.equal(prompts[0].text, 'first');
 
   // new-window compaction must open a fresh AGY native session
   entries.push({ id: 'nw1', type: 'compaction', details: { source: CONTEXT_NOTES_SOURCE } });
   entries.push({ id: 'u2', type: 'message', message: { role: 'user', content: 'wake' } });
-  currentUsage = { used: 3500, size: 524_288 };
+  currentUsage = { used: 3500, size: 256_000 };
   const out2 = await runTurn('wake');
   assert.equal(openedCount, 2);
   assert.equal(out2.usage.totalTokens, 3500);
-  assert.equal(out2.usage.contextWindow, 524_288);
-  assert.equal(route.config.models[0].contextWindow, 524_288);
+  assert.equal(out2.usage.contextWindow, 256_000);
+  assert.equal(route.config.models[0].contextWindow, 256_000);
   route.close();
 });
 
