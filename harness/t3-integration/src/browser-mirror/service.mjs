@@ -12,6 +12,7 @@ import {
   readBrowserAgentSettings,
 } from "../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { readWorkerProgressSteps, stopWorker, UNCONFIRMED_SHUTDOWN, workerFiles } from "../../../pi-runtime/features/media-tools/src/research/worker-control.mjs";
+import { resolveFfmpegCommand } from "../../../pi-runtime/features/media-tools/src/read-media/ffmpeg.mjs";
 import { withStandardToolEnv } from "../../../rubato-pi/src/runtime-paths.mjs";
 
 const korean = new Map([
@@ -933,20 +934,25 @@ export function createBrowserMirrorService({
 
     let finalPath = mp4Path;
     try {
-      await execFile(
-        "ffmpeg",
-        [
-          "-y",
-          "-framerate", String(fps),
-          "-i", path.join(dir, `frame-%05d.${ext}`),
-          "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-          "-c:v", "libx264",
-          "-pix_fmt", "yuv420p",
-          "-movflags", "+faststart",
-          mp4Path,
-        ],
-        { env: withLocalBinEnv(env, platform), timeout: FFMPEG_TIMEOUT_MS, windowsHide: true },
-      );
+      const ffmpegEnv = withLocalBinEnv(env, platform);
+      const ffmpegArgs = [
+        "-y",
+        "-framerate", String(fps),
+        "-i", path.join(dir, `frame-%05d.${ext}`),
+        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        mp4Path,
+      ];
+      const runEncode = (bin) => execFile(bin, ffmpegArgs, { env: ffmpegEnv, timeout: FFMPEG_TIMEOUT_MS, windowsHide: true });
+      try {
+        await runEncode("ffmpeg");
+      } catch (firstError) {
+        if (firstError?.code !== "ENOENT") throw firstError;
+        const resolvedBin = await resolveFfmpegCommand("ffmpeg", { env: ffmpegEnv, platform });
+        await runEncode(resolvedBin);
+      }
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     } catch (error) {
       const fallbackPath = path.join(outDir, `browser-agent-${stamp}.${ext}`);

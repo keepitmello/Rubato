@@ -172,3 +172,36 @@ test("onboarding status preserves authError on models step instead of silently s
   assert.equal(status.steps.models.done, false);
   assert.match(status.steps.models.authError, /rubato auth could not start/);
 });
+
+test("onboarding exposes probe-ffmpeg / install-ffmpeg and installs missing ffmpeg during setup", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-onb-ffmpeg-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let installed = false;
+  const service = createOnboardingService({
+    env: { HOME: root },
+    agySignedIn: () => false,
+    probeAside: async () => ({ done: false }),
+    platform: "win32",
+    getAuthStatus: async () => ({ providers: [{ id: "xai", state: "connected" }] }),
+    getBrowserStatus: async () => ({
+      effectiveBackend: "ego",
+      asideSupported: false,
+      installed: { aside: false, ego: true },
+      egoModel: "xai/grok-4.7",
+    }),
+    checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
+    getCompanionStatus: async () => ({ settings: { enabled: true } }),
+    configureAuxiliary: async () => ({ done: true }),
+    smokeAuxiliary: async () => ({ done: true }),
+    probeFfmpeg: () => ({ done: installed, installed, ffmpeg: installed ? "C:\\ffmpeg\\bin\\ffmpeg.exe" : null, ffprobe: installed ? "C:\\ffmpeg\\bin\\ffprobe.exe" : null }),
+    installFfmpeg: async () => {
+      installed = true;
+      return { done: true, installed: true, method: "winget", ffmpeg: "C:\\ffmpeg\\bin\\ffmpeg.exe", ffprobe: "C:\\ffmpeg\\bin\\ffprobe.exe" };
+    },
+  });
+
+  assert.equal((await service.handle("probe-ffmpeg")).done, false);
+  const setupRes = await service.handle("setup", { phone: "skip" });
+  assert.equal(setupRes.totalCount, 6);
+  assert.equal((await service.handle("probe-ffmpeg")).done, true);
+});

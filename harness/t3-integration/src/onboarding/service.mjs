@@ -11,7 +11,7 @@ import { createCompanionService } from '../companion/service.mjs';
 import { companionEnv, DEFAULT_COMPANION_ID } from '../../../companion/registry.mjs';
 import { readDisabledProviders } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
-import { applyBrowserSoul, installAside, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse } from './installers.mjs';
+import { applyBrowserSoul, installAside, installFfmpeg, probeAside, probeBrowserSoul, probeComputerUse, probeFfmpeg, setupComputerUse } from './installers.mjs';
 import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from './auxiliary.mjs';
 import { createImports } from './imports.mjs';
 import { phoneStatus, setupPhone } from './phone.mjs';
@@ -213,6 +213,14 @@ export function createOnboardingService(options = {}) {
       const result = await probe(work[key]);
       job = { ...job, results: { ...job.results, [key]: result } };
     }
+    if (options.installFfmpeg || !process.env.NODE_TEST_CONTEXT) {
+      const ffmpegStatus = (options.probeFfmpeg ?? probeFfmpeg)(context);
+      if (!ffmpegStatus.done) {
+        job = { ...job, active: 'ffmpeg' };
+        const result = await probe(() => (options.installFfmpeg ?? installFfmpeg)(context));
+        job = { ...job, results: { ...job.results, ffmpeg: result } };
+      }
+    }
   }
 
   function start(input) {
@@ -235,6 +243,8 @@ export function createOnboardingService(options = {}) {
       if (action === 'start') { start(input); return { job }; }
       if (action === 'setup') { await start(input); return buildStatus(); }
       if (action === 'install-aside') return configureBrowser(true);
+      if (action === 'probe-ffmpeg') return (options.probeFfmpeg ?? probeFfmpeg)(context);
+      if (action === 'install-ffmpeg') return (options.installFfmpeg ?? installFfmpeg)(context);
       if (action === 'setup-computer-use') return (options.setupComputerUse ?? setupComputerUse)(context);
       if (action === 'configure-models' || action === 'smoke') {
         const { connectedProviders } = await modelsStatus();

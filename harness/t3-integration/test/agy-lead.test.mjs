@@ -29,8 +29,8 @@ const agentFile = (home, name = LEAD_AGENT) => path.join(home, '.gemini', 'confi
 test('the lead agent comes from the canonical lead prompt and inherits the installed MCP registry', async () => {
   const text = await renderLeadAgent();
   assert.match(text, new RegExp(`^---\\nname: ${LEAD_AGENT}\\n[\\s\\S]*?mainAgent: true\\n[\\s\\S]*?\\n---\\n\\n`));
-  assert.ok(text.includes('tools: []\n'));
-  assert.ok(!text.includes('  - read_file\n'));
+  assert.ok(text.includes('tools:\n  - read_file\n'));
+  assert.ok(text.includes('videos (both frames and audio tracks) without external tools'));
   const frontmatter = text.split('---\n')[1];
   assert.match(frontmatter, /^inheritMcp: true$/m);
   assert.match(frontmatter, /^mcpServers:\n  - name: rubato-tools$/m);

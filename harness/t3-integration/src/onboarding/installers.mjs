@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { acquireDesktopLease } from '../../../pi-runtime/features/media-tools/src/research/desktop-runtime.mjs';
 import { asideCliSearchDirs } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
+import { ensureFfmpeg, findFfmpegPair } from '../../../pi-runtime/features/media-tools/src/read-media/ffmpeg.mjs';
 import { CUA_APP, CUA_APP_BIN, resolveCuaDriverBin } from '../computer-use/service.mjs';
 
 export { applyBrowserSoul, probeBrowserSoul } from '../../../scripts/apply-browser-soul.mjs';
@@ -267,4 +268,29 @@ async function startDriver(ctx) {
   }
   if (!status.running) return { ...status, ok: false, error: error ?? 'Cua Driver did not start.' };
   return { ...status, ok: status.done };
+}
+
+export function probeFfmpeg(options = {}) {
+  const ctx = context(options);
+  const pair = findFfmpegPair({ env: ctx.env, platform: ctx.platform, home: ctx.home, exists: ctx.exists });
+  return { done: Boolean(pair), installed: Boolean(pair), ffmpeg: pair?.ffmpeg ?? null, ffprobe: pair?.ffprobe ?? null };
+}
+
+export async function installFfmpeg(options = {}) {
+  const ctx = context(options);
+  const result = await ensureFfmpeg({
+    env: ctx.env,
+    platform: ctx.platform,
+    home: ctx.home,
+    exists: ctx.exists,
+    ...(options.run ? { exec: (cmd, args, opts) => ctx.run(cmd, args, opts) } : {}),
+  });
+  return {
+    done: result.ok,
+    installed: result.ok,
+    ffmpeg: result.ffmpeg ?? null,
+    ffprobe: result.ffprobe ?? null,
+    ...(result.method ? { method: result.method } : {}),
+    ...(!result.ok ? { error: result.reason, hint: result.hint } : {}),
+  };
 }
