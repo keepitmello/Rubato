@@ -4,7 +4,7 @@ import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { useLocale } from "gt-react-native";
 
 const labels = [
-  "Watch Later", "Remove from Watch Later", "Later", "Projects shown", "Show all projects",
+  "Watch Later", "Remove from Watch Later", "Later", "Projects shown", "Show all projects", "Working",
   "Settle", "Unsettle", "Select", "Pin", "Unpin", "Rename", "Archive",
 ] as const;
 

@@ -4,6 +4,22 @@ import { sidebarActionEdits, rowActionEdits } from "./sidebar-watch-actions-edit
 // targets the upstream pin directly, never the result of another feature edit.
 // React state, list composition, and actions live in components/sidebar/.
 export const sidebarIntegrationEdits = {
+  'packages/client-runtime/src/state/threadList.ts': [
+    ['  readonly workingShelfEnabled?: boolean | undefined;\n',
+      `  /** Rubato: preserve the inbox ordering policy independently of where live rows appear. */
+  readonly workingPlacement?: "standalone" | "inline" | undefined;
+`],
+    ['  placePinnedGroups(pinned, active, working);\n',
+      `  // Apply after optimistic drops too, before sorting or laying out group headings.
+  // Explicitly parked, settled and pinned rows never enter this bucket.
+  if (input.workingPlacement && working.length) {
+    const inline = input.workingPlacement === "inline";
+    for (const thread of working.splice(0)) {
+      (inline || thread.group ? active : working).push(thread);
+    }
+  }
+`],
+  ],
   'apps/web/src/components/Sidebar.tsx': [
     ['  pickableProjectGroups,\n',
       '', 'replace'],
@@ -103,7 +119,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `,
       '    workingShelfEnabled,\n'],
     ['    isWorking: inboxObservation.isWorking,\n',
-      `    isWorking: (thread) =>
+      `    workingPlacement: "standalone",
+    isWorking: (thread) =>
       inboxObservation.isWorking(thread) ||
       // Rubato: a thread stays in Working while an agent it started is at work (status-board-edits.mjs).
       input.rubatoAgentThreads.has(threadShellKey(thread)),

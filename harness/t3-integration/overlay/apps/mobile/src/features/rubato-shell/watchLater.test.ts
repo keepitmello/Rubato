@@ -32,9 +32,9 @@ const labels = (items: ReturnType<typeof rows>) => items.map((row) =>
 it("places the closed drawer above pins, with old snoozes accessible and companion work before settled", () => {
   expect(rows()[0]).toMatchObject({ type: "watch-later", count: 1, expanded: false });
   expect(labels(rows())).toEqual(["watch-later", "pinned", "legacy", "list-settled-shelf", "settled"]);
-  const list = withCompanionWork(rows(), 1, { enabled: true, expanded: true });
+  const list = withCompanionWork(rows(), 1);
   expect(list.map((row) => row.type)).toEqual([
-    "watch-later", "list-thread", "list-thread", "list-working-shelf", "rubato-companion-work",
+    "watch-later", "list-thread", "list-thread", "rubato-companion-work",
     "list-settled-shelf", "list-thread",
   ]);
 });

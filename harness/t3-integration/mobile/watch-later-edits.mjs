@@ -6,6 +6,22 @@ export const mobileWatchLaterOverlays = [
 ];
 
 export const mobileWatchLaterEdits = {
+  // Keep the saved ordering preference and manual reordering. It no longer creates a shelf.
+  'apps/mobile/src/features/settings/ThreadSettingsSections.tsx': [
+    ['import { T, useGT, msg, useMessages } from "gt-react-native";\n',
+      'import { T, useGT, msg, useMessages, useLocale } from "gt-react-native";\n', 'replace'],
+    ['  const workingShelfEnabled =\n', '  const ko = useLocale().startsWith("ko");\n'],
+    ['          label={gt`Working section`}\n',
+      '          label={ko ? "자동 정렬" : "Automatic ordering"}\n', 'replace'],
+    [`        <T>
+          Fold working and monitoring threads into a Working section. They return to the top of the
+          list when they need you. While this is on, active threads are ordered by time and cannot
+          be moved.
+        </T>
+`, `        {ko ? "응답이 필요한 스레드를 위로 올려요. 끄면 직접 순서를 바꿀 수 있어요."
+          : "Bring threads that need you to the top. Turn off to reorder active threads manually."}
+`, 'replace'],
+  ],
   'apps/mobile/src/features/home/ThreadListFilters.tsx': [
     [`import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -14,7 +30,9 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 `,
       `import { useWatchLaterCopy } from "../rubato-shell/watchLaterCopy";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 `, 'replace'],
@@ -23,6 +41,7 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 `,
       `  readonly projectVisibilityMenu: ReadonlyArray<AppBarMenuItem>;
   readonly projectVisibilityActive: boolean;
+  readonly workingFilter?: { readonly count: number; readonly selected: boolean; readonly toggle: () => void } | undefined;
 `, 'replace'],
     [`  const { themeAppearance } = useAppearancePreferences();
   const selectedEnvironment = props.environments.find(
@@ -133,7 +152,8 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
       ) : null}
     </ScrollView>
 `,
-      `    <View style={{ alignItems: "flex-start", paddingHorizontal: 20 - props.gutter, paddingTop: 2, paddingBottom: 10 }}>
+      `    <View className="flex-row items-center justify-between gap-2" style={{ paddingHorizontal: 20 - props.gutter, paddingTop: 2, paddingBottom: 10 }}>
+      <View className="min-w-0 shrink items-start">
       <ListFilterMenu
         label={selectedProject?.label ?? gt\`All projects\`}
         accessibilityLabel={gt\`Filter threads by project\`}
@@ -172,6 +192,22 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
           } else if (id.startsWith("project:")) props.onProjectChange(id.slice("project:".length));
         }}
       />
+      </View>
+      {props.workingFilter ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: props.workingFilter.selected }}
+          hitSlop={7} onPress={props.workingFilter.toggle}
+          className={props.workingFilter.selected
+            ? "min-h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3 active:opacity-60"
+            : "min-h-[30px] flex-row items-center gap-1.5 rounded-full bg-subtle px-3 active:opacity-60"}>
+          <SymbolView name="line.3.horizontal.decrease" size={13}
+            tintColorClassName={props.workingFilter.selected ? "accent-primary-foreground" : "accent-foreground-muted"} />
+          <Text className={props.workingFilter.selected
+            ? "text-xs font-t3-medium tabular-nums text-primary-foreground"
+            : "text-xs font-t3-medium tabular-nums text-foreground"}>
+            {copy("Working")} {props.workingFilter.count}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
 `, 'replace'],
   ],
@@ -257,8 +293,9 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
 `,
-      `      {workspace || props.projectVisibilityMenu.length > 0 ? (
+      `      {workspace || props.projectVisibilityMenu.length > 0 || workingFilter ? (
         <ThreadListFilters
+          workingFilter={workingFilter}
           gutter={sidebarSurface ? 8 : 0}
 `, 'replace'],
     [`          <View
@@ -409,6 +446,7 @@ import { ThreadListFilters } from "../home/ThreadListFilters";
     ['  const header = (\n',
       `  const projectFilter = (
     <ThreadListFilters
+      workingFilter={workingFilter}
       gutter={8}
       environments={environments}
       projects={projectFilterOptions}
@@ -435,9 +473,14 @@ import { ThreadListFilters } from "../home/ThreadListFilters";
 `, 'replace'],
   ],
   'apps/mobile/src/features/threads/threadList.ts': [
+    ['import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";\n',
+      'import { createInboxReturnTracker, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";\n', 'replace'],
+    ['  readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;\n',
+      '  /** Defined on both phone surfaces. Search still ranks across the entire scope. */\n  readonly workingOnly?: boolean;\n'],
     ['  readonly items: ThreadListItem[];\n',
       `  readonly items: ThreadListItem[];
   readonly watchLaterThreads?: readonly EnvironmentThreadShell[];
+  readonly liveCount?: number;
 `, 'replace'],
     ['export type ThreadListRowItem =\n',
       `export interface WatchLaterHeader {
@@ -455,16 +498,21 @@ export type ThreadListRowItem =
       `  | ThreadListThreadRow
   | ThreadListGroupListItem
   | WatchLaterHeader
+  | import("../rubato-shell/workingAgentsModel").CompanionWorkListItem
 `, 'replace'],
     [`    value.type === "list-thread" ||
     value.type === "list-group" ||
 `,
       `    value.type === "watch-later" ||
+    value.type === "rubato-companion-work" ||
     value.type === "list-thread" ||
     value.type === "list-group" ||
 `, 'replace'],
     ['  switch (item.type) {\n',
       `  switch (item.type) {
+    case "rubato-companion-work":
+      // The companion block renders live leads from the owning screen, not from its key.
+      return false;
     case "watch-later":
       return previous.type === "watch-later" && previous.count === item.count && previous.expanded === item.expanded;
 `, 'replace'],
@@ -511,16 +559,32 @@ export type ThreadListRowItem =
   const visible = split ? filterVisibleThreadListThreads(input.threads, {
     environmentId: input.environmentId, scopedProjectKeys, delegatedUnderParent: input.delegatedUnderParent,
   }) : input.threads;
-  const watchLaterThreads = split ? visible.filter((thread) => thread.watchLater) : [];
-  const partition = partitionThreadList({
+  const watchLaterThreads = split && !input.workingOnly ? visible.filter((thread) => thread.watchLater) : [];
+  const all = partitionThreadList({
+    workingPlacement: input.workingOnly === undefined ? undefined : "inline",
     threads: split ? visible.filter((thread) => !thread.watchLater) : visible,
 `, 'replace'],
+    ['    sortSettled: sortSettledThreadsReusingLast,\n  });\n',
+      `    sortSettled: sortSettledThreadsReusingLast,
+  });
+  // Filter after scope, handoff suppression and pin inheritance, but before heading/rail layout.
+  const workingOnly = input.workingOnly && !foldSearchQuery(input.searchQuery);
+  const livePinned = all.pinnedThreads.filter(isThreadWorking);
+  const liveActive = all.activeThreads.filter(isThreadWorking);
+  const partition = workingOnly ? {
+    ...all, pinnedThreads: livePinned, activeThreads: liveActive,
+    snoozedThreads: [], settledThreads: [],
+  } : all;
+`, 'replace'],
+    ['    unloadedSettledCount: input.unloadedSettledCount,\n',
+      '    unloadedSettledCount: workingOnly ? 0 : input.unloadedSettledCount,\n', 'replace'],
     [`  return {
     items,
 `,
       `  return {
     items,
     watchLaterThreads,
+    liveCount: livePinned.length + liveActive.length,
 `, 'replace'],
     ['export const threadListInboxReturns = createInboxReturnTracker();\n',
       `export const threadListInboxReturns = createInboxReturnTracker();
@@ -535,7 +599,19 @@ export const NO_SNOOZE_SHELF: ReadonlySet<EnvironmentId> = new Set();
       `  const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
   const [watchLaterExpanded, setWatchLaterExpanded] = useState(false);
+  const [filterWorking, setFilterWorking] = useState(false);
+  const workingOnly = filterWorking && !input.searchQuery.trim();
 `, 'replace'],
+    ['        workingShelfExpanded: input.workingShelfExpanded,\n        projectFolders,\n',
+      `        workingShelfExpanded: input.workingShelfExpanded,
+        workingOnly,
+        projectFolders: workingOnly ? null : projectFolders,
+`, 'replace'],
+    ['      input.workingShelfExpanded,\n      projectFolders,\n',
+      '      workingOnly,\n'],
+    ['    return input.pendingTasks.filter(\n', '    if (workingOnly) return [];\n'],
+    ['  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);\n',
+      '  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId, workingOnly]);\n', 'replace'],
     [`    return buildThreadListRowItems({
       items: layout.items,
 `,
@@ -553,6 +629,7 @@ export const NO_SNOOZE_SHELF: ReadonlySet<EnvironmentId> = new Set();
 `, 'replace'],
     ['  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };\n',
       `  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed,
+    workingOnly, toggleWorkingFilter: () => setFilterWorking((value) => !value),
     toggleWatchLater: () => setWatchLaterExpanded((expanded) => !expanded) };
 `, 'replace'],
   ],
@@ -1463,7 +1540,6 @@ import {
   threadHasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
-  resolveThreadListProviderStack,
   threadListRowAccessibilityLabel,
   type ThreadListStatus,
 } from "./threadList";

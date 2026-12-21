@@ -24,11 +24,7 @@
 //   window less 12px). v0.1.0 set an invalid width there, which the browser drops to auto.
 // - Thread cards hide the execution environment badge by default (both desktop and mobile);
 //   users who want it can still enable Environment in Settings -> Appearance -> Thread cards.
-// - Mobile thread rows use a three-tier visual hierarchy instead of muting read active rows
-//   into grey or fading entire working cards: attention rows (unread Done, woke, input/action/
-//   request, failed/limited) stay 100% foreground + semibold, read ready rows stay legible at
-//   88% foreground + medium, and working/preparing/waiting rows step back only the title (62%)
-//   and project icon (72%) while keeping the running status badge at 100% opacity.
+// - Mobile keeps metadata above the title and status badges at full opacity.
 export const sidebarLookOverlays = [
   'apps/web/src/components/sidebar/RubatoThreadUndoNotice.tsx',
 ];
@@ -161,14 +157,20 @@ export const sidebarLookEdits = {
   'packages/client-runtime/src/threadRowLayout.ts': [
     [
       [
+        '  top: ["projectIcon", "title:wrap", "time"],',
+        '  middle: [],',
         '  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],',
         '  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],',
+        '  keep: ["middle", "bottom"],',
         '',
       ].join('\n'),
       [
-        '  // Rubato: hide the execution environment badge on mobile thread cards by default (sidebar-look-edits.mjs).',
-        '  bottom: ["spacer", "pullRequest", "agents"],',
-        '  hidden: ["environment:wide", "projectName", "branch:wide", "terminals", "subagents", "issues"],',
+        '  // Rubato: project and trailing model/status, then a full-width title. Saved layouts win.',
+        '  top: ["projectIcon", "projectName", "spacer", "pullRequest", "agents", "time"],',
+        '  middle: ["title:truncate"],',
+        '  bottom: [],',
+        '  hidden: ["environment:wide", "branch:wide", "terminals", "subagents", "issues"],',
+        '  keep: [],',
         '',
       ].join('\n'),
       'replace',
@@ -178,9 +180,8 @@ export const sidebarLookEdits = {
     [
       'const FADED_CARD_STYLE = { opacity: 0.55 } as const;\n',
       [
-        '// Rubato: three-tier mobile thread hierarchy (sidebar-look-edits.mjs).',
+        '// Rubato: keep mobile thread titles legible (sidebar-look-edits.mjs).',
         'const READ_TITLE_ALPHA = 0.88;',
-        'const WORKING_TITLE_ALPHA = 0.62;',
         'const WORKING_PROJECT_ICON_OPACITY = 0.72;',
         '',
       ].join('\n'),
@@ -212,8 +213,7 @@ export const sidebarLookEdits = {
         '',
       ].join('\n'),
       [
-        '  // Rubato: three-tier mobile thread hierarchy (sidebar-look-edits.mjs):',
-        '  // attention (100% semibold), read active (88% medium), working (62% regular, vivid badge).',
+        '  // Attention stays bright; read and working titles stay legible above muted metadata.',
         '  const readActiveTitle =',
         '    status === "ready" &&',
         '    recede &&',
@@ -231,7 +231,7 @@ export const sidebarLookEdits = {
         '          color: flattenThemeColor(',
         '            themeColorWithAlpha(',
         '              theme[titleForegroundToken],',
-        '              workingTitle ? WORKING_TITLE_ALPHA : READ_TITLE_ALPHA,',
+        '              READ_TITLE_ALPHA,',
         '            ),',
         '            theme[titleSurfaceToken],',
         '          ),',
@@ -239,11 +239,7 @@ export const sidebarLookEdits = {
         '  const titleColor = selected',
         '    ? selectedThreadRowColors.foregroundClassName',
         '    : rowAppearance.foregroundClassName;',
-        '  const titleWeightClassName = !recede',
-        '    ? "font-t3-semibold"',
-        '    : !fadeCard',
-        '      ? "font-t3-medium"',
-        '      : undefined;',
+        '  const titleWeightClassName = !recede || !grouped ? "font-t3-semibold" : "font-t3-medium";',
         '  const rowItemContent: ThreadRowItemContent = {',
         '    environmentId: thread.environmentId,',
         '    title: thread.title,',

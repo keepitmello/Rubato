@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { workingAgentsBySession, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
 
-import { companionIconSvg, withCompanionWork, workingInspection, workingRowKeys } from "./workingAgentsModel";
+import { companionIconSvg, withCompanionWork, workingInspection, workingFilterCount } from "./workingAgentsModel";
 
 const thread = (key: string) => ({ type: "list-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
-const open = { enabled: true, expanded: true };
 
 it("replaces the member rows only while its selected agent is working, including imported companion leads", () => {
   const node = { lifecycle: "live", turnOpen: true, model: null, task: null, narration: null, pendingTool: null };
@@ -19,13 +18,6 @@ it("replaces the member rows only while its selected agent is working, including
   expect(workingMember(roster(true), null)).toBeUndefined();
   expect(workingMember(roster(true), open.agentId)?.children?.map((child) => child.id)).toEqual(["st_child"]);
   expect(workingMember(roster(false), open.agentId)).toBeUndefined();
-});
-
-describe("workingRowKeys", () => {
-  it("is the thread rows under Working's header and no others", () => {
-    const items = [thread("ready"), shelf("list-working-shelf"), thread("w1"), thread("w2"), shelf("list-settled-shelf"), thread("s")];
-    expect([...workingRowKeys(items)]).toEqual(["w1", "w2"]);
-  });
 });
 
 it("drills through ordinary and companion agents and returns one level when a grandchild finishes", () => {
@@ -46,36 +38,24 @@ it("drills through ordinary and companion agents and returns one level when a gr
 });
 
 describe("withCompanionWork", () => {
-  it("ends an open Working with the companions' leads and counts them in its header", () => {
-    const items = [thread("ready"), shelf("list-working-shelf", 2), thread("w1"), thread("w2"), shelf("list-settled-shelf")];
-    const out = withCompanionWork(items, 3, open);
-    expect(out.map((item) => item.key)).toEqual([
-      "ready", "list-working-shelf", "w1", "w2", "rubato-companion-work", "list-settled-shelf",
-    ]);
-    expect(out[1]).toMatchObject({ count: 5 });
+  it("counts active companion leads even while their owner is collapsed, not idle history", () => {
+    expect(workingFilterCount(2, [{ leads: [{}, {}], idleCount: 1 }, { leads: [{}], idleCount: 1 }])).toBe(3);
+    expect(withCompanionWork([], 1)).toEqual([{ type: "rubato-companion-work", key: "rubato-companion-work" }]);
   });
 
-  it("only counts them while Working is folded", () => {
-    const items = [shelf("list-working-shelf", 1), shelf("list-settled-shelf")];
-    const out = withCompanionWork(items, 2, { enabled: true, expanded: false });
-    expect(out.map((item) => item.key)).toEqual(["list-working-shelf", "list-settled-shelf"]);
-    expect(out[0]).toMatchObject({ count: 3 });
-  });
-
-  it("opens Working for them where it would sit when no thread of the person's own works", () => {
+  it("inserts the companion block before parked work without a Working header", () => {
     const items = [thread("ready"), shelf("list-snoozed-shelf"), thread("z"), shelf("list-settled-shelf")];
-    expect(withCompanionWork(items, 1, open).map((item) => item.key)).toEqual([
-      "ready", "list-working-shelf", "rubato-companion-work", "list-snoozed-shelf", "z", "list-settled-shelf",
+    expect(withCompanionWork(items, 1).map((item) => item.key)).toEqual([
+      "ready", "rubato-companion-work", "list-snoozed-shelf", "z", "list-settled-shelf",
     ]);
-    expect(withCompanionWork([thread("ready")], 1, open).map((item) => item.key)).toEqual([
-      "ready", "list-working-shelf", "rubato-companion-work",
+    expect(withCompanionWork([thread("ready")], 1).map((item) => item.key)).toEqual([
+      "ready", "rubato-companion-work",
     ]);
   });
 
-  it("leaves the list alone without leads or with the shelf turned off", () => {
+  it("leaves the list alone without leads", () => {
     const items = [thread("ready")];
-    expect(withCompanionWork(items, 0, open)).toBe(items);
-    expect(withCompanionWork(items, 2, { enabled: false, expanded: true })).toBe(items);
+    expect(withCompanionWork(items, 0)).toBe(items);
   });
 });
 
