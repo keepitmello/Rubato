@@ -9,6 +9,7 @@ import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { PRODUCT_MODEL_ORDER } from "../model-picker/product-model-catalog.mjs";
 import { runtimeFactoriesFeature } from "../runtime-factories/feature.mjs";
+import { feature as mediaTools } from "../media-tools/patches.mjs";
 import { compactionFeature } from "./feature.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +30,7 @@ delete process.env.RUBATO_CONTEXT_MODE;
 const staged = await stagePiRuntime({
   sourceRoot,
   outputRoot: join(scratch, "stage"),
-  features: [runtimeFactoriesFeature, compactionFeature],
+  features: [runtimeFactoriesFeature, mediaTools, compactionFeature],
 });
 const runtime = resolvePiRuntime({ root: staged.root });
 const sdk = await import(pathToFileURL(runtime.sdkEntry));
@@ -375,4 +376,63 @@ test("1M Claude: the server trigger is window - output reserve - margin, not 65%
   assert.deepEqual(trigger, { type: "input_tokens", value: line });
   assert.equal(line, claude.contextWindow - contextBudget.outputReserveTokens(claude) - contextBudget.safetyMarginTokens(claude));
   assert.notEqual(trigger.value, 650_000);
+});
+
+test("split-turn retries keep the request options and bound both excerpts after repeated tool calls", async () => {
+  const user = { role: "user", content: "first" + "x".repeat(30_000) + "last", timestamp: 1 };
+  const preparation = {
+    firstKeptEntryId: "kept", messagesToSummarize: [user], turnPrefixMessages: [user], isSplitTurn: true,
+    tokensBefore: 20_000, fileOps: { read: new Set(), written: new Set(), edited: new Set() },
+  };
+  const calls = [];
+  const stream = (_model, _context, options) => {
+    calls.push(options);
+    return complete({ ...assistant(), stopReason: "toolUse", content: [{ type: "toolCall", name: "read" }] });
+  };
+  const result = await stockCompaction.compact(preparation, { maxTokens: 1000 }, "fixture", {}, undefined,
+    undefined, undefined, stream, undefined, undefined, undefined, "summary-route");
+  assert.equal(calls.length, 4);
+  for (const options of calls) {
+    assert.equal(options.apiKey, "fixture");
+    assert.equal(options.sessionId, "summary-route");
+    assert.equal(options.cacheRetention, "none");
+  }
+  assert.match(result.summary, /<conversation-excerpt>.*first.*last.*<\/conversation-excerpt>/s);
+  assert.match(result.summary, /<turn-prefix-excerpt>.*first.*last.*<\/turn-prefix-excerpt>/s);
+  assert.ok(result.summary.length < 7000);
+});
+
+test("indexed compaction deltas replay the summary, drop earlier thinking and charge one iteration", async () => {
+  const { stream } = anthropicMessages;
+  const model = {
+    ...FABLE, api: "anthropic-messages",
+    baseUrl: "https://api.anthropic.com", input: ["text"], contextWindow: 1_000_000, maxTokens: 32_000,
+    cost: { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 },
+  };
+  const iterations = [{ type: "compaction", input_tokens: 3, output_tokens: 4 }];
+  const events = [
+    { type: "message_start", message: { id: "m1", model: model.id, usage: { input_tokens: 8, iterations } } },
+    { type: "content_block_start", index: 2, content_block: { type: "thinking", thinking: "old", signature: "sig" } },
+    { type: "content_block_stop", index: 2 },
+    { type: "content_block_start", index: 5, content_block: { type: "compaction", content: null } },
+    { type: "content_block_start", index: 8, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 5, delta: { type: "compaction_delta", content: "summary" } },
+    { type: "content_block_stop", index: 5 },
+    { type: "content_block_delta", index: 8, delta: { type: "text_delta", text: "ok" } },
+    { type: "content_block_stop", index: 8 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2, iterations } },
+    { type: "message_stop" },
+  ];
+  const sse = events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+  const client = { beta: { messages: { create: () => ({ asResponse: async () =>
+    sseResponse(sse) }) } } };
+  const user = { role: "user", content: "hello", timestamp: 1 };
+  const reply = await stream(model, { messages: [user] }, { client }).result();
+  assert.equal(reply.stopReason, "stop", reply.errorMessage);
+  assert.equal(reply.usage.cost.total, 17);
+  assert.equal(reply.usage.compaction.input, 3);
+  assert.deepEqual(reply.content[1].raw, { type: "compaction", content: "summary" });
+  let payload;
+  await stream(model, { messages: [user, reply, user] }, { client, onPayload: (body) => { payload = body; } }).result();
+  assert.deepEqual(payload.messages.find((message) => message.role === "assistant").content.map((block) => block.type), ["compaction", "text"]);
 });

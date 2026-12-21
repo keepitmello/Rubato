@@ -41,36 +41,32 @@ function patchAgentSessionRuntime(source) {
   next = replaceOnce(
     next,
     `    /** Tracks pending follow-up messages for UI display. Removed when delivered. */
-    _followUpMessages = [];
-    /** Messages queued to be included with the next user prompt as context ("asides"). */`,
+    _followUpMessages = [];`,
     `    /** Tracks pending follow-up messages for UI display. Removed when delivered. */
     _followUpMessages = [];
-    _inputLifecycle = new InputLifecycle();
-    /** Messages queued to be included with the next user prompt as context ("asides"). */`,
+    _inputLifecycle = new InputLifecycle();`,
     "session-state",
   );
   next = replaceOnce(
     next,
     `            const messageText = contentText(event.message.content, "");
-            if (messageText) {
-                // Check steering queue first
-                const steeringIndex = this._steeringMessages.indexOf(messageText);
-                if (steeringIndex !== -1) {
-                    this._steeringMessages.splice(steeringIndex, 1);
+            // Check steering queue first
+            const steeringIndex = this._steeringMessages.indexOf(messageText);
+            if (steeringIndex !== -1) {
+                this._steeringMessages.splice(steeringIndex, 1);
+                this._emitQueueUpdate();
+            }
+            else {
+                // Check follow-up queue
+                const followUpIndex = this._followUpMessages.indexOf(messageText);
+                if (followUpIndex !== -1) {
+                    this._followUpMessages.splice(followUpIndex, 1);
                     this._emitQueueUpdate();
-                }
-                else {
-                    // Check follow-up queue
-                    const followUpIndex = this._followUpMessages.indexOf(messageText);
-                    if (followUpIndex !== -1) {
-                        this._followUpMessages.splice(followUpIndex, 1);
-                        this._emitQueueUpdate();
-                    }
                 }
             }`,
     `            const queuedInput = this._inputLifecycle.takeQueuedMessage(event.message);
-            const messageText = queuedInput?.text ?? contentText(event.message.content, "");
-            if (messageText) {
+            if (queuedInput || !this._inputLifecycle.getMessageRecord(event.message)) {
+                const messageText = queuedInput?.text ?? contentText(event.message.content, "");
                 const queue = queuedInput?.delivery === "followUp" ? this._followUpMessages : this._steeringMessages;
                 const queuedIndex = queue.indexOf(messageText);
                 if (queuedIndex !== -1) {
@@ -88,48 +84,20 @@ function patchAgentSessionRuntime(source) {
             }`,
     "queue-consume-identity",
   );
-  next = replaceOnce(
-    next,
-    // 1.0 removed upstream's preflight try/catch (RPC now reports a thrown
-    // prompt itself), so the "rejected" disposition needs its own try. It spans
-    // the whole body; \`inputStarted\` keeps run-time failures after "started"
-    // from being reported as rejections, exactly like the old preflight scope.
-    `    async prompt(text, options) {
-        if (this._isEmittingAgentSettled) {
-            this._deferredSettledActions.push(async () => await this.prompt(text, options));
-            return;
-        }
-        const expandPromptTemplates = options?.expandPromptTemplates ?? true;
-        const preflightResult = options?.preflightResult;
-`,
-    `    async prompt(text, options) {
-        if (this._isEmittingAgentSettled) {
-            this._deferredSettledActions.push(async () => await this.prompt(text, options));
-            return;
-        }
-        const expandPromptTemplates = options?.expandPromptTemplates ?? true;
-        const preflightResult = options?.preflightResult;
-        let inputId;
-        let inputStarted = false;
+  // Keep correlation local to each prompt: two preflights may overlap, and either can
+  // lose the race to start a run. settle() ignores inputs already started or queued.
+  next = replaceOnce(next, "        this._promptPreflightCount++;", `        let inputId;
         try {
-`,
-    "prompt-input-id",
-  );
+        this._promptPreflightCount++;`, "prompt-input-id");
+  next = replaceOnce(next, "prepared = await this._preparePrompt(text, options);",
+    "prepared = await this._preparePrompt(text, options, (id) => { inputId = id; });", "admit-input");
+  next = replaceOnce(next, "async _preparePrompt(text, options) {",
+    "async _preparePrompt(text, options, admit) {", "prepare-input");
   next = replaceOnce(
     next,
-    `        const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined);
-        if (!processedInput) {
-            preflightResult?.("handled");
-            return;
-        }
-        const { text: currentText, images: currentImages } = processedInput;`,
+    `        const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined);`,
     `        const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined, options?.rubatoAppText, options?.rubatoAppMessageId, options?.rubatoOrigin);
-        if (!processedInput) {
-            preflightResult?.("handled");
-            return;
-        }
-        const { text: currentText, images: currentImages } = processedInput;
-        inputId = processedInput.inputId;`,
+        admit(processedInput?.inputId);`,
     "prompt-input-id-binding",
   );
   // 0.86 moved the `input` emission into the shared `_runInputHandlers` helper that both
@@ -222,69 +190,63 @@ function patchAgentSessionRuntime(source) {
     }`,
     "queue-user-input-lifecycle",
   );
-  next = replaceOnce(
-    next,
-    `            if (options.streamingBehavior === "followUp") {
-                await this._queueFollowUp(expandedText, currentImages);
-            }
-            else {
-                await this._queueSteer(expandedText, currentImages);
-            }
-            preflightResult?.("queued");`,
-    `            let disposition = "queued";
-            if (options.streamingBehavior === "followUp") {
-                await this._queueFollowUp(expandedText, currentImages, inputId);
-            }
-            else {
-                if ((await this._queueSteer(expandedText, currentImages, inputId)) === "started") {
-                    disposition = "started";
-                }
-            }
-            await this._emitInputDisposition(inputId, disposition);
-            preflightResult?.(disposition);`,
-    "prompt-queued",
-  );
-  next = replaceOnce(
-    next,
-    `        messages.push({
-            role: "user",
-            content: userContent,
-            timestamp: Date.now(),
-        });`,
-    `        const userMessage = {
-            role: "user",
-            content: userContent,
-            timestamp: Date.now(),
-        };
-        this._inputLifecycle.bindMessage(inputId, userMessage, {
-            delivery: "submit",
-            text: expandedText,
-            images: currentImages,
-        });
-        messages.push(userMessage);`,
-    "prompt-message-identity",
-  );
-  // 0.86 renders the system prompt from options instead of assigning
-  // `agent.state.systemPrompt`, so the old tail anchor is gone; the disposition
-  // still belongs at the point where the prompt is definitely about to run.
-  next = replaceOnce(
-    next,
-    `        preflightResult?.("started");
-        await this._runAgentPrompt(messages);
-    }`,
-    `        await this._emitInputDisposition(inputId, "started");
-        inputStarted = true;
-        preflightResult?.("started");
-        await this._runAgentPrompt(messages);
+  for (const indent of [16, 12]) {
+    const line = " ".repeat(indent) + "await this._queuePrompt(prepared.text, prepared.images, options);";
+    next = replaceOnce(next, "\n" + line, "\n" + line.replace("options);", "options, inputId);"), "queue-prompt-" + indent);
+  }
+  next = replaceOnce(next, "async _queuePrompt(text, images, options) {",
+    "async _queuePrompt(text, images, options, inputId) {", "queue-prompt-id");
+  next = replaceOnce(next,
+    `        if (options.streamingBehavior === "followUp") {
+            await this._queueFollowUp(text, images);
+        }
+        else {
+            await this._queueSteer(text, images);
+        }
+        options.preflightResult?.("queued");`,
+    `        let disposition = "queued";
+        if (options.streamingBehavior === "followUp") {
+            await this._queueFollowUp(text, images, inputId);
+        }
+        else if ((await this._queueSteer(text, images, inputId)) === "started") {
+            disposition = "started";
+        }
+        await this._emitInputDisposition(inputId, disposition);
+        options.preflightResult?.(disposition);`, "prompt-queued");
+  // Pass the id outside trigger: pi spreads trigger into the public before_agent_start event.
+  next = replaceOnce(next,
+    `        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));`,
+    `        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"), inputId);
         }
         catch (error) {
-            if (!inputStarted)
-                await this._emitInputDisposition(inputId, "rejected");
+            await this._emitInputDisposition(inputId, "rejected");
             throw error;
-        }
-    }`,
-    "prompt-started",
-  );
+        }`, "prompt-started");
+  next = replaceOnce(next, "async _startRun(trigger, onStarted) {",
+    "async _startRun(trigger, onStarted, inputId) {", "run-input-id");
+  next = replaceOnce(next, "messages = await this._prepareRun(trigger);",
+    `messages = await this._prepareRun(trigger, inputId);
+            if (inputId !== undefined)
+                await this._emitInputDisposition(inputId, "started");`, "run-started");
+  next = replaceOnce(next, "async _prepareRun(trigger) {",
+    "async _prepareRun(trigger, inputId) {", "prepare-run-input-id");
+  next = replaceOnce(next,
+    `            messages.push({
+                role: "user",
+                content: [{ type: "text", text }, ...normalized.images],
+                timestamp: Date.now(),
+            });`,
+    `            const userMessage = {
+                role: "user",
+                content: [{ type: "text", text }, ...normalized.images],
+                timestamp: Date.now(),
+            };
+            this._inputLifecycle.bindMessage(inputId, userMessage, {
+                delivery: "submit",
+                text: trigger.prompt,
+                images: trigger.images,
+            });
+            messages.push(userMessage);`, "prompt-message-identity");
   next = replaceOnce(
     next,
     `    /**
@@ -312,11 +274,10 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        this.agent.steer({
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        });
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
+        this.agent.steer(message);
     }`,
     `    async _queueSteer(text, images, inputId) {
         this._steeringMessages.push(text);
@@ -325,11 +286,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "steer",
             text,
@@ -349,7 +308,10 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        this.agent.followUp({ role: "user", content, timestamp: Date.now() });
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
+        this.agent.followUp(message);
     }`,
     `    async _queueFollowUp(text, images, inputId) {
         this._followUpMessages.push(text);
@@ -358,11 +320,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "followUp",
             text,
@@ -480,8 +440,8 @@ function patchExtensionIndexTypes(source) {
   unpatched(source, "InputDispositionEvent", "extension-index-types");
   return replaceOnce(
     source,
-    "InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingsManager",
-    "InlineExtension, InputDispositionEvent, InputEvent, InputEventResult, InputSource, KeybindingsManager",
+    "InlineExtension, InputEvent, InputEventResult, InputSource",
+    "InlineExtension, InputDispositionEvent, InputEvent, InputEventResult, InputSource",
     "extension-index-export",
   );
 }
@@ -490,8 +450,8 @@ function patchPublicIndexTypes(source) {
   unpatched(source, "InputDispositionEvent", "public-index-types");
   return replaceOnce(
     source,
-    "InlineExtension, InputEvent, InputEventResult, InputSource, KeybindingsManager",
-    "InlineExtension, InputDispositionEvent, InputEvent, InputEventResult, InputSource, KeybindingsManager",
+    "InlineExtension, InputEvent, InputEventResult, InputSource",
+    "InlineExtension, InputDispositionEvent, InputEvent, InputEventResult, InputSource",
     "public-index-export",
   );
 }
@@ -506,11 +466,11 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
-  patch("dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchExtensionTypes),
-  patch("dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchRunnerRuntime),
-  patch("dist/core/extensions/runner.d.ts", "6aef77e094e73abd7e508850e45c58e244ab2d5db6c4f6278d8652ea9ded2bb1", patchRunnerTypes),
-  patch("dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionIndexTypes),
-  patch("dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchPublicIndexTypes),
-  patch("dist/modes/rpc/rpc-mode.js", "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db", patchRpcRuntime),
+  patch("dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionRuntime),
+  patch("dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchExtensionTypes),
+  patch("dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", patchRunnerRuntime),
+  patch("dist/core/extensions/runner.d.ts", "70d49293940ade7d2f4372279fd9844a069eab0c4bc95461a88e57068f82fef9", patchRunnerTypes),
+  patch("dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionIndexTypes),
+  patch("dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchPublicIndexTypes),
+  patch("dist/modes/rpc/rpc-mode.js", "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e", patchRpcRuntime),
 ]);

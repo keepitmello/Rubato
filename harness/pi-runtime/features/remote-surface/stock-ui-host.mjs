@@ -31,12 +31,13 @@ export function bindStockUiHost(mode, ui, options = {}) {
     pending = undefined;
     emit?.('interactive.ui.dismiss', { requestId: request.data.requestId });
   };
+  const topDialog = () => mode.extensionDialogs.at(-1)?.component;
   const cancel = () => {
     const request = pending;
     if (!request) return;
     // Use the real dialog callback so its promise, timeout and abort listener
     // are settled through the same path as terminal Escape.
-    if (mode[request.slot] === request.component) request.component.onCancelCallback();
+    if (topDialog() === request.component) request.component.onCancelCallback();
     dismiss(request);
   };
   const port = {
@@ -58,13 +59,13 @@ export function bindStockUiHost(mode, ui, options = {}) {
     abortUserBash() { assertActive(); return session.abortBash(); },
     get uiRequest() {
       assertActive();
-      if (pending && mode[pending.slot] !== pending.component) dismiss(pending);
+      if (pending && topDialog() !== pending.component) dismiss(pending);
       return pending ? structuredClone(pending.data) : undefined;
     },
     respond(requestId, value) {
       assertActive();
       const request = pending;
-      if (!request || request.data.requestId !== requestId || mode[request.slot] !== request.component) return false;
+      if (!request || request.data.requestId !== requestId || topDialog() !== request.component) return false;
       const { kind, options } = request.data;
       if (value !== undefined && value !== null) {
         if (kind === 'confirm' ? typeof value !== 'boolean' : typeof value !== 'string') return false;
@@ -95,15 +96,15 @@ export function bindStockUiHost(mode, ui, options = {}) {
         ui[kind] = (...args) => {
           assertActive();
           cancel();
+          const previous = topDialog();
           const result = original(...args);
-          const slot = kind === 'input' ? 'extensionInput' : 'extensionSelector';
-          const component = mode[slot];
+          const component = topDialog();
           // Pre-aborted requests create no dialog and must not be advertised.
-          if (!component) return result;
+          if (!component || component === previous) return result;
           const data = { requestId: randomUUID(), kind, title: args[0],
             ...(kind === 'select' ? { options: [...args[1]] }
               : kind === 'confirm' ? { message: args[1] } : { placeholder: args[1] }) };
-          const request = { data, slot, component };
+          const request = { data, component };
           pending = request;
           emit('interactive.ui.request', structuredClone(data));
           return Promise.resolve(result).finally(() => dismiss(request));

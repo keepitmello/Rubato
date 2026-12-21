@@ -16,8 +16,8 @@ function replaceOnce(source, before, after, label) {
 export function patchOverflow(source) {
   let next = replaceOnce(
     source,
-    "    /token limit exceeded/i, // Generic fallback\n];",
-    "    /token limit exceeded/i, // Generic fallback\n    /conversation is too long/i, // ChatGPT / Codex backend\n    /please try a shorter message/i, // ChatGPT / Codex backend\n    /requested context length is too (?:large|long)/i, // ChatGPT / Codex backend\n];",
+    "    /token limit exceeded/i, // Generic fallback",
+    "    /token limit exceeded/i, // Generic fallback\n    /conversation is too long/i, // ChatGPT / Codex backend\n    /please try a shorter message/i, // ChatGPT / Codex backend\n    /requested context length is too (?:large|long)/i, // ChatGPT / Codex backend",
     "overflow-codex-patterns",
   );
   return replaceOnce(
@@ -178,13 +178,13 @@ function patch(id, packageName, path, preimageSha256, apply) {
 }
 
 export const patches = Object.freeze([
-  patch("overflow", PI_AI, "dist/utils/overflow.js", "85570a78e9ba3e0322fe1b3f14c991b6a439b1d3eb89af306e2e7e9ade3d53b4", patchOverflow),
-  patch("google-input-guard", PI_AI, "dist/api/google-shared.js", "0254007d8b7f0ebeb2b00f6a940041012c45220369f604f999c8e7019d36972a", patchGoogleSharedInputGuard),
-  patch("prompt-cache-ttl", PI_AI, "dist/api/openai-responses.js", "8a294f760ea70459c6d41c83878a8d0cda5dd4780c46b490c85e0d3495471e3e", patchPromptCacheTtl),
-  patch("estimate-provider-native", PI_AI, "dist/utils/estimate.js", "ad08d86f790f6113d82610d9b0d5007eb8ebd27245409cc7262aed0b43613ced", patchEstimateProviderNative),
-  patch("auth-storage", AGENT, "dist/core/auth-storage.js", "0b45029901579032b19273a1427f63b622df8e1aaf9ea185eb932c0d4898998c", patchAuthStorage),
+  patch("overflow", PI_AI, "dist/utils/overflow.js", "5c83a55c8ab1c9a8234f8be07a5d2c686df6f4245115937b4352a088e5eac789", patchOverflow),
+  patch("google-input-guard", PI_AI, "dist/api/google-shared.js", "0d621e846d7a06ae2079ce0627591083111e7c6b0d6610d4f9d1271d6af68a08", patchGoogleSharedInputGuard),
+  patch("prompt-cache-ttl", PI_AI, "dist/api/openai-responses.js", "14abe6fe44bc6b40268c44c6d7372ae46bb23662db95be8b28d3d0cb905636dd", patchPromptCacheTtl),
+  patch("estimate-provider-native", PI_AI, "dist/utils/estimate.js", "b5b606011ab0dce2a5db309dd812c9b8ddd0bbcbc9416de699fb9cd087cc84d6", patchEstimateProviderNative),
+  patch("auth-storage", AGENT, "dist/core/auth-storage.js", "6c6f5ea4f2ed7e4aa8320258a5de52059df276fea1e50ed51a807b3dd3bfd412", patchAuthStorage),
   patch("tool-descriptions", AGENT, "dist/core/tools/tool-definition-wrapper.js", "02fe785c52294d14216605d40d5592ac2accd1a3125891523e2a6c87feb5810c", patchToolDescriptions),
-  patch("agent-session-tool-descriptions", AGENT, "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionToolDescriptions),
+  patch("agent-session-tool-descriptions", AGENT, "dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionToolDescriptions),
 ]);
 
 export const files = Object.freeze([

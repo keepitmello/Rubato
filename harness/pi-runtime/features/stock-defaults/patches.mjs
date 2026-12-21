@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { PI_VERSION as VERSION } from "../../pi-version.mjs";
 
 // pi 0.99–1.0 changed defaults the user froze on 2026-10-03 (intent pi-1-0-upgrade,
-// "TUI 모드·테마는 지금 동작 유지, 내장 codemode·tool-search·mcp 끔, 설치 텔레메트리 끔").
+// "TUI 모드·테마는 지금 동작 유지, 내장 codemode·tool-search·mcp 끔").
 // These patches put the engine defaults back without writing any profile setting, so an
 // explicit user setting still wins over each of them.
 //
@@ -16,8 +16,8 @@ import { PI_VERSION as VERSION } from "../../pi-version.mjs";
 // - Theme: 0.99 resolves an unset theme to `system` and recoloured the built-in dark/light.
 //   An unset theme resolves to dark or light from the terminal again, and dark/light carry
 //   the 0.86.1 palettes (theme-*-0.86.1.json, plus the `appearance` field 0.99 reads).
-// - Install telemetry: `enableInstallTelemetry` unset meant on. Unset now means off;
-//   `PI_TELEMETRY` and an explicit setting still decide.
+// - Google AI Ultra: Rubato does not offer this subscription login, even with a saved custom
+//   provider of the same id. Other Google providers and their API-key flows are unaffected.
 
 const PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 export const BUILTINS_OFF_BY_DEFAULT = Object.freeze(["codemode", "tool-search", "mcp"]);
@@ -32,8 +32,8 @@ function replaceOnce(source, before, after, label) {
   return source.slice(0, first) + after + source.slice(first + before.length);
 }
 
-function patch(id, path, preimageSha256, apply) {
-  return Object.freeze({ id: `stock-defaults:${id}`, packageName: PACKAGE_NAME, version: VERSION, path, preimageSha256, apply });
+function patch(id, path, preimageSha256, apply, packageName = PACKAGE_NAME) {
+  return Object.freeze({ id: `stock-defaults:${id}`, packageName, version: VERSION, path, preimageSha256, apply });
 }
 
 export function patchBuiltinExtensions(source) {
@@ -54,15 +54,24 @@ export const builtInExtensions = stockBuiltInExtensions.filter((extension) => !R
 }
 
 export function patchSettingsDefaults(source) {
-  let next = replaceOnce(source,
-    `        return this.settings.enableInstallTelemetry ?? true;`,
-    `        return this.settings.enableInstallTelemetry ?? false;`,
-    "telemetry-default");
-  next = replaceOnce(next,
-    `        return this.settings.tuiMode === "regular" ? "regular" : "fullscreen";`,
+  return replaceOnce(source,
+    `        return this.settings.tuiMode === "regular" ? "regular" : SETTINGS_DEFAULTS.tuiMode;`,
     `        return this.settings.tuiMode === "fullscreen" ? "fullscreen" : "regular";`,
     "tui-mode-default");
-  return next;
+}
+
+function patchProviderRegistration(source) {
+  let next = replaceOnce(source,
+    'import { PI_GOOGLE_AI_ULTRA_CLIENT } from "./client-identity.js";\n', '', 'ultra-client');
+  next = replaceOnce(next,
+    '            builtinProviderCatalog.googleAiUltraProvider(PI_GOOGLE_AI_ULTRA_CLIENT),\n', '', 'ultra-login');
+  return replaceOnce(next, '    recomposeProvider(providerId) {',
+    `    recomposeProvider(providerId) {
+        if (providerId === "google-ai-ultra") return undefined;`, 'ultra-config');
+}
+
+function withoutUltraCatalog(source) {
+  return source.split("\n").filter((line) => !line.includes("google-ai-ultra")).join("\n");
 }
 
 export function patchThemeDefault(source) {
@@ -79,11 +88,14 @@ export const replaceTheme = (name) => (source) => {
 };
 
 export const patches = Object.freeze([
+  patch("provider-registration", "dist/core/model-runtime.js", "e1fda34a4e82e1062442b7bda82d8cf7d443cbf4a8a05d5d7a1b7bfa3111f0f5", patchProviderRegistration),
+  patch("provider-defaults", "dist/core/model-resolver.js", "29a0a19172800c82a170d2da04c443ab7819383cb94ad8fd6c9179541c2c147c", withoutUltraCatalog),
+  patch("provider-catalog", "dist/models.generated.js", "99a8509ce260ffa0d7755cc29e3861069d3b282698fbbda6568d39fcb3ac5a04", withoutUltraCatalog, "@earendil-works/pi-ai"),
   patch("builtin-extensions", "dist/extensions/index.js", "ed7f805d46160c30db9be874b2350d0bd01f8b390f94a55ec1d8d4ed9474bf9b", patchBuiltinExtensions),
-  patch("settings-defaults", "dist/core/settings-manager.js", "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391", patchSettingsDefaults),
+  patch("settings-defaults", "dist/core/settings-manager.js", "085b382b0f94c4fcbcdefcd7085edb36821362f8460c80c3127b13cf42aa403c", patchSettingsDefaults),
   patch("theme-default", "dist/modes/interactive/theme/theme-controller.js", "a2eb66dbd859a12bdc5349731704d2fdcea4a3bd60b81091e42b4ea0f465de8e", patchThemeDefault),
-  patch("theme-dark", "dist/modes/interactive/theme/dark.json", "c11a588b714d35300293079b425fb09a3693d4b2d453585d211b08163c648b75", replaceTheme("dark")),
-  patch("theme-light", "dist/modes/interactive/theme/light.json", "f590c51c2bc8b238891efd0e983473ed2e2a6487b6692cc1d4b2845165e703f7", replaceTheme("light")),
+  patch("theme-dark", "dist/modes/interactive/theme/dark.json", "e1f96982f8cb7d2a48eca7db03c9cb282cb1e14a243680cd855638ecd6a251b6", replaceTheme("dark")),
+  patch("theme-light", "dist/modes/interactive/theme/light.json", "2dee6a4be7f765e7fd7728166b7ebf8c29e4ce313f8ec6b38ae50699e3abc2f3", replaceTheme("light")),
 ]);
 
 export const files = Object.freeze([]);

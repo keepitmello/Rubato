@@ -425,7 +425,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     async loadTerminalApi() {
       const context = await load('rubato-features/session-ui/context.mjs');
       const theme = await load(base + 'modes/interactive/theme/theme.js');
-      const { validateThemeJson } = await load(base + 'modes/interactive/theme/theme-json.js');
+      const { validateThemeJson } = await load(base + 'modes/interactive/theme/theme-schema.js');
       theme.setThemeJsonValidator(validateThemeJson);
       const http = await load(base + 'core/http-dispatcher.js');
       return { ...context, ...theme, main, parseArgs, AgentSessionRuntime, createAgentSessionRuntime,

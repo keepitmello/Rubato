@@ -9,8 +9,15 @@ export {
 
 import { admitProductCatalogItems } from "./product-model-catalog.mjs";
 
+// A saved scope may still contain the old model object even when its provider
+// is no longer registered. Neither the scope nor the current-model exception
+// should put the subscription provider back in the selector.
+export function isPickerProviderAllowed(provider) {
+  return provider !== "google-ai-ultra";
+}
+
 export function admitPickerItems(models, currentModel, modelsAreEqual) {
-  return admitProductCatalogItems(models, {
+  return admitProductCatalogItems(models.filter(item => isPickerProviderAllowed(item.provider)), {
     keep: (item) => currentModel != null && modelsAreEqual(currentModel, item.model),
   });
 }

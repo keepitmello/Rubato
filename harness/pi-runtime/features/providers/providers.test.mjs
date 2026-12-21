@@ -11,6 +11,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { CURSOR_GROK_BASE_ID, PRODUCT_MODEL_ORDER } from "../model-picker/product-model-catalog.mjs";
+import { createMessageThreads, MESSAGE_THREADS_BETA } from "../../../rubato-pi/src/anthropic-message-threads.mjs";
 import { providersFeature } from "./patches.mjs";
 
 const PROVIDER_IDS = Object.freeze([
@@ -254,8 +255,9 @@ test("feature stages one stock-bound closure and its default factory builds the 
   assert.equal(staged.receipt.addedFiles.length, providersFeature.files.length);
 });
 
-test("staged Gemini stop mapping treats MALFORMED_RESPONSE as an error instead of throwing", async () => {
+test("stock Gemini 4 uses thinking levels and treats MALFORMED_RESPONSE as an error", async () => {
   const googleShared = await import(pathToFileURL(join(piAiRoot, "dist/api/google-shared.js")).href);
+  assert.equal(googleShared.usesGoogleThinkingLevel({ id: "gemini-4-argon" }), true);
   assert.equal(googleShared.mapStopReason("MALFORMED_RESPONSE"), "error");
   assert.equal(googleShared.mapStopReason("STOP"), "stop");
 });
@@ -387,7 +389,7 @@ test("b.ai guard lets DeepSeek through and leaves other hosts alone", async () =
   assert.equal(loads, allowed.length);
 });
 
-test("actual stock SDK registers all nine and completes a Kiro Anthropic request", async (t) => {
+test("actual stock SDK registers only Rubato providers and completes a Kiro Anthropic request", async (t) => {
   const captured = {};
   const server = http.createServer(async (request, response) => {
     let raw = "";
@@ -942,4 +944,34 @@ test("a system update before a silent reply waits for the next real assistant on
   const wire = payload.messages.filter((message) => !(message.role === "system" && message.content.length === 0 && message.output_config));
   assert.deepEqual(wire.map((message) => message.role), ["user", "user", "system", "assistant", "user"]);
   assert.deepEqual(wire[2].content.map((block) => block.type), ["tool_removal", "tool_addition"]);
+});
+
+test("only Rubato creates Anthropic threads, never for cache warming or when switched off", async () => {
+  const claude = {
+    ...model({ provider: "anthropic", api: "anthropic-messages", id: "local", baseUrl: "https://api.anthropic.com" }),
+    compat: { supportsMessageThreads: true },
+  };
+  const messages = [{ role: "user", content: "hello", timestamp: 1 }];
+  for (const [mode, maxTokens, threaded] of [["off", 64, false], ["on", 1, false], ["on", 64, true]]) {
+    const requests = [];
+    const threads = createMessageThreads({ env: { RUBATO_MESSAGE_THREADS: mode } });
+    const wrapped = threads.wrapFetch(async (_input, init) => {
+      requests.push({ body: JSON.parse(init.body), betas: new Headers(init.headers).get("anthropic-beta")?.split(",") ?? [] });
+      return new Response(textSse("ok"), { headers: { "content-type": "text/event-stream" } });
+    });
+    const before = [];
+    const result = await anthropicMessages.stream(claude, { messages }, {
+      apiKey: "sk-ant-api-test-not-real", sessionId: "thread-owner", maxTokens, maxRetries: 0,
+      fetch: (url, init) => {
+        before.push(JSON.parse(init.body));
+        return wrapped(url, init);
+      },
+    }).result();
+    assert.equal(result.stopReason, "stop", result.errorMessage);
+    assert.equal(before.length, 1);
+    assert.equal(before[0].thread, undefined);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].body.thread, threaded ? { type: "create" } : undefined);
+    assert.equal(requests[0].betas.filter((beta) => beta.trim() === MESSAGE_THREADS_BETA).length, Number(threaded));
+  }
 });

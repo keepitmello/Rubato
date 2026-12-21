@@ -921,3 +921,28 @@ test("a switched-off provider leaves the available list but keeps its auth and i
     process.env.HOME = previousHome;
   }
 });
+
+test("cancellation during a locked OAuth refresh still saves the rotated slot and keeps siblings", async () => {
+  const { refreshStoredOAuthCredential } = await import(pathToFileURL(join(piAiRoot, "dist/auth/resolve.js")).href);
+  const controller = new AbortController();
+  let current = appendLoginSlot(
+    { type: "oauth", access: "first", refresh: "r1", expires: 1 },
+    { type: "oauth", access: "second", refresh: "r2", expires: 1 },
+  );
+  const credentials = { async modify(_id, update, { signal }) {
+    const next = await update(current);
+    signal.throwIfAborted();
+    current = next ?? current;
+    return current;
+  } };
+  const oauth = { async refresh(slot, signal) {
+    assert.equal(slot.refresh, "r2");
+    controller.abort();
+    signal.throwIfAborted();
+    return { ...slot, access: "next", refresh: "r3", expires: 100 };
+  } };
+  const result = await refreshStoredOAuthCredential(credentials, "test", oauth, () => true, controller.signal, "sub");
+  assert.equal(result.refresh, "r3");
+  assert.equal(projectSlot(current, "sub").refresh, "r3");
+  assert.equal(projectSlot(current, "default").refresh, "r1");
+});

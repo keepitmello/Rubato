@@ -97,6 +97,35 @@ function patchAgentSessionRuntime(source) {
         }`,
     "extension-agent-end",
   );
+  // pi reserves a run before before_agent_start. An abort in that gap still has an
+  // agent_end if preparation succeeds; if it fails, the gap event remains the only stop.
+  next = replaceOnce(next,
+    `        this._agentRunAbortRequested = false;
+        let messages;`,
+    `        this._agentRunAbortRequested = false;
+        this._startingRun = {};
+        let messages;`, "startup-reserved");
+  next = replaceOnce(next,
+    `            this._isAgentRunActive = false;
+            this._flushPendingBashMessages();`,
+    `            this._startingRun = undefined;
+            this._abortProvenance.takeStopContinuation();
+            this._isAgentRunActive = false;
+            this._flushPendingBashMessages();`, "startup-failed");
+  next = replaceOnce(next,
+    `        if (event.type === "agent_start" && this._agentRunAbortRequested)
+            this.agent.abort();`,
+    `        if (event.type === "agent_start") {
+            const starting = this._startingRun;
+            this._startingRun = undefined;
+            if (this._agentRunAbortRequested) {
+                if (starting?.source) {
+                    starting.joined = true;
+                    this._abortProvenance.beginAbort(starting.source, { agentActive: true, sessionRunActive: true });
+                }
+                this.agent.abort();
+            }
+        }`, "startup-abort");
   // 0.86 added its own `_agentRunAbortRequested` guard at the same decision points. The
   // patch keeps upstream's guards verbatim and interleaves ours: `takeStopContinuation()`
   // is also armed by a provider-aborted agent_end, which no `abort()` call covers.
@@ -104,9 +133,7 @@ function patchAgentSessionRuntime(source) {
     next,
     `    async _handlePostAgentRun() {
         const message = this._lastAssistantMessage;
-        const toolResults = this._lastAssistantToolResults;
         this._lastAssistantMessage = undefined;
-        this._lastAssistantToolResults = [];
         if (this._agentRunAbortRequested) {
             this._finishCancelledRetry();
             return false;
@@ -132,7 +159,7 @@ function patchAgentSessionRuntime(source) {
             });
             this._retryAttempt = 0;
         }
-        if (await this._checkCompaction(message, true, toolResults)) {
+        if (await this._checkCompaction(message)) {
             return !this._agentRunAbortRequested;
         }
         // The low-level loop drains both queues before agent_end. Messages queued by
@@ -141,9 +168,7 @@ function patchAgentSessionRuntime(source) {
     }`,
     `    async _handlePostAgentRun() {
         const message = this._lastAssistantMessage;
-        const toolResults = this._lastAssistantToolResults;
         this._lastAssistantMessage = undefined;
-        this._lastAssistantToolResults = [];
         // The flag belongs to this post-run decision. Consume it up front so the early
         // returns below cannot leak it into the next run, then re-check it after every
         // await where a fresh abort can land.
@@ -184,7 +209,7 @@ function patchAgentSessionRuntime(source) {
             });
             this._retryAttempt = 0;
         }
-        const compacted = await this._checkCompaction(message, true, toolResults);
+        const compacted = await this._checkCompaction(message);
         if (this._abortProvenance.takeStopContinuation()) {
             return false;
         }
@@ -250,6 +275,8 @@ function patchAgentSessionRuntime(source) {
      * Abort current operation and wait for agent to become idle.
      */
     async abort(source = "user") {
+        const starting = this._startingRun;
+        if (starting && starting.source !== "user") starting.source = source;
         const decision = this._abortProvenance.beginAbort(source, {
             agentActive: this.agent.state.isStreaming,
             sessionRunActive: this._isAgentRunActive,
@@ -276,7 +303,7 @@ function patchAgentSessionRuntime(source) {
         await this.waitForIdle();
         if (decision.emitSessionAbort) {
             try {
-                await this._emitSessionAbort();
+                if (!starting?.joined) await this._emitSessionAbort();
             }
             finally {
                 this._abortProvenance.finishGapAbort();
@@ -332,6 +359,7 @@ function patchAgentSessionTypes(source) {
     willRetry: boolean;
 } | {
     type: "agent_settled";
+    aborted: boolean;
 } | {`,
     `    type: "agent_end";
     messages: AgentMessage[];
@@ -340,6 +368,7 @@ function patchAgentSessionTypes(source) {
     abortSource?: "user" | "system" | "provider";
 } | {
     type: "agent_settled";
+    aborted: boolean;
 } | {
     type: "session_abort";
 } | {`,
@@ -466,10 +495,10 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
-  patch("dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", patchExtensionRunner),
-  patch("dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionTypes),
-  patch("dist/core/extensions/types.d.ts", "abd9e9be0bf21b4c35621fe90b79af75c85b774e8b254b515d699785fda5962a", patchExtensionTypes),
-  patch("dist/core/extensions/index.d.ts", "fe5661c6cd9a948293f0f1d1db5a052dcc60493f6b1f68349a7ab96987b10e40", patchExtensionIndexTypes),
-  patch("dist/index.d.ts", "b254e36846b1dcc64ce1a8ba72e23fb410df4aa4408ba8c23e69e5b3f934e3cc", patchPublicIndexTypes),
+  patch("dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionRuntime),
+  patch("dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", patchExtensionRunner),
+  patch("dist/core/agent-session.d.ts", "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b", patchAgentSessionTypes),
+  patch("dist/core/extensions/types.d.ts", "958b9595c7555235c5714db02291fe18f1c415754077e240aebd55799fd79f29", patchExtensionTypes),
+  patch("dist/core/extensions/index.d.ts", "363657fd6f521b06a5dce8d814f382a489fd8eb3d9d879525c6d9847b1479425", patchExtensionIndexTypes),
+  patch("dist/index.d.ts", "c11e0b9866c25beca811d37691f5c764a98433ed179ced530f6542295bf6ff58", patchPublicIndexTypes),
 ]);

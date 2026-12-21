@@ -22,7 +22,7 @@ const STUBS = {
   'node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js': 'export const runRpcMode = () => {};',
   'node_modules/@earendil-works/pi-coding-agent/dist/migrations.js': 'export const runMigrations = () => {};',
   'node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js': 'export const setThemeJsonValidator = () => {}; export const initTheme = () => {};',
-  'node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme-json.js': 'export const validateThemeJson = () => {};',
+  'node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme-schema.js': 'export const validateThemeJson = () => {};',
   'node_modules/@earendil-works/pi-coding-agent/dist/core/http-dispatcher.js': 'export const applyHttpProxySettings = () => {}; export const configureHttpDispatcher = () => {}; export const releaseScopedHttpDispatcher = () => {};',
 };
 

@@ -1,13 +1,13 @@
 const packageName = "@earendil-works/pi-coding-agent";
 import { PI_VERSION as version } from "../../pi-version.mjs";
 
-// These hashes are the selected stock Pi 0.86.1 files.  Runtime staging refuses
+// These hashes identify the selected stock Pi files.  Runtime staging refuses
 // to apply this feature when a different package build is present.
 const hashes = {
-  "dist/core/agent-session-services.js": "20b7aa4b0657b53fb522ea051df26f72901802e03cc06c89e0a8926388bca601",
+  "dist/core/agent-session-services.js": "da0600af052473518c210f548e6aa3cbb5d193f6f9f7ca5660970b498039dc3b",
   "dist/core/agent-session-services.d.ts": "ab5dac8701f02587db54abc27d119ea44ebd3708f235d5daf8293abd7b2ea71e",
-  "dist/main.js": "060521b0b81f91948d8ded9139e423e5d0c9e6808a45c81750cc30519de4d2db",
-  "dist/main.d.ts": "cf197873ee07f73d5682fe2236e24989714d1f5c1acf8820264e570a5c17dadc",
+  "dist/main.js": "4351b7e992e1b55f41c8bfcdb155d7436b3e12db9cad4d0f5e3f8d022f220c43",
+  "dist/main.d.ts": "d453efb8ec8cd64f53ced057ed3c92b1adbb4505fd6f3b3a5b80570e334b4983",
 };
 
 function once(source, before, after) {
@@ -38,11 +38,13 @@ function extractCliRuntimeFactory(source) {
 `;
   const declaration = `export function createCliRuntimeFactory({ cwd, agentDir, parsed, appMode, startupSettingsManager, extensionFactories = builtInExtensions, options }) {
     const createExtensionFactories = options?.createExtensionFactories;
-${body}    return createRuntime;
+${body}    createRuntime.stopInstallAnnouncements = () => { announcePackageInstalls = false; };
+    return createRuntime;
 }
 
 `;
   let next = source.slice(0, start) + replacement + source.slice(end);
+  next = once(next, "        announcePackageInstalls = false;", "        createRuntime.stopInstallAnnouncements();");
   return once(next, "export async function main(", declaration + "export async function main(");
 }
 

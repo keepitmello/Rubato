@@ -9,8 +9,7 @@ function replaceOnce(sourceText, before, after, label) {
 const EVENT_STREAM_NEEDLE = `    result() {
         return this.finalResultPromise;
     }
-}
-export class AssistantMessageEventStream extends EventStream {`;
+}`;
 
 const EVENT_STREAM_REPLACEMENT = `    result() {
         return this.finalResultPromise;
@@ -38,20 +37,12 @@ const EVENT_STREAM_REPLACEMENT = `    result() {
         }
         return (this.localWorkDepth ?? 0) > 0;
     }
-}
-export class AssistantMessageEventStream extends EventStream {`;
+}`;
 
-const LAZY_NEEDLE = `export function lazyStream(model, setup) {
-    const outer = new AssistantMessageEventStream();
-    setup()
-        .then((inner) => forwardStream(outer, inner))`;
-
-const LAZY_REPLACEMENT = `export function lazyStream(model, setup) {
-    const outer = new AssistantMessageEventStream();
-    setup()
-        .then((inner) => {
+const LAZY_NEEDLE = `        .then((inner) => forwardStream(outer, inner, observer, observeResult))`;
+const LAZY_REPLACEMENT = `        .then((inner) => {
             outer.setLocalWorkDelegate(inner);
-            return forwardStream(outer, inner);
+            return forwardStream(outer, inner, observer, observeResult);
         })`;
 
 export function patchEventStreamLocalWork(sourceText) {
@@ -69,16 +60,16 @@ export function patchLazyLocalWork(sourceText) {
 // 끝난다. 규칙은 `rubato-pi/src/bai-route.mjs` 가 소유한다.
 const LAZY_IMPORT_NEEDLE = `import { AssistantMessageEventStream } from "../utils/event-stream.js";\n`;
 const LAZY_IMPORT_REPLACEMENT = `${LAZY_IMPORT_NEEDLE}import { assertBaiRoute } from "../rubato-features/providers/src/bai-route.mjs";\n`;
-const LAZY_API_NEEDLE = `        stream: (model, context, options) => lazyStream(model, async () => (await load()).stream(model, context, options)),
-        streamSimple: (model, context, options) => lazyStream(model, async () => (await load()).streamSimple(model, context, options)),`;
+const LAZY_API_NEEDLE = `        stream: (model, context, options) => lazyStream(model, async () => (await load()).stream(model, context, options), undefined, options?.signal),
+        streamSimple: (model, context, options) => lazyStream(model, async () => (await load()).streamSimple(model, context, options), undefined, options?.signal),`;
 const LAZY_API_REPLACEMENT = `        stream: (model, context, options) => lazyStream(model, async () => {
             assertBaiRoute(model);
             return (await load()).stream(model, context, options);
-        }),
+        }, undefined, options?.signal),
         streamSimple: (model, context, options) => lazyStream(model, async () => {
             assertBaiRoute(model);
             return (await load()).streamSimple(model, context, options);
-        }),`;
+        }, undefined, options?.signal),`;
 
 export function patchLazyBaiRoute(sourceText) {
   const withImport = replaceOnce(sourceText, LAZY_IMPORT_NEEDLE, LAZY_IMPORT_REPLACEMENT, "lazy-bai-route-import");

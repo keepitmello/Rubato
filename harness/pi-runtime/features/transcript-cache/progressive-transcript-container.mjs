@@ -68,6 +68,7 @@ export class ProgressiveTranscriptContainer extends Container {
     this.hydratedFrom = PENDING_FIRST_PAINT;
     this.cacheableBefore = 0;
     this.childLineCache.clear();
+    this.childLines = undefined;
     super.clear();
   }
 
@@ -78,7 +79,7 @@ export class ProgressiveTranscriptContainer extends Container {
 
   renderRange(from, to, width) {
     const lines = [];
-    const mouseChildren = [];
+    const children = [], parts = [];
     for (let index = from; index < to; index++) {
       const child = this.children[index];
       if (child === undefined) continue;
@@ -93,10 +94,13 @@ export class ProgressiveTranscriptContainer extends Container {
         }
         if (cacheable) this.childLineCache.set(child, childLines);
       }
-      mouseChildren.push({ component: child, height: childLines.length });
+      children.push(child);
+      parts.push(childLines);
       for (const line of childLines) lines.push(line);
     }
-    this.mouseLayout = { width, children: mouseChildren };
+    // The inherited mouse dispatcher needs only the children visible on the last paint.
+    // Warming earlier rows in the background must not change that hit map.
+    if (to === this.children.length) this.childLines = { width, children, parts, lines };
     return lines;
   }
 

@@ -22,6 +22,7 @@ test("supported ids stay out of the foreign disable list", () => {
   assert.ok(foreign.includes("vercel-ai-gateway"));
   assert.ok(foreign.includes("alibaba-token-plan"));
   assert.ok(foreign.includes("openai"));
+  assert.ok(foreign.includes("google-ai-ultra"));
 });
 
 // 카탈로그는 **stock Pi** 에서 읽는다. 예전에는 은퇴한 senpi 포크
@@ -31,7 +32,7 @@ test("supported ids stay out of the foreign disable list", () => {
 const here = dirname(fileURLToPath(import.meta.url));
 const STOCK_CATALOG = join(
   here,
-  "../../../pi-runtime/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/providers/all.js",
+  "../../../pi-runtime/node_modules/@earendil-works/pi-ai/dist/providers/all.js",
 );
 
 test("frozen builtin ids cover every installed stock pi-ai builtin", async (t) => {

@@ -20,7 +20,7 @@ function replaceOnce(source, before, after, label) {
 export function patchVertexServiceAccountJson(source) {
   const next = replaceOnce(
     source,
-    `function createClient(model, project, location, optionsHeaders, env) {
+    `function createClient(model, project, location, optionsHeaders, env, identity, fetch) {
     const googleAuthOptions = buildGoogleAuthOptions(env);
     return new GoogleGenAI({
         vertexai: true,
@@ -28,10 +28,10 @@ export function patchVertexServiceAccountJson(source) {
         location,
         apiVersion: API_VERSION,
         ...(googleAuthOptions ? { googleAuthOptions } : {}),
-        httpOptions: buildHttpOptions(model, optionsHeaders),
+        httpOptions: buildHttpOptions(model, optionsHeaders, identity, fetch),
     });
 }`,
-    `function createClient(model, project, location, optionsHeaders, env) {
+    `function createClient(model, project, location, optionsHeaders, env, identity, fetch) {
     const googleAuthOptions = buildGoogleAuthOptions(env);
     const clientOptions = {
         vertexai: true,
@@ -39,7 +39,7 @@ export function patchVertexServiceAccountJson(source) {
         location,
         apiVersion: API_VERSION,
         ...(googleAuthOptions ? { googleAuthOptions } : {}),
-        httpOptions: buildHttpOptions(model, optionsHeaders),
+        httpOptions: buildHttpOptions(model, optionsHeaders, identity, fetch),
     };
     if (!googleAuthOptions?.credentials)
         return new GoogleGenAI(clientOptions);
@@ -64,39 +64,5 @@ export function patchVertexServiceAccountJson(source) {
         return { credentials: JSON.parse(serviceAccountJson) };
     const keyFilename = getProviderEnvValue("GOOGLE_APPLICATION_CREDENTIALS", env);`,
     "vertex-service-account-json",
-  );
-}
-
-/**
- * Stock only recognizes Gemini 3 ids as thinking-level models, so Gemini 4 falls through to
- * thinking_budget — which gemini-4-argon rejects with HTTP 400 (LOW/MEDIUM/HIGH levels only).
- */
-export function patchGemini4ThinkingLevel(source) {
-  return replaceOnce(
-    source,
-    `    /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||
-`,
-    `    /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||
-        (getGeminiMajorVersion(id) ?? 0) >= 4 ||
-`,
-    "gemini-4-thinking-level",
-  );
-}
-
-/**
- * Gemini 4 ends some turns with finishReason MALFORMED_RESPONSE, a value @google/genai 2.21
- * does not list. Stock's exhaustive switch throws on it mid-stream, so the open text block is
- * never closed and the final usage chunk is lost. Map it like the other error reasons; the
- * Rubato stream decorator decides what an already-written answer becomes.
- */
-export function patchGeminiMalformedResponse(source) {
-  return replaceOnce(
-    source,
-    `        case FinishReason.NO_IMAGE:
-            return "error";`,
-    `        case FinishReason.NO_IMAGE:
-        case "MALFORMED_RESPONSE":
-            return "error";`,
-    "gemini-malformed-response",
   );
 }

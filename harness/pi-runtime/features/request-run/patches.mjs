@@ -89,8 +89,9 @@ function patchAgentSessionRuntime(source) {
     `        this._isAgentRunActive = false;
         this._isEmittingAgentSettled = true;
         try {
-            await this._extensionRunner.emit({ type: "agent_settled" });
-            this._emit({ type: "agent_settled" });
+            const aborted = this._agentRunAbortRequested;
+            await this._extensionRunner.emit({ type: "agent_settled", aborted });
+            this._emit({ type: "agent_settled", aborted });
         }
         finally {
             this._isEmittingAgentSettled = false;
@@ -108,13 +109,14 @@ function patchAgentSessionRuntime(source) {
         }`,
     `        this._isAgentRunActive = false;
         this._isEmittingAgentSettled = true;
+        const aborted = this._agentRunAbortRequested;
         let settleHeld = false;
         try {
             this._requestRunTracker.onAgentSettled();
-            await this._extensionRunner.emit({ type: "agent_settled" });
+            await this._extensionRunner.emit({ type: "agent_settled", aborted });
             if (!this._isAgentRunActive && this._deferredSettledActions.length === 0) {
                 this._settleAnnouncements = (this._settleAnnouncements ?? 0) + 1;
-                this._emit({ type: "agent_settled" });
+                this._emit({ type: "agent_settled", aborted });
             }
             else {
                 settleHeld = true;
@@ -133,7 +135,7 @@ function patchAgentSessionRuntime(source) {
             finally {
                 if (settleHeld && (this._settleAnnouncements ?? 0) === announcedBefore && !this._isAgentRunActive) {
                     this._settleAnnouncements = announcedBefore + 1;
-                    this._emit({ type: "agent_settled" });
+                    this._emit({ type: "agent_settled", aborted });
                 }
                 this._resolveIdleWaitIfIdle();
             }
@@ -167,19 +169,19 @@ function patchAgentSessionRuntime(source) {
   );
   next = replaceOnce(
     next,
-    `        this._inputLifecycle.bindMessage(inputId, userMessage, {
-            delivery: "submit",
-            text: expandedText,
-            images: currentImages,
-        });
-        messages.push(userMessage);`,
-    `        const inputRecord = this._inputLifecycle.bindMessage(inputId, userMessage, {
-            delivery: "submit",
-            text: expandedText,
-            images: currentImages,
-        });
-        this._requestRunTracker.attachRecord(userMessage, inputRecord);
-        messages.push(userMessage);`,
+    `            this._inputLifecycle.bindMessage(inputId, userMessage, {
+                delivery: "submit",
+                text: trigger.prompt,
+                images: trigger.images,
+            });
+            messages.push(userMessage);`,
+    `            const inputRecord = this._inputLifecycle.bindMessage(inputId, userMessage, {
+                delivery: "submit",
+                text: trigger.prompt,
+                images: trigger.images,
+            });
+            this._requestRunTracker.attachRecord(userMessage, inputRecord);
+            messages.push(userMessage);`,
     "submit-record",
   );
   next = replaceOnce(
@@ -191,11 +193,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "steer",
             text,
@@ -210,11 +210,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         const inputRecord = this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "steer",
             text,
@@ -237,11 +235,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "followUp",
             text,
@@ -256,11 +252,9 @@ function patchAgentSessionRuntime(source) {
         if (images) {
             content.push(...images);
         }
-        const message = {
-            role: "user",
-            content,
-            timestamp: Date.now(),
-        };
+        const message = { role: "user", content, timestamp: Date.now() };
+        if (images?.length)
+            this._queuedMessagesWithImages.add(message);
         const inputRecord = this._inputLifecycle.bindMessage(inputId, message, {
             delivery: "followUp",
             text,
@@ -388,12 +382,10 @@ export interface SessionStats {`,
   next = replaceOnce(
     next,
     `    /** Tracks pending follow-up messages for UI display. Removed when delivered. */
-    private _followUpMessages;
-    /** Messages queued to be included with the next user prompt as context ("asides"). */`,
+    private _followUpMessages;`,
     `    /** Tracks pending follow-up messages for UI display. Removed when delivered. */
     private _followUpMessages;
-    private _requestRunTracker;
-    /** Messages queued to be included with the next user prompt as context ("asides"). */`,
+    private _requestRunTracker;`,
     "tracker-field",
   );
   next = replaceOnce(
@@ -470,9 +462,9 @@ export const files = Object.freeze([
 ]);
 
 export const patches = Object.freeze([
-  patch("dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSessionRuntime),
-  patch("dist/core/agent-session.d.ts", "2e50b35a37f9c7149c6297ae554b2d965bd74dbfcb8ccd7be44f13226ce497e7", patchAgentSessionTypes),
-  patch("dist/modes/rpc/rpc-mode.js", "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db", patchRpcRuntime),
+  patch("dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSessionRuntime),
+  patch("dist/core/agent-session.d.ts", "c3827999764710ba9df198ec3de41c1e9224c22ef3213a167659b3bd0a8cc19b", patchAgentSessionTypes),
+  patch("dist/modes/rpc/rpc-mode.js", "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e", patchRpcRuntime),
   patch("dist/modes/rpc/rpc-types.d.ts", "68b6dc2e47a3969c09c961a40d0462473407b6786f3bd02715fa035e816e2af1", patchRpcTypes),
 ]);
 

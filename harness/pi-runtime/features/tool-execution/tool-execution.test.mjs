@@ -65,6 +65,12 @@ async function createFixture(t) {
         terminate: true,
       };
     }));
+    pi.registerTool({
+      ...definition("schema_probe", async (_id, args) => ({ content: [], details: args })),
+      parameters: { type: "object", required: ["value"], properties: {
+        value: { type: "integer", minimum: 1 }, optional: { type: "string" },
+      } },
+    });
     pi.registerTool(definition("fails", async () => {
       throw new Error("fixture exploded");
     }));
@@ -100,7 +106,7 @@ async function createFixture(t) {
     pi.on("tool_call", (event) => {
       events.push(["call", event.toolName, event.input.value]);
       if (event.input.value === "block") return { block: true, reason: "fixture policy" };
-      event.input.value = `${event.input.value}:mutated`;
+      if (event.toolName !== "schema_probe") event.input.value = `${event.input.value}:mutated`;
       return undefined;
     });
     pi.on("tool_result", (event) => {
@@ -142,6 +148,19 @@ async function createFixture(t) {
   session.setActiveToolsByName(["mock", "fails", "slow", "returns_error"]);
   return { session, ExecuteToolError, get api() { return extensionApi; }, calls, events, get activations() { return activations; } };
 }
+
+test("pi-schema coerces a copy before middleware and rejects invalid values before hooks", async (t) => {
+  const fixture = await createFixture(t);
+  fixture.session.setActiveToolsByName(["schema_probe"]);
+  const params = { value: "42", optional: null };
+  const result = await fixture.api.executeTool("schema_probe", params);
+  assert.deepEqual(result.details, { value: 42 });
+  assert.deepEqual(params, { value: "42", optional: null });
+  assert.deepEqual(fixture.events[0], ["call", "schema_probe", 42]);
+  await assert.rejects(fixture.api.executeTool("schema_probe", { value: "0" }),
+    (error) => error instanceof fixture.ExecuteToolError && error.code === "invalid_params" && /value/.test(error.message));
+  assert.equal(fixture.events.length, 2);
+});
 
 test("actual stock SDK executeTool validates, runs hooks, streams updates, and classifies lookup failures", async (t) => {
   const fixture = await createFixture(t);

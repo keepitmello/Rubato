@@ -497,3 +497,16 @@ test("transition_cancelled is recorded only when a pending transition was actual
   cancels=f.c.store.diagnostics().filter(e=>e.event==="transition_cancelled").length;
   assert.equal(cancels,1);
 });
+
+test("a new session checks free space before its journal directory exists", () => {
+  const dirs = [];
+  assertStorageAvailable("sessions/new/log.jsonl", dir => {
+    dirs.push(dir);
+    if (dir !== "sessions") throw Object.assign(new Error(), { code: "ENOENT" });
+    return { bavail: 512, bsize: 1024 * 1024 };
+  });
+  assert.equal(dirs.length, 2);
+  assert.throws(() => assertStorageAvailable("sessions/new/log.jsonl", () => {
+    throw Object.assign(new Error(), { code: "EACCES" });
+  }), { code: "EACCES" });
+});

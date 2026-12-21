@@ -718,6 +718,7 @@ function renderInTerminal(pi, message) {
     chatContainer: { addChild: (child) => added.push(child) },
     session: { extensionRunner: { getMessageRenderer: (type) => pi.renderers.get(type) } },
     getMarkdownThemeWithSettings: () => getMarkdownTheme(),
+    getMarkdownTransformers: () => [],
     outputPad: 1,
     toolOutputExpanded: false,
   };

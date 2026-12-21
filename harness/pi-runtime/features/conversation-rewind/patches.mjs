@@ -86,13 +86,13 @@ export function patchRpcRewind(source) {
                     }
                     if (cut.length > 0)
                         session._refreshFinalizedContext();
-                    void session._runAgentPrompt([]).catch(() => {});
+                    void session._startRun().catch(() => {});
                     return success(id, "continue", { continued: true });
                 }
                 if (last?.role !== "toolResult")
                     return error(id, "continue", "Only a conversation that stops at a tool result can continue without a message");
                 // No message is added: the loop answers the tool results already there.
-                void session._runAgentPrompt([]).catch(() => {});
+                void session._startRun().catch(() => {});
                 return success(id, "continue");
             }
 ${ANCHOR}`, "rpc-command");
@@ -113,8 +113,19 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: VERSION,
     path: "dist/modes/rpc/rpc-mode.js",
-    preimageSha256: "631697cd35928fc827f4a423538c43ff227b8cbf63c2a2f11060616f55eba6db",
+    preimageSha256: "ac22c3fc51f351427a575a703706bc72a191271d736fdd213c55a7e4ca50e20e",
     apply: patchRpcRewind,
+  }),
+  Object.freeze({
+    id: "conversation-rewind:continue",
+    packageName: PACKAGE_NAME,
+    version: VERSION,
+    path: "dist/core/agent-session.js",
+    preimageSha256: "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f",
+    // 1.10 folds _runAgentPrompt into _startRun. Continuation has no new trigger:
+    // reuse the full run lifecycle without injecting a message or consuming nextTurn.
+    apply: (source) => replaceOnce(source, "messages = await this._prepareRun(trigger",
+      "messages = trigger === undefined ? [] : await this._prepareRun(trigger", "resume-existing-history"),
   }),
 ]);
 

@@ -10,15 +10,18 @@ import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test, { after } from "node:test";
 
+import { stagePiRuntime } from "../../stage-runtime.mjs";
+import { feature } from "./patches.mjs";
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
 import { findStepTarget, REWIND_MARK } from "./rewind.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
-const packageDir = resolvePiRuntime({ root: resolve(featureDir, "../..") }).codingAgentDir;
 const scratch = mkdtempSync(join(tmpdir(), "rubato-step-rewind-cache-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("rewinding to a tool step keeps every byte the model saw, whether it continues or takes a message", async () => {
+  const { root } = await stagePiRuntime({ sourceRoot: resolve(featureDir, "../.."), outputRoot: join(scratch, "runtime"), features: [feature] });
+  const packageDir = resolvePiRuntime({ root }).codingAgentDir;
   const { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } =
     await import(pathToFileURL(join(packageDir, "dist/index.js")).href);
   const { AssistantMessageEventStream } = await import(
@@ -78,7 +81,7 @@ test("rewinding to a tool step keeps every byte the model saw, whether it contin
 
   // Continue: the same request again, byte for byte.
   await rewind("c");
-  await session._runAgentPrompt([]);
+  await session._startRun();
   assert.equal(requests.length, 4);
   assert.deepEqual(requests[3], afterStep);
 

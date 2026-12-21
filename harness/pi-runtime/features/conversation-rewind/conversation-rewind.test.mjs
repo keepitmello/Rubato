@@ -27,7 +27,7 @@ test("descriptor is stock-locked, listed on the candidate, and adds the rewind c
   assert.match(patched, /findBeforeTarget\(manager\.getBranch\(\), command\.before\)/);
   assert.match(patched, /case "continue": \{/);
   // A continuation adds nothing to the history: the run answers the tool results there.
-  assert.match(patched, /session\._runAgentPrompt\(\[\]\)/);
+  assert.match(patched, /session\._startRun\(\)/);
   // A restart's resume answers the calls it cut and runs on; a finished run stays finished.
   assert.match(patched, /command\.resume === true/);
   assert.match(patched, /content: \[\{ type: "text", text: RESTART_TOOL_RESULT \}\], isError: true/);

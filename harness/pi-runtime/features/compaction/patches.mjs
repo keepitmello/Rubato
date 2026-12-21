@@ -104,18 +104,33 @@ export function patchCompactionPromptsAndThreshold(source) {
     "    const llmMessages = convertToLlm(model?.provider === \"cursor\"\n        ? currentMessages.map((msg) => msg.role === \"assistant\" && Array.isArray(msg.content)\n            ? { ...msg, content: msg.content.filter((block) => block.type !== \"thinking\") }\n            : msg)\n        : currentMessages);",
     "strip-cursor-thinking",
   );
-  next = replaceOnce(
-    next,
-    "    if (response.content.some((block) => block.type === \"toolCall\")) {\n        throw new Error(\"Summarization attempted to call a tool\");\n    }",
-    "    if (response.content.some((block) => block.type === \"toolCall\")) {\n        const retried = await completeSummarization(model, buildSummarizationContext(promptText), completionOptions, streamFn, retry, callbacks);\n        if (retried.content.some((block) => block.type === \"toolCall\")) {\n            const budget = Math.min(20000, Math.max(2000, Math.floor(maxTokens * 3)));\n            const marker = \"[Automatic compaction summary unavailable: the summarization request returned a tool call instead of text, twice in a row. Preserving bounded raw context below instead of losing this segment.]\";\n            const body = conversationText.length <= budget ? conversationText : `${conversationText.slice(0, Math.floor((budget - 24) / 2))}\\n\\n[... elided ...]\\n\\n${conversationText.slice(conversationText.length - Math.floor((budget - 24) / 2))}`;\n            return { text: `${marker}\\n\\n<conversation-excerpt>\\n${body}\\n</conversation-excerpt>`, usage: retried.usage };\n        }\n        const textContent = contentText(retried.content);\n        return { text: textContent, usage: retried.usage };\n    }",
-    "summary-toolcall-fallback",
-  );
-  return replaceOnce(
-    next,
-    "    if (response.content.some((block) => block.type === \"toolCall\")) {\n        throw new Error(\"Turn prefix summarization attempted to call a tool\");\n    }",
-    "    if (response.content.some((block) => block.type === \"toolCall\")) {\n        const retried = await completeSummarization(model, buildSummarizationContext(promptText), createSummarizationOptions(model, maxTokens, apiKey, headers, env, signal, thinkingLevel, sessionId), streamFn, retry, callbacks);\n        if (retried.content.some((block) => block.type === \"toolCall\")) {\n            const budget = Math.min(20000, Math.max(2000, Math.floor(maxTokens * 3)));\n            const marker = \"[Automatic turn-prefix summary unavailable: the summarization request returned a tool call instead of text, twice in a row. The retained suffix below is authoritative; preserving a bounded raw excerpt of the discarded prefix instead of losing it.]\";\n            const body = conversationText.length <= budget ? conversationText : `${conversationText.slice(0, Math.floor((budget - 24) / 2))}\\n\\n[... elided ...]\\n\\n${conversationText.slice(conversationText.length - Math.floor((budget - 24) / 2))}`;\n            return { text: `${marker}\\n\\n<turn-prefix-excerpt>\\n${body}\\n</turn-prefix-excerpt>`, usage: retried.usage };\n        }\n        return { text: contentText(retried.content), usage: retried.usage };\n    }",
-    "turn-prefix-toolcall-fallback",
-  );
+  // Stock no longer derives a summary maxTokens from reserveTokens. Reuse the exact
+  // request options at each call site and bound only the emergency excerpt locally.
+  for (const [label, tag, marker] of [
+    ["Summarization", "conversation-excerpt", "[Automatic compaction summary unavailable: the summarization request returned a tool call instead of text, twice in a row. Preserving bounded raw context below instead of losing this segment.]"],
+    ["Turn prefix summarization", "turn-prefix-excerpt", "[Automatic turn-prefix summary unavailable: the summarization request returned a tool call instead of text, twice in a row. The retained suffix below is authoritative; preserving a bounded raw excerpt of the discarded prefix instead of losing it.]"],
+  ]) {
+    const options = label === "Summarization" ? "completionOptions"
+      : "createSummarizationOptions(model, apiKey, headers, env, signal, thinkingLevel, sessionId)";
+    const call = `await completeSummarization(model, buildSummarizationContext(promptText), ${options}, streamFn, retry, callbacks)`;
+    next = replaceOnce(
+      next,
+      `        throw new Error("${label} attempted to call a tool");`,
+      `        const retried = ${call};
+        const retryFailure = getSummarizationFailure(retried, "${label}");
+        if (retryFailure) throw new Error(retryFailure);
+        if (retried.content.some((block) => block.type === "toolCall")) {
+            const budget = model.maxTokens > 0 ? Math.min(20000, Math.max(2000, Math.floor(model.maxTokens * 3))) : 20000;
+            const half = Math.floor((budget - 24) / 2);
+            const body = conversationText.length <= budget ? conversationText
+                : conversationText.slice(0, half) + "\\n\\n[... elided ...]\\n\\n" + conversationText.slice(-half);
+            return { text: "${marker}\\n\\n<${tag}>\\n" + body + "\\n</${tag}>", usage: retried.usage };
+        }
+        return { text: contentText(retried.content), usage: retried.usage };`,
+      `${tag}-toolcall-fallback`,
+    );
+  }
+  return next;
 }
 
 export function patchSettingsCompactionKeys(source) {
@@ -167,25 +182,24 @@ export function patchAnthropicMessagesServerCompaction(source) {
   );
   next = replaceOnce(
     next,
-    "    if (allowedFallbackModels && allowedFallbackModels.length > 0) {\n        params.fallbacks = allowedFallbackModels.map((fallback) => ({ model: fallback.model }));\n    }\n    return params;\n}",
-    "    if (allowedFallbackModels && allowedFallbackModels.length > 0) {\n        params.fallbacks = allowedFallbackModels.map((fallback) => ({ model: fallback.model }));\n    }\n    return applyAnthropicServerCompactionParams(params, model);\n}",
+    "    return { params, hasPreferredStrictTools, providerThinkingLevel: effortMessages ? activeEffort : undefined };",
+    "    return { params: applyAnthropicServerCompactionParams(params, model), hasPreferredStrictTools, providerThinkingLevel: effortMessages ? activeEffort : undefined };",
     "anthropic-params",
   );
   const nativeElse = `                    else {
-                        const block = {
+                        output.content.push({
                             type: "providerNative",
                             subtype: event.content_block.type,
                             raw: event.content_block,
-                            index: event.index,
-                        };
-                        output.content.push(block);
+                        });
+                        openBlocks.set(event.index, { contentIndex: output.content.length - 1 });
                     }`;
   // Compaction-only staging is legitimate: without the media-tools native
   // adapter there is no providerNative lane to extend, so the params seam is
   // the whole job. Anything past this point must land, and replaceOnce says so
   // out loud - a silently skipped adapter is how server compaction stayed off
   // on stock 0.85.1 after upstream moved the helper insertion point.
-  if (!next.includes(nativeElse)) {
+  if (!next.includes("function pairedAnthropicNativeIds(")) {
     return next;
   }
   const modelIdsLiteral = JSON.stringify([...ANTHROPIC_SERVER_COMPACTION_MODEL_IDS]);
@@ -265,64 +279,32 @@ function shouldOmitThinkingBeforeCompaction(cut, messageIndex, blockIndex) {
   );
   next = replaceOnce(
     next,
-    `                    else {
-                        const block = {
-                            type: "providerNative",
-                            subtype: event.content_block.type,
-                            raw: event.content_block,
-                            index: event.index,
-                        };
-                        output.content.push(block);
-                    }`,
+    nativeElse,
     `                    else if (event.content_block.type === "compaction") {
                         const startContent = event.content_block.content;
-                        const block = {
+                        output.content.push({
                             type: "providerNative",
                             subtype: "compaction",
                             raw: {
                                 type: "compaction",
                                 content: typeof startContent === "string" || startContent === null ? startContent : null,
                             },
-                            index: event.index,
-                        };
-                        output.content.push(block);
+                        });
+                        openBlocks.set(event.index, { contentIndex: output.content.length - 1 });
                     }
-                    else {
-                        const block = {
-                            type: "providerNative",
-                            subtype: event.content_block.type,
-                            raw: event.content_block,
-                            index: event.index,
-                        };
-                        output.content.push(block);
-                    }`,
+${nativeElse}`,
     "anthropic-compaction-start",
   );
   next = replaceOnce(
     next,
-    `                    else if (event.delta.type === "signature_delta") {
-                        const index = blocks.findIndex((b) => b.index === event.index);
-                        const block = blocks[index];
-                        if (block && block.type === "thinking") {
-                            block.thinkingSignature = block.thinkingSignature || "";
-                            block.thinkingSignature += event.delta.signature;
-                        }
-                    }`,
-    `                    else if (event.delta.type === "signature_delta") {
-                        const index = blocks.findIndex((b) => b.index === event.index);
-                        const block = blocks[index];
-                        if (block && block.type === "thinking") {
-                            block.thinkingSignature = block.thinkingSignature || "";
-                            block.thinkingSignature += event.delta.signature;
-                        }
-                    }
-                    else if (event.delta.type === "compaction_delta") {
-                        const index = blocks.findIndex((b) => b.index === event.index);
-                        const block = blocks[index];
-                        if (block && block.type === "providerNative" && block.subtype === "compaction" && block.raw && typeof block.raw === "object") {
+    `                    else if (event.delta.type === "signature_delta") {`,
+    `                    else if (event.delta.type === "compaction_delta") {
+                        const block = open?.block;
+                        if (block?.type === "providerNative" && block.subtype === "compaction") {
                             block.raw.content = event.delta.content ?? event.delta.summary ?? block.raw.content;
                         }
-                    }`,
+                    }
+                    else if (event.delta.type === "signature_delta") {`,
     "anthropic-compaction-delta",
   );
   next = replaceOnce(
@@ -430,9 +412,9 @@ function patch(packageName, path, preimageSha256, apply, id) {
 }
 
 export const patches = Object.freeze([
-  patch(PACKAGE_AGENT, "dist/core/compaction/compaction.js", "573f0321e9a93a4e8dca8c327f6459082ac438d1bc8b6c3c171d90894dd1543c", patchCompactionPromptsAndThreshold, "compaction:prompts-threshold"),
-  patch(PACKAGE_AGENT, "dist/core/settings-manager.js", "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391", patchSettingsCompactionKeys, "compaction:settings-threshold-keys"),
-  patch(PACKAGE_AI, "dist/api/anthropic-messages.js", "beb7ec1ad646151f73ee0199c2b30b944d4066e9ba0fa47421aa446ab3d7ec96", patchAnthropicMessagesServerCompaction, "compaction:anthropic-server-params"),
+  patch(PACKAGE_AGENT, "dist/core/compaction/compaction.js", "8a2fe48e5d783b1e3f679cf625d1b691db3a17f7c3df3bbd537888b07df08feb", patchCompactionPromptsAndThreshold, "compaction:prompts-threshold"),
+  patch(PACKAGE_AGENT, "dist/core/settings-manager.js", "085b382b0f94c4fcbcdefcd7085edb36821362f8460c80c3127b13cf42aa403c", patchSettingsCompactionKeys, "compaction:settings-threshold-keys"),
+  patch(PACKAGE_AI, "dist/api/anthropic-messages.js", "88582e72b2243d94ee7483530b60c5c85dbe0e15abdbc3267148f02d6d9712bf", patchAnthropicMessagesServerCompaction, "compaction:anthropic-server-params"),
 ]);
 
 export default patches;

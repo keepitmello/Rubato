@@ -27,7 +27,7 @@ function child(id, cost = 1) {
     get renders() { return renders; },
     render() {
       renders += 1;
-      return Array.from({ length: cost }, () => `line-${id}`);
+      return Object.freeze(Array.from({ length: cost }, () => `line-${id}`));
     },
   };
 }
@@ -57,6 +57,8 @@ test("first paint only renders the tail; later hydration warms the head", async 
     requestRender: () => { paints += 1; },
   });
   for (const item of children) container.addChild(item);
+  const clicked = [];
+  for (const item of children) item.handleMouse = () => { clicked.push(item.id); return { handled: true }; };
   const first = container.render(40);
   assert.deepEqual(first, ["line-5", "line-6", "line-7"]);
   assert.equal(children[0].renders, 0);
@@ -65,4 +67,8 @@ test("first paint only renders the tail; later hydration warms the head", async 
   assert.ok(children[0].renders >= 1);
   assert.equal(container.isFullyHydrated, true);
   assert.ok(paints >= 1);
+  const clickFirst = (height) => container.handleMouse({ type: "click", button: "left", y: 0, width: 40, height });
+  clickFirst(first.length);
+  clickFirst(container.render(40).length);
+  assert.deepEqual(clicked, [5, 0], "background hydration changes click targets only after repaint");
 });

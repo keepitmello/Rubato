@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadPiFeatures, PI_FEATURE_NAMES } from "../../feature-catalog.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../rubato-components/candidate-main.mjs";
-import { MODEL_ORDER, admitPickerItems, modelPickerLabel, PROVIDER_ORDER, sortModelItems } from "./catalog.mjs";
+import { MODEL_ORDER, admitPickerItems, isPickerProviderAllowed, modelPickerLabel, PROVIDER_ORDER, sortModelItems } from "./catalog.mjs";
 import { CURSOR_GROK_BASE_ID, PRODUCT_MODEL_ORDER } from "./product-model-catalog.mjs";
 import { feature, files, patches, patchModelSelector } from "./patches.mjs";
 
@@ -81,6 +81,18 @@ test("picker admits only the product providers, current model excepted", () => {
   assert.deepEqual([...PROVIDER_ORDER], [
     "openai-codex", "anthropic", "agy", "xai", "google-vertex", "kiro", "cursor", "opencode", "b-ai", "opengateway", "nanogpt",
   ]);
+});
+
+test("neither current model nor a saved scope restores Google AI Ultra", () => {
+  const blocked = { provider: "google-ai-ultra", id: "saved" };
+  const allowed = { provider: "google-vertex", id: MODEL_ORDER["google-vertex"][0] };
+  assert.deepEqual(admitPickerItems([{ ...blocked, model: blocked }], blocked, Object.is), []);
+  const patched = patchModelSelector(readFileSync(stockPath, "utf8"));
+  const start = patched.indexOf("        scopedModels = scopedModels.filter");
+  const end = patched.indexOf("        this.scopedModels = scopedModels;", start);
+  assert.ok(start > 0 && end > start);
+  const apply = new Function("scopedModels", "isPickerProviderAllowed", patched.slice(start, end) + "return scopedModels;");
+  assert.deepEqual(apply([{ model: blocked }, { model: allowed }], isPickerProviderAllowed), [{ model: allowed }]);
 });
 
 test("display labels and stock patch replace item.id", () => {

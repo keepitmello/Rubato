@@ -12,7 +12,6 @@ import { toolExecutionFeature } from "../tool-execution/index.mjs";
 import {
 	feature,
 	patchAnthropicMessagesNative,
-	patchOpenAiResponsesShared,
 	patches,
 } from "./patches.mjs";
 import { addAnthropicBashToPayload, isAnthropicBashEnabled, materializeAnthropicBash } from "./src/anthropic-bash/index.js";
@@ -161,14 +160,6 @@ test("stock parser hashes match media-tools patch preimages", () => {
 	assert.equal(sha256(readFileSync(join(stockPiAi, "types.d.ts"))), byPath["dist/types.d.ts"].preimageSha256);
 });
 
-test("Codex custom_tool_call replay drops fc_ item ids so the wire can mint ctc_*", () => {
-	const stock = readFileSync(join(stockPiAi, "api/openai-responses-shared.js"), "utf8");
-	const patched = patchOpenAiResponsesShared(stock);
-	assert.match(patched, /if \(itemId && !itemId\.startsWith\("ctc_"\)\)/);
-	assert.match(patched, /type: "custom_tool_call"/);
-	assert.match(patched, /transformMessages\(normalizedContext\.messages, model, normalizeToolCallId, options\)/);
-});
-
 test("A10 convertContentBlocks anchors survive the anthropic native patch", () => {
 	const stock = readFileSync(join(stockPiAi, "api/anthropic-messages.js"), "utf8");
 	const patched = patchAnthropicMessagesNative(stock);
@@ -219,12 +210,24 @@ test("staged stock SDK parses native image, web search, and anthropic bash from 
 	});
 	const outputRoot = join(scratch, "engine");
 	const piAiPath = piAiDist(outputRoot);
-	const { processResponsesStream } = await import(pathToFileURL(join(piAiPath, "api/openai-responses-shared.js")).href);
+	const { processResponsesStream, convertResponsesMessages } = await import(pathToFileURL(join(piAiPath, "api/openai-responses-shared.js")).href);
 	const { AssistantMessageEventStream } = await import(pathToFileURL(join(piAiPath, "utils/event-stream.js")).href);
 	const anthropic = await import(pathToFileURL(join(piAiPath, "api/anthropic-messages.js")).href);
 	const stockProcess = (await import(pathToFileURL(join(stockPiAi, "api/openai-responses-shared.js")).href)).processResponsesStream;
 
 	const model = openaiModel();
+	// Stock now validates both fc_ and ctc_ item IDs, including a grammar-mode change.
+	for (const itemId of ["fc_foreign", "ctc_local"]) {
+		const call = { ...assistantOutput(model), stopReason: "toolUse", content: [
+			{ type: "toolCall", id: `call_1|${itemId}`, name: "patch", arguments: { input: "edit" } },
+		] };
+		const [wire] = convertResponsesMessages(model, { messages: [call] }, new Set([model.provider]), {
+			grammarToolInputProperties: new Map([["patch", "input"]]),
+		});
+		assert.equal(wire.type, "custom_tool_call");
+		assert.equal(wire.id, itemId.startsWith("ctc_") ? itemId : undefined);
+		assert.equal(wire.status, "completed");
+	}
 	const stockOut = assistantOutput(model);
 	await stockProcess(asStream(imageEvents()), stockOut, new AssistantMessageEventStream(), model, {});
 	assert.equal(stockOut.content.some((block) => block.type === "providerNative"), false);

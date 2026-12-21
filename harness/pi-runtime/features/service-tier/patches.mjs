@@ -83,30 +83,18 @@ function isMergeableObject(value) {`,
   );
 }
 
+function patchSettingsSchema(source) {
+  return replaceOnce(source, "    retry?: RetrySettings;\n    skills?: string[];",
+    `    retry?: RetrySettings;
+    modelServiceTiers?: Record<string, import("./settings-manager.ts").ModelServiceTier>;
+    skills?: string[];`, "settings-types-field");
+}
+
 function patchSettingsTypes(source) {
-  let next = replaceOnce(
-    source,
-    `export type TransportSetting = Transport;
-/**
- * Package source for npm/git packages.`,
-    `export type TransportSetting = Transport;
+  const next = replaceOnce(source, "export type SettingsScope = \"global\" | \"project\";",
+    `export type SettingsScope = "global" | "project";
 /** Service tier remembered per model; "auto" explicitly disables inherited priority. */
-export type ModelServiceTier = "auto" | "flex" | "priority" | "ultrafast";
-/**
- * Package source for npm/git packages.`,
-    "settings-types-tier",
-  );
-  next = replaceOnce(
-    next,
-    `    defaultThinkingLevel?: ThinkingLevel;
-    modelThinkingLevels?: Record<string, ThinkingLevel>;
-    transport?: TransportSetting;`,
-    `    defaultThinkingLevel?: ThinkingLevel;
-    modelThinkingLevels?: Record<string, ThinkingLevel>;
-    modelServiceTiers?: Record<string, ModelServiceTier>;
-    transport?: TransportSetting;`,
-    "settings-types-field",
-  );
+export type ModelServiceTier = "auto" | "flex" | "priority" | "ultrafast";`, "settings-types-tier");
   return replaceOnce(
     next,
     `    setModelThinkingLevel(provider: string, modelId: string, level: ThinkingLevel): void;
@@ -126,12 +114,17 @@ export type ModelServiceTier = "auto" | "flex" | "priority" | "ultrafast";
 export const patches = Object.freeze([
   patch(
     "dist/core/settings-manager.js",
-    "b3a424ac1af9bd0c380796f9e5d812e2c61755ed3b31dd39982a57bbe0d5a391",
+    "085b382b0f94c4fcbcdefcd7085edb36821362f8460c80c3127b13cf42aa403c",
     patchSettingsRuntime,
   ),
   patch(
+    "dist/core/settings-schema.d.ts",
+    "49ca58194413fe6ac189447be13503db5f19fb81e631838fc1e9a5997d86d349",
+    patchSettingsSchema,
+  ),
+  patch(
     "dist/core/settings-manager.d.ts",
-    "c836f841b87e2d9e23427859410fbc41cd1c99f291085837fa8c72f33bbe8024",
+    "0ee89513ae7384c5b147245915420b14d25d2b325945ffdad3e3f59446210409",
     patchSettingsTypes,
   ),
 ]);

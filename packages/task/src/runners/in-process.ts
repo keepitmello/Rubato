@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 
 import { createAgentSession, SessionManager, type CreateAgentSessionOptions, type ToolDefinition } from "@earendil-works/pi-coding-agent"
 
@@ -107,9 +107,13 @@ export class InProcessRunner {
 
     let session: ChildSession
     try {
+      // Pi now creates the directory on first write. A child must fail at launch,
+      // before reporting a handle whose session cannot be persisted.
+      const sessionDir = requireChildSessionDir(spec)
+      mkdirSync(sessionDir, { recursive: true })
       const options = buildChildSessionOptions({
         spec,
-        sessionManager: SessionManager.create(spec.cwd, requireChildSessionDir(spec)),
+        sessionManager: SessionManager.create(spec.cwd, sessionDir),
         sharedParentTools: this.#sharedParentTools,
         uiOnlyToolNames: this.#uiOnlyToolNames,
       })

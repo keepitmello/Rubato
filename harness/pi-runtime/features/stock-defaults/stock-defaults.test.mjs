@@ -36,23 +36,44 @@ test("built-in codemode, tool-search and mcp stay off unless the comparison env 
   }
 });
 
-test("unset tuiMode and enableInstallTelemetry mean regular and off; explicit settings still win", async () => {
+test("unset tuiMode means regular; explicit fullscreen still wins", async () => {
   const { SettingsManager } = await import(url("core/settings-manager.js"));
-  const unset = SettingsManager.inMemory();
-  assert.equal(unset.getTuiMode(), "regular");
-  assert.equal(unset.getEnableInstallTelemetry(), false);
-  const explicit = SettingsManager.inMemory({ tuiMode: "fullscreen", enableInstallTelemetry: true });
-  assert.equal(explicit.getTuiMode(), "fullscreen");
-  assert.equal(explicit.getEnableInstallTelemetry(), true);
-  const { isInstallTelemetryEnabled } = await import(url("core/telemetry.js"));
-  assert.equal(isInstallTelemetryEnabled(unset, undefined), false);
-  assert.equal(isInstallTelemetryEnabled(unset, "1"), true, "PI_TELEMETRY still overrides");
+  assert.equal(SettingsManager.inMemory().getTuiMode(), "regular");
+  assert.equal(SettingsManager.inMemory({ tuiMode: "fullscreen" }).getTuiMode(), "fullscreen");
+});
+
+test("Google AI Ultra is unavailable to /login, auth login and the model catalogs", async () => {
+  const { ModelRuntime } = await import(url("core/model-runtime.js"));
+  const { defaultModelPerProvider } = await import(url("core/model-resolver.js"));
+  const { runAuthLogin } = await import(url("cli/auth-login.js"));
+  const modelRuntime = await ModelRuntime.create({
+    authPath: join(scratchRoot, "auth.json"), modelsPath: null, allowModelNetwork: false,
+  });
+  const id = "google-ai-ultra";
+  const errors = [];
+  assert.equal(modelRuntime.getProvider(id), undefined);
+  await assert.rejects(modelRuntime.login(id, "oauth", {}), /Unknown provider/);
+  assert.ok(modelRuntime.getProvider("google"));
+  assert.ok(modelRuntime.getProvider("google-vertex"));
+  assert.equal(modelRuntime.getProviders().some((provider) => provider.id === id), false);
+  assert.equal(await runAuthLogin([id], { modelRuntime, terminal: { error: (error) => errors.push(error) } }), 1);
+  assert.match(errors[0], /Unknown provider/);
+  assert.match(errors[1], /^Providers:/);
+  assert.ok(!errors[1].includes(id));
+  assert.deepEqual(modelRuntime.getAllModels(id), []);
+  const { MODELS, IMAGE_MODELS, CLASSIFIER_MODELS } = await import(url("../../pi-ai/dist/models.generated.js"));
+  for (const catalog of [MODELS, IMAGE_MODELS, CLASSIFIER_MODELS, defaultModelPerProvider]) {
+    assert.ok(!Object.hasOwn(catalog, id));
+    assert.ok(Object.hasOwn(catalog, "google"));
+  }
 });
 
 test("dark and light carry the 0.86.1 palettes and an unset theme resolves to dark or light, not system", async () => {
+  const { validateThemeJson } = await import(url("modes/interactive/theme/theme-schema.js"));
   for (const name of ["dark", "light"]) {
     const ours = JSON.parse(readFileSync(join(dist, `modes/interactive/theme/${name}.json`), "utf8"));
     const expected = JSON.parse(readFileSync(new URL(`./theme-${name}-0.86.1.json`, import.meta.url), "utf8"));
+    validateThemeJson(name, ours);
     assert.deepEqual(ours, expected);
     assert.equal(ours.appearance, name);
   }

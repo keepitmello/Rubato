@@ -771,8 +771,7 @@ export async function directProviders({
   );
 
   // Anthropic 은 pinned provider + setup-token fallback resolver 하나다. wire 와
-  // tool 이름 규칙은 pin 이 소유한다. Fable 5.1·5.2·Opus 5.5·Sonnet 5.5·Haiku 5.5 는 pin 에 없어
-  // 각각 Fable 5·Opus 5·Sonnet 5·Haiku 4.5 에서 파생한다. Fable 5.1 은 피커에서 빠졌지만
+  // tool 이름 규칙은 pin 이 소유한다. 이전 카탈로그에서만 누락된 모델을 파생한다. Fable 5.1 은 피커에서 빠졌지만
   // 그 id 로 저장된 세션·설정이 계속 열리도록 정의는 남긴다.
   // 피커는 현재 세대(fable 5.2, opus 5.5, sonnet 5.5, haiku 5.5)로 줄인다.
   const anthropicBase = withClaudeSetupToken(anthropicProvider(), anthropic ?? { env });
@@ -787,11 +786,16 @@ export async function directProviders({
     ANTHROPIC_PICKER_IDS,
   );
 
-  // OpenCode 는 pinned factory 그대로다. Muse Spark 1.3 Contributor Free 는
-  // pin catalog 에 이미 있으므로 파생하지 않는다. 피커만 그 모델로 줄인다.
-  // 키는 OPENCODE_API_KEY 또는 Keychain `opencode.ai` — `/login` 을 요구하지 않는다.
+  // pi 1.10 dropped the Contributor Free row. Keep the exact free id used by saved
+  // settings, title generation and Dream. Never route an unavailable free id to paid Spark.
+  const openCodeNative = opencodeProvider();
+  const [freeId] = OPENCODE_PICKER_IDS;
+  const spark = openCodeNative.getModels().find((model) => model.id === "muse-spark-1.3");
+  const free = spark && !openCodeNative.getModels().some((model) => model.id === freeId)
+    ? [{ ...spark, id: freeId, name: "Muse Spark 1.3 Free", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }]
+    : [];
   const opencode = withOpenCodeKeychain(
-    withPickerIds(opencodeProvider(), OPENCODE_PICKER_IDS),
+    withPickerIds(withExtraModels(openCodeNative, free), OPENCODE_PICKER_IDS),
     { env, ...(opencodeOptions ?? {}) },
   );
 

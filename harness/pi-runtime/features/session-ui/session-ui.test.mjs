@@ -75,10 +75,12 @@ test('real theme, keybindings and keyboard/capabilities stay local across concur
     themes.initTheme(i ? 'light' : 'dark');
     keys.setKittyProtocolActive(i === 0);
     bindings.setKeybindings({ marker: i });
+    images.registerKittyImageMetadata({ imageId: 1, rows: 3 + i });
     images.setCellDimensions({ widthPx: 8 + i, heightPx: 16 + i });
     return bindUiCallback(() => ({ color: themes.theme.fg('accent', 'sample'), keys: keys.isKittyProtocolActive(),
       marker: bindings.getKeybindings().marker, cell: images.getCellDimensions(), output: uiProcess.stdout.marker }));
   }));
+  assert.deepEqual(scopes.map(scope => scope.run(() => images.getMaxKittyImageRows())), [3, 4]);
   const values = await Promise.all(callbacks.map(async cb => { await new Promise(resolve => setImmediate(resolve)); return cb(); }));
   assert.notEqual(values[0].color, values[1].color);
   assert.deepEqual(values.map(x => [x.keys, x.marker, x.cell.widthPx, x.output]), [[true, 0, 8, 0], [false, 1, 9, 1]]);

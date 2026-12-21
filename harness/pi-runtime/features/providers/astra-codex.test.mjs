@@ -23,8 +23,6 @@ test("Codex Responses freezes Astra effort as configuration_update and keeps WS 
 	assert.match(patched, /isAstraConfigurationUpdateModel\(model\)/);
 	assert.match(patched, /SESSION_WEBSOCKET_CACHE_TTL_MS = 30 \* 60 \* 1000/);
 	assert.match(patched, /entry\.idleTimer\.unref\?/);
-	assert.match(patched, /includeSystemPrompt: true,/);
-	assert.match(patched, /instructions: "",/);
 	assert.doesNotMatch(patched, /instructions: instructions \|\| "You are a helpful assistant\."/);
 });
 
@@ -52,17 +50,37 @@ test("patched Codex buildRequestBody places system prompt in leading developer i
 			{ role: "user", content: "Hello", timestamp: 2 },
 		],
 	};
-	const body = mod.__testBuildRequestBody(model, context, { reasoningEffort: "low" }, "sess-1");
-	assert.equal(body.instructions, "");
+	const body = mod.__testBuildRequestBody(model, context, { reasoningEffort: "low", temperature: 0.5 }, "sess-1");
+	assert.equal(body.temperature, undefined);
+	assert.equal(body.instructions, undefined);
 	assert.equal(body.input[0]?.role, "developer");
 	assert.equal(body.input[0]?.content, "Stable system instructions for caching.");
 	assert.equal(body.input[1]?.role, "user");
+	context.messages.push({
+		role: "assistant", provider: model.provider, api: model.api, model: model.id,
+		content: [{ type: "text", text: "ok" }], providerThinkingLevel: "low", stopReason: "stop", timestamp: 3,
+	}, { role: "user", content: "continue", timestamp: 4 });
+	const changed = mod.__testBuildRequestBody(model, context, { reasoningEffort: "high" }, "sess-1", new Map(), "high");
+	assert.deepEqual(changed.input.slice(0, body.input.length), body.input);
+	assert.equal(changed.reasoning.effort, "low");
+	assert.deepEqual(changed.input.filter((item) => item.type === "configuration_update"), [
+		{ type: "configuration_update", reasoning: { effort: "high" } },
+	]);
 });
 
-test("transformMessages accepts senpi preserveThinking / preserveTextSignatures options", () => {
-	const stock = readFileSync(join(stockPiAi, "api/transform-messages.js"), "utf8");
-	const patched = patchTransformMessagesPreserve(stock);
-	assert.match(patched, /normalizeToolCallId, options = \{\}/);
-	assert.match(patched, /options\.preserveThinking \?\? true/);
-	assert.match(patched, /preserveProviderState \|\| preserveTextSignatures/);
+test("thinking and signatures survive only for compatible replies", async () => {
+	const patched = patchTransformMessagesPreserve(readFileSync(join(stockPiAi, "api/transform-messages.js"), "utf8"));
+	const { transformMessages } = await import(`data:text/javascript;base64,${Buffer.from(patched).toString("base64")}`);
+	const model = { provider: "test", api: "test", id: "one", input: ["text"] };
+	const content = [
+		{ type: "thinking", thinking: "reason", thinkingSignature: "signed" },
+		{ type: "text", text: "answer", textSignature: "id" },
+	];
+	const message = { role: "assistant", provider: model.provider, api: model.api, model: model.id, content };
+	const replay = (target, options) => transformMessages([message], target, undefined, options)[0].content;
+	assert.deepEqual(replay(model), content);
+	assert.deepEqual(replay(model, { preserveThinking: false, preserveTextSignatures: true }), [content[1]]);
+	assert.deepEqual(replay({ ...model, id: "two" }, { preserveThinking: true, preserveTextSignatures: true }), [
+		{ type: "text", text: "answer" },
+	]);
 });

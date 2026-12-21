@@ -1,13 +1,9 @@
 // The system prompt is a property of the session, not of the run that happened to
 // start with a user prompt.
 //
-// Stock 0.86.1 lets `before_agent_start` handlers return `systemPrompt`, which becomes
-// the run's `forceSystemPrompt`. That event fires only from `prompt()`. A run started by
-// `sendCustomMessage(..., { triggerTurn: true })` — a background-terminal notification,
-// a child completion wake — goes straight to `_runAgentPrompt` and never sees it, so the
-// request went out with no role prompt at all (cache audit 2026-09-23: system dropped to
-// the Claude Code identity blocks, cacheRead fell to the tool prefix, and Fable/Opus 5.5
-// dropped every earlier thinking block as `prefix_binding_mismatch`).
+// pi 1.10 emits before_agent_start for both user and custom triggers. That hook can
+// override one run's prompt, but a composed role prompt must also cover continuations
+// and be stable across wake-ups, or the provider loses the cached prefix.
 //
 // Here the prompt is composed from the `system_prompt` extension event on every provider
 // request, from the session's current prompt options, whatever started the run. The
@@ -344,7 +340,7 @@ export function patchAgentSession(source) {
         const runner = this._extensionRunner;
         if (!runner?.hasHandlers?.("system_prompt"))
             return undefined;
-        const base = this._runSystemPromptOptions ?? this._baseSystemPromptOptions;
+        const base = this._runSystemPromptOptions ?? this._currentBaseSystemPromptOptions();
         const composed = await runner.emitSystemPrompt({ ...base, selectedTools: this.getActiveToolNames() },
             this._resourceLoader.readWindowResources?.bind(this._resourceLoader));
         this._composedSystemPrompt = composed;
@@ -357,13 +353,12 @@ export function patchAgentSession(source) {
   );
   next = replaceOnce(
     next,
-    `        this._isAgentRunActive = true;
+    `        this._pendingToolNames.clear();
         try {
             await this.agent.prompt(messages);`,
-    `        this._isAgentRunActive = true;
+    `        this._pendingToolNames.clear();
         try {
-            // Every run shape passes here before its tool loadout is declared, including a
-            // wake started by sendCustomMessage(triggerTurn), which skips before_agent_start.
+            // Both user and custom triggers have now prepared the run.
             await this._extensionRunner?.emit({ type: "before_run" });
             await this.agent.prompt(messages);`,
     "before-run",
@@ -371,20 +366,20 @@ export function patchAgentSession(source) {
   return replaceOnce(
     next,
     `    get systemPrompt() {
-        return buildSystemPrompt(this._runSystemPromptOptions ?? this._baseSystemPromptOptions);`,
+        return buildSystemPrompt({`,
     `    get systemPrompt() {
         const forced = this._replacedSessionSystemPrompt() ?? this._runSystemPromptOptions?.forceSystemPrompt ?? this._composedSystemPrompt;
         if (forced !== undefined)
             return forced;
-        return buildSystemPrompt(this._runSystemPromptOptions ?? this._baseSystemPromptOptions);`,
+        return buildSystemPrompt({`,
     "system-prompt-getter",
   );
 }
 
 export const patches = Object.freeze([
-  patch("session-prompt:core/resource-loader.js", "dist/core/resource-loader.js", "710e367e37c40df9f8f0239ebee6955e0a971a028d20467024bf4ea9ff55a42a", patchResourceLoader),
-  patch("session-prompt:core/extensions/runner.js", "dist/core/extensions/runner.js", "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36", (source) => patchRequestTransformFailures(patchRunnerSystemSlots(patchRunner(source)))),
-  patch("session-prompt:core/agent-session.js", "dist/core/agent-session.js", "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab", patchAgentSession),
+  patch("session-prompt:core/resource-loader.js", "dist/core/resource-loader.js", "f4d6f61e01e55c0878e5d0a0700c529ba59ad5c55b238efd08af13f118b38af7", patchResourceLoader),
+  patch("session-prompt:core/extensions/runner.js", "dist/core/extensions/runner.js", "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b", (source) => patchRequestTransformFailures(patchRunnerSystemSlots(patchRunner(source)))),
+  patch("session-prompt:core/agent-session.js", "dist/core/agent-session.js", "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f", patchAgentSession),
 ]);
 
 export const files = Object.freeze([]);

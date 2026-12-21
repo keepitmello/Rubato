@@ -120,7 +120,18 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
   );
 
   const observed = { inputs: [], dispositions: [], userMessages: [] };
+  const starts = [];
+  const hookEntered = Promise.withResolvers();
+  const hookRelease = Promise.withResolvers();
   const extension = (pi) => {
+    pi.on("before_agent_start", async (event, ctx) => {
+      starts.push({ type: event.messageType, prompt: event.prompt, custom: event.message?.customType,
+        idle: ctx.isIdle(), hasInputId: "inputId" in event });
+      if (event.messageType === "custom") {
+        hookEntered.resolve();
+        await hookRelease.promise;
+      }
+    });
     pi.on("input", (event) => {
       observed.inputs.push(structuredClone(event));
       if (event.text === "handled") return { action: "handled" };
@@ -198,6 +209,20 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
   await session.prompt("started");
   assert.equal(providerCalls, 1);
 
+  assert.deepEqual(starts, [{ type: "user", prompt: "started", custom: undefined, idle: false, hasInputId: false }]);
+  const wake = session.sendCustomMessage({ customType: "wake", content: "wake", display: false }, { triggerTurn: true });
+  await hookEntered.promise;
+  assert.equal(session.isStreaming, true);
+  assert.equal(observed.inputs.length, 3, "a custom wake does not create a user input");
+  await session.prompt("queued during startup", { streamingBehavior: "followUp" });
+  assert.deepEqual(session.getFollowUpMessages(), ["queued during startup"]);
+  hookRelease.resolve();
+  await wake;
+  assert.deepEqual(starts.slice(1), [{ type: "custom", prompt: undefined, custom: "wake", idle: false, hasInputId: false }]);
+  assert.deepEqual(session.getFollowUpMessages(), []);
+  assert.equal(observed.dispositions.at(-1).disposition, "queued");
+  assert.equal(session.isStreaming, false);
+
   let releaseFirst;
   let signalFirstStarted;
   const firstStarted = new Promise((resolveStarted) => {
@@ -220,8 +245,9 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
 
   const rootPrompt = session.prompt("root");
   await firstStarted;
-  const followImage = { type: "image", data: "follow-image", mimeType: "image/png" };
-  const steerImage = { type: "image", data: "steer-image", mimeType: "image/png" };
+  // Queued images are decoded at delivery in pi 1.10. Use distinct, valid one-pixel files.
+  const followImage = { type: "image", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", mimeType: "image/png" };
+  const steerImage = { type: "image", data: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", mimeType: "image/gif" };
   await session.prompt("duplicate", {
     source: "rpc",
     streamingBehavior: "followUp",
@@ -248,8 +274,8 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
   const steerInput = byText.get("duplicate:interactive:steer");
   assert.ok(handledInput && rejectedInput && startedInput && followInput && steerInput);
   assert.notEqual(followInput.inputId, steerInput.inputId);
-  assert.equal(followInput.images[0].data, "follow-image");
-  assert.equal(steerInput.images[0].data, "steer-image");
+  assert.equal(followInput.images[0].data, followImage.data);
+  assert.equal(steerInput.images[0].data, steerImage.data);
 
   const dispositionFor = (inputId) => observed.dispositions.filter((event) => event.inputId === inputId);
   assert.deepEqual(dispositionFor(handledInput.inputId).map((event) => event.disposition), ["handled"]);
@@ -264,7 +290,7 @@ test("actual SDK assigns one disposition and preserves duplicate queued text/ima
   );
   assert.deepEqual(
     duplicateMessages.map((message) => message.content.find((part) => part.type === "image")?.data),
-    ["steer-image", "follow-image"],
+    [steerImage.data, followImage.data],
     "core queue priority is preserved without confusing duplicate text identity",
   );
   assert.equal(deliveredContexts.length, 3, "root, steer, and follow-up each reach the fake stream");

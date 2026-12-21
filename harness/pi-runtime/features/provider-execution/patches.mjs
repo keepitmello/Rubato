@@ -87,9 +87,10 @@ import { getDefaultStreamFn } from "./stream-fn.js";`,
     `    const response = await streamFunction(config.model, llmContext, {
         ...config,
         apiKey: resolvedApiKey,
+        identity: mergeClientIdentity(DEFAULT_AGENT_IDENTITY, config.identity),
         signal,
     });`,
-    `    // 1.0.1 inserts a result() wrapper (requested thinking level) after this call; the anchor
+    `    // Stock inserts a result() wrapper (requested thinking level) after this call; the anchor
     // stops at the call so that wrapper stays as stock wrote it.
     // Provider-executed tools (Cursor exec channel) normally settle before
     // the assistant turn completes. Abort releases the transport drain early,
@@ -150,6 +151,7 @@ import { getDefaultStreamFn } from "./stream-fn.js";`,
     const response = await streamFunction(config.model, llmContext, {
         ...config,
         apiKey: resolvedApiKey,
+        identity: mergeClientIdentity(DEFAULT_AGENT_IDENTITY, config.identity),
         signal,
         onToolResult: bufferProviderToolResult,
         onProviderToolExecutionStart: beginProviderTool,
@@ -188,19 +190,18 @@ import { getDefaultStreamFn } from "./stream-fn.js";`,
 
 export function patchCodingAgentSdk(source) {
   source = `import { openSessionMcpEndpoint, listSessionMcpTools, listDirectSessionMcpTools, nativeReadAllowed, authorizeNativeRead } from "../../../pi-ai/dist/rubato-features/provider-execution/session-mcp.mjs";\n${source}`;
-  // 1.0.1 builds the Agent as `const agent` after buildRequestOptions, so `let agent;` is gone.
+  // Stock builds the Agent as `const agent` after buildRequestOptions, so `let agent;` is gone.
   // Declare the session binding right before buildRequestOptions; its closures read it per request.
   let next = replaceOnce(
     source,
-    `    const buildRequestOptions = (requestModel, options = {}) => {`,
+    `    const buildRequestOptions = (options = {}) => {`,
     `    let session;
-    const buildRequestOptions = (requestModel, options = {}) => {`,
+    const buildRequestOptions = (options = {}) => {`,
     "session-closure",
   );
   next = replaceOnce(
     next,
-    `            maxRetryDelayMs: options.maxRetryDelayMs ?? providerRetrySettings.maxRetryDelayMs,
-            transformHeaders: async (requestHeaders) => {`,
+    `            maxRetryDelayMs: options.maxRetryDelayMs ?? providerRetrySettings.maxRetryDelayMs,`,
     `            maxRetryDelayMs: options.maxRetryDelayMs ?? providerRetrySettings.maxRetryDelayMs,
             // The ModelRuntime can be shared by parent and child sessions. Resolve
             // tool ownership from this createAgentSession closure on every request;
@@ -230,8 +231,7 @@ export function patchCodingAgentSdk(source) {
                 if (!session)
                     throw new Error("provider-execution session is not initialized");
                 return session.sessionId;
-            },
-            transformHeaders: async (requestHeaders) => {`,
+            },`,
     "request-local-executor",
   );
   return replaceOnce(
@@ -315,7 +315,7 @@ export const patches = Object.freeze([
     packageName: CODING_AGENT_PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/core/sdk.js",
-    preimageSha256: "fe643170de3d259c7e06179d9e18270a009dfb54df915f6e3de515425b8d009b",
+    preimageSha256: "3a7c93000e0f84b4e6c8460dfdc3aab0f823bd6490cc1cf36183e5677feffb18",
     apply: patchCodingAgentSdk,
   }),
   Object.freeze({
@@ -323,7 +323,7 @@ export const patches = Object.freeze([
     packageName: CODING_AGENT_PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/core/extensions/runner.js",
-    preimageSha256: "258f142bc56cc84d953ef6146222e5ff3a94cc908592a1b3d075d34bbcd68b36",
+    preimageSha256: "814277a2f35bb22bb950a5b73a61958936f790a2d6c2ad51cf94b6f73252649b",
     apply: patchExtensionToolResult,
   }),
   Object.freeze({
@@ -331,7 +331,7 @@ export const patches = Object.freeze([
     packageName: CODING_AGENT_PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/core/agent-session.js",
-    preimageSha256: "35ca1dabd54d98c236c9601b569c2856b726ade392d06b2eaaf50158f48913ab",
+    preimageSha256: "a0468f1cd0ac56c235df4b88d57771c24b44f0088aca2b4c5c1ba7ec1a30496f",
     apply: patchAgentSessionAfterToolCall,
   }),
   Object.freeze({
@@ -339,7 +339,7 @@ export const patches = Object.freeze([
     packageName: PACKAGE_NAME,
     version: PACKAGE_VERSION,
     path: "dist/agent-loop.js",
-    preimageSha256: "65def8c7f3fa01e38fe05467520efc8673c22ea8197833a3b04b29c8a60cb1e3",
+    preimageSha256: "804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
     apply: patchAgentLoop,
   }),
 ]);

@@ -291,7 +291,7 @@ test("patch manifest is version-locked, drift-strict, and keeps SettingsManager 
       },
     ],
   );
-  assert.equal(patches.length, 2);
+  assert.equal(patches.length, 3);
   assert.equal(new Set(patches.map((patch) => patch.id)).size, patches.length);
   for (const spec of patches) {
     assert.equal(spec.packageName, "@earendil-works/pi-coding-agent");

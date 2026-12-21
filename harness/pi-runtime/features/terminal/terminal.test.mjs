@@ -185,8 +185,8 @@ test("staged stock SDK binds terminal tools and preserves a native PTY session a
 	// Exercise the installed SDK intercept, not just the standalone gate. Stub
 	// only the last hop which would otherwise start a paid provider request.
 	const prompts = [];
-	const originalPrompt = session._runAgentPrompt;
-	session._runAgentPrompt = async messages => { prompts.push(messages.map(message => message.content)); };
+	const originalPrompt = session.agent.prompt;
+	session.agent.prompt = async messages => { prompts.push(messages.filter(message => message.role === "custom").map(message => message.content)); };
 	try {
 		const report = key => session.sendCustomMessage({
 			customType: "senpi-terminal:notification", content: key, display: false,
@@ -237,7 +237,7 @@ test("staged stock SDK binds terminal tools and preserves a native PTY session a
 		await report("retry");
 		assert.deepEqual(prompts.at(-1), ["retry"]);
 	} finally {
-		session._runAgentPrompt = originalPrompt;
+		session.agent.prompt = originalPrompt;
 	}
 	for (const name of ["bash", "bash_input", "bash_output", "bash_resize", "kill_bash", "monitor"]) {
 		assert.equal(typeof session.getToolDefinition(name)?.execute, "function", `${name} definition`);
