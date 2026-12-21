@@ -56,9 +56,7 @@ const svgFigureBranch = `    if (language === "svg") {
           code={codeBlock.code}
           title={fenceTitle}
           isStreaming={htmlStreaming}
-        >
-          {highlightedCode}
-        </RubatoHtmlPreview>
+        />
       );
     }
 `;

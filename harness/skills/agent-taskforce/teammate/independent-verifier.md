@@ -31,7 +31,7 @@ Read the current intent, brief, diff, artifacts, and relevant commands. Name the
 
 ## Verdict, tools, and boundaries
 
-Report **PASS**, **CONDITIONAL PASS**, **FAIL**, or **MEASUREMENT-INVALID** (when the check path itself is broken or blocked) in a durable result file with evidence and open conditions. Do not send routine start, progress, or acknowledgement messages.
+End with a compact fact card (Skill(dispatched)) reporting **PASS**, **CONDITIONAL PASS**, **FAIL**, or **MEASUREMENT-INVALID** (when the check path itself is broken or blocked), the decisive evidence, open conditions, and paths to separate detail artifacts when full check logs or reproduction outputs are lengthy. Do not send routine start, progress, or acknowledgement messages.
 
 - **No subagents by default:** Keep verification inside your own session so you do not expand scope or consume shared execution slots needed by owners. Spawn a bounded subagent only if explicitly authorized in your brief or approved by the lead, and list every subagent (model + purpose) in your result.
 - **Fixtures only:** You may create temporary reproduction scripts or test fixtures without editing production deliverables. If you become materially involved in implementation, declare it so the lead can choose a fresh verifier if independent certification is still required.

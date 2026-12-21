@@ -16,28 +16,22 @@ describe("isRubatoHtmlPreviewFence", () => {
 });
 
 describe("RubatoHtmlPreview", () => {
-  it("renders inline HTML in an isolated sandboxed iframe, toggles code, and expands in a modal", async () => {
+  it("renders a headerless inline HTML preview with a caption and floating expand button", async () => {
     await using screen = await render(
-      <RubatoHtmlPreview code="<div><h1>Hello Interactive</h1></div>" title="인터랙티브 샘플" isStreaming={false}>
-        <pre>{"<div><h1>Hello Interactive</h1></div>"}</pre>
-      </RubatoHtmlPreview>,
+      <RubatoHtmlPreview code="<div><h1>Hello Interactive</h1></div>" title="인터랙티브 샘플" isStreaming={false} />,
     );
 
-    await expect.element(screen.getByText("인터랙티브 샘플")).toBeVisible();
+    const caption = screen.container.querySelector("figcaption");
+    expect(caption?.textContent).toBe("인터랙티브 샘플");
     const iframe = screen.container.querySelector("iframe")!;
     expect(iframe).not.toBeNull();
     expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
     expect(iframe.getAttribute("sandbox")).not.toContain("allow-same-origin");
     expect(iframe.getAttribute("srcdoc")).toContain("Hello Interactive");
 
-    // Toggle to code view
-    await screen.getByRole("button", { name: "코드 보기" }).click();
-    expect(screen.container.querySelector("iframe")).toBeNull();
-    await expect.element(screen.getByText("<div><h1>Hello Interactive</h1></div>")).toBeVisible();
-
-    // Toggle back to preview
-    await screen.getByRole("button", { name: "미리보기" }).click();
-    expect(screen.container.querySelector("iframe")).not.toBeNull();
+    // Only the floating expand button exists (no code toggle or top header bar)
+    expect(screen.container.querySelectorAll("button")).toHaveLength(1);
+    expect(screen.container.querySelector("button")?.getAttribute("aria-label")).toBe("크게 보기");
 
     // Open expanded modal and close
     await screen.getByRole("button", { name: "크게 보기" }).click();

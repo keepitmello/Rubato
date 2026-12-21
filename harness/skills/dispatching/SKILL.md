@@ -52,6 +52,8 @@ Let it work—notices arrive on their own; do not poll transcripts, logs or resu
 
 ## Reviewing the return
 
+Workers return a compact fact card on their final turn and place bulky logs, inventories, or long comparisons in separate detail artifacts (Skill(dispatched)). Read the compact card first and open detail artifacts only when resolving a conflict or verifying raw evidence—this keeps verbose worker prose out of the lead's context.
+
 Separate verified facts (measurements, code truth, uncovered defects) from the worker's proposed direction. Before adopting a recommendation or forwarding it to the user, hold it against the user's real goal and check whether it stayed inside an unexamined premise of the current system—if a broader angle is worth testing, send a follow-up via `AgentSend` (or wait for parallel peers to land) rather than relaying the first plausible answer.
 
 Judge completeness against the assignment—scale returns, stops, observation limits and preview checkpoints are valid returns, not proof of full completion, and the lead decides what reaches the user. Do not relabel an avoidable, inspectable defect as taste, or an optional improvement as a required repair.

@@ -1,6 +1,6 @@
 ---
 name: visual-delivery
-description: "Read right before you draw a table, diagram, chart or ```svg/```mermaid block in an answer, or color a rating cell (좋음/나쁨, 매우 큼/소폭 퇴보): data-tone colors, svg drawing rules that read in light and dark, captions and source links, and what the Mac app, the iPhone and Telegram each show."
+description: "Open before adding any visual, chart, diagram, interactive explainer, or comparison table to a reply. Covers responsive HTML previews (default for desktop and mobile), presentation-slide visual clarity, Mermaid/SVG rules, colored rating cells, and captions."
 ---
 
 # 그려서 건네는 법
@@ -11,25 +11,37 @@ description: "Read right before you draw a table, diagram, chart or ```svg/```me
 
 표는 열 3~5개로, 칸엔 숫자, 이름, 짧은 구절만 넣어. 평가 칸은 `<span data-tone="good">매우 큼</span>`처럼 good(좋음), warn(비슷·주의), bad(나쁨)로 칠해. 맥 앱과 아이폰 표에선 색 글자로, 본문 문장(폰)과 텔레그램에선 🟢🟡🔴 점으로 보여.
 
-## 그림
+## 반응형 시각화 (`html preview`, 기본)
 
-생김새, 배치, 겹쳐 보기, 간단한 차트는 ```svg 블록에 직접 그려. 여는 줄에 title="…"을 달면 그림 아래 캡션이 돼.
+비교, 구조, 전후 대비, 프로세스 도식, 탭·슬라이더처럼 PC와 모바일 둘 다 깔끔하게 보여야 하는 시각화는 ```html preview title="…" 블록을 기본으로 써. 맥 앱과 아이폰 모두 인라인으로 바로 뜨고 높이가 자동 맞춤돼.
+- CSS Grid(`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))`)를 쓰면 PC에선 가로 2열 비교, 모바일에선 세로 1열 스택으로 자동 반응형이 돼.
+- **직접 만져 보기(인터랙티브) 적극 활용**: 값에 따라 결과가 크게 바뀌거나(비용·지연·비율), 조건 토글로 전후가 갈리거나, 단계를 밟아야 원리가 잡히는 주제는 정적 그림에 머물지 말고 **슬라이더·토글·단계 버튼**을 넣어 사용자가 직접 값을 늘리고 바꿔 보게 만들어. 자동 반복 애니메이션보다 사용자가 자기 속도로 조작해 확인하는 쪽이 이해에 훨씬 잘 먹혀.
+- 일반 ```html 블록은 코드로만 보이니, 미리보기로 띄울 때만 여는 줄에 `preview`를 붙여.
+- 외부 CDN이나 네트워크 요청 없이 한 문서 안에 CSS·JS를 모두 넣고, `:root { color-scheme: light dark; }`와 `@media (prefers-color-scheme: dark)`로 라이트·다크에서 다 선명하게 맞춰.
+- 한 답변에 핵심 그림 1개(필요할 때만 2개)로 절제해 웹뷰가 무거워지지 않게 해.
+
+## 보는 그림 디자인 원칙 (`html preview` · `svg` 공통)
+
+그림은 문장을 상자에 옮겨 읽히는 표가 아니라, 배치만으로 관계가 바로 보이는 도구야.
+- **제목에 결론 적기**: "캐시 비교" 같은 주제명보다 "앞부분이 바뀌면 전체 재계산"처럼 핵심 메시지를 그림 안 헤더나 아래 캡션(`title="…"`)에 바로 써.
+- **직접 라벨 + 자명한 기호**: 설명을 아래 범례로 떼지 말고 요소 바로 옆에 2~5단어 라벨로 붙여. 색·점선·화살표는 짧은 텍스트나 모양과 함께 써서 기호 뜻이 바로 읽히게 하고, 빨강·초록만으로 구분하지 마.
+- **발표 슬라이드 톤 (절제된 채도 + 또렷한 명도 대비)**: 네온처럼 채도가 붕 뜨지도, 반투명 워시로 흐릿해지지도 않게 균형을 잡아. 배경과 비핵심 요소는 깨끗한 중립 단색으로 눌러 두고, 핵심 1곳과 본문 글자는 명도 대비를 확실히 살려 또렷하게 보여 줘(예: 다크 `#6094e8` 위 진한 잉크 글자 / 라이트 `#2c569e` 위 흰 글자, 보조 상태는 `#5ea882` · `#d97c66` · `#d4a253`). 왼쪽 세로 색 띠 콜아웃이나 굵은 점선 상자는 쓰지 않고, 여백·타이포 크기·얇은 구분선으로 위계를 세워.
+- **정확한 수치 비교**: 값 차이를 비교할 땐 원 면적이나 무지개색 대신 공통 기준선의 막대·위치로 그리고, 막대는 0에서 시작해(면적으로 값을 나타낼 땐 반지름이 아니라 면적에 비례).
+- **분절과 군더더기 빼기**: 복잡한 흐름은 한 화면에 구겨 넣지 말고 큰 그림과 핵심 단계로 나눠. 무관한 장식과 문단 복붙을 빼고, 보기 좋음보다 핵심 인과·예외가 안 빠졌는지 먼저 챙겨.
+
+## 순서도와 벡터 그림 (`mermaid` · `svg`)
+
+단순 상자와 화살표 순서도는 ```mermaid 블록으로 써. 앱이 그대로 그려 줘.
+
+기하 도형, 좌표·곡선 차트처럼 벡터가 꼭 맞거나 텔레그램처럼 사진 전송이 필요한 자리엔 ```svg 블록에 그려. 여는 줄에 title="…"을 달면 그림 아래 캡션이 돼.
 - 여는 펜스 줄에는 ` ```svg title="…" `까지만 적고, `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">`는 다음 줄에 열어. 끝에는 `</svg>` 다음 줄에 닫는 ` ``` `를 꼭 붙여.
-- viewBox를 꼭 달고, 폭은 600~700 정도로 그려. 앱이 화면에 맞춰 줄여.
+- viewBox를 꼭 달고, 폭은 **420~480**으로 잡고 세로로 쌓아 정사각~세로형 비율(예: `440×360` ~ `440×540`)로 그려. 가로가 긴 그림은 모바일 화면 폭에 맞춰 축소되면서 납작해지고 글자가 작아져.
 - 모바일 화면에서도 글자가 작아지지 않게 **한 줄에 카드·도식 하나씩 세로로 쌓아** 그려. 한 줄에 두 개를 나란히 놓지 마.
-- 선과 글자는 currentColor로 써야 라이트와 다크에서 다 읽혀. 강조색은 #3b82f6, #f97316처럼 중간 밝기로 고르고, 면은 fill-opacity 0.1~0.2로 옅게 칠해.
-- 글자는 12~14 크기, 범례는 색 점과 짧은 이름으로.
+- 선과 글자는 currentColor로 써야 라이트와 다크에서 다 읽혀. 강조색은 위 저채도 톤으로 고르고, 연한 면은 fill-opacity 0.1~0.18로 얇게 칠해.
+- 글자는 13~15 크기로 잡아야 모바일에서 선명해.
 - 실물을 대강 그린 거면 캡션에 개략도라고 밝히고 실제 자료 링크를 같이 줘.
 - `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, 바깥 주소를 가리키는 href나 url()은 지워진다. 그라디언트처럼 문서 안 `#id`를 가리키는 건 된다.
 - 하나의 `<svg>`가 아니면 그림 대신 코드로 보여.
-
-상자와 화살표 흐름은 ```mermaid 블록으로 써. 앱이 그대로 그려 줘.
-
-## 인터랙티브 HTML
-
-단순 도식·정적 차트는 ```svg 로 충분해. 탭·슬라이더·필터·계산기처럼 눌러서 만져 봐야 하거나 SVG만으로 벅찬 시각화는 ```html preview title="…" 블록에 써.
-- 일반 ```html 블록은 코드로만 보이니, 미리보기로 띄울 때만 여는 줄에 `preview`를 붙여.
-- 외부 CDN이나 네트워크 요청 없이 한 문서 안에 CSS·JS를 모두 넣고, 라이트·다크에서 다 읽히게 `color-scheme: light dark`나 적절한 대비를 써.
 
 ## 접기와 출처
 
@@ -41,7 +53,7 @@ description: "Read right before you draw a table, diagram, chart or ```svg/```me
 |---|---|---|---|
 | svg 블록 | 그 자리 그림, 캡션, 눌러 확대 | 그 자리 그림, 캡션, 눌러 확대 | 캡션 단 PNG 사진 |
 | mermaid 블록 | 다이어그램 | 다이어그램 | 코드 글자 |
-| html preview 블록 | 라이브 미리보기, 크게 보기, 코드 전환 | 라이브 미리보기, 크게 보기, 코드 전환 | 코드 글자 |
+| html preview 블록 | 라이브 미리보기, 크게 보기 | 라이브 미리보기, 크게 보기 | 코드 글자 |
 | data-tone 칸 | 색 글자 | 표 안 색 글자 (본문은 🟢🟡🔴 점) | 🟢🟡🔴 점 |
 | 표 | 표 | 2~4열 폭 맞춤 표, 5열+ 첫 열 고정 + 카드 전환 | 행마다 한 줄 |
 | `<details>` | 접힘 | 접힘 | 펼쳐짐, 제목 "▸ …" |

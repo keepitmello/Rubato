@@ -15,6 +15,7 @@ Before proposing wording edits, match the task to the entry points below and **r
 |---|---|
 | Auditing an existing prompt, skill, tool description, or harness; regression diagnosis; production evals or model migration | `references/07-evals-and-migration.md` |
 | Subagents, delegation, multi-agent work, long context, memory, Claude Code, or long-running loops | `references/05-context-memory-agents.md` |
+| Reader cognitive load, mixed-audience explanations, visual clarity, or worker-to-lead style anchoring | `references/09-human-communication.md` |
 | Model-specific behavior or migration | `references/02-model-deltas.md` |
 | Thinking, effort, latency, or token control | `references/03-thinking-effort.md` |
 | Tools, JSON schemas, citations, or user-facing progress | `references/04-tools-and-outputs.md` |
@@ -50,7 +51,7 @@ Merge repeated policies by responsibility. A common rule can live once for a sha
 
 Explain each change by the behavior it is meant to alter and what still protects the original requirement. Measure both document length and the source bundle a role is expected to load; neither proves actual runtime savings.
 
-For a production behavioral change use representative evaluations in the user's actual language, including normal work, ambiguity, tool failures, missing evidence, false premises, adversarial or injection-bearing content, long-session drift, authority and completion honesty. Reuse the existing evaluation set; a spelling fix does not require a new test program. Where variability matters use repeated or held-out work rather than declaring success from the example used to write the rule. Grade actual artifacts and user burden as well as prose. Obtain permission before paid execution or deployment.
+For a production behavioral change use representative evaluations in the user's actual language, including normal work, ambiguity, tool failures, missing evidence, false premises, adversarial or injection-bearing content, long-session drift, authority and completion honesty. Reuse the existing evaluation set; a spelling fix does not require a new test program. Where variability matters use repeated or held-out work rather than declaring success from the example used to write the rule. Grade actual artifacts, causal fidelity, and reader cognitive burden separately from prose polish (`references/09-human-communication.md`). Obtain permission before paid execution or deployment.
 
 A whole replacement bundle can be judged for practical utility without claiming a single sentence caused every difference. Keep a baseline and reversible changes; narrow the cause only when that answer will affect adoption. Do not repeat tests until a preferred version wins.
 

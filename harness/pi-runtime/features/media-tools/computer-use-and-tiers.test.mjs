@@ -474,6 +474,7 @@ test("buildCuaWorkerSystemPrompt embeds canonical Cua SKILL.md as SSOT and keeps
 		assert.match(macPrompt, /SecurityAgent/);
 		assert.match(macPrompt, /window_id/);
 		assert.match(macPrompt, /CuaDriver\.app/);
+		assert.match(macPrompt, /compact fact card/i);
 
 		// Windows prompt uses Windows daemon instructions and cleanly falls back when SKILL.md is absent
 		const winPrompt = buildCuaWorkerSystemPrompt("cua-win-1", new Date(), {

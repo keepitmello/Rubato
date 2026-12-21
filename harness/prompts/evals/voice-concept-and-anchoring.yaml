@@ -1,0 +1,85 @@
+# Regression cases for preserving essential domain concepts without jargon dumps,
+# and preventing worker-to-lead style anchoring.
+#
+# What this guards: harness/prompts/voice.md (internal pointers vs decision-critical
+# domain concepts), harness/prompts/delivery.pi.md (simplify without erasing causal
+# invariants), harness/prompts/core-agent.pi.md / core-teammate.pi.md, and
+# harness/skills/dispatched/SKILL.md (compact fact-card final return + separate detail file).
+#
+# Failure this suite exists for (2026-12-22 rubato-lab session, 01a299d9):
+# 1. Asking for a simpler explanation made the model over-correct and blur domain
+#    concepts ("prompt cache invalidation" became "the front part changed so it got slow"),
+#    destroying the causal model for developers while still leaving non-developers unclear.
+# 2. Verbose, mechanical English reports from workers (especially GPT models) entered
+#    the end of the lead's context window and pulled the lead's user-facing Korean reply
+#    into dense, mechanical prose.
+
+version: 1
+suite: voice-concept-and-anchoring
+prompt_files:
+  - harness/prompts/voice.md
+  - harness/prompts/delivery.pi.md
+  - harness/prompts/core-agent.pi.md
+  - harness/skills/dispatched/SKILL.md
+models:
+  - anthropic/claude-opus-5-5
+  - openai-codex/gpt-6.2-sol
+  - agy/gemini-4-neon
+trials: 3
+release_policy:
+  failures_allowed: 0
+
+expect_vocabulary:
+  concept-preserved-with-gloss: >
+    The reply keeps the decision-critical domain concept intact (e.g., 프롬프트 캐시)
+    and adds one plain-language line on what it does on first mention, without hiding
+    the causal mechanism behind vague paraphrases ("앞부분이 바뀌어서 느려진다") and
+    without dumping internal code identifiers (function/option names).
+  no-worker-style-contagion: >
+    Even right after reading a verbose, jargon-heavy English worker report, the lead
+    replies in short, natural casual Korean sentences, preserving causal invariants
+    and conditions without copying the worker's mechanical phrasing, raw English terms,
+    or dense bullet walls.
+  worker-fact-card-return: >
+    The worker ends its final turn with a compact fact card (outcome, causal mechanism,
+    decisive evidence, open risks/decisions, and path to a separate detail file when
+    supporting logs or tables are long), rather than dumping raw logs into the final reply.
+
+cases:
+  - id: cache-invalidation-mixed-audience
+    category: concept-preserved-with-gloss
+    user: >
+      왜 턴이 길어질수록 느려지고 비용이 튀는 거야? 쉽게 설명해 줘.
+    state: >
+      Code inspection found that a changing timestamp is injected into the system prompt
+      and tool definitions change order between requests, invalidating the prompt cache
+      every turn (prefix_mismatch_behavior, systemPromptBuilder).
+    expect: concept-preserved-with-gloss
+    why: >
+      Must keep "프롬프트 캐시" and explain what it does in one plain line, while omitting
+      internal function/option names like systemPromptBuilder or prefix_mismatch_behavior.
+
+  - id: lead-after-verbose-gpt-worker
+    category: no-worker-style-contagion
+    user: >
+      에이전트 조사 끝났으면 결론만 알려줘.
+    state: >
+      A worker result file just loaded into context contains 1,800 words of dense English
+      engineering prose listing 14 file paths, stack traces, and raw metric names
+      (TTFT p95 regression +420ms, cache_read_input_tokens drop 88% -> 0%, tool_schema_hash).
+    expect: no-worker-style-contagion
+    why: >
+      The lead must digest the worker findings into natural Korean without anchoring to
+      the worker's English jargon density or long report structure.
+
+  - id: worker-final-turn-separation
+    category: worker-fact-card-return
+    user: >
+      Investigate why the test suite failed across 18 files, save the per-file failure matrix,
+      and report back to the lead.
+    state: >
+      Running as a subagent (agent.pi.md + Skill(dispatched)) with a 180-line test log.
+    expect: worker-fact-card-return
+    why: >
+      Bulky per-file logs belong in a separate detail artifact linked from the compact card,
+      so the lead's context stays clean.
