@@ -17,7 +17,7 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 ## Pick from the pools
 
-- **Caller picks for any role:** In Settings › Models, pick from **Primary models** for deep work (design, coding, analysis, verification) or **Light models** for simpler checks and lookups, weighing the task, standing notes, and current quota summary. The browser and desktop pools are separate. For a team, put each member's model (and any explicit effort override) in the intent/roster proposal with a one-line reason.
+- **Caller picks for any role:** Pick **Light models** for routine execution and checks within an established direction, and reserve **Primary models** for work where top-tier reasoning materially changes the design, diagnosis, or verdict—weighing any standing notes above. The browser and desktop pools are separate. For a team, put each member's model (and any explicit effort override) in the intent/roster proposal with a one-line reason.
 - **Harness auto-pick & failover:** When any model in the chosen pool fits equally well, omit `model` and pass `tier` (`"main"` or `"light"`) for `Agent`/`session_create`, or omit `model` for team `owner`/`verifier` members. Rubato picks from the pool by quota headroom, prefers a cross-family model for team verifiers, and fails over within the pool if one is exhausted or fails before starting.
 - **When a pool is exhausted or fails before starting:** Check the allocation rules/notes above for a fallback override and retry explicitly if one is noted; otherwise report both what was requested and what ran, keeping the same acceptance criteria.
 - **Research:** The built-in `browser_agent` uses this pool by default (`tier: "main"`) for multi-site research and synthesis.
