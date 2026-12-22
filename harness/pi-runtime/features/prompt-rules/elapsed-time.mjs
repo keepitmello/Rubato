@@ -167,7 +167,7 @@ export function formatElapsedTime(elapsedSeconds) {
   return `Elapsed time: ${secs}s (${parts.join(" ")}) since run start.`;
 }
 
-function messageTextOf(content) {
+export function messageTextOf(content) {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content
@@ -202,6 +202,10 @@ function isCompanionChannelUserMessage(message) {
     message.customType === SESSION_MESSAGE_TYPE &&
     message.details?.kind === "channel" &&
     message.details?.from?.isUser === true;
+}
+
+export function isRealUserMessage(message) {
+  return (message?.role === "user" && !isSyntheticUserMessage(message)) || isCompanionChannelUserMessage(message);
 }
 
 function validTimestamp(message) {
@@ -288,7 +292,7 @@ export function projectElapsedTime(
     const ts = validTimestamp(message);
 
     // Track episode activity on real user / companion-channel user / toolResult / assistant messages.
-    const isRealUser = (message?.role === "user" && !isSyntheticUserMessage(message)) || isCompanionChannelUserMessage(message);
+    const isRealUser = isRealUserMessage(message);
     const isToolResult = message?.role === "toolResult";
     const isAssistant = message?.role === "assistant";
     if (ts !== undefined && (isRealUser || isToolResult || isAssistant)) {

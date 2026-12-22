@@ -3,6 +3,7 @@ import { createTodoExtension } from "./todo.mjs";
 import { createRolePromptExtensionFactories } from "./role-prompt.mjs";
 import { createElapsedTimeExtensionFactories } from "./elapsed-time.mjs";
 import { createBrokenEnvExtensionFactories } from "./broken-env.mjs";
+import { createPlainReplyExtension } from "./plain-reply.mjs";
 
 /**
  * Build stock-Pi extension factories from the canonical services created by the
@@ -33,6 +34,7 @@ export function createPromptRulesExtensionFactories({
     });
   }
   factories.push(...createRolePromptExtensionFactories({ env }));
+  factories.push({ name: "rubato-plain-reply", factory: createPlainReplyExtension(env) });
   if (includeElapsedTime) {
     factories.push(...createElapsedTimeExtensionFactories({ env }));
   }

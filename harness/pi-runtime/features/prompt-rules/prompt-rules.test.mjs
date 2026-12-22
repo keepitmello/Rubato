@@ -22,6 +22,7 @@ import { files, patches, promptRulesFeature } from "./feature.mjs";
 import { SOURCE as WINDOW_SOURCE } from "../../../rubato-pi/src/context-notes/protocol.mjs";
 import { SERVER_COMPACTION_BLOCK, SYSTEM_PROMPT_REPLACEMENT_ENTRY_TYPE } from "./role-prompt.mjs";
 import { registerSessionPrompt, sessionPromptPlaces } from "../../../t3-integration/src/session-prompts.mjs";
+import { createCompanionAgyProvider, HYDROGEN } from "../../../pi-server/src/companion-agy.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const sourceRoot = resolve(featureDir, "../..");
@@ -192,6 +193,7 @@ test("feature is additive-only, stock-version locked, and stages a complete owne
     "rubato-features/prompt-rules/todo.mjs",
     "rubato-features/prompt-rules/role-prompt.mjs",
     "rubato-features/prompt-rules/elapsed-time.mjs",
+    "rubato-features/prompt-rules/plain-reply.mjs",
     "rubato-features/prompt-rules/broken-env.mjs",
     "rubato-features/prompt-rules/THIRD_PARTY_NOTICES.md",
   ]);
@@ -207,6 +209,49 @@ test("feature is additive-only, stock-version locked, and stages a complete owne
   }
   assert.match(readFileSync(join(staged.root, "rubato-features/prompt-rules/THIRD_PARTY_NOTICES.md"), "utf8"), /MIT/);
 });
+
+for (const role of ["lead", "companion"]) for (const agy of [false, true]) {
+  test(`staged ${agy ? "AGY ACP" : "native"} ${role} gets one hidden plain-language follow-up`, async t => {
+    const project = createInstructionProject(`rewrite-${role}-${agy}`);
+    const sessionManager = sdk.SessionManager.inMemory(project.cwd);
+    const { session, errors } = await createFixture({ ...project, sessionManager, env: { RUBATO_PI_ROLE: role } });
+    t.after(() => session.dispose());
+    const requests = [];
+    const reply = input => {
+      requests.push(input);
+      return requests.length > 2 ? "unexpected third request" : "src/index.mjs에서 readConfig가 retry_count와 --quiet를 읽어.";
+    };
+    if (agy) {
+      const route = createCompanionAgyProvider({
+        companionId: "segno", ordinary: role === "lead", account: { model: HYDROGEN },
+        sessionManager, getCurrentSystemPrompt, speedStateDir: project.agentDir,
+        createAssistantMessageEventStream: () => new AssistantMessageEventStream(),
+        open: async () => ({
+          sessionId: "offline", close() {},
+          async prompt({ prompt, onUpdate }) {
+            const text = reply(prompt.map(part => part.text).join("\n"));
+            onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+          },
+        }),
+      });
+      t.after(() => route.close());
+      session.agent.streamFunction = (_, context, options) => route.config.streamSimple(route.config.models[0], context, {
+        ...options, providerExecCwd: project.cwd, providerExecuteTool: async () => assert.fail("unexpected tool"),
+        providerOpenSessionMcp: async () => ({ url: "http://localhost/test", headers: [{ value: "test" }], close() {} }),
+      });
+    } else {
+      session.agent.streamFunction = (_, context) => complete(assistant(reply(textOf(context.messages.at(-1)))));
+    }
+    await session.prompt("뭐가 바뀌었어?");
+    assert.deepEqual(errors, []);
+    assert.equal(requests.length, 2, JSON.stringify(session.messages));
+    assert.match(requests[1], /Restate just your previous answer/);
+    assert.match(requests[1], /readConfig/);
+    const followUps = session.messages.filter(message => message.customType === "rubato-plain-reply");
+    assert.equal(followUps.length, 1);
+    assert.equal(followUps[0].display, false);
+  });
+}
 
 test("a wake-started run carries the same session prompt as a prompted run", async (t) => {
   // A background notification or child completion starts its run through

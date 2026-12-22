@@ -7,6 +7,7 @@ const RUNTIME_FILES = Object.freeze([
   "todo.mjs",
   "role-prompt.mjs",
   "elapsed-time.mjs",
+  "plain-reply.mjs",
   "broken-env.mjs",
   "THIRD_PARTY_NOTICES.md",
 ]);
