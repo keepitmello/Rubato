@@ -1,9 +1,22 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { resolvePiRuntime } from "../../resolve-runtime.mjs";
+import { stagePiRuntime } from "../../stage-runtime.mjs";
+import { feature as contextNotesFeature } from "../context-notes/patches.mjs";
 
 import {
+  AGY_CACHE_EXPIRY_MS,
+  AGY_PRE_EXPIRY_SAVE_MS,
   AUTO_COMPACT_GET_RPC,
+  AUTO_COMPACT_PENDING_RPC,
   AUTO_COMPACT_SET_RPC,
+  CACHE_WARMING_CHANGED_EVENT,
+  CACHE_WARMING_STATUS_SYMBOL,
   CONTEXT_NOTES_AUTO_CUT_EVENT,
   DEFAULT_AUTO_COMPACT_NUDGE_PERCENT,
   DEFAULT_PRE_EXPIRY_MIN_TOKENS,
@@ -11,28 +24,53 @@ import {
   attachAutoCompact,
   computePreExpiryFireAt,
   hasUserInputSinceLastCompaction,
+  hasBuiltInWindowTrigger,
+  inspectPreExpiryState,
+  isAgyPreExpiryModel,
   normalizeAutoCompactSettings,
   sessionAutoCompactEnabled,
   shouldTriggerThresholdNudge,
 } from "./auto-compact.mjs";
+import { COMPANION_ENTRY, writePanel } from "../../../companion/companion.mjs";
+import { clearCapability, renewCapability } from "../../../companion/home.mjs";
+import { workerEnv } from "../../../pi-server/src/hosted-runtime.mjs";
+import { CHECKPOINT_NOTE, SOURCE } from "../../../rubato-pi/src/context-notes/protocol.mjs";
 
-test("normalizeAutoCompactSettings defaults to 75% and 250k and clamps bounds", () => {
+const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const stagedScratch = mkdtempSync(join(tmpdir(), "rubato-auto-compact-stage-"));
+after(() => rmSync(stagedScratch, { recursive: true, force: true }));
+const stagedNotes = await stagePiRuntime({
+  sourceRoot,
+  outputRoot: join(stagedScratch, "stage"),
+  features: [contextNotesFeature],
+});
+const stagedNotesRuntime = resolvePiRuntime({ root: stagedNotes.root });
+const { installContextNotes } = await import(
+  pathToFileURL(join(stagedNotesRuntime.codingAgentDir, "dist/rubato-features/context-notes/src/extensions/context-notes.mjs")).href
+);
+
+test("normalizeAutoCompactSettings defaults to 90% and 250k and clamps bounds", () => {
   assert.deepEqual(normalizeAutoCompactSettings(), {
+    enabled: true,
     nudgePercent: DEFAULT_AUTO_COMPACT_NUDGE_PERCENT,
     preExpiryMinTokens: DEFAULT_PRE_EXPIRY_MIN_TOKENS,
   });
+  assert.equal(DEFAULT_AUTO_COMPACT_NUDGE_PERCENT, 90);
   assert.deepEqual(normalizeAutoCompactSettings({ autoNudgePercent: 10, preExpiryMinTokens: 5_000 }), {
+    enabled: true,
     nudgePercent: 40,
     preExpiryMinTokens: 50_000,
   });
   assert.deepEqual(normalizeAutoCompactSettings({ autoNudgePercent: 99, preExpiryMinTokens: 5_000_000 }), {
+    enabled: true,
     nudgePercent: 90,
     preExpiryMinTokens: 1_000_000,
   });
 });
 
-test("sessionAutoCompactEnabled reads latest entry and defaults to false", () => {
-  assert.equal(sessionAutoCompactEnabled([]), false);
+test("sessionAutoCompactEnabled defaults on and reads latest boolean override", () => {
+  assert.equal(sessionAutoCompactEnabled([]), true);
+  assert.equal(sessionAutoCompactEnabled([], false), false);
   assert.equal(
     sessionAutoCompactEnabled([{ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } }]),
     true,
@@ -70,7 +108,7 @@ test("hasUserInputSinceLastCompaction prevents re-compacting until new user inpu
   );
 });
 
-test("shouldTriggerThresholdNudge triggers at 75% (e.g. 750k/1M, 384k/512k) only when opted in", () => {
+test("shouldTriggerThresholdNudge triggers at 75% (e.g. 750k/1M, 384k/512k) only when enabled", () => {
   const settings = { autoNudgePercent: 75 };
   assert.equal(
     shouldTriggerThresholdNudge({
@@ -174,7 +212,7 @@ test("attachAutoCompact runs wrap-up nudge at threshold then compacts after wrap
   const ctx = {
     model: { contextWindow: 1_000_000 },
     sessionManager: { getBranch: () => entries },
-    getContextUsage: () => ({ tokens: 760_000, contextWindow: 1_000_000 }),
+    getContextUsage: () => ({ tokens: 910_000, contextWindow: 1_000_000 }),
     compact: (opts) => {
       compacted.push(opts);
       entries.push({ type: "compaction", id: "c1" });
@@ -185,7 +223,7 @@ test("attachAutoCompact runs wrap-up nudge at threshold then compacts after wrap
   attachAutoCompact(pi, { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) } });
   handlers.get("session_start")({}, ctx);
 
-  // First settle crosses 75% -> sends wrap-up nudge turn
+  // First settle crosses 90% -> sends wrap-up nudge turn
   await handlers.get("agent_settled")({}, ctx);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].opts.triggerTurn, true);
@@ -212,7 +250,7 @@ test("a restart between the wrap-up nudge and its compaction compacts on the wra
   const ctx = {
     model: { contextWindow: 1_000_000 },
     sessionManager: { getBranch: () => entries },
-    getContextUsage: () => ({ tokens: 760_000, contextWindow: 1_000_000 }),
+    getContextUsage: () => ({ tokens: 910_000, contextWindow: 1_000_000 }),
     compact: (opts) => { compacted.push(opts); entries.push({ type: "compaction", id: "c1" }); opts.onComplete?.(); },
   };
   const attach = () => {
@@ -294,7 +332,7 @@ test("history-notes mode hands auto-compact rollover to context-notes instead of
   const ctx = {
     model: { contextWindow: 1_000_000 },
     sessionManager: { getBranch: () => entries },
-    getContextUsage: () => ({ tokens: 800_000, contextWindow: 1_000_000 }),
+    getContextUsage: () => ({ tokens: 910_000, contextWindow: 1_000_000 }),
     compact: (opts) => compacted.push(opts),
   };
   handlers.get("session_start")({}, ctx);
@@ -305,32 +343,937 @@ test("history-notes mode hands auto-compact rollover to context-notes instead of
   handlers.get("session_shutdown")();
 });
 
-test("companion sessions report auto-compact as unsupported and refuse enabling it", () => {
+const MIN = 60_000;
+const CLAUDE_MODEL = { provider: "anthropic", api: "anthropic-messages", id: "claude-opus-5-5", contextWindow: 1_000_000 };
+const CODEX_MODEL = { provider: "openai-codex", api: "openai-codex-responses", id: "gpt-6-astra", contextWindow: 512_000 };
+const VERTEX_MODEL = { provider: "google-vertex", api: "google-vertex", id: "gemini-4-argon", contextWindow: 1_000_000 };
+const AGY_MODEL = { provider: "agy", api: "rubato-ordinary-acp", id: "gemini-4-neon", contextWindow: 512_000 };
+const AGY_COMPANION_MODEL = {
+  provider: "rubato-companion-acp-segno",
+  api: "rubato-companion-acp",
+  id: "gemini-4-neon",
+  contextWindow: 512_000,
+};
+
+function createEventBus() {
+  const listeners = new Map();
+  return {
+    on(name, fn) {
+      const list = listeners.get(name) ?? [];
+      list.push(fn);
+      listeners.set(name, list);
+      return () => {
+        const current = listeners.get(name);
+        if (!current) return;
+        const idx = current.indexOf(fn);
+        if (idx >= 0) current.splice(idx, 1);
+      };
+    },
+    emit(name, payload) {
+      for (const fn of [...(listeners.get(name) ?? [])]) fn(payload);
+    },
+  };
+}
+
+async function flushMicrotasks(rounds = 8) {
+  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+}
+
+test("real model TTL drives pre-expiry lead even when little time remains", (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  // Claude 1h TTL with only 4 minutes left: real TTL lead is 5m (not 25% of 4m = 1m), so fire in 1s.
   const entries = [
-    { type: "custom", customType: "rubato.companion", data: { id: "segno" } },
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", timestamp: new Date(base - 56 * MIN).toISOString(), message: { role: "user", timestamp: base - 56 * MIN, content: "hi" } },
+    {
+      type: "message",
+      timestamp: new Date(base - 56 * MIN).toISOString(),
+      message: { role: "assistant", timestamp: base - 56 * MIN, usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 }, content: [] },
+    },
   ];
-  const appended = [];
   const handlers = new Map();
   const rpc = new Map();
+  attachAutoCompact(
+    { on: (name, fn) => handlers.set(name, fn), rpc: { handle: (name, fn) => rpc.set(name, fn) }, sendMessage() {} },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => Date.now() },
+  );
+  handlers.get("session_start")({}, {
+    model: CLAUDE_MODEL,
+    sessionManager: { getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 300_020, contextWindow: 1_000_000 }),
+  });
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 1_000, "4m remaining < 5m real Claude lead -> fire in 1s");
+  handlers.get("session_shutdown")();
+
+  // Vertex 15m TTL with 10m left: real TTL lead is 25% of 15m = 3.75m (225s), not 25% of 10m = 2.5m.
+  const vertexFireAt = computePreExpiryFireAt({
+    enabled: true,
+    usageTokens: 300_000,
+    settings: { preExpiryMinTokens: 250_000 },
+    hasNewInput: true,
+    cache: { state: "warm", expiresAt: base + 10 * MIN },
+    ttlMs: 15 * MIN,
+    now: base,
+  });
+  assert.equal(vertexFireAt, base + 10 * MIN - Math.floor(15 * MIN * 0.25));
+});
+
+test("native pre-expiry waits for active cache warmer, reschedules on warm/settings changes, and fires lead before effective expiry", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const events = createEventBus();
+  const handlers = new Map();
+  const rpc = new Map();
+  const sent = [];
+  const compacted = [];
+  let warmingStatus = {
+    state: "scheduled",
+    nextWarmAt: base + 40 * MIN,
+    until: base + 50 * MIN,
+    intervalMs: 40 * MIN,
+  };
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "user", timestamp: base, content: "work" } },
+    {
+      type: "message",
+      timestamp: new Date(base).toISOString(),
+      message: { role: "assistant", timestamp: base, usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 }, content: [] },
+    },
+  ];
+  const sessionManager = {
+    getBranch: () => entries,
+    [CACHE_WARMING_STATUS_SYMBOL]: () => warmingStatus,
+  };
+  const ctx = {
+    model: CLAUDE_MODEL,
+    compact: (options) => { compacted.push(options); options.onComplete(); },
+    sessionManager,
+    isIdle: () => true,
+    getContextUsage: () => ({ tokens: 300_020, contextWindow: 1_000_000 }),
+  };
   attachAutoCompact(
     {
       on: (name, fn) => handlers.set(name, fn),
       rpc: { handle: (name, fn) => rpc.set(name, fn) },
-      appendEntry: (customType, data) => appended.push({ customType, data }),
-      sendMessage() {},
+      events,
+      sendMessage: (msg, opts) => sent.push({ msg, opts, at: Date.now() }),
     },
-    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) } },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => Date.now() },
+  );
+
+  handlers.get("session_start")({}, ctx);
+  // With default 1 refresh at +40m, effective expiry is +100m, so fire at +95m (NOT +55m!).
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 95 * MIN);
+
+  // Advance past single-turn TTL (+55m): must NOT fire while warmer keeps cache alive.
+  t.mock.timers.tick(40 * MIN);
+  assert.equal(sent.length, 0);
+
+  // Simulate warmer running at +40m and user extending warmer to +180m (refreshes at +80m, +120m, +160m -> effective expiry +220m).
+  entries.push({
+    type: "usage",
+    kind: "cache_warm",
+    timestamp: new Date(base + 40 * MIN).toISOString(),
+    usage: { input: 0, cacheRead: 300_000, cacheWrite: 0, output: 0 },
+    note: "stopped after prefill",
+  });
+  warmingStatus = {
+    state: "scheduled",
+    nextWarmAt: base + 80 * MIN,
+    until: base + 180 * MIN,
+    intervalMs: 40 * MIN,
+  };
+  events.emit(CACHE_WARMING_CHANGED_EVENT, { reason: "scheduled", status: warmingStatus });
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 215 * MIN);
+
+  // User turns warmer OFF at +50m -> effective expiry drops back to +40m + 60m = +100m -> fire at +95m.
+  t.mock.timers.tick(10 * MIN);
+  warmingStatus = { state: "inactive", reason: "cache warming disabled" };
+  events.emit(CACHE_WARMING_CHANGED_EVENT, { reason: "stopped", status: warmingStatus });
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 95 * MIN);
+  assert.equal(sent.length, 0);
+
+  // Advance to +95m -> pre-expiry fires 5m before +100m expiry!
+  t.mock.timers.tick(45 * MIN);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].at, base + 95 * MIN);
+  await handlers.get("agent_settled")({}, ctx);
+  assert.equal(compacted.length, 1);
+  assert.match(compacted[0].customInstructions, /Preserve the wrap-up/);
+  handlers.get("session_shutdown")();
+});
+
+test("native pre-expiry reschedules instead of firing early if live cache expiry moved out when timer fires", (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const handlers = new Map();
+  const rpc = new Map();
+  const sent = [];
+  let warmingStatus = { state: "inactive", reason: "off" };
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "user", timestamp: base, content: "work" } },
+    {
+      type: "message",
+      timestamp: new Date(base).toISOString(),
+      message: { role: "assistant", timestamp: base, usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 }, content: [] },
+    },
+  ];
+  const ctx = {
+    model: CODEX_MODEL,
+    sessionManager: { getBranch: () => entries, [CACHE_WARMING_STATUS_SYMBOL]: () => warmingStatus },
+    isIdle: () => true,
+    getContextUsage: () => ({ tokens: 300_020, contextWindow: 512_000 }),
+  };
+  attachAutoCompact(
+    {
+      on: (name, fn) => handlers.set(name, fn),
+      rpc: { handle: (name, fn) => rpc.set(name, fn) },
+      sendMessage: (msg) => sent.push({ msg, at: Date.now() }),
+    },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => Date.now() },
+  );
+  handlers.get("session_start")({}, ctx);
+  // Codex 30m TTL, no warmer -> scheduled for +25m.
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 25 * MIN);
+
+  // Silently append a cache_warm at +20m without emitting an event: when the +25m timer fires,
+  // live expiry is now +50m (+45m fire time), so it must reschedule instead of firing at +25m.
+  entries.push({
+    type: "usage",
+    kind: "cache_warm",
+    timestamp: new Date(base + 20 * MIN).toISOString(),
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    note: "stopped after prefill",
+  });
+  t.mock.timers.tick(25 * MIN);
+  assert.equal(sent.length, 0, "did not fire early when live cache expiry moved out");
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 45 * MIN);
+
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].at, base + 45 * MIN);
+  handlers.get("session_shutdown")();
+});
+
+test("Vertex Gemini pre-expiry respects active warmer and 15m TTL lead", (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const events = createEventBus();
+  const handlers = new Map();
+  const rpc = new Map();
+  const sent = [];
+  let warmingStatus = {
+    state: "scheduled",
+    nextWarmAt: base + 10 * MIN,
+    until: base + 35 * MIN,
+    intervalMs: 10 * MIN,
+  };
+  const entries = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "user", timestamp: base, content: "work" } },
+    {
+      type: "message",
+      timestamp: new Date(base).toISOString(),
+      message: { role: "assistant", timestamp: base, usage: { input: 10, cacheRead: 300_000, cacheWrite: 0, output: 10 }, content: [] },
+    },
+  ];
+  const ctx = {
+    model: VERTEX_MODEL,
+    sessionManager: { getBranch: () => entries, [CACHE_WARMING_STATUS_SYMBOL]: () => warmingStatus },
+    isIdle: () => true,
+    getContextUsage: () => ({ tokens: 300_020, contextWindow: 1_000_000 }),
+  };
+  attachAutoCompact(
+    {
+      on: (name, fn) => handlers.set(name, fn),
+      rpc: { handle: (name, fn) => rpc.set(name, fn) },
+      events,
+      sendMessage: (msg) => sent.push({ msg, at: Date.now() }),
+    },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => Date.now() },
+  );
+  handlers.get("session_start")({}, ctx);
+  // Refreshes at +10m, +20m, +30m -> effective expiry +45m; 15m TTL lead = 225s (3m45s).
+  const expectedLead = Math.floor(15 * MIN * 0.25);
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 45 * MIN - expectedLead);
+  t.mock.timers.tick(15 * MIN);
+  assert.equal(sent.length, 0, "does not fire at initial 15m TTL while warmer is active");
+  handlers.get("session_shutdown")();
+});
+
+/** Integrated harness wiring real installContextNotes + attachAutoCompact together. */
+async function createIntegratedNotesHarness(t, { model = AGY_MODEL, usageTokens = 300_000, now = () => Date.now(), env = {}, compaction = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "rubato-auto-compact-notes-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const events = createEventBus();
+  const handlers = new Map();
+  const rpc = new Map();
+  const sent = [];
+  const entries = [];
+  let rev = 1;
+  let seq = 0;
+  let idle = true;
+  let liveTokens = usageTokens;
+  let activeTools = [];
+  const registeredTools = [];
+
+  const appendEntryObject = (entry) => {
+    const id = entry.id ?? `e${++seq}`;
+    const parentId = entries.at(-1)?.id ?? null;
+    const full = {
+      id,
+      parentId,
+      timestamp: entry.timestamp ?? new Date(now()).toISOString(),
+      ...entry,
+    };
+    entries.push(full);
+    if (full.type === "message" || full.type === "compaction") rev += 1;
+    return full;
+  };
+
+  const pi = {
+    on(name, fn) {
+      const list = handlers.get(name) ?? [];
+      list.push(fn);
+      handlers.set(name, list);
+    },
+    rpc: { handle: (name, fn) => rpc.set(name, fn) },
+    events,
+    registerTool: (tool) => registeredTools.push(tool),
+    registerCommand() {},
+    getAllTools: () => registeredTools,
+    getActiveTools: () => activeTools,
+    setActiveTools: (names) => { activeTools = [...names]; },
+    appendEntry: (customType, data) => appendEntryObject({ type: "custom", customType, data }),
+    sendMessage: (msg, opts) => {
+      sent.push({ msg, opts, at: now() });
+      appendEntryObject({ type: "custom_message", ...msg });
+    },
+  };
+
+  const emitPi = async (name, event = {}) => {
+    for (const fn of handlers.get(name) ?? []) {
+      await fn(event, ctx);
+    }
+  };
+
+  const sessionManager = {
+    getSessionId: () => "sess-integrated",
+    getSessionFile: () => join(dir, "session.jsonl"),
+    getLeafId: () => entries.at(-1)?.id ?? null,
+    getBranch: () => entries,
+    getEntries: () => entries,
+    buildSessionContext: () => ({
+      messages: entries.filter((e) => e.type === "message").map((e) => e.message),
+    }),
+  };
+
+  const compactions = [];
+  const notices = [];
+  const ctx = {
+    model,
+    agentDir: dir,
+    sessionManager,
+    isIdle: () => idle,
+    getContextUsage: () => ({ tokens: liveTokens, contextWindow: model.contextWindow }),
+    getSystemPrompt: () => "system",
+    getMessageRevision: () => rev,
+    ui: { notify(message) { notices.push(message); }, setStatus() {} },
+    abort() {},
+    async applyCompaction(result, { expectedRevision } = {}) {
+      if (expectedRevision !== undefined && expectedRevision !== rev) {
+        return { applied: false, reason: "stale" };
+      }
+      const entry = appendEntryObject({
+        type: "compaction",
+        summary: result.summary,
+        firstKeptEntryId: result.firstKeptEntryId,
+        tokensBefore: result.tokensBefore,
+        details: result.details,
+      });
+      compactions.push(entry);
+      return { applied: true };
+    },
+  };
+
+  const notesApi = await installContextNotes(pi, {
+    enabled: true,
+    env,
+    agentDir: dir,
+    requireEngine: false,
+    flushJournal: () => {},
+    checkStorage: () => {},
+    Type: new Proxy({}, { get: () => (...args) => args[0] }),
+  });
+  attachAutoCompact(pi, { settingsManager: { getGlobalSettings: () => ({ compaction }) }, now, env });
+
+  return {
+    pi,
+    ctx,
+    events,
+    rpc,
+    sent,
+    entries,
+    compactions,
+    notices,
+    notesApi,
+    emitPi,
+    appendEntryObject,
+    setIdle: (value) => { idle = value; },
+    setTokens: (value) => { liveTokens = value; },
+    addUser(text, ts = now()) {
+      return appendEntryObject({
+        type: "message",
+        timestamp: new Date(ts).toISOString(),
+        message: { role: "user", timestamp: ts, content: [{ type: "text", text }] },
+      });
+    },
+    addAssistant(content, { ts = now(), stopReason = "stop", usage } = {}) {
+      return appendEntryObject({
+        type: "message",
+        timestamp: new Date(ts).toISOString(),
+        message: {
+          role: "assistant",
+          timestamp: ts,
+          stopReason,
+          content: typeof content === "string" ? [{ type: "text", text: content }] : content,
+          ...(usage ? { usage } : {}),
+        },
+      });
+    },
+    addToolResult(toolCallId, toolName, text = "ok", ts = now()) {
+      return appendEntryObject({
+        type: "message",
+        timestamp: new Date(ts).toISOString(),
+        message: { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], timestamp: ts },
+      });
+    },
+  };
+}
+
+test("history-notes auto-cut passes trigger reason into checkpoint prompt and blocks duplicate triggers while checkpoint turn is in flight", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  // Use a hard-safety model (no built-in notes-rollover or server-compaction trigger) so auto-compact owns threshold nudging.
+  const h = await createIntegratedNotesHarness(t, {
+    model: { provider: "deepseek", api: "openai-completions", id: "deepseek-chat", contextWindow: 512_000 },
+    usageTokens: 470_000, // > 90% of 512k
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("implement feature", base);
+  h.addAssistant("done working", {
+    ts: base,
+    usage: { input: 10, cacheRead: 469_980, cacheWrite: 0, output: 10 },
+  });
+  await h.emitPi("session_start");
+
+  // First agent_settled crosses 90% threshold -> requests checkpoint turn with threshold reason.
+  await h.emitPi("agent_settled");
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].msg.customType, "rubato-context-checkpoint-request");
+  assert.equal(h.sent[0].msg.details.reason, "threshold");
+  assert.match(h.sent[0].msg.content, /임계치/);
+  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 1, "checkpoint turn in flight counts as pending");
+
+  // Even after manual() returned synchronously ({ requested: true }), a cache-warming event or
+  // second auto-cut attempt while the checkpoint turn is still in flight must NOT double-trigger.
+  h.events.emit(CACHE_WARMING_CHANGED_EVENT, { reason: "stopped", status: { state: "inactive" } });
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1, "no duplicate checkpoint request while turn is in flight");
+
+  // Complete the checkpoint turn: model writes now.md -> turn_end rolls window -> agent_settled settles cleanly.
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "state saved" }, h.ctx);
+  await h.emitPi("turn_end", { message: { role: "assistant", stopReason: "stop", content: [] } });
+  await h.emitPi("agent_settled");
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.sent.length, 1, "still only one checkpoint request");
+  await h.emitPi("session_shutdown");
+});
+
+test("auto-compact skips duplicate threshold nudge for notes-rollover and server-compaction models in history-notes mode", async (t) => {
+  assert.equal(hasBuiltInWindowTrigger(AGY_MODEL, { RUBATO_CONTEXT_MODE: "history-notes" }), true);
+  assert.equal(hasBuiltInWindowTrigger(CODEX_MODEL, { RUBATO_CONTEXT_MODE: "history-notes" }), true);
+  assert.equal(hasBuiltInWindowTrigger(CLAUDE_MODEL, { RUBATO_CONTEXT_MODE: "history-notes" }), true);
+  assert.equal(hasBuiltInWindowTrigger(CODEX_MODEL, { RUBATO_CONTEXT_MODE: "summary" }), false);
+  assert.equal(hasBuiltInWindowTrigger({ provider: "deepseek", id: "deepseek-chat" }, { RUBATO_CONTEXT_MODE: "history-notes" }), false);
+
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: CODEX_MODEL,
+    usageTokens: 490_000, // > 90% of 512k
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("work", base);
+  h.addAssistant("reply", {
+    ts: base,
+    usage: { input: 10, cacheRead: 489_980, cacheWrite: 0, output: 10 },
+  });
+  await h.emitPi("session_start");
+  await h.emitPi("agent_settled");
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 0, "notes-rollover model must not receive a duplicate auto-compact threshold nudge");
+  await h.emitPi("session_shutdown");
+});
+
+test("native history-notes pre-save waits for warming and rolls only after the refreshed cache expires", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: CODEX_MODEL,
+    usageTokens: 300_000, // >= 250k preExpiryMinTokens, < 75% of 512k
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("work on cache", base);
+  h.addAssistant("reply", {
+    ts: base,
+    usage: { input: 10, cacheRead: 299_980, cacheWrite: 0, output: 10 },
+  });
+  let warming = { state: "scheduled", nextWarmAt: base + 20 * MIN, until: base + 35 * MIN, intervalMs: 20 * MIN };
+  h.ctx.sessionManager[CACHE_WARMING_STATUS_SYMBOL] = () => warming;
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + 45 * MIN);
+  t.mock.timers.tick(20 * MIN);
+  h.appendEntryObject({ type: "usage", kind: "cache_warm", note: "stopped after prefill", usage: {} });
+  t.mock.timers.tick(15 * MIN);
+  assert.equal(h.sent.length, 0);
+  warming = { state: "inactive" };
+  h.events.emit(CACHE_WARMING_CHANGED_EVENT, { status: warming });
+  t.mock.timers.tick(10 * MIN);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].msg.details.reason, "pre-expiry-save");
+  assert.equal(h.sent[0].msg.details.saveOnly, true);
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved" }, h.ctx);
+  h.addAssistant("saved", { usage: { input: 1, cacheRead: 300_000 } });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  h.events.emit(CACHE_WARMING_CHANGED_EVENT, { status: warming });
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(h.compactions.length, 0);
+  h.setIdle(false);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.sent.length, 1);
+  assert.match(h.notices.at(-1), /캐시.*새 문맥 창/);
+  await h.emitPi("session_shutdown");
+});
+
+test("abandoned AGY thread saves once at 25m, never cuts, even after 130m", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("build AGY 2-step flow", base);
+  h.addAssistant("implemented initial pass", { ts: base });
+
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().supported, true);
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // Step 1 at 25m idle: requests checkpoint-only save WITHOUT cutting the window.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1, "Step 1 sent checkpoint-only turn");
+  assert.equal(h.sent[0].msg.customType, "rubato-context-checkpoint-request");
+  assert.equal(h.sent[0].msg.details.saveOnly, true);
+  assert.equal(h.sent[0].msg.details.reason, "pre-expiry-save");
+  assert.match(h.sent[0].msg.content, /new_context는 호출하지 마세요/);
+  assert.equal(h.compactions.length, 0, "window not cut at Step 1 request");
+
+  // Simulate AGY Step 1 checkpoint turn: writes now.md via MCP, then appends toolResult + assistant reply.
+  await h.emitPi("agent_start");
+  t.mock.timers.tick(5_000);
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "current goal and state" }, h.ctx);
+  h.addToolResult("tc-note-1", "notes_write_file", "saved");
+  h.addAssistant([
+    { type: "toolCall", id: "tc-note-1", name: "notes_write_file", arguments: { path: CHECKPOINT_NOTE, text: "current goal and state" } },
+    { type: "text", text: "Saved now.md." },
+  ]);
+  // Also simulate a closing text-only assistant turn (multi-step runtime) to verify freshness holds!
+  h.addAssistant("Checkpoint updated.");
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  await flushMicrotasks();
+
+  assert.equal(h.compactions.length, 0, "Step 1 settling keeps the exact conversation window intact");
+  assert.equal(h.sent.length, 1, "Step 1 settling does NOT re-trigger Step 1 in a loop");
+  assert.equal(h.notesApi.getController(h.ctx).window.number, 0);
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  t.mock.timers.tick(115 * MIN - AGY_PRE_EXPIRY_SAVE_MS - 5_000);
+  assert.equal(h.compactions.length, 0);
+  t.mock.timers.tick(15 * MIN);
+  await h.emitPi("before_agent_start", { messageType: "custom" });
+  assert.equal(h.compactions.length, 0);
+  assert.equal(h.sent.length, 1);
+  await h.emitPi("session_shutdown");
+});
+
+test("AGY return at 60m stays in the same window and schedules the next save from the next reply", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("start work", base);
+  h.addAssistant("first reply", { ts: base });
+  await h.emitPi("session_start");
+
+  // Step 1 fires at 25m and completes.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved at 25m" }, h.ctx);
+  h.addAssistant([{ type: "toolCall", id: "tc1", name: "notes_write_file", arguments: { path: CHECKPOINT_NOTE } }]);
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+
+  // User returns at 60m.
+  t.mock.timers.tick(35 * MIN);
+  const returnAt = Date.now();
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  await h.emitPi("agent_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  h.addUser("continue in same window", returnAt);
+  t.mock.timers.tick(10_000);
+  const replyAt = Date.now();
+  h.addAssistant("continuing seamlessly", { ts: replyAt });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+
+  // Exact same window; fresh Step 1 scheduled for 25m after the new reply.
+  assert.equal(h.compactions.length, 0);
+  assert.equal(h.notesApi.getController(h.ctx).window.number, 0);
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, replyAt + AGY_PRE_EXPIRY_SAVE_MS);
+  await h.emitPi("session_shutdown");
+});
+
+test("both ordinary and companion AGY providers use the measured expiry", () => {
+  assert.equal(isAgyPreExpiryModel(AGY_MODEL), true);
+  assert.equal(isAgyPreExpiryModel({ provider: "rubato-agy-cli", id: "gemini-4-neon" }), true);
+  assert.equal(isAgyPreExpiryModel({ provider: "rubato-agy-profile", id: "gemini-4-neon" }), true);
+  assert.equal(isAgyPreExpiryModel(AGY_COMPANION_MODEL), true);
+  assert.equal(isAgyPreExpiryModel({ provider: "rubato-companion-acp-roo" }), true);
+});
+
+for (const [id, model] of [["segno", CODEX_MODEL], ["roo", { ...AGY_COMPANION_MODEL, provider: "rubato-companion-acp-roo" }]]) {
+  test(`${id}: scoped lead and call guards defer a single save and cold user return`, async (t) => {
+    const base = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+    const home = mkdtempSync(join(tmpdir(), "rubato-companion-compact-"));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const registry = { HOME: home, RUBATO_COMPANIONS_FILE: join(home, "companions.json") };
+    writeFileSync(registry.RUBATO_COMPANIONS_FILE, JSON.stringify({
+      companions: [{ id: "roo", title: "Roo", home: join(home, "private-home"), memoryAgent: "roo" }],
+    }));
+    const scoped = (companionId) => workerEnv({ companion: true, companionId }, undefined, registry);
+    const env = scoped(id);
+    const busy = { leads: [{ sessionId: "working" }], finished: [] };
+    const free = { leads: [], finished: [{ sessionId: "done" }] };
+    writePanel(busy, scoped(id === "roo" ? "segno" : "roo"));
+    writePanel(free, env);
+    const compaction = {};
+    const h = await createIntegratedNotesHarness(t, { env, model, compaction });
+    h.pi.appendEntry(COMPANION_ENTRY, { id });
+    h.addUser("이어서 작업해 줘");
+    const usage = { input: 10, cacheRead: 299_980, output: 10 };
+    h.addAssistant("작업 끝", { usage });
+    await h.emitPi("session_start");
+    const get = h.rpc.get(AUTO_COMPACT_GET_RPC);
+    const set = h.rpc.get(AUTO_COMPACT_SET_RPC);
+    assert.equal(h.notesApi.getController(h.ctx).periodicNudge, false);
+    assert.equal(get().supported, true);
+    assert.equal(get().enabled, true);
+    assert.equal(get().settings.preExpiryMinTokens, DEFAULT_PRE_EXPIRY_MIN_TOKENS);
+    assert.ok(get().scheduledAt > base);
+    if (model === CODEX_MODEL) {
+      h.events.emit(CACHE_WARMING_CHANGED_EVENT, { status: { state: "scheduled", until: Infinity } });
+      assert.equal(get().scheduledAt, null, "a companion still warming indefinitely has no pre-expiry deadline");
+      h.events.emit(CACHE_WARMING_CHANGED_EVENT, { status: { state: "inactive" } });
+      assert.ok(get().scheduledAt > base);
+    }
+    compaction.autoCompactEnabled = false;
+    assert.equal(get().enabled, false);
+    assert.equal(get().scheduledAt, null);
+    assert.equal(set({ enabled: true }).supported, true);
+    assert.equal(get().enabled, true);
+    compaction.preExpiryMinTokens = 310_000;
+    assert.equal(get().scheduledAt, null);
+    compaction.preExpiryMinTokens = 290_000;
+    assert.ok(get().scheduledAt > base);
+    set({ enabled: false });
+    compaction.autoCompactEnabled = true;
+    assert.equal(get().enabled, false);
+    assert.equal(get().scheduledAt, null);
+    set({ enabled: true });
+    const fire = () => {
+      const due = get().scheduledAt;
+      assert.ok(due > Date.now());
+      t.mock.timers.tick(due - Date.now());
+    };
+    // A lead or call can start after the timer was armed. Re-read the live home at both steps.
+    writePanel(busy, env);
+    fire();
+    assert.equal(h.sent.length, 0);
+    writePanel(free, env);
+    renewCapability("call", "voice", { env });
+    fire();
+    assert.equal(h.sent.length, 0);
+    clearCapability("call", "voice", env);
+    fire();
+    await flushMicrotasks();
+    assert.equal(h.sent.length, 1);
+    assert.equal(h.sent[0].msg.details.reason, "pre-expiry-save");
+    assert.equal(h.sent[0].msg.details.saveOnly, true);
+    await h.emitPi("agent_start");
+    h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "작업 상태" }, h.ctx);
+    h.addAssistant("저장했어", { usage });
+    await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+    await h.emitPi("agent_settled");
+    assert.equal(h.compactions.length, 0);
+    assert.equal(get().scheduledAt, null);
+    t.mock.timers.tick(AGY_CACHE_EXPIRY_MS);
+    h.setIdle(false); // Pi reserved the run but has not yet journalled the prompt.
+    const returning = () => h.emitPi("before_agent_start", { messageType: "user" });
+    await h.emitPi("before_agent_start", { messageType: "custom" });
+    writePanel(busy, env);
+    await returning();
+    writePanel(free, env);
+    renewCapability("call", "voice", { env });
+    await returning();
+    assert.equal(h.compactions.length, 0);
+    clearCapability("call", "voice", env);
+    await returning();
+    assert.equal(h.compactions.length, 1);
+    assert.equal(h.compactions[0].details.source, SOURCE);
+    assert.equal(h.compactions[0].details.reason, "cache-expired");
+    assert.equal(h.sent.length, 1, "no wake turn before the actual user message");
+    await h.emitPi("session_shutdown");
+  });
+}
+
+test("companions never nudge at threshold, including summary mode and models without a built-in trigger", async () => {
+  for (const mode of ["history-notes", "summary"]) {
+    for (const model of [{ provider: "deepseek", contextWindow: 512_000 }, AGY_COMPANION_MODEL]) {
+      const entries = [{ type: "message", message: { role: "user" } }];
+      if (model !== AGY_COMPANION_MODEL) entries.unshift({ type: "custom", customType: COMPANION_ENTRY });
+      const ctx = { model, sessionManager: { getBranch: () => entries }, getContextUsage: () => ({ tokens: 490_000 }) };
+      const handlers = new Map();
+      attachAutoCompact({
+        on: (name, fn) => handlers.set(name, fn),
+        events: { emit: () => assert.fail("unexpected notes cut") },
+        sendMessage: () => assert.fail("unexpected wrap-up"),
+      }, { env: { RUBATO_CONTEXT_MODE: mode } });
+      handlers.get("session_start")({}, ctx);
+      await handlers.get("agent_settled")({}, ctx);
+      handlers.get("session_shutdown")();
+    }
+  }
+});
+
+test("AGY restart reconstructs the original work timestamp and does not repeat a save", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base + 60 * MIN });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("work", base);
+  h.addAssistant("reply", { ts: base });
+  h.appendEntryObject({
+    type: "custom_message",
+    customType: "rubato-context-checkpoint-request",
+    details: { saveOnly: true, reason: "pre-expiry-save", requestId: "req-1" },
+    timestamp: new Date(base + 25 * MIN).toISOString(),
+  });
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved before restart" }, h.ctx);
+  h.addAssistant("Saved.", { ts: base + 25 * MIN + 5_000 });
+
+  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: base, saveRequested: true });
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  assert.equal(h.sent.length, 0);
+
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - 60 * MIN);
+  assert.equal(h.compactions.length, 0);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.sent.length, 0);
+  await h.emitPi("session_shutdown");
+});
+
+test("AGY skips rollover and cold model calls on a stale checkpoint", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base + 60 * MIN });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("work", base);
+  h.addAssistant("reply", { ts: base });
+  h.appendEntryObject({
+    type: "custom_message",
+    customType: "rubato-context-checkpoint-request",
+    details: { saveOnly: true, reason: "pre-expiry-save", requestId: "req-1" },
+    timestamp: new Date(base + 25 * MIN).toISOString(),
+  });
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved" }, h.ctx);
+  // Non-management tool work after now.md makes the checkpoint stale.
+  h.addToolResult("tc-bash", "bash", "ran command", base + 25 * MIN + 3_000);
+  h.addAssistant([{ type: "toolCall", id: "tc-bash", name: "bash", arguments: { command: "ls" } }], {
+    ts: base + 25 * MIN + 4_000,
+  });
+
+  await h.emitPi("session_start");
+  t.mock.timers.tick(65 * MIN);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 0);
+  assert.equal(h.sent.length, 0, "return never triggers a cold model call");
+  await h.emitPi("session_shutdown");
+});
+
+test("AGY skips the save when now.md is already fresh and rolls zero-cost on cold return", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.appendEntryObject({ type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } });
+  h.addUser("wrap up task", base);
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "already fresh at turn end" }, h.ctx);
+  h.addToolResult("tc-note", "notes_write_file", "saved", base);
+  h.addAssistant([{ type: "toolCall", id: "tc-note", name: "notes_write_file", arguments: { path: CHECKPOINT_NOTE } }], { ts: base });
+
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // Step 1 sees now.md is already fresh.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 0, "already-fresh note needs no Step 1 model call");
+  assert.equal(h.compactions.length, 0, "still does not cut early at 25m");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - AGY_PRE_EXPIRY_SAVE_MS);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.sent.length, 0);
+  await h.emitPi("session_shutdown");
+});
+
+test("AGY restart recovery respects disabled rubato.auto-compact state", () => {
+  const base = 1_700_000_000_000;
+  const branch = [
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: true } },
+    { type: "custom", customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: false } },
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "user", timestamp: base, content: "work" } },
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "assistant", timestamp: base, stopReason: "stop", content: [] } },
+  ];
+  const handlers = new Map();
+  const rpc = new Map();
+  attachAutoCompact(
+    { on: (name, fn) => handlers.set(name, fn), rpc: { handle: (name, fn) => rpc.set(name, fn) }, sendMessage() {} },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, now: () => base + 10 * MIN },
   );
   handlers.get("session_start")({}, {
-    model: { contextWindow: 1_000_000 },
-    sessionManager: { getBranch: () => entries },
-    getContextUsage: () => ({ tokens: 100_000, contextWindow: 1_000_000 }),
+    model: AGY_MODEL,
+    sessionManager: { getBranch: () => branch },
+    getContextUsage: () => ({ tokens: 300_000, contextWindow: 512_000 }),
   });
-  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().supported, false);
   assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().enabled, false);
-  const setRes = rpc.get(AUTO_COMPACT_SET_RPC)({ enabled: true });
-  assert.equal(setRes.supported, false);
-  assert.equal(setRes.enabled, false);
-  assert.equal(appended.length, 0);
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
   handlers.get("session_shutdown")();
+});
+
+for (const model of [AGY_MODEL, CODEX_MODEL]) {
+  test(`${model.provider}: live global default governs scheduling and get until the latest thread override`, async (t) => {
+    const base = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+    const entries = [
+      { type: "message", message: { role: "user", content: "work" } },
+      { type: "message", message: { role: "assistant", timestamp: base, usage: { cacheRead: 300_000 } } },
+    ];
+    const handlers = new Map();
+    const rpc = new Map();
+    const requests = [];
+    const compaction = { enabled: false }; // The engine's stock compaction switch is unrelated.
+    const ctx = {
+      model, sessionManager: { getBranch: () => entries }, isIdle: () => true,
+      getContextUsage: () => ({ tokens: 300_000, contextWindow: model.contextWindow }),
+    };
+    const events = createEventBus();
+    events.on(CONTEXT_NOTES_AUTO_CUT_EVENT, (request) => {
+      requests.push(request.mode);
+      request.handled = true;
+    });
+    attachAutoCompact({
+      events,
+      on: (name, fn) => handlers.set(name, fn), rpc: { handle: (name, fn) => rpc.set(name, fn) },
+      appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
+    }, { settingsManager: { getGlobalSettings: () => ({ compaction }) }, now: () => Date.now() });
+    handlers.get("session_start")({}, ctx);
+    const get = rpc.get(AUTO_COMPACT_GET_RPC);
+    const set = rpc.get(AUTO_COMPACT_SET_RPC);
+    const check = (enabled) => {
+      const status = get();
+      assert.equal(status.enabled, enabled);
+      assert.equal(status.settings.enabled, compaction.autoCompactEnabled ?? true);
+      assert.equal(status.scheduledAt, enabled ? base + 25 * MIN : null);
+    };
+    check(true);
+    compaction.autoCompactEnabled = false;
+    check(false);
+    await handlers.get("agent_settled")({}, ctx);
+    check(false);
+    compaction.autoCompactEnabled = true;
+    check(true);
+    set({ enabled: false });
+    check(false);
+    compaction.autoCompactEnabled = false;
+    set({ enabled: true });
+    check(true);
+    t.mock.timers.tick(25 * MIN);
+    assert.deepEqual(requests, ["checkpoint-only"]);
+    handlers.get("session_shutdown")();
+  });
+}
+
+test("AGY cold restart with no checkpoint never schedules a model call or a cut", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base + AGY_CACHE_EXPIRY_MS });
+  const h = await createIntegratedNotesHarness(t);
+  h.addUser("work", base);
+  h.addAssistant("reply", { ts: base });
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.deepEqual(h.sent, []);
+  assert.deepEqual(h.compactions, []);
+  assert.deepEqual(h.notices, []);
+  await h.emitPi("session_shutdown");
 });

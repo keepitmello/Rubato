@@ -55,8 +55,7 @@ export function resolveSessionCacheVisibility(
   const showCacheSection = Boolean(cache) && (hasCacheLifetime || warmingSupported);
   const showWarmingControls = !isCompanion && Boolean(cache?.sessionId) && warmingSupported;
   const showCompanionWarmingStatus = isCompanion && warmingSupported;
-  const showAutoCompact =
-    !isCompanion && Boolean(cache?.sessionId) && cache?.autoCompact?.supported !== false;
+  const showAutoCompact = Boolean(cache?.sessionId) && cache?.autoCompact?.supported !== false;
   return {
     isCompanion,
     hasCacheLifetime,

@@ -122,9 +122,10 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
   const hours = draftHours ?? left.base;
   const until = draftHours != null ? now + draftHours * HOUR_MS : cache?.warming?.until;
   const autoCompact = autoCompactOverride ?? Boolean(cache?.autoCompact?.enabled);
-  const autoCompactDescription = visibility.hasCacheLifetime || visibility.warmingSupported
-    ? l("임계점 근처나 캐시 식기 전에 정리 후 전환", "Wraps up near threshold or before cache expires")
-    : l("임계점 근처에 도달하면 정리 후 새 창으로 전환", "Wraps up near threshold and starts a new window");
+  const autoCompactDescription = l(
+    "임계점에 가까워지면 문맥을 정리해요. 노트 모드에서는 캐시가 만료된 뒤 돌아오면 저장한 작업을 새 창에서 이어가요.",
+    "Compacts near the threshold. In notes mode, saved work opens in a new window if you return after the cache expires.",
+  );
 
   const cacheStatusText = cold
     ? l("식음", "Cold")

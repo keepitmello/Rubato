@@ -6,7 +6,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SETTINGS, COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, sleepText, startControlTower } from '../control-tower.mjs';
+import { RECALL_DELAY_MS, SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, sleepText, startControlTower } from '../control-tower.mjs';
+import { SOURCE as NOTES_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
 import { inboxWakePath, openInbox } from '../inbox.mjs';
@@ -401,6 +402,9 @@ test('sleepText: product companions read sleep.pi.md; private registered homes u
   const custom = path.join(dir, 'sleep.md');
   writeFileSync(custom, 'CUSTOM_ROO_SLEEP');
   assert.match(sleepText(defaultsDir, {}), /# 잠 전 갈무리/);
+  for (const text of [sleepText(defaultsDir, {}), SLEEP_TEXT]) {
+    assert.ok(text.includes(`${SLEEP_CONTEXT_TOKENS / 10_000}만 토큰`));
+  }
   assert.match(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'nova', RUBATO_COMPANION_MADE_IN_APP: '1' }), /# 잠 전 갈무리/);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo' }), SLEEP_TEXT);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify({ sleep: custom }) }), 'CUSTOM_ROO_SLEEP');
@@ -446,7 +450,27 @@ test('sleep: once per window holds across a control tower restart (the window is
   assert.deepEqual(again, []);
 });
 
-test('sleep: only with a context of 500k tokens or more', async (t) => {
+test('cold return: a new notes window waits for the user turn before the usual single wake and recall', async (t) => {
+  const start = at(21, 10);
+  const n = await night(t, { tokens: null, start });
+  const row = n.engine.sessions.get(readState(n.env).sessionId);
+  row.status = 'running';
+  const boundary = { ...compaction('return', start), details: { source: NOTES_WINDOW_SOURCE, reason: 'cache-expired' } };
+  n.write([boundary]);
+  await n.poke(start + 1);
+  assert.deepEqual(n.notices, []);
+  assert.deepEqual(readState(n.env).woke, { boundary: null });
+  n.write([boundary, userMessage(start + 2), assistantMessage(start + 3)]);
+  row.status = 'idle';
+  await n.poke(start + 4);
+  assert.deepEqual(n.notices.map(({ what }) => what), ['wake']);
+  await n.poke(start + 4 + RECALL_DELAY_MS);
+  await n.poke(start + 4 + 2 * RECALL_DELAY_MS);
+  assert.deepEqual(n.notices.map(({ what }) => what), ['wake', 'recall']);
+  assert.deepEqual(readState(n.env).woke, { boundary: boundary.id });
+});
+
+test('sleep: only with a context of 400k tokens or more', async (t) => {
   const short = await night(t, { tokens: SLEEP_CONTEXT_TOKENS - 1, start: at(21, 10) });
   await short.poke(at(21, 11));
   assert.equal(short.sleeps(), 0);

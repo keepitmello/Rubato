@@ -1,10 +1,12 @@
-// Per-session opt-in auto-compaction:
-// 1. Near threshold (default 75% of context window): after a turn settles, nudge the model to
-//    wrap up key decisions, changed files, current state and next steps, then compact.
-// 2. Before prompt cache expires (default >= 250k tokens): schedule the same wrap-up + compact
-//    shortly before the cache expires (5m before, or 25% of shorter TTLs) while idle.
-// Never re-compacts when no new user input arrived since the last compaction.
-import { cacheSnapshot } from "./statusline.mjs";
+// At the context threshold, wrap up and compact. Before idle cache expiry, notes-mode
+// sessions save once and keep their window until the next user prompt actually arrives cold.
+// Ordinary summary-mode threads still wrap up and compact while the native cache is warm.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { capabilityActive, companionHomeFor } from "./companion-home.mjs";
+import { cacheSnapshot, resolveCachePolicy } from "./statusline.mjs";
+import { contextStrategy, NOTES_ROLLOVER_STRATEGY, SERVER_COMPACTION_STRATEGY } from "./context-budget.mjs";
+import { historyNotesEnabled } from "./notes-flag.mjs";
 
 export const SESSION_AUTO_COMPACT_ENTRY = "rubato.auto-compact";
 export const AUTO_COMPACT_NUDGE_CUSTOM_TYPE = "rubato.auto-compact.nudge";
@@ -12,8 +14,10 @@ export const AUTO_COMPACT_GET_RPC = "rubato.auto-compact.get";
 export const AUTO_COMPACT_SET_RPC = "rubato.auto-compact.set";
 export const AUTO_COMPACT_PENDING_RPC = "rubato.auto-compact.pending";
 export const CONTEXT_NOTES_AUTO_CUT_EVENT = "rubato.context-notes.auto-cut";
+export const CACHE_WARMING_CHANGED_EVENT = "rubato.cache-warming.changed";
+export const CACHE_WARMING_STATUS_SYMBOL = Symbol.for("rubato.cache-warming.status");
 
-export const DEFAULT_AUTO_COMPACT_NUDGE_PERCENT = 75;
+export const DEFAULT_AUTO_COMPACT_NUDGE_PERCENT = 90;
 export const MIN_AUTO_COMPACT_NUDGE_PERCENT = 40;
 export const MAX_AUTO_COMPACT_NUDGE_PERCENT = 90;
 
@@ -22,8 +26,12 @@ export const MIN_PRE_EXPIRY_MIN_TOKENS = 50_000;
 export const MAX_PRE_EXPIRY_MIN_TOKENS = 1_000_000;
 
 export const PRE_EXPIRY_LEAD_MS = 5 * 60_000;
+export const AGY_PRE_EXPIRY_SAVE_MS = 25 * 60_000;
+export const AGY_CACHE_EXPIRY_MS = 120 * 60_000;
 const MIN_PRE_EXPIRY_LEAD_MS = 30_000;
+const COMPANION_BUSY_RETRY_MS = 30_000;
 const COMPANION_SESSION_ENTRY = "rubato.companion";
+const CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE = "rubato-context-checkpoint-request";
 
 function clampInt(raw, fallback, min, max) {
   const num = Number(raw);
@@ -34,8 +42,9 @@ function clampInt(raw, fallback, min, max) {
 export function normalizeAutoCompactSettings(rawCompaction = {}) {
   const raw = rawCompaction && typeof rawCompaction === "object" ? rawCompaction : {};
   return {
+    enabled: raw.autoCompactEnabled !== false,
     nudgePercent: clampInt(
-      raw.autoNudgePercent,
+      raw.autoNudgePercent ?? raw.nudgePercent,
       DEFAULT_AUTO_COMPACT_NUDGE_PERCENT,
       MIN_AUTO_COMPACT_NUDGE_PERCENT,
       MAX_AUTO_COMPACT_NUDGE_PERCENT,
@@ -54,16 +63,48 @@ export function isCompanionBranch(entries) {
   return entries.some((entry) => entry?.type === "custom" && entry.customType === COMPANION_SESSION_ENTRY);
 }
 
-/** Latest per-session opt-in flag stored on the branch (defaults to false). */
-export function sessionAutoCompactEnabled(entries) {
-  if (!Array.isArray(entries)) return false;
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry?.type === "custom" && entry.customType === SESSION_AUTO_COMPACT_ENTRY) {
-      return entry.data?.enabled === true;
-    }
+function isCompanionModel(model) {
+  if (!model || typeof model !== "object") return false;
+  const provider = String(model.provider ?? "").toLowerCase();
+  const api = String(model.api ?? "").toLowerCase();
+  return provider.startsWith("rubato-companion-acp") || api === "rubato-companion-acp";
+}
+
+export function isCompanionSession(entries, model) {
+  return isCompanionBranch(entries) || isCompanionModel(model);
+}
+
+export function isAgyPreExpiryModel(model) {
+  if (!model || typeof model !== "object") return false;
+  const provider = String(model.provider ?? "").toLowerCase();
+  const api = String(model.api ?? "").toLowerCase();
+  return (
+    isCompanionModel(model)
+    || provider === "agy"
+    || provider === "rubato-agy-cli"
+    || provider === "rubato-agy-profile"
+    || api === "rubato-ordinary-acp"
+  );
+}
+
+// The host scopes env to the registered home (not necessarily named after the
+// companion). The control tower atomically replaces this panel beside state.json.
+function companionBusy(env, now) {
+  if (capabilityActive("call", { env, now })) return true;
+  try {
+    const panel = JSON.parse(readFileSync(join(companionHomeFor(env), "panel.json"), "utf8"));
+    return !Array.isArray(panel?.leads) || panel.leads.length > 0;
+  } catch (error) {
+    // A new companion may not have its first panel yet. Defer on other read failures.
+    return error.code !== "ENOENT";
   }
-  return false;
+}
+
+/** A branch override survives changes to the global default. */
+export function sessionAutoCompactEnabled(entries, globalEnabled = true) {
+  const override = entries?.findLast((entry) => entry?.type === "custom"
+    && entry.customType === SESSION_AUTO_COMPACT_ENTRY && typeof entry.data?.enabled === "boolean");
+  return override?.data.enabled ?? globalEnabled;
 }
 
 function isCompactionEntry(entry) {
@@ -76,11 +117,6 @@ function isCompactionEntry(entry) {
   return false;
 }
 
-/**
- * True when at least one user-authored message occurred after the latest compaction
- * (or at all if the branch has never been compacted). Prevents re-compacting an idle
- * session that already compacted with no new activity.
- */
 /**
  * A wrap-up nudge the branch shows unanswered by compaction or by the user: the session went
  * down between the nudge and its compaction, so the wrap-up turn is still the one to compact on.
@@ -121,34 +157,113 @@ export function shouldTriggerThresholdNudge({
   return usageTokens >= contextWindow * (normalized.nudgePercent / 100);
 }
 
+// notes-rollover (AGY, Codex, Grok) and server-compaction (Claude) already own their
+// window-size trigger; auto-compact skips threshold nudging there to avoid duplicate cuts.
+export function hasBuiltInWindowTrigger(model, env = process.env) {
+  if (!historyNotesEnabled(env)) return false;
+  const strategy = contextStrategy(model);
+  return strategy === NOTES_ROLLOVER_STRATEGY || strategy === SERVER_COMPACTION_STRATEGY;
+}
+
+function userMessageCount(entries) {
+  if (!Array.isArray(entries)) return 0;
+  let count = 0;
+  for (const entry of entries) {
+    if (entry?.type === "message" && entry.message?.role === "user") count += 1;
+  }
+  return count;
+}
+
+function parseEpochMs(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return null;
+}
+
+function assistantTimestamp(entry) {
+  const entryTs = parseEpochMs(entry?.timestamp);
+  const msgTs = parseEpochMs(entry?.message?.timestamp);
+  const sentTs = parseEpochMs(entry?.message?.timing?.sentAt);
+  const candidates = [entryTs, msgTs, sentTs].filter((value) => value !== null);
+  return candidates.length > 0 ? Math.max(...candidates) : null;
+}
+
+function resolveSlidingCacheTtlMs(model) {
+  const policy = model ? resolveCachePolicy(model) : undefined;
+  if (policy?.kind !== "sliding" || !Number.isFinite(policy.ttlSeconds) || policy.ttlSeconds <= 0) {
+    return undefined;
+  }
+  return policy.ttlSeconds * 1000;
+}
+
+function activeWarmingUntil(warming) {
+  if (warming?.state !== "scheduled" && warming?.state !== "refreshing") return undefined;
+  return warming.until;
+}
+
+export function computePreExpiryLeadMs(ttlMs, fallbackMs) {
+  const basis = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : fallbackMs;
+  return Math.min(PRE_EXPIRY_LEAD_MS, Math.max(MIN_PRE_EXPIRY_LEAD_MS, Math.floor(basis * 0.25)));
+}
+
 /**
  * Computes the epoch ms at which a pre-expiry wrap-up should fire, or null if none is due.
  * Respects an active cache warmer by waiting until the effective expiry after the warmer stops.
  */
 export function computePreExpiryFireAt({
   enabled,
-  companion = false,
   usageTokens,
   settings,
   hasNewInput,
   cache,
+  ttlMs,
   warmingUntil,
   now = Date.now(),
 }) {
-  if (!enabled || companion || !hasNewInput) return null;
+  if (!enabled || !hasNewInput) return null;
   if (warmingUntil === Number.POSITIVE_INFINITY) return null;
   const normalized = normalizeAutoCompactSettings(settings);
   if (!Number.isFinite(usageTokens) || usageTokens < normalized.preExpiryMinTokens) return null;
+  if (cache?.state !== "warm") return null;
 
-  const cacheExpiry = cache?.state === "warm" && Number.isFinite(cache.expiresAt) ? cache.expiresAt : null;
+  const cacheExpiry = Number.isFinite(cache.expiresAt) ? cache.expiresAt : null;
   const warmerExpiry = Number.isFinite(warmingUntil) && warmingUntil > now ? warmingUntil : null;
   const effectiveExpiry = Math.max(cacheExpiry ?? 0, warmerExpiry ?? 0);
   if (effectiveExpiry <= now) return null;
 
   const remaining = effectiveExpiry - now;
-  const ttlBasis = Number.isFinite(cache?.ttlMs) && cache.ttlMs > 0 ? cache.ttlMs : remaining;
-  const lead = Math.min(PRE_EXPIRY_LEAD_MS, Math.max(MIN_PRE_EXPIRY_LEAD_MS, Math.floor(ttlBasis * 0.25)));
-  return Math.max(now + 1_000, effectiveExpiry - lead);
+  const resolvedTtlMs =
+    Number.isFinite(ttlMs) && ttlMs > 0
+      ? ttlMs
+      : Number.isFinite(cache?.ttlMs) && cache.ttlMs > 0
+        ? cache.ttlMs
+        : undefined;
+  const lead = computePreExpiryLeadMs(resolvedTtlMs, remaining);
+  return Math.max(now + 1_000, warmerExpiry ?? 0, effectiveExpiry - lead);
+}
+
+// A save-only turn refreshes a sliding cache, but must not move AGY's measured
+// two-hour cliff. Its persisted request also prevents a second save after a restart.
+export function inspectPreExpiryState(branch) {
+  let lastWorkAssistantAt = null;
+  let saveRequested = false;
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (isCompactionEntry(entry)) break;
+    if (entry.type === "message" && entry.message.role === "user") return { lastWorkAssistantAt, saveRequested };
+    if (entry.type === "custom_message" && entry.customType === CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE
+        && entry.details?.saveOnly === true) {
+      saveRequested = true;
+      lastWorkAssistantAt = null;
+    } else if (entry.type === "message" && entry.message.role === "assistant"
+        && !["error", "aborted"].includes(entry.message.stopReason)) {
+      lastWorkAssistantAt ??= assistantTimestamp(entry);
+    }
+  }
+  return { lastWorkAssistantAt: null, saveRequested: false };
 }
 
 export function buildAutoCompactWrapUpPrompt(reason, { usageTokens, contextWindow, nudgePercent } = {}) {
@@ -170,16 +285,16 @@ export function buildAutoCompactWrapUpPrompt(reason, { usageTokens, contextWindo
 const PRESERVE_WRAPUP_INSTRUCTIONS =
   "Preserve the wrap-up summary from the latest assistant turn verbatim: key decisions, changed files, current state, and next steps.";
 
-/**
- * Attaches per-session opt-in auto-compaction (threshold nudge + pre-expiry wrap-up & compact)
- * to the compaction extension.
- */
-export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) {
+export function attachAutoCompact(pi, { settingsManager, env = process.env, now = Date.now } = {}) {
   let latestCtx = null;
   let preExpiryTimer = null;
   let scheduledAt = null;
   let wrapUpPending = null;
   let compactInFlight = false;
+  let agentActive = false;
+  let lastWarmingStatus = null;
+  let notesCheckpointPending = null;
+  let notesCheckpointUserIndex = -1;
 
   const clearPreExpiryTimer = () => {
     if (preExpiryTimer !== null) {
@@ -189,33 +304,46 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     scheduledAt = null;
   };
 
-  const readSettings = () => {
-    const raw =
-      settingsManager?.getGlobalSettings?.()?.compaction ??
-      settingsManager?.getProjectSettings?.()?.compaction ??
-      {};
-    return normalizeAutoCompactSettings(raw);
-  };
+  const readSettings = () => normalizeAutoCompactSettings(settingsManager?.getGlobalSettings?.()?.compaction);
+  let observedSettings = readSettings();
 
   const readBranch = (ctx) => ctx?.sessionManager?.getBranch?.() ?? [];
 
-  const isEnabled = (ctx) => sessionAutoCompactEnabled(readBranch(ctx));
+  const isCompanion = (ctx, branch) =>
+    env.RUBATO_PI_ROLE === "companion" || isCompanionSession(branch, ctx?.model);
+  const isEnabled = (branch) => sessionAutoCompactEnabled(branch, readSettings().enabled);
+
+  const readWarmingStatus = (ctx) => {
+    if (typeof ctx?.getCacheWarmingStatus === "function") return ctx.getCacheWarmingStatus() ?? null;
+    if (typeof ctx?.sessionManager?.[CACHE_WARMING_STATUS_SYMBOL] === "function") {
+      return ctx.sessionManager[CACHE_WARMING_STATUS_SYMBOL]() ?? null;
+    }
+    return lastWarmingStatus;
+  };
 
   const triggerWrapUp = (ctx, reason) => {
-    if (wrapUpPending !== null || compactInFlight) return false;
+    if (wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null) return false;
     const branch = readBranch(ctx);
-    if (!sessionAutoCompactEnabled(branch) || isCompanionBranch(branch)) return false;
+    if (!isEnabled(branch)) return false;
     if (!hasUserInputSinceLastCompaction(branch)) return false;
-    const cut = { ctx, reason, handled: false, promise: undefined };
+    const saveOnly = reason === "pre-expiry";
+    const cut = {
+      ctx, reason: saveOnly ? "pre-expiry-save" : reason,
+      mode: saveOnly ? "checkpoint-only" : "cut", handled: false, checkpointTurnStarted: false,
+    };
     pi.events?.emit?.(CONTEXT_NOTES_AUTO_CUT_EVENT, cut);
     if (cut.handled) {
       clearPreExpiryTimer();
       compactInFlight = true;
-      Promise.resolve(cut.promise).finally(() => {
-        compactInFlight = false;
-      });
+      if (cut.checkpointTurnStarted) {
+        notesCheckpointPending = cut.mode;
+        notesCheckpointUserIndex = userMessageCount(branch);
+      }
+      Promise.resolve(cut.promise).finally(() => { compactInFlight = false; });
       return true;
     }
+    // Without notes, only ordinary native threads can use the eager summary fallback.
+    if (isCompanion(ctx, branch) || (saveOnly && isAgyPreExpiryModel(ctx.model))) return false;
     const usage = ctx.getContextUsage?.();
     const settings = readSettings();
     wrapUpPending = reason;
@@ -235,67 +363,119 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     return true;
   };
 
-  const schedulePreExpiryIfDue = (ctx) => {
-    clearPreExpiryTimer();
-    if (!ctx || wrapUpPending !== null || compactInFlight) return;
+  const preExpiryFireAt = (ctx, currentNow) => {
     const branch = readBranch(ctx);
-    const enabled = sessionAutoCompactEnabled(branch);
-    const companion = isCompanionBranch(branch);
-    const hasNewInput = hasUserInputSinceLastCompaction(branch);
-    const usage = ctx.getContextUsage?.();
-    const usageTokens = usage?.tokens ?? null;
-    const currentNow = now();
-    const cache = ctx.model ? cacheSnapshot(branch, ctx.model, currentNow) : undefined;
-    const fireAt = computePreExpiryFireAt({
-      enabled,
-      companion,
-      usageTokens,
-      settings: readSettings(),
-      hasNewInput,
-      cache,
-      warmingUntil: undefined,
-      now: currentNow,
+    if (!isEnabled(branch)) return null;
+    if (isCompanion(ctx, branch) && !historyNotesEnabled(env)) return null;
+    const { lastWorkAssistantAt, saveRequested } = inspectPreExpiryState(branch);
+    if (lastWorkAssistantAt === null || saveRequested) return null;
+    const usageTokens = ctx.getContextUsage?.()?.tokens;
+    const settings = readSettings();
+    if (isAgyPreExpiryModel(ctx.model)) {
+      if (!Number.isFinite(usageTokens) || usageTokens < settings.preExpiryMinTokens) return null;
+      if (currentNow >= lastWorkAssistantAt + AGY_CACHE_EXPIRY_MS) return null;
+      return Math.max(currentNow + 1_000, lastWorkAssistantAt + AGY_PRE_EXPIRY_SAVE_MS);
+    }
+    const ttlMs = resolveSlidingCacheTtlMs(ctx.model);
+    if (!ttlMs) return null;
+    const warming = readWarmingStatus(ctx);
+    return computePreExpiryFireAt({
+      enabled: true, hasNewInput: true, usageTokens, settings, ttlMs,
+      cache: cacheSnapshot(branch, ctx.model, currentNow, warming),
+      warmingUntil: activeWarmingUntil(warming), now: currentNow,
     });
-    if (fireAt === null) return;
-    scheduledAt = fireAt;
-    const delay = Math.max(1_000, fireAt - currentNow);
+  };
+
+  const schedulePreExpiryIfDue = (ctx, notBefore = 0) => {
+    clearPreExpiryTimer();
+    if (!ctx || agentActive || wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null) return;
+    const currentNow = now();
+    scheduledAt = preExpiryFireAt(ctx, currentNow);
+    if (scheduledAt === null) return;
+    scheduledAt = Math.max(scheduledAt, notBefore);
     preExpiryTimer = setTimeout(() => {
       preExpiryTimer = null;
       scheduledAt = null;
-      if (!latestCtx) return;
-      const liveBranch = readBranch(latestCtx);
-      const liveCache = latestCtx.model ? cacheSnapshot(liveBranch, latestCtx.model, now()) : undefined;
-      // Do not run if the cache already went cold before the timer fired.
-      if (liveCache?.state !== "warm" || (Number.isFinite(liveCache.expiresAt) && liveCache.expiresAt <= now())) {
-        return;
+      if (!latestCtx || agentActive || latestCtx.isIdle?.() === false) return;
+      // A warming refresh, a settings change or a sleeping laptop may have moved the deadline.
+      const liveNow = now();
+      const due = preExpiryFireAt(latestCtx, liveNow);
+      if (due === null) return;
+      if (due > liveNow + 1_000) return schedulePreExpiryIfDue(latestCtx);
+      if (isCompanion(latestCtx, readBranch(latestCtx)) && companionBusy(env, liveNow)) {
+        return schedulePreExpiryIfDue(latestCtx, liveNow + COMPANION_BUSY_RETRY_MS);
       }
       triggerWrapUp(latestCtx, "pre-expiry");
-    }, delay);
+    }, scheduledAt - currentNow);
     preExpiryTimer.unref?.();
   };
 
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (event.messageType !== "user") return;
+    clearPreExpiryTimer();
+    const branch = readBranch(ctx);
+    if (!isEnabled(branch) || compactInFlight || notesCheckpointPending !== null || wrapUpPending !== null) return;
+    const { lastWorkAssistantAt } = inspectPreExpiryState(branch);
+    if (lastWorkAssistantAt === null) return;
+    const currentNow = now();
+    if (isAgyPreExpiryModel(ctx.model)) {
+      if (currentNow - lastWorkAssistantAt < AGY_CACHE_EXPIRY_MS) return;
+    } else {
+      if (!resolveSlidingCacheTtlMs(ctx.model)) return;
+      const warming = readWarmingStatus(ctx);
+      if (activeWarmingUntil(warming) > currentNow) return;
+      const cache = cacheSnapshot(branch, ctx.model, currentNow, warming);
+      if (cache.state !== "cold" && !(cache.expiresAt <= currentNow)) return;
+    }
+    if (isCompanion(ctx, branch) && (agentActive || companionBusy(env, currentNow))) return;
+    // Pi has reserved the run, but the prompt is not yet in the journal. Await the
+    // controller's atomic replacement before Pi builds and appends the user message.
+    const cut = { ctx, mode: "roll-on-return", handled: false };
+    pi.events?.emit?.(CONTEXT_NOTES_AUTO_CUT_EVENT, cut);
+    if (!cut.handled) return;
+    compactInFlight = true;
+    try {
+      const result = await cut.promise;
+      if (result?.applied) {
+        ctx.ui?.notify?.("캐시가 만료되기 전에 이전 창의 작업 내용을 저장해 뒀어요. 캐시가 만료돼 이번 메시지부터 새 문맥 창에서 이어가요.", "info");
+      }
+    } finally { compactInFlight = false; }
+  });
+
+  pi.events?.on?.(CACHE_WARMING_CHANGED_EVENT, (payload) => {
+    if (payload && "status" in payload) {
+      lastWarmingStatus = payload.status ?? null;
+    }
+    if (!latestCtx || agentActive || wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null) {
+      return;
+    }
+    if (latestCtx.isIdle?.() === false) return;
+    schedulePreExpiryIfDue(latestCtx);
+  });
+
+  // Config reload updates the shared SettingsManager. Reconcile only on a change:
+  // polling status must not push an imminent timer back on every read.
+  const refreshSettings = () => {
+    const settings = readSettings();
+    if (settings.enabled !== observedSettings.enabled || settings.preExpiryMinTokens !== observedSettings.preExpiryMinTokens) {
+      observedSettings = settings;
+      if (latestCtx && latestCtx.isIdle?.() !== false) schedulePreExpiryIfDue(latestCtx);
+    }
+    return settings;
+  };
+
   pi.rpc?.handle?.(AUTO_COMPACT_GET_RPC, () => {
+    const settings = refreshSettings();
     const branch = latestCtx ? readBranch(latestCtx) : [];
-    const companion = isCompanionBranch(branch);
     return {
-      enabled: companion ? false : (latestCtx ? isEnabled(latestCtx) : false),
-      supported: !companion,
+      enabled: isEnabled(branch),
+      supported: true,
       scheduledAt,
-      settings: readSettings(),
+      settings,
     };
   });
 
   pi.rpc?.handle?.(AUTO_COMPACT_SET_RPC, (data) => {
-    const branch = latestCtx ? readBranch(latestCtx) : [];
-    if (isCompanionBranch(branch)) {
-      clearPreExpiryTimer();
-      return {
-        enabled: false,
-        supported: false,
-        scheduledAt: null,
-        settings: readSettings(),
-      };
-    }
     const enabled = Boolean(data?.enabled);
     pi.appendEntry?.(SESSION_AUTO_COMPACT_ENTRY, { enabled });
     if (!enabled) {
@@ -311,12 +491,17 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     };
   });
 
-  pi.rpc?.handle?.(AUTO_COMPACT_PENDING_RPC, () => ({
-    active: preExpiryTimer !== null || wrapUpPending !== null || compactInFlight ? 1 : 0,
-  }));
+  pi.rpc?.handle?.(AUTO_COMPACT_PENDING_RPC, () => {
+    refreshSettings();
+    return { active: preExpiryTimer !== null || wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null ? 1 : 0 };
+  });
 
   pi.on("session_start", (_event, ctx) => {
     latestCtx = ctx;
+    agentActive = false;
+    notesCheckpointPending = null;
+    notesCheckpointUserIndex = -1;
+    lastWarmingStatus = readWarmingStatus(ctx);
     // What lived only in memory before a restart comes back from the branch: a wrap-up still
     // waiting for its compaction, or else the pre-expiry timer of an idle session.
     wrapUpPending = wrapUpPendingOnBranch(readBranch(ctx)) ? "resumed" : null;
@@ -327,23 +512,44 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     clearPreExpiryTimer();
     wrapUpPending = null;
     compactInFlight = false;
+    agentActive = false;
+    notesCheckpointPending = null;
+    notesCheckpointUserIndex = -1;
+    lastWarmingStatus = null;
     latestCtx = null;
+  });
+
+  pi.on("session_abort", () => {
+    agentActive = false;
+    notesCheckpointPending = null;
+    notesCheckpointUserIndex = -1;
   });
 
   pi.on("agent_start", () => {
     // User or another turn started: cancel any pending pre-expiry timer.
+    agentActive = true;
     clearPreExpiryTimer();
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
     latestCtx = ctx;
+    agentActive = false;
     if (compactInFlight) return;
 
-    // Step 2: the wrap-up turn just finished; run compaction preserving the summary.
+    if (notesCheckpointPending !== null) {
+      const prevUserCount = notesCheckpointUserIndex;
+      notesCheckpointPending = null;
+      notesCheckpointUserIndex = -1;
+      const branchAfter = readBranch(ctx);
+      const userIntervened = userMessageCount(branchAfter) > prevUserCount;
+      if (!userIntervened) return;
+    }
+
+    // The summary-mode wrap-up just finished; compact preserving the summary.
     if (wrapUpPending !== null) {
       wrapUpPending = null;
       const branch = readBranch(ctx);
-      if (!hasUserInputSinceLastCompaction(branch)) return;
+      if (isCompanion(ctx, branch) || !isEnabled(branch) || !hasUserInputSinceLastCompaction(branch)) return;
       compactInFlight = true;
       try {
         ctx.compact({
@@ -362,8 +568,8 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     }
 
     const branch = readBranch(ctx);
-    const enabled = sessionAutoCompactEnabled(branch);
-    if (!enabled || isCompanionBranch(branch)) return;
+    const enabled = isEnabled(branch);
+    if (!enabled) return;
     const hasNewInput = hasUserInputSinceLastCompaction(branch);
     if (!hasNewInput) return;
 
@@ -371,9 +577,10 @@ export function attachAutoCompact(pi, { settingsManager, now = Date.now } = {}) 
     const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow;
     const settings = readSettings();
     if (
+      !isCompanion(ctx, branch) &&
+      !hasBuiltInWindowTrigger(ctx.model, env) &&
       shouldTriggerThresholdNudge({
         enabled,
-        companion: false,
         usageTokens: usage?.tokens,
         contextWindow,
         settings,

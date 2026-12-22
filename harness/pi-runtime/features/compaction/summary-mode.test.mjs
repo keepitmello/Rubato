@@ -121,11 +121,11 @@ function modelFor(ref) {
   return {
     ...ref,
     name: ref.id,
-    api: ref.provider === "anthropic" ? "anthropic-messages" : "openai-completions",
+    api: ref.api ?? (ref.provider === "anthropic" ? "anthropic-messages" : "openai-completions"),
     baseUrl: ref.provider === "anthropic" ? "https://api.anthropic.com" : "http://127.0.0.1:9/v1",
     reasoning: false,
     input: ["text"],
-    contextWindow: 100_000,
+    contextWindow: ref.contextWindow ?? 100_000,
     maxTokens: 4096,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
@@ -157,7 +157,7 @@ function withFreshMode(t, { mode, origin } = {}) {
   });
 }
 
-async function openSession(t, { name, model, includeOverlay = true, includeNotes = true, sessionManager, persist = false }) {
+async function openSession(t, { name, model, includeOverlay = true, includeNotes = true, sessionManager, persist = false, companion = false }) {
   const cwd = join(scratch, `${name}-cwd`);
   const agentDir = join(scratch, `${name}-agent`);
   const sessionDir = join(scratch, `${name}-sessions`);
@@ -172,9 +172,10 @@ async function openSession(t, { name, model, includeOverlay = true, includeNotes
     ? sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: true })
     : sdk.SettingsManager.inMemory();
   const factories = [];
-  if (includeNotes) factories.push({ name: "context-notes", factory: createContextNotesExtension({ agentDir }) });
+  const env = companion ? { ...process.env, RUBATO_PI_ROLE: "companion", RUBATO_COMPANION_HOME: cwd } : process.env;
+  if (includeNotes) factories.push({ name: "context-notes", factory: createContextNotesExtension({ agentDir, env }) });
   if (includeOverlay) {
-    factories.push(...compaction.createCompactionExtensionFactories({ settingsManager, env: process.env }));
+    factories.push(...compaction.createCompactionExtensionFactories({ settingsManager, env }));
   }
   const resourceLoader = new sdk.DefaultResourceLoader({
     cwd, agentDir, settingsManager,
@@ -253,3 +254,73 @@ test("session_start: Claude and Astra start in notes with client auto-compaction
   assert.equal(process.env.RUBATO_CONTEXT_MODE, "summary");
   assert.equal(override.settingsManager.getCompactionSettings().enabled, true);
 });
+
+for (const { api, returnMinutes, roll, companion = false } of [
+  { api: "rubato-ordinary-acp", returnMinutes: 60, roll: false },
+  { api: "rubato-ordinary-acp", returnMinutes: 125, roll: true },
+  { api: "openai-codex-responses", returnMinutes: 45, roll: false },
+  { api: "openai-codex-responses", returnMinutes: 56, roll: true },
+  { api: "rubato-companion-acp", returnMinutes: 125, roll: true, companion: true },
+  { api: "openai-codex-responses", returnMinutes: 56, roll: true, companion: true },
+]) {
+  const route = `${companion ? "companion" : "ordinary"}-${api}`;
+  test(`staged Pi: ${route} return at ${returnMinutes}m sends the ${roll ? "fresh" : "same"} window to the provider`, async (t) => {
+    withFreshMode(t, { mode: "history-notes" });
+    const base = Date.now();
+    const minute = 60_000;
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+    const { session, errors, notices } = await openSession(t, {
+      name: `return-${route}-${returnMinutes}`, persist: true, companion,
+      model: { provider: "summary-mode-test", id: "fake-model", api, contextWindow: 1_000_000 },
+    });
+    const calls = [];
+    const order = [];
+    session.subscribe((event) => {
+      if (event.type === "compaction_end") order.push("compaction_end");
+    });
+    session.agent.streamFunction = (_model, context) => {
+      order.push("provider");
+      calls.push(structuredClone(context.messages.filter((message) => message.role !== "system")));
+      const reply = assistant(calls.length === 1 ? "old assistant reply" : "saved");
+      reply.api = api;
+      reply.usage.cacheRead = 300_000;
+      reply.usage.totalTokens += reply.usage.cacheRead;
+      if (calls.length === 2) {
+        reply.content = [{ type: "toolCall", id: "save-note", name: "notes_write_file",
+          arguments: { path: "now.md", text: "State before the cache expires" } }];
+        reply.stopReason = "toolUse";
+      }
+      return complete(reply);
+    };
+    await session.prompt("old user request");
+    t.mock.timers.tick(25 * minute);
+    await session.waitForIdle();
+    const branch = () => session.sessionManager.getBranch();
+    assert.equal(calls.length, 3, JSON.stringify({ errors, notices, context: session.getContextUsage() }));
+    assert.ok(branch().some((entry) => entry.type === "custom_message" && entry.details?.saveOnly));
+    assert.ok(branch().some((entry) => entry.data?.path === "now.md"));
+    t.mock.timers.tick((returnMinutes - 25) * minute);
+    assert.ok(!branch().some((entry) => entry.type === "compaction"));
+    assert.equal(calls.length, 3);
+    order.length = 0;
+    await session.prompt("returning user message");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(order, roll ? ["compaction_end", "provider"] : ["provider"], JSON.stringify(notices));
+    const request = calls.at(-1);
+    const wire = JSON.stringify(request);
+    assert.equal(wire.match(/returning user message/g)?.length, 1);
+    assert.equal(wire.includes("old user request"), !roll);
+    assert.equal(wire.includes("old assistant reply"), !roll);
+    assert.equal(notices.some(({ message }) => /캐시.*새 문맥 창/.test(message)), roll);
+    if (roll) {
+      const boundary = branch().findLast((entry) => entry.type === "compaction");
+      assert.equal(boundary.details.source, "rubato-history-notes-v1");
+      assert.equal(boundary.details.reason, "cache-expired");
+      assert.equal(request.length, 2);
+      assert.equal(request[0].content[0].text, boundary.summary);
+      assert.equal(request[1].role, "user");
+      assert.equal(request[1].content[0].text, "returning user message");
+      assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.message?.role === "user"));
+    }
+  });
+}

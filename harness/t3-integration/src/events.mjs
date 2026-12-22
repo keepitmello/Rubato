@@ -522,7 +522,9 @@ export class EventProjection {
   }
   /** Cache facts ride on the usage snapshot, so a change re-sends the last usage. */
   configureCache(value) {
-    const cache = cacheFrom(value);
+    this.setCache(cacheFrom(value));
+  }
+  setCache(cache) {
     if (!cache) return;
     this.cache = cache;
     if (this.lastRawUsage) this.usage(this.lastRawUsage);

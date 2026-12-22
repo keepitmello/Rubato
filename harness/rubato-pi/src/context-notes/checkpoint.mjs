@@ -21,6 +21,18 @@ function managementEvalResult(message) {
     toolCalls.every((call) => call.ok === true && MANAGEMENT_TOOLS.has(call.name));
 }
 
+function isSaveOnlyCheckpointTurn(branch, noteIndex) {
+  for (let i = noteIndex - 1; i >= 0; i -= 1) {
+    const entry = branch[i];
+    if (entry?.type === "compaction") return false;
+    if (entry?.type === "message" && entry.message?.role === "user") return false;
+    if (entry?.type === "custom_message") {
+      return entry.customType === "rubato-context-checkpoint-request" && entry.details?.saveOnly === true;
+    }
+  }
+  return false;
+}
+
 /** A note is a safe checkpoint only if no newer work can be lost by the cut. */
 export function assertCheckpointFresh(branch, note, { allowStale = false, allowPendingEval = false } = {}) {
   // A last-resort cut may carry no note at all; there is nothing to check.
@@ -28,6 +40,7 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
   const index = branch.findIndex((e) => e.id === note?.id && e.type === "custom" && e.customType === NOTE_ENTRY);
   if (index < 0) throw new Error("현재 가지에서 작업 노트를 찾지 못했어요.");
   if (allowStale) return;
+  const saveOnlyTurn = isSaveOnlyCheckpointTurn(branch, index);
   const results = new Map(branch.filter((e) => e.type === "message" && e.message?.role === "toolResult")
     .map((e) => [e.message.toolCallId, e.message]));
   const managementCall = (call) => MANAGEMENT_TOOLS.has(call.name) ||
@@ -47,6 +60,9 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
       if (["error", "aborted"].includes(message.stopReason)) {
         if (calls.length === 0) continue;
       } else if (calls.length > 0 && calls.every(managementCall)) continue;
+      // A save-only checkpoint turn keeps the window open, so its closing text acknowledgement
+      // (with no further tool work) does not make the freshly saved checkpoint stale.
+      else if (saveOnlyTurn && calls.length === 0) continue;
     }
     throw new CheckpointRefreshRequired("노트 저장 뒤 새 작업 결과가 생겼어요. 최신 상태를 노트에 저장한 뒤 전환해 주세요.");
   }

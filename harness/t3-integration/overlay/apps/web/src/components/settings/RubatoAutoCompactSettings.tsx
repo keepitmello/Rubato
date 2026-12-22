@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import { MinusIcon, PlusIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import {
@@ -10,11 +10,13 @@ import {
 } from "../../state/rubatoCacheWarming";
 import { usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const DEFAULT_SETTINGS: AutoCompactSettingsValue = {
-  nudgePercent: 75,
+  enabled: true,
+  nudgePercent: 90,
   preExpiryMinTokens: 250_000,
 };
 const MIN_PERCENT = 40;
@@ -23,7 +25,6 @@ const PERCENT_STEP = 5;
 const MIN_TOKENS = 50_000;
 const MAX_TOKENS = 1_000_000;
 const TOKENS_STEP = 50_000;
-const SAVE_DELAY_MS = 400;
 
 export function RubatoAutoCompactSettingsRows() {
   const searchableSetting = useSearchableSetting();
@@ -33,61 +34,63 @@ export function RubatoAutoCompactSettingsRows() {
 
   const [settings, setSettings] = useState<AutoCompactSettingsValue>(DEFAULT_SETTINGS);
   const [error, setError] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    setLoaded(false);
     if (readyEnvId === null) return;
     let cancelled = false;
     void getAutoCompactSettings(readyEnvId)
       .then((loaded) => {
         if (!cancelled) {
-          setSettings(loaded);
+          setSettings({ ...DEFAULT_SETTINGS, ...loaded });
+          setLoaded(true);
           setError(null);
         }
       })
-      .catch(() => {
-        /* keep defaults if engine is not ready */
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "Could not load auto-compact settings.");
       });
     return () => {
       cancelled = true;
     };
   }, [readyEnvId]);
 
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
   const save = (patch: Partial<AutoCompactSettingsValue>) => {
-    const next: AutoCompactSettingsValue = {
-      nudgePercent: patch.nudgePercent ?? settings.nudgePercent,
-      preExpiryMinTokens: patch.preExpiryMinTokens ?? settings.preExpiryMinTokens,
-    };
-    setSettings(next);
+    if (readyEnvId === null || saving) return;
+    setSettings({ ...settings, ...patch });
+    setSaving(true);
     setError(null);
-    if (readyEnvId === null) return;
-    if (timerRef.current) clearTimeout(timerRef.current);
-    const envId = readyEnvId;
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      void setAutoCompactSettings(envId, next)
-        .then((saved) => setSettings(saved))
-        .catch((cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : "Could not save auto-compact settings."),
-        );
-    }, SAVE_DELAY_MS);
+    void setAutoCompactSettings(readyEnvId, patch)
+      .then((saved) => setSettings(saved))
+      .catch((cause: unknown) => {
+        setSettings(settings);
+        setError(cause instanceof Error ? cause.message : "Could not save auto-compact settings.");
+      })
+      .finally(() => setSaving(false));
   };
 
-  const disabled = readyEnvId === null;
+  const disabled = readyEnvId === null || !loaded || saving;
   const tokensK = Math.round(settings.preExpiryMinTokens / 1_000);
 
   return (
     <>
       <SettingsRow
+        {...searchableSetting("rubato-auto-compact-enabled")}
+        description="Applies to ordinary threads unless you change Auto-compact in that thread."
+        control={
+          <Switch
+            aria-label="Auto-compact by default"
+            checked={settings.enabled}
+            disabled={disabled}
+            onCheckedChange={(enabled) => save({ enabled })}
+          />
+        }
+      />
+      <SettingsRow
         {...searchableSetting("rubato-auto-compact-threshold")}
-        description="When auto-compact is on for a thread, wrap up and compact once context reaches this share."
+        description="Used for summary mode and models without a built-in rollover line."
         control={
           <div className="flex items-center gap-1 rounded-md bg-muted/50 px-1 py-0.5">
             <Button
@@ -116,7 +119,7 @@ export function RubatoAutoCompactSettingsRows() {
       />
       <SettingsRow
         {...searchableSetting("rubato-auto-compact-pre-expiry")}
-        description="When auto-compact is on for a thread, wrap up and compact before the prompt cache expires once context is at least this size."
+        description="At this size, save notes before the cache expires. Summary mode compacts immediately instead."
         control={
           <div className="flex items-center gap-1 rounded-md bg-muted/50 px-1 py-0.5">
             <Button

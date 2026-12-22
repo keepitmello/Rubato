@@ -10,7 +10,7 @@ import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
 import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from './commands.mjs';
 import { recordLoadedCode } from './code-fingerprint.mjs';
 import { RubatoRpcConnection, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
-import { SessionStateFold } from './session-state.mjs';
+import { SessionStateFold, readSessionCache } from './session-state.mjs';
 import { resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
 import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compaction/auto-compact.mjs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
@@ -566,8 +566,8 @@ export class RubatoPiBridge {
     this.cacheProbes ??= new Map();
     const asked = this.cacheProbes.get(threadId);
     if (asked && Date.now() - asked.at < CACHE_PROBE_RETRY_MS) return asked.answer;
-    const answer = this.attachedCommand(sessionId, { type: 'get_cache_warming' }).then((value) => {
-      const cache = cacheFrom({ ...value, sessionId });
+    const answer = this.withAttachment(sessionId, (client) => readSessionCache(client, sessionId)).then((value) => {
+      const cache = cacheFrom(value);
       // A live connection that answered meanwhile knows better.
       if (cache && !this.warmth?.has(threadId) && !this.knownState(threadId)?.cache) this.rememberWarmth(threadId, cache);
       return this.warmth?.get(threadId) ?? cache;
@@ -595,13 +595,13 @@ export class RubatoPiBridge {
     }
     return cache.state === 'cold' || (cache.state === 'warm' && typeof cache.expiresAt === 'number' && cache.expiresAt <= Date.now());
   }
-  /** One command to a session T3 holds no attachment to, through a short-lived one. */
-  async attachedCommand(sessionId, command) {
+  /** Use one short-lived attachment for a session T3 has let go of. */
+  async withAttachment(sessionId, run) {
     await this.connection();
     const client = await new SessionClient({ ...this.descriptor, onError: this.onError }).connect();
     try {
       await client.attach(sessionId);
-      return await client.command(command);
+      return await run(client);
     } finally { await client.detach().catch(() => {}); await client.close(); }
   }
   /**
@@ -1804,24 +1804,11 @@ export class RubatoPiBridge {
    */
   async refreshCache(context) {
     let value;
-    try { value = await context.client.command({ type: 'get_cache_warming' }); }
+    try { value = await readSessionCache(context.client, context.sessionId); }
     catch { return; }
     if (context.stopped) return;
-    const ac = await context.client.command({ type: 'get_session_auto_compact' }).catch(() => undefined);
-    const merged = {
-      ...value,
-      sessionId: context.sessionId,
-      ...(ac && typeof ac.enabled === 'boolean'
-        ? {
-            autoCompact: {
-              enabled: ac.enabled,
-              ...(typeof ac.supported === 'boolean' ? { supported: ac.supported } : {}),
-            },
-          }
-        : {}),
-    };
-    context.projection.configureCache(merged);
-    this.rememberWarmth(context.session.threadId, cacheFrom(merged));
+    context.projection.configureCache(value);
+    this.rememberWarmth(context.session.threadId, cacheFrom(value));
   }
   /**
    * The sidebar shows how long each thread's prompt cache stays warm, including threads
@@ -1876,7 +1863,7 @@ export class RubatoPiBridge {
       value = await rpc.command(command);
     } else if (open) {
       value = await open.client.command(command);
-    } else value = await this.attachedCommand(sessionId, command);
+    } else value = await this.withAttachment(sessionId, (client) => client.command(command));
     const merged = {
       ...value,
       ...(rpc?.companion && value?.companion === undefined ? { companion: true } : {}),
@@ -1900,7 +1887,7 @@ export class RubatoPiBridge {
     let result;
     if (rpc) result = await rpc.command(command);
     else if (open) result = await open.client.command(command);
-    else result = await this.attachedCommand(sessionId, command);
+    else result = await this.withAttachment(sessionId, (client) => client.command(command));
     const autoCompact = {
       enabled: Boolean(result?.enabled ?? enabled),
       ...(typeof result?.supported === 'boolean' ? { supported: result.supported } : {}),
@@ -1908,7 +1895,9 @@ export class RubatoPiBridge {
     const existing = (threadId ? (this.warmth?.get(threadId) ?? this.knownState(threadId)?.cache) : undefined);
     if (existing) {
       const updated = { ...existing, autoCompact };
-      if (rpc?.fold) rpc.fold.setCache(updated);
+      const fold = rpc?.fold ?? this.knownState(threadId);
+      if (fold?.sessionId === sessionId) fold.setCache(updated);
+      if (open) open.projection.setCache(updated);
       if (threadId) this.rememberWarmth(threadId, updated);
     }
     return autoCompact;
@@ -2122,16 +2111,18 @@ async function readAutoCompactGlobalSettings() {
   }
 }
 
-async function writeAutoCompactGlobalSettings({ nudgePercent, preExpiryMinTokens }) {
+async function writeAutoCompactGlobalSettings({ enabled, nudgePercent, preExpiryMinTokens }) {
   const file = piAgentSettingsPath();
   let existing = {};
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed;
-  } catch { /* start fresh */ }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid settings file');
+    existing = parsed;
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const currentCompaction = existing.compaction && typeof existing.compaction === 'object' ? existing.compaction : {};
   const normalized = normalizeAutoCompactSettings({
     ...currentCompaction,
+    ...(enabled !== undefined ? { autoCompactEnabled: enabled } : {}),
     ...(nudgePercent !== undefined ? { autoNudgePercent: nudgePercent } : {}),
     ...(preExpiryMinTokens !== undefined ? { preExpiryMinTokens } : {}),
   });
@@ -2139,6 +2130,7 @@ async function writeAutoCompactGlobalSettings({ nudgePercent, preExpiryMinTokens
     ...existing,
     compaction: {
       ...currentCompaction,
+      autoCompactEnabled: normalized.enabled,
       autoNudgePercent: normalized.nudgePercent,
       preExpiryMinTokens: normalized.preExpiryMinTokens,
     },
@@ -2156,14 +2148,21 @@ export async function handleAutoCompactRequest(request) {
       return Response.json({ settings: await readAutoCompactGlobalSettings() });
     }
     const body = await request.json().catch(() => ({}));
-    if (typeof body?.sessionId === 'string' && body.sessionId) {
+    if (body?.enabled !== undefined && typeof body.enabled !== 'boolean') {
+      return Response.json({ error: { code: 'bad-request', message: 'enabled must be a boolean' } }, { status: 400 });
+    }
+    if (body?.sessionId !== undefined) {
+      if (typeof body.sessionId !== 'string' || !body.sessionId.trim() || typeof body.enabled !== 'boolean') {
+        return Response.json({ error: { code: 'bad-request', message: 'sessionId and enabled are required' } }, { status: 400 });
+      }
       const bridge = liveBridge();
       if (!bridge) return Response.json({ error: { code: 'unavailable', message: 'The Rubato provider is not running.' } }, { status: 503 });
       const autoCompact = await bridge.setSessionAutoCompact(body.sessionId, { enabled: body.enabled });
       return Response.json({ autoCompact });
     }
-    if (body?.nudgePercent !== undefined || body?.preExpiryMinTokens !== undefined) {
+    if (body?.enabled !== undefined || body?.nudgePercent !== undefined || body?.preExpiryMinTokens !== undefined) {
       const settings = await writeAutoCompactGlobalSettings({
+        enabled: body.enabled,
         nudgePercent: body.nudgePercent,
         preExpiryMinTokens: body.preExpiryMinTokens,
       });

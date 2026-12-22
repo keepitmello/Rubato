@@ -143,7 +143,7 @@ export async function installContextNotes(pi, options = {}) {
   });
   pi.on("session_shutdown", async () => { shutDown = true; api.close(); });
   pi.on("session_abort", async () => {
-    if (controller) { controller.pending = null; controller.checkpointRequested = false; }
+    if (controller) { controller.pending = null; controller.checkpointRequested = false; controller.checkpointSaveOnly = false; }
   });
   pi.on("agent_end", async (event) => {
     if (controller && event.aborted) controller.pending = null;
@@ -276,9 +276,26 @@ export async function installContextNotes(pi, options = {}) {
   pi.events?.on?.(CONTEXT_NOTES_AUTO_CUT_EVENT, (payload) => {
     if (!notesActive() || !payload?.ctx) return;
     payload.handled = true;
-    payload.promise = Promise.resolve()
-      .then(() => getController(payload.ctx).manual(payload.ctx))
-      .catch((error) => { report(error, payload.ctx); });
+    const run = () => {
+      const ctrl = getController(payload.ctx);
+      if (payload.mode === "checkpoint-only") {
+        const promise = ctrl.saveCheckpoint(payload.ctx, { reason: payload.reason });
+        if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
+        return promise;
+      }
+      if (payload.mode === "roll-on-return") {
+        return ctrl.rollOnReturn(payload.ctx);
+      }
+      const promise = ctrl.manual(payload.ctx, { reason: payload.reason });
+      if (ctrl.checkpointRequested) payload.checkpointTurnStarted = true;
+      return promise;
+    };
+    try {
+      payload.promise = Promise.resolve(run()).catch((error) => { report(error, payload.ctx); });
+    } catch (error) {
+      report(error, payload.ctx);
+      payload.promise = Promise.resolve();
+    }
   });
   installed.set(pi, api);
   return api;

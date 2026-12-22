@@ -996,7 +996,7 @@ test('V2 refreshCache loads autoCompact, companion, and unsupported warming flag
     cache: { state: 'warm', hitPercent: 95, expiresAt: 1_900_000_000_000 },
     status: { state: 'scheduled' },
   };
-  answers.get_session_auto_compact = { enabled: false, supported: false };
+  answers.get_session_auto_compact = { enabled: false, supported: true };
   await conn.request({ type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
   await until(() => fold.snapshot().cache?.state === 'warm');
   assert.deepEqual(fold.snapshot().cache, {
@@ -1005,7 +1005,17 @@ test('V2 refreshCache loads autoCompact, companion, and unsupported warming flag
     companion: true,
     hitPercent: 95,
     expiresAt: 1_900_000_000_000,
-    autoCompact: { enabled: false, supported: false },
+    autoCompact: { enabled: false, supported: true },
     warming: { mode: 'idle', enabled: true, indefinite: true, active: true },
   });
+  answers.get_cache_warming = { mode: 'idle', companion: true, supported: false, cache: { state: 'unknown' } };
+  answers.get_session_auto_compact = { enabled: true, supported: true };
+  await conn.request({ type: 'set_model', provider: 'rubato-companion-acp-roo', modelId: 'gemini-4-neon' });
+  await until(() => fold.snapshot().cache?.state === 'unknown');
+  assert.deepEqual(fold.snapshot().cache, {
+    state: 'unknown', sessionId: 's1', companion: true,
+    autoCompact: { enabled: true, supported: true },
+    warming: { mode: 'idle', supported: false, enabled: false, active: false },
+  });
+  await conn.close();
 });

@@ -541,7 +541,7 @@ function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool
     case "compaction":
       return (
         <View className="items-center py-1">
-          <Text className="text-xs text-foreground-muted">{isKorean ? "대화 요약됨" : "Context compacted"}</Text>
+          <Text className="text-xs text-foreground-muted">{isKorean ? "컨텍스트 최적화됨" : "Context Optimized"}</Text>
         </View>
       );
   }

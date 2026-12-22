@@ -340,6 +340,31 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
   );
   next = replaceOnce(
     next,
+    `    stop(reason, stopped) {
+        this.clearRun();
+        this.inactive = { state: "inactive", reason, ...stopped };
+    }`,
+    `    stop(reason, stopped) {
+        const hadRun = this.run !== undefined;
+        const prevReason = this.inactive?.reason;
+        this.clearRun();
+        this.inactive = { state: "inactive", reason, ...stopped };
+        if (hadRun || prevReason !== reason)
+            this.onStatusChanged?.("stopped");
+    }`,
+    "stop-notify",
+  );
+  next = replaceOnce(
+    next,
+    `        run.timer = setTimeout(() => void this.refresh(run), Math.max(0, run.nextWarmAt - Date.now()));
+        run.timer.unref?.();`,
+    `        run.timer = setTimeout(() => void this.refresh(run), Math.max(0, run.nextWarmAt - Date.now()));
+        run.timer.unref?.();
+        this.onStatusChanged?.("scheduled");`,
+    "schedule-notify",
+  );
+  next = replaceOnce(
+    next,
     `    async refresh(run) {
         run.timer = undefined;
         if (!this.validateRun(run))
@@ -563,12 +588,17 @@ export function warmingDeadline(entries, preference = sessionWarming(entries)) {
         this.sessionManager.appendCustomEntry(SESSION_WARMING_ENTRY, next);
         this.sessionPref = next;
         if (!next.enabled) {
+            const hadRun = this.run !== undefined;
             this.onModeChanged();
+            if (!hadRun)
+                this.onStatusChanged?.("settings");
             return;
         }
         const held = this.held;
         if (held && this.getMode() !== "off")
             this.start(held.request, held.isCurrent, held.touchedAt);
+        else
+            this.onStatusChanged?.("settings");
     }`,
     "session-switch",
   );
@@ -616,8 +646,49 @@ export function patchSdkResumeSaved(source) {
 
 /** Resumed once the extensions are bound, so a refresh due at once already passes through their hooks. */
 export function patchAgentSessionResumeSaved(source) {
-  return replaceOnce(
+  let next = replaceOnce(
     source,
+    `        if (this._cacheWarmer) {
+            this._cacheWarmer.onWarmed = (entry) => this._emit({ type: "entry_appended", entry });
+        }`,
+    `        if (this._cacheWarmer) {
+            const emitWarmingChange = (reason, entry) => {
+                this._resourceLoader?.eventBus?.emit?.("rubato.cache-warming.changed", {
+                    reason,
+                    ...(entry ? { entry } : {}),
+                    status: this.cacheWarmingStatus ?? null,
+                });
+            };
+            const statusGetter = () => this.cacheWarmingStatus ?? null;
+            this._cacheWarmerStatusGetter = statusGetter;
+            this.sessionManager[Symbol.for("rubato.cache-warming.status")] = statusGetter;
+            this._cacheWarmer.onWarmed = (entry) => {
+                this._emit({ type: "entry_appended", entry });
+                emitWarmingChange("warmed", entry);
+            };
+            this._cacheWarmer.onStatusChanged = (reason) => {
+                emitWarmingChange(reason);
+            };
+        }`,
+    "agent-session-warmer-events",
+  );
+  next = replaceOnce(
+    next,
+    `        if (this._cacheWarmer) {
+            this._cacheWarmer.onWarmed = undefined;
+            this._cacheWarmer.cancel();
+        }`,
+    `        if (this._cacheWarmer) {
+            this._cacheWarmer.onWarmed = undefined;
+            this._cacheWarmer.onStatusChanged = undefined;
+            if (this.sessionManager[Symbol.for("rubato.cache-warming.status")] === this._cacheWarmerStatusGetter)
+                delete this.sessionManager[Symbol.for("rubato.cache-warming.status")];
+            this._cacheWarmer.cancel();
+        }`,
+    "agent-session-warmer-dispose",
+  );
+  return replaceOnce(
+    next,
     `        await this._extensionRunner.emit(this._sessionStartEvent);
         this._extensionRunner.reportUnhandledMcpServers();`,
     `        await this._extensionRunner.emit(this._sessionStartEvent);

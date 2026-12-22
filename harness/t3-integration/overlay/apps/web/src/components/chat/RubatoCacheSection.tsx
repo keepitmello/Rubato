@@ -116,7 +116,7 @@ export function RubatoCacheSection(props: {
   const showCacheSection = hasCacheLifetime || warmingSupported;
   const showWarmingControls = !isCompanion && warmingSupported;
   const showCompanionWarmingStatus = isCompanion && warmingSupported;
-  const showAutoCompact = !isCompanion && cache.autoCompact?.supported !== false;
+  const showAutoCompact = cache.autoCompact?.supported !== false;
   if (!showCacheSection && !showAutoCompact) return null;
 
   const cold = rubatoCacheIsCold(cache, now);
@@ -134,9 +134,8 @@ export function RubatoCacheSection(props: {
   const on = showWarmingControls && !globalOff && (switching ?? cache.warming.enabled);
   const canChangeAutoCompact = Boolean(props.environmentId && cache.sessionId) && showAutoCompact;
   const autoCompactOn = autoCompactSwitching ?? autoCompactAnswered ?? Boolean(cache.autoCompact?.enabled);
-  const autoCompactDescription = hasCacheLifetime || warmingSupported
-    ? "Wraps up near threshold or before cache expires."
-    : "Wraps up near threshold and starts a new window.";
+  const autoCompactDescription =
+    "Compacts near the threshold. In notes mode, saved work opens in a new window if you return after the cache expires.";
   const endNote = globalOff
     ? "Off in settings"
     : until == null

@@ -22,7 +22,7 @@
 //   A conversation the control tower just created wakes the same way. A conversation loaded again for the
 //   same window (the engine restarted) gets Roo's one resume line instead. The texts are wake.pi.md and recall.pi.md beside the prompt pieces.
 //
-// The control tower puts the companion to sleep when its context has grown past 500k tokens, its turn
+// The control tower puts the companion to sleep when its context has reached 400k tokens, its turn
 // has ended and no lead it follows is still working (the panel beside its chat is empty), at any hour
 // and whether or not the user is around: the companion works on its own (user, 2026-11-22). Once
 // per window: the next sleep waits for a compaction or a new window. Sleep is a wake too; what the
@@ -368,7 +368,7 @@ function auxiliaryPrompt(env, key) {
   const file = JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES || '{}')[key];
   return file === undefined ? undefined : readFileSync(file, 'utf8').trim();
 }
-export const SLEEP_TEXT = '잘 시간이야. 내 문맥이 50만 토큰을 넘었고 맡긴 리드는 다 끝났어. ' +
+export const SLEEP_TEXT = '잘 시간이야. 내 문맥이 40만 토큰을 넘었고 맡긴 리드는 다 끝났어. ' +
   '다음 나한테 건넬 다리를 놓고 자: daily, 현황판, 일기와 잠드는 기분, 작업 노트, 커밋, 자기 직전 한마디. ' +
   '하던 일이나 기다리는 결과가 남았으면 새 창 말고 `compact_context`로 압축하고, 그게 뭔지 `keep`에 적어. ' +
   '일단락됐으면 압축이나 새 창. 이 턴은 나만 봐. 앱에 안 가.';
@@ -687,7 +687,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   /**
    * Whether to put the companion to sleep now: not yet in this window (the last boundary it was woken
    * for), no lead it follows still working (the panel's leads, from the engine's `rows`), and a
-   * context of 500k tokens or more. The runtime is asked for its context at most every ten minutes.
+   * context of 400k tokens or more. The runtime is asked for its context at most every ten minutes.
    */
   async function sleepDue(active, at, rows) {
     const state = readState(env);

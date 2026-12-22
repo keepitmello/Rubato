@@ -370,6 +370,72 @@ test("turn end remains idle while no model context window is available", async(t
   await f.c.turnEnd({},f.ctx);
   assert.equal(f.c.paused,null); assert.equal(f.sent.length,0);
 });
+test("manual checkpoint carries trigger reason and avoids duplicate requests while in flight", async(t)=>{
+  const f=setup(t);
+  const first=await f.c.manual(f.ctx,{reason:"pre-expiry"});
+  assert.equal(first.requested,true);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0][0].details.reason,"pre-expiry");
+  assert.match(f.sent[0][0].content,/캐시가 곧 만료/);
+  const second=await f.c.manual(f.ctx,{reason:"pre-expiry"});
+  assert.deepEqual(second,{requested:true,repeated:true});
+  assert.equal(f.sent.length,1);
+});
+test("saveCheckpoint saves now.md without rolling, accepts closing text reply as fresh, and rollOnReturn rolls zero-cost", async(t)=>{
+  const f=setup(t);
+  const savedReq=await f.c.saveCheckpoint(f.ctx,{reason:"pre-expiry-save"});
+  assert.equal(savedReq.requested,true);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0][0].details.saveOnly,true);
+  assert.match(f.sent[0][0].content,/new_context는 호출하지 마세요/);
+  f.append({type:"custom_message",...f.sent[0][0]});
+  save(f);
+  await f.c.turnEnd({message:{stopReason:"toolUse"}},f.ctx);
+  assert.equal(f.c.requestWindow(f.ctx).scheduled,false,"the model cannot cut during a save-only turn");
+  // Closing text-only assistant acknowledgement of a saveOnly turn must keep now.md fresh.
+  f.addMessage("assistant","Saved now.md.");
+  f.ctx.getContextUsage=()=>({tokens:11000});
+  await f.c.turnEnd({},f.ctx);
+  assert.equal(f.c.window.number,0,"saveCheckpoint must not roll the window on turnEnd");
+  assert.equal(f.c.checkpointRequested,false);
+  assert.equal(f.c.checkpointSaveOnly,false);
+
+  // Subsequent saveCheckpoint sees alreadyFresh and does not call the model.
+  const noop=await f.c.saveCheckpoint(f.ctx,{reason:"pre-expiry-save"});
+  assert.deepEqual(noop,{requested:false,alreadyFresh:true});
+  assert.equal(f.sent.length,1);
+
+  // Zero-cost rollOnReturn commits the rollover with no additional model request.
+  const rolled=await f.c.rollOnReturn(f.ctx);
+  assert.equal(rolled.applied,true);
+  assert.equal(f.c.window.number,1);
+  assert.equal(f.sent.length,1);
+});
+test("a failed save-only request neither triggers hard rescue nor leaves a pending checkpoint",async(t)=>{
+  const f=setup(t);
+  await f.c.saveCheckpoint(f.ctx);
+  f.append({type:"custom_message",...f.sent.at(-1)[0]});
+  f.ctx.getContextUsage=()=>({tokens:13000});
+  await f.c.turnEnd({message:{stopReason:"error"}},f.ctx);
+  assert.equal(f.c.window.number,0);
+  assert.equal(f.c.checkpointRequested,false);
+  assert.equal(f.sent.length,1);
+});
+test("saveCheckpoint failure skips retries, leaves the window intact without aborting, and rollOnReturn skips stale notes without model calls", async(t)=>{
+  const f=setup(t);
+  await f.c.saveCheckpoint(f.ctx,{reason:"pre-expiry-save"});
+  f.append({type:"custom_message",...f.sent.at(-1)[0]});
+  f.addMessage("assistant","forgot to write note");
+  await f.c.turnEnd({},f.ctx);
+  assert.equal(f.sent.length,1,"an abandoned session gets one save-only turn at most");
+  assert.equal(f.abort.signal.aborted,false,"does not abort session on saveOnly failure");
+  assert.equal(f.c.window.number,0);
+  assert.equal(f.c.checkpointRequested,false);
+
+  const skipped=await f.c.rollOnReturn(f.ctx);
+  assert.deepEqual(skipped,{applied:false,reason:"missing-note"});
+  assert.equal(f.sent.length,1,"rollOnReturn never triggers a model call");
+});
 test("SDK-owned remote conversation is refused for a notes experiment", (t)=>{
   const f=setup(t); f.ctx.model={...f.ctx.model,provider:"claude-sdk-oauth"}; f.c.refresh(f.ctx);
   assert.throws(()=>f.c.admit(),/외부 실행기/);

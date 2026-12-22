@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, utimes } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
-import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
+import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
 import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS } from '../../rubato-pi/src/context-budget.mjs';
 import {t3Modules} from './t3-source.mjs';
@@ -1465,6 +1465,46 @@ test('the meter carries the cache and the warmer, and the switch turns off only 
   assert.equal(back.warming.until, 1_790_000_000_000 + 8 * 3_600_000);
 });
 
+for (const native of [true, false]) {
+  test(`${native ? 'native' : 'AGY'} companion: the restored ring reads auto-compact and keeps edits after detach`, async (t) => {
+    const { bridge } = await setup(t);
+    const threadId = 'room';
+    const sessionId = 'companion';
+    const fold = bridge.stateFor(threadId, sessionId);
+    await bridge.inventory();
+    const commands = [];
+    const command = async (request) => {
+      commands.push(request);
+      if (request.type === 'get_cache_warming') return {
+        companion: true, mode: 'idle', supported: native, indefinite: native,
+        cache: { state: native ? 'warm' : 'unknown' },
+      };
+      return { enabled: request.enabled ?? true, supported: true };
+    };
+    bridge.withAttachment = async (id, run) => {
+      assert.equal(id, sessionId);
+      return run({ command });
+    };
+    const cache = await bridge.probeCache(threadId, sessionId);
+    assert.deepEqual(cache.autoCompact, { enabled: true, supported: true });
+    assert.equal(cache.companion, true);
+    assert.equal(cache.warming.enabled, native);
+    const rpc = { threadId, sessionId, companion: true, fold, command };
+    bridge.rpcConnections.add(rpc);
+    try {
+      await bridge.setSessionAutoCompact(sessionId, { enabled: false });
+      assert.equal(fold.snapshot().cache.autoCompact.enabled, false);
+    } finally { bridge.rpcConnections.delete(rpc); }
+    await bridge.setSessionAutoCompact(sessionId, { enabled: true });
+    assert.deepEqual(bridge.sessionState(threadId).cache, cache);
+    assert.deepEqual(commands, [
+      { type: 'get_cache_warming' }, { type: 'get_session_auto_compact' },
+      { type: 'set_session_auto_compact', enabled: false },
+      { type: 'set_session_auto_compact', enabled: true },
+    ]);
+  });
+}
+
 test('a thread T3 holds no attachment to asks the engine for its cache once the ring reads it', async (t) => {
   const { root, service, bridge, external } = await setup(t);
   const created = await external.create({ cwd: root, title: 'Settled' });
@@ -2203,4 +2243,35 @@ test('viaInventory retries Windows named-pipe ENOENT and EBUSY failures before s
   const result = await bridge.viaInventory((client) => client.list());
   assert.deepEqual(result, [{ sessionId: 'recovered' }]);
   assert.equal(attempts, 3);
+});
+
+test('auto-compact global switch defaults on, persists partial updates and never mistakes a thread for a global edit', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-auto-compact-'));
+  const previous = process.env.RUBATO_PI_CODING_AGENT_DIR;
+  process.env.RUBATO_PI_CODING_AGENT_DIR = root;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.RUBATO_PI_CODING_AGENT_DIR;
+    else process.env.RUBATO_PI_CODING_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const file = path.join(root, 'settings.json');
+  const request = (body) => handleAutoCompactRequest(new Request('http://localhost/rubato/auto-compact',
+    body ? { method: 'POST', body: JSON.stringify(body) } : {}));
+  const settings = async (body) => {
+    const response = await request(body);
+    assert.equal(response.status, 200);
+    return (await response.json()).settings;
+  };
+  assert.deepEqual(await settings(), { enabled: true, nudgePercent: 90, preExpiryMinTokens: 250_000 });
+  await writeFile(file, JSON.stringify({ other: true, compaction: { enabled: false, autoNudgePercent: 70 } }));
+  assert.equal((await settings()).enabled, true);
+  assert.deepEqual(await settings({ enabled: false }), { enabled: false, nudgePercent: 70, preExpiryMinTokens: 250_000 });
+  await settings({ preExpiryMinTokens: 350_000 });
+  assert.deepEqual(await settings(), { enabled: false, nudgePercent: 70, preExpiryMinTokens: 350_000 });
+  assert.equal((await request({ enabled: 'false' })).status, 400);
+  assert.equal((await request({ sessionId: '', enabled: true })).status, 400);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    other: true, compaction: { enabled: false, autoCompactEnabled: false, autoNudgePercent: 70, preExpiryMinTokens: 350_000 },
+  });
+  assert.equal((await settings({ enabled: true })).enabled, true);
 });
