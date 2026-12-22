@@ -114,7 +114,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }],
   });
   assert.deepEqual(all3.seats.leadLight, {
-    models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "medium" }, { model: SOL62, effort: "medium" }],
+    models: [{ model: SONNET, effort: "high" }, { model: HELIUM, effort: "high" }, { model: SOL62, effort: "medium" }],
   });
   assert.deepEqual(all3.seats.workerMain, {
     models: [{ model: SOL62, effort: "medium" }, { model: NEON, effort: "medium" }, { model: SONNET, effort: "high" }],
@@ -143,7 +143,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
     models: [{ model: NEON, effort: "high" }],
   });
   assert.deepEqual(agyOnly.seats.leadLight, {
-    models: [{ model: HELIUM, effort: "medium" }],
+    models: [{ model: HELIUM, effort: "high" }],
   });
   assert.deepEqual(agyOnly.seats.workerMain, {
     models: [{ model: NEON, effort: "medium" }, { model: HELIUM, effort: "medium" }],

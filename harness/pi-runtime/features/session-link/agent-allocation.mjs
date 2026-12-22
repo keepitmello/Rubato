@@ -127,7 +127,7 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
   {
     provider: "agy",
     model: "agy/main/gemini-helium",
-    effort: "medium",
+    effort: "high",
     singleReserve: null,
   },
   {
