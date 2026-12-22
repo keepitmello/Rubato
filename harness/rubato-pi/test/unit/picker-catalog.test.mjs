@@ -57,15 +57,16 @@ test("Anthropic 이전 세대와 dated id 는 빠지고, 그 버전 그대로 �
 });
 
 test("retired Anthropic rows only resolve for the accounts actually connected", () => {
-  const [retired] = RETIRED_SUB_BASES.anthropic;
-  const accounts = [{ name: "default" }, { name: "sub" }];
-  const provider = withSubAccountCopies(withPickerIds({
-    id: "anthropic", getModels: () => [model(CURRENT_OPUS), model(retired)],
-  }, ANTHROPIC_PICKER_IDS), { readStoredCredential: () => ({ accounts }) });
-  const saved = () => provider.getModels().map((row) => row.id).filter((id) => id.startsWith(retired));
-  assert.deepEqual(saved(), [retired, `${retired}-sub`]);
-  accounts.push({ name: "sub2" });
-  assert.deepEqual(saved(), [retired, `${retired}-sub`, `${retired}-sub2`]);
+  for (const retired of RETIRED_SUB_BASES.anthropic) {
+    const accounts = [{ name: "default" }, { name: "sub" }];
+    const provider = withSubAccountCopies(withPickerIds({
+      id: "anthropic", getModels: () => [model(retired)],
+    }, ANTHROPIC_PICKER_IDS), { readStoredCredential: () => ({ accounts }) });
+    const saved = () => provider.getModels().map((row) => row.id).filter((id) => id.startsWith(retired));
+    assert.deepEqual(saved(), [retired, `${retired}-sub`]);
+    accounts.push({ name: "sub2" });
+    assert.deepEqual(saved(), [retired, `${retired}-sub`, `${retired}-sub2`]);
+  }
 });
 
 test("Codex 피커는 base 만 남기고 Fast 는 /fast 다", () => {

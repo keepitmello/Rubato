@@ -13,7 +13,7 @@ describe("createRuntimeSeatModelResolver", () => {
       const resolver = createRuntimeSeatModelResolver(env)
       const catalog = [
         "anthropic/claude-opus-5-6",
-        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-sonnet-5-6",
         "agy/gemini-4-neon",
         "openai-codex/gpt-6.3-astra",
         "openai-codex/gpt-6.2-sol",
@@ -24,7 +24,7 @@ describe("createRuntimeSeatModelResolver", () => {
         effort: "high",
       })
       expect(resolver({ seat: "subagentLight", availableModels: catalog })).toEqual({
-        model: "anthropic/claude-sonnet-5-5",
+        model: "anthropic/claude-sonnet-5-6",
         effort: "high",
       })
       expect(

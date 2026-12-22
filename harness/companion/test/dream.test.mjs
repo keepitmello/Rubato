@@ -365,7 +365,9 @@ test('a dream that cannot finish moves no watermark and commits nothing; the nex
   const dreamer = fakeDreamer({ code: 1 });
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [] });
   assert.equal(record.status, 'failed');
-  assert.deepEqual(dreamer.calls.map((call) => call.args[call.args.indexOf('--model') + 1]), DREAM_MODELS.map((rung) => rung.model));
+  assert.deepEqual(dreamer.calls.map((call) => call.args[call.args.indexOf('--model') + 1]), [
+    'anthropic/claude-opus-5-6', 'anthropic/claude-sonnet-5-6',
+  ]);
   assert.match(record.attempts[0].error, /overloaded/);
   const state = readDreamState(env);
   assert.equal(state.blocks, undefined);

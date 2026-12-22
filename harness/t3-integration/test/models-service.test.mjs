@@ -39,7 +39,7 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
   assert.equal(fresh.stored, null);
   assert.deepEqual(fresh.allocation.seats.leadMain.models, [
     { model: "anthropic/claude-opus-5-6", effort: "high" },
-    { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+    { model: "anthropic/claude-sonnet-5-6", effort: "high" },
   ]);
 
   const res = await handleModelsRequest(service, new Request("http://local/rubato/models/allocation-update", {
