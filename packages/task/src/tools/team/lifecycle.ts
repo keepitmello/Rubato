@@ -136,6 +136,10 @@ function coerceInlineSpec(input: unknown): { readonly ok: true; readonly spec: u
   }
 }
 
+function readMemberTier(value: unknown): "main" | "light" | undefined {
+  return value === "main" || value === "light" ? value : undefined
+}
+
 function resolveInlineMemberModels(
   spec: unknown,
   deps?: Pick<TeamToolDeps, "models" | "resolveSeatModel">,
@@ -151,9 +155,15 @@ function resolveInlineMemberModels(
   // Pass 1: resolve owners first so verifiers know which provider families owners are using.
   for (const member of resolvedMembers) {
     if (!isPlainRecord(member) || member.kind !== "owner") continue
+    const memberTier = readMemberTier(member.tier)
+    delete member.tier
     const explicit = typeof member.model === "string" && member.model.trim().length > 0
     if (!explicit) {
-      const picked = resolvePick({ seat: "owner", availableModels })
+      const picked = resolvePick({
+        seat: "owner",
+        availableModels,
+        ...(memberTier === undefined ? {} : { tier: memberTier }),
+      })
       if (!picked) {
         return { ok: false, reason: "No eligible model is configured or available for team owner seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override." }
       }
@@ -174,9 +184,16 @@ function resolveInlineMemberModels(
   // Pass 2: resolve verifiers, preferring a different provider family from owners when eligible.
   for (const member of resolvedMembers) {
     if (!isPlainRecord(member) || member.kind !== "verifier") continue
+    const memberTier = readMemberTier(member.tier)
+    delete member.tier
     const explicit = typeof member.model === "string" && member.model.trim().length > 0
     if (!explicit) {
-      const picked = resolvePick({ seat: "verifier", availableModels, preferDifferentFamilyFrom: ownerModels })
+      const picked = resolvePick({
+        seat: "verifier",
+        availableModels,
+        preferDifferentFamilyFrom: ownerModels,
+        ...(memberTier === undefined ? {} : { tier: memberTier }),
+      })
       if (!picked) {
         return { ok: false, reason: "No eligible model is configured or available for team verifier seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override." }
       }

@@ -223,4 +223,49 @@ describe("createRuntimeSeatModelResolver", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  test("#given team tier light #when owner or verifier has no custom seat #then it inherits leadLight and preserves cross-family preference", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rubato-seat-team-light-"))
+    const fullCatalog = [
+      "agy/gemini-4-neon",
+      "openai-codex/gpt-6.3-astra",
+      "agy/gemini-helium",
+      "openai-codex/gpt-6.2-sol",
+    ]
+    try {
+      const configPath = join(dir, "agent-allocation.json")
+      const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath }
+      writeFileSync(configPath, JSON.stringify({
+        version: 1,
+        considerQuota: false,
+        seats: {
+          leadMain: {
+            models: [
+              { model: "agy/main/gemini-4-neon", effort: "high" },
+              { model: "openai-codex/gpt-6.3-astra", effort: "high" },
+            ],
+          },
+          leadLight: {
+            models: [
+              { model: "agy/main/gemini-helium", effort: "high" },
+              { model: "openai-codex/gpt-6.2-sol", effort: "medium" },
+            ],
+          },
+        },
+        rules: [],
+      }))
+      const resolver = createRuntimeSeatModelResolver(env, { readPools: () => [] })
+
+      const ownerLight = resolver({ seat: "owner", availableModels: fullCatalog, tier: "light" })
+      expect(ownerLight).toEqual({ model: "agy/gemini-helium", effort: "high" })
+      expect(resolver({
+        seat: "verifier",
+        availableModels: fullCatalog,
+        tier: "light",
+        preferDifferentFamilyFrom: [ownerLight!.model],
+      })).toEqual({ model: "openai-codex/gpt-6.2-sol", effort: "medium" })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

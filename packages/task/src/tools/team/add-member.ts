@@ -7,7 +7,7 @@ import { isPlainRecord } from "@rubato/utils"
 import { clampTaskSummary, TASK_SUMMARY_MAX_LENGTH } from "../../task-summary"
 import { SenpiTeamRuntimeError, SenpiTeamSpecError, TeamMemberAddError } from "../../team"
 import { toolResult } from "../control"
-import { stableModelEnum, TaskToolEffort } from "../task/params"
+import { stableModelEnum, TaskToolEffort, TaskToolTier } from "../task/params"
 import type { TaskToolEffort as TaskToolEffortValue } from "../task/params"
 import type { TeamToolDeps, TeamToolsService } from "./types"
 
@@ -17,6 +17,7 @@ export const TeamAddMemberParams = Type.Object({
   kind: Type.Union([Type.Literal("owner"), Type.Literal("verifier")], {
     description: "Taskforce role. Owners hold one bounded outcome; verifiers independently judge results and acceptance criteria.",
   }),
+  tier: Type.Optional(TaskToolTier),
   model: Type.Optional(Type.String({ description: "Optional explicit provider/model override from the live Agent catalog. Omit to auto-pick from Settings › Models › Agent allocation (owner/verifier seat, preferring cross-family for verifiers)." })),
   prompt: Type.String({ minLength: 1, description: "English brief: accepted intent_ref, outcome, write ownership, peers to coordinate with and done evidence." }),
   effort: Type.Optional(TaskToolEffort),
@@ -55,6 +56,7 @@ export async function runTeamAddMember(
       seat: input.kind,
       availableModels: deps.models?.list?.() ?? [],
       ...(ownerModels.length > 0 ? { preferDifferentFamilyFrom: ownerModels } : {}),
+      ...(input.tier === undefined ? {} : { tier: input.tier }),
     })
     if (!picked) {
       const reason = `No eligible model is configured or available for team ${input.kind} seat in Settings › Models (configured models may all be out of quota). Check your model-guide notes/rules or pass an explicit model override.`

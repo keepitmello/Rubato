@@ -60,6 +60,7 @@ export type ResolveTeamSeatModel = (input: {
   readonly seat: "owner" | "verifier"
   readonly availableModels: readonly string[]
   readonly preferDifferentFamilyFrom?: readonly string[]
+  readonly tier?: "main" | "light"
 }) => TeamSeatModelPick | undefined
 
 export type TeamToolDeps = {

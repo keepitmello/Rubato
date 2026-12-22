@@ -415,6 +415,7 @@ export function createRuntimeSeatModelResolver(
     readonly seat: "subagentMain" | "subagentLight" | "owner" | "verifier"
     readonly availableModels: readonly string[]
     readonly preferDifferentFamilyFrom?: readonly string[]
+    readonly tier?: "main" | "light"
   }): SeatEntry | undefined => {
     const stored = readStoredConfig(env)
     const considerQuota = stored?.considerQuota === true
@@ -433,7 +434,10 @@ export function createRuntimeSeatModelResolver(
 
     let sourceId: RuntimeSeatId = input.seat
     for (let hops = 0; hops < 6 && resolvedSeats[sourceId] === null; hops += 1) {
-      const parent: RuntimeSeatId | null = SEAT_FOLLOWS[sourceId]
+      const parent: RuntimeSeatId | null =
+        (sourceId === "owner" || sourceId === "verifier") && input.tier === "light"
+          ? "leadLight"
+          : SEAT_FOLLOWS[sourceId]
       if (parent === null) break
       sourceId = parent
     }
