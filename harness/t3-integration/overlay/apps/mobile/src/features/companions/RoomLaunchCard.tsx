@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Pressable, View } from "react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 
@@ -9,34 +9,45 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import type { RoomLaunch } from "./roomModel";
 import { postRubato } from "./rubatoHttp";
 
-export function RoomLaunchCard({ environmentId, launch }: { environmentId: EnvironmentId; launch: RoomLaunch }) {
+export function useOpenRoomLead(environmentId: EnvironmentId) {
   const gt = useGT();
   const selectDetail = useSelectWorkspaceDetail();
   const [opening, setOpening] = useState(false);
-  const canOpen = launch.sessionId !== null && !launch.error;
-  const status = launch.error ? gt`Couldn’t start` : opening ? gt`Opening…` :
-    canOpen ? gt`Open thread` : launch.done == null ? gt`Starting…` : gt`Thread unavailable`;
-  async function open() {
-    if (opening || !canOpen) return;
+  const busy = useRef(false);
+  async function open(sessionId: string | null, onReady?: () => void) {
+    if (busy.current || !sessionId) return;
+    busy.current = true;
     setOpening(true);
     try {
       const { threadId } = await postRubato<{ threadId: string | null }>(
-        environmentId, "/rubato/companion", "thread", { sessionId: launch.sessionId },
+        environmentId, "/rubato/companion", "thread", { sessionId },
       );
-      if (threadId) selectDetail({ name: "Thread", params: { environmentId, threadId } });
-      else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
+      if (threadId) {
+        onReady?.();
+        selectDetail({ name: "Thread", params: { environmentId, threadId } });
+      } else Alert.alert(gt`Thread isn’t ready yet`, gt`Try opening it again in a moment.`);
     } catch {
       Alert.alert(gt`Couldn’t open the thread`, gt`Check the connection to your Mac and try again.`);
     }
+    busy.current = false;
     setOpening(false);
   }
+  return { opening, open };
+}
+
+export function RoomLaunchCard({ environmentId, launch }: { environmentId: EnvironmentId; launch: RoomLaunch }) {
+  const gt = useGT();
+  const { opening, open } = useOpenRoomLead(environmentId);
+  const canOpen = launch.sessionId !== null && !launch.error;
+  const status = launch.error ? gt`Couldn’t start` : opening ? gt`Opening…` :
+    canOpen ? gt`Open thread` : launch.done == null ? gt`Starting…` : gt`Thread unavailable`;
   return (
     <Pressable
       className="flex-row items-center gap-3 self-start rounded-2xl border-[0.5px] border-border bg-card px-3.5 py-2.5"
       style={{ maxWidth: "85%" }}
       disabled={!canOpen || opening}
       accessibilityRole={canOpen ? "button" : undefined}
-      onPress={() => void open()}
+      onPress={() => void open(launch.sessionId)}
     >
       <SymbolView name="arrow.branch" tintColorClassName="text-foreground-muted" size={16} />
       <View className="shrink">

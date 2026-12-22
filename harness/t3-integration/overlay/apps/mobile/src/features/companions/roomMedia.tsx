@@ -133,5 +133,5 @@ export function useRoomMedia(input: {
       <VideoPreviewModal source={video} onRequestClose={() => setVideo(null)} />
     </>
   );
-  return { media, modals };
+  return { media, modals, previewOpen: file !== null || video !== null };
 }

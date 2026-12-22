@@ -29,6 +29,7 @@
     var(--rb-shadow-float, 0 1px 2px rgb(0 0 0 / 6%));
 }
 [data-rubato-segno-panel-popover] [data-rubato-segno-panel] {
+  margin-bottom: 0;
   border-radius: var(--rb-radius-pop, 14px);
   box-shadow:
     0 0 0 0.5px var(--rb-edge, transparent),
@@ -38,19 +39,6 @@
 }
 [data-rubato-segno-panel] [data-rubato-segno-divider] {
   border-top: 0.5px solid var(--rb-hairline, var(--border));
-}
-[data-rubato-segno-panel] [data-rubato-segno-section] > li + li {
-  position: relative;
-}
-[data-rubato-segno-panel] [data-rubato-segno-section] > li + li::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: var(--rb-card-inset, 16px);
-  right: var(--rb-card-inset, 16px);
-  height: 0.5px;
-  background: var(--rb-hairline, var(--border));
-  pointer-events: none;
 }
 [data-rubato-segno-panel] [data-rubato-segno-dismissed] {
   background: color-mix(in oklab, var(--foreground) 2.5%, transparent);

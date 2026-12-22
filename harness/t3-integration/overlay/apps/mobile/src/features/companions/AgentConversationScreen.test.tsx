@@ -391,7 +391,8 @@ it("shows only the lead's direct reports above capability-gated controls and use
 });
 
 it("leaves no empty context card or controls in a companion without cache capabilities", async () => {
-  state.cache.mockResolvedValue({ sessionId: "s", state: "unknown", warming: { supported: false } });
+  state.cache.mockResolvedValue({ sessionId: "s", state: "unknown", warming: { supported: false },
+    autoCompact: { enabled: false, supported: false } });
   await renderSheet({ environmentId: "mac", threadId: "room-thread", companionId: "segno" });
   expect(host.textContent).toBe("Context 95% · 190,000 / 200,000");
   expect(host.querySelector(".bg-grouped-card, .h-1, input")).toBeNull();

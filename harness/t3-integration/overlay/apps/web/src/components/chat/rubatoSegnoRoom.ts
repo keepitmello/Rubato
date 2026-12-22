@@ -6,6 +6,7 @@
 // the latest days and cuts them by day, each under its own name (user 1d2f3875).
 import { rubatoVoiceDisplay } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import type { PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
 
 import { isImageAttachment, type ChatAttachment, type ChatImageAttachment } from "../../types";
 import type { TimelineMinimapItem } from "./timelineMinimapItems";
@@ -28,6 +29,7 @@ export interface SegnoChatMessageInput {
 
 export type SegnoChatItem =
   | { readonly kind: "separator"; readonly id: string; readonly at: number }
+  | { readonly kind: "presentation"; readonly id: string; readonly at: number; readonly card: PresentationCard }
   | {
       readonly kind: "bubble";
       readonly id: string;
@@ -154,22 +156,31 @@ export function previewText(text: string): string {
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
-/** The bubbles and time lines, oldest first. Only the person's and Segno's messages count. */
-export function segnoChatItems(messages: ReadonlyArray<SegnoChatMessageInput>): SegnoChatItem[] {
-  const shown = messages
+/** Objects stand where first published, even when the author edits them later. */
+export function segnoChatItems(messages: ReadonlyArray<SegnoChatMessageInput>, cards: readonly PresentationCard[] = []): SegnoChatItem[] {
+  const bubbles = messages
     .filter((message) => message.role === "user" || message.role === "assistant")
     .map((message) => ({ message, at: Date.parse(message.createdAt) }))
-    .filter(({ message, at }) => Number.isFinite(at) && (message.text.trim() !== "" || (message.attachments?.length ?? 0) > 0))
-    .sort((a, b) => a.at - b.at);
+    .filter(({ message, at }) => Number.isFinite(at) && (message.text.trim() !== "" || (message.attachments?.length ?? 0) > 0));
+  const shown = [...bubbles, ...cards.map((card) => ({ card, at: card.createdAt }))].sort((a, b) => a.at - b.at);
   const items: SegnoChatItem[] = [];
-  let previous: { side: SegnoChatSide; at: number } | null = null;
+  let previous: { side: SegnoChatSide | "card"; at: number } | null = null;
   for (let index = 0; index < shown.length; index += 1) {
-    const { message, at } = shown[index]!;
-    const side: SegnoChatSide = message.role === "user" ? "me" : "segno";
+    const entry = shown[index]!;
+    const { at } = entry;
     const separated = previous === null || at - previous.at >= SEPARATOR_GAP_MS || !sameDay(previous.at, at);
+    if ("card" in entry) {
+      const id = `presentation:${entry.card.key}`;
+      if (separated) items.push({ kind: "separator", id: `separator:${id}`, at });
+      items.push({ kind: "presentation", id, at, card: entry.card });
+      previous = { side: "card", at };
+      continue;
+    }
+    const { message } = entry;
+    const side: SegnoChatSide = message.role === "user" ? "me" : "segno";
     if (separated) items.push({ kind: "separator", id: `separator:${message.id}`, at });
     const next = shown[index + 1];
-    const nextSide: SegnoChatSide | null = next ? (next.message.role === "user" ? "me" : "segno") : null;
+    const nextSide: SegnoChatSide | null = next && "message" in next ? (next.message.role === "user" ? "me" : "segno") : null;
     const nextJoins =
       next !== undefined &&
       nextSide === side &&

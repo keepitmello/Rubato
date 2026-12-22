@@ -5,6 +5,7 @@
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId, ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
 import { companionCreateBody, type CompanionModelSelection } from "@t3tools/shared/rubatoCompanionModelChoice";
+import type { Presentation, PresentationCard, RoomDelivery, RoomReadState } from "@t3tools/shared/rubatoRoomDelivery";
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
@@ -213,6 +214,7 @@ export interface CompanionSettingsPatch {
 
 /** A conversation Segno handed work to and follows until that work ends (engine panel.json). */
 export interface SegnoLead {
+  readonly summary?: string;
   readonly sessionId: string;
   readonly title: string | null;
   readonly cwd: string | null;
@@ -223,6 +225,7 @@ export interface SegnoLead {
 }
 
 export interface SegnoFinished {
+  readonly summary?: string;
   readonly sessionId: string;
   readonly title: string | null;
   readonly cwd: string | null;
@@ -355,6 +358,14 @@ export const rubatoCompanion = {
     call<{ telegram: TelegramStatus }>(env, "telegram-decide", { companionId, id, decision, ...(text === undefined ? {} : { text }) }),
   /** The task panel beside Segno's chat: leads it follows, endings not closed yet, held messages. */
   panel: (env: EnvironmentId | null, companionId = selectedCompanionId) => call<SegnoPanel>(env, "panel", { companionId }),
+  presentations: (env: EnvironmentId, companionId: string, signal: AbortSignal) =>
+    call<RoomDelivery>(env, "presentations", { companionId }, signal),
+  presentation: (env: EnvironmentId, companionId: string, key: string, signal: AbortSignal) =>
+    call<{ presentation: Presentation }>(env, "presentation", { companionId, key }, signal),
+  choose: (env: EnvironmentId, companionId: string, card: PresentationCard, actionId: string) =>
+    call<{ presentation: PresentationCard }>(env, "choose", { companionId, key: card.key, actionId, updatedAt: card.updatedAt }),
+  markRead: (env: EnvironmentId, companionId: string, at: number) =>
+    call<RoomReadState>(env, "markRead", { companionId, at }),
   /** Closes finished work in the panel for good; the conversations stay. Answers the panel after. */
   dismiss: (env: EnvironmentId | null, endings: ReadonlyArray<Pick<SegnoFinished, "sessionId" | "at">>, companionId = selectedCompanionId) =>
     call<SegnoPanel>(env, "dismiss", { companionId, endings: endings.map(({ sessionId, at }) => ({ sessionId, at })) }),

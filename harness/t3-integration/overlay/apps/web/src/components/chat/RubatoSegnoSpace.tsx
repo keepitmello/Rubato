@@ -6,7 +6,7 @@
 // Everything reads the theme's own colors; the space is see-through to the window material where
 // the app has one (RubatoSegnoSpace.css), and the chat, the composer and the panel stay opaque.
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, NotebookTextIcon, PlayIcon, SearchIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronRightIcon, CircleAlertIcon, ImageIcon, ImageOffIcon, ListChecksIcon, NotebookTextIcon, SearchIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { cn } from "../../lib/utils";
@@ -31,8 +31,10 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSidebar } from "../ui/sidebar";
 import { RubatoSegnoPanel, useSegnoPanelOpen } from "./RubatoSegnoPanel";
+import { RoomPanelContext } from "./RubatoRoomProgress";
 import "./RubatoSegnoSpace.css";
 
 /** How often the panel looks again; the engine rewrites it within seconds of a change. */
@@ -477,6 +479,7 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
   const illustrationLabel = useUiText("Room illustration");
   const hideIllustrationLabel = useUiText("Hide room illustration");
   const showIllustrationLabel = useUiText("Show room illustration");
+  const manageTasksLabel = useUiText("Manage tasks");
   const space = useRef<HTMLDivElement>(null);
   const [aspect, setAspect] = useState(DEFAULT_ASPECT);
   // With the art hidden or absent, the task panel still fits wherever there is room.
@@ -494,12 +497,10 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     <div ref={space} data-rubato-segno-space="" className="relative flex min-h-0 min-w-0 flex-1">
       {/* The chat is the ordinary chat at its ordinary width. */}
       <div data-rubato-segno-chat="" className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {children}
+        <RoomPanelContext.Provider value={panel}>{children}</RoomPanelContext.Provider>
       </div>
-      {/* The stage stands in the room right of the chat's column, over the same surface: the panel
-          on top (below the title bar controls, at most 30rem wide against the edge) floats over
-          Segno, who stands in the bottom-right corner at her own size (segnoStageLayout). With
-          little room the panel folds into a button; with none, the stage steps aside. */}
+      {/* Progress belongs at the composer. Only messages held for approval need to stay
+          visible on the stage; task management and history are still available on demand. */}
       {stageWidth > 0 ? (
         <aside
           data-rubato-segno-stage={compact ? "compact" : "full"}
@@ -523,24 +524,35 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
               </div>
             </div>
           ) : null}
-          <div className="pointer-events-auto relative z-10 ms-auto mt-10 min-h-0 w-full max-w-[30rem] shrink-0">
-            {compact ? (
-              <CompactTaskPanel
-                environmentId={environmentId}
-                panel={panel}
-                onChanged={() => void refresh()}
-              />
-            ) : (
+          {!compact && panel.held.length > 0 ? (
+            <div className="pointer-events-auto relative z-10 ms-auto mt-10 min-h-0 w-full max-w-[30rem] shrink-0">
               <SegnoTaskPanel
                 environmentId={environmentId}
                 panel={panel}
                 onChanged={() => void refresh()}
               />
-            )}
-          </div>
+            </div>
+          ) : null}
         </aside>
       ) : null}
       <div className="absolute top-[3.4rem] right-3 z-20 flex gap-1.5">
+        {(stageWidth === 0 || compact || !panel.held.length) &&
+          (panel.leads.length || panel.finished.length || panel.held.length || panel.dismissed?.length) ? (
+          <Popover>
+            <PopoverTrigger
+              aria-label={manageTasksLabel}
+              title={manageTasksLabel}
+              render={<Button type="button" size="icon" variant="outline" className="size-8 bg-card text-muted-foreground shadow-xs" />}
+            >
+              {panel.held.length ? <CircleAlertIcon className="text-warning-foreground" /> : <ListChecksIcon />}
+            </PopoverTrigger>
+            <PopoverPopup padding="none" align="end" aria-label={manageTasksLabel}>
+              <div data-rubato-segno-panel-popover="" className="w-88 max-w-[calc(100vw-2rem)]">
+                <SegnoTaskPanel environmentId={environmentId} panel={panel} onChanged={() => void refresh()} />
+              </div>
+            </PopoverPopup>
+          </Popover>
+        ) : null}
         <Button
           type="button"
           size="icon"
@@ -582,58 +594,6 @@ export function RubatoSegnoSpace({ children, companionId = "segno" }: { children
     </div>
     </CompanionOverlayHostContext.Provider>
     </CompanionSpace.Provider>
-  );
-}
-
-/**
- * The panel folded for a narrow window: a button with how many things are under way; pressing it
- * opens the full panel over the stage's corner until pressed again.
- */
-function CompactTaskPanel(props: {
-  environmentId: ReturnType<typeof useReadyEnvironmentId>;
-  panel: SegnoPanel;
-  onChanged: () => void;
-}) {
-  const identity = useContext(CompanionSpace);
-  const [open, setOpen] = useState(false);
-  const count = props.panel.leads.length + props.panel.held.length;
-  const dismissedCount = props.panel.dismissed?.length ?? 0;
-  if (count === 0 && props.panel.finished.length === 0 && dismissedCount === 0) return null;
-  const waiting =
-    props.panel.held.length > 0 || props.panel.leads.some((lead) => lead.state === "asked");
-  return (
-    <>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`${identity.title}'s tasks`}
-        onClick={() => setOpen((value) => !value)}
-        className={cn(
-          "ms-auto flex items-center gap-1.5 rounded-[var(--rb-radius-control,6px)] border border-border bg-card px-2.5 py-1 text-card-foreground text-xs shadow-sm",
-          "cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        )}
-      >
-        {waiting ? (
-          <CircleAlertIcon aria-hidden="true" className="size-3.5 text-warning-foreground" />
-        ) : count > 0 ? (
-          <PlayIcon aria-hidden="true" className="size-3.5 text-primary" />
-        ) : (
-          <CheckIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-        )}
-        <span className="tabular-nums">
-          {count > 0 ? count : props.panel.finished.length > 0 ? props.panel.finished.length : dismissedCount}
-        </span>
-      </button>
-      {open ? (
-        <div data-rubato-segno-panel-popover="" className="absolute top-9 right-0 z-30 w-88 max-w-[calc(100vw-2rem)]">
-          <SegnoTaskPanel
-            environmentId={props.environmentId}
-            panel={props.panel}
-            onChanged={props.onChanged}
-          />
-        </div>
-      ) : null}
-    </>
   );
 }
 
@@ -809,9 +769,9 @@ function SegnoTaskPanel({
       className="mb-3 flex max-h-[min(58vh,36rem)] shrink-0 flex-col overflow-hidden bg-card text-card-foreground"
     >
       <header className="px-4 pt-3 pb-2.5 font-semibold text-[14px] tracking-[-0.01em]">
-        {identity.title}'s tasks
+        Manage tasks
       </header>
-      <div className="flex min-h-0 flex-col overflow-y-auto">
+      <div className="flex min-h-0 flex-col overflow-x-hidden overflow-y-auto">
         {underway > 0 ? (
           <div data-rubato-segno-divider="">
             <SectionLabel label="In progress" count={underway} />
@@ -1104,6 +1064,7 @@ function LeadRow({
   const tag = leadTag(lead.state);
   const project = projectOf(lead.cwd);
   const detail: DetailPart[] = [
+    ...(lead.summary ? [{ text: lead.summary, raw: true }] : []),
     ...(project ? [{ text: project, raw: true }] : []),
     { text: leadStatus(lead, now) },
     ...(lead.since !== null ? [{ text: startedAtLabel(lead.since) }] : []),
@@ -1176,6 +1137,7 @@ function finishedDetail(item: SegnoFinished, now: number): DetailPart[] {
   const duration = durationLabel(item.since, item.at);
   const clock = endedClockLabel(item.at, now);
   return [
+    ...(item.summary ? [{ text: item.summary, raw: true }] : []),
     ...(project ? [{ text: project, raw: true }] : []),
     ...(duration ? [{ text: duration }] : []),
     clock,

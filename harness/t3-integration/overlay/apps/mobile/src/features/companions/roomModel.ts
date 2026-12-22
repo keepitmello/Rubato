@@ -5,10 +5,11 @@
 // gets a time line instead of a time on every bubble. Each call is one card, placed where it
 // started (user 0d108939: a card like a messenger's call, opened to read what was said). The desktop
 // room draws the same thing (t3-integration overlay apps/web rubatoSegnoRoom.ts, rubatoCallRoom.ts).
-// The companion's reply reads like a messenger chat: each paragraph is its own bubble
-// (packages/shared rubatoReplyBubbles.ts, the same breaks its Telegram messages take).
+// Short paragraphs can arrive separately; structured replies stay together on both app surfaces
+// (packages/shared rubatoReplyBubbles.ts).
 import { rubatoVoiceDisplay, type ChatAttachment } from "@t3tools/contracts";
 import { replyBubbleGapMs, replyBubbles } from "@t3tools/shared/rubatoReplyBubbles";
+import type { PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { CallLine, CallRecord } from "./callTypes";
@@ -75,6 +76,7 @@ export type RoomItem =
       readonly typedAfter: number;
     }
   | { readonly kind: "call"; readonly id: string; readonly at: number; readonly call: CallRecord }
+  | { readonly kind: "present"; readonly id: string; readonly at: number; readonly present: PresentationCard }
   | { readonly kind: "launch"; readonly id: string; readonly at: number; readonly launch: RoomLaunch }
   | { readonly kind: "proposal"; readonly id: string; readonly at: number; readonly proposal: Proposal };
 
@@ -188,10 +190,12 @@ export function roomItems(
   now = Date.now(),
   proposals: ReadonlyArray<Proposal> = [],
   launches: ReadonlyArray<RoomLaunch> = [],
+  presents: ReadonlyArray<PresentationCard> = [],
 ): RoomItem[] {
   type Entry =
     | ReturnType<typeof parseRoomMessage>
     | { kind: "call"; at: number; call: CallRecord }
+    | { kind: "present"; at: number; present: PresentationCard }
     | { kind: "launch"; at: number; launch: RoomLaunch }
     | { kind: "proposal"; at: number; proposal: Proposal };
   const entries: Entry[] = [
@@ -202,6 +206,7 @@ export function roomItems(
         && (entry.text !== "" || entry.files !== "" || (entry.message.attachments?.length ?? 0) > 0
           || (entry.message.pending?.attachments.length ?? 0) > 0 || entry.message.streaming)),
     ...calls.map((call) => ({ kind: "call" as const, at: call.createdAt, call })),
+    ...presents.map((present) => ({ kind: "present" as const, at: present.createdAt, present })),
     ...launches.map((launch) => ({ kind: "launch" as const, at: launch.at, launch })),
     ...proposals
       .filter((proposal) => proposal.status !== "superseded")
@@ -214,8 +219,14 @@ export function roomItems(
     const entry = entries[index]!;
     const separated = previous === null || entry.at - previous.at >= SEPARATOR_GAP_MS || !sameDay(previous.at, entry.at);
     const entryId = entry.kind === "call" ? entry.call.id : entry.kind === "proposal" ? entry.proposal.id :
+      entry.kind === "present" ? `present:${entry.present.key}` :
       entry.kind === "launch" ? `launch:${entry.launch.id}` : entry.message.id;
     if (separated) items.push({ kind: "separator", id: `separator:${entryId}`, at: entry.at });
+    if (entry.kind === "present") {
+      items.push({ ...entry, id: entryId });
+      previous = { at: entry.at, side: "call" };
+      continue;
+    }
     if (entry.kind === "launch") {
       items.push({ kind: "launch", id: entryId, at: entry.at, launch: entry.launch });
       previous = { at: entry.at, side: "call" };

@@ -56,6 +56,8 @@ export const companionOverlays = [
   'apps/web/src/components/chat/RubatoSegnoChat.tsx',
   'apps/web/src/components/chat/RubatoSegnoChat.css',
   'apps/web/src/components/chat/RubatoSegnoChat.test.tsx',
+  'apps/web/src/components/chat/RubatoRoomProgress.tsx',
+  'apps/web/src/components/chat/RubatoPresentModal.tsx',
   'apps/web/src/components/chat/RubatoCompanionHtmlCard.tsx',
   'apps/web/src/components/chat/RubatoCompanionThreadBar.tsx',
   'apps/web/src/components/chat/RubatoCompanionHtmlCard.test.tsx',
@@ -74,6 +76,8 @@ export const companionOverlays = [
   // One reply, several bubbles: where the room and the phone break a reply (shared with mobile/companion-edits.mjs).
   'packages/shared/src/rubatoReplyBubbles.ts',
   'packages/shared/src/rubatoRoomPoll.ts',
+  'packages/shared/src/rubatoRoomDelivery.ts',
+  'packages/shared/src/rubatoRoomDelivery.test.ts',
   'packages/shared/src/rubatoReplyBubbles.test.ts',
   // Which models the Add Companion flow offers, for the settings page and the phone's "+".
   'packages/shared/src/rubatoCompanionModelChoice.ts',
@@ -88,6 +92,8 @@ export const companionEdits = {
       '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
   ],
   'packages/shared/package.json': [
+    ['    "./delimitedPreview": {\n',
+      '    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
     ['    "./delimitedPreview": {\n',
       '    "./rubatoCompanionWorkThreads": {\n      "types": "./src/rubatoCompanionWorkThreads.ts",\n      "import": "./src/rubatoCompanionWorkThreads.ts"\n    },\n'],
     ['    "./delimitedPreview": {\n',

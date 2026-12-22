@@ -44,11 +44,12 @@ import {
 
 import { ThreadId, type EnvironmentId, type MessageId, type ScopedThreadRef } from "@t3tools/contracts";
 import { replyBubbleGapMs, replyBubbles } from "@t3tools/shared/rubatoReplyBubbles";
+import { roomTasks } from "@t3tools/shared/rubatoRoomDelivery";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ChevronDownIcon } from "lucide-react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
-import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
+import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
 import { selectMessageImageResources, type TimelineEntry } from "../../session-logic";
 import type { ChatImageAttachment, ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
@@ -99,6 +100,8 @@ import { useRoomCalls } from "../../state/rubatoCall";
 import { proposalPlacement, shownProposals } from "../../state/rubatoCompanionModel";
 import { RubatoOnboardingChips, RubatoProposalCard, useCompanionProposals } from "./RubatoCompanionProposals";
 import { HiddenThreadContext } from "./backgroundThread";
+import { firstUnread, RubatoPresentCard, useReadAtBottom, useRoomDelivery } from "./RubatoPresentModal";
+import { PROGRESS_HEIGHT, RoomPanelContext, RubatoRoomProgress } from "./RubatoRoomProgress";
 
 /** Spoken words: a light line in the bubble's own ink, the way ChatGPT marks a dictation. */
 const VOICE_UNDERLINE = {
@@ -413,14 +416,12 @@ function Bubble({
 const TYPED_WITHIN_MS = 60_000;
 
 /**
- * One message as the bubbles it reads as. Segno's reply shows each paragraph as its own bubble
- * (rubatoReplyBubbles.ts, the same breaks its Telegram messages take); one that arrives while the room
- * is open lets them in one after another, with the writing dots before each, as if typed. The
- * person's message is one bubble.
+ * Only a short conversational pair splits. A pair that arrives while the room is open
+ * appears one bubble at a time, with writing dots before the second.
  */
 function Bubbles(props: Parameters<typeof Bubble>[0]) {
   const { item } = props;
-  const parts = item.side === "segno" ? replyBubbles(item.text) : [];
+  const parts = item.side === "segno" && !item.streaming ? replyBubbles(item.text) : [];
   // Only words said just now are typed out; a room drawn again shows older ones whole.
   const [shown, setShown] = useState(() =>
     props.enter && Date.now() - item.at < TYPED_WITHIN_MS ? 1 : Number.POSITIVE_INFINITY,
@@ -581,9 +582,14 @@ function RubatoSegnoRoom(props: {
 }) {
   const companionChoice = useRubatoCompanion().companions.find((item) => item.threadId === props.threadId);
   const companionId = companionChoice?.id;
+  const hidden = use(HiddenThreadContext);
+  const delivery = useRoomDelivery(props.environmentId, companionId, hidden);
+  const panel = use(RoomPanelContext);
   // A call's card replaces the person's call speech the thread kept (rubatoCallRoom.ts).
   const calls = useRoomCalls(props.environmentId ?? null, companionId);
-  const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls)), [props.entries, calls]);
+  const items = useMemo(() => segnoChatItems(withoutCallSpeech(messagesOf(props.entries), calls), delivery.cards),
+    [props.entries, calls, delivery.cards]);
+  const unreadId = useMemo(() => firstUnread(items, delivery.opening), [items, delivery.opening]);
   const placement = useMemo(() => callPlacement(items, calls), [items, calls]);
   // What the companion proposes to change stands among the bubbles by when it was written.
   const proposals = useCompanionProposals(props.environmentId, companionId, `${items.length}:${props.working}`);
@@ -681,7 +687,7 @@ function RubatoSegnoRoom(props: {
   const lane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const opened = useRef(false);
-  const hidden = use(HiddenThreadContext);
+  useReadAtBottom(scroller, environmentId, companionId, delivery.reading, items);
   const needsSnapOnVisible = useRef(false);
   const lastScrollTop = useRef(0);
   const lastScrollHeight = useRef(0);
@@ -968,7 +974,9 @@ function RubatoSegnoRoom(props: {
     else if (!atEnd.current) setUnread((count) => count + arrived.filter((id) => sides.get(id) === "segno").length);
   }, [items, glideToEnd]);
   // Page keys move the room when no field has them: PageUp/PageDown, the arrows, Home and End.
-  const bottomInset = props.bottomInset;
+  const tasks = useMemo(() => roomTasks(panel, now), [panel, now]);
+  const progressHeight = tasks.length && environmentId ? PROGRESS_HEIGHT : 0;
+  const bottomInset = props.bottomInset + progressHeight;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const element = scroller.current;
@@ -1081,7 +1089,7 @@ function RubatoSegnoRoom(props: {
     }
     // A room whose history has not arrived is not open yet: its first bubbles open it at the end.
     if (items.length > 0) opened.current = true;
-  }, [items, summaries, writing, props.bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
+  }, [items, summaries, writing, bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
 
   return (
     <div data-rubato-segno-room="" className="relative flex min-h-0 flex-1 flex-col">
@@ -1099,7 +1107,7 @@ function RubatoSegnoRoom(props: {
       <div
         ref={lane}
         className="chat-content-lane flex flex-col pt-14"
-        style={{ paddingBottom: props.bottomInset + 20, ...(onboarding ? { paddingTop: "6.75rem" } : {}) }}
+        style={{ paddingBottom: bottomInset + 20, ...(onboarding ? { paddingTop: "6.75rem" } : {}) }}
       >
         {drawStart > 0 || history?.hasMoreHistory ? (
           <button type="button" data-rubato-segno-earlier="" disabled={history?.loading === true} onClick={drawEarlier}>
@@ -1125,6 +1133,12 @@ function RubatoSegnoRoom(props: {
               </div>,
             ];
           }
+          const divider = item.id === unreadId ?
+            <div key="unread" role="separator" data-rubato-room-unread="">{uiText("Unread")}</div> : null;
+          if (item.kind === "presentation") return [
+            divider,
+            <RubatoPresentCard key={item.id} card={item.card} onOpen={() => delivery.open(item.card.key)} />,
+          ];
           const separated = items[index - 1]?.kind === "separator";
           const place = spans.before.get(item.id);
           return [
@@ -1133,6 +1147,7 @@ function RubatoSegnoRoom(props: {
             )),
             item.side === "segno" || !separated ? spanLine(place, `span:${item.id}`) : null,
             ...(proposalPlace.before.get(item.id) ?? []).map(proposalCard),
+            divider,
             <Bubbles
               key={item.id}
               item={item}
@@ -1159,6 +1174,10 @@ function RubatoSegnoRoom(props: {
       </div>
     </div>
     <RubatoOnboardingChips onboarding={onboarding} />
+    {progressHeight && environmentId ? (
+      <RubatoRoomProgress environmentId={environmentId} tasks={tasks} bottom={props.bottomInset} locale={locale} />
+    ) : null}
+    {delivery.modal}
     <RubatoTimelineRail
       items={marks}
       times={markTimes}
@@ -1173,7 +1192,7 @@ function RubatoSegnoRoom(props: {
     {awayFromEnd ? (
       <div
         className="chat-scroll-to-bottom pointer-events-none absolute inset-x-0 z-30 flex justify-center py-1.5"
-        style={{ bottom: (props.scrollToEndClearance ?? props.bottomInset) + 4 }}
+        style={{ bottom: (props.scrollToEndClearance ?? props.bottomInset) + progressHeight + 4 }}
       >
         <Button
           aria-label="Scroll to end"

@@ -2,14 +2,36 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { EnvironmentId } from "@t3tools/contracts";
+import type { PresentationCard, RoomDelivery } from "@t3tools/shared/rubatoRoomDelivery";
 
 import type { TimelineEntry } from "../../session-logic";
 import { HiddenThreadContext } from "./backgroundThread";
+import { RoomPanelContext } from "./RubatoRoomProgress";
 
-vi.mock("../../state/rubatoCompanion", () => ({
-  useRubatoCompanion: () => ({ companions: [{ id: "segno", threadId: "segno-thread" }] }),
-  rubatoCompanion: { innerSummaries: async () => ({ spans: [] }) },
+const api = vi.hoisted(() => ({
+  presentations: vi.fn<() => Promise<RoomDelivery>>(),
+  presentation: vi.fn(),
+  choose: vi.fn(),
+  markRead: vi.fn(async () => ({})),
+  thread: vi.fn(),
+  navigate: vi.fn(),
+  panel: vi.fn(),
+  art: vi.fn(async () => ({ art: { url: "stage.webp" } })),
 }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tanstack/react-router")>(),
+  useNavigate: () => api.navigate,
+}));
+vi.mock("../../state/rubatoCompanion", () => ({
+  useReadyEnvironmentId: () => "mac",
+  useUiText: (text: string) => text,
+  useRubatoCompanion: () => ({ companions: [{ id: "segno", threadId: "segno-thread" }] }),
+  rubatoCompanion: { ...api, innerSummaries: async () => ({ spans: [] }) },
+}));
+vi.mock("../ui/sidebar", () => ({ useSidebar: () => ({ open: false }) }));
+vi.mock("./RubatoSegnoPanel", () => ({ useSegnoPanelOpen: () => [false, vi.fn()] }));
+vi.mock("../../state/rubatoSidebarCompanionWork", () => ({ useCompanionThreadPlacements: () => ({}) }));
 const spanState = vi.hoisted(() => ({ summaries: [] as unknown[] }));
 vi.mock("./RubatoSegnoInner", () => ({
   RubatoSegnoSpanLine: () => null,
@@ -31,6 +53,7 @@ vi.mock("../ui/tooltip", () => ({
 }));
 
 const { RubatoSegnoChat } = await import("./RubatoSegnoChat");
+const { RubatoSegnoSpace } = await import("./RubatoSegnoSpace");
 
 const entry = (id: string, role: "user" | "assistant", minute: number, text: string) =>
   ({
@@ -60,6 +83,8 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
 });
 
 /** jsdom lays nothing out: the scroller is 2000px of content in a 500px window. */
@@ -294,6 +319,8 @@ it("stays at the end when the room's content grows after it opened, and lets go 
     act(() => watchers.forEach((watch) => watch()));
     expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 3000, behavior: "instant" });
 
+    // During layout settlement a resize also sends scroll events. A wheel gesture distinguishes the reader.
+    act(() => { scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true })); });
     scrollTo(scroller, 200);
     scroller.scrollTo = vi.fn();
     act(() => watchers.forEach((watch) => watch()));
@@ -316,36 +343,136 @@ it("opens each room fresh at its end, so a room left scrolled up does not hold t
   expect(host.querySelector("button[aria-label='Scroll to end']")).toBeNull();
 });
 
-it("shows Segno's reply of several paragraphs as that many bubbles, typed one after another when it arrives", () => {
+it("keeps structured replies intact and only types out a short conversational pair", () => {
   vi.setSystemTime(new Date(2026, 10, 2, 9, 10));
-  const said = (id: string, minute: number) => entry(id, "assistant", minute, "응, 봤어.\n\n저녁은 먹었어?\n\n```\na\n\nb\n```");
+  const code = "응, 봤어.\n\n이렇게 하면 돼.\n\n```\na\n\nb\n```";
+  const history = entry("h", "assistant", 7, code);
   const texts = () =>
     [...host.querySelectorAll("[data-rubato-segno-row][data-side='segno'] [data-rubato-segno-bubble]:not([data-rubato-segno-writing])")].map(
       (bubble) => bubble.textContent,
     );
   const writing = () => host.querySelector("[data-rubato-segno-writing]") !== null;
 
-  // From history: all of it at once, one mark, the tail on the last bubble only.
-  render([...entries, said("h", 7)]);
-  expect(texts().slice(-3)).toEqual(["응, 봤어.", "저녁은 먹었어?", "```\na\n\nb\n```"]);
-  const rows = [...host.querySelectorAll("[data-rubato-segno-row][data-side='segno']")].slice(-3);
-  expect(rows.map((row) => row.hasAttribute("data-group-end"))).toEqual([false, false, true]);
-  expect(rows.map((row) => row.hasAttribute("data-group-start"))).toEqual([true, false, false]);
+  render([...entries, history]);
+  expect(texts().slice(-1)).toEqual([code]);
   expect(writing()).toBe(false);
 
   // Just said: the first bubble, the dots, then the next ones.
-  render([...entries, said("h", 7), entry("u", "user", 9, "응"), said("i", 10)]);
+  render([...entries, history, entry("u", "user", 9, "응"), entry("i", "assistant", 10, "응, 봤어.\n\n저녁은 먹었어?")]);
   expect(texts().slice(-1)).toEqual(["응, 봤어."]);
   expect(writing()).toBe(true);
   act(() => {
     vi.advanceTimersByTime(2500);
   });
   expect(texts().slice(-2)).toEqual(["응, 봤어.", "저녁은 먹었어?"]);
-  act(() => {
-    vi.advanceTimersByTime(2500);
-  });
-  expect(texts().slice(-3)).toEqual(["응, 봤어.", "저녁은 먹었어?", "```\na\n\nb\n```"]);
+  const rows = [...host.querySelectorAll("[data-rubato-segno-row][data-side='segno']")].slice(-2);
+  expect(rows.map((row) => row.hasAttribute("data-group-end"))).toEqual([false, true]);
+  expect(rows.map((row) => row.hasAttribute("data-group-start"))).toEqual([true, false]);
   expect(writing()).toBe(false);
+});
+
+const env = EnvironmentId.make("mac");
+const card: PresentationCard = {
+  key: "fee", title: "Fees", takeaway: "One decision", sessionId: "room", resolved: null,
+  createdAt: new Date(2026, 10, 2, 9, 4).getTime(), updatedAt: new Date(2026, 10, 2, 9, 4).getTime(),
+};
+const snapshot: RoomDelivery = {
+  presentations: [card], lastReadAt: card.createdAt - 1, lastUserMessageAt: 0, asOf: card.createdAt + 5, unreadCount: 1,
+};
+const liveRoom = <RubatoSegnoChat entries={entries} working={false} cwd={undefined}
+  bottomInset={80} threadId="segno-thread" environmentId={env} />;
+
+it("marks only a foreground visit at the bottom, retaining the opening boundary, not an approval", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  api.presentations.mockResolvedValue(snapshot);
+  await act(async () => root.render(<HiddenThreadContext.Provider value={true}>{liveRoom}</HiddenThreadContext.Provider>));
+  expect(api.presentations).not.toHaveBeenCalled();
+  await act(async () => root.render(<HiddenThreadContext.Provider value={false}>{liveRoom}</HiddenThreadContext.Provider>));
+  const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
+  scrollTo(scroller, 400);
+  expect(api.markRead).not.toHaveBeenCalled();
+  scrollTo(scroller, 1500);
+  expect(api.markRead).toHaveBeenCalledWith(env, "segno", snapshot.asOf);
+  expect(host.querySelector("[data-rubato-room-unread]")?.nextElementSibling?.hasAttribute("data-rubato-present-card")).toBe(true);
+  expect(api.choose).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-rubato-room-progress]")).toBeNull();
+});
+
+it("updates one compact card, opens an isolated document, and sends only a confirmed native choice", async () => {
+  const updated = { ...card, title: "New fees", updatedAt: card.updatedAt + 1 };
+  api.presentations.mockResolvedValueOnce(snapshot).mockResolvedValue({ ...snapshot, presentations: [updated] });
+  api.presentation.mockResolvedValue({ presentation: { ...updated, html: "<p>Free-form</p>",
+    actions: [{ id: "go", kind: "choose", label: "Go", replyText: "Confirm the change" }] } });
+  const answered = { ...updated, resolved: { actionId: "go", replyText: "Confirm the change", at: snapshot.asOf } };
+  api.choose.mockResolvedValue({ presentation: answered });
+  await act(async () => root.render(liveRoom));
+  const object = host.querySelector<HTMLButtonElement>("[data-rubato-present-card]")!;
+  expect(object.textContent).toContain(card.title);
+  expect(api.presentation).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(host.querySelectorAll("[data-rubato-present-card]")).toHaveLength(1);
+  expect(object.textContent).toContain(updated.title);
+  await act(async () => object.click());
+  const frame = document.querySelector<HTMLIFrameElement>("[data-rubato-present-modal] iframe")!;
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.srcdoc).toContain("<p>Free-form</p>");
+  window.dispatchEvent(new MessageEvent("message", { data: { actionId: "go" } }));
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("[data-rubato-present-actions] button")];
+  await act(async () => buttons()[0]!.click());
+  expect(document.body.textContent).toContain("Confirm the change");
+  expect(api.choose).not.toHaveBeenCalled();
+  api.presentations.mockResolvedValue({ ...snapshot, presentations: [answered], unreadCount: 0 });
+  await act(async () => buttons().at(-1)!.click());
+  expect(api.choose).toHaveBeenCalledTimes(1);
+  expect(api.choose).toHaveBeenCalledWith(env, "segno", expect.objectContaining(updated), "go");
+  expect(object.textContent).toContain("Answered");
+  expect(document.querySelector("[data-rubato-present-modal]")).toBeNull();
+});
+
+it("docks progress at the measured composer and opens the associated lead from the plain list", async () => {
+  api.presentations.mockResolvedValue(snapshot);
+  api.thread.mockResolvedValue({ threadId: "work" });
+  const panel = { leads: [{ sessionId: "lead", title: "Release", state: "running" as const, since: Date.now(), summary: "Checking" }], finished: [] };
+  await act(async () => root.render(<RoomPanelContext.Provider value={panel}>{liveRoom}</RoomPanelContext.Provider>));
+  const bar = host.querySelector<HTMLButtonElement>("[data-rubato-room-progress]")!;
+  expect(bar.parentElement!.parentElement!.style.bottom).toBe("80px");
+  expect(bar.textContent).toContain("Checking");
+  await act(async () => bar.click());
+  const row = document.querySelector<HTMLButtonElement>("[data-rubato-progress-task]")!;
+  expect(row.textContent).toContain("Release");
+  await act(async () => row.click());
+  expect(api.thread).toHaveBeenCalledWith(env, "lead");
+  expect(api.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { environmentId: env, threadId: "work" } }));
+});
+
+it("keeps the stage intact behind a modal, without a second progress board over the illustration", async () => {
+  api.panel.mockResolvedValue({ leads: [{ sessionId: "lead", title: "Release", state: "running", since: null,
+    cwd: null, summary: "Checking" }], finished: [], dismissed: [], held: [] });
+  api.presentations.mockResolvedValue(snapshot);
+  api.presentation.mockResolvedValue({ presentation: { ...card, html: "<p>Free-form</p>", actions: [] } });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return this.hasAttribute("data-rubato-segno-space")
+      ? new DOMRect(0, 0, 1440, 900) : new DOMRect(104, 0, 780, 900);
+  });
+  try {
+    await act(async () => root.render(<RubatoSegnoSpace>{liveRoom}</RubatoSegnoSpace>));
+    const art = host.querySelector("[data-rubato-segno-stage] img");
+    expect(art).not.toBeNull();
+    expect(host.querySelector("[data-rubato-segno-panel]")).toBeNull();
+    expect(host.querySelector("[data-rubato-room-progress]")?.textContent).toContain("Checking");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-present-card]")!.click());
+    const popup = document.querySelector("[data-rubato-present-modal]")!;
+    expect(host.contains(popup)).toBe(false);
+    expect(host.querySelector("[data-rubato-segno-stage] img")).toBe(art);
+    await act(async () => popup.querySelector<HTMLButtonElement>("button")!.click());
+    expect(host.querySelector("[data-rubato-segno-stage] img")).toBe(art);
+    expect(api.choose).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>("button[aria-label='Manage tasks']")!.click());
+    expect(document.querySelector("[data-rubato-segno-panel]")?.textContent).toContain("Release");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("never hides turn-start user bubbles behind the orbit work-mark CSS selector", async () => {

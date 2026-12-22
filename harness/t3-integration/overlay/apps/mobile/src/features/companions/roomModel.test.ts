@@ -187,17 +187,21 @@ describe("a companion room", () => {
     expect(roomPreview(roomItems([picture], []))).toMatchObject({ text: "📎 cat.png" });
   });
 
-  it("shows the companion's reply of several paragraphs as that many bubbles of one group, the files on the last", () => {
-    const reply = message("r", "assistant", "응, 봤어.\n\n저녁은 먹었어?\n\n- 하나\n\n- 둘\n\n![a.png](</tmp/a.png>)", 0);
-    const bubbles = roomItems([message("q", "user", "봤어?", 0), reply], []).filter((item) => item.kind === "bubble");
-    expect(bubbles.map((item) => [item.id, item.text, item.files, item.part, item.groupStart, item.groupEnd])).toEqual([
-      ["q", "봤어?", "", 0, true, true],
-      ["r", "응, 봤어.", "", 0, true, false],
-      ["r#1", "저녁은 먹었어?", "", 1, false, false],
-      ["r#2", "- 하나\n\n- 둘", "![a.png](</tmp/a.png>)", 2, false, true],
-    ]);
-    expect(roomPreview(roomItems([reply], []))).toMatchObject({ text: "- 하나 - 둘", side: "companion" });
+  it("keeps structured or longer replies in one bubble with attachments", () => {
+    for (const words of ["응, 봤어.\n\n저녁은 먹었어?\n\n또 봐.", "둘이야.\n\n- 하나\n\n- 둘", "코드야.\n\n```\na\n\nb\n``` ".trim()]) {
+      const reply = message("r", "assistant", `${words}\n\n![a.png](</tmp/a.png>)`, 0);
+      expect(roomItems([reply], []).filter((item) => item.kind === "bubble")).toMatchObject([
+        { id: "r", text: words, files: "![a.png](</tmp/a.png>)", part: 0, groupStart: true, groupEnd: true },
+      ]);
+    }
+  });
 
+  it("paces two short casual beats, keeping files on the last", () => {
+    const reply = message("r", "assistant", "응, 봤어.\n\n저녁은 먹었어?\n\n![a.png](</tmp/a.png>)", 0);
+    expect(roomItems([reply], []).filter((item) => item.kind === "bubble")).toMatchObject([
+      { id: "r", text: "응, 봤어.", files: "", groupEnd: false },
+      { id: "r#1", text: "저녁은 먹었어?", files: "![a.png](</tmp/a.png>)", groupStart: false },
+    ]);
     // Said just now, its next bubbles come one after another; said a while ago, all at once.
     const sent = Date.parse(at(0));
     const items = roomItems([reply], []);
@@ -205,7 +209,7 @@ describe("a companion room", () => {
     expect(ids(sent)).toEqual(["r"]);
     expect(typedSoFar(items, sent).next).toBe(sent + replyBubbleGapMs("저녁은 먹었어?"));
     expect(ids(sent + replyBubbleGapMs("저녁은 먹었어?"))).toEqual(["r", "r#1"]);
-    expect(ids(sent + 60_000)).toEqual(["r", "r#1", "r#2"]);
+    expect(ids(sent + 60_000)).toEqual(["r", "r#1"]);
     expect(typedSoFar(items, sent + 60_000).next).toBeNull();
     expect(roomItems([message("p", "user", "한 문단\n\n두 문단", 0)], []).filter((item) => item.kind === "bubble")).toHaveLength(1);
   });

@@ -1,5 +1,15 @@
 {
   "exact": {
+    "Task progress": "진행 현황",
+    "Manage tasks": "작업 관리",
+    "Connection lost": "연결 끊김",
+    "Could not open this conversation.": "대화를 열 수 없습니다.",
+    "Answered": "선택 완료",
+    "Send choice": "선택 보내기",
+    "Could not send your choice. Reopen the card and try again.": "선택을 보내지 못했습니다. 카드를 다시 열고 시도해 주세요.",
+    "Could not open this link.": "링크를 열 수 없습니다.",
+    "Could not load this card.": "카드를 불러올 수 없습니다.",
+    "Unread": "안 읽음",
     "Work flow": "작업 흐름",
     "Previous sibling": "이전 대화",
     "Next sibling": "다음 대화",

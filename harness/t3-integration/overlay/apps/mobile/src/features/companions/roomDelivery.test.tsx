@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import type { EnvironmentId } from "@t3tools/contracts";
+import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
+import type { PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+import { unreadRow, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
+import { roomItems } from "./roomModel";
+import { PresentationRow, RoomPresentation } from "./RoomPresentation";
+
+const state = vi.hoisted(() => ({ post: vi.fn(), web: vi.fn(), alert: vi.fn(), link: vi.fn(), locale: "en" }));
+vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
+vi.mock("gt-react-native", () => ({ useLocale: () => state.locale }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({}) }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({ useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }) }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
+vi.mock("react-native-webview", () => ({ WebView: (props: unknown) => { state.web(props); return <div />; } }));
+vi.mock("react-native", () => {
+  const container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
+  return {
+    StyleSheet: { hairlineWidth: 0.5 }, Alert: { alert: state.alert }, Linking: { openURL: state.link },
+    Modal: container, View: container, ScrollView: container, ActivityIndicator: () => null,
+    Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => <button type="button" onClick={onPress}>{children}</button>,
+  };
+});
+
+const env = "mac" as EnvironmentId;
+const card: PresentationCard = { key: "report", title: "Report", takeaway: "Ready", sessionId: "room", createdAt: 50, updatedAt: 200, resolved: null };
+const snapshot = { presentations: [card], asOf: 201, lastReadAt: 10, lastUserMessageAt: 100, unreadCount: 1 };
+const host = document.createElement("div");
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  state.locale = "en";
+  vi.resetAllMocks();
+});
+
+it("updates a single card in chronological position and marks it by delivery time, not creation", () => {
+  const stream = (updatedAt: number) => roomItems([{
+    role: "assistant", id: "later", text: "Hello", createdAt: new Date(99).toISOString(), streaming: false,
+  }], [], 250, [], [], [{ ...card, updatedAt }]);
+  const ids = (at: number) => stream(at).filter((item) => item.kind !== "separator").map((item) => item.id);
+  expect(ids(50)).toEqual(["present:report", "later"]);
+  expect(ids(200)).toEqual(ids(50));
+  const firstVisit = { ...snapshot, lastReadAt: 0, lastUserMessageAt: 0 };
+  expect(unreadRow(stream(200), { ...firstVisit, unreadCount: 0 })).toBeUndefined();
+  expect(unreadRow(stream(200), firstVisit)).toBe("present:report");
+  expect(unreadRow(stream(50), snapshot)).toBeUndefined();
+  expect(unreadRow(stream(200), snapshot)).toBe("present:report");
+  expect(unreadRow(stream(202), snapshot)).toBeUndefined();
+});
+
+it("polls only while active, waits for the bottom and cancels a pending receipt on blur", async () => {
+  vi.useFakeTimers();
+  state.post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads: [], finished: [] } : snapshot);
+  function Room({ visible, bottom }: { visible: boolean; bottom: boolean }) {
+    const { reading, cards } = useRoomDelivery(env, "segno", visible);
+    useMarkRoomRead(env, "segno", reading, visible && bottom, roomItems([], [], 250, [], [], cards));
+    return null;
+  }
+  const render = async (visible: boolean, bottom: boolean) => act(async () => root.render(<Room visible={visible} bottom={bottom} />));
+  const tick = async (ms = 800) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await render(false, true);
+  expect(state.post).not.toHaveBeenCalled();
+  await render(true, false);
+  await tick();
+  expect(state.post).toHaveBeenCalledTimes(2);
+  await render(true, true);
+  await render(false, true);
+  await tick();
+  expect(state.post).toHaveBeenCalledTimes(2);
+  await render(true, true);
+  await tick();
+  expect(state.post).toHaveBeenLastCalledWith(env, "/rubato/companion", "markRead", { companionId: "segno", at: snapshot.asOf }, expect.anything());
+  state.post.mockResolvedValue({ ...snapshot, unreadCount: 0, lastReadAt: snapshot.asOf, asOf: snapshot.asOf + 1 });
+  await tick(3_000);
+  await tick();
+  expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(1);
+  state.post.mockResolvedValue({ ...snapshot, presentations: [{ ...card, updatedAt: 303 }], lastReadAt: snapshot.asOf, asOf: 304 });
+  await tick(3_000);
+  await tick();
+  expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(2);
+});
+
+it("preserves the takeaway and localizes the answered badge without a T3 catalog hash", async () => {
+  state.locale = "ko";
+  const answered = { ...card, resolved: { actionId: "yes", replyText: "Approved", at: 230 } };
+  await act(async () => root.render(<PresentationRow card={answered} onOpen={vi.fn()} />));
+  expect(host.textContent).toContain(card.takeaway);
+  expect(host.textContent).toContain(dictionary.exact.Answered);
+  expect(host.textContent).not.toContain(answered.resolved.replyText);
+});
+
+it("isolates HTML and requires a native confirmation before one versioned choice", async () => {
+  const page = { ...card, html: '<script>window.postMessage("approve")</script>', actions: [
+    { kind: "choose", id: "yes", label: "Approve", replyText: "Send this version" },
+    { kind: "open", id: "info", label: "Details", target: "https://example.org/info" },
+    { kind: "open", id: "unsafe", label: "Hidden", target: "file:///tmp/report" },
+  ] };
+  state.post.mockResolvedValue({ presentation: page });
+  state.link.mockResolvedValue(undefined);
+  const chosen = vi.fn();
+  await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={chosen} onClose={vi.fn()} />));
+  const web = state.web.mock.calls[0]![0];
+  expect(web.source.html).toContain('sandbox="allow-scripts"');
+  expect(web.source.html).toContain("color-scheme:dark");
+  expect(web.source.html).not.toContain("<script>");
+  expect(web.onMessage).toBeUndefined();
+  expect(web.onShouldStartLoadWithRequest({ url: "https://example.org" })).toBe(false);
+  expect(host.textContent).not.toContain("Hidden");
+  const click = (label: string) => act(async () => [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith(label))!.click());
+  await click("Details");
+  expect(state.link).toHaveBeenCalledWith("https://example.org/info");
+  await click("Approve");
+  expect(state.post).toHaveBeenCalledTimes(1);
+  const [, reply, buttons] = state.alert.mock.calls[0]!;
+  expect(reply).toBe("Send this version");
+  await act(async () => { buttons[1].onPress(); buttons[1].onPress(); });
+  expect(state.post).toHaveBeenCalledTimes(2);
+  expect(state.post).toHaveBeenLastCalledWith(env, "/rubato/companion", "choose", {
+    companionId: "segno", key: card.key, actionId: "yes", updatedAt: card.updatedAt,
+  });
+  expect(chosen).toHaveBeenCalledTimes(1);
+});

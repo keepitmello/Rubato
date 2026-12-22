@@ -10,7 +10,7 @@ import { BlurView } from "expo-blur";
 import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Alert, Keyboard, Platform, Pressable, ScrollView, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeInDown,
@@ -49,7 +49,10 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppActive } from "../../lib/appState";
 import { startRoomPoll } from "./roomPoll";
 import { useRoomLaunches } from "./roomLaunches";
-import { RoomLaunchCard } from "./RoomLaunchCard";
+import type { RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
+import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
+import { PresentationRow, RoomPresentation } from "./RoomPresentation";
+import { running, unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT } from "gt-react-native";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -256,6 +259,7 @@ const roomItemKey = (item: RoomItem) => item.id;
 
 const RoomRow = memo(function RoomRow(props: {
   readonly item: RoomItem;
+  readonly onPresent: (key: string) => void;
   readonly companion: CompanionEntry | null;
   readonly title: string;
   readonly environmentId: EnvironmentId;
@@ -284,6 +288,13 @@ const RoomRow = memo(function RoomRow(props: {
       {spanLine}
       <TimeLine at={item.at} />
     </>;
+  if (item.kind === "present")
+    return (
+      <Animated.View style={[{ marginTop: GAP_BEFORE_GROUP }, slide]}>
+        <PresentationRow card={item.present} onOpen={props.onPresent} />
+        <RowTime at={item.at} />
+      </Animated.View>
+    );
   if (item.kind === "launch")
     return (
       <Animated.View style={[{ marginTop: GAP_BEFORE_GROUP }, slide]}>
@@ -466,6 +477,66 @@ function SendButton(props: { readonly color: string; readonly disabled: boolean;
   );
 }
 
+function RoomProgress({ tasks, environmentId, open, setOpen }: {
+  tasks: readonly RoomTask[]; environmentId: EnvironmentId; open: boolean; setOpen: (open: boolean) => void;
+}) {
+  const label = useDeliveryCopy();
+  const { opening, open: openLead } = useOpenRoomLead(environmentId);
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const theme = useUniwindTheme();
+  const current = tasks.find(running) ?? tasks[0];
+  if (!current) return null;
+  const labels = {
+    running: label("In progress"), asked: label("Awaiting Input"), queued: label("Queued"), completed: label("Completed"),
+    stopped: label("Stopped"), failed: label("Failed"), lost: label("Disconnected"),
+  };
+  const failure = (task: RoomTask) => task.status === "failed" || task.status === "lost";
+  const summary = (task: RoomTask) => task.summary && failure(task)
+    ? `${labels[task.status]} · ${task.summary}` : task.summary || labels[task.status];
+  const mark = (task: RoomTask) => task.status === "running"
+    ? <ActivityIndicator size="small" color={theme["--color-primary"]} />
+    : <SymbolView name={failure(task) ? "exclamationmark.circle" : task.status === "stopped" ? "stop.fill" :
+        task.status === "queued" ? "clock" : task.status === "asked" ? "questionmark.bubble" : "checkmark.circle"}
+        tintColorClassName={failure(task) ? "text-danger" : task.status === "asked" ? "text-primary-text" : "text-foreground-muted"} size={17} />;
+  return <>
+    <Pressable accessibilityRole="button" onPress={() => { Keyboard.dismiss(); setOpen(true); }}
+      className="min-h-11 flex-row items-center gap-2 px-2">
+      {mark(current)}
+      <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
+        {current.summary ? summary(current) : [current.title, labels[current.status]].filter(Boolean).join(" · ")}
+      </Text>
+      <SymbolView name="chevron.up" size={13} tintColorClassName="text-foreground-muted" />
+    </Pressable>
+    {open ? <Modal transparent visible animationType="fade" onRequestClose={() => setOpen(false)}>
+      <View className="flex-1 justify-end" style={{ paddingHorizontal: Math.max(10, insets.left, insets.right), paddingBottom: Math.max(10, insets.bottom) }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
+        <GlassSurface chrome="none" style={{ maxHeight: height * 0.7, borderRadius: 26, paddingHorizontal: 20, paddingVertical: 10 }}>
+          <View className="flex-row items-center justify-between">
+            <Text accessibilityRole="header" className="font-semibold text-foreground">{label("Task progress")}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} className="size-11 items-end justify-center" onPress={() => setOpen(false)}>
+              <SymbolView name="xmark" size={16} tintColorClassName="text-foreground-muted" />
+            </Pressable>
+          </View>
+          <ScrollView style={{ maxHeight: 4 * 48 }}>
+            {tasks.map((task) => (
+              <Pressable key={task.sessionId} disabled={opening} accessibilityRole="button"
+                onPress={() => void openLead(task.sessionId, () => setOpen(false))}
+                className="h-12 flex-row items-center gap-2">
+                <View className="w-6 items-center">{mark(task)}</View>
+                <Text className="shrink font-medium text-foreground" numberOfLines={1} style={{ maxWidth: "33%" }}>{task.title || label("Lead thread")}</Text>
+                <Text className={failure(task) ? "flex-1 text-sm text-danger" : "flex-1 text-sm text-foreground-muted"} numberOfLines={1}>{summary(task)}</Text>
+                {task.at ? <Text className="text-xs text-foreground-muted tabular-nums" numberOfLines={1}>{timeFormat.format(task.at)}</Text> : null}
+                <SymbolView name="chevron.right" size={12} tintColorClassName="text-foreground-muted" />
+              </Pressable>
+            ))}
+          </ScrollView>
+        </GlassSurface>
+      </View>
+    </Modal> : null}
+  </>;
+}
+
 /**
  * Messages' composer: a + circle, then one glass field whose right end is dictation, with send
  * beside it once the field holds something (dictating more onto a draft stays one tap away, as in
@@ -473,6 +544,7 @@ function SendButton(props: { readonly color: string; readonly disabled: boolean;
  * heard words into the field as they come; its strip opens under the words inside the field.
  */
 function RoomComposer(props: {
+  readonly progress: React.ReactNode;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly supportsFiles: boolean;
@@ -575,6 +647,7 @@ function RoomComposer(props: {
     >
       <EdgeFade edge="bottom" height={height + 18} solid={0.35} />
       <Animated.View style={[{ paddingBottom: bottomPadding, paddingTop: 8 }, sides]}>
+        {props.progress}
         <RoomComposerError threadKey={props.threadKey} />
         <SentMessageEditBanner threadKey={props.threadKey} labels={ROOM_EDIT_LABELS} />
         {strip.length > 0 ? (
@@ -713,7 +786,7 @@ function RoomBody(props: {
   const scaled = useScaledTextRole("body");
   // Messages' words: the body size, set closer than a thread's.
   const body = useMemo<BodyText>(() => ({ fontSize: scaled.fontSize, lineHeight: Math.round(scaled.fontSize * BUBBLE_LINE_RATIO) }), [scaled.fontSize]);
-  const { media, modals } = useRoomMedia({
+  const { media, modals, previewOpen } = useRoomMedia({
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: selectedThreadCwd ?? null,
@@ -724,6 +797,11 @@ function RoomBody(props: {
   const focused = useIsFocused();
   const active = useAppActive();
   const visible = focused && active;
+  const { tasks, cards, boundary, reading, chosen } = useRoomDelivery(props.environmentId, props.companionId, visible);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [presentKey, setPresentKey] = useState<string | null>(null);
+  const selected = cards.find((card) => card.key === presentKey);
+  const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
   const calls = useRoomCalls(props.environmentId, props.companionId, visible);
   const proposals = useProposals(props.environmentId, props.companionId, visible);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -798,8 +876,9 @@ function RoomBody(props: {
     const shown = after === undefined ? messages : messages.filter((message) => Date.parse(message.createdAt) > after);
     return roomItems(shown, after === undefined ? calls : calls.filter((call) => call.createdAt > after),
       Date.now(), after === undefined ? proposals : proposals.filter((proposal) => proposal.createdAt > after),
-      after === undefined ? launches : launches.filter((launch) => launch.at > after));
-  }, [messages, calls, proposals, launches, after]);
+      after === undefined ? launches : launches.filter((launch) => launch.at > after),
+      after === undefined ? cards : cards.filter((card) => card.updatedAt > after));
+  }, [messages, calls, proposals, launches, cards, after]);
   // A reply that arrives while the room is open comes in one bubble after another, as if typed, with
   // the typing bubble until its last bubble is in.
   const [clock, setClock] = useState(() => Date.now());
@@ -887,9 +966,16 @@ function RoomBody(props: {
     [accent, theme],
   );
   const listRef = useRef<FlatList<RoomItem>>(null);
+  const label = useDeliveryCopy();
+  const unread = useMemo(() => unreadRow(items, boundary), [items, boundary]);
+  const [atBottom, setAtBottom] = useState(true);
+  useMarkRoomRead(props.environmentId, props.companionId, reading,
+    visible && detailStatus === "live" && atBottom && !selected && !selectedSpan && !previewOpen &&
+    !(progressOpen && tasks.length) && typed.next === null, items);
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     // The list is inverted: its end, the newest message, is offset 0.
+    setAtBottom(event.nativeEvent.contentOffset.y <= 2);
     const away = event.nativeEvent.contentOffset.y > 320;
     setAwayFromEnd((current) => (current === away ? current : away));
   }, []);
@@ -933,7 +1019,10 @@ function RoomBody(props: {
     ({ item }: { readonly item: RoomItem }) => {
       const spanPlace = spanForRow.get(item.id);
       return (
+        <>
+        {item.id === unread ? <Text className="mt-3 text-center text-xs font-medium text-primary-text">{label("Unread")}</Text> : null}
         <RoomRow
+          onPresent={present}
           item={item}
           companion={props.companion}
           title={title}
@@ -951,9 +1040,10 @@ function RoomBody(props: {
           spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
           onOpenSpan={openSpan}
         />
+        </>
       );
     },
-    [body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
+    [label, unread, present, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
   );
   return (
     <>
@@ -1028,6 +1118,7 @@ function RoomBody(props: {
         </Animated.View>
       ) : null}
       <RoomComposer
+        progress={tasks.length ? <RoomProgress tasks={tasks} environmentId={props.environmentId} open={progressOpen} setOpen={setProgressOpen} /> : null}
         environmentId={props.environmentId}
         threadId={props.threadId}
         supportsFiles={supportsFiles}
@@ -1049,6 +1140,8 @@ function RoomBody(props: {
         placeholder={placeholder}
       />
       {modals}
+      {selected ? <RoomPresentation key={selected.key} environmentId={props.environmentId} companionId={props.companionId}
+        card={selected} onClose={() => setPresentKey(null)} onChosen={chosen} /> : null}
       <RoomInnerSheet
         environmentId={props.environmentId}
         companionId={props.companionId}
