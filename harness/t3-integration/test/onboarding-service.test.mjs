@@ -7,11 +7,17 @@ import { fileURLToPath } from "node:url";
 import { createOnboardingService, handleOnboardingRequest } from "../src/onboarding/service.mjs";
 import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
-test("onboarding status requires smoke evidence and a phone decision in addition to the original four steps", async () => {
+function fixtureHome(t) {
+  const home = mkdtempSync(join(tmpdir(), "rubato-onboarding-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return { HOME: home, USERPROFILE: home };
+}
+
+test("onboarding status requires smoke evidence and a phone decision in addition to the original four steps", async (t) => {
   let segnoEnabled = false;
   let sessionId = null;
   const service = createOnboardingService({
-    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    env: fixtureHome(t),
     agySignedIn: () => false,
     probeAside: async () => ({ done: false }),
     platform: "win32",
@@ -47,9 +53,9 @@ test("onboarding status requires smoke evidence and a phone decision in addition
   assert.equal(after.steps.segno.done, true);
 });
 
-test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown action", async () => {
+test("handleOnboardingRequest serves status over HTTP and returns 404 on unknown action", async (t) => {
   const service = createOnboardingService({
-    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    env: fixtureHome(t),
     agySignedIn: () => false,
     probeAside: async () => ({ done: false }),
     platform: "darwin",
@@ -163,9 +169,9 @@ test("apply-browser-soul returns actionable error when Aside dir is missing or t
   );
 });
 
-test("onboarding status preserves authError on models step instead of silently swallowing it", async () => {
+test("onboarding status preserves authError on models step instead of silently swallowing it", async (t) => {
   const service = createOnboardingService({
-    env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
+    env: fixtureHome(t),
     agySignedIn: () => false,
     probeAside: async () => ({ done: false }),
     platform: "win32",
@@ -185,7 +191,7 @@ test("onboarding exposes probe-ffmpeg / install-ffmpeg and installs missing ffmp
   t.after(() => rmSync(root, { recursive: true, force: true }));
   let installed = false;
   const service = createOnboardingService({
-    env: { HOME: root },
+    env: { HOME: root, USERPROFILE: root },
     agySignedIn: () => false,
     probeAside: async () => ({ done: false }),
     platform: "win32",

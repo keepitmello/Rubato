@@ -4947,7 +4947,7 @@
     "edits directly": "바로 고침",
     "review branch": "검토 브랜치",
     "reads only": "읽기만",
-    "Uses the dream models you set in Settings › Memory, or Opus then Sonnet if you set none there. Add one to give this companion its own.": "설정 › 기억에 지정한 꿈 모델을 따르며, 비어 있으면 Opus, Sonnet 순으로 사용합니다. 모델을 추가하면 이 컴패니언만의 전용 목록이 적용됩니다.",
+    "Uses the dream models in Settings › Memory. If that list is empty, Rubato automatically uses connected models. Models added here apply to this companion only.": "설정 › 기억에서 지정한 꿈 모델을 사용합니다. 목록이 비어 있으면 연결된 모델을 자동으로 사용합니다. 여기에 추가한 모델은 이 컴패니언에만 적용됩니다.",
     "Its memory dream and document upkeep try these in order and use the first one that answers.": "메모리 정리와 문서 관리 시 위 순서대로 시도해 가장 먼저 응답하는 모델을 사용합니다.",
     "Stop using its own models": "자기 모델 그만 쓰기",
     "After its memory, its dream keeps these tidy": "기억 정리 다음에 꿈이 이 자리들을 정리합니다",

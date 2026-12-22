@@ -119,9 +119,11 @@ test('Pi read and shell accept Windows skill paths, not similarly named files', 
   const run = session(env, root);
   const file = `C:\\skills\\${PIECE_SKILL}\\SKILL.md`;
   const edit = () => run.call('edit', { path: 'prompt/soul.md' });
-  for (const [name, args] of [['read', { path: file }], ['bash', { command: `cat "${file}"` }]]) {
+  for (const [name, args] of [['read', { path: file }], ['bash', { command: `cat "${file}"` }],
+    ['bash', { command: `Get-Content -LiteralPath "${file}"` }], ['bash', { command: `TYPE "${file}"` }]]) {
     run.agentStart();
     await run.call('read', { path: `${file}.bak` });
+    await run.call('bash', { command: `type unrelated.txt && echo "${file}"` });
     assert.equal(await edit(), PIECE_REMINDER);
     await run.call(name, args, undefined, true);
     assert.equal(await edit(), PIECE_REMINDER);

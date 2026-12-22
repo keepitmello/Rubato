@@ -834,7 +834,7 @@ function CompanionModelSection({
 
 /**
  * This companion's own dream ladder (companion.mjs dream.models), with Settings › Memory's editor.
- * Empty means the user's dream models for all of Rubato, then Rubato's own; the companion can set
+ * Empty follows the global dream models, then connected providers; the companion can set
  * the same list in conversation.
  */
 function useCompanionDreamModels(
@@ -886,7 +886,7 @@ function DreamSection({
           subject="its dream"
           description={
             local.length === 0
-              ? "Uses the dream models you set in Settings › Memory, or Opus then Sonnet if you set none there. Add one to give this companion its own."
+              ? "Uses the dream models in Settings › Memory. If that list is empty, Rubato automatically uses connected models. Models added here apply to this companion only."
               : "Its memory dream and document upkeep try these in order and use the first one that answers."
           }
         />

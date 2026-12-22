@@ -41,6 +41,9 @@ vi.mock("./settingsLayout", () => ({
     <div id={id}><span>{title}</span>{control}{children}</div>,
 }));
 vi.mock("./RubatoCompanionPicture", () => ({ RubatoCompanionPicture: () => <div data-testid="picture" /> }));
+vi.mock("./RubatoMemorySettings", () => ({
+  DreamModelsEditor: ({ description }: { description: ReactNode }) => <p>{description}</p>,
+}));
 vi.mock("../../composerDraftStore", () => ({ useComposerDraftStore: { getState: () => ({ setPrompt: fake.setPrompt }) } }));
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../../state/rubatoHttp", () => ({
@@ -134,6 +137,16 @@ it("lists a single companion too, with its card in its own words and a way to ch
   await act(async () => button(host.querySelector<HTMLElement>("#rubato-companion-me")!, "Ask it to sum up")!.click());
   expect(fake.setPrompt).toHaveBeenLastCalledWith(expect.anything(), "Could you sum up what you know about me for your card?");
   expect(fake.calls.some((call) => call.action === "save-piece")).toBe(false);
+});
+
+it.each([false, true])("describes Dream selection with a companion override: %s", async (override) => {
+  const dream = { models: override ? [{ model: "fixture/local" }] : [], docs: { cadence: "weekly", roots: [] } };
+  fake.companions = [row("segno", "Segno", { settings: { ...settings, dream } })];
+  const host = await mount();
+  const text = () => host.querySelector("[data-rubato-companion-dream-models]")?.textContent;
+  await vi.waitFor(() => expect(text()).toContain(override ? "first one that answers" : "Settings › Memory"));
+  if (override) expect(text()).not.toContain("automatically");
+  else expect(text()).toMatch(/list is empty.*automatically uses connected models.*this companion only/);
 });
 
 it("keeps every piece editable under Advanced, and Full text opens the card's piece there", async () => {

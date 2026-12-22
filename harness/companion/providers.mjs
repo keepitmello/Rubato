@@ -5,15 +5,15 @@ import path from 'node:path';
 import { resolveAgyTarget } from '../../packages/model-core/src/agy-acp-run.mjs';
 import { connectedDreamModels } from '../../packages/model-core/src/dream-defaults.mjs';
 import { PRODUCT_MODEL_ORDER } from '../../packages/model-core/src/product-model-catalog.mjs';
-import { detectConnectedAuth } from '../pi-runtime/features/session-link/agent-allocation.mjs';
+import { detectConnectedAuth, readAllocation } from '../pi-runtime/features/session-link/agent-allocation.mjs';
 import { accountHome } from './home.mjs';
 
 // A configured but signed-out instance is not a login. Check presence only,
 // never read the OAuth file. Some local CLI installs use the OS keychain.
-export function agySignedIn({ env, platform = process.platform }) {
+export function agySignedIn({ env, platform = process.platform, model = 'agy/main/check' }) {
   try {
     const home = accountHome(env, platform);
-    const { binaryPath, isolated, profileArgs } = resolveAgyTarget('agy/main/check', { ...env, HOME: home }, platform);
+    const { binaryPath, isolated, profileArgs } = resolveAgyTarget(model, { ...env, HOME: home }, platform);
     if (!existsSync(binaryPath)) return false;
     const profile = isolated ? path.join(profileArgs[1], 'antigravity-acp') : path.join(home, '.gemini', 'antigravity-cli');
     if (existsSync(path.join(profile, 'antigravity-oauth-token'))) return true;
@@ -23,25 +23,40 @@ export function agySignedIn({ env, platform = process.platform }) {
   } catch { return false; }
 }
 
-function connected(env) {
+function providerEnv(env) {
   const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || env.PI_CODING_AGENT_DIR;
-  return detectConnectedAuth({ ...env, HOME: accountHome(env), PI_CODING_AGENT_DIR: agentDir },
-    { agyReady: agySignedIn({ env }) }).all;
+  return { ...env, HOME: accountHome(env), PI_CODING_AGENT_DIR: agentDir };
 }
 
 export function defaultDreamModels(env) {
-  return connectedDreamModels(connected(env));
+  const active = detectConnectedAuth(providerEnv(env), { agyReady: agySignedIn({ env }) });
+  return connectedDreamModels(active.all);
 }
 
 /** Pi normally chooses a native model itself. Fill only an unresolved initial
  * selection; a saved selection is restored separately, never replaced here. */
-export function initialCompanionModel(current, env) {
+export function initialCompanionModel(current, env, hasNativeModel = () => true) {
   if (current?.provider && current.provider !== 'unknown' && current.id && current.id !== 'unknown') return null;
-  const active = connected(env);
-  for (const provider of ['openai-codex', 'anthropic', 'agy']) {
-    if (!active.has(provider)) continue;
-    const model = PRODUCT_MODEL_ORDER[provider][0];
-    return { instanceId: 'rubato-pi', model: provider === 'agy' ? `agy/main/${model}` : `${provider}/${model}` };
+  const authEnv = providerEnv(env);
+  // An enabled ACP instance is only a candidate. Verify the particular account
+  // below: a saved Primary entry may name a signed-in secondary profile.
+  const active = detectConnectedAuth(authEnv);
+  const { stored, recommendedModels } = readAllocation({ env: authEnv, connected: active });
+  // Honor the user's Primary pool first. Keep the product's existing order
+  // otherwise, including providers (e.g. Google) known only to allocation.
+  const candidates = new Set((stored?.seats.leadMain?.models ?? []).map(entry => entry.model));
+  for (const [provider, models] of Object.entries(PRODUCT_MODEL_ORDER)) {
+    if (!active.all.has(provider)) continue;
+    for (const id of models) candidates.add(`${provider === 'agy' ? 'agy/main' : provider}/${id}`);
+  }
+  for (const { model } of recommendedModels.leadMain) candidates.add(model);
+  for (const model of candidates) {
+    const split = model.indexOf('/');
+    const provider = model.slice(0, split);
+    if (!active.all.has(provider)) continue;
+    // ACP registers with Pi only after the account has been selected.
+    if (provider === 'agy' ? !agySignedIn({ env, model }) : !hasNativeModel(provider, model.slice(split + 1))) continue;
+    return { instanceId: 'rubato-pi', model };
   }
   return null;
 }

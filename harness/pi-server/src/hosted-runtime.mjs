@@ -34,9 +34,9 @@ const SAVED_SELECTION = Symbol('rubato.hosted.saved-selection');
 
 /** Model restoration always wins over discovery. A fresh Pi session can lack
  * a model entirely when only the separate Antigravity sign-in is connected. */
-export function openingCompanionSelection(saved, companionId, current, env) {
+export function openingCompanionSelection(saved, companionId, current, env, hasNativeModel) {
   if (saved) return validModelSelection(saved.data);
-  return companionModelSelection(companionId, env) ?? initialCompanionModel(current, env);
+  return companionModelSelection(companionId, env) ?? initialCompanionModel(current, env, hasNativeModel);
 }
 
 /**
@@ -496,7 +496,8 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 await configureSessionModel(runtime, metadata, scheduled, scope.env, scheduled);
               } else {
                 const saved = entries.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY);
-                const selection = openingCompanionSelection(saved, metadata.companionId, runtime.session.model, scope.env);
+                const selection = openingCompanionSelection(saved, metadata.companionId, runtime.session.model, scope.env,
+                  (provider, model) => Boolean(runtime.services.modelRuntime.getModel(provider, model)));
                 await configureSessionModel(runtime, metadata, selection, scope.env);
               }
             } catch (error) {

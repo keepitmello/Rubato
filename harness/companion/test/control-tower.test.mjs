@@ -442,7 +442,7 @@ test('sleep: once per window holds across a control tower restart (the window is
   await n.poke(at(21, 10, 1));
   await n.tower.close();
   const again = [];
-  const tower = startControlTower({ connect: n.engine.connect, env: n.env, pollMs: 60_000, now: () => at(21, 12), sleepCheckMs: 0,
+  const tower = startTower({ connect: n.engine.connect, env: n.env, pollMs: 60_000, now: () => at(21, 12), sleepCheckMs: 0,
     notify: async (_sessionId, text, what) => { again.push(what); } });
   t.after(() => tower.close());
   await tower.ready;
@@ -515,7 +515,7 @@ test('sleep: the control tower asks the engine for the context at most every ten
   let asked = 0;
   const connect = async () => { const client = await engine.connect(); const command = client.command; client.command = (c) => { asked++; return command(c); }; return client; };
   let now = at(21, 12);
-  const tower = startControlTower({ connect, env, pollMs: 60_000, now: () => now, notify: async () => {} });
+  const tower = startTower({ connect, env, pollMs: 60_000, now: () => now, notify: async () => {} });
   t.after(() => tower.close());
   await tower.ready;
   assert.equal(asked, 2, 'where the session file is (the wake sequence follows it), then the context');

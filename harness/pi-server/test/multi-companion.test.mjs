@@ -65,7 +65,7 @@ test('two native control towers retain a legacy companion and a second private h
   assert.equal(rows.find(row => row.sessionId === first[1]).companionId, 'other');
   assert.equal(rows.find(row => row.sessionId === first[1]).cwd, realpathSync(home));
   const firstWake = wakes.find(item => item.to === first[1] && item.what === 'wake');
-  assert.match(firstWake.text, /나야, Other/);
+  assert.match(firstWake.text, /I just woke up\. It’s me, Other\./);
   assert.doesNotMatch(firstWake.text, /세뇨|Segno|memory\/MEMORY.md/);
   await stop();
   await start();

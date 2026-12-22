@@ -41,7 +41,7 @@ export const WORKER_MODEL_GUIDE_REFRESH_BLOCK =
 
 const GATED_SPAWN_TOOLS = new Set(["Agent", "team_create", "session_create"]);
 const WORKER_GUIDE_ONLY_TOOLS = new Set(["browser_agent", "computer_use"]);
-const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep)\b[^|;&<>]*/;
+const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep|type|get-content)\b[^|;&<>]*/i;
 
 const NOTE_KEYWORDS = Object.freeze([
   "model", "allocation", "note", "preference", "memory", "model-guide", "effort", "seat", "standing", "rule",
@@ -71,7 +71,7 @@ export function opensSkillCall(event, skillName) {
   if (event?.toolName === "bash") {
     const command = String(event.input?.command ?? "");
     const pattern = skillName === DISPATCH_SKILL ? DISPATCH_PATTERN : skillName === MODEL_GUIDE_SKILL ? MODEL_GUIDE_PATTERN : skillPattern(skillName);
-    return SHELL_READER.test(command) && pattern.test(command);
+    return pattern.test(command.match(SHELL_READER)?.[0] ?? "");
   }
   return false;
 }
