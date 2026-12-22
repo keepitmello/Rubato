@@ -5,55 +5,42 @@ description: "Single source of truth for visual and structured presentation acro
 
 # Visual & structured delivery
 
-Use this skill whenever a reply or companion presentation needs a visual, comparison, flow, or interactive explanation. The aim is **5-second cold comprehension**: a reader who stepped away—and does not remember the thread—should grasp what happened, how each option changes the outcome, and why they are being asked now, without asking a follow-up to decode shorthand.
+Aim for **5-second cold comprehension**: a reader who stepped away—and does not remember the thread—should grasp what happened, how each option changes the outcome, and why they are being asked now without asking a follow-up to decode shorthand.
 
-## Comprehension first (before layout or styling)
+## Earn every visual element
 
 Visual polish lifts reader confidence faster than actual comprehension; real understanding comes from causal clarity, not decoration.
 
-- **Context before emphasis:** Large numbers, accent fills, and badges only help once the reader knows what they refer to. Introduce the triggering situation and every concept, option, or secondary condition that appears in a visual or action button before—or directly beside—highlighting it. Never compress an option or term into opaque shorthand that drops what it actually does.
-- **Preserve the five semantic invariants:** Cut extraneous load (internal IDs, file keys, duplicated prose, decorative boxes), never the five facts that govern a decision: (1) target object, (2) state change, (3) causal link, (4) certainty versus conditionality, and (5) decision-changing trade-offs or exceptions.
-- **Show the comparison pair, not a lone answer:** When the point is a gap, change, or choice, place the current state and the proposed state (or Option A vs. Option B) side by side on a common baseline so the difference is visible at a glance rather than calculated in the reader's head.
-- **Let prose carry narrative and visuals carry structure:** Do not force every sentence into boxes, chips, or charts. Write the situation and option trade-offs in brief, natural sentences; use diagrams, flows, aligned bars, or interactive controls only where spatial layout actually reduces mental calculation.
+- **Prose first; charts only when layout reveals more than a sentence:** If a few plain lines already make the point clear, keep it in prose. Draw a chart, bar, or diagram only when spatial position, proportion, or topology reveals a pattern, bottleneck, or gap that one sentence does not already make obvious—never to illustrate trivial constant arithmetic (such as two bars showing `1,500` vs. `2,000` for a flat 500 difference).
+- **Interactivity only when dynamics change the judgment:** Add sliders, toggles, or step controls only when an outcome shifts nonlinearly, crosses a decision threshold (such as a break-even point or an effective-rate jump), or lets the reader step through distinct scenarios—never to animate a constant offset.
+- **Match the structure to the decision:** When the real question is choosing between paths, place Option A and Option B side by side on a common structure (what changes, concrete numbers, cost or risk, next steps) instead of forcing a chart or decorative slider.
+- **Context before emphasis and the five decision facts:** Introduce the triggering situation and any unfamiliar term before or beside highlighting a number or button; never compress an option into opaque shorthand. Cut internal IDs, file keys, duplicated prose, and decorative boxes while keeping five facts intact: (1) what is affected, (2) what changes, (3) why it happens, (4) what is certain versus conditional, and (5) any trade-off or exception that could flip the choice.
 
-## Visual craft (HTML canvases & SVG)
+## Visual craft & register
 
 A graphic should be **seen**, not read as paragraphs stuffed into boxes.
 
+- **Register boundary (all languages):** Keep conversational persona and casual voice in chat prose (`reply` or lead chat). Inside visuals, cards, headings, labels, option summaries, and action buttons, use the active language's clean, neutral brief/UI register—concise noun phrases and scannable statements—reserving conversational tone for quoted outbound drafts.
 - **Takeaway titles:** State the conclusion in the header or caption (`"Changing the prefix invalidates the whole cache"`) rather than a generic topic label (`"Cache comparison"`).
 - **Direct labeling & redundant cues:** Place brief labels directly next to elements instead of remote legends. Pair color with text, shape, or line style so meaning never relies on color (especially red/green) alone.
-- **Restrained presentation-slide tone:** Keep backgrounds and secondary elements in clean neutral solids so one focal anchor and body text stand out with strong luminance contrast (e.g., dark `#6094e8` with dark ink / light `#2c569e` with white text; secondary status accents `#5ea882`, `#d97c66`, `#d4a253`). Establish hierarchy with spacing, type scale, and `0.5px` dividers rather than left color stripes or heavy dashed boxes.
-- **Honest quantitative scales:** Compare quantities by aligned position or zero-based bars on a common scale (scale area by area, not radius; avoid rainbow scales for continuous values).
-- **Segmenting & coherence:** Split dense systems into the main picture and focused views rather than cramming everything into one panel. Cut decorative noise; verify causal fidelity before polish.
+- **Restrained hierarchy & honest scales:** Keep surfaces neutral so one focal accent and body text stand out with strong luminance contrast; build hierarchy with spacing, type scale, and `0.5px` dividers rather than left color stripes or heavy boxes. Compare quantities on aligned zero-based baselines (area by area, not radius; no rainbow scales). Split dense systems into focused views instead of cramming one panel.
 
-## Medium selection & technical rules
+## Medium contracts
 
-### Responsive HTML (`html preview` / companion `present`, default)
-Use responsive HTML for comparisons, architecture, before/after diffs, timelines, and interactive explainers that must work cleanly on both desktop and phone.
-- Use CSS Grid (`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))`) so desktop shows side-by-side comparison and mobile stacks cleanly.
-- Use user-controlled interactivity (chips, sliders, toggles, step buttons) whenever outcomes shift with an input or choice—prefer user-paced controls over auto-looping animation.
-- Self-contained only: inline all CSS and JS with zero external CDN or network requests; support light and dark cleanly (`:root { color-scheme: light dark; }` and `@media (prefers-color-scheme: dark)`).
-- In `present`, inherit the app's color scheme and use its CSS variables: `--bg`, `--paper`, `--ink`, `--muted`, `--line`, `--raised`, `--accent`, `--on-accent`, `--gap`, `--radius`, `--hit`. HTML controls only explore the visual. Put confirmed answers and HTTPS links in native `actions`.
-- For inline lead replies, open the fence with ```` ```html preview title="…" ```` (plain ```` ```html ```` renders as code) and keep to 1 key visual per reply (at most 2 when truly distinct).
+### Companion overlay (`present`)
+Use free-form responsive HTML (`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))` or clean stacked sections) for companion briefings, comparisons, and multi-part decisions. Channel cadence, scene-setting `reply`, and `key` reuse live in `companion/delivery.pi.md`.
 
-### Tables & tone cells
-Keep tables to 3–5 columns with numbers, names, or short phrases only—never full sentences per cell. Mark rating cells with `<span data-tone="good|warn|bad">…</span>` (renders as colored text in tables, and `🟢`/`🟡`/`🔴` dots in phone prose and Telegram).
+- **Modal shell & padding:** The app header already renders `title` and the native footer renders `actions`; start the body with the takeaway or visual without repeating the modal title or building HTML confirmation/link buttons. The host sets `body { margin: 0 }`, so pad your root wrapper with `var(--gap)`.
+- **Live theme tokens:** Inherit the app's color scheme and use its injected CSS variables exclusively (`--bg`, `--paper`, `--ink`, `--muted`, `--line`, `--raised`, `--accent`, `--on-accent`, `--gap`, `--radius`, `--hit`). Do not hardcode fixed palettes or override them with `@media (prefers-color-scheme: dark)`—the host theme can differ from the OS setting.
+- **Sandboxed CSP:** The view runs with `default-src 'none'`, inline CSS/JS, `data:` media only, and `form-action 'none'`. Never reference external URLs, CDNs, or local file paths inside HTML; HTML controls only explore the view, while confirmed choices and HTTPS links go in native `actions`.
 
-### Flowcharts (`mermaid`) & vectors (`svg`)
-- Simple box-and-arrow flows: use ```` ```mermaid ````.
-- Geometry, coordinate curves, or Telegram photo-friendly graphics: use ```` ```svg title="…" ```` with `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">` on the next line, width `420–480` in square-to-portrait proportions (`440×360`–`440×540`), one element stacked per row, `13–15` font size, `currentColor` strokes/text, and muted fills (`fill-opacity` `0.1–0.18`). Strip `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, and external URLs; only a single `<svg>` renders. Label rough schematics honestly and link real data.
+### Lead inline visuals (`html preview`, tables, `mermaid`, `svg`)
+Use responsive HTML (`html preview`) by default for comparisons, architecture, before/after diffs, and interactive explainers that must read cleanly on both desktop and phone; link a standalone `.html` file only for full-page mockups or downloadable prototypes (`core-lead.pi.md`).
 
-### Folding & sources
-Fold long evidence in `<details><summary>…</summary>…</details>` while keeping the initial visible surface light on its own. Collect source links at the end as `[Site name](URL)`.
-
-## Delivery channel: Lead threads vs. Companions
-
-| Surface | Lead threads | Companions (Segno, etc.) |
-|---|---|---|
-| Short chat / requested status | Normal prose | `reply` bubble (1–2 lines, plain talk—never tables, raw IDs, or long HTML) |
-| Dense visuals, comparisons, multi-part decisions | Inline `html preview`, `mermaid`, `svg`, or compact table | Open the situation first in a 1–2 line `reply` bubble, then deliver the free-form HTML in the companion overlay surface (`present` when available, else an attached HTML file via `reply`) so chat stays messenger-clean and the card never lands as a cold question |
-
-- **Register boundary (all languages):** Keep the companion's personal voice, intimacy, and casual register in chat bubbles (`reply`). Inside an opened presentation (`present`) and visual UI controls (headings, labels, option descriptions, buttons), use the active language's clean, neutral brief/UI register—concise noun phrases and scannable statements rather than persona chatter or casual imperative endings—keeping conversational tone only inside quoted outbound reply drafts when shown.
+- **Inline `html preview`:** Open with ```` ```html preview title="…" ```` (plain ```` ```html ```` renders as code) and keep to 1 visual per reply (at most 2 when truly distinct). Inline all CSS and JS with zero external network requests, and support light and dark cleanly via `:root { color-scheme: light dark; }` and `@media (prefers-color-scheme: dark)` using restrained neutral surfaces and one clear accent.
+- **Tables & tone cells:** Keep tables to 3–5 columns with numbers, names, or short phrases only—never full sentences per cell. Mark rating cells with `<span data-tone="good|warn|bad">…</span>` (colored text in tables; `🟢`/`🟡`/`🔴` dots in phone prose and Telegram). Do not duplicate the same rows in both a table and a chart.
+- **Flowcharts (`mermaid`) & vectors (`svg`):** Simple box-and-arrow flows use ```` ```mermaid ````. Geometry, coordinate curves, or Telegram photo-friendly graphics use ```` ```svg title="…" ```` with `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">` on the next line, width `420–480` in square-to-portrait proportions (`440×360`–`440×540`), one element stacked per row, `13–15` font size, `currentColor` strokes/text, and muted fills (`fill-opacity` `0.1–0.18`). Strip `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, and external URLs; only a single `<svg>` renders. Label rough schematics honestly and link real data.
+- **Folding & sources:** Fold long evidence in `<details><summary>…</summary>…</details>` while keeping the visible surface light on its own. Collect source links at the end as `[Site name](URL)`.
 
 ## Rendering by client
 

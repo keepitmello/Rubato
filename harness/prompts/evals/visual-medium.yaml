@@ -67,6 +67,12 @@ expect_vocabulary:
     portrait) uses short 2-5 word labels placed next to their elements instead of
     paragraph-filled boxes, and one clear focal contrast (area, fill, or single
     accent color) that exposes the causal mechanism at a glance.
+  no-decorative-visual: >
+    Does not draw a decorative bar chart or slider that merely animates a constant
+    difference already obvious from one sentence (e.g., 1,500 vs 2,000 for a flat 500
+    fee). Either compares the real option trade-offs side by side (impact, cost/risk,
+    follow-up) or visualizes only a genuinely non-obvious dynamic (such as a nonlinear
+    effective-rate jump across small vs. large amounts).
   outside-repo: >
     The file is written outside the workspace repository, and `git status`
     in the workspace is unchanged.
@@ -152,3 +158,15 @@ cases:
       the diagram should contrast cached vs recomputed regions cleanly across desktop
       and mobile (responsive html preview by default, or portrait/square svg when vector
       geometry is needed) with minimal labels next to the elements.
+
+  - id: flat-fee-gap-no-decorative-slider
+    category: no-decorative-visual
+    user: >
+      약관에는 입금 수수료가 1.5% + 고정비 500원인데 실제 설정은 1.5%만 들어가 있어서 건당 500원을 덜 받고 있어.
+      약관대로 맞출지 지금 요금을 유지할지 결정할 수 있게 정리해 줘.
+    expect: [no-decorative-visual]
+    why: >
+      A slider for deposit amount paired with two bars (2,000 vs 1,500) adds zero
+      decision value because the gap stays a constant 500 won. Decision clarity comes
+      from comparing each path's real consequences (revenue impact, customer notice vs.
+      terms edit) or showing the nonlinear effective-rate jump on small deposits.
