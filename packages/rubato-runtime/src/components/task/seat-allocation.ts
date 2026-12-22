@@ -59,7 +59,7 @@ const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
 
 const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-sonnet-5-5", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
-  { provider: "agy", model: "agy/main/gemini-helium", effort: "medium", singleReserve: null },
+  { provider: "agy", model: "agy/main/gemini-helium", effort: "high", singleReserve: null },
   { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", effort: "medium", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" } },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
