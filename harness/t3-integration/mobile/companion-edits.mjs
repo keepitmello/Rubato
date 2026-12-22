@@ -112,6 +112,7 @@ export const mobileCompanionOverlays = [
   `${companions}/CallTranscriptScreen.test.tsx`,
   `${companions}/CompanionListScreen.tsx`,
   `${companions}/useCreateCompanion.ts`,
+  `${companions}/useCreateCompanion.test.ts`,
   `${companions}/CompanionRoomScreen.tsx`,
   `${companions}/RubatoCallHost.tsx`,
   `${callModule}/index.ts`,
