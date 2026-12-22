@@ -246,18 +246,27 @@ export function computePreExpiryFireAt({
 }
 
 // A save-only turn refreshes a sliding cache, but must not move AGY's measured
-// two-hour cliff. Its persisted request also prevents a second save after a restart.
+// two-hour cliff. If a non-save wake turn runs after it, anchor on that newer work
+// reply and allow saving again once idle.
 export function inspectPreExpiryState(branch) {
   let lastWorkAssistantAt = null;
   let saveRequested = false;
+  let sawPostSaveWork = false;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (isCompactionEntry(entry)) break;
     if (entry.type === "message" && entry.message.role === "user") return { lastWorkAssistantAt, saveRequested };
-    if (entry.type === "custom_message" && entry.customType === CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE
-        && entry.details?.saveOnly === true) {
-      saveRequested = true;
-      lastWorkAssistantAt = null;
+    if (entry.type === "custom_message") {
+      if (entry.customType === CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE && entry.details?.saveOnly === true) {
+        if (!saveRequested && sawPostSaveWork && lastWorkAssistantAt !== null) {
+          return { lastWorkAssistantAt, saveRequested: false };
+        }
+        if (saveRequested) return { lastWorkAssistantAt, saveRequested: true };
+        saveRequested = true;
+        lastWorkAssistantAt = null;
+      } else {
+        sawPostSaveWork = true;
+      }
     } else if (entry.type === "message" && entry.message.role === "assistant"
         && !["error", "aborted"].includes(entry.message.stopReason)) {
       lastWorkAssistantAt ??= assistantTimestamp(entry);

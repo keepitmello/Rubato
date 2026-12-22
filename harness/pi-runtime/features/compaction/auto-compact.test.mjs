@@ -1277,3 +1277,72 @@ test("AGY cold restart with no checkpoint never schedules a model call or a cut"
   assert.deepEqual(h.notices, []);
   await h.emitPi("session_shutdown");
 });
+
+test("AGY re-saves 25m after a background wake turn following an earlier save-only turn, and rolls using the new anchor", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const h = await createIntegratedNotesHarness(t, {
+    model: AGY_MODEL,
+    usageTokens: 300_000,
+    now: () => Date.now(),
+  });
+  h.addUser("start task", base);
+  h.addAssistant("waiting on background work", { ts: base });
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // First save at T=25m.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1);
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "v1" }, h.ctx);
+  h.addAssistant("saved v1", { ts: base + AGY_PRE_EXPIRY_SAVE_MS + 1_000 });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+
+  // Background wake arrives at T=40m and produces a new assistant reply.
+  t.mock.timers.tick(15 * MIN);
+  const wakeAt = Date.now();
+  await h.emitPi("agent_start");
+  h.appendEntryObject({
+    type: "custom_message",
+    customType: "rubato.background.done",
+    content: "team finished",
+    timestamp: new Date(wakeAt).toISOString(),
+  });
+  h.addAssistant("integrated team result", { ts: wakeAt });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+
+  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: wakeAt, saveRequested: false });
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, wakeAt + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // Second save runs at wakeAt + 25m (T=65m) and does NOT loop.
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[1].msg.details.saveOnly, true);
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "v2 after wake" }, h.ctx);
+  h.addAssistant("saved v2", { ts: Date.now() });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: wakeAt, saveRequested: true });
+
+  // Returning at base + 130m (< wakeAt + 120m) stays in the same window!
+  t.mock.timers.tick(65 * MIN);
+  h.setIdle(false);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 0, "wake refreshed AGY cache so base+130m is still warm");
+
+  // Returning after wakeAt + 120m rolls zero-cost using the fresh v2 note!
+  t.mock.timers.tick(35 * MIN);
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.sent.length, 2);
+  assert.match(h.notices.at(-1), /캐시.*새 문맥 창/);
+  await h.emitPi("session_shutdown");
+});
