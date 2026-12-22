@@ -38,6 +38,7 @@ export const LEAD_ACK = "[handoff acknowledged]";
 /** The longest message one delivery carries: a full brief fits, a pasted transcript does not. */
 export const TEXT_CHARS = 20000;
 const LEAD_REPORT = "When the result is ready, give it in your final answer; that alone reaches Segno. " +
+  "Close with a compact fact card—outcome, causal mechanism, decisive checks or sources, open choices or risks, and paths to detail artifacts—putting raw logs, file lists, and long tables in separate files when lengthy so Segno's context stays clean. " +
   "Use session_send only when Segno needs a result, a question (including approval), or a blocker before you finish, not for progress.";
 // A lead started with a goal (session_create goal) keeps getting turns until it ends the goal itself.
 const LEAD_GOAL = "This work is a goal. Rubato starts your next turn by itself whenever a turn ends, until you call update_goal: " +
