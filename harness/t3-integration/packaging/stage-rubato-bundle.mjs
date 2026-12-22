@@ -502,9 +502,9 @@ export async function buildPromptsInto(promptsSrcDir, destBuildDir) {
   for (const role of PROMPT_ROLES) {
     const parts = [
       "preamble.pi.md",
+      `core-${role}.pi.md`,
       "base.pi.md",
       "brief-exchange.pi.md",
-      `core-${role}.pi.md`,
       ...(role === "agent" ? [] : ["delivery.pi.md"]),
       "calm.pi.md",
       "voice.md",
@@ -513,7 +513,7 @@ export async function buildPromptsInto(promptsSrcDir, destBuildDir) {
     for (const part of parts) {
       const partPath = path.join(promptsSrcDir, part);
       const content = await readFile(partPath, "utf8");
-      chunks.push(content.endsWith("\n") ? `${content}\n` : `${content}\n\n`);
+      chunks.push(`${content}\n`); // build.sh: cat "$part"; echo
     }
     const outPath = path.join(destBuildDir, `${role}.pi.md`);
     await writeFile(outPath, chunks.join(""), "utf8");

@@ -8,6 +8,8 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createPromptFixture, promptSourceRoot } from "../../rubato-pi/test/helpers/prompt-fixture.mjs";
+import { LEAD_PIECES, TEAMMATE_PIECES, WORKER_PIECES } from "../agy-lead.mjs";
 
 import {
   buildPromptsInto,
@@ -369,6 +371,21 @@ test("electron-builder.rubato: macOS files exclude duplicate apps/web/dist (serv
   });
   assert.ok(config.files.includes("apps/server/dist/**/*"));
   assert.equal(config.files.includes("apps/web/dist/**/*"), false);
+});
+
+test("packaged role prompts match the shell build and the ACP fragment order", async (t) => {
+  const dest = await mkdtemp(path.join(tmpdir(), "rb-packaged-prompts-"));
+  t.after(() => rm(dest, { recursive: true, force: true }));
+  const shell = process.platform === "win32" ? null : createPromptFixture();
+  if (shell) t.after(() => shell.dispose());
+  await buildPromptsInto(promptSourceRoot, dest);
+  for (const [role, parts] of [["lead", LEAD_PIECES], ["teammate", TEAMMATE_PIECES], ["agent", WORKER_PIECES]]) {
+    const file = `${role}.pi.md`;
+    const packaged = await readFile(path.join(dest, file), "utf8");
+    const fragments = await Promise.all(parts.map(part => readFile(path.join(promptSourceRoot, part), "utf8")));
+    assert.ok(packaged.endsWith(fragments.map(text => `${text}\n`).join("")), `${role} must match the ACP role order`);
+    if (shell) assert.equal(packaged, shell.read(file), `${role} must match build.sh byte for byte`);
+  }
 });
 
 test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and WSL", async () => {
