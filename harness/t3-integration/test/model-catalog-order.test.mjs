@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CODEX_ULTRAFAST_MODEL_IDS, CURSOR_GROK_BASE_ID } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { deriveCustomModels } from '../../rubato-pi/src/custom-models.mjs';
 import {
   MODEL_ORDER,
   applySelectionOptions,
@@ -220,4 +221,12 @@ test('T3 catalogue never lists the OpenAI API provider, even as the current mode
     `openai-codex/${CODEX_ASTRA}`,
     `xai/${XAI_GROK}`,
   ]);
+});
+
+test('T3 catalogue lists a custom model registered on top of a catalog row', () => {
+  const base = { provider: 'anthropic', id: MODEL_ORDER.anthropic[1], name: 'Base', reasoning: true, api: 'anthropic-messages' };
+  const custom = deriveCustomModels([base], [{ id: 'claude-custom-9', baseId: base.id, name: 'Custom 9' }]);
+  const picked = catalogForPicker([base, ...custom]);
+  assert.deepEqual(picked.map((item) => item.id), [base.id, 'claude-custom-9']);
+  assert.equal(picked[1].name, 'Custom 9');
 });

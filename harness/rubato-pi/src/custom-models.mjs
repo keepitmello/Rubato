@@ -189,6 +189,8 @@ export function cloneModelRow(template, entry) {
   const clone = typeof structuredClone === "function" ? structuredClone(template) : { ...template };
   clone.id = entry.id;
   clone.name = entry.name || entry.id;
+  // The product catalog admits rows by id; this mark is how a user-registered id gets through.
+  clone.customModel = true;
   // Variant-only routing overrides (e.g. Codex `-fast` upstreamModelId/serviceTier)
   // must not redirect the new model id back to the template's wire id.
   delete clone.upstreamModelId;
