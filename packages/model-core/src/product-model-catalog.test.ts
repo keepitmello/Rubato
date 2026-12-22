@@ -251,4 +251,14 @@ describe("product model catalog", () => {
       "agy/sub/gemini-4-argon",
     ])
   })
+
+  test("admits rows the user registered as custom models and still drops unmarked extras", () => {
+    const custom = { provider: "anthropic", id: "claude-custom-9", name: "Custom 9", customModel: true }
+    const extra = { provider: "anthropic", id: "claude-unlisted-9", name: "Unlisted 9" }
+    const catalogRow = { provider: "anthropic", id: OPUS, customModel: true }
+    expect(availableProductModelIds([custom, extra, catalogRow])).toEqual([`anthropic/${OPUS}`, "anthropic/claude-custom-9"])
+    expect(admitProductCatalogItems([custom, extra])).toEqual([custom])
+    expect(admitProductCatalogItems([{ provider: "anthropic", id: custom.id, model: custom }])).toHaveLength(1)
+    expect(productCatalogLabel(custom)).toBe("Custom 9")
+  })
 })

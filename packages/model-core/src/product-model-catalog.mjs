@@ -181,6 +181,14 @@ export function isProductCatalogSlug(model) {
   return catalogSlugs().includes(productCatalogBaseId(identity));
 }
 
+/**
+ * A row the user registered in `providers.customModels`. Its id cannot be in PRODUCT_MODEL_ORDER,
+ * so every surface admits it by the mark `cloneModelRow` leaves on the registry row.
+ */
+export function isCustomModelRow(item) {
+  return item?.customModel === true || item?.model?.customModel === true;
+}
+
 export function admitProductCatalogItems(models, options = {}) {
   const seen = new Set();
   const admitted = [];
@@ -192,7 +200,7 @@ export function admitProductCatalogItems(models, options = {}) {
       (item.provider === "agy" && isProductCatalogRow(item)) ||
       (isProductCatalogSlug(presented) && productCatalogAliases(presented).includes(slug))
     );
-    if (!catalogHit && !options.keep?.(item)) continue;
+    if (!catalogHit && !isCustomModelRow(item) && !options.keep?.(item)) continue;
     const row = catalogHit && presented !== slug
       ? { ...item, id: presented.slice(item.provider.length + 1) }
       : item;
@@ -238,6 +246,10 @@ export function productCatalogLabel(item) {
     const tag = agyAccountLabelOf(item);
     return tag ? `${base} [${tag}]` : base;
   }
+  if (isCustomModelRow(item)) {
+    const name = item.name ?? item.model?.name;
+    if (name && name !== item.id) return name;
+  }
   const lane = accountLaneSuffix(item.id);
   if (lane) {
     return `${productCatalogLabel({ ...item, id: productCatalogBaseId(item.id) })} [${lane.slice(1)}]`;
@@ -265,9 +277,12 @@ export function launchProductModel(model) {
 
 export function availableProductModelIds(entries) {
   const raw = new Set();
+  const customIds = new Set();
   for (const entry of entries ?? []) {
     if (typeof entry?.provider === "string" && typeof entry.id === "string") {
-      raw.add(`${entry.provider}/${entry.id}`);
+      const slug = `${entry.provider}/${entry.id}`;
+      raw.add(slug);
+      if (isCustomModelRow(entry) && !isProductCatalogSlug(slug)) customIds.add(slug);
     }
   }
   const ids = [];
@@ -278,7 +293,7 @@ export function availableProductModelIds(entries) {
       if (raw.has(`${slug}${suffix}`)) accountIds.push(`${slug}${suffix}`);
     }
   }
-  return [...ids, ...accountIds];
+  return [...ids, ...customIds, ...accountIds];
 }
 
 export function expandProductCatalogVisibility(visible) {

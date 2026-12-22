@@ -5,6 +5,7 @@ import { createTaskChildPlanner } from "../../../../packages/rubato-runtime/src/
 import { liveModelCatalog } from "../../../../packages/task/src/tools/host/senpi-agent-host"
 import { catalogForPicker } from "../../../t3-integration/src/model-catalog-order.mjs"
 import { admitPickerItems } from "../../../pi-runtime/features/model-picker/catalog.mjs"
+import { deriveCustomModels } from "../../src/custom-models.mjs"
 import { CODEX_PICKER_IDS } from "../../src/picker-catalog.mjs"
 
 const ASTRA_6 = CODEX_PICKER_IDS.find((id: string) => /^gpt-\d+-astra$/.test(id))
@@ -59,6 +60,29 @@ describe("picker and task model catalog parity", () => {
       model: slug,
     })
     expect(admitted.kind === "resolved" && admitted.plan.model).toBe(slug)
+  })
+
+  test("#given a custom model registered on a catalog row #when lists are built and it is spawned #then every surface admits it", () => {
+    const base = { provider: "anthropic", id: PRODUCT_MODEL_ORDER.anthropic[1], name: "Base", api: "anthropic-messages" }
+    const models = [base, ...deriveCustomModels([base], [{ id: "claude-custom-9", baseId: base.id, name: "Custom 9" }])]
+    const slug = "anthropic/claude-custom-9"
+    const pickerRows = models.map((model) => ({ provider: model.provider, id: model.id, model }))
+    const cli = admitPickerItems(pickerRows, undefined, (a, b) => a === b).map((item) => `${item.provider}/${item.id}`)
+    expect(cli).toContain(slug)
+    expect(catalogForPicker(models).map((item) => `${item.provider}/${item.id}`)).toContain(slug)
+
+    const registry = {
+      getAvailable: () => models,
+      find: (provider: string, id: string) => models.find((model) => model.provider === provider && model.id === id),
+    }
+    expect(liveModelCatalog(() => registry, { agyModels: () => [] }).has(slug)).toBe(true)
+    const planned = createTaskChildPlanner({}, () => registry)({
+      prompt: "Reply OK.",
+      parent_session_id: "parent-1",
+      depth: 0,
+      model: slug,
+    })
+    expect(planned.kind === "resolved" && planned.plan.model).toBe(slug)
   })
 
   test("#given a Fast-only cursor row #when planned as an agent #then the picker identity is admitted", () => {

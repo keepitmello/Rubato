@@ -5,8 +5,9 @@ import * as catalog from "./product-model-catalog.mjs"
 export type ProductCatalogItem = {
   readonly provider: string
   readonly id: string
-  readonly model?: { readonly name?: string }
+  readonly model?: { readonly name?: string; readonly customModel?: boolean }
   readonly name?: string
+  readonly customModel?: boolean
   readonly agyAccount?: {
     readonly instanceId?: string
     readonly alias?: string
@@ -36,7 +37,7 @@ export const productCatalogIdentity: (model: string) => string = catalog.product
 export const productCatalogAliases: (model: string) => readonly string[] = catalog.productCatalogAliases
 export const launchProductModel: (model: string) => string = catalog.launchProductModel
 export const availableProductModelIds: (
-  entries: ReadonlyArray<{ readonly provider?: string; readonly id?: string } | null | undefined>,
+  entries: ReadonlyArray<{ readonly provider?: string; readonly id?: string; readonly customModel?: boolean } | null | undefined>,
 ) => string[] = catalog.availableProductModelIds
 export const expandProductCatalogVisibility: (visible: ReadonlySet<string>) => Set<string> =
   catalog.expandProductCatalogVisibility
