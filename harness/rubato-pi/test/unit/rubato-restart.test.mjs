@@ -159,6 +159,7 @@ function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPrese
   const env = {
     ...process.env,
     HOME: join(root, "home"),
+    RUBATO_HOST_OS: "Darwin",
     RUBATO_LAUNCHCTL_BIN: fakeLaunchctl,
     RUBATO_PGREP_BIN: fakePgrep,
     RUBATO_OSASCRIPT_BIN: fakeOsascript,
@@ -171,6 +172,7 @@ function restartHarness(t, { engineToken = "restarted", engineExit = 0, hubPrese
     RUBATO_GUI_LOG: join(root, "gui-restart.log"),
     RUBATO_GUI_WAIT_SECS: "2",
   };
+  delete env.PI_SESSION_ID;
   mkdirSync(env.HOME, { recursive: true });
   return {
     root,
