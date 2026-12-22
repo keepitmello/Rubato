@@ -51,7 +51,7 @@ Run `<onboard> status --json`. If no provider is ready, ask which to connect. Fo
 - **Optional thinking effort**:
   ```bash
   <onboard> set-effort medium --json
-  <onboard> set-effort high --model anthropic/claude-opus-5-5 --json
+  <onboard> set-effort high --model anthropic/claude-opus-5-6 --json
   ```
 
 ## 3. Run and resume

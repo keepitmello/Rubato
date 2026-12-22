@@ -203,7 +203,7 @@ test('the child is a print-mode engine run with file tools only and its own sess
   for (const flag of ['-p', '--no-extensions', '--no-skills', '--no-context-files']) assert.ok(args.includes(flag), flag);
   assert.equal(args[args.indexOf('--tools') + 1], 'read,bash,edit,write');
   assert.equal(args[args.indexOf('--session-dir') + 1], '/home/dream/runs/r/session');
-  assert.equal(args[args.indexOf('--model') + 1], 'anthropic/claude-opus-5-5');
+  assert.equal(args[args.indexOf('--model') + 1], 'anthropic/claude-opus-5-6');
 });
 
 test("the dream's prompt is who Segno is, its resident memory and the dream, without the tools it does not have", (t) => {

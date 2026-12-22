@@ -40,7 +40,7 @@ const SERVICE_TIER_APIS = new Set([
   "openai-responses",
   "openai-completions",
 ]);
-// 5-5 가 5 보다 앞에 온다 — 아니면 `claude-opus-5-5` 가 `5` 로만 매칭되고 꼬리에서 죽는다.
+// Opus 5.6 Fast 는 Google Cloud 전용이다. Anthropic 직접 API 는 speed: "fast" 를 거부한다.
 // Fable 은 5.2 만 Fast 를 받는다 (공식 가격표 Fast mode 절, 2026-11-10).
 const ANTHROPIC_FAST_MODEL_ID = /^claude-(?:opus-(?:5-5|5|4-8)|fable-5-2)(?:-\d{8})?$/;
 

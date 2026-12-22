@@ -63,6 +63,14 @@ async function send(model, { provider = "anthropic", headers = { "anthropic-beta
   return { raw, init, seen: seen[0] };
 }
 
+test("Opus 5.6 and saved 5.5 sessions keep server compaction on every account", () => {
+  for (const base of ["claude-opus-5-6", "claude-opus-5-5"]) {
+    for (const suffix of ["", "-sub", "-sub2"]) {
+      assert.equal(supportsAnthropicServerCompaction({ provider: "anthropic", id: base + suffix }), true);
+    }
+  }
+});
+
 for (const model of ANTHROPIC_SERVER_COMPACTION_MODEL_IDS) {
   test(`${model} gets compact beta and context_management edit`, async () => {
     const { raw, init, seen } = await send(model);

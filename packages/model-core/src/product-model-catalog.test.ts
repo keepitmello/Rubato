@@ -26,6 +26,14 @@ const [SOL] = PRODUCT_MODEL_ORDER["openai-codex"]
 const pick = (item: { provider: string; id: string }) => `${item.provider}/${item.id}`
 
 describe("product model catalog", () => {
+  test("only the current Opus generation is offered on each Anthropic account", () => {
+    expect(OPUS).toBe("claude-opus-5-6")
+    for (const suffix of ["", "-sub", "-sub2"]) {
+      expect(isProductCatalogSlug(`anthropic/${OPUS}${suffix}`)).toBe(true)
+      expect(isProductCatalogSlug(`anthropic/claude-opus-5-5${suffix}`)).toBe(false)
+    }
+  })
+
   test("#given the Vertex Argon row #when sorted and labeled #then it follows xai, keeps its full name, and direct Antigravity is excluded", () => {
     const argon = { provider: "google-vertex", id: PRODUCT_MODEL_ORDER["google-vertex"][0] }
     const xai = { provider: "xai", id: XAI_GROK }
@@ -132,8 +140,8 @@ describe("product model catalog", () => {
 
   test("#given anthropic account rows #when labeled #then sub is a picker suffix not a different model family", () => {
     // 라벨 텍스트는 세대별 사실이다 (Opus/Fable 의 현재 세대 이름).
-    expect(productCatalogLabel({ provider: "anthropic", id: OPUS })).toBe("Opus 5.5")
-    expect(productCatalogLabel({ provider: "anthropic", id: `${OPUS}-sub` })).toBe("Opus 5.5 [sub]")
+    expect(productCatalogLabel({ provider: "anthropic", id: OPUS })).toBe("Opus 5.6")
+    expect(productCatalogLabel({ provider: "anthropic", id: `${OPUS}-sub` })).toBe("Opus 5.6 [sub]")
     expect(productCatalogLabel({ provider: "anthropic", id: `${FABLE}-sub` })).toBe("Fable 5.2 [sub]")
     expect(isProductCatalogSlug(`anthropic/${OPUS}-sub`)).toBe(true)
     expect(isProductCatalogSlug(`anthropic/${FABLE}-sub`)).toBe(true)
@@ -164,7 +172,7 @@ describe("product model catalog", () => {
   })
 
   test("#given a third anthropic account #when labeled and listed #then sub2 rows follow their sub rows", () => {
-    expect(productCatalogLabel({ provider: "anthropic", id: `${OPUS}-sub2` })).toBe("Opus 5.5 [sub2]")
+    expect(productCatalogLabel({ provider: "anthropic", id: `${OPUS}-sub2` })).toBe("Opus 5.6 [sub2]")
     expect(isProductCatalogSlug(`anthropic/${OPUS}-sub2`)).toBe(true)
     expect(isProductCatalogSlug(`anthropic/${OPUS}-sub3`)).toBe(false)
     expect(sortProductCatalogItems([
@@ -202,7 +210,7 @@ describe("product model catalog", () => {
     ])
   })
 
-  test("#given unified AGY multi-account Gemini rows #when admitted, sorted, and labeled #then they match Opus 5.5 / Opus 5.5 [sub] conventions", () => {
+  test("#given unified AGY multi-account Gemini rows #when admitted, sorted, and labeled #then they match Opus 5.6 / Opus 5.6 [sub] conventions", () => {
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-neon" })).toBe("Neon 4")
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-4-neon" })).toBe("Neon 4 [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "sub2/gemini-4-neon" })).toBe("Neon 4 [sub2]")

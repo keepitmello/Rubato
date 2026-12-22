@@ -86,7 +86,7 @@ const SUBSCRIPTION_CAPABLE_PROVIDERS = new Set(["anthropic", "agy", "openai-code
 const DEFAULT_LEAD_MAIN = Object.freeze([
   {
     provider: "anthropic",
-    model: "anthropic/claude-opus-5-5",
+    model: "anthropic/claude-opus-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
   },
@@ -167,7 +167,7 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
     provider: "anthropic",
     model: "anthropic/claude-sonnet-5-5",
     effort: "high",
-    singleReserve: { model: "anthropic/claude-opus-5-5", effort: "high" },
+    singleReserve: { model: "anthropic/claude-opus-5-6", effort: "high" },
   },
   {
     provider: "xai",
@@ -221,7 +221,7 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
 const DEFAULT_API_MAIN = Object.freeze([
   {
     provider: "anthropic",
-    model: "anthropic/claude-opus-5-5",
+    model: "anthropic/claude-opus-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
   },

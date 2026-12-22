@@ -116,13 +116,9 @@ export function weeklySearchCheck(home, search, env = process.env) {
 
 /** Roo's dream runs at 04:07 (launchd com.roo.cron.memory); Segno's starts at or after it, once a day. */
 export const DREAM_AT = Object.freeze({ hour: 4, minute: 7 });
-/**
- * The model the dream runs on, in fallback order. Roo dreams on Opus with high thinking
- * (agents-src/memory-maintainer.md frontmatter), the same body it is awake in; Segno is awake on
- * anthropic/claude-opus-5-5 too. Sonnet catches a night Opus is out.
- */
+/** Default companion dream: try Opus first, then Sonnet if Opus is unavailable. */
 export const DREAM_MODELS = Object.freeze([
-  Object.freeze({ model: 'anthropic/claude-opus-5-5', thinking: 'high' }),
+  Object.freeze({ model: 'anthropic/claude-opus-5-6', thinking: 'high' }),
   Object.freeze({ model: 'anthropic/claude-sonnet-5-5', thinking: 'high' }),
 ]);
 

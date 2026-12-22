@@ -95,6 +95,19 @@ test('reasoning models expose effort, and fast-capable models expose Fast', () =
   assert.equal(modelSupportsFast({ provider: 'anthropic', id: 'claude-fable-5-2-sub', api: 'anthropic-messages' }), true);
 });
 
+test('Opus 5.6 offers all adaptive efforts but no Fast toggle on any Anthropic account', () => {
+  for (const suffix of ['', '-sub', '-sub2']) {
+    const model = { provider: 'anthropic', id: `claude-opus-5-6${suffix}`, api: 'anthropic-messages',
+      reasoning: true, thinkingLevelMap: { off: null, minimal: null, xhigh: 'xhigh', max: 'max' } };
+    assert.equal(modelSupportsFast(model), false, model.id);
+    assert.equal(modelSupportsFast({ ...model, id: `claude-opus-5-5${suffix}` }), true);
+    const { optionDescriptors } = optionDescriptorsFor(model);
+    assert.deepEqual(optionDescriptors.map((item) => item.id), ['reasoningEffort']);
+    assert.deepEqual(optionDescriptors[0].options.map((item) => item.id), ['low', 'medium', 'high', 'xhigh', 'max']);
+    assert.equal(optionDescriptors[0].currentValue, 'medium');
+  }
+});
+
 test('the effort picker starts where the engine will run the model', () => {
   const sonnet = { provider: 'anthropic', id: 'claude-sonnet-5-5', reasoning: true };
   const effort = (item) => optionDescriptorsFor(item).optionDescriptors[0];
@@ -161,10 +174,9 @@ test('T3 catalogue shows manual Anthropic account copies after all base models',
     `anthropic/${opus}-sub`,
   ]);
   assert.equal(modelPickerLabel(catalog[0]), 'Fable 5.2');
-  assert.equal(modelPickerLabel(catalog[1]), 'Opus 5.5');
+  assert.equal(modelPickerLabel(catalog[1]), 'Opus 5.6');
   assert.equal(modelPickerLabel(catalog[2]), 'Fable 5.2 [sub]');
-  assert.equal(modelPickerLabel(catalog[3]), 'Opus 5.5 [sub]');  assert.equal(modelSupportsFast({ provider: 'anthropic', id: `${opus}-sub`, api: 'anthropic-messages' }), true);
-  assert.equal(modelSupportsFast({ provider: 'anthropic', id: `${opus}-sub2`, api: 'anthropic-messages' }), true);
+  assert.equal(modelPickerLabel(catalog[3]), 'Opus 5.6 [sub]');
 });
 
 test('T3 catalogue exposes unified multi-account AGY models with Neon 4 / Neon 4 [sub] labels and reasoning effort', () => {
@@ -180,10 +192,10 @@ test('T3 catalogue exposes unified multi-account AGY models with Neon 4 / Neon 4
   ]);
   assert.deepEqual(catalog.map((item) => [`${item.provider}/${item.id}`, item.name]), [
     [`anthropic/${fable}`, 'Fable 5.2'],
-    [`anthropic/${opus}`, 'Opus 5.5'],
+    [`anthropic/${opus}`, 'Opus 5.6'],
     ['agy/main/gemini-4-neon', 'Neon 4'],
     ['agy/main/gemini-4-argon', 'Argon 4'],
-    [`anthropic/${opus}-sub`, 'Opus 5.5 [sub]'],
+    [`anthropic/${opus}-sub`, 'Opus 5.6 [sub]'],
     ['agy/sub/gemini-4-neon', 'Neon 4 [sub]'],
     ['agy/sub2/gemini-4-neon', 'Neon 4 [sub2]'],
   ]);

@@ -6,13 +6,13 @@ import { join } from "node:path";
 /**
  * Anthropic enforces a minimum Claude Code version per model generation.
  *
- *   Fable 5.1 -> 2.1.251, Opus 5.5 -> 2.1.280, Fable 5.2 -> 2.1.290
+ *   Opus 5.6 -> 2.1.354
  *
  * When a user's machine has a newer official Claude Code CLI installed, Rubato
  * sends that live local version instead of a stale hardcoded literal. This floor
  * only kicks in if the local CLI is absent or older than what current models accept.
  */
-export const CLAUDE_CODE_MIN_VERSION = "2.1.290";
+export const CLAUDE_CODE_MIN_VERSION = "2.1.354";
 export const CLAUDE_CODE_LATEST_URL = "https://downloads.claude.ai/claude-code-releases/latest";
 
 const DETECT_TIMEOUT_MS = 1_500;

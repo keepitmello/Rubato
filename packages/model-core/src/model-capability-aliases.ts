@@ -50,6 +50,13 @@ const PATTERN_ALIAS_RULES: ReadonlyArray<PatternAliasRule> = [
     canonicalize: (normalizedModelID) => normalizedModelID.slice(0, -"-fast".length),
   },
   {
+    ruleID: "anthropic-opus-5-6-account-alias",
+    description: "Opus 5.6 account rows share the direct Anthropic model's capabilities.",
+    providerIDs: ["anthropic"],
+    match: (normalizedModelID) => /^claude-opus-5-6-sub2?$/.test(normalizedModelID),
+    canonicalize: () => "claude-opus-5-6",
+  },
+  {
     ruleID: "claude-thinking-legacy-alias",
     description: "Normalizes the legacy claude-opus-4-7-thinking id to the canonical snapshot ID.",
     match: (normalizedModelID) => /^claude-opus-4-7-thinking$/.test(normalizedModelID),

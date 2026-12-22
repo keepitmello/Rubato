@@ -586,7 +586,7 @@ export function formatUsageText({ accounts }, { timeZone, now = Date.now() } = {
   const totals = [...weekly].filter(([, total]) => total.accounts > 1)
     .map(([label, total]) => `${label} weekly, all accounts: ${total.left}% left of ${total.accounts * 100}%`);
   const lanes = accounts.some((row) => row.modelSuffix && row.modelSuffix !== "")
-    ? ["sub accounts serve the model ids ending in -sub (anthropic/claude-opus-5-5-sub)."] : [];
+    ? ["sub accounts serve the model ids ending in -sub (anthropic/claude-opus-5-6-sub)."] : [];
   const rec = formatLeadRecommendation({ accounts }, { now });
   const recommendation = rec ? [`Recommended lead: ${rec}`] : [];
   const footer = [...totals, ...lanes, ...recommendation];

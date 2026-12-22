@@ -371,6 +371,17 @@ test("account rows [sub] and [sub2] are judged on the model, not the account suf
   assert.equal(isMidConversationEffortModel("claude-haiku-4-5-sub2"), false);
 });
 
+test("Opus 5.6 changes effort without rewriting the initial effort", async () => {
+  const { seen, fetchImpl } = createHarness();
+  const model = "claude-opus-5-6";
+  await send(fetchImpl, body({ model, effort: "medium" }));
+  await send(fetchImpl, body({ model, effort: "xhigh", messages: [user("hi"), assistant("yo"), user("deeper")] }));
+  const next = JSON.parse(seen[1].init.body);
+  assert.equal(next.output_config.effort, "medium");
+  assert.deepEqual(next.messages[2], systemMark("xhigh"));
+  assert.ok(seen[1].init.headers["anthropic-beta"].includes(MID_CONVERSATION_EFFORT_BETA));
+});
+
 test("Fable 5.2 freezes effort mid-conversation like 5.1", () => {
   assert.equal(isMidConversationEffortModel("claude-fable-5-2"), true);
   assert.equal(isMidConversationEffortModel("claude-fable-5-1"), true);

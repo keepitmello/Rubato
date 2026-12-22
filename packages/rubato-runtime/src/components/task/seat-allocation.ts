@@ -50,7 +50,7 @@ type DefaultCandidate = {
 const SUBSCRIPTION_CAPABLE_PROVIDERS = new Set(["anthropic", "agy", "openai-codex", "xai", "cursor"])
 
 const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
-  { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
+  { provider: "anthropic", model: "anthropic/claude-opus-5-6", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
   { provider: "agy", model: "agy/main/gemini-4-neon", effort: "high", singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" } },
   { provider: "openai-codex", model: "openai-codex/gpt-6.3-astra", effort: "high", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" } },
   { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
@@ -66,7 +66,7 @@ const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
 ]
 
 const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
-  { provider: "anthropic", model: "anthropic/claude-opus-5-5", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
+  { provider: "anthropic", model: "anthropic/claude-opus-5-6", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" } },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
   { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },

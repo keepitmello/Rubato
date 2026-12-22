@@ -53,6 +53,7 @@ test("session defaults preserve a selected model without dropping other settings
 });
 
 test("session defaults initialize Opus only when no model was selected", () => {
+  assert.equal(DEFAULT_MODEL_ID, PRODUCT_MODEL_ORDER.anthropic[1]);
   const next = ensureSessionDefaults("/tmp/agent", {
     exists: () => false,
     readFile: () => "{}",
