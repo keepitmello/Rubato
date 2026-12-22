@@ -1,0 +1,188 @@
+// One room, shared by the engine, its staged companion tools and the app server.
+// The compact timeline never reads an HTML body. Read cursors and deliveries live
+// here too, not in the control tower's read/modify/write state.json.
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { companionHomeFor, landsInside } from './home.mjs';
+
+export const PRESENT_TOOL = 'present';
+export const CHOICE_CHANNEL = 'presentation';
+export const HTML_LIMIT = 512_000;
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS cards (
+    key TEXT PRIMARY KEY, sessionId TEXT NOT NULL, title TEXT NOT NULL, takeaway TEXT NOT NULL,
+    createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, html TEXT NOT NULL, actions TEXT NOT NULL,
+    resolved TEXT, sending TEXT, claimedAt INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS presence (
+    id INTEGER PRIMARY KEY CHECK(id = 1), lastReadAt INTEGER NOT NULL, lastUserMessageAt INTEGER NOT NULL
+  );
+  INSERT OR IGNORE INTO presence VALUES (1, 0, 0);
+  CREATE TABLE IF NOT EXISTS unread (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+`;
+
+function room(env, work) {
+  const home = companionHomeFor(env);
+  const file = path.join(home, 'room.sqlite');
+  if (!landsInside(home, file)) throw new Error('The room database must be inside the companion home.');
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE;');
+    if (!db.prepare('PRAGMA user_version').get().user_version) db.exec(`${schema} PRAGMA user_version = 1;`);
+    const result = work(db);
+    db.exec('COMMIT');
+    return result;
+  } finally { db.close(); } // Rolls back a failed change. No lock held during delivery.
+}
+
+function presence(db) {
+  const { lastReadAt, lastUserMessageAt } = db.prepare('SELECT * FROM presence').get();
+  const { unreadCount, latest } = db.prepare('SELECT count(*) AS unreadCount, max(at) AS latest FROM unread').get();
+  return { lastReadAt, lastUserMessageAt, unreadCount, asOf: Math.max(Date.now(), latest ?? 0, lastReadAt, lastUserMessageAt) };
+}
+
+export function readPresence(env = process.env) {
+  if (!existsSync(path.join(companionHomeFor(env), 'room.sqlite')))
+    return { lastReadAt: 0, lastUserMessageAt: 0, unreadCount: 0, asOf: Date.now() };
+  return room(env, presence);
+}
+
+function advance(db, field, at) {
+  const { asOf } = presence(db);
+  if (!Number.isSafeInteger(at) || at < 0) throw new TypeError('Expected a non-negative epoch timestamp in milliseconds.');
+  db.prepare(`UPDATE presence SET ${field} = max(${field}, ?)`).run(Math.min(at, asOf));
+  db.exec('DELETE FROM unread WHERE at <= (SELECT max(lastReadAt, lastUserMessageAt) FROM presence)');
+  return presence(db);
+}
+
+// The caller sends the server timestamp of the snapshot it actually saw, not
+// its device clock: a late acknowledgement cannot clear a newer delivery.
+export function markRead(at, env = process.env) {
+  return room(env, db => advance(db, 'lastReadAt', at ?? presence(db).asOf));
+}
+
+export function recordUserMessage(env = process.env, at) {
+  return room(env, db => advance(db, 'lastUserMessageAt', at ?? presence(db).asOf));
+}
+
+function delivered(db, id, previous = 0) {
+  // A delivery in the same millisecond as the previous snapshot is still newer.
+  const at = Math.max(presence(db).asOf, previous) + 1;
+  db.prepare('INSERT OR REPLACE INTO unread VALUES (?, ?)').run(id, at);
+  return at;
+}
+
+export function recordDelivery(env = process.env) {
+  return room(env, db => delivered(db, `reply:${randomUUID()}`));
+}
+
+function line(value, name, limit) {
+  if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value))
+    throw new TypeError(`${name} must be one non-empty line, at most ${limit} characters.`);
+  return value.trim();
+}
+
+function buttons(actions = []) {
+  if (!Array.isArray(actions) || actions.length > 12) throw new TypeError('Provide at most 12 actions.');
+  const seen = new Set();
+  return actions.map(action => {
+    const id = line(action?.id, 'id', 80);
+    if (seen.has(id)) throw new TypeError('Action ids must be unique.');
+    seen.add(id);
+    const { kind, primary } = action;
+    if (primary !== undefined && typeof primary !== 'boolean') throw new TypeError('primary must be a boolean.');
+    const button = { id, kind, label: line(action.label, 'label', 100), ...(primary === true ? { primary } : {}) };
+    if (kind === 'choose' && action.target === undefined)
+      return { ...button, replyText: line(action.replyText ?? button.label, 'replyText', 500) };
+    if (kind === 'open' && action.replyText === undefined) {
+      const target = line(action.target, 'target', 2048);
+      if (/^https:\/\//i.test(target) && URL.canParse(target)) {
+        const url = new URL(target);
+        if (!url.username && !url.password) return { ...button, target };
+      }
+    }
+    throw new TypeError('Use choose with optional replyText, or open with an HTTPS target.');
+  });
+}
+
+const fields = 'key, sessionId, title, takeaway, createdAt, updatedAt, resolved';
+const card = row => ({ ...row, resolved: JSON.parse(row.resolved) });
+
+export function listPresentations(env = process.env) {
+  return room(env, db => ({
+    presentations: db.prepare(`SELECT ${fields} FROM cards ORDER BY createdAt, rowid`).all().map(card),
+    ...presence(db),
+  }));
+}
+
+export function readPresentation(key, env = process.env) {
+  return room(env, db => {
+    const row = db.prepare(`SELECT ${fields}, html, actions FROM cards WHERE key = ?`).get(line(key, 'key', 120));
+    return row ? { ...card(row), actions: JSON.parse(row.actions) } : null;
+  });
+}
+
+export function savePresentation(input, sessionId, env = process.env) {
+  const key = line(input.key, 'key', 120);
+  const title = line(input.title, 'title', 160);
+  const takeaway = line(input.takeaway, 'takeaway', 400);
+  const actions = JSON.stringify(buttons(input.actions));
+  const { html } = input;
+  if (typeof html !== 'string' || !html.trim() || html.length > HTML_LIMIT)
+    throw new TypeError(`Provide non-empty HTML of at most ${HTML_LIMIT} characters.`);
+  return room(env, db => {
+    const prior = db.prepare('SELECT updatedAt, claimedAt FROM cards WHERE key = ?').get(key);
+    if (prior?.claimedAt > Date.now() - 30_000) throw new Error('A choice is being delivered. Refresh before updating.');
+    const at = delivered(db, `present:${key}`, prior?.updatedAt);
+    return card(db.prepare(`INSERT INTO cards (key, sessionId, title, takeaway, createdAt, updatedAt, html, actions)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET
+      sessionId=excluded.sessionId, title=excluded.title, takeaway=excluded.takeaway,
+      updatedAt=excluded.updatedAt, html=excluded.html, actions=excluded.actions,
+      resolved=NULL, sending=NULL, claimedAt=NULL RETURNING ${fields}`)
+      .get(key, line(sessionId, 'sessionId', 256), title, takeaway, at, at, html, actions));
+  });
+}
+
+// Only the authenticated app's explicit choice reaches this path. No HTML or
+// caller-supplied reply text crosses it. A lost receipt can be retried with the
+// same channel message id; session-link deduplicates both queued and written ids.
+export async function choosePresentation({ key, actionId, updatedAt }, sessionId, send, env = process.env) {
+  const claim = room(env, db => {
+    const row = db.prepare(`SELECT ${fields}, actions, sending, claimedAt FROM cards WHERE key=?`).get(line(key, 'key', 120));
+    if (!row || row.sessionId !== sessionId || row.updatedAt !== updatedAt) return;
+    const action = JSON.parse(row.actions).find(item => item.kind === 'choose' && item.id === actionId);
+    if (!action) return;
+    if (row.resolved) return JSON.parse(row.resolved).actionId === actionId ? { done: true } : undefined;
+    if (row.sending && (row.sending !== actionId || row.claimedAt > Date.now() - 30_000)) return;
+    const at = Math.max(Date.now(), updatedAt);
+    db.prepare('UPDATE cards SET sending=?, claimedAt=? WHERE key=?').run(actionId, at, key);
+    return { at, replyText: action.replyText };
+  });
+  if (!claim) return null;
+  if (!claim.done) {
+    try {
+      await send({ to: sessionId, from: { channel: CHOICE_CHANNEL, chatId: key, isUser: true },
+        text: claim.replyText, messageId: `choice:${updatedAt}:${key}` });
+    } catch (error) {
+      // An error may be a lost acknowledgement, not a failed send. Permit an
+      // immediate retry of the same answer but never label its receipt as another.
+      room(env, db => db.prepare('UPDATE cards SET claimedAt=NULL WHERE key=? AND updatedAt=? AND claimedAt=?')
+        .run(key, updatedAt, claim.at));
+      throw error;
+    }
+  }
+  return room(env, db => {
+    if (!claim.done) {
+      const resolved = JSON.stringify({ actionId, at: claim.at, replyText: claim.replyText });
+      db.prepare('UPDATE cards SET resolved=?, sending=NULL, claimedAt=NULL WHERE key=? AND updatedAt=? AND sending=?')
+        .run(resolved, key, updatedAt, actionId);
+      advance(db, 'lastUserMessageAt', claim.at);
+    }
+    const row = db.prepare(`SELECT ${fields} FROM cards WHERE key=? AND updatedAt=?`).get(key, updatedAt);
+    return row ? card(row) : null;
+  });
+}

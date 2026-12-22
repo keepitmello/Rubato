@@ -134,7 +134,7 @@ function clampOrdinaryAgyEffort(requested, offeredValues) {
 // Deterministic alwaysLoad prefixes keep prompt cache stable across session/new and session/resume.
 // All 11 context-notes tools stay directly loaded (never hidden behind tool_search).
 export const COMPANION_ALWAYS_LOAD = Object.freeze([
-  'reply', 'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'bash',
+  'reply', 'present', 'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'bash',
   'session_create', 'session_send', 'session_list', 'session_read', 'session_stop',
   'companion_commit', 'companion_settings',
   ...CONTEXT_NOTES_TOOL_NAMES,
@@ -898,7 +898,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
     isSession
       ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
       : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
-        `Use its \`reply\` tool to deliver user-visible messages. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
+        `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
     '', systemPrompt, '',
   ].join('\n');
   // Content-addressed agents survive reconnects. Never overwrite a person's file,
@@ -1271,6 +1271,7 @@ function serializeHistoryTurn(message) {
     : message.content?.flatMap(item => {
         if (item.type === 'text') return [item.text];
         if (item.type === 'toolCall' && item.name === 'reply') return [`[Reply] ${item.arguments?.text ?? ''}`];
+        if (item.type === 'toolCall' && item.name === 'present') return [`[Card] ${item.arguments?.takeaway ?? ''}`];
         if (item.type === 'toolCall' && item.name) return [`[Tool ${item.name}]`];
         if (item.type === 'image') {
           if (/^video\//i.test(String(item.mimeType))) return ['[Video attachment]'];

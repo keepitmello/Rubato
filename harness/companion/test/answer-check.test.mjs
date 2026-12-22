@@ -4,6 +4,7 @@ import { ANSWER_CHECK_MODELS, GROUND_SYSTEM, OWN_WORD_TOOLS, PENDING_MAX_AGE_MS,
   parseAnswer, parseGround, pendingAsk, pickEvidence, refusalText } from '../answer-check.mjs';
 import { T3_RESTART_CONTINUE_TEXT } from '../../t3-integration/src/rpc-connection.mjs';
 import { REPLY_TOOL } from '../home.mjs';
+import { PRESENT_TOOL } from '../presentations.mjs';
 
 const T0 = Date.parse('2026-11-22T01:40:00Z');
 let n = 0;
@@ -76,6 +77,15 @@ const tool = (name, args, text, at = T0) => {
     { type: 'message', message: { role: 'toolResult', toolCallId: id, toolName: name, content: [{ type: 'text', text }], timestamp: at } },
   ];
 };
+
+test('a delivered card answers the question without treating its HTML as evidence; a failed card does not', () => {
+  const entries = [user('뭐가 나아?'), ...tool(PRESENT_TOOL, { takeaway: '두 번째', html: '<b>details</b>' }, 'Delivered')];
+  assert.equal(pendingAsk(entries, { now: T0 }), undefined);
+  assert.equal(conversation(entries).at(-1).text, '두 번째');
+  assert.ok(OWN_WORD_TOOLS.has(PRESENT_TOOL));
+  entries.at(-1).message.isError = true;
+  assert.equal(pendingAsk(entries, { now: T0 }).lines[0].text, '뭐가 나아?');
+});
 const notice = (text, at = T0) => ({ type: 'custom_message', customType: 'rubato-session-message', timestamp: new Date(at).toISOString(),
   details: { kind: 'notice', from: { title: '88 오진창 입금 신청 금액 표시 차이' }, text } });
 

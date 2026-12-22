@@ -5,6 +5,8 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { COMPANION_ENTRY, askFirstText, readSettings, readState as readCompanionState, steerKeyForDelivery } from '../../companion/companion.mjs';
 import { readQuotaLine as defaultReadQuotaLine } from '../../companion/quota.mjs';
+import { choosePresentation } from '../../companion/presentations.mjs';
+import { withReadAwareness } from '../../companion/wake-presence.mjs';
 import { TOOL_SEATS, WORKER_TIERS, formatRules, formatSeatPicks, readAllocation, resolveSeatCandidates } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { leadPoolStates } from '../../scripts/rubato-usage.mjs';
 import { DEFAULT_COMPANION_ID, companionAliases, companionEnv, companionProfile, formatCompanionTarget, resolveCompanionProfile } from '../../companion/registry.mjs';
@@ -661,6 +663,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
    * `prepare(worker)` runs in that runtime before the message goes in. Resolves to the handler's answer.
    */
   async function deliver(to, data, prepare) {
+    // The clock, scheduler and follower converge here. Use the receiving room's
+    // cursor, never the sender's, and keep the user's own words untouched.
+    if (fromCompanion(to) && (data.kind === 'wake' || data.kind === 'notice')) {
+      const env = companionEnv(row(to).companionId ?? DEFAULT_COMPANION_ID, need().env);
+      data = { ...data, text: withReadAwareness(data.text, env) };
+    }
     if (data && data.mode === undefined && fromCompanion(to)) {
       const steerKey = steerKeyForDelivery(data);
       if (steerKey) {
@@ -1422,6 +1430,15 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
   return {
     api: facade,
     ...facade,
+    // Management RPC only, never an extension or MCP tool. The room and the
+    // words come from persisted state, not from a caller-supplied prompt.
+    async choosePresentation({ companionId, key, actionId, updatedAt }) {
+      const env = companionEnv(companionId, need().env);
+      const { sessionId } = readCompanionState(env);
+      const target = row(sessionId);
+      if (!target?.companion || (target.companionId ?? DEFAULT_COMPANION_ID) !== companionId) return null;
+      return choosePresentation({ key, actionId, updatedAt }, sessionId, request => this.channel(request), env);
+    },
     /** The local engine supplies this ordinary identity; MCP arguments never provide it. */
     async fromExternalLead(actor, name, args) {
       if (!ORDINARY_SESSION_LINK_METHODS.includes(name)) throw fail('not_companion', 'Tool is unavailable to an ordinary conversation');

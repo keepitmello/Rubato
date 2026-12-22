@@ -21,7 +21,7 @@ function sandbox(t) {
 
 /** Rubato's defaults, copied so a test can change one the way an update would. */
 function defaultsSandbox(t, edits = {}) {
-  // Laid out as shipped: the companion's pieces in companion/, a shared piece beside that folder.
+  // Laid out as shipped: all companion pieces live in companion/.
   const root = mkdtempSync(path.join(tmpdir(), 'rubato-defaults-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'companion');
@@ -34,8 +34,9 @@ function defaultsSandbox(t, edits = {}) {
 test('every piece has a product default; tools and the shared delivery piece have no personal version', () => {
   for (const { id } of PIECES) assert.ok(existsSync(defaultPiecePath(defaultsDir, id)), id);
   assert.deepEqual(PIECES.filter((piece) => !piece.editable).map((piece) => piece.id), ['tools', 'delivery']);
-  // The delivery piece is the very file the lead's prompt is built from (harness/prompts/build.sh).
-  assert.equal(defaultPiecePath(defaultsDir, 'delivery'), path.join(path.dirname(defaultsDir), 'delivery.pi.md'));
+  for (const env of [{}, { RUBATO_COMPANION_MADE_IN_APP: '1' }]) {
+    assert.equal(defaultPiecePath(defaultsDir, 'delivery', env), path.join(defaultsDir, 'delivery.pi.md'));
+  }
 });
 
 test('a private persona with no copy of the shared delivery piece still gets it', () => {
@@ -49,7 +50,8 @@ test('a private persona with no copy of the shared delivery piece still gets it'
     // Roo's registration: its own file for every piece of its persona (registry promptFiles).
     const env = { RUBATO_COMPANION_HOME: home, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(promptFiles) };
     const prompt = composeCompanionPrompt({ defaultsDir, env });
-    assert.match(prompt, /private-tools\n\n# How to deliver information/);
+    assert.ok(prompt.includes(`private-tools\n\n${readFileSync(defaultPiecePath(defaultsDir, 'delivery'), 'utf8').trim()}`));
+    assert.doesNotMatch(prompt, /reach for a table or inline visual/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

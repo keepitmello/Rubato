@@ -45,8 +45,7 @@ export const PIECES = Object.freeze([
   Object.freeze({ id: 'user', editable: true }),
   Object.freeze({ id: 'companion', editable: true }),
   Object.freeze({ id: 'tools', editable: false }),
-  // How to hand over information (harness/prompts/delivery.pi.md): one file every companion and every
-  // lead reads alike, so it lives beside the lead's pieces and no home has its own copy.
+  // Shared across companion personas, not with leads: chat has its own delivery channels.
   Object.freeze({ id: 'delivery', editable: false, shared: true }),
   Object.freeze({ id: 'memory', editable: true }),
   Object.freeze({ id: 'coda', editable: true }),
@@ -618,13 +617,13 @@ export function composePanel({ following = {}, finished = [], rows = [] }) {
     // A lead whose handed turn ended is still followed for what its background work wakes; it is
     // listed as working again only while such a turn runs, and stays among the finished meanwhile.
     if (record?.ended === true && !asked && !busy) return [];
-    return [{ sessionId, ...describe(sessionId), state: asked ? 'asked' : busy ? 'running' : 'queued',
+    return [{ sessionId, ...describe(sessionId), summary: record?.summary ?? '', state: asked ? 'asked' : busy ? 'running' : 'queued',
       since: Number.isFinite(record?.since) ? record.since : null }];
   }).sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
   const followed = new Set(leads.map((lead) => lead.sessionId));
   const done = finished.filter((entry) => !followed.has(entry.sessionId))
     .map((entry) => ({ sessionId: entry.sessionId, title: byId.get(entry.sessionId)?.title ?? entry.title ?? null,
-      cwd: byId.get(entry.sessionId)?.cwd ?? entry.cwd ?? null, outcome: entry.outcome, at: entry.at,
+      cwd: byId.get(entry.sessionId)?.cwd ?? entry.cwd ?? null, summary: entry.summary ?? '', outcome: entry.outcome, at: entry.at,
       ...(Number.isFinite(entry.since) ? { since: entry.since } : {}) }));
   return { leads, finished: done };
 }
@@ -841,8 +840,7 @@ function pieceOf(id) {
 
 /** The product default of one piece: a companion the app made reads the nameless new-companion texts. */
 export const defaultPiecePath = (defaultsDir, id, env = {}) => path.join(
-  pieceOf(id).shared ? path.dirname(defaultsDir)
-    : env.RUBATO_COMPANION_MADE_IN_APP === '1' && NEW_COMPANION_PIECES.has(pieceOf(id).id) ? path.join(defaultsDir, NEW_COMPANION_DEFAULTS) : defaultsDir,
+  env.RUBATO_COMPANION_MADE_IN_APP === '1' && NEW_COMPANION_PIECES.has(id) ? path.join(defaultsDir, NEW_COMPANION_DEFAULTS) : defaultsDir,
   `${pieceOf(id).id}.pi.md`);
 /** The resident memory piece lives with Segno's memory, where the dream keeps it, not under prompt/. */
 export const memoryPiecePath = (env = process.env) => path.join(companionHome(env),

@@ -16,6 +16,8 @@ import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 import { askFirstText, readSettings } from '../../companion/companion.mjs';
 import { companionEnv, companionProfile } from '../../companion/registry.mjs';
+import { markRead, readPresence, recordDelivery } from '../../companion/presentations.mjs';
+import { buildSessionMessage, parseDelivery, projectWakes } from '../../pi-runtime/features/session-link/message.mjs';
 import { installDispatchReminder } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/rpc.mjs', import.meta.url));
@@ -25,7 +27,7 @@ const until = async (predicate, message = 'Condition did not settle') => {
 };
 const keys = (value) => Object.keys(value).sort();
 
-async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', readAllocationLine = () => '' } = {}) {
+async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', readAllocationLine = () => '', profile = {} } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'rb-link-')));
   const sessionsDir = path.join(root, 'sessions');
   const socketPath = path.join(root, 'pi.sock');
@@ -44,7 +46,7 @@ async function setup(t, { now, startDelayMs = 0, readQuota = async () => '', rea
     leadMain: { models: [{ model: 'fixture/deep', effort: 'high' }] },
   } }));
   link.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId,
-    env: { ...process.env, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
+    env: { ...process.env, ...profile, RUBATO_AGENT_ALLOCATION_CONFIG: allocation,
       get RUBATO_COMPANIONS_FILE() { return process.env.RUBATO_COMPANIONS_FILE; } } });
   const clients = [];
   t.after(async () => {
@@ -89,6 +91,33 @@ async function writeSession(dir, cwd, entries) {
   await writeFile(file, [{ type: 'session', version: 3, id, timestamp, cwd }, ...chained].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
   return { id, file, entries: chained };
 }
+
+test('clock, scheduler and lead notices preserve the receiving room’s read cursor on both routes; ordinary sessions stay private', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-presence-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const profile = { HOME: home, RUBATO_DEFAULT_COMPANION_HOME: home, RUBATO_COMPANION_HOME: home };
+  const { link, make, deliveries } = await setup(t, { profile });
+  const { id: to } = await make('Segno', { companion: true });
+  const lead = await make('Lead');
+  recordDelivery(profile);
+  for (const what of ['heartbeat', 'schedule']) await link.wake({ to, what, text: 'clock' });
+  await link.wake({ to: lead.id, what: 'schedule', text: 'plain' });
+  assert.equal((await deliveries(lead.id))[0].data.text, 'plain');
+  const read = markRead(readPresence(profile).asOf, profile);
+  await link.notice({ to, text: 'Finished its turn.\n\nIts answer:\n빌드 성공' });
+  const received = await deliveries(to);
+  assert.equal(received.length, 3, 'markRead must not send a message');
+  for (const native of [false, true]) {
+    const projected = received.map(({ data }) => {
+      const message = { role: 'custom', timestamp: Date.now(), ...buildSessionMessage(parseDelivery(data), { companion: true }) };
+      const { content } = projectWakes([message], { native, companion: true }).at(-1);
+      return Array.isArray(content) ? content[0].text : content;
+    });
+    for (const wake of projected.slice(0, 2)) assert.match(wake, /lastReadAt=0 lastUserMessageAt=0 unread=1 asOf=\d+/);
+    assert.match(projected[2], new RegExp(`빌드 성공[\\s\\S]+lastReadAt=${read.lastReadAt} lastUserMessageAt=0 unread=0`));
+    assert.doesNotMatch(projected[2], /reply|notify|push/i);
+  }
+});
 
 test('the extension-facing object has exactly its fourteen methods and refuses until the engine binds it', async () => {
   const link = createSessionLink();

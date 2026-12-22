@@ -490,6 +490,8 @@ function formatCompanionNotice(details) {
 
 function formatCompanionChannel(details) {
   const rawChannel = oneLine(details.from?.channel);
+  if (rawChannel === "presentation" && details.from?.isUser)
+    return `User choice on card ${JSON.stringify(details.from.chatId)}: ${details.text}`;
   const channel = CHANNEL_LABELS[rawChannel.toLowerCase()] ?? (rawChannel || "채널");
   const sender = details.from?.isUser ? "" : oneLine(details.from?.name ?? details.from?.chatId);
   const prefix = sender ? `${channel} (${sender}): ` : `${channel}: `;

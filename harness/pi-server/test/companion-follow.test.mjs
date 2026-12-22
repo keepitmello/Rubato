@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AWAIT_GRACE_MS, createFollower, judge, LOST_AFTER_MS, NOTICE_TRIES, noticeText } from '../src/companion-follow.mjs';
+import { panelSummary } from '../../companion/panel-summary.mjs';
 
 /** Conversations whose state the test sets; the follower polls them by hand. */
 function world() {
@@ -16,6 +17,52 @@ function world() {
     ...options });
   return { state, notices, follower, tick: (ms) => { at += ms; } };
 }
+
+test('panel summarizes only public prose and caps a long line without splitting a surrogate pair', () => {
+  assert.equal(panelSummary('## 배포\n\n```html\n<div>A</div>\n```\n| A | B |\n- **결제**   확인 중\n다음'), '결제 확인 중');
+  assert.equal(panelSummary('~~~sh\ncat file\n~~~\n<html>\n| a | b |'), null);
+  assert.equal(panelSummary('<style>\nbody { margin: 0 }\n</style>\n로그인 오류 수정'), '로그인 오류 수정');
+  assert.equal(panelSummary('a' + '🙂'.repeat(100)), 'a' + '🙂'.repeat(94) + '…');
+});
+
+test('the panel follows changing activity, the held wait and its result, not the previous answer', async (t) => {
+  const w = world();
+  let saved = {}, waits = 0, writes = 0;
+  const finished = [];
+  const store = { load: () => saved, save: records => { saved = structuredClone(records); writes++; }, finished: entry => finished.push(entry) };
+  const f = w.follower({ store, awaiting: async () => waits });
+  t.after(() => f.close());
+  f.follow('lead', 'segno', { final: 'old' });
+  const running = async (entryId, text) => {
+    w.state.set('lead', { status: 'running', latestAssistant: { entryId, text } });
+    await f.poll();
+  };
+  await running('old', '이전 답');
+  assert.equal(saved.lead.summary, undefined);
+  await running('a', '**정산** 확인 중');
+  assert.equal(saved.lead.summary, '정산 확인 중');
+  await running('b', '배포 대조 중\n\n다음');
+  assert.equal(saved.lead.summary, '배포 대조 중');
+  const before = writes;
+  await f.poll();
+  assert.equal(writes, before);
+  waits = 1;
+  w.state.set('lead', { status: 'idle', final: { entryId: 'c', text: '빌드 대기 중' } });
+  await f.poll();
+  assert.equal(saved.lead.summary, '빌드 대기 중');
+  assert.equal(finished.length, 0);
+  waits = 0;
+  w.state.set('lead', { status: 'idle', final: { entryId: 'd', text: '[빌드](https://example.org) 성공\n\n세부 내용' } });
+  await f.poll();
+  w.tick(AWAIT_GRACE_MS);
+  await f.poll();
+  assert.equal(finished[0].summary, '빌드 성공');
+  await running('d', '빌드 성공');
+  assert.equal(saved.lead.summary, undefined);
+  w.state.set('lead', { status: 'error', final: { entryId: 'e', error: 'raw diagnostics' } });
+  await f.poll();
+  assert.equal(finished[1].summary, null);
+});
 
 test('external handoffs retain each parent run across restart and retry notices without dropping them', async (t) => {
   const w = world();
@@ -394,7 +441,7 @@ test('the follower records when work was handed over, that a lead asked the user
   w.tick(1000);
   await f.poll();
   await f.close();
-  assert.deepEqual(finished, [{ sessionId: 'lead', outcome: 'completed', at: 6000, since: 5000, title: 'Deploy', cwd: '/w/ops' }]);
+  assert.deepEqual(finished, [{ sessionId: 'lead', outcome: 'completed', summary: 'deployed', at: 6000, since: 5000, title: 'Deploy', cwd: '/w/ops' }]);
 });
 
 test('a handed message whose runtime unloads while handoff still reads after is told as lost instead of hanging forever', async () => {

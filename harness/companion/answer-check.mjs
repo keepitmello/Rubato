@@ -27,7 +27,7 @@
 // Pure parts first (conversation, pendingAsk, evidenceOf, pickEvidence, checkPrompt, parseVerdict,
 // refusalText), the model call at the bottom (checkReply).
 
-export const ANSWER_CHECK_TOOL_NAMES = Object.freeze(["reply", "say"]);
+export const ANSWER_CHECK_TOOL_NAMES = Object.freeze(["reply", "say", "present"]);
 /**
  * The models tried, tier by tier; inside a tier the two accounts go in random order (user, 11-22, for
  * the Telegram check: "메인서브 중에 쿼터 남은 계정으로 섞어서 랜덤으로"), and one out of quota or
@@ -105,8 +105,8 @@ export function conversation(entries) {
     } else if (message.role === "toolResult" && ANSWER_CHECK_TOOL_NAMES.includes(message.toolName) && calls.has(message.toolCallId)) {
       const args = calls.get(message.toolCallId);
       calls.delete(message.toolCallId);
-      if (message.isError === true) continue;
-      const text = String(args.text || args.voice_text || "").trim();
+      if (message.isError === true || message.details?.toUser === false) continue;
+      const text = String(message.toolName === "present" ? args.takeaway : args.text || args.voice_text || "").trim();
       out.push({ who: "me", text, at, index, cleared: message.details?.answerCheck?.cleared !== false });
     }
   }
@@ -148,7 +148,7 @@ const RECENT_EVIDENCE = 16;
  * Tool results that are the companion's own words, not something it saw: what it said, wrote down or
  * looked up of its own sending. A claim repeated from them is still unsupported.
  */
-export const OWN_WORD_TOOLS = Object.freeze(new Set(["reply", "say", "telegram_send", "sent_messages", "companion_record",
+export const OWN_WORD_TOOLS = Object.freeze(new Set([...ANSWER_CHECK_TOOL_NAMES, "telegram_send", "sent_messages", "companion_record",
   "segno_record", "companion_commit", "segno_commit", "notes_write_file", "notes_append_to_file", "wake_wish"]));
 
 /** Tools whose call is something the companion did or said outward, and the words that show it. */

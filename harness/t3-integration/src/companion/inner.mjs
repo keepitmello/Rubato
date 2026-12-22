@@ -440,7 +440,7 @@ export function createInnerReader({ env = process.env } = {}) {
 }
 
 /** The companion's own mouth (companion-home REPLY_TOOL, SAY_TOOL, and its voice on a call): the answer, not work before it. */
-const ANSWER_TOOLS = new Set(['reply', 'say', 'call_say']);
+const ANSWER_TOOLS = new Set(['reply', 'present', 'say', 'call_say']);
 
 /** What kind of work a tool does, for the small mark on the room's typing bubble. */
 export function workKind(name) {

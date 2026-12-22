@@ -6,10 +6,8 @@
 // - `companion_search` searches the companion's own memory/ with msearch (Roo's msearch.sh over Roo's memory/).
 // - `companion_commit` commits the record files the companion changed to its home's history (Roo commit-owned.sh).
 // - `segno_record`, `segno_search`, `segno_commit` are their former names, still answered (LEGACY_TOOL_NAMES).
-// - `reply` is Segno's mouth (Roo's telegram_reply, intent companion-segno rev 11): in every turn,
-//   the one the user opened too, everything else Segno writes is its own monologue, and only what it
-//   sends with `reply` reaches its thread and the user's phone (bridge said-echo.mjs). Files and
-//   voice are options of that same tool. Historical `say` replies remain readable.
+// - `reply` sends chat bubbles (bridge said-echo.mjs); `present` writes one room card per key.
+//   Files and voice are options of reply. Historical `say` replies remain readable.
 //   A turn the user opened that settles without either gets one reminder (Roo's
 //   telegram-reply-reminder.ts), which starts a turn of its own.
 // - `inbox_list`, `inbox_add`, `inbox_update` carry the issue list: a report that came in, what
@@ -23,7 +21,8 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { HTML_LIMIT, PRESENT_TOOL, recordDelivery, recordUserMessage, savePresentation } from "./presentations.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isConversationInput, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
@@ -47,13 +46,13 @@ export const SEARCH_TOOL = "companion_search";
 export const LEGACY_TOOL_NAMES = Object.freeze({ segno_record: RECORD_TOOL, segno_commit: COMMIT_TOOL, segno_search: SEARCH_TOOL });
 
 /** What Segno reads when a turn the user opened ended without a reply (Roo's TELEGRAM_REPLY_REMINDER). */
-export const REPLY_REMINDER = "사용자가 답을 기다리고 있어. 방금 하려던 말을 `reply`로 보내.";
+export const REPLY_REMINDER = "사용자가 답을 기다리고 있다면 `reply`로 짧게 답해. 진행 중계나 단순 완료 알림은 보내지 마.";
 /** The hidden message that carries it. */
 export const REPLY_REMINDER_TYPE = "rubato-companion.reply-reminder";
 
 /**
  * Roo's reply target, without Telegram: a turn opened by the user's own message waits for a reply.
- * `settled()` answers whether to remind now — once per such turn, only when no reply or say got
+ * `settled()` answers whether to remind now — once per such turn, only when no reply, card or say got
  * through; the reminder's own turn belongs to the same wait, so a reply there ends it.
  */
 const callLine = (message) => {
@@ -67,16 +66,19 @@ export function createReplyWait() {
   return {
     /** A message entering the session (Pi's `message_start`): the user's own opens a turn to answer. */
     message(message) {
-      const channelUser = message?.role === "custom" && message.customType === "rubato-session-message"
-        && message.details?.kind === "channel" && message.details.from?.isUser === true;
       // A line heard on a call is answered on the call (call_say), not with a reply.
       if (message?.role === "user" && callLine(message)) { turn = undefined; return; }
-      if (message?.role === "user" || channelUser) turn = { replied: false, reminded: false };
+      const entry = message?.role === "custom" ? { ...message, type: "custom_message" } : { type: "message", message };
+      if (message?.timestamp !== 0 && isConversationInput(entry)) {
+        turn = { replied: false, reminded: false };
+        return true;
+      }
     },
     /** A reply or say that went through answers the turn. */
     toolEnd(event) {
       if (event?.toolName === REPLY_TOOL && event.result?.details?.toUser === false) return;
-      if (turn && [REPLY_TOOL, SAY_TOOL, CALL_SAY_TOOL].includes(event?.toolName) && event.isError !== true) turn.replied = true;
+      if (turn && [REPLY_TOOL, PRESENT_TOOL, SAY_TOOL, CALL_SAY_TOOL].includes(event?.toolName)
+        && event.isError !== true && event.result?.isError !== true) turn.replied = true;
     },
     settled() {
       if (!turn) return false;
@@ -315,11 +317,8 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         exposure: "direct",
         searchKeywords: ["reply", "answer", "say", "message", "tell", "speak", "답", "말하기", "톡", "안부"],
         description:
-          "Say something to the user. This is the only way your words reach them: what you write anywhere else, in any turn, " +
-          "stays with you. The engine puts it in the app and mirrors it to connected messengers; app conversations mirror silently. " +
-          "Like a messenger chat, each paragraph of text (words between blank lines) arrives as its own bubble, one after another " +
-          "with a short typing pause; call reply once and break the paragraphs where you want the bubbles. A code block, a list and " +
-          "a line ending in ':' stay with their bubble; text with no blank line is one bubble. " +
+          "Send a short chat bubble. Plain assistant output stays private. Use present for a visual or a detailed comparison. " +
+          "The app shows the message and mirrors it to connected messengers; app conversations mirror silently. " +
           "Files you want to show or hand over (a picture, a video, a document, an HTML page) go with this same tool, never as a path in the words. " +
           (media ? "Voice uses it too. Include text, voice_text or files. Media delivery failures are reported; do not claim they arrived. " : ""),
         parameters: replyParameters(media),
@@ -382,8 +381,47 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
               if (!["sent", "queued", "off"].includes(telegram.state)) throw new Error("Reply media was not delivered.");
             }
             const told = recordTold(display, { via: REPLY_TOOL, env });
+            recordDelivery(env);
             return { content: [text(telegram ? `Reply recorded in the app; messenger: ${JSON.stringify(telegram)}` : "Sent to the user.")],
               details: { ...told, ...(telegram ? { telegram } : {}) } };
+          });
+        },
+      });
+
+      pi.registerTool({
+        name: PRESENT_TOOL,
+        label: "Present",
+        exposure: "direct",
+        description:
+          "Show a compact card in this chat after a short reply introducing the situation. It opens your self-contained " +
+          "HTML in an isolated view. Reusing a key replaces that card and its actions in place. Returns a card receipt, " +
+          "not a decision: opening or interacting with HTML never answers. Only a separate native choose button sends " +
+          "the confirmed reply; open buttons open HTTPS links. Invalid actions or an update during a choice fail.",
+        parameters: {
+          type: "object", additionalProperties: false, required: ["key", "title", "takeaway", "html"],
+          properties: {
+            key: { type: "string", minLength: 1, maxLength: 120, description: "Stable key for this card in this room." },
+            title: { type: "string", minLength: 1, maxLength: 160, description: "One-line title." },
+            takeaway: { type: "string", minLength: 1, maxLength: 400, description: "One-line conclusion in the card." },
+            html: { type: "string", minLength: 1, maxLength: HTML_LIMIT, description: "Free-form responsive HTML; see visual-delivery." },
+            actions: { type: "array", maxItems: 12, items: {
+              type: "object", additionalProperties: false, required: ["id", "kind", "label"],
+              properties: {
+                id: { type: "string", minLength: 1, maxLength: 80, description: "Unique within the card." },
+                kind: { type: "string", enum: ["choose", "open"] },
+                label: { type: "string", minLength: 1, maxLength: 100 },
+                replyText: { type: "string", minLength: 1, maxLength: 500, description: "Choose only: exact reply for confirmation. Defaults to label." },
+                target: { type: "string", maxLength: 2048, description: "Open only: required HTTPS URL." },
+                primary: { type: "boolean" },
+              },
+            } },
+          },
+        },
+        async execute(_id, params, _signal, _onUpdate, ctx) {
+          const session = ctx.sessionManager;
+          return deliverReply({ branch: session.getBranch(), text: params.takeaway, env, busyUntil }, () => {
+            const presentation = savePresentation(params, session.getSessionId(), env);
+            return { content: [text(`Card delivered: ${presentation.title}`)], details: { presentation } };
           });
         },
       });
@@ -396,7 +434,13 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
 
       // Roo's reminder: a turn the user opened waits for a reply.
       const wait = createReplyWait();
-      pi.on("message_start", (event) => wait.message(event?.message));
+      pi.on("message_start", (event) => {
+        const message = event?.message;
+        if (!wait.message(message)) return;
+        // A queued message can reach the runtime after another reply was sent.
+        const at = message.timestamp;
+        recordUserMessage(env, Number.isSafeInteger(at) && at > 0 ? at : undefined);
+      });
       pi.on("tool_execution_end", (event) => wait.toolEnd(event));
       pi.on("agent_settled", () => {
         if (!wait.settled()) return;

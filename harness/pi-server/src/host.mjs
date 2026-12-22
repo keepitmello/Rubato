@@ -627,6 +627,10 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
           [Directory, { state: directory, list: async () => (await refresh()).sessions,
             transcript: async (id, options) => wire(await files.transcript(id, options ?? {})), catalogue: async (cwd) => wire(await catalogue(cwd)) }],
           [Management, {
+            choosePresentation: async choice => {
+              if (!sessionLink) throw invalid('Native session links are unavailable');
+              return sessionLink.choosePresentation(choice);
+            },
             externalLeadTool: async (...callArgs) => {
               // Chord appends its Context as the trailing argument; drop it so optional threadId stays undefined.
               const [cwd, name, args, origin, threadId] = callArgs.slice(0, -1);

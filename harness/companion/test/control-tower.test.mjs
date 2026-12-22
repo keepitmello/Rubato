@@ -18,7 +18,7 @@ const startTower = (options) => startControlTower({ defaultsDir, ...options });
 
 /** Rubato's defaults, copied so a test can change one the way an update would. */
 function defaultsCopy(t, edits = {}) {
-  // Laid out as shipped: the companion's pieces in companion/, a shared piece beside that folder.
+  // Laid out as shipped: all companion pieces live in companion/.
   const root = mkdtempSync(path.join(tmpdir(), 'rubato-companion-defaults-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'companion');
@@ -306,10 +306,19 @@ test("the control tower keeps the panel beside Segno's chat current from the eng
   const tower = startTower({ connect: engine.connect, env, pollMs: 60_000 });
   t.after(() => tower.close());
   await tower.ready;
-  assert.deepEqual(readPanel(env).leads, [{ sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-site', state: 'running', since: 1000 }]);
+  assert.deepEqual(readPanel(env).leads, [{ sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-site', summary: '', state: 'running', since: 1000 }]);
+  const store = followingStore(env);
+  const records = store.load();
+  records.lead.summary = '배포해도 될까?';
+  store.save(records);
   engine.sessions.get('lead').status = 'waiting';
   await tower.poke();
   assert.equal(readPanel(env).leads[0].state, 'asked');
+  assert.equal(readPanel(env).leads[0].summary, '배포해도 될까?');
+  store.finished({ sessionId: 'lead', outcome: 'completed', summary: '로그인 오류를 고쳤어.' });
+  store.save({});
+  await tower.poke();
+  assert.equal(readPanel(env).finished[0].summary, '로그인 오류를 고쳤어.');
 });
 
 test('an existing home with an empty prompt folder is seeded when the control tower starts', async (t) => {

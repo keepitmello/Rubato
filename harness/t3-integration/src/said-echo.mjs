@@ -11,6 +11,7 @@
 import { SESSION_MESSAGE_TYPE, sessionMessageId } from './events.mjs';
 import { BACKFILL_KIND } from './backfill.mjs';
 import { REPLY_TOOL, SAY_TOOL, filesMarkdown, replyDisplayText } from '../../companion/home.mjs';
+import { CHOICE_CHANNEL } from '../../companion/presentations.mjs';
 
 export const SAID_KIND = 'rubato-said';
 const TELEGRAM_SEND = 'telegram_send';
@@ -58,7 +59,7 @@ const MEDIA_PLACEHOLDER = /^\((?:photo|video|video note|animation|document(?::[^
 export function channelItem(message, threadId) {
   const details = message?.details;
   if (message?.role !== 'custom' || message.customType !== SESSION_MESSAGE_TYPE
-    || details?.kind !== 'channel' || details.from?.channel !== 'telegram' || details.from?.isUser !== true
+    || details?.kind !== 'channel' || !['telegram', CHOICE_CHANNEL].includes(details.from?.channel) || details.from?.isUser !== true
     || typeof details.messageId !== 'string' || !details.messageId.trim() || typeof details.text !== 'string') return;
   const files = filesMarkdown((Array.isArray(details.attachments) ? details.attachments : []).map((item) => item?.path));
   const words = details.text.trim();
@@ -66,7 +67,8 @@ export function channelItem(message, threadId) {
   if (!text) return;
   return {
     id: sessionMessageId(threadId, details.messageId.trim()), role: 'user', text, createdAt: atOf(message.timestamp),
-    context: { version: 1, records: [{ version: 1, contextId: BACKFILL_KIND, kind: BACKFILL_KIND, label: 'Telegram',
+    context: { version: 1, records: [{ version: 1, contextId: BACKFILL_KIND, kind: BACKFILL_KIND,
+      label: details.from.channel === CHOICE_CHANNEL ? 'Choice' : 'Telegram',
       payload: { v: 1, role: 'user' } }] },
   };
 }

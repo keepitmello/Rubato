@@ -37,9 +37,9 @@ test('the companion writes a daily and a diary with its own tools', async (t) =>
   t.after(() => { process.env = before; });
   const tools = toolsOf();
   assert.deepEqual([...tools.keys()].sort(), ['companion_commit', 'companion_record', 'companion_search', 'inbox_add', 'inbox_list',
-    'inbox_update', 'memory_seed', 'reply', 'segno_commit', 'segno_record', 'segno_search', 'sent_messages', 'user_schedule',
+    'inbox_update', 'memory_seed', 'present', 'reply', 'segno_commit', 'segno_record', 'segno_search', 'sent_messages', 'user_schedule',
     'wake_wish', 'world_fragment']);
-  const direct = new Set(['reply', 'companion_search']);
+  const direct = new Set(['reply', 'present', 'companion_search']);
   const legacy = new Set(Object.keys(LEGACY_TOOL_NAMES));
   for (const [name, tool] of tools) {
     const expected = direct.has(name) || legacy.has(name) ? 'direct' : undefined;
@@ -218,8 +218,8 @@ test('Telegram messages from the paired person wait for a reply just like app me
   }
 });
 
-test("Roo's reminder: a turn the user opened that settles without a reply is reminded once, by a hidden turn of its own", () => {
-  const tools = toolsOf();
+test("Roo's reminder: a turn the user opened that settles without a reply is reminded once, by a hidden turn of its own", t => {
+  const tools = toolsOf({ env: sandbox(t) });
   tools.emit('message_start', { message: { role: 'user', content: '오늘 뭐 있어?' } });
   tools.emit('message_start', { message: { role: 'custom', customType: 'rubato-session-message' } });
   tools.emit('tool_execution_end', { toolName: 'bash', isError: false });

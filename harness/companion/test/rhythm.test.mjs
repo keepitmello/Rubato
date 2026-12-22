@@ -804,7 +804,7 @@ test('search: msearch over Segno\'s own memory/, its own channel and index, Ruba
 });
 
 test('prompt: default rules, clock texts and user-facing language are portable', () => {
-  for (const name of ['companion', 'tools', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep']) {
+  for (const name of ['companion', 'tools', 'delivery', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep']) {
     const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
     const prose = text.split('\n').filter(line => line.trim());
     assert.ok(prose.length > 0 && prose.filter(line => /[a-z]{3}/i.test(line)).length / prose.length > 0.8, name);
@@ -900,8 +900,8 @@ test('prompt: the user\'s own words put Segno to sleep — 컴팩션, 새 세션
   assert.match(sleepSkill, /Send one short `reply` up front/);
 });
 
-test('prompt: Segno speaks only in the app and only through reply — no Telegram, no tell_user in its defaults (intent rev 9, rev 11)', () => {
-  const files = ['preamble', 'soul', 'identity', 'user', 'companion', 'tools', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep'];
+test('prompt: Segno speaks in the app through reply and present — no Telegram, no tell_user in its defaults', () => {
+  const files = ['preamble', 'soul', 'identity', 'user', 'companion', 'tools', 'delivery', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep'];
   for (const name of files) {
     const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
     assert.doesNotMatch(text, /telegram|텔레그램|messenger|메신저|voice_text|\/heartbeat|\/context|tell_user/i, name);
@@ -911,8 +911,8 @@ test('prompt: Segno speaks only in the app and only through reply — no Telegra
   }
   for (const name of ['greet-night', 'greet-morning']) assert.match(readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8'), /via `reply`/);
   const tools = readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8');
-  assert.match(tools, /\| Talk to the user \| `reply` \|/);
-  assert.match(tools, /the same mouth/);
+  assert.match(tools, /\| `reply`, `present` \|/);
+  assert.match(tools, /attachments through `reply`.*absolute paths in `files`/);
 });
 
 test('prompt: the default soul has its three channels in its own voice and names no tool or mechanics (users 6ce437ae, 0f850065)', () => {
@@ -942,13 +942,16 @@ test('prompt: Segno leaves its voice and its name for the user behind when it wr
   assert.match(work, /leads, other conversations, repository docs, or shared skills and memories.*leave my persona voice and pet names behind.*call the user by name/);
 });
 
-test('prompt: only reply reaches the user, and a user turn without one is reminded', () => {
+test('prompt: direct answers still reach chat; routine lead wakes stay in the progress bar', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  const channel = companion.slice(companion.indexOf('## How I speak'), companion.indexOf('## Own time'));
-  assert.match(channel, /On every turn.*only what I send through `reply` reaches my thread.*notifies their phone.*private monologue/);
-  assert.match(channel, /I answer with `reply`.*without one prompts a reminder/);
-  assert.match(channel, /through `reply` for greetings, lead updates.*schedule nudges/);
-  assert.match(companion, /Rubato wakes me when a lead.*set the next goal.*via `reply`/);
+  const channel = readFileSync(path.join(defaultsDir, 'delivery.pi.md'), 'utf8');
+  assert.match(channel, /answer direct requests.*progress.*successful `reply`.*`present`.*private monologue/);
+  assert.match(channel, /progress bar.*ordinary completions.*even while the user watches.*unread/);
+  assert.match(channel, /decision, approval or urgent failure/);
+  assert.match(channel, /1–2 line bubble.*internal IDs.*decision-critical concepts.*No tables or long HTML/);
+  assert.match(channel, /`visual-delivery`.*`reply`.*`present`.*same `key`.*native `actions`.*not approval/);
+  assert.doesNotMatch(companion, /quick short acknowledgement|only what I send through `reply`|lead updates.*completed task results/);
+  assert.match(companion, /Rubato wakes me when a lead.*set the next goal/);
   assert.match(productSkill('companion-sleep'), /Send one short `reply` up front.*wrap-up quietly/);
 });
 

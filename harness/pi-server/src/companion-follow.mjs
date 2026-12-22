@@ -21,6 +21,8 @@
 // What is followed is saved (when a store is given), so an engine restart in the middle of a lead's
 // turn still ends in a notice.
 
+import { panelSummary } from '../../companion/panel-summary.mjs';
+
 const BUSY = new Set(['running', 'starting', 'waiting']);
 /** A followed runtime that went away mid-turn and stayed away this long has stopped. */
 export const LOST_AFTER_MS = 60_000;
@@ -158,6 +160,19 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
       else delete record.asked;
     }
     let outcome = judge(record, current, at);
+    // The snapshot can still point at the previous turn's answer until this one speaks.
+    // The same running turn can change its text many times without changing its status.
+    const previousSummary = record.summary;
+    if (store?.finished && !record.skip) {
+      const part = BUSY.has(current.status) || outcome === 'needs-attention' ? current.latestAssistant : current.final;
+      const previousTurn = part?.entryId === record.base.final ||
+        (part?.entryId === current.final?.entryId && (current.handoffAck || current.handoff === 'after'));
+      if (part && !previousTurn && (record.started || outcome)) {
+        const summary = panelSummary(part.text);
+        if (summary) record.summary = summary;
+      }
+    }
+    const changedActivity = record.started !== startedBefore || (record.asked === true) !== askedBefore || record.summary !== previousSummary;
     if (outcome === 'completed') {
       const left = await awaiting(targetId);
       if (left > 0) {
@@ -165,28 +180,28 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
         const changed = record.holding !== true || record.emptySince !== undefined;
         record.holding = true;
         delete record.emptySince;
-        return changed || record.started !== startedBefore || (record.asked === true) !== askedBefore;
+        return changed || changedActivity;
       }
       if (record.holding && left === null) outcome = 'lost-waiting';
       else if (record.holding) {
         // The wait just ended; its wake starts the next turn a moment later.
         const first = record.emptySince === undefined;
         record.emptySince ??= at;
-        if (at - record.emptySince < AWAIT_GRACE_MS) return first;
+        if (at - record.emptySince < AWAIT_GRACE_MS) return first || changedActivity;
       }
     }
     // After an end, a runtime unloaded with nothing running cannot be woken by its own work again.
     if (!outcome && record.ended && !record.started && current.status === 'stored') { drop(id); return true; }
     // Saved once seen: an engine killed mid-turn leaves the lead stored, and only a saved `started`
     // lets the next engine report it lost.
-    if (!outcome) return record.started !== startedBefore || (record.asked === true) !== askedBefore;
+    if (!outcome) return changedActivity;
     if (outcome === 'skip') {
       record.skip -= 1;
       record.base.final = current.final.entryId;
       return true;
     }
     // A companion turned off is not woken: the notice waits, and goes once it is on again.
-    if (store?.paused && safe(() => store.paused(), onError) === true) return false;
+    if (store?.paused && safe(() => store.paused(), onError) === true) return changedActivity;
     try { await notify(record.companionId, targetId, noticeText(outcome, current), outcome === 'completed' ? current : undefined,
       { originRunId: record.originRunId, messageId: record.messageId, outcome, final: current.final?.entryId ?? null,
         ui: current.ui }); }
@@ -202,6 +217,8 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
       record.base.ui = [...new Set([...record.base.ui, ...current.ui])];
       record.asked = true;
     } else {
+      const summary = panelSummary(current.goal?.status === 'blocked' ? current.goal.reason : undefined)
+        ?? record.summary ?? null;
       if (outcome === 'lost' || outcome === 'lost-waiting' || current.status === 'error' || !followsOn(targetId)) drop(id);
       else {
         // Told once: only a final written after this one is a new end. Its later turns are no
@@ -218,9 +235,10 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
         delete record.failures;
         delete record.holding;
         delete record.emptySince;
+        delete record.summary;
       }
       // What the companion's space lists as recently finished (harness/companion panel.json).
-      if (store?.finished) safe(() => store.finished({ sessionId: targetId, outcome: outcome === 'lost-waiting' ? 'lost' : outcome, at: now(),
+      if (store?.finished) safe(() => store.finished({ sessionId: targetId, summary, outcome: outcome === 'lost-waiting' ? 'lost' : outcome, at: now(),
         ...(Number.isFinite(record.since) ? { since: record.since } : {}),
         ...(current.title ? { title: current.title } : {}), ...(current.cwd ? { cwd: current.cwd } : {}) }), onError);
     }

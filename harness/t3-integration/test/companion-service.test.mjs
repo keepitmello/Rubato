@@ -161,8 +161,8 @@ test("the task panel beside Segno's chat: followed leads, recent endings and hel
   const { env, post } = await setup(t);
   const { writePanel } = await import('../../companion/companion.mjs');
   const { enqueueMessage, listOutbox, updateOutboxRow, readDecision } = await import('../../companion/messenger/store.mjs');
-  writePanel({ leads: [{ sessionId: 'run', title: 'Login timeout', cwd: '/w/demo-site', state: 'running', since: 1 }],
-    finished: [{ sessionId: 'done', title: 'Payments', cwd: '/w/pay', outcome: 'completed', at: 2 }] }, env);
+  writePanel({ leads: [{ sessionId: 'run', title: 'Login timeout', cwd: '/w/demo-site', state: 'running', since: 1, summary: 'Testing retries' }],
+    finished: [{ sessionId: 'done', title: 'Payments', cwd: '/w/pay', outcome: 'completed', at: 2, summary: 'Refunds restored' }] }, env);
   const held = enqueueMessage({ text: 'Hi Alex, fixed today.', target: { chatId: '-100', name: 'SampleApp' } }, env);
   updateOutboxRow(held.id, { state: 'held' }, env);
   enqueueMessage({ text: 'to me', target: 'user' }, env);
@@ -170,6 +170,7 @@ test("the task panel beside Segno's chat: followed leads, recent endings and hel
   assert.equal(panel.status, 200);
   assert.deepEqual(panel.body.leads.map((lead) => lead.title), ['Login timeout']);
   assert.deepEqual(panel.body.finished.map((entry) => entry.outcome), ['completed']);
+  assert.deepEqual([...panel.body.leads, ...panel.body.finished].map(item => item.summary), ['Testing retries', 'Refunds restored']);
   assert.deepEqual(panel.body.held.map((row) => [row.id, row.text, row.to.name]), [[held.id, 'Hi Alex, fixed today.', 'SampleApp']]);
   const decided = await post('telegram-decide', { id: held.id, decision: 'approve', text: 'Hi Alex — fixed in today’s release.' });
   assert.equal(decided.status, 200);

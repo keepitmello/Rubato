@@ -1,62 +1,67 @@
 ---
 name: visual-delivery
-description: "Open before adding any visual, chart, diagram, interactive explainer, or comparison table to a reply. Covers responsive HTML previews (default for desktop and mobile), presentation-slide visual clarity, Mermaid/SVG rules, colored rating cells, and captions."
+description: "Single source of truth for visual and structured presentation across both lead threads and companions. Open before drawing any visual, chart, diagram, interactive HTML canvas, presentation overlay, or comparison table."
 ---
 
-# 그려서 건네는 법
+# Visual & structured delivery
 
-언제 그림을 꺼내고 답을 어떤 모양으로 잡는지는 시스템 프롬프트의 「정보를 건네는 방식」이 정한다. 여기는 그릴 때의 손기술이다.
+Use this skill whenever a reply or companion presentation needs a visual, comparison, flow, or interactive explanation. The aim is **5-second cold comprehension**: a reader who stepped away—and does not remember the thread—should grasp what happened, how each option changes the outcome, and why they are being asked now, without asking a follow-up to decode shorthand.
 
-## 표와 색 칸
+## Comprehension first (before layout or styling)
 
-표는 열 3~5개로, 칸엔 숫자, 이름, 짧은 구절만 넣어. 평가 칸은 `<span data-tone="good">매우 큼</span>`처럼 good(좋음), warn(비슷·주의), bad(나쁨)로 칠해. 맥 앱과 아이폰 표에선 색 글자로, 본문 문장(폰)과 텔레그램에선 🟢🟡🔴 점으로 보여.
+Visual polish lifts reader confidence faster than actual comprehension; real understanding comes from causal clarity, not decoration.
 
-## 반응형 시각화 (`html preview`, 기본)
+- **Context before emphasis:** Large numbers, accent fills, and badges only help once the reader knows what they refer to. Introduce the triggering situation and every concept, option, or secondary condition that appears in a visual or action button before—or directly beside—highlighting it. Never compress an option or term into opaque shorthand that drops what it actually does.
+- **Preserve the five semantic invariants:** Cut extraneous load (internal IDs, file keys, duplicated prose, decorative boxes), never the five facts that govern a decision: (1) target object, (2) state change, (3) causal link, (4) certainty versus conditionality, and (5) decision-changing trade-offs or exceptions.
+- **Show the comparison pair, not a lone answer:** When the point is a gap, change, or choice, place the current state and the proposed state (or Option A vs. Option B) side by side on a common baseline so the difference is visible at a glance rather than calculated in the reader's head.
+- **Let prose carry narrative and visuals carry structure:** Do not force every sentence into boxes, chips, or charts. Write the situation and option trade-offs in brief, natural sentences; use diagrams, flows, aligned bars, or interactive controls only where spatial layout actually reduces mental calculation.
 
-비교, 구조, 전후 대비, 프로세스 도식, 탭·슬라이더처럼 PC와 모바일 둘 다 깔끔하게 보여야 하는 시각화는 ```html preview title="…" 블록을 기본으로 써. 맥 앱과 아이폰 모두 인라인으로 바로 뜨고 높이가 자동 맞춤돼.
-- CSS Grid(`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))`)를 쓰면 PC에선 가로 2열 비교, 모바일에선 세로 1열 스택으로 자동 반응형이 돼.
-- **직접 만져 보기(인터랙티브) 적극 활용**: 값에 따라 결과가 크게 바뀌거나(비용·지연·비율), 조건 토글로 전후가 갈리거나, 단계를 밟아야 원리가 잡히는 주제는 정적 그림에 머물지 말고 **슬라이더·토글·단계 버튼**을 넣어 사용자가 직접 값을 늘리고 바꿔 보게 만들어. 자동 반복 애니메이션보다 사용자가 자기 속도로 조작해 확인하는 쪽이 이해에 훨씬 잘 먹혀.
-- 일반 ```html 블록은 코드로만 보이니, 미리보기로 띄울 때만 여는 줄에 `preview`를 붙여.
-- 외부 CDN이나 네트워크 요청 없이 한 문서 안에 CSS·JS를 모두 넣고, `:root { color-scheme: light dark; }`와 `@media (prefers-color-scheme: dark)`로 라이트·다크에서 다 선명하게 맞춰.
-- 한 답변에 핵심 그림 1개(필요할 때만 2개)로 절제해 웹뷰가 무거워지지 않게 해.
+## Visual craft (HTML canvases & SVG)
 
-## 보는 그림 디자인 원칙 (`html preview` · `svg` 공통)
+A graphic should be **seen**, not read as paragraphs stuffed into boxes.
 
-그림은 문장을 상자에 옮겨 읽히는 표가 아니라, 배치만으로 관계가 바로 보이는 도구야.
-- **제목에 결론 적기**: "캐시 비교" 같은 주제명보다 "앞부분이 바뀌면 전체 재계산"처럼 핵심 메시지를 그림 안 헤더나 아래 캡션(`title="…"`)에 바로 써.
-- **직접 라벨 + 자명한 기호**: 설명을 아래 범례로 떼지 말고 요소 바로 옆에 2~5단어 라벨로 붙여. 색·점선·화살표는 짧은 텍스트나 모양과 함께 써서 기호 뜻이 바로 읽히게 하고, 빨강·초록만으로 구분하지 마.
-- **발표 슬라이드 톤 (절제된 채도 + 또렷한 명도 대비)**: 네온처럼 채도가 붕 뜨지도, 반투명 워시로 흐릿해지지도 않게 균형을 잡아. 배경과 비핵심 요소는 깨끗한 중립 단색으로 눌러 두고, 핵심 1곳과 본문 글자는 명도 대비를 확실히 살려 또렷하게 보여 줘(예: 다크 `#6094e8` 위 진한 잉크 글자 / 라이트 `#2c569e` 위 흰 글자, 보조 상태는 `#5ea882` · `#d97c66` · `#d4a253`). 왼쪽 세로 색 띠 콜아웃이나 굵은 점선 상자는 쓰지 않고, 여백·타이포 크기·얇은 구분선으로 위계를 세워.
-- **정확한 수치 비교**: 값 차이를 비교할 땐 원 면적이나 무지개색 대신 공통 기준선의 막대·위치로 그리고, 막대는 0에서 시작해(면적으로 값을 나타낼 땐 반지름이 아니라 면적에 비례).
-- **분절과 군더더기 빼기**: 복잡한 흐름은 한 화면에 구겨 넣지 말고 큰 그림과 핵심 단계로 나눠. 무관한 장식과 문단 복붙을 빼고, 보기 좋음보다 핵심 인과·예외가 안 빠졌는지 먼저 챙겨.
+- **Takeaway titles:** State the conclusion in the header or caption (`"Changing the prefix invalidates the whole cache"`) rather than a generic topic label (`"Cache comparison"`).
+- **Direct labeling & redundant cues:** Place brief labels directly next to elements instead of remote legends. Pair color with text, shape, or line style so meaning never relies on color (especially red/green) alone.
+- **Restrained presentation-slide tone:** Keep backgrounds and secondary elements in clean neutral solids so one focal anchor and body text stand out with strong luminance contrast (e.g., dark `#6094e8` with dark ink / light `#2c569e` with white text; secondary status accents `#5ea882`, `#d97c66`, `#d4a253`). Establish hierarchy with spacing, type scale, and `0.5px` dividers rather than left color stripes or heavy dashed boxes.
+- **Honest quantitative scales:** Compare quantities by aligned position or zero-based bars on a common scale (scale area by area, not radius; avoid rainbow scales for continuous values).
+- **Segmenting & coherence:** Split dense systems into the main picture and focused views rather than cramming everything into one panel. Cut decorative noise; verify causal fidelity before polish.
 
-## 순서도와 벡터 그림 (`mermaid` · `svg`)
+## Medium selection & technical rules
 
-단순 상자와 화살표 순서도는 ```mermaid 블록으로 써. 앱이 그대로 그려 줘.
+### Responsive HTML (`html preview` / companion `present`, default)
+Use responsive HTML for comparisons, architecture, before/after diffs, timelines, and interactive explainers that must work cleanly on both desktop and phone.
+- Use CSS Grid (`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))`) so desktop shows side-by-side comparison and mobile stacks cleanly.
+- Use user-controlled interactivity (chips, sliders, toggles, step buttons) whenever outcomes shift with an input or choice—prefer user-paced controls over auto-looping animation.
+- Self-contained only: inline all CSS and JS with zero external CDN or network requests; support light and dark cleanly (`:root { color-scheme: light dark; }` and `@media (prefers-color-scheme: dark)`).
+- For inline lead replies, open the fence with ```` ```html preview title="…" ```` (plain ```` ```html ```` renders as code) and keep to 1 key visual per reply (at most 2 when truly distinct).
 
-기하 도형, 좌표·곡선 차트처럼 벡터가 꼭 맞거나 텔레그램처럼 사진 전송이 필요한 자리엔 ```svg 블록에 그려. 여는 줄에 title="…"을 달면 그림 아래 캡션이 돼.
-- 여는 펜스 줄에는 ` ```svg title="…" `까지만 적고, `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">`는 다음 줄에 열어. 끝에는 `</svg>` 다음 줄에 닫는 ` ``` `를 꼭 붙여.
-- viewBox를 꼭 달고, 폭은 **420~480**으로 잡고 세로로 쌓아 정사각~세로형 비율(예: `440×360` ~ `440×540`)로 그려. 가로가 긴 그림은 모바일 화면 폭에 맞춰 축소되면서 납작해지고 글자가 작아져.
-- 모바일 화면에서도 글자가 작아지지 않게 **한 줄에 카드·도식 하나씩 세로로 쌓아** 그려. 한 줄에 두 개를 나란히 놓지 마.
-- 선과 글자는 currentColor로 써야 라이트와 다크에서 다 읽혀. 강조색은 위 저채도 톤으로 고르고, 연한 면은 fill-opacity 0.1~0.18로 얇게 칠해.
-- 글자는 13~15 크기로 잡아야 모바일에서 선명해.
-- 실물을 대강 그린 거면 캡션에 개략도라고 밝히고 실제 자료 링크를 같이 줘.
-- `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, 바깥 주소를 가리키는 href나 url()은 지워진다. 그라디언트처럼 문서 안 `#id`를 가리키는 건 된다.
-- 하나의 `<svg>`가 아니면 그림 대신 코드로 보여.
+### Tables & tone cells
+Keep tables to 3–5 columns with numbers, names, or short phrases only—never full sentences per cell. Mark rating cells with `<span data-tone="good|warn|bad">…</span>` (renders as colored text in tables, and `🟢`/`🟡`/`🔴` dots in phone prose and Telegram).
 
-## 접기와 출처
+### Flowcharts (`mermaid`) & vectors (`svg`)
+- Simple box-and-arrow flows: use ```` ```mermaid ````.
+- Geometry, coordinate curves, or Telegram photo-friendly graphics: use ```` ```svg title="…" ```` with `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">` on the next line, width `420–480` in square-to-portrait proportions (`440×360`–`440×540`), one element stacked per row, `13–15` font size, `currentColor` strokes/text, and muted fills (`fill-opacity` `0.1–0.18`). Strip `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, and external URLs; only a single `<svg>` renders. Label rough schematics honestly and link real data.
 
-긴 근거는 `<details><summary>자세히</summary>` … `</details>`로 접어. 출처는 `[사이트 이름](URL)` 링크로 끝에 모아. 앱이 사이트 아이콘을 달아 보여 줘.
+### Folding & sources
+Fold long evidence in `<details><summary>…</summary>…</details>` while keeping the initial visible surface light on its own. Collect source links at the end as `[Site name](URL)`.
 
-## 화면마다 보이는 모습
+## Delivery channel: Lead threads vs. Companions
 
-| 쓰는 것 | 맥 앱 | 아이폰 | 텔레그램 |
+| Surface | Lead threads | Companions (Segno, etc.) |
+|---|---|---|
+| Short chat / status | Normal prose | `reply` bubble (1–2 lines, plain talk—never tables, raw IDs, or long HTML) |
+| Dense visuals, comparisons, multi-part decisions | Inline `html preview`, `mermaid`, `svg`, or compact table | Open the situation first in a 1–2 line `reply` bubble, then deliver the free-form HTML in the companion overlay surface (`present` when available, else an attached HTML file via `reply`) so chat stays messenger-clean and the card never lands as a cold question |
+
+- **Register boundary (all languages):** Keep the companion's personal voice, intimacy, and casual register in chat bubbles (`reply`). Inside an opened presentation (`present`) and visual UI controls (headings, labels, option descriptions, buttons), use the active language's clean, neutral brief/UI register—concise noun phrases and scannable statements rather than persona chatter or casual imperative endings—keeping conversational tone only inside quoted outbound reply drafts when shown.
+
+## Rendering by client
+
+| Format | macOS app | iPhone app | Telegram |
 |---|---|---|---|
-| svg 블록 | 그 자리 그림, 캡션, 눌러 확대 | 그 자리 그림, 캡션, 눌러 확대 | 캡션 단 PNG 사진 |
-| mermaid 블록 | 다이어그램 | 다이어그램 | 코드 글자 |
-| html preview 블록 | 라이브 미리보기, 크게 보기 | 라이브 미리보기, 크게 보기 | 코드 글자 |
-| data-tone 칸 | 색 글자 | 표 안 색 글자 (본문은 🟢🟡🔴 점) | 🟢🟡🔴 점 |
-| 표 | 표 | 2~4열 폭 맞춤 표, 5열+ 첫 열 고정 + 카드 전환 | 행마다 한 줄 |
-| `<details>` | 접힘 | 접힘 | 펼쳐짐, 제목 "▸ …" |
-| 링크 | 사이트 아이콘 달린 링크 | 링크 | 링크 |
-
-컴패니언은 이 모든 걸 `reply`의 text에 그대로 쓰면 돼. 그림 파일을 따로 만들 필요 없어.
+| `svg` | Inline, caption, tap to expand | Inline, caption, tap to expand | PNG photo with caption |
+| `mermaid` | Diagram | Diagram | Code text |
+| `html preview` | Live preview, expand | Live preview, expand | Code text |
+| `data-tone` | Colored text | Colored text in tables (`🟢🟡🔴` in prose) | `🟢🟡🔴` dots |
+| Table | Table | 2–4 cols fit; 5+ cols sticky first col + card toggle | One line per row |
+| `<details>` | Collapsed | Collapsed | Expanded with `"▸ …"` |
+| Links | Link with favicon | Link | Link |

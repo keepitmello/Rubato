@@ -1,7 +1,8 @@
 // Settings › Companion and the rail's Segno button, the server half. The T3 server loads this
 // module from the Rubato checkout (next to bridge.mjs) and forwards one action per request. The
 // companion's files belong to harness/companion: this page reads and writes the same files the
-// engine's control tower and the companion's role prompt read, and never talks to the engine itself.
+// engine's control tower and the companion's role prompt read. Explicit card choices are delivered
+// through the engine; merely reading the room or its HTML cannot send a message.
 // Turning the companion on is a saved setting; the engine's control tower picks it up within seconds and
 // creates or loads the companion's conversation.
 //
@@ -19,6 +20,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInnerReader, sessionFile } from './inner.mjs';
+import { listPresentations, markRead, readPresentation, readPresence } from '../../../companion/presentations.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const companionFile = path.resolve(here, '..', '..', '..', 'companion', 'companion.mjs');
@@ -35,12 +37,16 @@ const clientFile = path.resolve(here, '..', '..', '..', 'pi-server', 'src', 'cli
 
 /** The engine's session list, from this profile's engine (pi-server descriptor.mjs). */
 export async function engineSessions(env = process.env) {
+  return withEngine(env, client => client.list());
+}
+
+async function withEngine(env, work) {
   const agentDir = env.RUBATO_PI_CODING_AGENT_DIR || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato-pi', 'agent');
   const { readDescriptor } = await import(pathToFileURL(descriptorFile).href);
   const { SessionClient } = await import(pathToFileURL(clientFile).href);
   const descriptor = await readDescriptor(path.join(agentDir, 'server', 'connection.json'));
-  const client = await new SessionClient({ ...descriptor, timeoutMs: 5000 }).connect();
-  try { return await client.list(); } finally { await client.close().catch(() => {}); }
+  const client = new SessionClient({ ...descriptor, timeoutMs: 5000 });
+  try { await client.connect(); return await work(client); } finally { await client.close().catch(() => {}); }
 }
 
 export class CompanionRequestError extends Error {
@@ -377,7 +383,28 @@ export function createCompanionService(options = {}) {
         invalid(() => messenger.writeDecision(input.id, input.decision,
           { by: 'app', ...(input.text === undefined ? {} : { text: input.text }) }, env));
         return { telegram: messenger.messengerStatus(env) };
-      // The task panel beside Segno's chat: what it follows (the control tower's panel.json) and the
+      case 'presentations':
+        return listPresentations(env);
+      case 'presentation': {
+        const presentation = invalid(() => readPresentation(input.key, env));
+        if (!presentation) throw new CompanionRequestError(404, 'missing-card', 'This card is no longer available.');
+        return { presentation };
+      }
+      case 'presence':
+        return readPresence(env);
+      case 'markRead':
+        return invalid(() => markRead(input.at, env));
+      case 'choose': {
+        const { key, actionId, updatedAt } = input;
+        if (typeof key !== 'string' || !key.trim() || key.length > 120 || typeof actionId !== 'string' ||
+            !actionId.trim() || actionId.length > 80 || !Number.isSafeInteger(updatedAt))
+          throw new CompanionRequestError(400, 'invalid', 'A card key, actionId and updatedAt are required.');
+        const choice = { companionId: env.RUBATO_COMPANION_ID || 'segno', key, actionId, updatedAt };
+        const presentation = await withEngine(env, client => client.choosePresentation(choice));
+        if (!presentation) throw new CompanionRequestError(409, 'changed-card', 'This choice is unavailable. Refresh the card.');
+        return { presentation };
+      }
+      // The task panel below Segno's chat: what it follows (the control tower's panel.json) and the
       // messages to other people that wait for the person.
       case 'panel':
         return await panel(companion, messenger);

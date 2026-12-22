@@ -70,6 +70,7 @@ export class SessionClient {
   threadRequests() { return this.call(Management, 'threadRequests', []); }
   settleThreadRequests(ids) { return this.call(Management, 'settleThreadRequests', [ids]); }
   stopCompanionServices(id) { return this.call(Management, 'stopCompanionServices', [id]); }
+  choosePresentation(choice) { return this.call(Management, 'choosePresentation', [choice]); }
   command(command) { return this.call(Control, 'command', [command], true); }
   snapshot(options) { return this.call(Control, 'snapshot', options ? [options] : [], true); }
   reply(response) { return this.call(Control, 'reply', [response], true); }
