@@ -202,6 +202,7 @@ export class ContextNotesController {
     this.ctx = baseContext(ctx);
     this.pending = null;
     this.checkpointRequested = false;
+    this.checkpointSaveOnly = false;
     this.checkpointRequestId = null;
     this.checkpointRetried = false;
     this.fatal = null;
@@ -578,6 +579,7 @@ export class ContextNotesController {
     if ((this.checkpointRequested || error instanceof HardLineRefusal || error instanceof FullWindowRefusal ||
         error instanceof RequestByteRefusal) && !fatal) return;
     this.checkpointRequested = false;
+    this.checkpointSaveOnly = false;
     this.ctx.abort?.("system");
   }
 
@@ -617,6 +619,7 @@ export class ContextNotesController {
 
   requestWindow(ctx, signal) {
     signal?.throwIfAborted();
+    if (this.checkpointSaveOnly) return { scheduled: false, message: "지금은 노트만 저장하고 현재 문맥 창을 유지해요." };
     this.refresh(ctx);
     const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
     if (!note) throw new Error(`현재 요청을 반영한 ${CHECKPOINT_NOTE}를 먼저 저장해 주세요. 다른 노트 파일은 체크포인트로 치지 않아요. 이전 문맥은 그대로 유지했어요.`);
@@ -658,6 +661,7 @@ export class ContextNotesController {
   /** Last resort when no checkpoint turn can run: open the next window without one. */
   async rescue(ctx, usage, reason) {
     this.checkpointRequested = false;
+    this.checkpointSaveOnly = false;
     this.record("hard_rollover_stale_note", { window_id: this.window.windowId, tokens: usage.tokens, reason });
     return this.roll(ctx, "hard");
   }
@@ -713,6 +717,7 @@ export class ContextNotesController {
       this.flush(ctx.sessionManager, committed.id);
       this.pending = null;
       this.checkpointRequested = false;
+      this.checkpointSaveOnly = false;
       this.checkpointRetried = false;
       this.byteRefusal = null;
       if (applyError || outcome?.applied !== true) {
@@ -734,6 +739,20 @@ export class ContextNotesController {
 
   async turnEnd(_event, ctx) {
     try {
+      // A speculative save is never a reason to rescue, retry, or cut a window.
+      // Pi emits turn_end for the note tool round AND for the final reply.
+      if (this.checkpointSaveOnly) {
+        if (!ctx.signal?.aborted && _event?.message?.stopReason === "toolUse") return;
+        this.checkpointRequested = false;
+        this.checkpointSaveOnly = false;
+        this.checkpointRetried = false;
+        this.byteRefusal = null;
+        this.refresh(ctx, true);
+        const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
+        try { assertCheckpointFresh(this.store.branch, note); }
+        catch { this.record("checkpoint_save_only_incomplete", { window_id: this.window.windowId }); }
+        return;
+      }
       // A single large result can jump over every advisory line. The gate refused
       // that request without changing a byte of old input. Archive the complete tool
       // round and continue from an explicit boundary, not a trimmed retry.
@@ -758,6 +777,7 @@ export class ContextNotesController {
         if (hadPending) this.record("transition_cancelled");
         if (ctx.signal?.aborted || _event?.message?.stopReason === "aborted") {
           this.checkpointRequested = false;
+          this.checkpointSaveOnly = false;
           return;
         }
         const usage = this.usage();
@@ -792,10 +812,12 @@ export class ContextNotesController {
         }
         const past = (line) => line !== undefined && usage.tokens >= line;
         if (this.checkpointRequested) {
-          if (fresh) await this.roll(ctx, past(usage.target) ? "budget" : "manual");
-          else if (this.store.branch.some((entry) => entry.type === "custom_message" &&
+          const requestDelivered = () => this.store.branch.some((entry) => entry.type === "custom_message" &&
               entry.customType === "rubato-context-checkpoint-request" &&
-              entry.details?.requestId === this.checkpointRequestId)) {
+              entry.details?.requestId === this.checkpointRequestId);
+          if (fresh) {
+            await this.roll(ctx, past(usage.target) ? "budget" : "manual");
+          } else if (requestDelivered()) {
             // A steering request can wait behind another notification. A turn
             // that has not received it is not a failed checkpoint attempt.
             throw new CheckpointRefreshRequired(`체크포인트 전용 턴에 최신 ${CHECKPOINT_NOTE}가 완성되지 않았어요. 이전 문맥은 그대로 유지했어요.`);
@@ -840,6 +862,7 @@ export class ContextNotesController {
       if (error instanceof CheckpointRefreshRequired && !this.fatal &&
           !ctx.signal?.aborted && !this.checkpointRetried) {
         this.checkpointRequested = false;
+        this.checkpointSaveOnly = false;
         try {
           this.requestCheckpoint({ retry: true, reason: error.message });
           this.record("checkpoint_retry", { reason: error.message });
@@ -847,30 +870,54 @@ export class ContextNotesController {
         } catch (retryError) { error = retryError; }
       }
       this.checkpointRequested = false;
+      this.checkpointSaveOnly = false;
       this.fail(error);
     }
   }
 
-  requestCheckpoint({ retry = false, reason } = {}) {
+  requestCheckpoint({ retry = false, reason, triggerReason, saveOnly = false } = {}) {
     const usage = this.usage(this.activeMessages);
     if (usage.tokens >= usage.full) {
       throw new Error("체크포인트 턴을 안전하게 실행할 여유도 남지 않았어요. 기록은 보존했어요. /new-context 를 실행하면 저장된 작업 노트로 새 창을 열어요.");
     }
-    if (this.checkpointRequested) return { requested: true, repeated: true };
+    if (this.checkpointRequested) {
+      if (!saveOnly && this.checkpointSaveOnly) this.checkpointSaveOnly = false;
+      return { requested: true, repeated: true };
+    }
     this.checkpointRequested = true;
+    this.checkpointSaveOnly = Boolean(saveOnly);
     this.checkpointRetried = retry;
     this.checkpointRequestId = randomUUID();
     this.paused = null;
+    const effectiveTriggerReason = triggerReason ?? (!retry ? reason : undefined);
+    const prefix = retry && reason
+      ? `${reason}\n노트 저장 뒤 도착한 결과와 안내까지 반영해서 다시 저장해 주세요.\n`
+      : effectiveTriggerReason
+        ? `${checkpointTriggerNotice(effectiveTriggerReason, this.checkpointSaveOnly)}\n`
+        : "";
+    const body = this.checkpointSaveOnly
+      ? `지금은 체크포인트 저장 전용 턴이에요. 다른 작업을 진행하지 말고 현재 작업의 목표·결정·진행·실패 이유·다음 단계와 원문 항목 위치를 ${CHECKPOINT_NOTE}에 저장해 주세요. 지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요. 다른 모델로 요약하지 마세요.`
+      : `지금은 체크포인트 전용 턴이에요. 다른 작업을 진행하지 말고 현재 작업의 목표·결정·진행·실패 이유·다음 단계와 원문 항목 위치를 ${CHECKPOINT_NOTE}에 저장한 뒤 new_context를 호출해 주세요. 다른 모델로 요약하지 마세요.`;
     this.pi.sendMessage({ customType: "rubato-context-checkpoint-request", display: true,
-      details: { windowId: this.window.windowId, requestId: this.checkpointRequestId },
-      content: `${reason ? `${reason}\n노트 저장 뒤 도착한 결과와 안내까지 반영해서 다시 저장해 주세요.\n` : ""}지금은 체크포인트 전용 턴이에요. 다른 작업을 진행하지 말고 현재 작업의 목표·결정·진행·실패 이유·다음 단계와 원문 항목 위치를 ${CHECKPOINT_NOTE}에 저장한 뒤 new_context를 호출해 주세요. 다른 모델로 요약하지 마세요.` },
+      details: {
+        windowId: this.window.windowId,
+        requestId: this.checkpointRequestId,
+        ...(effectiveTriggerReason ? { reason: effectiveTriggerReason } : {}),
+        ...(this.checkpointSaveOnly ? { saveOnly: true } : {}),
+      },
+      content: `${prefix}${body}` },
     { triggerTurn: true, deliverAs: "steer" });
     this.showStatus();
     return { requested: true };
   }
 
-  async manual(ctx) {
+  async manual(ctx, { reason } = {}) {
     this.refresh(ctx, true);
+    if (this.transitioning) return { applied: false, reason: "busy" };
+    if (this.checkpointRequested) {
+      if (this.checkpointSaveOnly) this.checkpointSaveOnly = false;
+      return { requested: true, repeated: true };
+    }
     const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
     if (ctx.isIdle() && note) {
       let fresh = true;
@@ -885,7 +932,43 @@ export class ContextNotesController {
     const usage = this.usage();
     const line = note ? usage.target ?? usage.hard ?? usage.full : usage.full;
     if (ctx.isIdle() && usage.tokens >= line) return this.rescue(ctx, usage, note ? "manual" : "manual_no_note");
-    return this.requestCheckpoint();
+    return this.requestCheckpoint({ triggerReason: reason });
+  }
+
+  /**
+   * Saves/refreshes now.md via a checkpoint-only turn without rolling the active window.
+   * Skips calling the model if now.md is already fresh.
+   */
+  async saveCheckpoint(ctx, { reason = "pre-expiry-save" } = {}) {
+    this.refresh(ctx, true);
+    if (this.fatal || this.transitioning) return { requested: false, reason: "busy" };
+    if (this.checkpointRequested) return { requested: true, repeated: true };
+    const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
+    if (note) {
+      let fresh = true;
+      try { assertCheckpointFresh(this.store.branch, note); } catch { fresh = false; }
+      if (fresh) return { requested: false, alreadyFresh: true };
+    }
+    const usage = this.usage();
+    if (usage.tokens >= usage.full) return { requested: false, reason: "window-full" };
+    return this.requestCheckpoint({ triggerReason: reason, saveOnly: true });
+  }
+
+  /**
+   * Zero-cost rollover using an already-fresh now.md. Never triggers a model call.
+   */
+  async rollOnReturn(ctx) {
+    // Called only during user before_agent_start. isIdle() is already false here,
+    // but Pi has not persisted the new user message or entered the model loop.
+    this.refresh(ctx, true);
+    if (this.fatal || this.transitioning || this.checkpointRequested || this.pending) {
+      return { applied: false, reason: "busy" };
+    }
+    const note = this.store.checkpointNote(this.window.windowId, this.lastUser);
+    if (!note) return { applied: false, reason: "missing-note" };
+    try { assertCheckpointFresh(this.store.branch, note); }
+    catch { return { applied: false, reason: "stale-note" }; }
+    return this.roll(ctx, "cache-expired");
   }
 
   /**
@@ -897,15 +980,29 @@ export class ContextNotesController {
   leaveBranch() {
     this.pending = null;
     this.checkpointRequested = false;
+    this.checkpointSaveOnly = false;
     this.checkpointRetried = false;
     this.byteRefusal = null;
   }
 
   close() {
     if (this.closed) return;
-    this.closed = true; this.pending = null; this.checkpointRequested = false;
+    this.closed = true; this.pending = null; this.checkpointRequested = false; this.checkpointSaveOnly = false;
     this.disposeGate?.(); this.store.close();
   }
+}
+
+function checkpointTriggerNotice(reason, saveOnly = false) {
+  if (reason === "pre-expiry") {
+    return "세션이 대기 상태이고 프롬프트 캐시가 곧 만료되어 자동 문맥 정리를 실행해요.";
+  }
+  if (reason === "threshold") {
+    return "문맥 사용량이 자동 정리 임계치에 도달해 자동 문맥 정리를 실행해요.";
+  }
+  if (reason === "pre-expiry-save" || saveOnly) {
+    return "세션이 대기 상태라 캐시가 식기 전에 현재 상태를 먼저 기록해 두려고 해요.";
+  }
+  return String(reason);
 }
 
 function baseContext(ctx) {

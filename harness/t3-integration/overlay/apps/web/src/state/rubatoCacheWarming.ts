@@ -9,6 +9,7 @@ const CACHE_WARMING_ROUTE = "/rubato/cache-warming";
 const AUTO_COMPACT_ROUTE = "/rubato/auto-compact";
 
 export interface RubatoAutoCompactSettings {
+  readonly enabled: boolean;
   readonly nudgePercent: number;
   readonly preExpiryMinTokens: number;
 }

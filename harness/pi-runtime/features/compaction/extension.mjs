@@ -44,7 +44,7 @@ export function createCompactionExtension({
   return (pi) => {
     let state = { consecutiveFailures: 0, trippedAt: null, lastYield: undefined };
     let idleInFlight = false;
-    attachAutoCompact(pi, { settingsManager, now });
+    attachAutoCompact(pi, { settingsManager, env, now });
 
     pi.on("session_before_compact", async (event, ctx) => {
       const settings = compactionSettingsFor(settingsManager, ctx.model);

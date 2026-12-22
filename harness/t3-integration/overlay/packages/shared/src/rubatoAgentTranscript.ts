@@ -505,7 +505,7 @@ export function agentTurnItems(
           ...base(`agent-compaction:${taskId}:${index}`, createdAt, runAt(createdAt).id, true),
           status: "completed",
           type: "system_notice",
-          message: "Context compacted",
+          message: "Context Optimized",
         });
         break;
       case "error":

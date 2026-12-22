@@ -684,3 +684,93 @@ test("modelSupportsWarming is true only for providers with a warming schedule or
   assert.equal(modelSupportsWarming({ provider: "xai", id: "grok-4.7" }), false);
   assert.equal(modelSupportsWarming(undefined), false);
 });
+
+test("AgentSession bridges live cacheWarmingStatus on sessionManager and emits rubato.cache-warming.changed on refresh and setting changes", async (t) => {
+  const core = (name) => import(pathToFileURL(join(runtime.codingAgentDir, "dist/core", name + ".js")));
+  const { createAgentSession } = await core("sdk");
+  const { DefaultResourceLoader } = await core("resource-loader");
+  const { SettingsManager } = await core("settings-manager");
+  const cwd = mkdtempSync(join(scratch, "sdk-events-"));
+  const settingsManager = SettingsManager.inMemory({ notices: { cacheWarming: false } });
+  const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
+  const selected = { ...model("anthropic"), name: "fixture", contextWindow: 1_000_000, maxTokens: 64_000, input: ["text"] };
+  const now = Date.now();
+  sessionManager.appendMessage({ role: "user", content: "hi", timestamp: now });
+  sessionManager.appendMessage({
+    role: "assistant",
+    provider: selected.provider,
+    model: selected.id,
+    api: selected.api,
+    content: [],
+    usage,
+    stopReason: "stop",
+    timestamp: now,
+  });
+  const { warmer } = harness(selected.provider, now);
+  const received = [];
+  const resourceLoader = new DefaultResourceLoader({
+    cwd,
+    agentDir: cwd,
+    settingsManager,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    extensionFactories: [
+      {
+        name: "warmer-listener",
+        factory(pi) {
+          pi.events.on("rubato.cache-warming.changed", (payload) => received.push(payload));
+        },
+      },
+    ],
+  });
+  await resourceLoader.reload();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+  t.after(() => mock.timers.reset());
+
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir: cwd,
+    settingsManager,
+    sessionManager,
+    model: selected,
+    resourceLoader,
+    noTools: "all",
+  });
+  session._cacheWarmer.models.getModel = () => selected;
+  session._cacheWarmer.models.streamSimple = warmer.models.streamSimple;
+  await session.bindExtensions({ mode: "rpc" });
+
+  const statusSymbol = Symbol.for("rubato.cache-warming.status");
+  assert.equal(typeof sessionManager[statusSymbol], "function");
+  await session.agent.streamFunction(selected, { messages: [] }, {
+    maxTokens: 12_345,
+    sessionId: sessionManager.getSessionId(),
+    signal: new AbortController().signal,
+  });
+  session._cacheWarmer.onAgentSettled();
+  assert.equal(sessionManager[statusSymbol]().state, "scheduled");
+  assert.ok(received.some((e) => e.reason === "scheduled" && e.status?.state === "scheduled"));
+
+  // Extending warming emits a change with the new window.
+  received.length = 0;
+  session._cacheWarmer.setSessionWarming({ hours: 3 });
+  assert.ok(received.some((e) => e.status?.state === "scheduled" && e.status.until === now + 3 * 60 * MIN));
+
+  // Refresh emits warmed + scheduled.
+  received.length = 0;
+  await advance(40 * MIN);
+  assert.ok(received.some((e) => e.reason === "warmed" && e.entry?.kind === "cache_warm"));
+  assert.ok(received.some((e) => e.reason === "scheduled" && e.status?.state === "scheduled"));
+
+  // Turning warming off emits stopped with inactive status.
+  received.length = 0;
+  session._cacheWarmer.setSessionWarming({ enabled: false });
+  assert.equal(sessionManager[statusSymbol]().state, "inactive");
+  assert.ok(received.some((e) => e.status?.state === "inactive"));
+
+  session.dispose();
+  assert.equal(sessionManager[statusSymbol], undefined, "dispose cleans up status getter on sessionManager");
+});

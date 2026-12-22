@@ -137,14 +137,14 @@ describe("mobile coldCacheGuard", () => {
   });
 
   it("resolves mobile card controls accurately across all 4 thread/companion × native/AGY combinations", () => {
-    // 1. Companion + AGY: no cache section, no warmer controls, no auto-compact
+    // 1. Companion + AGY: only auto-compact
     expect(
       resolveSessionCacheVisibility(
         {
           state: "unknown",
           sessionId: "s1",
           companion: true,
-          autoCompact: { enabled: false, supported: false },
+          autoCompact: { enabled: true, supported: true },
           warming: { mode: "idle", supported: false, enabled: false, active: false },
         },
         { companionId: "segno" },
@@ -154,10 +154,10 @@ describe("mobile coldCacheGuard", () => {
       showCacheSection: false,
       showWarmingControls: false,
       showCompanionWarmingStatus: false,
-      showAutoCompact: false,
+      showAutoCompact: true,
     });
 
-    // 2. Companion + native warmer model: read-only cache + Always on status, no switches
+    // 2. Companion + native warmer model: read-only warming, editable auto-compact
     expect(
       resolveSessionCacheVisibility(
         {
@@ -166,7 +166,7 @@ describe("mobile coldCacheGuard", () => {
           companion: true,
           hitPercent: 94,
           expiresAt: Date.now() + 60_000,
-          autoCompact: { enabled: false, supported: false },
+          autoCompact: { enabled: false, supported: true },
           warming: { mode: "idle", enabled: true, indefinite: true, active: true },
         },
         { companionId: "segno" },
@@ -176,8 +176,15 @@ describe("mobile coldCacheGuard", () => {
       showCacheSection: true,
       showWarmingControls: false,
       showCompanionWarmingStatus: true,
-      showAutoCompact: false,
+      showAutoCompact: true,
     });
+    expect(resolveSessionCacheVisibility({
+      state: "unknown", sessionId: "legacy", companion: true,
+      autoCompact: { enabled: false, supported: false },
+    }).showAutoCompact).toBe(false);
+    expect(resolveSessionCacheVisibility(
+      { state: "unknown", sessionId: "new" }, { companionId: "roo" },
+    ).showAutoCompact).toBe(true);
 
     // 3. Ordinary thread + AGY: no cache section, no warmer controls, auto-compact enabled
     expect(

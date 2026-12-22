@@ -355,18 +355,6 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
           msg("composer meter usage tokens circle old ring prompt cache 컨텍스트 링 캐시"),
         ],
       },
-      {
-        id: "rubato-auto-compact-threshold",
-        title: msg("Auto-compact nudge threshold"),
-        to: "/settings/labs",
-        searchTerms: [msg("auto compact context threshold nudge 자동 압축 임계점 75%")],
-      },
-      {
-        id: "rubato-auto-compact-pre-expiry",
-        title: msg("Pre-expiry auto-compact minimum context"),
-        to: "/settings/labs",
-        searchTerms: [msg("auto compact cache expiry minimum tokens 자동 압축 캐시 식기전 250k")],
-      },
     ],
   },
   {
@@ -441,6 +429,24 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
         searchTerms: [
           "auto compact context window pre-expiry nudge 오토컴팩트 자동 압축 컨텍스트",
         ],
+      },
+      {
+        id: "rubato-auto-compact-enabled",
+        title: msg("Auto-compact by default"),
+        to: "/settings/threads",
+        searchTerms: ["auto compact default global on off 자동 압축 기본값"],
+      },
+      {
+        id: "rubato-auto-compact-threshold",
+        title: msg("Auto-compact nudge threshold"),
+        to: "/settings/threads",
+        searchTerms: [msg("auto compact context threshold nudge 자동 압축 임계점 90%")],
+      },
+      {
+        id: "rubato-auto-compact-pre-expiry",
+        title: msg("Pre-expiry auto-compact minimum context"),
+        to: "/settings/threads",
+        searchTerms: [msg("auto compact cache expiry minimum tokens 자동 압축 캐시 식기전 250k")],
       },
       {
         id: "rubato-companion",

@@ -286,6 +286,17 @@ export const cacheMoved = (event) => event?.type === 'agent_settled'
   || (event?.type === 'entry_appended' && event.entry?.kind === 'cache_warm');
 export { cacheFrom };
 
+/** Read both switches on the same attachment, even when warming is unsupported (AGY). */
+export async function readSessionCache(client, sessionId, companion = false) {
+  const value = await client.command({ type: 'get_cache_warming' });
+  const autoCompact = await client.command({ type: 'get_session_auto_compact' }).catch(() => undefined);
+  return {
+    ...value, sessionId,
+    ...(companion && value?.companion === undefined ? { companion: true } : {}),
+    ...(typeof autoCompact?.enabled === 'boolean' ? { autoCompact } : {}),
+  };
+}
+
 /** GET /rubato/session-state?threadId=… (RubatoServiceRoute.ts hands authenticated requests here). */
 export function createSessionStateService({ bridge, agySpeedDir = defaultAgySpeedStateDir() }) {
   return {

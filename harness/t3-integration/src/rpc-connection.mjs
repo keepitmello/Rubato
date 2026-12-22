@@ -4,7 +4,7 @@ import { controlCommandFor, rewriteSkillMentions } from './commands.mjs';
 import { applySelectionOptions, serviceTierPrompts } from './model-catalog-order.mjs';
 import { ROUTE_EFFORT_OPTION, piSelectionOptions } from './engine-route.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
-import { cacheFrom, cacheMoved } from './session-state.mjs';
+import { cacheFrom, cacheMoved, readSessionCache } from './session-state.mjs';
 import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, isVisibleCustomMessage, sessionMessageFrom, textOf } from './events.mjs';
 import { sameWords } from './backfill.mjs';
 import { isBookkeepingTool } from './activity.mjs';
@@ -277,21 +277,8 @@ export class RubatoRpcConnection {
     if (!this.fold || this.cacheRefresh) return;
     this.cacheRefresh = (async () => {
       try {
-        const value = await this.command({ type: 'get_cache_warming' });
-        const ac = await this.command({ type: 'get_session_auto_compact' }).catch(() => undefined);
-        const cache = cacheFrom({
-          ...value,
-          ...(this.companion && value?.companion === undefined ? { companion: true } : {}),
-          sessionId: this.sessionId,
-          ...(ac && typeof ac.enabled === 'boolean'
-            ? {
-                autoCompact: {
-                  enabled: ac.enabled,
-                  ...(typeof ac.supported === 'boolean' ? { supported: ac.supported } : {}),
-                },
-              }
-            : {}),
-        });
+        const cache = cacheFrom(await readSessionCache(this, this.sessionId, this.companion));
+        if (cache?.sessionId !== this.sessionId) return;
         this.fold?.setCache(cache);
         this.bridge.rememberWarmth?.(this.threadId, cache);
       } catch { /* an engine without the warmer leaves the ring as it was */ }
