@@ -82,6 +82,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   const menu = ref && thread && config ? roomModelMenu({
     providers: config.providers,
     instances: config.settings.providerInstances,
+    accountNames: config.settings.rubatoAccountNames,
     owner: thread.modelSelection.instanceId,
     applied: applied?.threadId === ref.threadId ? applied.selection : (companion?.activeModelSelection ?? null),
     busy: switching,

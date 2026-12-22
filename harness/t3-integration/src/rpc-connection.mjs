@@ -248,7 +248,7 @@ export class RubatoRpcConnection {
     // stands before what this attach brings (bridge backfillThread, backfill.mjs).
     await this.bridge.backfillThread?.(this.threadId, sessionId)?.catch?.((error) => this.log('backfill failed', error));
     // Segno's own conversation is a chat log (companion-thread.mjs).
-    this.companion = await this.bridge.companionSession?.(sessionId) === true;
+    this.companion = await this.bridge.companionSession?.(sessionId, { waitForMark: false }) === true;
     if (this.companion) this.notePushRoom(sessionId);
     await this.client.attach(sessionId);
     this.sessionId = sessionId;
@@ -475,7 +475,7 @@ export class RubatoRpcConnection {
           try {
             await client.attach(this.sessionId);
             // A no from before the restart may have come from an engine too busy to list.
-            if (!this.companion && await this.bridge.companionSession?.(this.sessionId) === true) {
+            if (!this.companion && await this.bridge.companionSession?.(this.sessionId, { waitForMark: false }) === true) {
               this.companion = true;
               this.notePushRoom(this.sessionId);
               this.companionStream.attached(false);

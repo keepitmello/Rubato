@@ -1,11 +1,13 @@
 import { expect, it } from "vite-plus/test";
 import type { ServerSettings } from "@t3tools/contracts";
+import { agyAccounts } from "./rubatoAgyAccounts.ts";
 import {
   AGY_CLI_ACCOUNT_LABEL,
   COMPANION_GEMINI_DEFAULT_MODEL,
   companionCreateBody,
   companionGeminiStart,
   companionModelAccounts,
+  signedOutCompanionAccounts,
 } from "./rubatoCompanionModelChoice.ts";
 
 const instanceId = "agy-account";
@@ -32,6 +34,20 @@ it("does not opt into a disabled account or fall back to a different model", () 
   expect(companionModelAccounts([provider], undefined)).toEqual([]);
   const accounts = companionModelAccounts([{ ...provider, models: [provider.models[0]!] }], settings);
   expect(companionGeminiStart(accounts)).toEqual({ instanceId, model: null });
+});
+
+it("hides a signed-out isolated login even with cached models and a warning snapshot", () => {
+  const id = "agy-rubato-lead-main";
+  const instance = { driver: "antigravity", environment: [
+    { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+    { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+  ] };
+  const instances = { [id]: instance } as unknown as ServerSettings["providerInstances"];
+  const snapshot = { ...provider, instanceId: id as never, status: "warning" as const, auth: { status: "unauthenticated" } };
+  expect(agyAccounts([[id, instance]], new Map([[id, snapshot]]))[0]?.state).toBe("signin");
+  expect(companionModelAccounts([snapshot], instances)).toEqual([]);
+  expect(signedOutCompanionAccounts([snapshot], instances)).toEqual(new Set([id, "main"]));
+  expect(companionModelAccounts([{ ...snapshot, auth: { status: "authenticated" } }], instances)).toHaveLength(1);
 });
 
 it("offers the agy CLI login once however many system prompts run on it, and each separate login on its own", () => {

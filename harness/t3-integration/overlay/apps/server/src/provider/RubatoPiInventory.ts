@@ -9,7 +9,7 @@
  * (bridge.mjs inventory: live ones, and ones in existing folders; ordinary temp runs stay out).
  *
  * It never starts a model turn and never owns Pi workers or conversation files. A thread the
- * person deleted or archived is not brought back. A session with no messages yet gets no thread
+ * person deleted or archived is not brought back. An ordinary idle session with no messages gets no thread
  * until it has one: an empty session is nothing to read, and 96 of them sat in the list.
  *
  * A session the engine is running (a lead Segno opened, a scheduled run) is imported as active,
@@ -78,8 +78,16 @@ export const engineRunning = (entry: Pick<PiSummary, "status">) =>
   entry.status === "running" || entry.status === "starting" || entry.status === "waiting";
 
 /** A stored session with no messages yet: the engine's list counts them (pi-server session-metadata.mjs). */
-export const emptySession = (entry: Pick<PiSummary, "status" | "messageCount" | "companionLead">) =>
-  entry.messageCount === 0 && entry.companionLead !== true && !engineRunning(entry);
+export const emptySession = (entry: Pick<PiSummary, "status" | "messageCount" | "companionLead" | "companion">) =>
+  entry.messageCount === 0 && !entry.companion && !entry.companionLead && !engineRunning(entry);
+
+/** A room must exist to repair its model, even before the first reply or the first catalog. */
+export function importedThreadModel(entry: Pick<PiSummary, "companion">, model: string | null | undefined) {
+  if (entry.companion && (!model?.trim() || model.startsWith("rubato-companion-acp-") || !model.includes("/"))) {
+    return "default";
+  }
+  return model;
+}
 
 /**
  * How long a new session may still lack the mark of a lead a companion opened. The engine reads it
@@ -245,10 +253,7 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     const route = bridge.engineModelSelection?.(entry) ?? null;
     const running = route === null && engineRunning(entry) ? yield* Effect.promise(() => bridge.runningModel(entry.sessionId)) : null;
     const engineModel = route?.model ?? running ?? lastModel ?? preferred?.slug;
-    // A companion's visible thread stays on the native adapter. ACP is an
-    // engine choice and its private provider slug is not a T3 catalog entry.
-    const model = entry.companion === true && engineModel?.startsWith("rubato-companion-acp-")
-      ? "default" : engineModel;
+    const model = importedThreadModel(entry, engineModel);
     if (!model) return;
     const modelSelection: ModelSelection = { instanceId: instance.instanceId as ProviderInstanceId, model,
       ...(route?.options.length ? { options: [...route.options] } : {}) };

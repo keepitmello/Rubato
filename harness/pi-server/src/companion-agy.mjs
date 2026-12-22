@@ -2,7 +2,7 @@ import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInst
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { accountHome } from '../../companion/home.mjs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -431,9 +431,19 @@ async function pruneStaleCompanionAgents(folder, keepFileName) {
   } catch { /* best-effort cleanup */ }
 }
 
+export function agyLaunch(command, args, platform = process.platform) {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(command)) return { command, args };
+  // Batch shims require cmd. Quote each argument and reject expansion and command syntax.
+  const parts = [command, ...args];
+  if (parts.some(value => /["%!?&|<>^\r\n]/.test(value))) throw new Error('Unsafe Windows AGY shim argument');
+  const line = parts.map(value => `"${value}"`).join(' ');
+  return { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'),
+    args: ['/d', '/v:off', '/s', '/c', `"${line}"`], verbatim: true };
+}
+
 export function t3StateDirOf(env = process.env) {
-  const home = env.HOME || homedir();
-  const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
+  const home = accountHome(env);
+  const state = env.RUBATO_T3_STATE_DIR || path.join(env.RUBATO_T3_HOME || env.T3CODE_HOME || env.RUBATO_GUI_T3_HOME || path.join(home, '.rubato', 't3-home'), 'userdata');
   return { home, state };
 }
 
@@ -919,7 +929,9 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
     const customArgs = ['--include-default-customizations=false'];
     const args = ['acp', '--sandbox', ...customArgs, ...profileArgs, '--agent', name];
     const startedAt = now();
-    const child = spawnProcess(account.command, args, { env, cwd, stdio: 'pipe' });
+    const launch = agyLaunch(account.command, args);
+    const child = spawnProcess(launch.command, launch.args, { env, cwd, stdio: 'pipe', windowsHide: true,
+      ...(launch.verbatim ? { windowsVerbatimArguments: true } : {}) });
     const resolvedSpeedStore = speedStore === undefined ? getDefaultSpeedStore() : speedStore;
     const speedTracker = resolvedSpeedStore
       ? createAgySpeedTracker({

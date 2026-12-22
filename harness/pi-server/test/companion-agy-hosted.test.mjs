@@ -4,9 +4,25 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createCompanion } from '../../companion/manage.mjs';
 import { serveProfile } from '../src/profile-server.mjs';
-import { loadHostedRuntime } from '../src/hosted-runtime.mjs';
+import { loadHostedRuntime, settleCompanionRetry } from '../src/hosted-runtime.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { HYDROGEN } from '../src/companion-agy.mjs';
+import { HYDROGEN, COMPANION_MODEL_ENTRY } from '../src/companion-agy.mjs';
+
+test('switch waits for cancelled retry to settle but never aborts an active turn', async () => {
+  const calls = [];
+  const session = { isStreaming: true, isRetrying: false,
+    abortRetry() { calls.push('abort'); },
+    async waitForIdle() { calls.push('wait'); await Promise.resolve(); this.isRetrying = false; } };
+  await assert.rejects(settleCompanionRetry(session), /finish/);
+  assert.deepEqual(calls, []);
+  session.isRetrying = true;
+  await assert.rejects(settleCompanionRetry(session), /finish/);
+  assert.deepEqual(calls, ['abort', 'wait']);
+  session.isRetrying = true;
+  session.waitForIdle = async () => { await Promise.resolve(); session.isStreaming = session.isRetrying = false; };
+  await settleCompanionRetry(session);
+  assert.equal(session.isStreaming, false);
+});
 
 const candidate = process.env.RUBATO_TEST_CANDIDATE;
 const liveBinary = process.env.RUBATO_TEST_AGY_BINARY;
@@ -166,6 +182,31 @@ async function forCommand() {
     observed = await waitForTurn(5);
     assert.equal(observed.model, otherModel);
     assert.match(observed.text, /Scheduled message in the same room\./);
+    const { sessionFile } = await client.command({ type: 'get_session_stats' });
+    await client.close(); await engine.close();
+    const entries = (await readFile(sessionFile, 'utf8')).trim().split('\n').map(JSON.parse);
+    entries.findLast(e => e.customType === COMPANION_MODEL_ENTRY).data = { model: 'broken' };
+    await writeFile(sessionFile, entries.map(e => JSON.stringify(e)).join('\n') + '\n');
+    await start();
+    await client.attach(sessionId);
+    assert.match((await client.command({ type: 'get_state' })).companionModelError, /could not be restored/);
+    await assert.rejects(client.command({ type: 'prompt', message: 'Must not run' }), /could not be restored/);
+    await assert.rejects(runtime.sessionLink.wake({ to: sessionId, what: 'schedule', text: 'Blocked' }), /could not be restored/);
+    await client.command({ type: 'set_companion_model', modelSelection: { instanceId, model: HYDROGEN } });
+    assert.equal((await client.command({ type: 'get_state' })).companionModelError, undefined);
+    await client.command({ type: 'prompt', message: 'Recovered' });
+    assert.equal((await waitForTurn(6)).model, HYDROGEN);
+    await client.detach();
+    const missing = createCompanion({ env, defaultsDir,
+      modelSelection: { instanceId: 'removed-account', model: HYDROGEN } });
+    const room = await client.create({ cwd: missing.home, companion: true, companionId: missing.id, title: 'Unavailable account' });
+    await client.attach(room.sessionId);
+    assert.match((await client.command({ type: 'get_state' })).companionModelError, /could not be restored/);
+    await client.command({ type: 'set_companion_model', modelSelection: { instanceId, model: HYDROGEN } });
+    await client.command({ type: 'set_model', provider: 'native', modelId: 'carrier' });
+    const repaired = await client.command({ type: 'get_state' });
+    assert.equal(repaired.companionModelError, undefined);
+    assert.equal(repaired.model.id, HYDROGEN, 'native reconnect must not replace the recovered ACP route');
   });
 
 test('a newly created Rubato room gets its first live Hydrogen turn through official ACP',

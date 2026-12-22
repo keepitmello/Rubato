@@ -9,6 +9,7 @@ import { shouldStripPath } from "../packaging/stage-rubato-bundle.mjs";
 
 test("onboarding status requires smoke evidence and a phone decision in addition to the original four steps", async () => {
   let segnoEnabled = false;
+  let sessionId = null;
   const service = createOnboardingService({
     env: { HOME: join(tmpdir(), 'rubato-no-user-fixture') },
     agySignedIn: () => false,
@@ -22,7 +23,7 @@ test("onboarding status requires smoke evidence and a phone decision in addition
       egoModel: "xai/grok-4.7",
     }),
     checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
-    getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled } }),
+    getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled }, sessionId }),
     enableCompanion: async () => { segnoEnabled = true; },
   });
 
@@ -33,7 +34,12 @@ test("onboarding status requires smoke evidence and a phone decision in addition
   assert.equal(before.steps.segno.done, false);
   assert.equal("memory" in before.steps, false);
 
-  const after = await service.handle("enable-segno");
+  const starting = await service.handle("enable-segno");
+  assert.equal(starting.steps.segno.enabled, true);
+  assert.equal(starting.steps.segno.done, false);
+  assert.equal(starting.completedCount, before.completedCount);
+  sessionId = "room";
+  const after = await service.handle("status");
   assert.equal(after.completedCount, 4);
   assert.equal(after.totalCount, 6);
   assert.equal(after.allDone, false);

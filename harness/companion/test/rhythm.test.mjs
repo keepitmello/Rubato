@@ -949,7 +949,7 @@ test('prompt: in every turn what Segno writes is monologue; only reply reaches t
 
 test('prompt: a work area gets one canonical file in memory/work/ split like Roo\'s, and the leads\' raw research sits in notes/<area>/ as topic-MMDD, unwalked by the dream (Segno session 01a154ba, relaying the user; Roo ~/.claude/roo-channel memory/work, notes/<area>)', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /조사를 맡기면 원본을 어디 써 올지도 내 집 절대 경로로 줘: `notes\/<영역>\/주제-MMDD\.md`/);
+  assert.match(companion, /조사를 맡기면 긴 원본을 써 올 내 집 절대 경로\(`notes\/<영역>\/주제-MMDD\.md`\)를 주고/);
   assert.match(productSkill('companion-rhythm'), /\| 일 정본 \| `memory\/work\/<영역>\.md` \|/);
   assert.match(productSkill('companion-records'), /- \*\*일 정본 \(`memory\/work\/<영역>\.md`\)\*\*: .*다른 정본처럼 `## 지금`과 `## 이야기`로 나눠\..*15KB 안쪽이고, 지난 경위는 `## 이야기`로 내려\. 리드가 해 온 조사 원본은 `notes\/<영역>\/주제-MMDD\.md`에 그대로 쌓고, 낡은 건 `notes\/<영역>\/archive\/`로\. 거기서 나온 결론이나 사용자 결정은 그날 `## 지금`으로 올려\./);
   assert.match(readFileSync(path.join(defaultsDir, 'recall.pi.md'), 'utf8'), /영역 폴더\(`notes\/<영역>\/`\)는 리드가 해 온 원본이라 필요할 때만/);

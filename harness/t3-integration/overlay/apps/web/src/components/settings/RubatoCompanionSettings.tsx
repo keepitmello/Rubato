@@ -32,7 +32,9 @@ import {
 } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { companionModelAccounts, companionGeminiStart } from "@t3tools/shared/rubatoCompanionModelChoice";
+import {
+  companionModelAccounts, companionGeminiStart, isCompanionEngineModel, signedOutCompanionAccounts,
+} from "@t3tools/shared/rubatoCompanionModelChoice";
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
 
 import { cn } from "../../lib/utils";
@@ -40,6 +42,7 @@ import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
 import { requestConfirmDialog } from "../../confirmDialog";
 import {
   acceptCompanionStatus,
+  companionModelSelectionForUi,
   createCompanion,
   deleteCompanion,
   rubatoCompanion,
@@ -653,7 +656,6 @@ const COMPANION_AGY_EFFORT_LABELS: Record<string, string> = {
   high: "High",
   xhigh: "Extra High",
 };
-const AGY_EFFORT_PATTERN = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
 
 function CompanionModelSection({
   companion,
@@ -667,6 +669,7 @@ function CompanionModelSection({
   const providers = useAtomValue(primaryServerProvidersAtom);
   const settings = useAtomValue(primaryServerSettingsAtom);
   const [switching, setSwitching] = useState(false);
+  const ko = useLanguage() === "ko";
 
   const rubatoEngine = (providers ?? []).find(
     (provider) =>
@@ -675,20 +678,19 @@ function CompanionModelSection({
       provider.installed !== false &&
       provider.availability !== "unavailable",
   );
-  const rubatoModels = (rubatoEngine?.models ?? []).filter(
-    (model) => model.slug.includes("/") && !model.slug.startsWith("rubato-companion-acp"),
-  );
-  const geminiAccounts = companionModelAccounts(providers ?? [], settings?.providerInstances);
+  const signedOut = signedOutCompanionAccounts(providers ?? [], settings?.providerInstances, settings?.rubatoAccountNames);
+  const rubatoModels = (rubatoEngine?.models ?? []).filter((model) => isCompanionEngineModel(model.slug, signedOut));
+  const geminiAccounts = companionModelAccounts(providers ?? [], settings?.providerInstances, signedOut);
 
-  const active = companion.activeModelSelection ?? null;
-  const activeEffortMatch = active?.model ? AGY_EFFORT_PATTERN.exec(active.model) : null;
-  const activeBaseModel = activeEffortMatch ? activeEffortMatch[1]! : (active?.model ?? "");
-  const activeEffort = activeEffortMatch ? activeEffortMatch[2]! : "medium";
+  const active = companionModelSelectionForUi(companion.activeModelSelection);
+  const activeBaseModel = active?.model ?? "";
+  const effortValue = active?.options?.[0]?.value;
+  const activeEffort = typeof effortValue === "string" ? effortValue : "medium";
   const activeValue = active ? `${active.instanceId}\u0000${activeBaseModel}` : "";
   const isActiveGemini = Boolean(
-    active && geminiAccounts.some((account) => account.instanceId === active.instanceId),
+    active && (active.model.startsWith("agy/") || geminiAccounts.some((account) => account.instanceId === active.instanceId)),
   );
-  const companionAgyEfforts = COMPANION_AGY_XHIGH_MODELS.has(activeBaseModel)
+  const companionAgyEfforts = COMPANION_AGY_XHIGH_MODELS.has(activeBaseModel.split("/").at(-1)!)
     ? COMPANION_AGY_XHIGH_EFFORTS
     : COMPANION_AGY_EFFORTS;
 
@@ -697,7 +699,7 @@ function CompanionModelSection({
     setSwitching(true);
     try {
       const selection = effort
-        ? { instanceId, model, options: [{ id: "thought_level", value: effort }] }
+        ? { instanceId, model, options: [{ id: model.startsWith("agy/") ? "reasoningEffort" : "thought_level", value: effort }] }
         : { instanceId, model };
       await switchCompanionModelWithPrompt(environmentId, threadId, selection);
     } catch (cause) {
@@ -707,7 +709,14 @@ function CompanionModelSection({
     }
   };
 
-  const disabled = switching || environmentId === null || threadId === null;
+  const unavailable = threadId === null
+    ? companion.settings.enabled
+      ? (ko ? "대화방이 열리면 모델을 선택할 수 있어요." : "You can choose a model once the room opens.")
+      : (ko ? "모델을 선택하려면 먼저 컴패니언을 켜세요." : "Turn on the companion to choose a model.")
+    : !rubatoModels.length && !geminiAccounts.length
+      ? (ko ? "모델이 없어요. 계정 연결을 확인하세요." : "No models are available. Check your provider connection.")
+      : null;
+  const disabled = switching || environmentId === null || unavailable !== null;
   const activeModelLabel = (() => {
     if (!active) return null;
     if (rubatoEngine && active.instanceId === rubatoEngine.instanceId) {
@@ -727,7 +736,7 @@ function CompanionModelSection({
     <Section
       id="rubato-companion-model"
       title="Model"
-      footer="Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."
+      footer={unavailable ?? "Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."}
     >
       <Row
         title="Conversation model"
@@ -741,7 +750,7 @@ function CompanionModelSection({
               if (sep < 1) return;
               const instanceId = raw.slice(0, sep);
               const model = raw.slice(sep + 1);
-              const gemini = geminiAccounts.some((account) => account.instanceId === instanceId);
+              const gemini = model.startsWith("agy/") || geminiAccounts.some((account) => account.instanceId === instanceId);
               void switchTo(instanceId, model, gemini ? (isActiveGemini ? activeEffort : "medium") : undefined);
             }}
           >

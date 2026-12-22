@@ -79,6 +79,21 @@ const actions = (items: ReadonlyArray<AppBarMenuItem>): Array<Extract<AppBarMenu
   items.flatMap((item) => ("items" in item ? actions(item.items) : [item]));
 
 describe("roomModelMenu", () => {
+  it("does not offer a signed-out account again through the engine catalog", () => {
+    const lead = { driver: "antigravity", environment: [
+      { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
+      { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+    ] };
+    expect(menu({
+      instances: { [work.instanceId]: lead } as unknown as RoomModelMenuInput["instances"],
+      accountNames: { [work.instanceId]: "Studio" },
+      providers: [
+        { ...work, auth: { status: "unauthenticated" } },
+        { ...rubato, models: [work.instanceId, "studio"].map(alias => ({ slug: `agy/${alias}/gemini-4-neon`, name: "Neon" })) },
+      ],
+    })).toBeNull();
+  });
+
   it("offers the room's own engine by sub-provider, then each local agy account's Gemini models", () => {
     const result = menu();
     expect(result?.title).toBe("Model");

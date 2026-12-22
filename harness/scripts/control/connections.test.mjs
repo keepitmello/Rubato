@@ -42,6 +42,8 @@ test('lifecycle and companion-scoped settings use the registry and its validator
   const { companionId } = await companions.change(ctx, 'create', { modelSelection });
   const { choices, values } = await companions.show(ctx, { companionId });
   assert.deepEqual(values[0].modelSelection, modelSelection);
+  assert.ok(Array.isArray(choices.models));
+  assert.match(choices.instanceId, /provider\/model.*Antigravity account/);
   assert.equal(values[0].settings.enabled, true);
   const patch = { heartbeat: { everyMinutes: choices.heartbeatEveryMinutes.at(-1) }, call: { effort: choices.callEffort.at(-1) } };
   await companions.change(ctx, 'settings', { companionId, patch });

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { AGY_CONTEXT_WINDOW } from '../../rubato-pi/src/context-budget.mjs';
 import { SOURCE as CONTEXT_NOTES_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import {
-  acpModelSelection,
+  agyLaunch, t3StateDirOf, acpModelSelection,
   createCompanionAgyProvider,
   FRESH_COMPANION_WINDOW_SOURCE,
   HYDROGEN,
@@ -21,6 +21,15 @@ import {
   toAcpMediaBlock,
 } from '../src/companion-agy.mjs';
 import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../src/scheduled-agy.mjs';
+
+test('AGY state follows the profile and explicit desktop home; Windows batch args stay quoted', () => {
+  const env = { USERPROFILE: tmpdir(), RUBATO_GUI_T3_HOME: '/custom' };
+  assert.deepEqual(t3StateDirOf(env), { home: tmpdir(), state: path.join('/custom', 'userdata') });
+  const shim = 'C:/Program Files/agy.cmd';
+  assert.deepEqual(agyLaunch(shim, ['acp'], 'linux'), { command: shim, args: ['acp'] });
+  assert.equal(agyLaunch(shim, ['acp', 'a b'], 'win32').args.at(-1), `""${shim}" "acp" "a b""`);
+  assert.throws(() => agyLaunch('agy.BAT', ['%PATH%'], 'win32'), /Unsafe/);
+});
 
 test('main and default execute the first catalog primary, including isolated default and duplicate labels', async t => {
   const state = await mkdtemp(path.join(tmpdir(), 'rb-agy-primary-'));
@@ -192,6 +201,7 @@ for await (const l of createInterface({ input: process.stdin })) {
   const options = { account, cwd, systemPrompt: 'fixture', prompt: [{ type: 'text', text: 'Hi' }],
     mcp: { name: 'rubato_companion' }, onUpdate: update => updates.push(update.content.text),
     spawnProcess(command, args, options) {
+      assert.equal(options.windowsHide, true);
       assert.equal(command, account.command);
       assert.ok(args.includes('--sandbox'));
       assert.ok(args.includes('--include-default-customizations=false'));

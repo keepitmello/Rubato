@@ -38,6 +38,17 @@ import {
 import { scheduledAgy } from '../src/scheduled-agy.mjs';
 import { installModelGuideRuntime, MODEL_GUIDE_REFRESH_BLOCK } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
 
+test('scheduled, ordinary and companion AGY accept the same custom Gemini slugs as discovery', () => {
+  for (const model of ['gemini-3.8-flash', 'gemini-2.5-pro', 'gemini-helium']) {
+    const selection = scheduledAgy(`agy/work/${model}`);
+    assert.equal(selection.model, model);
+    assert.equal(scheduledAgy(`rubato-agy-cli/work/${model}`).model, model);
+    assert.deepEqual(parseOrdinaryAgyModel('agy', `work/${model}`).selection, selection);
+    assert.deepEqual(normalizeCompanionAgySelection({ instanceId: 'rubato', model: `agy/work/${model}` }), selection);
+  }
+  assert.throws(() => scheduledAgy('agy/work/gemini-foo'), /Invalid/);
+});
+
 function makeSessionManager(id = 'ordinary-session') {
   let sessionId = id;
   const entries = [];

@@ -2,7 +2,7 @@
 // Private names, paths and extension settings belong in the user's registry, never this bundle.
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
+import { accountHome } from './home.mjs';
 import path from 'node:path';
 
 export const DEFAULT_COMPANION_ID = 'segno';
@@ -65,13 +65,13 @@ function validateCall(call, ports) {
 }
 
 export function registryPath(env = process.env) {
-  return env.RUBATO_COMPANIONS_FILE || path.join(env.HOME || homedir(), '.rubato', 'companions.json');
+  return env.RUBATO_COMPANIONS_FILE || path.join(accountHome(env), '.rubato', 'companions.json');
 }
 
 export function listCompanions(env = process.env) {
   // `aliases`: other names people call it by, so a lead's session_list finds its conversation by them.
   const builtin = { id: DEFAULT_COMPANION_ID, title: 'Segno', aliases: ['세뇨'],
-    home: path.resolve(env.RUBATO_DEFAULT_COMPANION_HOME || env.RUBATO_COMPANION_HOME || path.join(env.HOME || homedir(), '.rubato', 'companion')),
+    home: path.resolve(env.RUBATO_DEFAULT_COMPANION_HOME || env.RUBATO_COMPANION_HOME || path.join(accountHome(env), '.rubato', 'companion')),
     memoryAgent: 'segno', telegram: false };
   let data;
   try { data = JSON.parse(readFileSync(registryPath(env), 'utf8')); }

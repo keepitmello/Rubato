@@ -467,7 +467,7 @@ export function acceptCompanionStatus(status: CompanionStatus): void {
   publish({ ...view, companions, ...(id === selectedCompanionId ?
     { status: companions.find(item => item.id === id) ?? status,
       threadId: status.sessionId === view.status?.sessionId ? view.threadId : null } : {}) });
-  void refresh(lastEnvironment);
+  refreshAfterCompanionChange(lastEnvironment);
 }
 
 /** A choice changes only what the person is viewing, never another companion's settings. */
@@ -491,6 +491,14 @@ function titled(status: { readonly title?: string | null }): { title: string; na
 
 let lastEnvironment: EnvironmentId | null = null;
 let refreshing: Promise<void> | null = null;
+let settingsRevision = 0;
+
+/** An earlier poll (often started by selecting a rail item) still holds the pre-save settings. */
+export function refreshAfterCompanionChange(env: EnvironmentId | null): void {
+  settingsRevision++;
+  refreshing = null;
+  void refresh(env);
+}
 // A conversation's thread, once the app shows it; a session the app has not picked up is asked again.
 const threadOfSession = new Map<string, string>();
 async function threadsOf(env: EnvironmentId, sessionIds: readonly string[]): Promise<string[]> {
@@ -505,9 +513,11 @@ async function threadsOf(env: EnvironmentId, sessionIds: readonly string[]): Pro
 }
 function refresh(env: EnvironmentId | null): Promise<void> {
   if (env === null) return Promise.resolve();
+  const revision = settingsRevision;
   refreshing ??= (async () => {
     try {
       const { companions: statuses } = await rubatoCompanion.companions(env);
+      if (revision !== settingsRevision) return;
       const companions = await Promise.all(statuses.map(async status => {
         const previous = view.companions.find(item => item.id === status.id);
         const known = status.sessionId !== null && status.sessionId === previous?.sessionId ? previous.threadId : null;
@@ -521,13 +531,14 @@ function refresh(env: EnvironmentId | null): Promise<void> {
           : previous?.conversationThreadIds ?? [];
         return { ...status, ...titled(status), threadId, conversationThreadIds };
       }));
+      if (revision !== settingsRevision) return;
       const selected = companions.find(item => item.id === selectedCompanionId) ?? companions[0];
       if (selected) selectedCompanionId = selected.id;
       publish({ status: selected ?? null, threadId: selected?.threadId ?? null, selectedId: selectedCompanionId, companions });
     } catch {
       // No companion route on this server: nothing shows.
     } finally {
-      refreshing = null;
+      if (revision === settingsRevision) refreshing = null;
     }
   })();
   return refreshing;

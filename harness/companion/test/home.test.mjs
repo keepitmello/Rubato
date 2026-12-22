@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  SEGNO_MEMORY_AGENT, WAKE_WISH_CAP_MS, canonManifestPath, clearWakeWish, companionHomeFor, ensureSegnoHome,
+  SEGNO_MEMORY_AGENT, WAKE_WISH_CAP_MS, canonManifestPath, clearWakeWish, accountHome, companionHomeFor, ensureSegnoHome,
   isReadOnlyCanonPath, memoryAgentOf, readCanonManifest, readNote, readRecord, readWakeWish, record,
   searchCanonManifest, searchCanonManifestAsync, searchSegnoMemory, searchSegnoMemoryAsync, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
 } from '../home.mjs';
+import { registryPath } from '../registry.mjs';
 import { companionHome } from '../companion.mjs';
 
 function sandbox(t) {
@@ -33,6 +34,17 @@ test("Segno's home has its notes and its two records, and its folder points at i
   writeFileSync(paths.projectConfig, '{ "memory": { "agent": "mine" } }\n');
   assert.equal(ensureSegnoHome(env).config, 'existing');
   assert.equal(memoryAgentOf(env), 'mine');
+});
+
+test('Windows ignores an MSYS HOME but accepts native overrides; POSIX keeps HOME', () => {
+  const env = { USERPROFILE: 'C:/Users/me', HOME: '/c/Users/other' };
+  assert.equal(accountHome(env, 'win32'), env.USERPROFILE);
+  assert.equal(accountHome(env, 'linux'), env.HOME);
+  for (const HOME of ['D:/custom', 'D:\\custom', '\\\\server\\share'])
+    assert.equal(accountHome({ ...env, HOME }, 'win32'), HOME);
+  const profile = { USERPROFILE: tmpdir() };
+  assert.equal(registryPath(profile), path.join(tmpdir(), '.rubato', 'companions.json'));
+  assert.equal(companionHome(profile), path.join(tmpdir(), '.rubato', 'companion'));
 });
 
 test('the home rule here and companion.mjs name the same folder', (t) => {
