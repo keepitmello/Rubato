@@ -5,9 +5,13 @@
 // to a few hundred turns its marks touch and the pointer can no longer pick one. The thread draws
 // Rubato's rail in its place (overlay RubatoTimelineRail.tsx): marks keep their spacing, the rail
 // scrolls past its height and follows the reader, and a new day starts with the day's name. The
-// thread hands the rail each turn's time from its user message. A companion's room draws the same
-// rail on its own (RubatoSegnoChat.tsx), so T3's TimelineMinimap stays only as code nothing renders.
+// thread hands the rail each turn's time from its user message. Companion rooms have their own
+// day-at-a-time rail and search only the messages actually shown as bubbles.
 export const timelineRailOverlays = [
+  'apps/web/src/components/chat/RubatoRoomFind.tsx',
+  'apps/web/src/components/chat/RubatoRoomRail.tsx',
+  'apps/web/src/components/chat/RubatoRoomRail.css',
+  'apps/web/src/components/chat/RubatoRoomRail.browser.test.tsx',
   'apps/web/src/components/chat/RubatoTimelineRows.tsx',
   'apps/web/src/components/chat/RubatoTimeline.browser.test.tsx',
   'apps/web/src/components/chat/rubatoTimelineTestHarness.tsx',
@@ -19,6 +23,35 @@ export const timelineRailOverlays = [
 ];
 
 export const timelineRailEdits = {
+  'apps/web/src/components/ChatView.tsx': [
+    ['      gaps: historyGaps,\n      onLoadEarlier: (throughEntryId, runId) => {\n',
+      '      gaps: historyGaps,\n'
+      + '      onLoadRecent: (throughEntryId: string) => {\n'
+      + '        void loadEarlierThreadHistory({\n'
+      + '          environmentId: routeThreadDetailRef.environmentId,\n'
+      + '          input: { threadId: routeThreadDetailRef.threadId, throughEntryId },\n'
+      + '        });\n'
+      + '      },\n'
+      + '      onLoadEarlier: (throughEntryId, runId) => {\n', 'replace'],
+    // Keep the shared find store and keyboard shortcuts. The companion room supplies its own
+    // full-history results instead of also searching work, tools and hidden reasoning.
+    ['  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;\n',
+      '  const threadFindEnabled = isServerThread && (rubatoCompanionOverlay || serverConfig?.threadFind === true);\n', 'replace'],
+    ['        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)\n',
+      '        if (!threadFindEnabled || activeThreadKey === null)\n', 'replace'],
+    ['              enabled: threadFindEnabled,\n',
+      '              enabled: threadFindEnabled && !rubatoCompanionOverlay,\n', 'replace'],
+  ],
+  'apps/web/src/components/chat/ChatHeader.tsx': [
+    ['        rightPanelOpen ? "pr-10" : "pr-24",\n',
+      '        isCompanionThread(activeThreadId) ? "pr-0" : rightPanelOpen ? "pr-10" : "pr-24",\n', 'replace'],
+    ['import { cn } from "~/lib/utils";\n',
+      'import { RubatoRoomSearchButton } from "./RubatoRoomFind";\n'],
+    ['      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}\n',
+      '      {isCompanionThread(activeThreadId) && onFindInThread ? (\n'
+      + '        <RubatoRoomSearchButton onClick={() => onFindInThread(activeThreadRef)} />\n'
+      + '      ) : null}\n'],
+  ],
   'apps/web/src/components/chat/MessagesTimeline.tsx': [
     ['import { TimelineMinimap } from "./TimelineMinimap";\n',
       'import { RubatoTimelineRail } from "./RubatoTimelineRail";\n'

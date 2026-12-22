@@ -21,6 +21,7 @@ import path from 'node:path';
 import { readSettings, readState } from '../companion.mjs';
 import { accountHome, companionHomeFor } from '../home.mjs';
 import { defaultDreamModels } from '../providers.mjs';
+import { queueOvernightTimeline } from '../timeline.mjs';
 import { companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
 import { runDocsDream } from './docs.mjs';
 import { runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
@@ -98,7 +99,7 @@ export async function dreamNight({ env, runMemory, runDocs }) {
 }
 
 /**
- * The loop, apart from the engine so tests can drive it: `isBusy()` answers whether Segno is in a
+ * The loop, apart from the engine so tests can drive it: `isBusy(sessionId)` answers whether Segno is in a
  * turn, `run()` starts one dream. Returns `{ check, close }`; `check()` is one pass.
  */
 export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now, pollMs = POLL_MS, onError = () => {}, log = () => {} }) {
@@ -116,12 +117,15 @@ export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now,
       const recovered = recoverCrashedDreams({ env, now });
       if (recovered.length) log('dream recovered crashed runs', { runIds: recovered.map((r) => r.runId) });
     } catch (error) { onError(error); }
-    const enabled = readSettings(env).enabled && Boolean(readState(env).sessionId);
+    const sessionId = readSettings(env).enabled ? readState(env).sessionId : undefined;
+    const enabled = Boolean(sessionId);
     // Cheap gates first; the engine is asked about Segno only when the clock says the dream is due.
     const first = dreamDue({ at, state: readDreamState(env), enabled, busy: false });
     if (!first.due) return first;
-    const verdict = dreamDue({ at, state: readDreamState(env), enabled, busy: await isBusy() });
+    const verdict = dreamDue({ at, state: readDreamState(env), enabled, busy: await isBusy(sessionId) });
     if (!verdict.due) return verdict;
+    // The desktop owns the timeline. Never wait on its queue or wake the companion.
+    void queueOvernightTimeline(env, sessionId);
     log('dream start');
     running = run().then((record) => { log('dream end', { status: record?.status, runId: record?.runId }); return record; })
       .catch((error) => { onError(error); return { status: 'failed', reason: String(error?.message ?? error) }; })
@@ -142,8 +146,7 @@ export async function start(ctx) {
     import(pathToFileURL(path.join(repoRoot, 'packages', 'rubato-runtime', 'src', 'dream', 'child-env.ts')).href),
     import(pathToFileURL(path.join(repoRoot, 'packages', 'model-core', 'src', 'product-model-catalog.mjs')).href),
   ]);
-  async function isBusy() {
-    const { sessionId } = readState(env);
+  async function isBusy(sessionId) {
     const client = await ctx.connect();
     try {
       const row = (await client.list()).find((item) => item.sessionId === sessionId);

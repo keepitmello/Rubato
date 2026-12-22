@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vite-plus/test";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { CompanionTimelineTick } from "@t3tools/shared/rubatoCompanionTimeline";
+import type { FlatList } from "react-native";
+import type { SharedValue } from "react-native-reanimated";
+import { RoomFind, RoomRail } from "./RoomTimeline";
+import { roomItems, type RoomItem } from "./roomModel";
+import { useRoomJump, useRoomTimeline, type RoomTimeline } from "./useRoomTimeline";
+
+const request = vi.hoisted(() => vi.fn());
+vi.mock("./rubatoHttp", () => ({ postRubato: request }));
+const pan = vi.hoisted(() => ({ runOnJS: vi.fn().mockReturnThis(), activeOffsetY: vi.fn().mockReturnThis(),
+  failOffsetX: vi.fn().mockReturnThis(), onStart: vi.fn().mockReturnThis(), onUpdate: vi.fn().mockReturnThis(),
+  onEnd: vi.fn().mockReturnThis(), onFinalize: vi.fn().mockReturnThis() }));
+vi.mock("react-native-gesture-handler", () => ({
+  Gesture: { Pan: () => pan, Race: vi.fn(), Tap: () => ({ maxDeltaX: vi.fn().mockReturnThis(),
+    maxDeltaY: vi.fn().mockReturnThis(), runOnJS: vi.fn().mockReturnThis(), onEnd: vi.fn() }) },
+  GestureDetector: ({ children }: { children: ReactNode }) => <div data-ticks="">{children}</div>,
+}));
+vi.mock("react-native-reanimated", () => ({
+  FadeInDown: { duration: vi.fn() }, FadeInUp: { duration: vi.fn() }, useAnimatedStyle: vi.fn(),
+  default: { View: ({ children, onLayout }: { children: ReactNode; onLayout?: (event: unknown) => void }) =>
+    <div data-rail={onLayout ? "" : undefined} onClick={() => onLayout?.({ nativeEvent: { layout: { height: 480 } } })}>{children}</div> },
+}));
+vi.mock("react-native", () => ({
+  View: ({ children, style }: { children: ReactNode; style?: object }) => <div style={style}>{children}</div>, TextInput: () => <input />,
+  Pressable: ({ children, onPress, accessibilityLabel }: { children: ReactNode; onPress: () => void; accessibilityLabel: string }) =>
+    <button aria-label={accessibilityLabel} onClick={onPress}>{children}</button>,
+}));
+vi.mock("../../components/ui/GlassSurface", () => ({ GlassSurface: ({ children }: { children: ReactNode }) => <aside>{children}</aside> }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({ useAppearancePreferences: () => ({ themeId: "ocean", themeAppearance: "light" }) }));
+vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({ "--color-update-foreground": "Highlight", "--color-foreground-muted": "GrayText" }) }));
+vi.mock("./copy", () => ({ phoneLocale: () => "ko", dateFormat: () => new Intl.DateTimeFormat("ko"),
+  copy: { myDay: "내 일과", previousDay: "이전 날", previousHit: "이전 결과", nextHit: "다음 결과", closeSearch: "검색 닫기" } }));
+vi.mock("@tabler/icons-react-native/IconSearch", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconSparkles", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconUser", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconChevronUp", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconChevronDown", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconX", () => ({ default: () => null }));
+
+it("loads a search hit outside the three-day window and scrolls only after its bubble arrives", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  const all = Array.from({ length: 4 }, (_, i) => ({
+    id: `id:${i}`, role: "user" as const, createdAt: `2026-01-0${i + 1}T12:00:00Z`,
+    text: i === 0 ? "점심 회의" : "정동진", streaming: false,
+  }));
+  const days = all.map(({ createdAt, id }) => ({ dayKey: createdAt.slice(0, 10), firstAt: createdAt, firstEntryId: id }));
+  const old = { ...all[0], dayKey: days[0]!.dayKey, messageId: all[0]!.id, entryId: all[0]!.id };
+  request.mockImplementation(async (_env, _route, _action, input) => ({
+    days, dayKey: input.dayKey ?? days.at(-1)!.dayKey, ticks: [], matches: input.query ? [old] : [],
+  }));
+  const loadThrough = vi.fn(async () => true);
+  const scrollToIndex = vi.fn();
+  const list = { current: { scrollToIndex } as unknown as FlatList<RoomItem> };
+  let timeline!: RoomTimeline;
+  function Room({ loaded }: { loaded: boolean }) {
+    const messages = loaded ? all : all.slice(1);
+    timeline = useRoomTimeline({ environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("companion-test"),
+      visible: true, pages: 1, messages, hasEarlier: !loaded, loading: false, loadThrough });
+    useRoomJump(timeline, roomItems(messages, []).reverse(), list, 100, 60);
+    return null;
+  }
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await act(async () => root.render(<Room loaded={false} />));
+    await advance(1);
+    expect(timeline.firstAt).toBe(Date.parse(all[1]!.createdAt));
+    expect(loadThrough).not.toHaveBeenCalled();
+    await act(async () => timeline.changeText("회의"));
+    await advance(200);
+    expect(loadThrough.mock.calls).toEqual([[old.entryId]]);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    await act(async () => root.render(<Room loaded />));
+    await advance(100);
+    const rows = roomItems(all, []).reverse();
+    expect(scrollToIndex).toHaveBeenCalledWith(expect.objectContaining({
+      index: rows.findIndex(row => row.id === old.messageId), viewPosition: 0.5,
+    }));
+    expect(timeline.hitIds.has(old.messageId)).toBe(true);
+    await act(async () => timeline.flip(days[2]!.dayKey, false));
+    expect(timeline.destination?.entryId).toBe(all[2]!.id);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("leaves horizontal swipes alone, previews on vertical drag only, and distinguishes day arrows from search badges", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const createdAt = "2026-01-03T12:00:00Z";
+  const ticks: CompanionTimelineTick[] = Array.from({ length: 24 }, (_, i) => ({ entryId: String(i), messageId: String(i),
+    role: "user", createdAt, preview: `tick ${i}`, ...(i < 2 ? { event: { id: String(i), title: "점심 회의", summary: "",
+      kind: i === 0 ? "user" : "companion", startedAt: createdAt, updatedAt: createdAt } } : {}) }));
+  const days = [1, 2, 3].map(n => ({ dayKey: `2026-01-0${n}`, matchCount: n === 1 ? 2 : 0 }));
+  const flip = vi.fn(), jump = vi.fn(), close = vi.fn(), step = vi.fn();
+  const render = (query: string) => {
+    const timeline = { index: { dayKey: days[2]!.dayKey, days, ticks }, matches: query ? [ticks[7]] : [], active: 0,
+      selection: "7", query, text: query, flip, jump, step, changeText: vi.fn() } as unknown as RoomTimeline;
+    root.render(<><RoomRail timeline={timeline} title="세뇨" top={120} bottom={80} reveal={{ value: 0 } as SharedValue<number>}>
+      <div /></RoomRail>{query && <RoomFind timeline={timeline} top={120} close={close} />}</>);
+  };
+  const click = (selector: string) => act(() => host.querySelector<HTMLElement>(selector)!.click());
+  const slots = () => host.querySelector("[data-ticks] > div")!.children;
+  try {
+    await act(async () => render(""));
+    await click("[data-rail]");
+    expect(pan.failOffsetX).toHaveBeenCalledWith([-5, 2]);
+    expect(pan.activeOffsetY).toHaveBeenCalledWith([-5, 5]);
+    expect(host.querySelector("aside")).toBeNull();
+    expect(slots()).toHaveLength(24);
+    expect(slots()[1]!.children).toHaveLength(2);
+    await act(async () => { pan.onStart.mock.lastCall![0]({ y: 1, absoluteY: 300 }); });
+    expect(host.textContent).toContain("내 일과");
+    expect(host.textContent).toContain("점심 회의");
+    await act(async () => { pan.onEnd.mock.lastCall![0]({ y: 17 }, true); pan.onFinalize.mock.lastCall![0](); });
+    expect(jump).toHaveBeenCalledWith(expect.objectContaining({ entryId: "2" }), false);
+    expect(host.querySelector("aside")).toBeNull();
+    await act(async () => render("회의"));
+    expect(slots()[1]!.children).toHaveLength(1);
+    expect((slots()[1]!.firstChild as HTMLElement).style.width).toBe("8px");
+    expect((slots()[7]!.firstChild as HTMLElement).style.width).toBe("18px");
+    await click('[aria-label="이전 날"]');
+    expect(flip).toHaveBeenLastCalledWith(days[1]!.dayKey, false);
+    await click('[aria-label$="· 2"]');
+    expect(flip).toHaveBeenLastCalledWith(days[0]!.dayKey, true);
+    expect(host.querySelector("aside")?.textContent).toContain("1 / 1");
+    await click('[aria-label="다음 결과"]');
+    expect(step).toHaveBeenCalledWith(1);
+    await click('[aria-label="검색 닫기"]');
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

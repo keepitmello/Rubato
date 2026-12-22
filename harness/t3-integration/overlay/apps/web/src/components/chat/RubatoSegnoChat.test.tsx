@@ -100,10 +100,10 @@ function scrollTo(scroller: HTMLElement, top: number) {
   });
 }
 
-it("draws the timeline with one mark per turn, and shows Scroll to end only away from the end", () => {
+it("can scrub both sides' bubbles before the index arrives and shows Scroll to end only away from the end", () => {
   act(() => root.render(<RubatoSegnoChat entries={entries} working={false} cwd={undefined} bottomInset={80} threadId="segno-thread" />));
-  expect(host.querySelector("[data-testid='timeline-minimap']")).not.toBeNull();
-  expect([...host.querySelectorAll("[data-rubato-segno-mark]")].map((row) => row.getAttribute("data-rubato-segno-mark"))).toEqual(["a", "c"]);
+  expect(host.querySelector("[data-testid='timeline-minimap']")).toBeNull();
+  expect([...host.querySelectorAll("[data-room-tick]")].map((row) => row.getAttribute("data-room-tick"))).toEqual(["a", "b", "c", "d"]);
 
   const scroller = host.querySelector<HTMLElement>("[data-rubato-segno-scroller]")!;
   scrollTo(scroller, 200);
@@ -273,25 +273,25 @@ it("draws the latest three days under their names, one more near the top, and ba
     ({ kind: "message", id, createdAt: when, message: { id, role, text: id, createdAt: when, streaming: false } }) as unknown as TimelineEntry;
   const week = [5, 6, 7, 8, 9].flatMap((date) => [said(`q${date}`, "user", at(date, 9)), said(`a${date}`, "assistant", at(date, 10))]);
   act(() => root.render(<RubatoSegnoChat entries={week} working={false} cwd={undefined} bottomInset={80} threadId="segno-thread" />));
-  const drawn = () => [...host.querySelectorAll("[data-rubato-segno-mark]")].map((row) => row.getAttribute("data-rubato-segno-mark"));
+  const drawn = () => [...host.querySelectorAll('[data-side="me"][data-timeline-row-id]')].map((row) => row.getAttribute("data-timeline-row-id"));
   expect(drawn()).toEqual(["q7", "q8", "q9"]);
   expect([...host.querySelectorAll("[data-rubato-segno-day-name]")].map((name) => name.textContent)).toEqual([
     "Saturday, November 7",
     "Sunday, November 8",
     "Monday, November 9",
   ]);
-  // The timeline keeps every turn; the two undrawn days are dimmer.
-  const strip = (index: number) => host.querySelector(`[data-rail-index="${index}"] [data-minimap-strip]`)!;
-  expect(host.querySelectorAll("[data-rail-index]")).toHaveLength(5);
-  expect(strip(0).getAttribute("data-pending")).toBe("true");
-  expect(strip(2).hasAttribute("data-pending")).toBe(false);
+  const marks = () => [...host.querySelectorAll("[data-room-tick]")].map((row) => row.getAttribute("data-room-tick"));
+  expect(marks()).toEqual(["q9", "a9"]);
 
   scrollTo(host.querySelector("[data-rubato-segno-scroller]")!, 100);
   expect(drawn()).toEqual(["q6", "q7", "q8", "q9"]);
 
-  act(() => host.querySelector(`[data-rail-index="0"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  for (let day = 8; day >= 5; day--) {
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Previous day"]')!.click());
+    expect(marks()).toEqual([`q${day}`, `a${day}`]);
+  }
   expect(drawn()).toEqual(["q5", "q6", "q7", "q8", "q9"]);
-  expect(strip(0).hasAttribute("data-pending")).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous day"]')!.disabled).toBe(true);
 });
 
 it("stays at the end when the room's content grows after it opened, and lets go once the reader leaves", () => {
@@ -381,6 +381,17 @@ const snapshot: RoomDelivery = {
 };
 const liveRoom = <RubatoSegnoChat entries={entries} working={false} cwd={undefined}
   bottomInset={80} threadId="segno-thread" environmentId={env} />;
+
+it("keeps the loaded message rail available when a presentation is newer than the last chat day", async () => {
+  const nextDay = card.createdAt + 24 * 60 * 60 * 1000;
+  api.presentations.mockResolvedValue({
+    ...snapshot, presentations: [{ ...card, createdAt: nextDay, updatedAt: nextDay }], asOf: nextDay,
+  });
+  await act(async () => root.render(liveRoom));
+  expect(host.querySelector("[data-rubato-present-card]")?.textContent).toContain(card.title);
+  expect([...host.querySelectorAll("[data-room-tick]")].map((tick) => tick.getAttribute("data-room-tick")))
+    .toEqual(["a", "b", "c", "d"]);
+});
 
 it("marks only a foreground visit at the bottom, retaining the opening boundary, not an approval", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);

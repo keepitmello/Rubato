@@ -4,6 +4,7 @@ import { ensureProfileEngine } from '../../pi-server/src/discovery.mjs';
 import { EventProjection, cacheFrom, importedId, messageKey, runOpener, sessionMessageFrom, sessionMessageId, textOf, usageModelIdentity, windowFromModels } from './events.mjs';
 import { SAID_KIND, companionThreadItems, saidEchoes } from './said-echo.mjs';
 import { pushService } from './push/service.mjs';
+import { roomCallWindows } from '../../companion/call-window.mjs';
 import { backfillItem, companionSince, COMPANION_WINDOW_MS, containsAnchor, gapAnchor, missingItems, shownSince } from './backfill.mjs';
 import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './model-catalog-order.mjs';
 import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
@@ -628,6 +629,9 @@ export class RubatoPiBridge {
    */
   async companionSession(sessionId, options) {
     return this.markedSession(sessionId, () => this.companionSessions?.get(sessionId) === true, options);
+  }
+  roomCallWindows(companionId) {
+    return roomCallWindows(companionId);
   }
   /** Whether a session is a lead a companion created (the engine list's `companionLead` mark), kept like companionSession's yes. */
   async companionLeadSession(sessionId, options) {

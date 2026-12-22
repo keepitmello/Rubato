@@ -107,12 +107,12 @@ test('Rubato cards and rows draw 0.5 pt hairlines', () => {
   assert.deepEqual(found, []);
 });
 
-test('Liquid Glass only on floating layers: the room\'s header and composer, and the call controls', () => {
+test('Liquid Glass only on floating layers: the room\'s header, composer, search and scrub preview, and the call controls', () => {
   const glassy = sources
     .filter(([, text]) => /<(?:GlassSurface|GlassView|LiquidGlassView|BlurView)\b/.test(text))
     .map(([name]) => name)
     .sort();
-  assert.deepEqual(glassy, ['features/companions/CallScreen.tsx', 'features/companions/CompanionRoomScreen.tsx']);
+  assert.deepEqual(glassy, ['features/companions/CallScreen.tsx', 'features/companions/CompanionRoomScreen.tsx', 'features/companions/RoomTimeline.tsx']);
 });
 
 // T3 mobile rounds every grouped card with one token (lib/designTokens.ts MOBILE_SHAPE.group:

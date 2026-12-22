@@ -46,6 +46,8 @@ import { ThreadId, type EnvironmentId, type MessageId, type ScopedThreadRef } fr
 import { replyBubbleGapMs, replyBubbles } from "@t3tools/shared/rubatoReplyBubbles";
 import { roomTasks } from "@t3tools/shared/rubatoRoomDelivery";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { historyGapSeamsByRow } from "@t3tools/client-runtime/state/threads";
+import { companionDayKey } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { ChevronDownIcon } from "lucide-react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -65,12 +67,12 @@ import { RubatoSegnoSpanLine, useCompanionLiveWork, useSegnoSpanSummaries } from
 import { RubatoWorkCard } from "./RubatoWorkCard";
 import { rubatoLaunchOfSegno } from "./rubatoWorkCardModel";
 import type { SegnoSpanSummary } from "../../state/rubatoCompanion";
-import { RubatoTimelineRail } from "./RubatoTimelineRail";
+import { loadedRoomPage, RubatoRoomRail } from "./RubatoRoomRail";
+import { useRoomFind } from "./RubatoRoomFind";
+import { ThreadFindTimelineContext } from "./ThreadFindProvider";
+import { useThreadFindHighlights } from "./threadFindHighlights";
+import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { railDayTitle } from "./rubatoTimelineRail.logic";
-import {
-  resolveTimelineMinimapHasPersistentGutter,
-  resolveTimelineMinimapHitStrip,
-} from "./MessagesTimeline.logic";
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import {
   arrivals,
@@ -82,7 +84,6 @@ import {
   segnoDrawStart,
   segnoIsWriting,
   segnoSpans,
-  segnoTurnMarks,
   segnoTurnStart,
   segnoTypingLines,
   spanDuration,
@@ -126,10 +127,9 @@ const LAYOUT_SETTLE_MS = 1_000;
 /** Window after a wheel/touch/pointer/key gesture where a scroll event counts as the reader moving. */
 const USER_GESTURE_MS = 1_000;
 
-export interface SegnoHistoryControls {
-  readonly hasMoreHistory: boolean;
-  readonly loading: boolean;
-  readonly onLoadEarlier: () => void;
+export interface SegnoHistoryControls extends Omit<MessagesTimelineHistoryControls, "error"> {
+  readonly error?: string | null;
+  readonly onLoadRecent?: (throughEntryId: string) => void;
 }
 
 function messagesOf(entries: ReadonlyArray<TimelineEntry>): SegnoChatMessageInput[] {
@@ -288,7 +288,6 @@ interface BubbleEdit {
 function Bubble({
   item,
   enter,
-  mark,
   locale,
   cwd,
   environmentId,
@@ -298,8 +297,6 @@ function Bubble({
 }: {
   item: Extract<SegnoChatItem, { kind: "bubble" }>;
   enter: boolean;
-  /** The bubble starts a turn: the timeline at the left edge has a mark for it. */
-  mark: boolean;
   locale: string | undefined;
   cwd: string | undefined;
   environmentId: EnvironmentId | undefined;
@@ -337,7 +334,7 @@ function Bubble({
   return (
     <div
       data-rubato-segno-row=""
-      data-rubato-segno-mark={mark ? item.id : undefined}
+      data-timeline-row-id={item.id}
       data-side={item.side}
       data-group-start={item.groupStart ? "" : undefined}
       data-group-end={item.groupEnd ? "" : undefined}
@@ -443,7 +440,6 @@ function Bubbles(props: Parameters<typeof Bubble>[0]) {
           key={index}
           {...props}
           item={{ ...item, text, groupStart: item.groupStart && index === 0, groupEnd: item.groupEnd && index === last }}
-          mark={props.mark && index === 0}
         />
       ))}
       {shown < parts.length ? <Writing /> : null}
@@ -559,7 +555,7 @@ export function RubatoSegnoChat(props: Parameters<typeof RubatoSegnoRoom>[0]) {
   return <RubatoSegnoRoom key={props.threadId} {...props} />;
 }
 
-function RubatoSegnoRoom(props: {
+interface SegnoRoomProps {
   entries: ReadonlyArray<TimelineEntry>;
   working: boolean;
   cwd: string | undefined;
@@ -579,7 +575,26 @@ function RubatoSegnoRoom(props: {
    * untouched (ChatView's revert, which a companion room takes through RubatoCompanionRewind.ts).
    */
   onRewind?: ((messageId: MessageId) => void) | undefined;
-}) {
+}
+
+function RubatoSegnoRoom(props: SegnoRoomProps) {
+  const navigation = useRoomFind({
+    threadKey: props.threadKey,
+    threadId: props.threadId,
+    environmentId: props.environmentId,
+    revision: `${props.entries.at(-1)?.id}:${props.working}`,
+    hidden: use(HiddenThreadContext),
+  });
+  return (
+    <ThreadFindTimelineContext value={navigation.timeline}>
+      <RubatoSegnoContent {...props} navigation={navigation} />
+    </ThreadFindTimelineContext>
+  );
+}
+
+function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typeof useRoomFind> }) {
+  const { navigation } = props;
+  const find = use(ThreadFindTimelineContext)!;
   const companionChoice = useRubatoCompanion().companions.find((item) => item.threadId === props.threadId);
   const companionId = companionChoice?.id;
   const hidden = use(HiddenThreadContext);
@@ -681,9 +696,16 @@ function RubatoSegnoRoom(props: {
     }
   }, [items]);
 
-  const marks = useMemo(() => segnoTurnMarks(items), [items]);
-  const markIds = useMemo(() => new Set(marks.map((mark) => mark.id)), [marks]);
+  const page = useMemo(
+    () => navigation.data ?? loadedRoomPage(items, navigation.dayKey),
+    [navigation.data, items, navigation.dayKey],
+  );
   const scroller = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const attachScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+    setViewport(el);
+  }, []);
   const lane = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const opened = useRef(false);
@@ -700,27 +722,18 @@ function RubatoSegnoRoom(props: {
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   // The companion's messages that arrived while the reader was away from the end.
   const [unread, setUnread] = useState(0);
-  const [stripMap] = useState(() => new Map<string, HTMLSpanElement>());
-  const [currentMark, setCurrentMark] = useState<number | null>(null);
-  const [gutter, setGutter] = useState({ persistent: false, hitStripWidth: 0 });
-
-  // The room draws its latest days (user 1d2f3875). Near the top it draws one more day; once every
-  // loaded day is drawn it asks the thread for earlier history. The timeline at the left edge keeps
-  // a mark for every loaded turn, the undrawn ones dimmer; choosing one draws back to its day.
+  // The index spans the whole conversation; the body still opens on the three latest active days.
   const [drawnDays, setDrawnDays] = useState(ROOM_RECENT_DAYS);
   const drawStart = useMemo(() => segnoDrawStart(items, drawnDays), [items, drawnDays]);
   const days = useMemo(() => segnoDays(items, drawStart), [items, drawStart]);
-  const markTimes = useMemo(() => marks.map((mark) => items[mark.rowIndex]?.at ?? null), [marks, items]);
-  const undrawnMarks = useMemo(
-    () => new Set(marks.filter((mark) => mark.rowIndex < drawStart).map((mark) => mark.id)),
-    [marks, drawStart],
-  );
   const history = props.historyControls;
   // What the reader looks at before more is drawn above it, so it stays where it was on screen.
   const anchorBeforeDraw = useRef<{ row: HTMLElement; top: number } | null>(null);
   const awaitingHistory = useRef(false);
-  // A mark on a day not drawn yet: the room draws back to it, then goes there.
-  const pendingJump = useRef<string | null>(null);
+  const [destination, setDestination] = useState<{ id: string; search: boolean } | null>(null);
+  const pendingDay = useRef<string | null>(null);
+  const trackingDay = useRef(false);
+  const revealMatch = useRef<string | null>(null);
   const holdReadingPosition = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -734,7 +747,7 @@ function RubatoSegnoRoom(props: {
     }
   }, []);
   const drawEarlier = useCallback(() => {
-    if (anchorBeforeDraw.current !== null || pendingJump.current !== null) return;
+    if (anchorBeforeDraw.current !== null || destination !== null) return;
     if (drawStart > 0) {
       holdReadingPosition();
       setDrawnDays((count) => count + 1);
@@ -743,7 +756,7 @@ function RubatoSegnoRoom(props: {
       awaitingHistory.current = true;
       history.onLoadEarlier();
     }
-  }, [drawStart, history, holdReadingPosition]);
+  }, [drawStart, history, holdReadingPosition, destination]);
   const drawEarlierRef = useRef(drawEarlier);
   useLayoutEffect(() => {
     drawEarlierRef.current = drawEarlier;
@@ -756,73 +769,32 @@ function RubatoSegnoRoom(props: {
     anchorBeforeDraw.current = null;
   }, [historyLoading]);
 
-  // Which turns are in view, and which one the reader is at, the way the ordinary timeline works it out.
-  const placeMarks = useCallback(() => {
-    const element = scroller.current;
-    if (!element || marks.length === 0) return;
-    const box = element.getBoundingClientRect();
-    const rows = new Map<string, HTMLElement>();
-    for (const row of element.querySelectorAll<HTMLElement>("[data-rubato-segno-mark]"))
-      rows.set(row.dataset.rubatoSegnoMark!, row);
-    const scrollTop = element.scrollTop;
-    const scrollBottom = scrollTop + element.clientHeight;
-    const itemBounds = marks.map((mark) => {
-      const rect = rows.get(mark.id)?.getBoundingClientRect();
-      return rect ? { top: rect.top - box.top + scrollTop, height: rect.height } : { top: null, height: null };
-    });
-    // The reader is at the first turn in view, else the last one above the view.
-    let firstInView: number | null = null;
-    let lastAbove: number | null = null;
-    for (const [index, mark] of marks.entries()) {
-      const strip = stripMap.get(mark.id);
-      const bounds = itemBounds[index]!;
-      const inView =
-        bounds.top !== null && bounds.top < scrollBottom && bounds.top + Math.max(1, bounds.height ?? 1) > scrollTop;
-      if (inView && firstInView === null) firstInView = index;
-      if (bounds.top !== null && bounds.top <= scrollTop) lastAbove = index;
-      const next = inView ? "true" : "false";
-      if (strip && strip.dataset.inView !== next) strip.dataset.inView = next;
+  const { setDayKey } = navigation;
+  // The first server page may be only six turns. Extend it once, contiguously, to the same
+  // three-day boundary. Deep jumps below use the server's detached page instead.
+  const recentStart = navigation.data?.days.at(-Math.min(ROOM_RECENT_DAYS, navigation.data.days.length));
+  const recentRequested = useRef(false);
+  const recentId = recentStart?.firstEntryId ??
+    (navigation.data?.dayKey === recentStart?.dayKey ? navigation.data?.ticks[0]?.entryId : undefined);
+  const firstAt = items[0]?.at;
+  const loadRecent = history?.onLoadRecent;
+  useEffect(() => {
+    if (recentRequested.current || !recentId || !recentStart || trackingDay.current ||
+        !loadRecent || !history?.hasMoreHistory || historyLoading || hidden || destination ||
+        find.findOpen || firstAt === undefined || firstAt <= Date.parse(recentStart.firstAt)) return;
+    recentRequested.current = true;
+    loadRecent(recentId);
+  }, [recentId, recentStart, history?.hasMoreHistory, loadRecent,
+    historyLoading, hidden, destination, find.findOpen, firstAt]);
+
+  const gapSeams = useMemo(() => {
+    const ordinals = new Map<string, number>();
+    if (history?.gaps?.length) {
+      for (const entry of props.entries) if (entry.kind === "message" && entry.projectedItem)
+        ordinals.set(entry.message.id, entry.projectedItem.item.ordinal);
     }
-    const next = firstInView ?? lastAbove;
-    setCurrentMark((current) => (current === next ? current : next));
-  }, [marks, stripMap]);
-  const markFrame = useRef<number | null>(null);
-  const schedulePlaceMarks = useCallback(() => {
-    if (markFrame.current !== null) return;
-    markFrame.current = requestAnimationFrame(() => {
-      markFrame.current = null;
-      placeMarks();
-    });
-  }, [placeMarks]);
-  useEffect(() => {
-    schedulePlaceMarks();
-    return () => {
-      if (markFrame.current !== null) cancelAnimationFrame(markFrame.current);
-      markFrame.current = null;
-    };
-  }, [schedulePlaceMarks]);
-  // The marks stay in the side gutter and never cover the bubbles; with no gutter they go inert.
-  useEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () => {
-      const sideGutter = lane.current
-        ? lane.current.getBoundingClientRect().left - element.getBoundingClientRect().left
-        : 0;
-      const persistent = resolveTimelineMinimapHasPersistentGutter(sideGutter);
-      const hitStripWidth = resolveTimelineMinimapHitStrip(sideGutter).width;
-      setGutter((current) =>
-        current.persistent === persistent && current.hitStripWidth === hitStripWidth ? current : { persistent, hitStripWidth },
-      );
-      schedulePlaceMarks();
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (lane.current) observer.observe(lane.current);
-    return () => observer.disconnect();
-  }, [schedulePlaceMarks]);
+    return historyGapSeamsByRow(history?.gaps, items, (item) => ordinals.get(item.id));
+  }, [history?.gaps, items, props.entries]);
 
   const settlePill = useCallback(() => {
     if (atEnd.current) {
@@ -914,7 +886,6 @@ function RubatoSegnoRoom(props: {
       needsSnapOnVisible.current = false;
       if (element.scrollTop === 0) {
         snapToEnd();
-        schedulePlaceMarks();
         return;
       }
     }
@@ -927,7 +898,6 @@ function RubatoSegnoRoom(props: {
     const settlingLayout = hadLayout && (layoutChanged || nowMs < layoutSettlingUntil.current) && !hasRecentUserGesture;
     if (atEnd.current && !near && settlingLayout && nowMs >= glideUntil.current) {
       snapToEnd();
-      schedulePlaceMarks();
       return;
     }
     lastScrollHeight.current = element.scrollHeight;
@@ -936,11 +906,21 @@ function RubatoSegnoRoom(props: {
     if (near) glideUntil.current = 0;
     atEnd.current = near || nowMs < glideUntil.current;
     settlePill();
-    schedulePlaceMarks();
-    if (opened.current && !atEnd.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight)
+    if (trackingDay.current) {
+      const top = element.getBoundingClientRect().top + JUMP_TOP_PX;
+      const day = Array.from(element.querySelectorAll<HTMLElement>("[data-room-day]"))
+        .find((section) => section.getBoundingClientRect().bottom > top);
+      setDayKey(near ? null : day?.dataset.roomDay ?? null);
+    }
+    if (opened.current && !atEnd.current && element.scrollTop < EARLIER_PX && element.scrollHeight > element.clientHeight
+        && (trackingDay.current || !navigation.data))
       drawEarlierRef.current();
-  }, [settlePill, schedulePlaceMarks, snapToEnd]);
+  }, [settlePill, setDayKey, navigation.data, snapToEnd]);
   const readerMoves = useCallback(() => {
+    trackingDay.current = true;
+    pendingDay.current = null;
+    revealMatch.current = null;
+    setDestination(null);
     glideUntil.current = 0;
     needsSnapOnVisible.current = false;
     layoutSettlingUntil.current = 0;
@@ -955,6 +935,10 @@ function RubatoSegnoRoom(props: {
   const glideToEnd = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    trackingDay.current = false;
+    pendingDay.current = null;
+    setDestination(null);
+    setDayKey(null);
     glideUntil.current = performance.now() + GLIDE_MS;
     atEnd.current = true;
     needsSnapOnVisible.current = false;
@@ -962,7 +946,7 @@ function RubatoSegnoRoom(props: {
     lastScrollHeight.current = element.scrollHeight;
     lastClientHeight.current = element.clientHeight;
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-  }, [settlePill]);
+  }, [settlePill, setDayKey]);
   // What just arrived: the person's own message brings the room to the end, as sending does in any
   // messenger; the companion's, while the reader is up the conversation, counts on the pill.
   useEffect(() => {
@@ -991,9 +975,7 @@ function RubatoSegnoRoom(props: {
       if (!free || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       const page = Math.max(40, element.clientHeight - bottomInset - 80);
       const by = (delta: number, behavior: ScrollBehavior) => {
-        glideUntil.current = 0;
-        layoutSettlingUntil.current = 0;
-        lastUserGestureAt.current = performance.now();
+        readerMoves();
         element.scrollBy({ top: delta, behavior });
       };
       switch (event.key) {
@@ -1010,9 +992,7 @@ function RubatoSegnoRoom(props: {
           by(40, "auto");
           break;
         case "Home":
-          glideUntil.current = 0;
-          layoutSettlingUntil.current = 0;
-          lastUserGestureAt.current = performance.now();
+          readerMoves();
           element.scrollTo({ top: 0, behavior: "smooth" });
           break;
         case "End":
@@ -1025,45 +1005,86 @@ function RubatoSegnoRoom(props: {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [bottomInset, glideToEnd]);
-  const jumpToMark = useCallback((id: string) => {
-    const mark = marks.find((each) => each.id === id);
-    if (mark && mark.rowIndex < drawStart) {
-      pendingJump.current = id;
-      anchorBeforeDraw.current = null;
-      setDrawnDays(segnoDaysThrough(items, mark.rowIndex));
+  }, [bottomInset, glideToEnd, readerMoves]);
+  const forwardWheel = useCallback((event: WheelEvent) => {
+    readerMoves();
+    if (scroller.current) forwardWheelToTimeline(event, scroller.current);
+  }, [readerMoves]);
+
+  const jumpToMark = useCallback((id: string, search = false) => {
+    readerMoves();
+    trackingDay.current = false;
+    anchorBeforeDraw.current = null;
+    atEnd.current = false;
+    revealMatch.current = search ? id : null;
+    setDestination({ id, search });
+  }, [readerMoves]);
+  const matchId = find.activeFindMatch?.entryId;
+  const matchDay = navigation.active?.dayKey;
+  useLayoutEffect(() => {
+    if (matchId && matchDay) {
+      setDayKey(matchDay);
+      jumpToMark(matchId, true);
+    } else {
+      revealMatch.current = null;
+      setDestination((old) => old?.search ? null : old);
+    }
+  }, [matchId, matchDay, find.findNavigationId, setDayKey, jumpToMark]);
+  useLayoutEffect(() => {
+    if (pendingDay.current && pendingDay.current === page.dayKey && page.ticks[0])
+      jumpToMark(page.ticks[0].entryId);
+  }, [page, jumpToMark]);
+  const requested = useRef<typeof destination>(null);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || !destination || hidden) return;
+    const { id, search } = destination;
+    const index = items.findIndex((item) => item.kind === "bubble" && item.id === id);
+    if (index < 0) {
+      if (history?.loading) return;
+      if (history && requested.current !== destination) {
+        requested.current = destination;
+        history.onLoadEarlier(id);
+      } else if (history?.error || !history) setDestination(null);
       return;
     }
-    const element = scroller.current;
-    const row = element?.querySelector<HTMLElement>(`[data-rubato-segno-mark="${CSS.escape(id)}"]`);
-    if (!element || !row) return;
-    glideUntil.current = 0;
-    layoutSettlingUntil.current = 0;
-    lastUserGestureAt.current = performance.now();
-    const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-    element.scrollTo({ top: Math.max(0, top - JUMP_TOP_PX), behavior: "smooth" });
-  }, [marks, drawStart, items]);
-  const forwardWheel = useCallback((event: WheelEvent) => {
-    if (scroller.current) forwardWheelToTimeline(event, scroller.current);
-  }, []);
+    if (index < drawStart) {
+      setDrawnDays(segnoDaysThrough(items, index));
+      return;
+    }
+    const row = element.querySelector<HTMLElement>(`[data-timeline-row-id="${CSS.escape(id)}"]`);
+    if (row) {
+      const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+      const inset = search ? Math.max(96, (element.clientHeight - bottomInset) / 3) : JUMP_TOP_PX;
+      atEnd.current = false;
+      element.scrollTo({ top: Math.max(0, top - inset), behavior: "instant" });
+      settlePill();
+    }
+    setDestination(null);
+  }, [destination, items, drawStart, history, hidden, bottomInset, settlePill]);
+  useThreadFindHighlights({
+    container: viewport,
+    query: find.findQuery,
+    activeRowId: matchId ?? null,
+    activeOccurrence: find.activeFindMatch?.occurrence ?? 0,
+    navigationId: find.findNavigationId,
+    onActiveRange: (range) => {
+      // A single reply can be many paragraphs/bubbles. Reveal the exact visible text once,
+      // without pulling the reader back on every streaming mutation.
+      if (!range || !viewport || !matchId || revealMatch.current !== matchId) return;
+      const box = range.getBoundingClientRect();
+      if (!box.height) return;
+      revealMatch.current = null;
+      const top = box.top - viewport.getBoundingClientRect().top;
+      if (top < 90 || top + box.height > viewport.clientHeight - bottomInset - 24)
+        viewport.scrollBy({ top: top - Math.max(96, (viewport.clientHeight - bottomInset) / 3), behavior: "instant" });
+    },
+  });
 
   // Drawing earlier days keeps the bubble in view where it was.
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    if (pendingJump.current !== null) {
-      const row = element.querySelector<HTMLElement>(`[data-rubato-segno-mark="${CSS.escape(pendingJump.current)}"]`);
-      pendingJump.current = null;
-      if (row) {
-        glideUntil.current = 0;
-        layoutSettlingUntil.current = 0;
-        lastUserGestureAt.current = performance.now();
-        atEnd.current = false;
-        const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-        element.scrollTo({ top: Math.max(0, top - JUMP_TOP_PX), behavior: "instant" });
-      }
-      return;
-    }
     const anchor = anchorBeforeDraw.current;
     if (anchor !== null) {
       anchorBeforeDraw.current = null;
@@ -1091,10 +1112,21 @@ function RubatoSegnoRoom(props: {
     if (items.length > 0) opened.current = true;
   }, [items, summaries, writing, bottomInset, glideToEnd, snapToEnd, drawStart, hidden]);
 
+  const gapButton = (id: string | null) => gapSeams.get(id)?.map((seam) => (
+    <button key={seam} type="button" data-rubato-segno-earlier="" disabled={historyLoading}
+      onClick={() => {
+        holdReadingPosition();
+        awaitingHistory.current = true;
+        void history?.onLoadGap?.(seam);
+      }}>
+      {historyLoading ? "Loading…" : "Load earlier messages"}
+    </button>
+  ));
   return (
     <div data-rubato-segno-room="" className="relative flex min-h-0 flex-1 flex-col">
+    {navigation.bar}
     <div
-      ref={scroller}
+      ref={attachScroller}
       onScroll={onScroll}
       onLoadCapture={onMediaLoadCapture}
       onWheel={readerMoves}
@@ -1102,6 +1134,7 @@ function RubatoSegnoRoom(props: {
       onPointerDown={readerMoves}
       onKeyDown={readerMoves}
       data-rubato-segno-scroller=""
+      data-thread-find-highlights={find.findExpanded || undefined}
       className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
     >
       <div
@@ -1115,7 +1148,7 @@ function RubatoSegnoRoom(props: {
           </button>
         ) : null}
         {days.map((day) => (
-          <section key={day.key} data-rubato-segno-day="">
+          <section key={day.key} data-rubato-segno-day="" data-room-day={companionDayKey(day.at)}>
             <div data-rubato-segno-day-name="">
               <span className="surface-glass">{railDayTitle(day.at, now, locale)}</span>
             </div>
@@ -1142,6 +1175,7 @@ function RubatoSegnoRoom(props: {
           const separated = items[index - 1]?.kind === "separator";
           const place = spans.before.get(item.id);
           return [
+            gapButton(item.id),
             ...(placement.before.get(item.id) ?? []).map((call) => (
               <RubatoCallCard key={call.id} call={call} title={companionChoice?.title ?? call.companion} locale={locale} />
             )),
@@ -1152,7 +1186,6 @@ function RubatoSegnoRoom(props: {
               key={item.id}
               item={item}
               enter={animated.current.has(item.id)}
-              mark={markIds.has(item.id)}
               locale={locale}
               cwd={props.cwd}
               environmentId={props.environmentId}
@@ -1165,6 +1198,7 @@ function RubatoSegnoRoom(props: {
             })}
           </section>
         ))}
+        {gapButton(null)}
         {proposalPlace.tail.map(proposalCard)}
         {writing ? <Writing live={live} startedAt={turnStart} locale={locale} /> : null}
         {spanLine(spans.tail, "span:tail")}
@@ -1178,16 +1212,25 @@ function RubatoSegnoRoom(props: {
       <RubatoRoomProgress environmentId={environmentId} tasks={tasks} bottom={props.bottomInset} locale={locale} />
     ) : null}
     {delivery.modal}
-    <RubatoTimelineRail
-      items={marks}
-      times={markTimes}
-      pendingIds={undrawnMarks}
-      hasPersistentGutter={gutter.persistent}
-      hitStripWidth={gutter.hitStripWidth}
-      currentIndex={currentMark}
-      stripMap={stripMap}
+    <RubatoRoomRail
+      page={page}
+      matches={navigation.matches}
+      activeId={matchId ?? null}
+      searching={find.findExpanded}
+      language={locale ?? "en"}
+      name={companionChoice?.title}
+      now={now}
       onWheel={forwardWheel}
-      onSelect={(mark) => jumpToMark(mark.id)}
+      onJump={jumpToMark}
+      onMatch={navigation.choose}
+      onFlip={(key) => {
+        setDayKey(key);
+        const first = page.days.find((day) => day.dayKey === key)?.firstEntryId;
+        if (first) return jumpToMark(first);
+        readerMoves();
+        trackingDay.current = false;
+        pendingDay.current = key;
+      }}
     />
     {awayFromEnd ? (
       <div

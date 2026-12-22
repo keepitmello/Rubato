@@ -49,6 +49,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { BUSY_RUN, importedPiThreadId, threadOfPiSession } from "./RubatoPiSessions.ts";
 import { RUBATO_ENGINE_RUN_PREFIX, RubatoThreadImporter, type PiSessionThreadInput } from "./RubatoThreadImporter.ts";
 import { reopenAutoArchived } from "../RubatoThreadAutoArchive.ts";
+import { registerRoom } from "../RubatoCompanionTimeline.ts";
 import { tryBridge } from "../RubatoMemory.ts";
 
 // The loop passes every five seconds. A fork wants its new session shown now: it cuts the
@@ -228,6 +229,7 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
   // life: a pass over a thousand old sessions then reads nothing for them. Without this every
   // five-second pass asked the database about each one again (the live V2 server spent ~70% CPU).
   const settledSessions = new Set<string>();
+  const indexedRooms = new Set<string>();
   const importSession = (instance: ProviderInstance, entry: PiSummary) => Effect.gen(function* () {
     if (settledSessions.has(entry.sessionId)) return;
     // Old sessions without a cwd cannot be assigned an invented project.
@@ -331,6 +333,15 @@ export const makeRubatoPiInventory = Effect.gen(function* () {
     const inventory = yield* tryBridge("inventory", () => bridge.inventory());
     for (const entry of inventory) if (entry.companionLead === true) companionLeads.add(entry.sessionId);
     for (const entry of inventory) yield* importSession(instance, entry);
+    for (const entry of inventory) {
+      if (entry.companion !== true || indexedRooms.has(entry.sessionId)) continue;
+      yield* Effect.gen(function* () {
+        const threadId = yield* threadOfPiSession(entry.sessionId);
+        if (!threadId) return;
+        yield* registerRoom(sql.value, threadId, entry.sessionId, entry.companionId ?? "segno");
+        indexedRooms.add(entry.sessionId);
+      }).pipe(Effect.catch(() => Effect.logWarning("Companion timeline registration deferred")));
+    }
     for (const entry of inventory) if (entry.agyModel) yield* syncEngineRoute(instance, entry);
     for (const entry of inventory) if (engineRunning(entry)) yield* showEngineRun(instance, entry);
     // After the imports, so a session made a moment ago already has the thread a request names.

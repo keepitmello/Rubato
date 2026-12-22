@@ -156,6 +156,15 @@ repository. Their archive's project instructions for coding agents are not injec
 as the resident companion's role; those files remain unchanged and ordinary coding
 sessions still read them. Automatic per-message recall remains off.
 
+## Conversation timeline
+
+With Rubato desktop running, use `node harness/companion/timeline.mjs --help` from the repository
+root to inspect a day, search the conversation, queue missing days or reclassify events by thread
+or session ID. Check `days[].indexStatus` after backfill: `pending` is queued, `indexed` includes
+quiet days with no events, `fallback` can be retried, and `missing` has not been queued.
+When a companion starts its idle Dream, it also asks the desktop to queue missing
+days for that conversation. Dream runs even if the desktop is closed.
+
 ## Optional transports
 
 `reply` is every companion's only answer tool. Its `files` attach pictures, videos,

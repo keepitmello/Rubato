@@ -17,6 +17,10 @@ export const GAP_IN_GROUP = 4;
 export const GAP_BEFORE_GROUP = 10;
 /** The room's sides. */
 export const ROOM_SIDE = MOBILE_COLUMNS.conversation.inset;
+// The rail and its badges live entirely inside the back-swipe strip. Leave another
+// 8 pt for the received tail even at the largest text setting.
+export const RAIL_WIDTH = 32;
+export const ROOM_LEFT = RAIL_WIDTH + 8;
 /** Composer: the + circle and the field's height when it holds one line; its sides with and without the keyboard. */
 export const COMPOSER_HEIGHT = 39;
 export const COMPOSER_SIDE = 28;
@@ -32,7 +36,7 @@ export const HEADER_DEPTH = 86;
 export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
   const nameHeight = Math.max(HEADER_NAME_HEIGHT, Math.ceil(21 * fontScale) + 10);
   const headerTop = android ? top + 6 : top;
-  const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - 2 * ROOM_SIDE - 24));
+  const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - ROOM_LEFT - ROOM_SIDE));
   const bubbleWidth = Math.min(maxBubble, 520, Math.floor(width * BUBBLE_MAX_WIDTH * Math.max(1, fontScale)));
   return {
     headerTop,

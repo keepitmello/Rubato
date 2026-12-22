@@ -54,6 +54,7 @@ export interface PiSummary {
   readonly sideChatOf?: string;
   /** Segno's own conversation (the engine's session list marks it). */
   readonly companion?: boolean;
+  readonly companionId?: string;
   /** The persisted opening handoff came from a companion, not the companion's own chat. */
   readonly companionLead?: boolean;
   /** Messages the session holds; absent from an engine that does not count them. */
@@ -204,6 +205,8 @@ export interface PiBridge {
   hasPendingWork?(threadId: string): Promise<boolean>;
   /** Whether `sessionId` is a companion's conversation. */
   companionSession?(sessionId: string): Promise<boolean>;
+  companionIdOf?(sessionId: string): string | null;
+  roomCallWindows?(companionId: string): readonly { from: string; to: string }[];
   /** Unloads an idle, unattached engine session (e.g. when a thread is archived or deleted). */
   unloadSession?(sessionId: string, options?: {readonly clearTerminal?: boolean}): Promise<void>;
   /** A typed `/rewind N`: refuses when the thread has fewer than N turns before the running one. */

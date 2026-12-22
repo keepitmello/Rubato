@@ -1,0 +1,195 @@
+/* Measure the available room, not the window: a panel can take half of a wide screen. */
+[data-rubato-segno-chat] {
+  container: companion-chat / inline-size;
+}
+[data-rubato-segno-room] {
+  container: companion-room / size;
+}
+[data-rubato-segno-room] .chat-content-lane,
+[data-rubato-segno-chat] [data-chat-composer-stack="true"] {
+  --rubato-segno-chat-inset: 64px;
+}
+[data-rubato-segno-room] .chat-content-lane {
+  width: calc(100% - var(--rubato-segno-chat-inset));
+  margin-inline: var(--rubato-segno-chat-inset) auto;
+}
+@container companion-room (min-width: 760px) {
+  [data-rubato-segno-room] .chat-content-lane {
+    --rubato-segno-chat-inset: clamp(280px, 24cqw, 380px);
+  }
+}
+@container companion-chat (min-width: 760px) {
+  [data-rubato-segno-chat] [data-chat-composer-stack="true"] {
+    --rubato-segno-chat-inset: clamp(280px, 24cqw, 380px);
+  }
+}
+[data-rubato-room-find] {
+  flex: 0 0 60px;
+}
+[data-rubato-room-find] [data-thread-find-bar] {
+  inset: 16px auto auto 50%;
+  width: min(330px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+[data-rubato-room-find] [role="search"] {
+  height: 38px;
+  border-radius: var(--rb-radius-control);
+  box-shadow: inset 0 0 0 0.5px var(--rb-hairline-strong), var(--rb-shadow-float);
+}
+[data-rubato-room-find] [role="search"]::before {
+  content: "";
+  display: block;
+  flex: none;
+  margin-left: 12px;
+  width: 16px;
+  height: 16px;
+  background-color: var(--foreground);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='7.5'/%3E%3Cpath d='M16 16l6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+[data-rubato-room-rail] {
+  --hit: var(--app-theme-search-match-active-background, var(--primary));
+  --quiet: color-mix(in oklab, var(--muted-foreground) 44%, transparent);
+  --pitch: clamp(6px, calc((100cqh - 126px) / 24), 11px);
+  position: absolute;
+  z-index: 20;
+  top: 50%;
+  left: 16px;
+  transform: translateY(-50%);
+  width: 40px;
+  user-select: none;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.rb-room-flip {
+  height: 33px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+}
+.rb-room-flip > button {
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  border-radius: var(--rb-radius-control);
+  cursor: pointer;
+}
+.rb-room-flip > button:hover:enabled {
+  color: var(--foreground);
+  background-color: var(--rb-fill-control);
+}
+.rb-room-flip > button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.rb-room-flip > .rb-room-badge {
+  position: absolute;
+  left: 35px;
+  display: block;
+  width: max-content;
+  height: 20px;
+  padding: 0 7px;
+  color: var(--foreground);
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--hit) 38%, var(--background));
+}
+.rb-room-day {
+  height: 24px;
+  display: flex;
+  justify-content: center;
+  line-height: 20px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.rb-room-strip {
+  position: relative;
+  cursor: ns-resize;
+  touch-action: pan-x;
+}
+.rb-room-strip:focus-visible { outline: 1px solid var(--primary); }
+[data-room-tick] {
+  display: flex;
+  align-items: center;
+  height: var(--pitch);
+  padding-left: 10px;
+}
+[data-room-tick] i {
+  position: relative;
+  width: 9.5px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--quiet);
+}
+[data-room-tick][data-point] i { width: 14px; background: var(--muted-foreground); }
+[data-room-tick][data-event] i { width: 19px; height: 2.5px; }
+[data-rubato-room-rail]:not([data-searching]) [data-room-tick][data-event="user"] i {
+  background: var(--primary);
+}
+[data-rubato-room-rail]:not([data-searching]) [data-room-tick][data-event="companion"] i {
+  width: 14px;
+  background: var(--info);
+}
+[data-rubato-room-rail]:not([data-searching]) [data-event="companion"] i::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: inherit;
+}
+[data-rubato-room-rail] [data-room-tick][data-hit] i {
+  width: 18px;
+  height: 3px;
+  background: var(--hit);
+}
+[data-rubato-room-rail] [data-room-tick][data-hit="active"] i {
+  width: 23px;
+  height: 3.5px;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--hit) 32%, transparent);
+}
+.rb-room-peek {
+  position: absolute;
+  left: 44px;
+  transform: translateY(-50%);
+  width: 218px;
+  padding: 15px 16px;
+  border-radius: var(--rb-radius-pop);
+  cursor: pointer;
+  text-align: left;
+  color: var(--foreground);
+}
+.rb-room-peek::before { content: ""; position: absolute; inset: 0 100% 0 -8px; }
+.rb-room-peek > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+[data-rubato-room-rail]:not([data-searching]) [data-role="user"] { color: var(--primary); }
+[data-rubato-room-rail]:not([data-searching]) [data-role="companion"] { color: var(--info); }
+.rb-room-peek time { margin-left: auto; color: var(--muted-foreground); font-weight: 400; }
+.rb-room-peek strong, .rb-room-peek small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-room-peek strong { font-size: 16px; line-height: 21px; margin-top: 9px; }
+.rb-room-peek small { font-size: 13px; line-height: 18px; margin-top: 4px; color: var(--muted-foreground); }
+@container companion-room (width < 760px) {
+  [data-rubato-room-rail] { left: 8px; }
+  .rb-room-peek, .rb-room-badge span { display: none; }
+  .rb-room-flip > .rb-room-badge { left: 29px; padding: 0 3px; max-width: 26px; overflow: hidden; }
+}
+@container companion-room (height < 250px) {
+  [data-rubato-room-rail] { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-room-tick] i { transition: width 100ms, background 120ms; }
+  .rb-room-peek { transition: top 90ms ease-out; }
+}

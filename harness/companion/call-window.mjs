@@ -44,6 +44,12 @@ export function createCallWindows({ dir = path.join(CALL_HOME, 'calls'), tailMs 
     return found;
   }
   return {
+    /** Only timestamps leave the call log. The room moves [voice] bubbles inside these windows into its call card. */
+    roomCallWindows(companion) {
+      return calls().filter(call => call.companion === companion && (call.status === 'active' || call.status === 'ended'))
+        .map(call => ({ from: new Date(call.answeredAt - 5000).toISOString(),
+          to: new Date((call.endedAt ?? now()) + 5000).toISOString() }));
+    },
     /** Whether `companion` was on an answered call at `at` (ms). */
     inCall(companion, at = now()) {
       if (typeof companion !== 'string' || !Number.isFinite(at)) return false;
@@ -58,6 +64,10 @@ export function createCallWindows({ dir = path.join(CALL_HOME, 'calls'), tailMs 
 }
 
 let shared;
+export function roomCallWindows(companion) {
+  shared ??= createCallWindows();
+  return shared.roomCallWindows(companion);
+}
 export function inCall(companion, at) {
   shared ??= createCallWindows();
   return shared.inCall(companion, at);

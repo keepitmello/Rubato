@@ -14,6 +14,10 @@ export const companionOverlays = [
   'apps/server/src/RubatoExternalQueue.ts',
   'apps/server/src/RubatoExternalLeads.ts',
   'apps/server/src/RubatoCompanion.ts',
+  'apps/server/src/RubatoCompanionEvents.ts',
+  'apps/server/src/RubatoCompanionTimeline.ts',
+  'apps/server/src/RubatoCompanionTimeline.test.ts',
+  'apps/server/src/RubatoCompanionTimelineWorker.ts',
   'apps/server/src/RubatoCompanion.test.ts',
   'apps/server/src/RubatoCompanionRewind.ts',
   'apps/server/src/RubatoCompanionRewind.test.ts',
@@ -83,6 +87,9 @@ export const companionOverlays = [
   'packages/shared/src/rubatoCompanionModelChoice.ts',
   'packages/shared/src/rubatoCompanionModelChoice.test.ts',
   'packages/shared/src/rubatoCompanionWorkThreads.ts',
+  'packages/shared/src/rubatoCompanionTimeline.ts',
+  'packages/shared/src/rubatoCompanionTimelineUi.ts',
+  'packages/shared/src/rubatoCompanionTimelineUi.test.ts',
   'packages/shared/src/rubatoCompanionWorkThreads.test.ts',
 ];
 
@@ -94,6 +101,8 @@ export const companionEdits = {
   'packages/shared/package.json': [
     ['    "./delimitedPreview": {\n',
       '    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
+    ['    "./delimitedPreview": {\n',
+      '    "./rubatoCompanionTimeline": "./src/rubatoCompanionTimeline.ts",\n    "./rubatoCompanionTimelineUi": "./src/rubatoCompanionTimelineUi.ts",\n'],
     ['    "./delimitedPreview": {\n',
       '    "./rubatoCompanionWorkThreads": {\n      "types": "./src/rubatoCompanionWorkThreads.ts",\n      "import": "./src/rubatoCompanionWorkThreads.ts"\n    },\n'],
     ['    "./delimitedPreview": {\n',

@@ -3,22 +3,27 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
-import { threadOfPiSession } from "./provider/RubatoPiSessions.ts";
+import { piSessionOfThread, rubatoBridge, threadOfPiSession } from "./provider/RubatoPiSessions.ts";
+import type { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
+import type { PiBridge } from "./provider/Drivers/RubatoPiDriver.ts";
+import { installTimeline, readTimeline, registerRoom } from "./RubatoCompanionTimeline.ts";
+import { queueBackfill, runTimelineJob } from "./RubatoCompanionTimelineWorker.ts";
 import { rubatoCompanionLeadSessions } from "./provider/RubatoPiInventory.ts";
 import { answerFromService, authorized, type ServiceSpec } from "./RubatoServiceRoute.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
 // Settings > Companion and the rail's Segno button. The companion's settings,
 // prompt pieces and conversation live in the Rubato checkout's harness/companion
-// (src/companion/service.mjs answers for them). Two actions are answered here
+// (src/companion/service.mjs answers for them). Some actions are answered here
 // instead, from this server's own records: which T3 thread shows the companion's
 // session, since only this server knows which thread runs in which Pi session
-// (companionThread below), and what Segno said in a run that just ended,
-// for the notification that reads like a messenger's (segnoSaid).
+// (companionThread below), what Segno said in a run that just ended (segnoSaid),
+// and the timeline of visible messages across that thread's entire history.
 const spec: ServiceSpec = {
   route: "/rubato/companion",
   file: "companion/service.mjs",
@@ -35,6 +40,22 @@ export const rubatoCompanionRouteLayer = Layer.unwrap(
     const sql = yield* SqlClient.SqlClient;
     const orchestrator = yield* OrchestratorV2;
     const crypto = yield* SecureRandom.SecureRandom;
+    const services = yield* Effect.context<SqlClient.SqlClient | ProviderInstanceRegistry>();
+    const timelineReady = yield* installTimeline(sql).pipe(
+      Effect.as(true),
+      Effect.catch((cause) => Effect.logWarning("Companion timeline unavailable", { cause }).pipe(Effect.as(false))),
+    );
+    if (timelineReady) {
+      const work = Effect.gen(function* () {
+        const bridge = yield* rubatoBridge();
+        const busy = yield* runTimelineJob(sql, bridge);
+        yield* Effect.sleep(busy ? "500 millis" : "5 seconds");
+      });
+      yield* Effect.forkScoped(Effect.forever(work.pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Companion timeline retry", { cause }).pipe(
+          Effect.andThen(Effect.sleep("30 seconds")))),
+      )));
+    }
     const archived = (threadId: string) =>
       sql<{ readonly archived_at: string | null }>`
         SELECT archived_at FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
@@ -56,11 +77,65 @@ export const rubatoCompanionRouteLayer = Layer.unwrap(
         if (action === "thread") return yield* companionThread(request, sql, { archived, unarchive });
         if (action === "lead-sessions") return HttpServerResponse.jsonUnsafe({ sessionIds: rubatoCompanionLeadSessions() });
         if (action === "said") return yield* segnoSaid(request, sql);
+        if (action === "timeline" || action === "timeline-backfill") {
+          if (!timelineReady) return HttpServerResponse.empty({ status: 503 });
+          return yield* timelineRequest(request, action, sql, yield* rubatoBridge().pipe(Effect.provide(services)))
+            .pipe(Effect.provide(services));
+        }
         return yield* answerFromService(spec, serverSettings, path, request);
       }),
     );
   }),
 );
+
+const TimelineBody = Schema.Struct({
+  threadId: Schema.optional(Schema.String),
+  sessionId: Schema.optional(Schema.String),
+  dayKey: Schema.optional(Schema.String),
+  query: Schema.optional(Schema.String),
+  force: Schema.optional(Schema.Boolean),
+  overnight: Schema.optional(Schema.Boolean),
+});
+
+/** Both UI devices and the local CLI use the authenticated companion route. A requested thread
+ * is not proof of room membership: only the engine inventory can establish that. */
+export const timelineRequest = Effect.fn("RubatoCompanion.timeline")(function* (
+  request: HttpServerRequest.HttpServerRequest, action: "timeline" | "timeline-backfill",
+  sql: SqlClient.SqlClient, bridge: Pick<PiBridge, "companionSession" | "companionIdOf" | "roomCallWindows"> | null,
+) {
+  const error = (status: number, message: string) => HttpServerResponse.jsonUnsafe({ error: { message } }, { status });
+  if (request.method !== "POST") return error(405, "Use POST.");
+  const json = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+  const body = Schema.decodeUnknownOption(TimelineBody)(json);
+  if (body._tag === "None") return error(400, "Invalid timeline request.");
+  const input = body.value;
+  if (Boolean(input.threadId?.trim()) === Boolean(input.sessionId?.trim()) ||
+    (input.dayKey !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.dayKey)))
+    return error(400, "Supply a threadId or sessionId, and optionally a YYYY-MM-DD dayKey.");
+  const threadId = input.sessionId ? yield* threadOfPiSession(input.sessionId) : input.threadId;
+  if (!threadId) return error(404, "Companion room not found.");
+  const [live] = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL`;
+  if (!live) return error(404, "Companion room not found.");
+  const session = yield* piSessionOfThread(threadId);
+  if (!session || (input.sessionId && session.sessionId !== input.sessionId)) return error(404, "Companion room not found.");
+  const [known] = yield* sql<{ companionId: string }>`
+    SELECT companion_id AS companionId FROM rubato_companion_rooms
+    WHERE thread_id=${threadId} AND session_id=${session.sessionId}`;
+  if (!known) {
+    const marked = yield* Effect.tryPromise(async () => await bridge?.companionSession?.(session.sessionId))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!marked) return error(404, "Companion room not found.");
+    yield* registerRoom(sql, threadId, session.sessionId, bridge?.companionIdOf?.(session.sessionId) ?? "segno");
+  }
+  if (action === "timeline-backfill") {
+    const queued = yield* queueBackfill(sql, threadId, input);
+    return HttpServerResponse.jsonUnsafe({ queued: true, days: queued.length, threadId });
+  }
+  const companion = known?.companionId ?? bridge?.companionIdOf?.(session.sessionId) ?? "segno";
+  const timeline = yield* readTimeline(sql, { threadId, windows: bridge?.roomCallWindows?.(companion) ?? [] }, input);
+  return HttpServerResponse.jsonUnsafe(timeline, { headers: { "cache-control": "no-store" } });
+}, Effect.orElseSucceed(() =>
+  HttpServerResponse.jsonUnsafe({ error: { message: "Could not read the companion timeline." } }, { status: 500 })));
 
 /**
  * The companion's room for its current conversation: the thread, taken out of the archive when it

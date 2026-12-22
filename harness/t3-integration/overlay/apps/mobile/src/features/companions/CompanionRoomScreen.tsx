@@ -7,6 +7,7 @@
 import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
+import IconSearch from "@tabler/icons-react-native/IconSearch";
 import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
@@ -84,6 +85,9 @@ import { CallCard } from "./CallCard";
 import { callActions, callApi, useCallView, type CallRecord } from "./callStore";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./companionsStore";
+import { RoomFind, RoomRail, RailRow, useRoomFindColors } from "./RoomTimeline";
+import { FIND_HEIGHT, matchingBubbles, matchPieces, messageIdOf } from "./roomTimelineModel";
+import { useRoomJump, useRoomTimeline } from "./useRoomTimeline";
 import { copy, phoneLocale } from "./copy";
 import { EdgeFade } from "./EdgeFade";
 import { OnboardingChips } from "./OnboardingChips";
@@ -108,6 +112,7 @@ import {
   roomLayout,
   timeRevealWidth,
   ROOM_SIDE,
+  ROOM_LEFT,
 } from "./roomLayout";
 import { roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
 import { RoomInnerSheet, RoomSpanLine, useRoomSpanSummaries } from "./RoomInnerSheet";
@@ -254,7 +259,8 @@ function BubbleTail(props: { readonly mine: boolean; readonly color: string }) {
 }
 
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
-const ROOM_LIST_CONTENT_STYLE = { paddingHorizontal: ROOM_SIDE } as const;
+const ROOM_LIST_CONTENT_STYLE = { paddingLeft: ROOM_LEFT, paddingRight: ROOM_SIDE } as const;
+const RoomHits = createContext<{ query: string; ids: ReadonlySet<string>; active: string | null; colors: ReturnType<typeof useRoomFindColors> } | null>(null);
 const roomItemKey = (item: RoomItem) => item.id;
 
 const RoomRow = memo(function RoomRow(props: {
@@ -377,6 +383,13 @@ function Bubble(props: {
   // In points: a percentage would be of the long-press menu around the person's bubble, which
   // takes its size from the bubble.
   const { bubbleWidth, blockWidth } = useContext(RoomMeasures)!;
+  const hits = useContext(RoomHits)!;
+  const hit = hits.ids.has(item.id);
+  const pieces = hit ? matchPieces(item.text, hits.query) : null;
+  const current = hit && hits.active === messageIdOf(item);
+  // Keep links, tables and styled replies in the native markdown renderer. Their
+  // bubble carries the highlight; unformatted text can mark each exact occurrence.
+  const inline = pieces && pieces.length > 1 && (mine || !/[`*_~#>[\]|]|https?:|^[-+] /m.test(item.text));
   const block = !mine && hasRubatoBlockSegments(item.text);
   const width = block ? blockWidth : bubbleWidth;
   const contentWidth = width - 2 * BUBBLE_PADDING_X;
@@ -406,6 +419,8 @@ function Bubble(props: {
           paddingVertical: BUBBLE_PADDING_Y,
         }}
       >
+        {hit && !inline ? <View pointerEvents="none" style={{ position: "absolute", top: -2, bottom: -2, left: -2, right: -2,
+          borderRadius: BUBBLE_RADIUS + 2, borderWidth: current ? 2.5 : 1.5, borderColor: current ? hits.colors.selected : hits.colors.fill }} /> : null}
         <BubbleAttachments attachments={item.attachments} media={props.media} />
         {item.pending && item.pending.attachments.length > 0 ? (
           <View className="flex-row flex-wrap gap-2">
@@ -421,7 +436,7 @@ function Bubble(props: {
             ))}
           </View>
         ) : null}
-        {item.text && !mine ? (
+        {item.text && !mine && !inline ? (
           <BubbleMarkdown contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
         ) : item.text || (item.streaming && item.attachments.length === 0) ? (
           <Text
@@ -432,7 +447,10 @@ function Bubble(props: {
               item.voiced ? VOICE_UNDERLINE : null,
             ]}
           >
-            {item.text || "…"}
+            {inline ? pieces.map((part, index) => index % 2 === 0 ? part : (
+              <Text key={index} style={{ backgroundColor: current ? hits.colors.selected : hits.colors.fill,
+                color: current ? hits.colors.selectedInk : hits.colors.ink }}>{part}</Text>
+            )) : item.text || "…"}
           </Text>
         ) : null}
         {item.files ? <BubbleFiles contentWidth={contentWidth} files={item.files} body={props.body} mine={mine} media={props.media} /> : null}
@@ -774,6 +792,8 @@ function RoomBody(props: {
   readonly threadId: ThreadId;
   /** What stands under the header besides it (a first conversation's chips). */
   readonly topInset: number;
+  readonly searchOpen: boolean;
+  readonly closeSearch: () => void;
 }) {
   const gt = useGT();
   const [historyPages, setHistoryPages] = useState(1);
@@ -867,8 +887,16 @@ function RoomBody(props: {
         ),
     [composer.selectedThreadFeed, composer.selectedThreadQueuedMessages],
   );
-  const after = useMemo(() => roomLaunchAfter(messages, historyPages, history.hasMoreHistory),
-    [messages, historyPages, history.hasMoreHistory]);
+  const loadThrough = useCallback(async (throughEntryId: string) => {
+    const result = await loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId, throughEntryId } });
+    return result._tag === "Success" && result.value._tag !== "error";
+  }, [loadEarlier, props.environmentId, props.threadId]);
+  const timeline = useRoomTimeline({ environmentId: props.environmentId, threadId: props.threadId, visible, pages: historyPages,
+    messages, hasEarlier: history.hasMoreHistory, loading: history.loading, loadThrough });
+  // Older servers without a day index retain the original page-based room.
+  const after = useMemo(() => timeline.firstAt === undefined ? roomLaunchAfter(messages, historyPages, history.hasMoreHistory)
+    : timeline.morePages === null && !history.hasMoreHistory ? undefined : timeline.firstAt - 1,
+    [messages, historyPages, history.hasMoreHistory, timeline.firstAt, timeline.morePages]);
   const { launches } = useRoomLaunches(
     props.environmentId, props.companionId, props.threadId,
     visible && (messages.length > 0 || detailStatus === "live"), composer.activeThreadBusy, after, false);
@@ -884,6 +912,10 @@ function RoomBody(props: {
   const [clock, setClock] = useState(() => Date.now());
   const typed = useMemo(() => typedSoFar(allItems, clock), [allItems, clock]);
   const items = typed.shown;
+  const findColors = useRoomFindColors();
+  const hits = useMemo(() => ({ query: timeline.query, colors: findColors,
+    ids: matchingBubbles(items, timeline.hitIds, timeline.query), active: timeline.selection }),
+    [items, findColors, timeline.query, timeline.hitIds, timeline.selection]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer: the clock moves when the next typed bubble is due
   useEffect(() => {
     if (!visible || typed.next === null) return;
@@ -935,6 +967,7 @@ function RoomBody(props: {
   // What the room showed when it opened stays put; what arrives after moves in. A bubble the list
   // recycles back into view later does not move in again.
   const seen = useRef<Set<string> | null>(null);
+  const newestSeenAt = useRef<number>(-Infinity);
   if (seen.current === null && items.length > 0) seen.current = new Set(items.map((item) => item.id));
   useEffect(() => {
     const known = seen.current;
@@ -943,8 +976,9 @@ function RoomBody(props: {
     for (const item of items) {
       if (known.has(item.id)) continue;
       known.add(item.id);
-      if (item.kind === "bubble" && item.side === "companion") received = true;
+      if (item.kind === "bubble" && item.side === "companion" && item.at >= newestSeenAt.current) received = true;
     }
+    newestSeenAt.current = items.at(-1)?.at ?? -Infinity;
     if (visible && received) hapticReceive();
   }, [items, visible]);
   const threadKey = scopedThreadKey(props.environmentId, props.threadId);
@@ -979,7 +1013,10 @@ function RoomBody(props: {
     const away = event.nativeEvent.contentOffset.y > 320;
     setAwayFromEnd((current) => (current === away ? current : away));
   }, []);
-  const toEnd = useCallback(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }), []);
+  const toEnd = useCallback(() => {
+    timeline.latest();
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [timeline.latest]);
   const send = useCallback(() => {
     hapticSend();
     toEnd();
@@ -1010,7 +1047,8 @@ function RoomBody(props: {
         }),
     [reveal, revealWidth],
   );
-  const headerHeight = headerBottom + props.topInset;
+  const headerHeight = headerBottom + props.topInset + (props.searchOpen ? FIND_HEIGHT : 0);
+  const retryJump = useRoomJump(timeline, reversed, listRef, headerHeight, composerHeight);
   const scrollIndicatorInsets = useMemo(
     () => ({ top: composerHeight, bottom: headerHeight }),
     [composerHeight, headerHeight],
@@ -1019,28 +1057,28 @@ function RoomBody(props: {
     ({ item }: { readonly item: RoomItem }) => {
       const spanPlace = spanForRow.get(item.id);
       return (
-        <>
-        {item.id === unread ? <Text className="mt-3 text-center text-xs font-medium text-primary-text">{label("Unread")}</Text> : null}
-        <RoomRow
-          onPresent={present}
-          item={item}
-          companion={props.companion}
-          title={title}
-          environmentId={props.environmentId}
-          body={body}
-          colors={colors}
-          media={media}
-          fresh={seen.current !== null && !seen.current.has(item.id)}
-          threadKey={threadKey}
-          dropped={dropped.has(item.id)}
-          reveal={reveal}
-          busyProposal={busyProposal}
-          onProposal={onProposal}
-          spanPlace={spanPlace}
-          spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
-          onOpenSpan={openSpan}
-        />
-        </>
+        <RailRow id={item.id}>
+          {item.id === unread ? <Text className="mt-3 text-center text-xs font-medium text-primary-text">{label("Unread")}</Text> : null}
+          <RoomRow
+            onPresent={present}
+            item={item}
+            companion={props.companion}
+            title={title}
+            environmentId={props.environmentId}
+            body={body}
+            colors={colors}
+            media={media}
+            fresh={seen.current !== null && !seen.current.has(item.id) && item.at >= newestSeenAt.current}
+            threadKey={threadKey}
+            dropped={dropped.has(item.id)}
+            reveal={reveal}
+            busyProposal={busyProposal}
+            onProposal={onProposal}
+            spanPlace={spanPlace}
+            spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
+            onOpenSpan={openSpan}
+          />
+        </RailRow>
       );
     },
     [label, unread, present, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
@@ -1049,6 +1087,8 @@ function RoomBody(props: {
     <>
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
+          <RoomHits value={hits}>
+          <RoomRail timeline={timeline} title={title} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal}>
           <TableParentPanContext value={timeDrag}>
           {/* Inverted: the header component sits at the bottom, the footer at the top. */}
           <Animated.FlatList
@@ -1058,6 +1098,9 @@ function RoomBody(props: {
             itemLayoutAnimation={ROW_LAYOUT}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onScroll={onScroll}
+            onScrollBeginDrag={timeline.startScroll}
+            onViewableItemsChanged={timeline.onViewableItemsChanged}
+            onScrollToIndexFailed={retryJump}
             scrollEventThrottle={32}
             data={reversed}
             extraData={listExtraData}
@@ -1075,7 +1118,9 @@ function RoomBody(props: {
                   <Pressable accessibilityRole="button" className="min-h-11 items-center justify-center"
                     disabled={history.loading}
                     onPress={() => {
-                      if (roomLaunchAfter(messages, historyPages, false) !== undefined) {
+                      if (timeline.morePages !== null && !history.error) {
+                        setHistoryPages(timeline.morePages);
+                      } else if (timeline.firstAt === undefined && roomLaunchAfter(messages, historyPages, false) !== undefined) {
                         setHistoryPages((pages) => pages + 1);
                       } else {
                         void loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId } })
@@ -1101,8 +1146,11 @@ function RoomBody(props: {
             keyboardShouldPersistTaps="handled"
           />
           </TableParentPanContext>
+          </RoomRail>
+          </RoomHits>
         </View>
       </GestureDetector>
+      {props.searchOpen ? <RoomFind timeline={timeline} top={headerBottom + props.topInset} close={props.closeSearch} /> : null}
       {awayFromEnd ? (
         <Animated.View
           entering={ZoomIn.springify().damping(ROOM_SPRING.damping).stiffness(ROOM_SPRING.stiffness)}
@@ -1176,12 +1224,13 @@ type RoomActions = {
   readonly environmentId: string | undefined;
   readonly threadId: string | undefined;
   readonly onWork: () => void;
+  readonly onSearch: () => void;
   readonly onCall: () => void;
   readonly callLabel: string;
 };
 
 // Android hides the native stack bar. Its placed Toolbar is a no-op.
-function AndroidRoomActions({ environmentId, threadId, onWork, onCall, callLabel }: RoomActions) {
+function AndroidRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel }: RoomActions) {
   const gt = useGT();
   const navigation = useNavigation();
   const theme = useUniwindTheme();
@@ -1192,28 +1241,32 @@ function AndroidRoomActions({ environmentId, threadId, onWork, onCall, callLabel
   return (
     <View pointerEvents="box-none" className="absolute flex-row justify-between"
       style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
-      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2 }}>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
         <Pressable style={button} className="items-center justify-center active:opacity-60"
           accessibilityRole="button" accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
           onPress={leading?.onPress ?? (() => navigation.goBack())}>
           <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
         </Pressable>
-      </GlassSurface>
-      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
         {environmentId && threadId ? (
           <RubatoContextRingButton size={HEADER_BUTTON} environmentId={environmentId} threadId={threadId}
             accessibilityLabel={gt`Work`} onPress={onWork} />
         ) : null}
+      </GlassSurface>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
         <Pressable style={button} className="items-center justify-center active:opacity-60"
           accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
           <IconPhone size={21} color={theme["--color-foreground"]} />
         </Pressable>
+        {environmentId && threadId ? <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={copy.searchRoom} onPress={onSearch}>
+          <IconSearch size={21} color={theme["--color-foreground"]} />
+        </Pressable> : null}
       </GlassSurface>
     </View>
   );
 }
 
-function IosRoomActions({ environmentId, threadId, onWork, onCall, callLabel, gutter }: RoomActions) {
+function IosRoomActions({ environmentId, threadId, onWork, onSearch, onCall, callLabel, gutter }: RoomActions) {
   const gt = useGT();
   const navigation = useNavigation();
   const sidebar = useSidebarToggle();
@@ -1230,6 +1283,7 @@ function IosRoomActions({ environmentId, threadId, onWork, onCall, callLabel, gu
       ) : null}
       <Toolbar placement="right">
         {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        {environmentId && threadId ? <Toolbar.Button accessibilityLabel={copy.searchRoom} icon="magnifyingglass" onPress={onSearch} /> : null}
         <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
         {/* UIKit lays out right-bar items from the outside in. */}
         {environmentId && threadId ? (
@@ -1287,6 +1341,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
   const onboarding = companion?.onboarding ?? null;
   const [chipsHeight, setChipsHeight] = useState(0);
   const topInset = onboarding ? chipsHeight : 0;
+  const [searchOpen, setSearchOpen] = useState(false);
   // The stack's bar stays, transparent and without a title: its back button and swipe back are
   // iOS's own. The face and name are drawn over it (RoomHeader).
   const options = useMemo(
@@ -1321,6 +1376,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
           environmentId={environmentId as EnvironmentId}
           threadId={threadId as ThreadId}
           topInset={topInset}
+          searchOpen={searchOpen} closeSearch={() => setSearchOpen(false)}
         />
       ) : onboarding ? (
         // A new companion: the Mac is opening its first conversation, which takes a few seconds.
@@ -1342,6 +1398,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
         </View>
       ) : null}
       <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
+        onSearch={() => setSearchOpen(true)}
         callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call}
         onWork={() => {
           if (!environmentId || !threadId) return;

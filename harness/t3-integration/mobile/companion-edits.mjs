@@ -50,6 +50,11 @@ export const mobileCompanionOverlays = [
   `${companions}/ringCheck.ts`,
   `${companions}/ringCheck.test.ts`,
   `${companions}/roomMedia.tsx`,
+  `${companions}/RoomTimeline.tsx`,
+  `${companions}/RoomTimeline.test.tsx`,
+  `${companions}/useRoomTimeline.ts`,
+  `${companions}/roomTimelineModel.ts`,
+  `${companions}/roomTimelineModel.test.ts`,
   `${companions}/roomModel.ts`,
   `${companions}/roomModel.test.ts`,
   // The profile sheet's model picker: what it offers and how the selection is applied.
