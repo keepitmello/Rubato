@@ -102,8 +102,8 @@ The current picker policy is explicit (`picker-catalog.mjs:6-25`):
 - Codex: `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.3-astra`, and
   `gpt-daybreak-blue-latest` (6.2 Astra stays in the catalog for open sessions, off the picker);
 - xAI: `grok-4.7`;
-- Anthropic: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`,
-  `claude-haiku-5-5`;
+- Anthropic: `claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-5`,
+  `claude-haiku-5-5`, `claude-fable-5`, `claude-opus-4-6`;
 - OpenCode: `muse-spark-1.3-contributor-free`;
 - Vertex: `gemini-4-argon`;
 - Cursor: `grok-4.7`, `gpt-5.6-sol`, `claude-fable-5-1`, `claude-opus-5`,
@@ -113,6 +113,9 @@ Picker filtering does not delete the provider's stored catalog. Daybreak is deri
 adds low/medium/high/xhigh/max (`provider-direct.mjs:105-165`). GPT-6 Sol and Luna are not derived:
 the pin (0.86.1) stops at 5.6, so their rows are injected verbatim from the upstream 0.87.1 catalog
 (`gpt6CodexModels`, same file) and the injection empties itself once the pin carries the ids.
+Opus 5.6 inherits Opus 5.5's adaptive thinking, limits and pricing when absent from the pin.
+Opus 5.5 stays off the picker but resolves for saved sessions and allocations, including `-sub`
+and `-sub2` when those accounts are connected.
 Fable 5.1 and 5.2 are derived from Fable 5 only if the
 native catalog lacks them; 5.2 overrides the price (`fable51Models`, `fable52Models` in `provider-direct.mjs`). xAI keeps the native thinking map and caps
 `maxTokens` to 65,536 so `max_output_tokens` remains stable across turns
@@ -124,8 +127,9 @@ native catalog lacks them; 5.2 overrides the price (`fable51Models`, `fable52Mod
   `upstreamModelId` is the base model. Stock 0.85.1 has the base models but no `-fast` rows.
 - xAI: also `service_tier: "priority"`, but the provider is `xai` and the API is OpenAI
   completions/responses-compatible.
-- direct Anthropic Opus 5/4.8: body `speed: "fast"` plus beta
-  `fast-mode-2026-02-01`; Kiro and other Anthropic-message gateways are excluded.
+- direct Anthropic Opus 5.5/5/4.8 and Fable 5.2: body `speed: "fast"` plus beta
+  `fast-mode-2026-02-01`. Opus 5.6 Fast is currently Google Cloud only; the native API
+  rejects this setting. Kiro and other Anthropic-message gateways are excluded.
 - Cursor Grok Fast is not `/fast`: the visible base `grok-4.7` is pinned at request time to
   `grok-4.7-{low|medium|high|xhigh}-fast`
   (`cursor-grok-fast.mjs:13-23,109-178`).

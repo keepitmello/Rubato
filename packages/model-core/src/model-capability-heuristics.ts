@@ -15,6 +15,12 @@ export type HeuristicModelFamilyDefinition = {
 export const HEURISTIC_MODEL_FAMILY_REGISTRY: ReadonlyArray<HeuristicModelFamilyDefinition> = [
   {
     family: "claude-opus",
+    pattern: /^claude-opus-5-6(?:-sub2?)?$/,
+    variants: ["low", "medium", "high", "xhigh", "max"],
+    supportsThinking: true,
+  },
+  {
+    family: "claude-opus",
     pattern: /claude(?:-\d+(?:-\d+)*)?-opus/,
     variants: ["low", "medium", "high", "max"],
     supportsThinking: true,

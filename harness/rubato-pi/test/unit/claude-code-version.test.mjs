@@ -41,15 +41,16 @@ test("Claude Code dynamic version getter, user-agent, and billing header are inj
 test("resolveClaudeCodeVersion prefers installed local CLI when >= floor and falls back to floor otherwise", () => {
   assert.equal(parseClaudeCodeVersion("2.1.334 (Claude Code)\n"), "2.1.334");
   assert.equal(parseClaudeCodeVersion("not a version"), null);
-  assert.ok(compareSemver("2.1.334", CLAUDE_CODE_MIN_VERSION) > 0);
+  assert.equal(CLAUDE_CODE_MIN_VERSION, "2.1.354");
+  assert.ok(compareSemver("2.1.355", CLAUDE_CODE_MIN_VERSION) > 0);
   assert.ok(compareSemver("2.1.280", CLAUDE_CODE_MIN_VERSION) < 0);
 
   assert.equal(
-    resolveClaudeCodeVersion({ detect: () => "2.1.346" }),
-    "2.1.346",
+    resolveClaudeCodeVersion({ detect: () => "2.1.355" }),
+    "2.1.355",
   );
   assert.equal(
-    resolveClaudeCodeVersion({ detect: () => "2.1.200" }),
+    resolveClaudeCodeVersion({ detect: () => "2.1.353" }),
     CLAUDE_CODE_MIN_VERSION,
   );
   assert.equal(

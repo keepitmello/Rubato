@@ -29,7 +29,7 @@ export {
 
 /**
  * Live Claude Code version resolved from the user's installed CLI (floored at
- * `CLAUDE_CODE_MIN_VERSION`, currently 2.1.290 for Fable 5.2).
+ * `CLAUDE_CODE_MIN_VERSION`).
  *
  * Patched `anthropic-messages.js` resolves this dynamically at runtime via
  * `claude-code-identity.mjs` instead of baking a hardcoded build-time string, and

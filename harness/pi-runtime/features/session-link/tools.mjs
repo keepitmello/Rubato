@@ -543,8 +543,8 @@ function sessionTools(getLink, { companion }) {
           cwd: { type: "string", minLength: 1, description: "Folder for the new conversation; defaults to this conversation's folder." },
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
           tier: { type: "string", enum: ["main", "light"], description: "Seat slot in Settings › Models › Agent allocation (Lead main / Lead light). Pick a model from the pool in Skill(model-guide) when the task or notes call for one, or omit model and pass tier ('main' default, or 'light' for routine execution and checks) to let Rubato pick by quota headroom and fail over within the pool. Ignored when an explicit model is passed." },
-          model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-5) or just the model id " +
-            "(claude-opus-5-5). Official Antigravity accepts short aliases: agy/gemini-4-neon (main), agy/main/gemini-4-neon, agy/sub/gemini-4-neon, agy/sub2/gemini-4-neon " +
+          model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-6) or just the model id " +
+            "(claude-opus-5-6). Official Antigravity accepts short aliases: agy/gemini-4-neon (main), agy/main/gemini-4-neon, agy/sub/gemini-4-neon, agy/sub2/gemini-4-neon " +
             "(explicit rubato-agy-cli/ and rubato-agy-profile/ routes also work). " +
             "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused with the list of available ones." },
           effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional thinking effort override. Omit to follow the chosen seat's default. " +

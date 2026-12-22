@@ -18,7 +18,7 @@ export const GEMINI_API_PICKER_IDS = Object.freeze(["gemini-4-hydrogen"]);
 // 끝의 둘은 현재 세대가 아니라 그 버전 그대로 돌리려고 남긴 옛 버전이다 (pin 에 있는 행).
 export const ANTHROPIC_PICKER_IDS = Object.freeze([
   "claude-fable-5-2",
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "claude-sonnet-5-5",
   "claude-haiku-5-5",
   "claude-fable-5",
@@ -49,11 +49,12 @@ export const CODEX_SUB_PICKER_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.3-astra
  * getModels 에만 다시 만들고 피커 필터에서는 뺀다. 새 세대를 내릴 때 그 모델을 여기 더한다.
  */
 export const RETIRED_SUB_BASES = Object.freeze({
+  anthropic: Object.freeze(["claude-opus-5-5"]),
   "openai-codex": Object.freeze(["gpt-6.2-astra"]),
 });
 
 /** Anthropic `[sub]` 는 Fable, Opus, Sonnet 만. Haiku 는 한 계정으로만 고른다. */
-export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]);
+export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-5"]);
 
 export const SUB_MODEL_SUFFIX = "-sub";
 export const SUB2_MODEL_SUFFIX = "-sub2";
@@ -106,7 +107,8 @@ function subCopyBases(models, providerId, suffix, { includeRetired = false } = {
   // actually run two accounts on. A provider that merely happens to carry a leftover second
   // credential slot (a re-login appends one) must not grow `[sub]` rows on its own.
   if (!allow) return [];
-  const ids = includeRetired && suffix === SUB_MODEL_SUFFIX
+  // Retired rows follow the same provider lanes: Anthropic has both -sub and -sub2.
+  const ids = includeRetired
     ? [...allow, ...(RETIRED_SUB_BASES[providerId] ?? [])]
     : allow;
   return bases.filter((model) => ids.includes(model.id));

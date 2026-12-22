@@ -113,8 +113,8 @@ test("display labels and stock patch replace item.id", () => {
   assert.equal(modelPickerLabel({ provider: "openai-codex", id: "gpt-5.6-sol", model: {} }), "Sol 5.6");
   assert.equal(modelPickerLabel({ provider: "google-vertex", id: PRODUCT_MODEL_ORDER["google-vertex"][0], model: {} }), "Gemini 4 Argon");
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-fable-5-1", model: {} }), "Fable 5.1");
-  assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-5", model: {} }), "Opus 5.5");
-  assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-5-sub", model: {} }), "Opus 5.5 [sub]");
+  assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-6", model: {} }), "Opus 5.6");
+  assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-6-sub", model: {} }), "Opus 5.6 [sub]");
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-fable-5-1-sub", model: {} }), "Fable 5.1 [sub]");
   assert.equal(modelPickerLabel({ provider: "openai-codex", id: "gpt-daybreak-blue-latest", model: { name: "Daybreak Blue" } }), "Daybreak Blue");
   const patched = patchModelSelector(readFileSync(stockPath, "utf8"));

@@ -29,7 +29,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
   "openai-codex": Object.freeze(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6-astra", "gpt-daybreak-blue-latest"]),
   anthropic: Object.freeze([
     "claude-fable-5-2",
-    "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
     // 옛 버전을 그 버전 그대로 돌리는 자리. 피커 목록(picker-catalog.mjs)과 짝이다.

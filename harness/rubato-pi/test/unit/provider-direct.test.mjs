@@ -19,6 +19,7 @@ import {
   fable51Models,
   fable52Models,
   haiku55Models,
+  opus56Models,
   CODEX_CONTEXT_WINDOWS,
   gpt6CodexModels,
   nativeProviderFactoryLoader,
@@ -50,7 +51,7 @@ const XAI_GROK = XAI_PICKER_IDS[0];
 const CATALOG = [
   { id: "xai/grok-4.7", name: "Grok 4.7" },
   { id: "openai-codex/gpt-5.6-sol", name: "Sol" },
-  { id: "anthropic/claude-opus-5-5", name: "Opus 5.5" },
+  { id: "anthropic/claude-opus-5-6", name: "Opus 5.6" },
   { id: "kiro/claude-opus-5", name: "Opus 5 (Kiro)" },
 ];
 
@@ -434,6 +435,41 @@ test("Fable 5.2 는 pin 에 5.1 이 없으면 Fable 5 에서 만든 5.1 행을 �
   assert.equal(model.id, FABLE_ID);
   assert.equal(model.api, "anthropic-messages");
   assert.throws(() => fable52Models([{ id: "claude-opus-5" }]), /claude-fable-5/);
+});
+
+test("Opus 5.6 inherits the native 5.5 adaptive contract and yields to a native 5.6 row", async () => {
+  const providers = await directProviders();
+  const rows = providers.find((provider) => provider.id === "anthropic").getModels();
+  const template = rows.find((row) => row.id === "claude-opus-5-5");
+  const [model] = opus56Models([template]);
+  assert.equal(model.id, "claude-opus-5-6");
+  assert.equal(model.name, "Opus 5.6");
+  assert.deepEqual(model.cost, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 });
+  assert.equal(model.contextWindow, 1_000_000);
+  assert.equal(model.maxTokens, 128_000);
+  assert.equal(model.compat.forceAdaptiveThinking, true);
+  assert.deepEqual(model.thinkingLevelMap, {
+    off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max",
+  });
+  assert.deepEqual(opus56Models([model]), []);
+  const [fallback] = opus56Models([rows.find((row) => row.id === "claude-opus-5")]);
+  assert.deepEqual(fallback.cost, model.cost);
+  assert.deepEqual(fallback.thinkingLevelMap, model.thinkingLevelMap);
+});
+
+test("Opus 5.6 replaces 5.5 in the picker without losing any saved account row", async () => {
+  const credential = { accounts: [{ name: "default" }, { name: "sub" }, { name: "sub2" }] };
+  const providers = await directProviders({ readStoredCredential: () => credential });
+  const anthropic = providers.find((provider) => provider.id === "anthropic");
+  const rows = anthropic.getModels();
+  const picker = anthropic.filterModels(rows, credential).map((row) => row.id);
+  for (const suffix of ["", "-sub", "-sub2"]) {
+    const current = `claude-opus-5-6${suffix}`;
+    const retired = `claude-opus-5-5${suffix}`;
+    assert.ok(picker.includes(current), current);
+    assert.ok(!picker.includes(retired), retired);
+    for (const id of [current, retired]) assert.equal(rows.filter((row) => row.id === id).length, 1, id);
+  }
 });
 
 test("Haiku 5.5 는 공식 5.5 스펙(1M/128K/2단 가격/adaptive thinking/effort low~max)을 싣는다", async () => {

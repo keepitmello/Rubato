@@ -32,8 +32,8 @@ Models (no alias = ultrafast):
   grokfast  cursor/grok-4.7
   fable     anthropic/claude-fable-5-2
   astra     openai-codex/gpt-6.3-astra:xhigh
-  opus      anthropic/claude-opus-5-5:high
-  opussub   anthropic/claude-opus-5-5-sub:high
+  opus      anthropic/claude-opus-5-6:high
+  opussub   anthropic/claude-opus-5-6-sub:high
 USAGE
 }
 
@@ -57,8 +57,8 @@ alias_to_model() {
     grokfast) echo "cursor/grok-4.7" ;;
     fable) echo "anthropic/claude-fable-5-2" ;;
     astra) echo "openai-codex/gpt-6.3-astra:xhigh" ;;
-    opus) echo "anthropic/claude-opus-5-5:high" ;;
-    opussub) echo "anthropic/claude-opus-5-5-sub:high" ;;
+    opus) echo "anthropic/claude-opus-5-6:high" ;;
+    opussub) echo "anthropic/claude-opus-5-6-sub:high" ;;
     *) return 1 ;;
   esac
 }

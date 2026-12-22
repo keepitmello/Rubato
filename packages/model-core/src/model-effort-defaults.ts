@@ -77,6 +77,7 @@ function isGeminiHelium(model: string): boolean {
  */
 export function configuredModelEffort(model: string): ConfiguredModelEffort | undefined {
   if (typeof model !== "string" || model.trim().length === 0) return undefined
+  if (/^(?:anthropic\/)?claude-opus-5-6(?:-sub2?)?$/i.test(model)) return "medium"
   if (isSolModel(model) || isAntigravityFlash(model) || isGemini4Argon(model) || isGemini4Carbon(model) || isGemini4Hydrogen(model)) return "medium"
   if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model) || isGeminiHelium(model)) return "high"
   return undefined

@@ -156,6 +156,24 @@ async function anthropicWithSetupToken(t) {
 
 // ------------------------------------------------------- Anthropic OAuth wire
 
+test("Opus 5.6 sends adaptive thinking and the selected effort without Fast", async (t) => {
+  const anthropic = await anthropicWithSetupToken(t);
+  const model = modelById(anthropic, DERIVED_OPUS);
+  for (const reasoning of ["low", "medium", "high", "xhigh", "max"]) {
+    const captured = {};
+    await drain(anthropic.streamSimple(
+      model,
+      { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] },
+      { fetch: capturingFetch(textSse(), captured), apiKey: SETUP_TOKEN, reasoning, sessionId: reasoning, maxRetries: 0, env: {} },
+    ));
+    assert.equal(captured.body.model, DERIVED_OPUS);
+    assert.equal(captured.body.thinking.type, "adaptive");
+    // The SDK keeps the cached top-level effort fixed and sends the active level on the last message.
+    assert.equal(captured.body.messages.at(-1).output_config.effort, reasoning);
+    assert.equal(captured.body.speed, undefined);
+  }
+});
+
 test("OAuth 경로의 tool 이름 규칙은 pinned 대소문자 교정뿐이다", async (t) => {
   const anthropic = await anthropicWithSetupToken(t);
   const captured = {};
@@ -232,10 +250,10 @@ test("pinned Anthropic 모델 metadata 를 다시 적지 않았다", async () =>
   );
   const derivedById = new Map(derived.map((model) => [model.id, model]));
 
-  // 파생 행의 틀도 손으로 적지 않았다. Opus 는 id·표시명·가격만 다르고 나머지는 틀 그대로다.
+  // Opus 5.6 은 id·표시명 외에는 5.5 와 같다.
   if (derivedById.has(DERIVED_OPUS)) {
-    const { id: _opusId, name: _opusName, cost: _opusCost, ...opusRest } = derivedById.get(DERIVED_OPUS);
-    const { id: _opusTplId, name: _opusTplName, cost: _opusTplCost, ...opusTemplateRest } = byId.get("claude-opus-5");
+    const { id: _opusId, name: _opusName, ...opusRest } = derivedById.get(DERIVED_OPUS);
+    const { id: _opusTplId, name: _opusTplName, ...opusTemplateRest } = byId.get("claude-opus-5-5");
     assert.deepEqual(opusRest, opusTemplateRest);
   }
 

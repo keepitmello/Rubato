@@ -38,7 +38,7 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
   const fresh = await service.handle("allocation-status");
   assert.equal(fresh.stored, null);
   assert.deepEqual(fresh.allocation.seats.leadMain.models, [
-    { model: "anthropic/claude-opus-5-5", effort: "high" },
+    { model: "anthropic/claude-opus-5-6", effort: "high" },
     { model: "anthropic/claude-sonnet-5-5", effort: "high" },
   ]);
 
@@ -98,7 +98,7 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
   assert.equal(adopted.stored.seats.leadMain, null);
   assert.deepEqual(adopted.stored.rules, [{ kind: "note", text: "Keep my note." }]);
   assert.deepEqual(adopted.allocation.seats.leadMain.models, [
-    { model: "anthropic/claude-opus-5-5", effort: "high" },
+    { model: "anthropic/claude-opus-5-6", effort: "high" },
     { model: "agy/main/gemini-4-neon", effort: "high" },
     { model: "openai-codex/gpt-6.3-astra", effort: "high" },
   ]);
