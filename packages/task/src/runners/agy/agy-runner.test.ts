@@ -327,7 +327,7 @@ for (const legacy of [false, true]) {
 }
 
 test("an authenticated /note does not wake the AGY owner and prefixes exactly one subsequent prompt", async () => {
-  const fake = makeFakeAgy()
+  const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
   const configDir = path.join(fake.home, ".gemini", "config")
   mkdirSync(configDir, { recursive: true })
   writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({
@@ -360,7 +360,7 @@ test("an authenticated /note does not wake the AGY owner and prefixes exactly on
 })
 
 test("tool media steers the active AGY child without waking an idle child or consuming parent notes", async () => {
-  const fake = makeFakeAgy({ delayPromptMs: 400, steerEndsPrevious: true })
+  const fake = makeFakeAgy({ delayPromptMs: 400, steerEndsPrevious: true, mcpReadyDelayMs: 0 })
   const configDir = path.join(fake.home, ".gemini", "config")
   mkdirSync(configDir, { recursive: true })
   writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({
@@ -717,10 +717,39 @@ describe("createAgyManagedRunner", () => {
     expect((mcp?.env as Array<{ name: string }>).map((entry) => entry.name)).toEqual([
       "RUBATO_PI_ROLE",
       "RUBATO_AGY_MODEL",
+      "RUBATO_AGY_MCP_READY_URL",
+      "RUBATO_AGY_MCP_READY_TOKEN",
       "RUBATO_AGY_CHILD_WAKE_URL",
       "RUBATO_AGY_CHILD_WAKE_TOKEN",
       "RUBATO_AGY_CHILD_AWAITING_URL",
     ])
+  })
+
+  test("refuses to start a tool-less AGY worker when rubato-tools fails to report ready before timeout", async () => {
+    const fake = makeFakeAgy()
+    mkdirSync(path.join(fake.home, ".gemini", "config"), { recursive: true })
+    writeFileSync(
+      path.join(fake.home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { "rubato-tools": { command: process.execPath, args: ["mcp.mjs"], disabled: false } } }),
+    )
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home },
+      findBinary: () => fake.binPath,
+      maxConcurrent: 1,
+      mcpSettleMs: 0,
+      mcpReadyTimeoutMs: 80,
+    })
+
+    let caught: unknown
+    try {
+      await runner.start(makeSpec(fake.cwd, { taskId: "task-mcp-timeout" }))
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    expect((caught as { failure?: { kind?: string } }).failure?.kind).toBe("session-create-failed")
+    expect((caught as Error).message).toMatch(/rubato-tools MCP server did not become ready within 80ms/)
+    expect(fake.readLogs().some((entry) => entry.method === "session/prompt")).toBe(false)
   })
 
   test("uses the isolated T3 'main' Antigravity ACP profile when configured and ignores sub accounts", async () => {
@@ -881,7 +910,7 @@ describe("createAgyManagedRunner", () => {
       ),
     ).rejects.toThrow(/rubato-teammate/)
 
-    const fake = makeFakeAgy()
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(
@@ -993,7 +1022,7 @@ describe("createAgyManagedRunner", () => {
   })
 
   test("wakes an idle AGY child when its MCP server posts a background completion to /wake and tracks /awaiting", async () => {
-    const fake = makeFakeAgy()
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(
@@ -1094,7 +1123,7 @@ describe("createAgyManagedRunner", () => {
   })
 
   test("holds a turn open while background work is pending and finishes on wake or clear", async () => {
-    const fake = makeFakeAgy({ delayPromptMs: 120 })
+    const fake = makeFakeAgy({ delayPromptMs: 120, mcpReadyDelayMs: 0 })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(
@@ -1150,7 +1179,7 @@ describe("createAgyManagedRunner", () => {
   })
 
   test("TaskManager adopts self-woken AGY turns and updates run_epoch + final_response", async () => {
-    const fake = makeFakeAgy()
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(
@@ -1217,7 +1246,7 @@ describe("createAgyManagedRunner", () => {
   })
 
   test("returns HTTP 500 on /wake when child transport is closed and emits message_end for inbox deliveries", async () => {
-    const fake = makeFakeAgy()
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(

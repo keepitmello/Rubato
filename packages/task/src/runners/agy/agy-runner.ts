@@ -258,7 +258,7 @@ async function createChildControlServer(
   },
 ): Promise<{
   readonly env: Record<string, string>
-  readonly wait: (child: ChildProcessWithoutNullStreams) => Promise<void>
+  readonly wait: (child: ChildProcessWithoutNullStreams) => Promise<boolean>
   readonly close: () => void
 }> {
   const token = `Bearer ${randomUUID()}${randomUUID()}`
@@ -426,8 +426,8 @@ async function createChildControlServer(
       RUBATO_AGY_CHILD_WAKE_TOKEN: token,
       RUBATO_AGY_CHILD_AWAITING_URL: `http://127.0.0.1:${address.port}/awaiting`,
     },
-    async wait(child: ChildProcessWithoutNullStreams): Promise<void> {
-      if (child.exitCode !== null || child.killed) return
+    async wait(child: ChildProcessWithoutNullStreams): Promise<boolean> {
+      if (child.exitCode !== null || child.killed) return false
       child.once("exit", release)
       child.once("error", release)
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -443,6 +443,7 @@ async function createChildControlServer(
         } else {
           await readyPromise
         }
+        return ready
       } finally {
         if (timer !== undefined) clearTimeout(timer)
         child.off("exit", release)
@@ -1357,7 +1358,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
             env: [
               ...rubatoToolsMcp.env,
               ...Object.entries(controlServer.env)
-                .filter(([name]) => name.startsWith("RUBATO_AGY_CHILD_"))
+                .filter(([name]) => name.startsWith("RUBATO_AGY_CHILD_") || name.startsWith("RUBATO_AGY_MCP_READY_"))
                 .map(([name, value]) => ({ name, value })),
             ],
           }
@@ -1430,7 +1431,12 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         } else if (effort) await handle.setEffort(effort)
 
         if (controlServer) {
-          await controlServer.wait(child)
+          const mcpReady = await controlServer.wait(child)
+          if (!mcpReady) {
+            throw new Error(
+              `AGY ${RUBATO_TOOLS_NAME} MCP server did not become ready within ${options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS}ms; refusing to start worker without Rubato tools.`,
+            )
+          }
         }
         const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveChildEnv)
         if (parsedMemberInbox !== undefined) {
