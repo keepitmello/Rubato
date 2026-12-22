@@ -72,7 +72,7 @@ try {
     // The resident services (the companion, the scheduler, ...) belong to the person's own
     // profile, not to a profile a test or a tool started.
     const options = { agentDir, socketPath: values.socket, idleMs, runtimeRoot: values['runtime-root'] ?? installedSharedRuntime(),
-      onError: errorLog(), resident: agentDir === path.resolve(resolveLaunchAgentDir()),
+      onError: errorLog(), resident: (() => { const d = path.resolve(resolveLaunchAgentDir()); return process.platform === 'win32' ? agentDir.toLowerCase() === d.toLowerCase() : agentDir === d; })(),
       log: (line) => console.log(`${new Date().toISOString()} ${line}`) };
     // Under launchd another engine may hold the profile (one still draining after a restart, or
     // one the app started before this job existed). Exiting would have launchd start us again

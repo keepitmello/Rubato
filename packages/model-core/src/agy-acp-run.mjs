@@ -122,7 +122,7 @@ export function resolveAgyTarget(model, env = process.env, platform = process.pl
     throw new Error(`No eligible AGY account configured for ${model} in ${settingsPath}`);
   }
   const [instanceId, instance] = selected;
-  const binaryPath = resolveAgyBinaryPath(instance, { env, stateDir });
+  const binaryPath = resolveAgyBinaryPath(instance, { env, stateDir, platform });
   if (!binaryPath) {
     throw new Error(
       `AGY account ${instanceId} has no binaryPath configured and no managed Antigravity runtime is installed`,

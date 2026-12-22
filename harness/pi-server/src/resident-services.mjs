@@ -227,7 +227,7 @@ export function startResidentServices({ services = RESIDENT_SERVICES, context, h
           let started;
           try {
             started = spawnProcess(message.command, message.args ?? [], { cwd: message.options?.cwd, env: message.options?.env,
-              stdio: message.options?.stdio ?? 'ignore', detached: false });
+              stdio: message.options?.stdio ?? 'ignore', detached: false, windowsHide: true });
           } catch (error) {
             try { current.postMessage({ type: 'spawned', id: message.id, error: { message: error.message, code: error.code } }); } catch {}
             return;
