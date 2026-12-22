@@ -54,12 +54,18 @@ function stateHome(env) {
 }
 
 /** Canonical Pi/Rubato agent profile directory (`~/.rubato-pi/agent` unless explicitly pinned). */
-export function resolveAgentDir(env = process.env) {
+export function resolveAgentDir(env = process.env, home) {
   const explicit = env?.RUBATO_PI_CODING_AGENT_DIR?.trim()
+    || env?.SENPI_CODING_AGENT_DIR?.trim()
     || env?.PI_CODING_AGENT_DIR?.trim()
     || env?.RUBATO_PI_AGENT_DIR?.trim();
-  if (explicit) return resolve(explicit);
-  return join(stateHome(env), ".rubato-pi", "agent");
+  const effectiveHome = nonEmpty(home) ? home : stateHome(env);
+  if (explicit) {
+    if (explicit === "~") return effectiveHome;
+    if (explicit.startsWith("~/") || explicit.startsWith("~\\")) return join(effectiveHome, explicit.slice(2));
+    return resolve(explicit);
+  }
+  return join(effectiveHome, ".rubato-pi", "agent");
 }
 
 /**

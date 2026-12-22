@@ -41,7 +41,7 @@ test("the Windows shared engine gets headroom, without passing a heap override t
   const deps = {
     env, platform: "win32", resourcesPath, execPath: "Rubato.exe",
     loadResolver: async () => ({
-      resolveRuntimePaths: () => ({ stateDir: root, piServerCli: cli }),
+      resolveRuntimePaths: () => ({ stateDir: root, agentDir: path.join(root, "agent"), piServerCli: cli }),
       packagedRuntimeEnv: () => ({}), syncBundledAssets: async () => {},
     }),
     log() {}, backoff: { maxFailures: 0 }, stopTimeoutMs: 5000,

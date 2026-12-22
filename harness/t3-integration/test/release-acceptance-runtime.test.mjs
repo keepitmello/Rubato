@@ -560,6 +560,7 @@ function stubEngine(box, { crash = false, stubborn = false } = {}) {
     'setInterval(() => {}, 1000);',
   ].join('\n'));
   const paths = { mode: 'packaged', bundleDir: dir, manifest: { version: '0.1.1', commit: 'stub' }, stateDir: path.join(box.home, '.rubato-pi'),
+    agentDir: path.join(box.home, '.rubato-pi', 'agent'),
     harnessDir: dir, piServerCli: cli, bridgeModule: path.join(dir, 'bridge.mjs') };
   const resolver = { resolveRuntimePaths: () => paths, packagedRuntimeEnv: () => ({}), syncBundledAssets: async () => {} };
   const count = () => (existsSync(starts) ? readFileSync(starts, 'utf8').trim().split('\n').filter(Boolean).length : 0);
