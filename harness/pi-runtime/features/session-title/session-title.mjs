@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
+import { resolveAiGatewayUrl, resolveVoiceDeviceId } from "./gateway.mjs";
 
 // 제목은 짧은 문장 하나라 값싼 모델이면 충분하다. 앞에서부터 인증이 서 있는
-// 후보를 쓰고, 다 없으면 세션 모델로 떨어진다. CLI 탭 제목과 앱 스레드 제목,
+// 후보를 쓰고, 세션 제목은 세션 모델까지 실패하면 게이트웨이에 요청한다. CLI 탭 제목과 앱 스레드 제목,
 // Stats 페이지의 "가장 길게 생각한 순간" 카드가 같은 사슬을 쓴다.
 // 사용자가 ~/.rubato/rubato.jsonc 의 titles.models 로 바꾸면 그쪽이 이긴다 (loadTitleModels).
 export const TITLE_MODELS = Object.freeze([
@@ -275,6 +276,27 @@ export function parseTitle(raw) {
   const title = sanitizeTitle(match[1]);
   if (!title || title.toLowerCase() === "none") return undefined;
   return title;
+}
+
+export async function requestGatewayTitle({ picks, current, language }, {
+  env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 15_000,
+} = {}) {
+  const url = resolveAiGatewayUrl(env);
+  if (!url || !picks?.length) return null;
+  try {
+    const response = await fetchImpl(`${url}/v1/title`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rubato-device-id": resolveVoiceDeviceId(env) },
+      body: JSON.stringify({ picks, current, language }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status !== 200) return null;
+    const { title } = await response.json();
+    const clean = typeof title === "string" && sanitizeTitle(title);
+    return clean && clean.toLowerCase() !== "none" ? clean : null;
+  } catch {
+    return null;
+  }
 }
 
 function titleEntries(entries) {

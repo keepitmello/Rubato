@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { DEFAULT_VOICE_MODEL, listOutbox, messengerPaths, writeDecision, writeMessengerSettings } from '../store.mjs';
+import { DEFAULT_SEGNO_VOICE_ID, DEFAULT_VOICE_MODEL, listOutbox, messengerPaths, writeDecision, writeMessengerSettings } from '../store.mjs';
 import { GROUP_CHAT, USER_CHAT, paired, settle } from './helpers.mjs';
 import { FISH_TEMPERATURE, FISH_LATENCY, synthesizeVoice, oggOpusSeconds } from '../voice.mjs';
 
@@ -60,8 +60,29 @@ test("the messenger's own files are never sent; a missing file fails the call an
   assert.equal(box.fake.uploads.length, 0, 'a failed row stays failed: the tool already told Segno');
 });
 
-test('with no voice chosen yet, text and voice sends the text and says the voice was skipped; voice-only fails', async (t) => {
+test('Segno speaks through the gateway without credentials, unless the gateway is disabled', async t => {
   const box = await paired(t);
+  const env = { ...box.env, RUBATO_AI_GATEWAY_URL: 'https://gateway.test/', RUBATO_DEVICE_ID: 'test-device' };
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url, ...init }); return new Response(oggBytes()); };
+  await synthesizeVoice('안녕', { env, fetch });
+  assert.equal(DEFAULT_VOICE_MODEL, 'drama-3');
+  assert.equal(DEFAULT_SEGNO_VOICE_ID, '3c7ee7e408104d76a777ebaadc201896');
+  assert.equal(calls[0].url, 'https://gateway.test/v1/tts');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers['x-rubato-device-id'], env.RUBATO_DEVICE_ID);
+  assert.equal(calls[0].headers.authorization, undefined);
+  assert.equal(calls[0].headers.model, DEFAULT_VOICE_MODEL);
+  assert.equal(JSON.parse(calls[0].body).reference_id, DEFAULT_SEGNO_VOICE_ID);
+  env.RUBATO_AI_GATEWAY_URL = 'off';
+  await assert.rejects(synthesizeVoice('안녕', { env, fetch }), /no Fish Audio key.*gateway is disabled/);
+  assert.equal(calls.length, 1);
+});
+
+test('after a voice is cleared, text and voice sends only text and voice-only fails', async (t) => {
+  const box = await paired(t);
+  writeMessengerSettings({ voice: { voiceId: null } }, box.env);
+  writeMessengerSettings({ outbound: true }, box.env);
   const both = await box.service.send({ text: '오늘 고마웠어', voice: true, to: 'user' });
   assert.equal(both.state, 'sent');
   assert.match(both.note, /voice skipped: no voice is chosen for Segno yet/);

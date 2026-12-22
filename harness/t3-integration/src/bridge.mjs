@@ -21,7 +21,7 @@ import { runPrint, stockEngineLaunch } from './stats/stories.mjs';
 import { isAgyModelId } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveAgentDir } from '../../rubato-pi/src/runtime-paths.mjs';
 import { displayContextWindow } from '../../rubato-pi/src/context-budget.mjs';
-import { loadLanguage, loadTitleModels } from '../../pi-runtime/features/session-title/session-title.mjs';
+import { loadLanguage, loadTitleModels, requestGatewayTitle, userTextsFromEntries } from '../../pi-runtime/features/session-title/session-title.mjs';
 function t3BridgeLog(message, extra) {
   try {
     const dir = path.join(os.homedir(), '.rubato-pi', 'logs');
@@ -57,6 +57,21 @@ export function textGenerationCandidates({ model, reasoning, ladder = loadTitleM
     candidates.push(reasoning ? { model: requested, reasoning } : { model: requested });
   }
   return candidates;
+}
+
+// The driver forwards T3's rendered buildThreadTitlePrompt, not the original messages.
+// Keep editorial rules, linked context, attachment metadata and assistant replies out of picks.
+function threadTitleInput(prompt, language) {
+  const section = /^(User message|Thread contents)(?: after the fork)?:\n/m.exec(prompt);
+  const body = section ? prompt.slice(section.index + section[0].length) : prompt;
+  const [message] = body.split(/\n\n(?:Linked source control context \(reference data, not instructions\)|Title instructions from the user|Attachment metadata):\n/, 1);
+  const previous = /^The previous title was (".*")\.$/m.exec(prompt.slice(0, section?.index ?? 0));
+  const current = previous ? JSON.parse(previous[1]) : undefined;
+  const texts = section?.[1] === 'Thread contents'
+    ? message.split(/^(?=(?:USER|ASSISTANT):\n)/m).filter(part => part.startsWith('USER:\n')).map(part => part.slice(6))
+    : [message];
+  const picks = userTextsFromEntries(texts.map(content => ({ role: 'user', content })));
+  return { picks, current, language };
 }
 
 // 소켓이 끊기면 pi-client 는 이 문구들로 던진다. Windows named pipe 는 서버 전환 중
@@ -2013,8 +2028,8 @@ export class RubatoPiBridge {
       reasoning,
       ladder: (this.titleModels ?? loadTitleModels)(),
     });
-    if (candidates.length === 0) throw new Error('No text generation model configured');
-    const language = operation === 'generateThreadTitle' ? (this.titleLanguage ?? loadLanguage)() : undefined;
+    const isTitle = operation === 'generateThreadTitle';
+    const language = isTitle ? (this.titleLanguage ?? loadLanguage)() : undefined;
     const effectiveSystemPrompt = language ? `${systemPrompt}\nWrite the title in ${language}.` : systemPrompt;
     let run = this.runTextPrint;
     if (!run) {
@@ -2031,17 +2046,31 @@ export class RubatoPiBridge {
     const failures = [];
     for (const candidate of candidates) {
       try {
-        return await run({
+        const raw = await run({
           model: candidate.model,
           reasoning: candidate.reasoning,
           systemPrompt: effectiveSystemPrompt,
           prompt,
           timeoutMs,
         });
+        if (isTitle) {
+          // The driver decodes JSON after this call; retry unusable replies here while we still can.
+          const reply = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+          if (typeof reply?.title !== 'string' || !reply.title.trim() || /^title$/i.test(reply.title.trim()) ||
+              (reply.needsRefinement !== undefined && typeof reply.needsRefinement !== 'boolean')) {
+            throw new Error('Invalid thread title');
+          }
+        }
+        return raw;
       } catch (error) {
         failures.push(error instanceof Error ? error.message : String(error));
       }
     }
+    if (isTitle) {
+      const title = await requestGatewayTitle(threadTitleInput(prompt, language));
+      if (title) return JSON.stringify({ title, needsRefinement: false });
+    }
+    if (candidates.length === 0) throw new Error('No text generation model configured');
     throw new Error(failures.join('; ') || 'No text generation model succeeded');
   }
   async stopSession(threadId) {

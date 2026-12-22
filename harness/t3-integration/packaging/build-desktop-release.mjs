@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RUBATO_PRODUCT_NAME, writeRubatoBuilderConfig } from "./electron-builder.rubato.mjs";
 import { DEFAULT_REPO_ROOT, parseTarget, pruneStagedNodeModules, stageRubatoBundle } from "./stage-rubato-bundle.mjs";
+import { prepareCallRuntime } from "./call-runtime.mjs";
 import { verifyDesktopPackage } from "./verify-desktop-package.mjs";
 import {
   BUNDLE_ARCHIVE_FILENAME,
@@ -624,6 +625,7 @@ export async function buildDesktopRelease({
 
   const staged = await stageRubatoBundle({
     outputDir: stagedRubatoDir,
+    callRuntimeDir: env.RUBATO_CALL_RUNTIME_DIR || await prepareCallRuntime(parsed.key, resolvedStage),
     target: parsed.key,
     version: resolvedVersion,
     repoRoot: resolvedRepo,

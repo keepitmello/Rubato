@@ -6,11 +6,11 @@ finished a turn; the companion's own session decides every word through its call
 so a call sounds like the companion and says only what it said.
 
 ```
-caller ─ audio ─▶ LiveKit server (this Mac)
+caller ─ audio ─▶ LiveKit server (local)
                      │
                      ▼
                call worker (agent.mjs)
-               ├ end of turn: VAD + turn detector v1-mini, both local, Korean included
+               ├ end of turn: local VAD + turn detector v1 (local v1-mini fallback)
                ├ transcription: ElevenLabs scribe_v3_live default (OpenAI gpt-live-transcribe fallback)
                ├ words: the companion's session, sentence by sentence (bridge.mjs)
                └ voice: Fish Audio with the companion's voice-reply settings
@@ -65,11 +65,11 @@ still ring every open app.
 
 ## Turn detector
 
-The local `v1-mini` model judges when the caller has finished, unless a LiveKit Cloud project's key
-pair is in `~/.rubato/call/livekit-cloud.json` (`{ "apiKey", "apiSecret" }`) or
-`LIVEKIT_INFERENCE_API_KEY` / `_SECRET`. Then the full `v1` model judges on LiveKit Inference: 7,500
-predictions a month free for self-hosted agents, one per pause of 200 ms or more, and the mini model
-takes over past that on the free plan. The caller's audio goes to LiveKit Cloud for it.
+The full `v1` model sends the caller's audio to LiveKit Inference through the Rubato gateway.
+With `LIVEKIT_INFERENCE_API_KEY` and `LIVEKIT_INFERENCE_API_SECRET`, or a key pair in
+`~/.rubato/call/livekit-cloud.json` (`apiKey`, `apiSecret`), the worker connects directly.
+The local `v1-mini` model takes over if cloud detection fails, or starts immediately when
+there are no personal credentials and `RUBATO_AI_GATEWAY_URL=off`.
 
 ## Words the transcription expects
 
@@ -77,6 +77,10 @@ The companion's title and labels (`call.companionLabel`, `call.userLabel`) plus 
 list of names and terms the person says often, go to transcription as hints.
 
 ## Voice engines
+
+Voice replies and calls use a personal Fish key when available. Live transcription likewise
+prefers personal keys for the selected providers. Each uses the built-in Rubato AI gateway
+when its key is missing, unless `RUBATO_AI_GATEWAY_URL=off`.
 
 The page offers each companion's voice-reply setting first, then other engines to compare by ear,
 all in the companion's own voice: Fish `s2.1-pro` and `drama-3`, and ElevenLabs `eleven_v4_turbo`
@@ -88,10 +92,9 @@ engine changes that call only.
 
 A companion needs both, and the page says which is missing:
 
-- `call.enabled` with a port in its `~/.rubato/companions.json` profile (for Segno, the file's
-  `default.call`). The bridge starts with the companion's session.
-- A voice chosen for its voice replies (messenger settings `voice.voiceId`). No voice is picked for
-  it here.
+- A [call listener](../README.md), enabled by default for Segno. The bridge starts with the companion's session.
+- A Fish voice for replies (messenger settings `voice.voiceId`). Segno has a built-in voice
+  and uses `drama-3` by default. An explicit `null` clears the voice. Other companions need their own voice.
 
 ## Behaviour worth knowing
 

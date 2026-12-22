@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AccessToken, RoomAgentDispatch, RoomConfiguration } from 'livekit-server-sdk';
+import { findExecutable } from './executables.mjs';
 
 export const AGENT_NAME = 'rubato-companion-call';
 export const CALL_HOME = process.env.RUBATO_CALL_HOME ?? path.join(os.homedir(), '.rubato', 'call');
@@ -49,8 +50,7 @@ export async function roomToken({ key, secret }, room, job) {
 }
 
 /** livekit-server by absolute path: the engine runs under launchd, whose PATH has no Homebrew. */
-export function livekitServerPath(env = process.env) {
-  const candidates = [env.RUBATO_LIVEKIT_SERVER, ...String(env.PATH ?? '').split(':').map(dir => path.join(dir, 'livekit-server')),
-    '/opt/homebrew/bin/livekit-server', '/usr/local/bin/livekit-server'].filter(Boolean);
-  return candidates.find(file => existsSync(file)) ?? null;
+export function livekitServerPath(env = process.env, options = {}) {
+  return findExecutable('livekit-server', env, { ...options, override: env.RUBATO_LIVEKIT_SERVER, vendor: 'livekit',
+    fallback: (options.platform ?? process.platform) === 'win32' ? [] : ['/opt/homebrew/bin/livekit-server', '/usr/local/bin/livekit-server'] });
 }

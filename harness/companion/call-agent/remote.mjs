@@ -8,8 +8,8 @@
 // left in place when the service stops: Serve keeps it, and the next start finds it already there. A port another tool holds is
 // never taken over; the reason says so instead.
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { findExecutable } from './executables.mjs';
 
 export const REMOTE_PORT = Number(process.env.RUBATO_CALL_REMOTE_PORT ?? 7443);
 export const RETRY_MS = 15_000;
@@ -17,10 +17,14 @@ export const RETRY_MS = 15_000;
 export const RECHECK_MS = 60_000;
 
 /** The Tailscale CLI by absolute path: the engine runs under launchd, whose PATH has no Homebrew. */
-export function tailscalePath(env = process.env) {
-  const candidates = [env.RUBATO_TAILSCALE, ...String(env.PATH ?? '').split(':').filter(Boolean).map(dir => path.join(dir, 'tailscale')),
-    '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'].filter(Boolean);
-  return candidates.find(file => existsSync(file)) ?? null;
+export function tailscalePath(env = process.env, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const fallback = platform === 'win32'
+    ? [path.win32.join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
+    : ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'];
+  if (platform === 'linux' && (env.WSL_DISTRO_NAME || env.WSL_INTEROP))
+    fallback.push('/mnt/c/Program Files/Tailscale/tailscale.exe');
+  return findExecutable('tailscale', env, { ...options, override: env.RUBATO_TAILSCALE, fallback });
 }
 
 const runCli = (file, args) => new Promise((resolve, reject) => {

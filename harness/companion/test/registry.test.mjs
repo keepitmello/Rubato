@@ -58,7 +58,22 @@ test('workers resolve persisted identity, not the caller persona; leads inherit 
   assert.equal(own.RUBATO_COMPANION_AUTO_RECALL, '0');
 });
 
-test('optional capabilities require explicit opt-in and arbitrary private tokens cannot cross workers', t => {
+test('Segno reserves its loopback bridge unless explicitly disabled', t => {
+  const { env, profile, save } = box(t);
+  const bridge = () => JSON.parse(companionEnv('segno', env).RUBATO_COMPANION_CALL);
+  const expected = { enabled: true, host: '127.0.0.1', port: 18760 };
+  rmSync(env.RUBATO_COMPANIONS_FILE);
+  assert.deepEqual(bridge(), expected);
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ default: { telegram: false }, companions: [profile] }));
+  assert.deepEqual(bridge(), expected);
+  profile.call = { enabled: true, port: expected.port };
+  save();
+  assert.throws(() => listCompanions(env), /distinct port/);
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ default: { call: { enabled: false } }, companions: [profile] }));
+  assert.deepEqual(bridge(), { enabled: false });
+});
+
+test('explicit bridge settings win and arbitrary private tokens cannot cross workers', t => {
   const { env, profile, save } = box(t);
   profile.env.OTHER_PRIVATE_TOKEN = 'only-own-worker';
   profile.call = { enabled: true, port: 18766 };
@@ -67,7 +82,7 @@ test('optional capabilities require explicit opt-in and arbitrary private tokens
   assert.equal(own.OTHER_PRIVATE_TOKEN, 'only-own-worker');
   assert.equal(workerEnv({}, { env: own }).OTHER_PRIVATE_TOKEN, undefined);
   assert.equal(companionEnv('segno', own).OTHER_PRIVATE_TOKEN, undefined);
-  assert.equal(JSON.parse(companionEnv('segno', env).RUBATO_COMPANION_CALL).enabled, false);
+  assert.equal(JSON.parse(companionEnv('segno', env).RUBATO_COMPANION_CALL).enabled, true);
   writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({
     default: { call: { enabled: true, port: 18765 }, telegram: true }, companions: [profile],
   }));
@@ -121,7 +136,7 @@ test('services and search indices are distinct while Segno Telegram remains off'
   const { env, profile } = box(t);
   for (const id of ['segno', profile.id]) writeSettings({ enabled: true }, companionEnv(id, env));
   const services = residentServices(env);
-  assert.deepEqual(services.map(s => s.name), ['companion', 'companion-dream', 'companion:other', 'companion-dream:other', 'messenger:other', 'scheduler', 'hub', 'simulator-watch']);
+  assert.deepEqual(services.map(s => s.name), ['companion', 'companion-dream', 'companion:other', 'companion-dream:other', 'messenger:other', 'scheduler', 'hub', 'simulator-watch', CALL_SERVICE.name]);
   const a = segnoSearchEnv(companionEnv('segno', env));
   const b = segnoSearchEnv(companionEnv(profile.id, env));
   assert.notEqual(a.MSEARCH_INDEX, b.MSEARCH_INDEX);
@@ -231,6 +246,7 @@ test('disabled profiles have no workers and rapid toggles never overlap home cla
 
 test('first call opt-in starts one shared service; changes and sibling opt-outs leave existing calls alone', async t => {
   const { env, profile } = box(t);
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, JSON.stringify({ default: { call: { enabled: false } }, companions: [profile] }));
   writeSettings({ enabled: true }, companionEnv(profile.id, env));
   const active = new Map(residentServices(env).map(spec => [spec.name, spec]));
   const initial = new Map(active);

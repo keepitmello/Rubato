@@ -22,6 +22,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CALL_VENDOR, callAssets } from "./call-runtime.mjs";
 import { buildLibrary } from "../../scripts/library.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -946,6 +947,7 @@ export async function stageRubatoBundle({
   repoRoot = DEFAULT_REPO_ROOT,
   engineDir,
   pluginDir,
+  callRuntimeDir,
   buildEngine,
   buildPlugin,
   builtAt = new Date().toISOString(),
@@ -1055,6 +1057,20 @@ export async function stageRubatoBundle({
       stats,
       rootPrefix: destRel,
     });
+  }
+
+  // Replace any local checkout binaries with only this target's verified runtime.
+  if (callRuntimeDir) {
+    for (const name of ["livekit", "node"]) {
+      await rm(path.join(resolvedOutput, CALL_VENDOR, name), { recursive: true, force: true });
+    }
+    for (const { binary } of callAssets[parsedTarget.key]) {
+      const name = path.dirname(binary);
+      const rootPrefix = `${CALL_VENDOR}/${name}`;
+      await copyFilteredTree(path.join(callRuntimeDir, name), path.join(resolvedOutput, rootPrefix), {
+        targetPlatform: parsedTarget.platform, targetArch: parsedTarget.arch, stats, rootPrefix,
+      });
+    }
   }
 
   // 2b. Path-loaded runtime directories and files

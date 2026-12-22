@@ -7,7 +7,7 @@ index, dream, scheduled wakes, followed work and optional transports.
 
 The built-in `segno` profile keeps `~/.rubato/companion`, existing conversation metadata
 and settings. Old companion sessions without an ID remain Segno. Registering another
-profile never enables Telegram or calls for Segno.
+profile does not change Segno's Telegram or call settings.
 
 ## Made in the app
 
@@ -177,13 +177,14 @@ Voice settings retain an optional `voice.temperature`; a private
 `RUBATO_COMPANION_TTS_PRONUNCIATION_FILE` may point to a JSON `rules` list of
 `{ "from", "to" }` substitutions applied to synthesis only, never written text.
 
-A call listener is explicit and loopback only:
+Call listeners are loopback only. Segno uses this listener by default, even without a registry:
 
 ```json
 { "enabled": true, "host": "127.0.0.1", "port": 18760 }
 ```
 
-Every enabled profile needs a distinct port. Optional call settings are `token`
+Set `default.call` to `{ "enabled": false }` to disable it. Other companions opt in with their
+own `call` setting. Every enabled profile needs a distinct port. Optional call settings are `token`
 (HTTP bearer token), `stateDir`, `transcriptDir`, `recordTranscripts`,
 `turnTimeoutMs`, `briefFile`, `voiceToneFile`, `userLabel` and `companionLabel`.
 State and transcript paths are relative to the companion home and cannot escape
@@ -213,8 +214,7 @@ user input or repeated audible output after reconnection/restart; an interrupted
 turn is not automatically re-spoken. An open watch renews a home-local lease that
 suppresses control tower ticks and sleep. A crashed connection expires automatically.
 
-To opt Segno in deliberately, the registry accepts top-level `default` with only
-`telegram` and/or `call`. Omitting it preserves current defaults.
+The registry accepts only `telegram` and `call` under top-level `default`.
 
 ## Private extensions
 

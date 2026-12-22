@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -25,6 +25,7 @@ import {
   RUBATO_PRODUCT_NAME,
   RUBATO_PUBLISH_CONFIG,
 } from "../packaging/electron-builder.rubato.mjs";
+import { callAssets, CALL_VENDOR, verifyCallAsset } from "../packaging/call-runtime.mjs";
 import { verifyDesktopPackage } from "../packaging/verify-desktop-package.mjs";
 import {
   applyRubatoBuiltClientIcons,
@@ -93,6 +94,17 @@ const FAKE_BACKEND_ASAR = makeMinimalAsar({
     },
   },
 });
+
+async function fakeCallRuntime(scratch, target) {
+  const dir = path.join(scratch, `runtime-${target}`);
+  for (const { binary } of callAssets[target]) {
+    const file = path.join(dir, binary);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, `${target}:${binary}`, { mode: 0o755 });
+    await writeFile(path.join(path.dirname(file), "LICENSE"), "license");
+  }
+  return dir;
+}
 
 async function makeFakeEngine(engineDir) {
   await mkdir(path.join(engineDir, "node_modules/native-pkg/prebuilds/darwin-arm64"), { recursive: true });
@@ -287,6 +299,7 @@ test("build-desktop-release & verify: brands apps/server/dist/client icons and r
     await stageRubatoBundle({
       outputDir: path.join(macRes, "rubato"),
       target: "darwin-arm64",
+      callRuntimeDir: await fakeCallRuntime(scratch, "darwin-arm64"),
       version: "0.2.0",
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
@@ -358,16 +371,17 @@ test("electron-builder.rubato: macOS files exclude duplicate apps/web/dist (serv
   assert.equal(config.files.includes("apps/web/dist/**/*"), false);
 });
 
-test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 and win32-x64", async () => {
+test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and WSL", async () => {
   const scratch = await mkdtemp(path.join(tmpdir(), "rubato-stage-test-"));
   try {
     const fakeEngine = path.join(scratch, "fake-engine");
     await makeFakeEngine(fakeEngine);
 
-    for (const target of ["darwin-arm64", "win32-x64"]) {
+    for (const target of ["darwin-arm64", "win32-x64", "wsl-x64"]) {
       const outDir = path.join(scratch, `staged-${target}`);
       const res = await stageRubatoBundle({
         outputDir: outDir,
+        callRuntimeDir: await fakeCallRuntime(scratch, target),
         target,
         version: "0.2.0",
         commit: "abc1234",
@@ -380,7 +394,17 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 
       assert.equal(bundle.version, "0.2.0");
       assert.equal(bundle.commit, "abc1234");
       assert.equal(bundle.t3Commit, "def5678");
-      assert.equal(bundle.platform, target.split("-")[0]);
+      const nativeTarget = target === "wsl-x64" ? "linux-x64" : target;
+      assert.equal(bundle.platform, nativeTarget.split("-")[0]);
+      assert.equal(CALL_VENDOR, "harness/companion/call-agent/vendor");
+      const files = [target === "win32-x64" ? "livekit/livekit-server.exe" : "livekit/livekit-server"];
+      if (target === "darwin-arm64") files.push("node/node");
+      for (const binary of files) {
+        const rel = `${CALL_VENDOR}/${binary}`;
+        assert.equal(shouldStripPath(rel, bundle.platform, bundle.arch), false);
+        assert.equal(await readFile(path.join(outDir, rel), "utf8"), `${target}:${binary}`);
+        if (process.platform !== "win32" && target !== "win32-x64") assert.ok((await stat(path.join(outDir, rel))).mode & 0o111);
+      }
       assert.equal(bundle.arch, target.split("-")[1]);
       assert.ok(bundle.builtAt);
       assert.ok(res.stats.filesCopied > 10);
@@ -393,7 +417,7 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for darwin-arm64 
       }
 
       // Verify target-specific native binary kept under engine/pi and wrong-platform stripped
-      const keptPrebuild = path.join(outDir, `engine/pi/node_modules/native-pkg/prebuilds/${target}/native.node`);
+      const keptPrebuild = path.join(outDir, `engine/pi/node_modules/native-pkg/prebuilds/${nativeTarget}/native.node`);
       assert.ok(await readFile(keptPrebuild, "utf8"));
       assert.ok(await readFile(path.join(outDir, "engine/pi/rubato-install.json"), "utf8"));
       assert.ok(await readFile(path.join(outDir, "engine/plugin/package.json"), "utf8"));
@@ -526,6 +550,7 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     await stageRubatoBundle({
       outputDir: path.join(macRes, "rubato"),
       target: "darwin-arm64",
+      callRuntimeDir: await fakeCallRuntime(scratch, "darwin-arm64"),
       version: "0.2.0",
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
@@ -542,6 +567,15 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
       artifactsDir: macArtifacts,
     });
     assert.equal(macPass.ok, true, `Expected macOS verify pass, got: ${macPass.errors.join("; ")}`);
+
+    const vendor = path.join(macRes, "rubato", CALL_VENDOR);
+    await rm(path.join(vendor, "livekit/livekit-server"));
+    await writeFile(path.join(vendor, "node/node"), "");
+    const badRuntime = await verifyDesktopPackage({ appPath: macApp, target: "darwin-arm64" });
+    assert.equal(badRuntime.ok, false);
+    for (const binary of ["livekit/livekit-server", "node/node"]) {
+      assert.ok(badRuntime.errors.includes(`Missing or empty call runtime: ${CALL_VENDOR}/${binary}`));
+    }
 
     // 2. Branding leak + wrong-platform binary caught
     await writeFile(
@@ -566,6 +600,7 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
     const stagedWin = await stageRubatoBundle({
       outputDir: winStaged,
       target: "win32-x64",
+      callRuntimeDir: await fakeCallRuntime(scratch, "win32-x64"),
       version: "0.2.0",
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
@@ -586,6 +621,7 @@ test("verify-desktop-package: validates macOS .app and Windows win-unpacked and 
       artifactsDir: winArtifacts,
     });
     assert.equal(winPass.ok, true, `Expected Windows verify pass, got: ${winPass.errors.join("; ")}`);
+    assert.ok(winPass.checks.includes(`Bundled call runtime: ${CALL_VENDOR}/livekit/livekit-server.exe`));
     assert.ok(winPass.checks.some((c) => c.includes("Windows bundle archive verified & extracted")));
     assert.ok(winPass.checks.some((c) => c.includes("zero loose resources/rubato")));
 
@@ -647,6 +683,7 @@ test("stage & verify: preserves rubato-pi-stage.json sealed files, stages schedu
     await stageRubatoBundle({
       outputDir: rubatoDir,
       target: "darwin-arm64",
+      callRuntimeDir: await fakeCallRuntime(scratch, "darwin-arm64"),
       version: "0.2.0",
       repoRoot: REPO_ROOT,
       engineDir: fakeEngine,
@@ -770,6 +807,27 @@ test("desktop-release-edits: overlay exists and all edits apply cleanly at pinne
       text = mode === "replace" ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor);
     }
   }
+});
+
+test("desktop release prepares SHA-pinned call runtimes before each build", async () => {
+  const workflow = await readFile(WORKFLOW_PATH, "utf8");
+  for (const [job, target] of [["macos", "darwin-arm64"], ["windows", "win32-x64"], ["wsl", "wsl-x64"]]) {
+    const steps = workflow.split(`  build-${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+    const prepare = steps.indexOf(`node harness/t3-integration/packaging/call-runtime.mjs ${target}`);
+    const builder = job === "wsl" ? "build-wsl-runtime.mjs" : "build-desktop-release.mjs";
+    assert.ok(prepare >= 0 && prepare < steps.indexOf(builder));
+    const source = await readFile(path.join(INTEGRATION_DIR, "packaging", builder), "utf8");
+    assert.ok(source.includes("RUBATO_CALL_RUNTIME_DIR"));
+    assert.match(source, /stageRubatoBundle\(\{[^}]*callRuntimeDir/);
+    if (job === "wsl") assert.match(source, /const target = 'wsl-x64'/);
+    for (const asset of callAssets[target]) {
+      assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+      assert.throws(() => verifyCallAsset(asset, Buffer.from("tampered")), /SHA-256 mismatch/);
+    }
+  }
+  assert.match(callAssets["darwin-arm64"][1].url, /^https:\/\/nodejs\.org\/dist\/v24\./);
+  assert.match(callAssets["wsl-x64"][0].url, /_linux_amd64\.tar\.gz$/);
+  assert.match(callAssets["win32-x64"][0].url, /_windows_amd64\.zip$/);
 });
 
 test("desktop-release.yml & release-cache-warm.yml workflow contracts", async () => {

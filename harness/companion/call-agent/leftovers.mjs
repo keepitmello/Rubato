@@ -11,9 +11,14 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }
 
-export function commandOf(pid) {
-  if (process.platform === 'win32') return Promise.resolve('');
-  return new Promise(resolve => execFile('/bin/ps', ['-o', 'command=', '-p', String(pid)], { timeout: 5_000 },
+export function commandOf(pid, { platform = process.platform, run = execFile } = {}) {
+  if (!Number.isSafeInteger(pid) || pid <= 1) return Promise.resolve('');
+  const windows = platform === 'win32';
+  const args = windows
+    ? ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' +
+      `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`]
+    : ['-o', 'command=', '-p', String(pid)];
+  return new Promise(resolve => run(windows ? 'powershell.exe' : '/bin/ps', args, { timeout: 5_000, windowsHide: true },
     (error, stdout) => resolve(error ? '' : stdout.trim())));
 }
 

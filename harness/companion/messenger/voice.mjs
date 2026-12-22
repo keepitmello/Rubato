@@ -1,12 +1,10 @@
-// Segno's voice replies: text in, an Ogg/Opus voice note out, through Fish Audio as Roo's are
-// (~/.claude/roo-channel/plugins/telegram-daemon/tts-adapter.ts). The voice is a setting the person
-// fills in (messenger settings `voice.voiceId`); until they do, a voice reply fails with that reason
-// and no voice is picked for them.
+// Voice replies share the companion's Fish Audio settings and gateway route with calls.
 //
 // Roo synthesizes WAV and encodes Opus with ffmpeg; this asks Fish for Opus directly, so nothing
 // outside Node is needed and the audio is still compressed once.
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { resolveAiGatewayUrl, resolveVoiceDeviceId } from '../../t3-integration/src/voice/gateway.mjs';
 import { DEFAULT_VOICE_TEMPERATURE, messengerPaths, readFishKey, readMessengerSettings } from './store.mjs';
 
 export const FISH_ENDPOINT = 'https://api.fish.audio/v1/tts';
@@ -20,6 +18,13 @@ const TIMEOUT_MS = 60_000;
 
 export class VoiceError extends Error {
   constructor(message) { super(message); this.name = 'VoiceError'; }
+}
+
+export function fishRoute(env) {
+  const key = readFishKey(env);
+  if (key) return { key };
+  const gatewayUrl = resolveAiGatewayUrl(env);
+  return gatewayUrl ? { gatewayUrl, deviceId: resolveVoiceDeviceId(env) } : null;
 }
 
 /** The voice note's length from its last Ogg page: granule position (48 kHz) less Opus pre-skip. */
@@ -72,13 +77,14 @@ export async function synthesizeVoice(text, { env = process.env, fetch: call = g
   if (spoken.length > VOICE_MAX_CHARS) throw new VoiceError(`too long for a voice note: ${spoken.length} characters (at most ${VOICE_MAX_CHARS})`);
   const { voice } = readMessengerSettings(env);
   if (!voice.voiceId) throw new VoiceError(`no voice is chosen for ${env.RUBATO_COMPANION_TITLE || 'Segno'} yet`);
-  const key = readFishKey(env);
-  if (!key) throw new VoiceError('no Fish Audio key is set up');
+  const route = fishRoute(env);
+  if (!route) throw new VoiceError('no Fish Audio key is set up and the AI gateway is disabled');
+  const auth = route.key ? { authorization: `Bearer ${route.key}` } : { 'x-rubato-device-id': route.deviceId };
   let response;
   try {
-    response = await call(baseUrl, {
+    response = await call(route.key ? baseUrl : `${route.gatewayUrl}/v1/tts`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', model: voice.model },
+      headers: { ...auth, 'content-type': 'application/json', model: voice.model },
       body: JSON.stringify({ text: pronunciationText(spoken, env), reference_id: voice.voiceId, format: 'opus', opus_bitrate: 48000,
         latency: FISH_LATENCY, temperature: voice.temperature ?? FISH_TEMPERATURE }),
       signal: AbortSignal.timeout(TIMEOUT_MS),

@@ -1,5 +1,5 @@
 // Narrow Cloudflare Worker AI gateway for Rubato.
-// Holds OPENAI_API_KEY as a Worker secret and proxies ONLY Rubato's narrow, pinned operations:
+// Holds provider keys as Worker secrets and proxies ONLY Rubato's narrow, pinned operations:
 //   GET  /health (and /v1/health)
 //   POST /v1/embeddings      -> text-embedding-3-small
 //   POST /v1/translate-query -> gpt-6-luna (server-pinned query translation prompt)
@@ -7,6 +7,14 @@
 //   POST /v1/voice/transcribe -> scribe_v3 (default) | gpt-transcribe (fallback)
 //   POST /v1/voice/live-token -> scribe_v3_live (default) | gpt-live-transcribe (fallback)
 //   POST /v1/voice/cleanup    -> gpt-6-luna (server-pinned STT cleanup prompt)
+//   POST /v1/tts and GET /v1/tts/live -> Fish Audio speech synthesis
+//   GET /v1/call/turn-detector/eot -> LiveKit Inference end-of-turn detection
+//   POST /v1/title -> gpt-6-luna (server-pinned session title prompt)
+import { bridgeSockets } from './websocket.mjs';
+import { issuerDeviceId, inferenceToken, relayTurnDetector } from './turn-detector.mjs';
+import { TITLE_SYSTEM_PROMPT, buildTitlePrompt, parseTitle } from './title.mjs';
+import { encode } from '@msgpack/msgpack';
+import { relayTts, TTS_MAX_BYTES, TTS_MAX_CHARS, unpack, validTtsRequest } from './tts.mjs';
 import { QuotaError, enforceBurstLimit, enforceDailyQuota, extractSubjects } from './quota.mjs';
 import { TRANSLATION_PROMPT } from '../../msearch/src/translate-prompt.mjs';
 import {
@@ -30,8 +38,11 @@ export const MODELS = Object.freeze({
   voiceLive: 'gpt-live-transcribe',
   voiceLiveElevenLabs: 'scribe_v3_live',
   voiceCleanup: 'gpt-6-luna',
+  voiceTts: 'drama-3',
+  title: 'gpt-6-luna',
 });
 
+const ALLOWED_TTS_MODELS = new Set([MODELS.voiceTts, 's2.1-pro', 's2.1-pro-free']);
 const ALLOWED_TRANSCRIBE_MODELS = new Set([MODELS.voiceTranscribe, MODELS.voiceTranscribeElevenLabs]);
 const ALLOWED_LIVE_MODELS = new Set([MODELS.voiceLive, MODELS.voiceTranscribe, MODELS.voiceLiveElevenLabs]);
 const ALLOWED_LIVE_DELAYS = new Set(['minimal', 'low', 'medium', 'high']);
@@ -49,6 +60,11 @@ export const LIMITS = Object.freeze({
   embeddingsMaxItems: 64,
   embeddingsMaxItemChars: 8_192,
   embeddingsMaxTotalChars: 200_000,
+
+  titleBodyBytes: 16_384,
+  titleMaxPicks: 16,
+  titleMaxPickChars: 400,
+  titleMaxCompletionTokens: 128,
 
   translateBodyBytes: 4_096,
   translateMaxQueryChars: 500,
@@ -93,6 +109,10 @@ const ROUTES = Object.freeze({
   '/v1/rerank': { methods: ['POST'] },
   '/v1/voice/transcribe': { methods: ['POST'] },
   '/v1/voice/live-token': { methods: ['POST'] },
+  '/v1/title': { methods: ['POST'] },
+  '/v1/call/turn-detector/eot': { methods: ['GET'] },
+  '/v1/tts': { methods: ['POST'] },
+  '/v1/tts/live': { methods: ['GET'] },
   '/v1/voice/cleanup': { methods: ['POST'] },
 });
 
@@ -117,7 +137,7 @@ function resolveCorsHeaders(request, env) {
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'content-type, x-rubato-device-id, x-rubato-device',
+    'access-control-allow-headers': 'content-type, authorization, model, x-rubato-device-id, x-rubato-device',
     'access-control-max-age': '86400',
     vary: 'Origin',
   };
@@ -288,6 +308,10 @@ function sanitizeAudioFilename(name, contentType) {
 
 export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.now } = {}) {
   const apiKey = typeof env?.OPENAI_API_KEY === 'string' ? env.OPENAI_API_KEY.trim() : '';
+  const inferenceKey = env?.LIVEKIT_INFERENCE_API_KEY?.trim();
+  const inferenceSecret = env?.LIVEKIT_INFERENCE_API_SECRET?.trim();
+  const inferenceConfigured = Boolean(inferenceKey && inferenceSecret);
+  const fishKey = typeof env?.FISH_API_KEY === 'string' ? env.FISH_API_KEY.trim() : '';
   const elevenlabsApiKey = typeof env?.ELEVENLABS_API_KEY === 'string' ? env.ELEVENLABS_API_KEY.trim() : '';
   const openaiBase = String(env?.OPENAI_BASE_URL || OPENAI_BASE_DEFAULT).replace(/\/+$/, '');
   const elevenlabsBase = String(env?.ELEVENLABS_BASE_URL || ELEVENLABS_BASE_DEFAULT).replace(/\/+$/, '');
@@ -871,6 +895,136 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     return json({ model: MODELS.voiceCleanup, text: cleaned, changed: cleaned !== raw.trim() }, 200, cors);
   }
 
+  async function handleTitle(request, cors) {
+    requireConfigured();
+    if (!env.DB) throw new HttpError(503, 'gateway-not-configured', 'Title quota is not configured.');
+    const body = await readJsonBounded(request, LIMITS.titleBodyBytes);
+    assertOnlyKeys(body, ['picks', 'current', 'language']);
+    const { picks, current, language } = body;
+    if (!Array.isArray(picks) || !picks.length || (current !== undefined && typeof current !== 'string')
+        || (language !== undefined && typeof language !== 'string')) {
+      throw new HttpError(400, 'invalid-input', 'Expected non-empty picks and optional current and language strings.');
+    }
+    if (picks.length > LIMITS.titleMaxPicks) throw new HttpError(413, 'payload-too-large', 'Too many title samples.');
+    for (const pick of picks) {
+      if (!Number.isSafeInteger(pick?.n) || pick.n < 1 || typeof pick.text !== 'string' || !pick.text.trim()) {
+        throw new HttpError(400, 'invalid-input', 'Each title sample needs a positive integer n and non-empty text.');
+      }
+      assertOnlyKeys(pick, ['n', 'text']);
+      if ([...pick.text].length > LIMITS.titleMaxPickChars) {
+        throw new HttpError(413, 'payload-too-large', 'Title sample is too long.');
+      }
+    }
+    const subjects = await extractSubjects(request);
+    await enforceBurstLimit(env.TITLE_LIMIT, subjects);
+    await enforceDailyQuota(env.DB, env, subjects, [{ metric: 'title_requests', amount: 1 }], now());
+    const upstream = await callOpenAi('/chat/completions', {
+      method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: MODELS.title,
+        reasoning_effort: 'none',
+        max_completion_tokens: LIMITS.titleMaxCompletionTokens,
+        messages: [
+          { role: 'system', content: TITLE_SYSTEM_PROMPT },
+          { role: 'user', content: buildTitlePrompt(picks, current, language) },
+        ],
+      }),
+    });
+    const payload = await upstream.json().catch(() => null);
+    const title = parseTitle(payload?.choices?.[0]?.message?.content) ?? null;
+    return json({ model: MODELS.title, title }, 200, cors);
+  }
+
+  function requireUpgrade(request) {
+    if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+      throw new HttpError(426, 'upgrade-required', 'WebSocket upgrade required.', { upgrade: 'websocket' });
+    }
+  }
+
+  async function handleTurnDetector(request) {
+    if (!inferenceConfigured || !env.DB) {
+      throw new HttpError(503, 'gateway-not-configured', 'LiveKit Inference is not configured.');
+    }
+    requireUpgrade(request);
+    const base = String(env.LIVEKIT_INFERENCE_URL || 'https://agent-gateway.livekit.cloud/v1')
+      .replace(/^wss:/i, 'https:').replace(/\/+$/, '');
+    if (!base.startsWith('https://')) throw new HttpError(503, 'gateway-not-configured', 'Invalid inference URL.');
+    const subjects = await extractSubjects(request, issuerDeviceId(request.headers.get('authorization')));
+    await enforceBurstLimit(env.CALL_TURN_DETECTOR_LIMIT, subjects);
+    const timestamp = now();
+    await enforceDailyQuota(env.DB, env, subjects, [{ metric: 'call_turn_detector_sessions', amount: 1 }], timestamp);
+    const token = await inferenceToken(inferenceKey, inferenceSecret, timestamp);
+    const failed = new HttpError(502, 'upstream-error', 'Turn detection unavailable.');
+    let upstream;
+    try {
+      upstream = await send(`${base}/eot`, {
+        method: 'GET', redirect: 'manual', headers: { upgrade: 'websocket', authorization: `Bearer ${token}` },
+      });
+    } catch { throw failed; }
+    if (upstream.status !== 101 || !upstream.webSocket) throw failed;
+    return bridgeSockets(upstream.webSocket, relayTurnDetector);
+  }
+
+  async function handleTts(request, cors, live) {
+    if (!fishKey || !env.DB) {
+      throw new HttpError(503, 'gateway-not-configured', 'Fish Audio is not configured.');
+    }
+    const model = request.headers.get('model') ?? MODELS.voiceTts;
+    if (!ALLOWED_TTS_MODELS.has(model)) {
+      throw new HttpError(400, 'model-not-allowed', 'Unsupported speech model.');
+    }
+    const device = /^Bearer +rubato-device:(.+)$/i.exec(request.headers.get('authorization'))?.[1];
+    const subjects = await extractSubjects(request, device);
+    const headers = { authorization: `Bearer ${fishKey}`, model };
+    const charges = [];
+    let body;
+    if (live) {
+      requireUpgrade(request);
+      headers.upgrade = 'websocket';
+      charges.push({ metric: 'voice_tts_sessions', amount: 1 }, { metric: 'voice_tts_chars', amount: 1 });
+    } else {
+      const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+      let input;
+      if (type === 'application/json') {
+        input = await readJsonBounded(request, TTS_MAX_BYTES);
+      } else if (type === 'application/msgpack') {
+        const bytes = await readBytesBounded(request, TTS_MAX_BYTES);
+        try { input = unpack(bytes); } catch {
+          throw new HttpError(400, 'invalid-msgpack', 'Invalid MessagePack request.');
+        }
+      } else {
+        throw new HttpError(415, 'unsupported-media-type', 'Expected JSON or MessagePack.');
+      }
+      if (!validTtsRequest(input, model) || !input.text.trim()) {
+        throw new HttpError(400, 'invalid-input', 'Expected speech text and matching model.');
+      }
+      const chars = [...input.text].length;
+      if (chars > TTS_MAX_CHARS) throw new HttpError(413, 'payload-too-large', 'Speech text too long.');
+      headers['content-type'] = type;
+      body = type === 'application/json' ? JSON.stringify(input) : encode(input);
+      charges.push({ metric: 'voice_tts_requests', amount: 1 }, { metric: 'voice_tts_chars', amount: chars });
+    }
+    await enforceBurstLimit(env.VOICE_TTS_LIMIT, subjects);
+    const openedAt = now();
+    await enforceDailyQuota(env.DB, env, subjects, charges, openedAt);
+    const failed = new HttpError(502, 'upstream-error', 'Speech synthesis unavailable.');
+    let upstream;
+    try {
+      upstream = await send(`https://api.fish.audio/v1/tts${live ? '/live' : ''}`, {
+        method: request.method, headers, body, redirect: 'manual',
+      });
+    } catch { throw failed; }
+    if (live) {
+      if (upstream.status !== 101 || !upstream.webSocket) throw failed;
+      return bridgeSockets(upstream.webSocket, sockets => relayTts(sockets, { env, subjects, model, now, openedAt }));
+    }
+    const type = upstream.headers.get('content-type') ?? 'application/octet-stream';
+    if (!upstream.ok || !/^(audio\/[\w.+-]+|application\/octet-stream)(?:;|$)/i.test(type)) throw failed;
+    return new Response(upstream.body, {
+      headers: { ...cors, 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+    });
+  }
+
   return async function handle(request) {
     let cors = {};
     try {
@@ -898,8 +1052,10 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
       if (pathname === '/health' || pathname === '/v1/health') {
         return json({
           ok: true,
-          configured: Boolean(apiKey || elevenlabsApiKey),
+          configured: Boolean(apiKey || elevenlabsApiKey || fishKey || inferenceConfigured),
           providers: {
+            fish: Boolean(fishKey),
+            livekitInference: inferenceConfigured,
             elevenlabs: Boolean(elevenlabsApiKey),
             openai: Boolean(apiKey),
           },
@@ -911,6 +1067,11 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
             voiceLive: elevenlabsApiKey ? MODELS.voiceLiveElevenLabs : MODELS.voiceLive,
           },
         }, 200, cors);
+      }
+      if (pathname === '/v1/title') return await handleTitle(request, cors);
+      if (pathname === '/v1/call/turn-detector/eot') return await handleTurnDetector(request);
+      if (pathname === '/v1/tts' || pathname === '/v1/tts/live') {
+        return await handleTts(request, cors, pathname === '/v1/tts/live');
       }
       if (pathname === '/v1/embeddings') return await handleEmbeddings(request, cors);
       if (pathname === '/v1/translate-query') return await handleTranslateQuery(request, cors);

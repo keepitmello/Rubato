@@ -100,7 +100,7 @@ test('a call reaches only companions with a bridge and a chosen voice, in that v
   assert.throws(() => resolveCompanion('silent', env), /no voice is chosen for silent/);
   assert.throws(() => resolveCompanion('closed', env), /closed has no call bridge/);
   assert.deepEqual(callableCompanions(env).map(item => [item.id, item.ready]),
-    [['segno', false], ['voiced', true], ['silent', false], ['closed', false]]);
+    [['segno', true], ['voiced', true], ['silent', false], ['closed', false]]);
 });
 
 test('a call speaks in the companion voice by default; ElevenLabs needs its own key and voice', t => {
@@ -183,29 +183,30 @@ test('call transcription defaults to ElevenLabs Scribe v3 Live with OpenAI fallb
   assert.equal(patched.searchParams.get('multilang_mode'), 'true');
   assert.equal(patched.searchParams.get('filter_background_audio'), 'true');
 
-  const both = transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k', OPENAI_API_KEY: 'oa-k' } });
+  const both = await transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k', OPENAI_API_KEY: 'oa-k' } });
   assert.equal(both.id, 'elevenlabs:scribe_v3_live');
   assert.equal(both.fallback, 'openai:gpt-live-transcribe');
 
-  const elevenOnly = transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k' } });
+  const elevenOnly = await transcriptionEngine(companion, { env: { HOME: home, ELEVENLABS_API_KEY: 'el-k' } });
   assert.equal(elevenOnly.id, 'elevenlabs:scribe_v3_live');
   assert.equal(elevenOnly.fallback, null);
 
-  const openAiOnly = transcriptionEngine(companion, { env: { HOME: home, OPENAI_API_KEY: 'oa-k' } });
+  const openAiOnly = await transcriptionEngine(companion, { env: { HOME: home, OPENAI_API_KEY: 'oa-k' } });
   assert.equal(openAiOnly.id, 'openai:gpt-live-transcribe');
   assert.equal(openAiOnly.fallback, null);
 
   const voiceDir = path.join(home, '.rubato');
   mkdirSync(voiceDir, { recursive: true });
   writeFileSync(path.join(voiceDir, 'voice.json'), JSON.stringify({ liveProvider: 'openai', elevenlabsApiKey: 'el-k', openaiApiKey: 'oa-k' }));
-  const forcedOpenAi = transcriptionEngine(companion, { env: { HOME: home } });
+  const forcedOpenAi = await transcriptionEngine(companion, { env: { HOME: home } });
   assert.equal(forcedOpenAi.id, 'openai:gpt-live-transcribe');
 
   writeFileSync(path.join(voiceDir, 'voice.json'), JSON.stringify({ elevenlabsApiKey: 'el-from-voice-json' }));
-  const fromVoiceJson = transcriptionEngine(companion, { env: { HOME: home } });
+  const fromVoiceJson = await transcriptionEngine(companion, { env: { HOME: home } });
   assert.equal(fromVoiceJson.id, 'elevenlabs:scribe_v3_live');
 
-  assert.throws(() => transcriptionEngine(companion, { env: { HOME: home, RUBATO_VOICE_CONFIG: path.join(home, 'missing.json') } }), /ElevenLabs or OpenAI/);
+  await assert.rejects(transcriptionEngine(companion, { env: { HOME: home, RUBATO_AI_GATEWAY_URL: 'off',
+    RUBATO_VOICE_CONFIG: path.join(home, 'missing.json') } }), /ElevenLabs or OpenAI.*gateway is disabled/);
 });
 
 test('hanging up during the ElevenLabs handshake rejects without an uncaught socket error', async t => {

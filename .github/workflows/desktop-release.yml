@@ -179,6 +179,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.9'
+          cache: false
+      - name: Fetch and verify pinned call runtime (darwin-arm64)
+        run: node harness/t3-integration/packaging/call-runtime.mjs darwin-arm64
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -360,6 +366,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Fetch and verify pinned call runtime (wsl-x64)
+        run: node harness/t3-integration/packaging/call-runtime.mjs wsl-x64
       - uses: pnpm/action-setup@v4
         with:
           version: '12.14.0'
@@ -413,6 +421,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Fetch and verify pinned call runtime (win32-x64)
+        run: node harness/t3-integration/packaging/call-runtime.mjs win32-x64
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4

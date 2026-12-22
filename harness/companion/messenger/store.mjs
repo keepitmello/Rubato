@@ -25,6 +25,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { companionHome } from '../companion.mjs';
+import { DEFAULT_COMPANION_ID } from '../registry.mjs';
 
 /**
  * Whether the product runs the Telegram messenger. Off for now (intent companion-segno rev 9, user
@@ -100,8 +101,8 @@ function readDirJson(dir) {
 
 // ── settings ─────────────────────────────────────────────────────────────────────────────────
 
-/** Fish Audio's model for Segno's voice replies (Roo's tts-adapter.ts FISH_DEFAULT_MODEL). */
-export const DEFAULT_VOICE_MODEL = 's2.1-pro-free';
+export const DEFAULT_VOICE_MODEL = 'drama-3';
+export const DEFAULT_SEGNO_VOICE_ID = '3c7ee7e408104d76a777ebaadc201896';
 export const DEFAULT_VOICE_TEMPERATURE = 0.3;
 
 export const DEFAULT_MESSENGER_SETTINGS = Object.freeze({
@@ -113,24 +114,23 @@ export const DEFAULT_MESSENGER_SETTINGS = Object.freeze({
    * app instead (its Settings › Notifications); Telegram still brings their messages in.
    */
   outbound: true,
-  /**
-   * Segno's voice for voice replies: a Fish Audio voice id. None until the person picks one, and
-   * until then a voice reply says so instead of speaking in a voice nobody chose.
-   */
-  voice: Object.freeze({ voiceId: null, model: DEFAULT_VOICE_MODEL, temperature: DEFAULT_VOICE_TEMPERATURE }),
+  voice: Object.freeze({ voiceId: DEFAULT_SEGNO_VOICE_ID, model: DEFAULT_VOICE_MODEL, temperature: DEFAULT_VOICE_TEMPERATURE }),
 });
 
 const VOICE_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
-export function normalizeMessengerSettings(value) {
+export function normalizeMessengerSettings(value, env = process.env) {
   const input = value && typeof value === 'object' ? value : {};
   const voice = input.voice && typeof input.voice === 'object' ? input.voice : {};
+  // Only omission selects Segno's voice. An explicit null clears it, even on subsequent writes.
+  const voiceId = voice.voiceId === undefined && (env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID) === DEFAULT_COMPANION_ID
+    ? DEFAULT_SEGNO_VOICE_ID : voice.voiceId;
   return {
     enabled: typeof input.enabled === 'boolean' ? input.enabled : DEFAULT_MESSENGER_SETTINGS.enabled,
     approvalRequired: typeof input.approvalRequired === 'boolean' ? input.approvalRequired : DEFAULT_MESSENGER_SETTINGS.approvalRequired,
     outbound: typeof input.outbound === 'boolean' ? input.outbound : DEFAULT_MESSENGER_SETTINGS.outbound,
     voice: {
-      voiceId: typeof voice.voiceId === 'string' && VOICE_ID.test(voice.voiceId) ? voice.voiceId : null,
+      voiceId: typeof voiceId === 'string' && VOICE_ID.test(voiceId) ? voiceId : null,
       model: typeof voice.model === 'string' && voice.model.trim() ? voice.model.trim() : DEFAULT_VOICE_MODEL,
       temperature: typeof voice.temperature === 'number' && Number.isFinite(voice.temperature) && voice.temperature >= 0
         ? voice.temperature : DEFAULT_VOICE_TEMPERATURE,
@@ -139,7 +139,7 @@ export function normalizeMessengerSettings(value) {
 }
 
 export function readMessengerSettings(env = process.env) {
-  return normalizeMessengerSettings(readJson(messengerPaths(env).settings));
+  return normalizeMessengerSettings(readJson(messengerPaths(env).settings), env);
 }
 
 export function writeMessengerSettings(patch, env = process.env) {
@@ -157,7 +157,7 @@ export function writeMessengerSettings(patch, env = process.env) {
       throw new TypeError('voice.temperature must be a nonnegative finite number');
   }
   const current = readMessengerSettings(env);
-  const next = normalizeMessengerSettings({ ...current, ...patch, voice: { ...current.voice, ...patch.voice } });
+  const next = normalizeMessengerSettings({ ...current, ...patch, voice: { ...current.voice, ...patch.voice } }, env);
   writeJson(messengerPaths(env).settings, next, 0o600);
   return next;
 }

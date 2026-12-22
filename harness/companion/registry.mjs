@@ -72,12 +72,12 @@ export function listCompanions(env = process.env) {
   // `aliases`: other names people call it by, so a lead's session_list finds its conversation by them.
   const builtin = { id: DEFAULT_COMPANION_ID, title: 'Segno', aliases: ['세뇨'],
     home: path.resolve(env.RUBATO_DEFAULT_COMPANION_HOME || env.RUBATO_COMPANION_HOME || path.join(accountHome(env), '.rubato', 'companion')),
-    memoryAgent: 'segno', telegram: false };
+    memoryAgent: 'segno', telegram: false, call: { enabled: true, host: '127.0.0.1', port: 18760 } };
   let data;
   try { data = JSON.parse(readFileSync(registryPath(env), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return [builtin]; throw error; }
   if (!Array.isArray(data?.companions)) throw new TypeError('companions must be a list');
-  // Explicit capability opt-in for the built-in companion; registering another one never opts it in.
+  // Replace the entire bridge setting so an explicit opt-out releases the default port.
   if (data.default !== undefined) {
     if (!data.default || typeof data.default !== 'object' || Object.keys(data.default).some(key => !['call', 'telegram'].includes(key)))
       throw new TypeError('default only configures optional call/telegram capabilities');

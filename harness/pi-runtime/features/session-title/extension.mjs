@@ -11,6 +11,7 @@ import {
   loadLanguage,
   loadTitleModels,
   parseTitle,
+  requestGatewayTitle,
   shouldRetitle,
   tabTitle,
   userTextsFromEntries,
@@ -35,7 +36,7 @@ export function paintTabTitle(ctx, name) {
 
 // 후보(기본은 loadTitleModels 가 읽은 사슬)를 앞에서부터 훑어 인증이 서 있는 첫 모델을 고른다. find() 는 인증을 보지
 // 않으므로, 자격이 없는 후보로 complete() 를 부르면 제목이 통째로 실패한다.
-// 마지막 폴백은 세션 모델이다.
+// 마지막 로컬 후보는 세션 모델이다.
 export function pickTitleModel(registry, fallback, models = loadTitleModels()) {
   for (const candidate of models) {
     const found = registry?.find?.(candidate.provider, candidate.id);
@@ -55,16 +56,32 @@ export async function refreshSessionTitle(pi, ctx, state, {
   language = loadLanguage,
   runAgyTitle = runAgyAcpTurn,
   env = process.env,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   if (state.locked) return;
   const texts = userTextsFromEntries(ctx.sessionManager?.getEntries?.() ?? ctx.sessionManager?.getBranch?.() ?? []);
   if (texts.length === 0) return;
 
-  const prompt = buildTitlePrompt(texts, state.lastAuto, language());
+  const input = { picks: texts, current: state.lastAuto, language: language() };
+  const prompt = buildTitlePrompt(input.picks, input.current, input.language);
   const complete = ctx.modelRegistry?.complete;
-  let proposed = null;
+  async function completeTitle(model, reasoning) {
+    const response = await complete.call(ctx.modelRegistry, model, {
+      systemPrompt: TITLE_SYSTEM_PROMPT,
+      messages: [{
+        role: "user",
+        content: [{ type: "text", text: prompt }],
+        timestamp: Date.now(),
+      }],
+    }, {
+      cacheRetention: "none",
+      sessionId: `rubato-title-${Date.now()}`,
+      ...(reasoning ? { reasoning } : {}),
+    });
+    return titleFromResponse(response);
+  }
 
-  for (const candidate of loadModels()) {
+  async function tryCandidate(candidate) {
     const modelId = `${candidate.provider}/${candidate.id}`;
     if (isAgyModelId(modelId)) {
       const res = await runAgyTitle({
@@ -77,52 +94,26 @@ export async function refreshSessionTitle(pi, ctx, state, {
         tools: false,
         timeoutMs: 30_000,
         clientName: "rubato-session-title",
-      }).catch(() => ({ code: 1, stdout: "" }));
-      if (res?.code === 0) {
-        proposed = parseTitle(res.stdout);
-        if (proposed) break;
-      }
-      continue;
+      });
+      return res?.code === 0 ? parseTitle(res.stdout) : null;
     }
-    if (typeof complete !== "function") continue;
+    if (typeof complete !== "function") return null;
     const found = ctx.modelRegistry?.find?.(candidate.provider, candidate.id);
-    if (!found) continue;
-    if (typeof ctx.modelRegistry.hasConfiguredAuth === "function" && !ctx.modelRegistry.hasConfiguredAuth(found)) continue;
-    const response = await complete.call(ctx.modelRegistry, found, {
-      systemPrompt: TITLE_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: "user",
-          // 엔진이 첫 메시지를 잘라 붙인 기본 이름은 제목이 아니므로, 자동 제목만 넘긴다.
-          content: [{ type: "text", text: prompt }],
-          timestamp: Date.now(),
-        },
-      ],
-    }, {
-      cacheRetention: "none",
-      sessionId: `rubato-title-${Date.now()}`,
-      ...(candidate.reasoning ? { reasoning: candidate.reasoning } : {}),
-    });
-    proposed = titleFromResponse(response);
+    if (!found) return null;
+    if (typeof ctx.modelRegistry.hasConfiguredAuth === "function" && !ctx.modelRegistry.hasConfiguredAuth(found)) return null;
+    return completeTitle(found, candidate.reasoning);
+  }
+
+  let proposed = null;
+  for (const candidate of loadModels()) {
+    proposed = await tryCandidate(candidate).catch(() => null);
     if (proposed) break;
   }
 
   if (!proposed && ctx.model && typeof complete === "function") {
-    const response = await complete.call(ctx.modelRegistry, ctx.model, {
-      systemPrompt: TITLE_SYSTEM_PROMPT,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: prompt }],
-          timestamp: Date.now(),
-        },
-      ],
-    }, {
-      cacheRetention: "none",
-      sessionId: `rubato-title-${Date.now()}`,
-    });
-    proposed = titleFromResponse(response);
+    proposed = await completeTitle(ctx.model).catch(() => null);
   }
+  if (!proposed && !state.locked) proposed = await requestGatewayTitle(input, { env, fetchImpl });
   if (!proposed) return;
   const current = currentName(pi, ctx);
   if (!shouldRetitle({ current, proposed, locked: state.locked })) {

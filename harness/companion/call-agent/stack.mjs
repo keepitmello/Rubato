@@ -1,7 +1,7 @@
 // Everything a call needs, started together: the LiveKit server, the call worker and the control
 // surface with its call log. The engine starts it as a resident service (service.mjs); `run.mjs`
 // starts the same thing in a terminal.
-import { accessSync, closeSync, constants as fsConstants, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createControl, listen } from './control.mjs';
@@ -9,6 +9,7 @@ import { createCallLog } from './calls.mjs';
 import { forgetProcesses, recordProcesses, stopLeftovers } from './leftovers.mjs';
 import { CALL_HOME, CONTROL_PORT, LIVEKIT_PORT, livekitConfig, livekitServerPath } from './livekit.mjs';
 import { startTailnetExposure } from './remote.mjs';
+import { findExecutable } from './executables.mjs';
 
 /** How long a call child gets to end on SIGTERM before it is killed. */
 const CHILD_EXIT_MS = 3000;
@@ -20,20 +21,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
  * loads Electron Framework's Chromium WebRTC ObjC classes alongside @livekit/rtc-ffi-bindings,
  * causing duplicate-class conflicts and exits on macOS. Prefer a plain Node binary when present.
  */
-function resolveCallAgentNode(env) {
-  if (!process.versions.electron) return { command: process.execPath, stripElectronNode: false };
-  const isExecutable = (p) => {
-    if (!p || p === process.execPath) return false;
-    try { accessSync(p, fsConstants.X_OK); return true; } catch { return false; }
-  };
-  const candidates = [
-    env.RUBATO_NODE_BIN,
-    ...(process.platform === "darwin" ? ["/opt/homebrew/bin/node", "/usr/local/bin/node"] : []),
-    ...String(env.PATH || "").split(path.delimiter).filter(Boolean).map((d) => path.join(d, process.platform === "win32" ? "node.exe" : "node")),
-  ];
-  for (const candidate of candidates) {
-    if (isExecutable(candidate)) return { command: candidate, stripElectronNode: true };
-  }
+export function resolveCallAgentNode(env = process.env, options = {}) {
+  const electron = Boolean(process.versions.electron);
+  const command = findExecutable('node', env, { ...options, override: env.RUBATO_NODE_BIN, vendor: 'node',
+    searchPath: electron, fallback: electron && (options.platform ?? process.platform) === 'darwin'
+      ? ['/opt/homebrew/bin/node', '/usr/local/bin/node'] : [] });
+  if (command && command !== process.execPath) return { command, stripElectronNode: true };
   return { command: process.execPath, stripElectronNode: false };
 }
 
@@ -56,7 +49,7 @@ async function pushSender(say) {
  */
 export async function startCallStack({ spawn, onExit = () => {}, say = () => {}, env = process.env, home = CALL_HOME, port = CONTROL_PORT, tailnet = true }) {
   const server = livekitServerPath(env);
-  if (!server) throw new Error('livekit-server is not installed (brew install livekit)');
+  if (!server) throw new Error('livekit-server not found; set RUBATO_LIVEKIT_SERVER to the executable');
   const livekit = livekitConfig(path.join(home, 'livekit.yaml'));
   mkdirSync(path.join(home, 'logs'), { recursive: true, mode: 0o700 });
   // What a stack before this one left running (its engine crashed or was killed) holds LiveKit's

@@ -174,9 +174,10 @@ test("a retitle shows the model the last auto title, never the engine's first-me
     },
     sessionManager: { getEntries: () => [userEntry("콜마 지원서 쓰자")] },
   };
-  await refreshSessionTitle(pi, ctx, { lastAuto: undefined, locked: false });
+  const options = { language: () => undefined, loadModels: () => TITLE_MODELS };
+  await refreshSessionTitle(pi, ctx, { lastAuto: undefined, locked: false }, options);
   assert.doesNotMatch(prompts[0], /Current title/);
-  await refreshSessionTitle(pi, ctx, { lastAuto: "지원서 준비", locked: false });
+  await refreshSessionTitle(pi, ctx, { lastAuto: "지원서 준비", locked: false }, options);
   assert.match(prompts[1], /^Current title: 지원서 준비\n/);
 });
 
@@ -533,6 +534,7 @@ test("resume with an existing auto title skips the first settle, then fires on t
   }
   assert.equal(completionCount(), 1);
   assert.deepEqual(firedOn, [16]);
+  await new Promise((resolveTick) => setImmediate(resolveTick));
   assert.equal(paints.length, 16);
 });
 
@@ -558,7 +560,8 @@ test("settle returns before the title model answers, and the title lands when it
   assert.deepEqual(names, ["Late title"]);
 });
 
-test("a failed title call leaves no unhandled rejection", async () => {
+test("a failed title call leaves no unhandled rejection", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("gateway down"); });
   const { handlers, settledCtx } = settledHarness();
   settledCtx.modelRegistry.complete = async () => {
     throw new Error("title model down");
@@ -576,6 +579,85 @@ test("a failed title call leaves no unhandled rejection", async () => {
     process.off("unhandledRejection", onUnhandled);
   }
   assert.deepEqual(unhandled, []);
+});
+
+test("gateway receives the same sampled messages and last auto title after local attempts", async () => {
+  for (const hasModels of [true, false]) {
+    const calls = [];
+    const names = [];
+    const ctx = {
+      sessionManager: { getEntries: () => [userEntry("/help"), userEntry("로그인 수정")] },
+      model: hasModels ? { id: "session" } : undefined,
+      modelRegistry: {
+        find: (provider, id) => ({ provider, id }),
+        complete(model) { calls.push(model.id); throw new Error("provider unavailable"); },
+      },
+    };
+    const state = { lastAuto: "로그인" };
+    await refreshSessionTitle({ setSessionName: (name) => names.push(name) }, ctx, state, {
+      loadModels: () => hasModels ? titleLadder(["local/first"]) : [],
+      language: () => "Korean",
+      env: { RUBATO_AI_GATEWAY_URL: "https://gateway.test/", RUBATO_DEVICE_ID: "device-123" },
+      fetchImpl: async (url, init) => {
+        calls.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+        return Response.json({ title: "로그인 수정!" });
+      },
+    });
+    assert.deepEqual(calls, [...(hasModels ? ["first", "session"] : []), {
+      url: "https://gateway.test/v1/title", method: "POST",
+      headers: { "content-type": "application/json", "x-rubato-device-id": "device-123" },
+      body: { picks: [{ n: 1, text: "로그인 수정" }], current: "로그인", language: "Korean" },
+    }]);
+    assert.deepEqual(names, ["로그인 수정"]);
+    assert.equal(state.lastAuto, names[0]);
+  }
+});
+
+test("a connected model or the session model wins before the gateway after a failure", async () => {
+  for (const winner of ["second", "session"]) {
+    const calls = [];
+    const ctx = {
+      sessionManager: { getEntries: () => [userEntry("fix login")] },
+      model: { id: "session" },
+      modelRegistry: {
+        find: (provider, id) => ({ provider, id }),
+        hasConfiguredAuth: () => true,
+        async complete({ id }) {
+          calls.push(id);
+          if (id === "first") throw new Error("offline");
+          return id === winner ? "<title>Local title</title>" : "<title>none</title>";
+        },
+      },
+    };
+    const state = {};
+    await refreshSessionTitle({}, ctx, state, {
+      loadModels: () => titleLadder(["local/first", "local/second"]),
+      env: {},
+      fetchImpl: async () => { calls.push("gateway"); },
+    });
+    assert.equal(state.lastAuto, "Local title");
+    assert.deepEqual(calls, winner === "second" ? ["first", "second"] : ["first", "second", "session"]);
+  }
+});
+
+test("disabled, empty, non-200 and unreachable gateways leave the existing title alone", async () => {
+  for (const result of ["off", "empty", "error", "offline"]) {
+    let calls = 0;
+    const state = { lastAuto: "Keep" };
+    const ctx = { sessionManager: { getEntries: () => [userEntry("fix login")] } };
+    await refreshSessionTitle({ setSessionName: () => assert.fail("unexpected rename") }, ctx, state, {
+      loadModels: () => [],
+      env: result === "off" ? { RUBATO_AI_GATEWAY_URL: "off" } : {},
+      fetchImpl: async () => {
+        calls++;
+        if (result === "offline") throw new Error("unreachable");
+        if (result === "error") return Response.json({ title: "bad" }, { status: 429 });
+        return Response.json({ title: null });
+      },
+    });
+    assert.equal(calls, result === "off" ? 0 : 1);
+    assert.equal(state.lastAuto, "Keep");
+  }
 });
 
 test("a name given from outside (another conversation's session_rename) locks later auto titles; the auto title's own change does not", () => {

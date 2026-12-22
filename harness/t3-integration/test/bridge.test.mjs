@@ -2144,7 +2144,18 @@ test('a completion notice survives an unavailable app and retries the same event
   assert.deepEqual(await service.host.threadRequests.pending(), []);
 });
 
-test('generateText walks Rubato title models before falling back to the requested model and applies title language', async () => {
+function mockTitleGateway(t) {
+  const previous = process.env.RUBATO_AI_GATEWAY_URL;
+  process.env.RUBATO_AI_GATEWAY_URL = 'https://gateway.test';
+  t.after(() => {
+    if (previous === undefined) delete process.env.RUBATO_AI_GATEWAY_URL;
+    else process.env.RUBATO_AI_GATEWAY_URL = previous;
+  });
+  return t.mock.method(globalThis, 'fetch', async () => Response.json({ title: '로그인 오류 수정' }));
+}
+
+test('generateText walks Rubato title models before falling back to the requested model and applies title language', async (t) => {
+  const gateway = mockTitleGateway(t);
   assert.deepEqual(
     textGenerationCandidates({
       model: 'b-ai/deepseek-v4.1-flash',
@@ -2198,10 +2209,56 @@ test('generateText walks Rubato title models before falling back to the requeste
   assert.doesNotMatch(calls[0].systemPrompt, /Write the title in Korean\./);
 
   bridge.runTextPrint = async (request) => { throw new Error(`${request.model} failed`); };
+  await assert.rejects(bridge.generateText({ prompt: 'Write a commit message', operation: 'generateCommitMessage' }), /failed/);
+  assert.equal(gateway.mock.callCount(), 0);
+  process.env.RUBATO_AI_GATEWAY_URL = 'off';
   await assert.rejects(
     bridge.generateText({ model: 'b-ai/deepseek-v4.1-flash', prompt: 'Name this thread', operation: 'generateThreadTitle' }),
     /anthropic\/claude-haiku-5-5 failed; opengateway\/deepseek\/deepseek-v4\.1-flash-eco failed; b-ai\/deepseek-v4\.1-flash failed/,
   );
+  assert.equal(gateway.mock.callCount(), 0);
+});
+
+test('generateThreadTitle uses only the user message when no model is available', async (t) => {
+  const gateway = mockTitleGateway(t);
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  bridge.titleModels = () => [];
+  bridge.titleLanguage = () => 'Korean';
+  const prompt = 'Return JSON with keys title and needsRefinement.\n\nUser message:\n로그인이 안 돼\n\nAttachment metadata:\n- screenshot.png';
+  const result = await bridge.generateText({ operation: 'generateThreadTitle', prompt });
+  assert.deepEqual(JSON.parse(result), { title: '로그인 오류 수정', needsRefinement: false });
+  assert.equal(gateway.mock.callCount(), 1);
+  const [url, init] = gateway.mock.calls[0].arguments;
+  assert.equal(url, 'https://gateway.test/v1/title');
+  assert.equal(init.method, 'POST');
+  assert.ok(init.headers['x-rubato-device-id']);
+  assert.deepEqual(JSON.parse(init.body), { picks: [{ n: 1, text: '로그인이 안 돼' }], language: 'Korean' });
+
+  gateway.mock.mockImplementation(async () => Response.json({ title: null }));
+  await assert.rejects(bridge.generateText({ operation: 'generateThreadTitle', prompt }), /No text generation model configured/);
+});
+
+test('generateThreadTitle tries all models before sending previous title and user turns to the gateway', async (t) => {
+  const gateway = mockTitleGateway(t);
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  bridge.titleModels = () => [{ provider: 'local', id: 'first' }];
+  bridge.titleLanguage = () => 'Korean';
+  const calls = [];
+  bridge.runTextPrint = async ({ model }) => {
+    calls.push([model, gateway.mock.callCount()]);
+    if (model === 'local/first') throw new Error('unavailable');
+    return '{"title":""}';
+  };
+  const prompt = 'Regenerate the title.\nThe previous title was "로그인".\n\nThread contents after the fork:\nUSER:\n로그인이 안 돼\n\nASSISTANT:\n확인할게\n\nUSER:\n수정해줘\n\nTitle instructions from the user:\nKeep it short';
+  const result = await bridge.generateText({ model: 'local/last', operation: 'generateThreadTitle', prompt });
+  assert.deepEqual(calls, [['local/first', 0], ['local/last', 0]]);
+  assert.equal(gateway.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(gateway.mock.calls[0].arguments[1].body), {
+    picks: [{ n: 1, text: '로그인이 안 돼' }, { n: 2, text: '수정해줘' }],
+    current: '로그인',
+    language: 'Korean',
+  });
+  assert.deepEqual(JSON.parse(result), { title: '로그인 오류 수정', needsRefinement: false });
 });
 
 test('windowFromModels and EventProjection.usage normalize AGY/Gemini 4 to 512K and Grok to 400K', () => {

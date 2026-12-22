@@ -5,10 +5,11 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdtemp, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { access, lstat, mkdtemp, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CALL_VENDOR, callAssets } from "./call-runtime.mjs";
 import { RUBATO_APP_ID, RUBATO_PRODUCT_NAME, RUBATO_PUBLISH_CONFIG } from "./electron-builder.rubato.mjs";
 import { findStrippedImportTargets, parseTarget, readEngineReceiptProtectedPaths, shouldStripPath } from "./stage-rubato-bundle.mjs";
 import { validateCandidateStage } from "../../pi-runtime/features/rubato-components/validate-stage.mjs";
@@ -540,6 +541,14 @@ export async function verifyDesktopPackage({
     );
   } else if (engineReceiptFiles.size > 0) {
     checks.push(`engine/pi receipt integrity complete (${engineReceiptFiles.size} sealed files present)`);
+  }
+
+  for (const { binary } of callAssets[parsed.key]) {
+    const rel = `${CALL_VENDOR}/${binary}`;
+    const info = await lstat(path.join(rubatoDir, rel)).catch(() => null);
+    if (!info?.isFile() || !info.size) errors.push(`Missing or empty call runtime: ${rel}`);
+    else if (parsed.platform === "darwin" && !(info.mode & 0o111)) errors.push(`Call runtime is not executable: ${rel}`);
+    else checks.push(`Bundled call runtime: ${rel}`);
   }
 
   // Verify companion-dream dynamic import and call-agent openai/resources/evals survived staging

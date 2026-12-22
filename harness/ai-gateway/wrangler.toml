@@ -3,7 +3,8 @@ main = "src/worker.mjs"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
-# OPENAI_API_KEY is stored as a Worker secret via `wrangler secret put OPENAI_API_KEY`.
+# Store OPENAI_API_KEY, ELEVENLABS_API_KEY, FISH_API_KEY, LIVEKIT_INFERENCE_API_KEY
+# and LIVEKIT_INFERENCE_API_SECRET as Worker secrets.
 
 [[d1_databases]]
 binding = "DB"
@@ -40,6 +41,21 @@ simple = { limit = 30, period = 60 }
 [[ratelimits]]
 name = "VOICE_CLEANUP_LIMIT"
 namespace_id = "7405"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "VOICE_TTS_LIMIT"
+namespace_id = "7407"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "CALL_TURN_DETECTOR_LIMIT"
+namespace_id = "7408"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "TITLE_LIMIT"
+namespace_id = "7409"
 simple = { limit = 30, period = 60 }
 
 [observability]

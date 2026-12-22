@@ -19,6 +19,7 @@ export {
   loadTitleModels,
   titleLadder,
   parseTitle,
+  requestGatewayTitle,
   sanitizeTitle,
   shouldRetitle,
   tabTitle,

@@ -22,6 +22,11 @@ export const DEFAULT_DAILY_LIMITS = Object.freeze({
   voice_transcribe_requests: 300,
   voice_live_sessions: 500, // generous for heavy daily dictation + warm() pre-connects
   voice_cleanup_requests: 500,
+  voice_tts_chars: 50_000,
+  voice_tts_requests: 1_000,
+  voice_tts_sessions: 500,
+  call_turn_detector_sessions: 500,
+  title_requests: 500,
 });
 
 // Hard global daily kill-switch caps across all users combined to bound owner API spend.
@@ -34,6 +39,11 @@ export const DEFAULT_GLOBAL_DAILY_LIMITS = Object.freeze({
   voice_transcribe_requests: 3_000,
   voice_live_sessions: 3_000,
   voice_cleanup_requests: 5_000,
+  voice_tts_chars: 500_000,
+  voice_tts_requests: 10_000,
+  voice_tts_sessions: 5_000,
+  call_turn_detector_sessions: 5_000,
+  title_requests: 5_000,
 });
 
 const LIMIT_ENV_KEYS = Object.freeze({
@@ -45,6 +55,11 @@ const LIMIT_ENV_KEYS = Object.freeze({
   voice_transcribe_requests: 'DAILY_VOICE_TRANSCRIBE_REQUESTS_LIMIT',
   voice_live_sessions: 'DAILY_VOICE_LIVE_LIMIT',
   voice_cleanup_requests: 'DAILY_VOICE_CLEANUP_LIMIT',
+  voice_tts_chars: 'DAILY_VOICE_TTS_CHARS_LIMIT',
+  voice_tts_requests: 'DAILY_VOICE_TTS_REQUESTS_LIMIT',
+  voice_tts_sessions: 'DAILY_VOICE_TTS_SESSIONS_LIMIT',
+  call_turn_detector_sessions: 'DAILY_CALL_TURN_DETECTOR_SESSIONS_LIMIT',
+  title_requests: 'DAILY_TITLE_REQUESTS_LIMIT',
 });
 
 const GLOBAL_LIMIT_ENV_KEYS = Object.freeze({
@@ -56,6 +71,11 @@ const GLOBAL_LIMIT_ENV_KEYS = Object.freeze({
   voice_transcribe_requests: 'GLOBAL_DAILY_VOICE_TRANSCRIBE_REQUESTS_LIMIT',
   voice_live_sessions: 'GLOBAL_DAILY_VOICE_LIVE_LIMIT',
   voice_cleanup_requests: 'GLOBAL_DAILY_VOICE_CLEANUP_LIMIT',
+  voice_tts_chars: 'GLOBAL_DAILY_VOICE_TTS_CHARS_LIMIT',
+  voice_tts_requests: 'GLOBAL_DAILY_VOICE_TTS_REQUESTS_LIMIT',
+  voice_tts_sessions: 'GLOBAL_DAILY_VOICE_TTS_SESSIONS_LIMIT',
+  call_turn_detector_sessions: 'GLOBAL_DAILY_CALL_TURN_DETECTOR_SESSIONS_LIMIT',
+  title_requests: 'GLOBAL_DAILY_TITLE_REQUESTS_LIMIT',
 });
 
 // When a client presents a valid X-Rubato-Device-Id, the per-IP cap is 3x the per-device cap
@@ -141,14 +161,14 @@ export function globalDailyLimitFor(env, metric) {
   return DEFAULT_GLOBAL_DAILY_LIMITS[metric];
 }
 
-export async function extractSubjects(request) {
+export async function extractSubjects(request, fallbackDeviceId) {
   const ipRaw = request.headers.get('cf-connecting-ip')
     ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
     ?? 'unknown';
   const normalizedIp = normalizeIpForQuota(ipRaw);
   const deviceRaw = parseDeviceId(
     request.headers.get('x-rubato-device-id') ?? request.headers.get('x-rubato-device'),
-  );
+  ) ?? parseDeviceId(fallbackDeviceId);
   const ipSubject = await hashSubject('ip', normalizedIp);
   const deviceSubject = deviceRaw ? await hashSubject('dev', deviceRaw) : null;
   return { ipSubject, deviceSubject };
@@ -195,7 +215,7 @@ export async function enforceDailyQuota(db, env, subjects, consumptions, nowMs =
     if (check.delta > check.limit) {
       throw new QuotaError(
         'rate-limited',
-        `Daily quota exceeded for ${check.metric}. Configure your own OPENAI_API_KEY for unlimited usage.`,
+        `Daily quota exceeded for ${check.metric}. Use a personal provider key to bypass gateway limits.`,
         429,
         retryAfter,
       );
@@ -218,7 +238,7 @@ export async function enforceDailyQuota(db, env, subjects, consumptions, nowMs =
       if (!res?.meta || res.meta.changes === 0) {
         throw new QuotaError(
           'rate-limited',
-          `Daily quota exceeded for ${check.metric}. Configure your own OPENAI_API_KEY for unlimited usage.`,
+          `Daily quota exceeded for ${check.metric}. Use a personal provider key to bypass gateway limits.`,
           429,
           retryAfter,
         );

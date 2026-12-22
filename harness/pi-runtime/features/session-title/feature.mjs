@@ -14,6 +14,12 @@ const MODEL_CORE_FILES = Object.freeze([
 
 export const patches = Object.freeze([]);
 export const files = Object.freeze([
+  Object.freeze({
+    target: "runtime",
+    version: VERSION,
+    path: "rubato-features/session-title/gateway.mjs",
+    sourcePath: fileURLToPath(new URL("../../../t3-integration/src/voice/gateway.mjs", import.meta.url)),
+  }),
   ...RUNTIME_FILES.map((name) => Object.freeze({
     target: "runtime",
     version: VERSION,

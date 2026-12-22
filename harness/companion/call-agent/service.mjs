@@ -2,7 +2,7 @@
 // thread owns LiveKit and the worker (ctx.spawn), so they stop with the engine and never outlive it.
 // When either one ends on its own the service ends too, and the engine starts it again.
 //
-// A Mac without LiveKit or this package's dependencies keeps the service idle with the reason in the
+// A machine without LiveKit or this package's dependencies keeps the service idle with the reason in the
 // engine log, instead of failing and starting again forever.
 import { livekitServerPath } from './livekit.mjs';
 
@@ -10,7 +10,7 @@ export async function start(ctx) {
   let startCallStack;
   try { ({ startCallStack } = await import('./stack.mjs')); }
   catch (error) { ctx.log?.('call service idle', { reason: `dependencies missing (npm install in call-agent): ${error.message}` }); return {}; }
-  if (!livekitServerPath()) { ctx.log?.('call service idle', { reason: 'livekit-server is not installed (brew install livekit)' }); return {}; }
+  if (!livekitServerPath()) { ctx.log?.('call service idle', { reason: 'livekit-server not found; set RUBATO_LIVEKIT_SERVER to the executable' }); return {}; }
   const stack = await startCallStack({
     spawn: (command, args, options) => ctx.spawn(command, args, options),
     say: (text, fields) => ctx.log?.(text, fields),

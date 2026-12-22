@@ -3,18 +3,18 @@
 // messenger settings for its voice, so a call speaks in the same voice as its voice replies. A
 // companion without a chosen voice cannot be called; no voice is picked for it here.
 import { readFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { accountHome } from '../home.mjs';
 import { companionEnv, listCompanions } from '../registry.mjs';
-import { readFishKey, readMessengerSettings } from '../messenger/store.mjs';
-import { pronunciationText } from '../messenger/voice.mjs';
+import { readMessengerSettings } from '../messenger/store.mjs';
+import { fishRoute, pronunciationText } from '../messenger/voice.mjs';
 
 export class CallSetupError extends Error {
   constructor(message) { super(message); this.name = 'CallSetupError'; }
 }
 
 function readVoiceConfig(env = process.env) {
-  const file = env.RUBATO_VOICE_CONFIG ?? path.join(env.HOME ?? os.homedir(), '.rubato', 'voice.json');
+  const file = env.RUBATO_VOICE_CONFIG ?? path.join(accountHome(env), '.rubato', 'voice.json');
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -37,7 +37,7 @@ export function readLiveKitCloud(env = process.env) {
   const fromEnv = { apiKey: env.LIVEKIT_INFERENCE_API_KEY?.trim(), apiSecret: env.LIVEKIT_INFERENCE_API_SECRET?.trim() };
   if (fromEnv.apiKey && fromEnv.apiSecret) return fromEnv;
   try {
-    const file = path.join(env.RUBATO_CALL_HOME ?? path.join(env.HOME ?? os.homedir(), '.rubato', 'call'), 'livekit-cloud.json');
+    const file = path.join(env.RUBATO_CALL_HOME ?? path.join(accountHome(env), '.rubato', 'call'), 'livekit-cloud.json');
     const { apiKey, apiSecret } = JSON.parse(readFileSync(file, 'utf8'));
     if (typeof apiKey === 'string' && apiKey.trim() && typeof apiSecret === 'string' && apiSecret.trim())
       return { apiKey: apiKey.trim(), apiSecret: apiSecret.trim() };
@@ -50,7 +50,7 @@ export function readElevenLabsKey(env = process.env) {
   const saved = readVoiceConfig(env)?.elevenlabsApiKey;
   if (typeof saved === 'string' && saved.trim()) return saved.trim();
   if (env.ELEVENLABS_API_KEY?.trim()) return env.ELEVENLABS_API_KEY.trim();
-  try { return readFileSync(path.join(env.HOME ?? os.homedir(), '.config', 'elevenlabs', 'api_key'), 'utf8').trim() || null; }
+  try { return readFileSync(path.join(accountHome(env), '.config', 'elevenlabs', 'api_key'), 'utf8').trim() || null; }
   catch { return null; }
 }
 
@@ -97,12 +97,12 @@ export function resolveCompanion(id, env = process.env) {
   if (!call.enabled) throw new CallSetupError(`${title} has no call bridge turned on`);
   const { voice } = readMessengerSettings(own);
   if (!voice.voiceId) throw new CallSetupError(`no voice is chosen for ${title} yet`);
-  const fishKey = readFishKey(own);
-  if (!fishKey) throw new CallSetupError(`no Fish Audio key is set up for ${title}`);
+  const route = fishRoute(own);
+  if (!route) throw new CallSetupError(`no Fish Audio key is set up for ${title} and the AI gateway is disabled`);
   return {
     id, title,
     bridge: { url: `http://${call.host?.includes(':') ? `[${call.host}]` : call.host ?? '127.0.0.1'}:${call.port}`, token: call.token ?? null },
-    voice, fishKey,
+    voice, fishKey: route.key ?? `rubato-device:${route.deviceId}`, fishBaseURL: route.gatewayUrl,
     userLabel: call.userLabel ?? null,
     // Words the transcription should expect: who is on the call, and names the person says often
     // (`call.keywords` in the profile), so 세뇨 is not written down as 새뉴.

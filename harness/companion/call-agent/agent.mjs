@@ -12,10 +12,29 @@ import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
 import * as fishaudio from '@livekit/agents-plugin-fishaudio';
 import * as openai from '@livekit/agents-plugin-openai';
 import { WebSocket } from 'ws';
+import { resolveAiGatewayUrl, resolveVoiceDeviceId } from '../../t3-integration/src/voice/gateway.mjs';
+import { ELEVENLABS_LIVE_MODEL, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../../t3-integration/src/voice/live.mjs';
 import { createBridge, createSpeechBetween, cutFrom } from './bridge.mjs';
 import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, readSttProvider, resolveCompanion, voiceChoices } from './companion.mjs';
 import { CUE_SAMPLE_RATE, createCues, cuePcm } from './cues.mjs';
 import { AGENT_NAME } from './livekit.mjs';
+
+export function turnDetectorOptions(env = process.env) {
+  const personal = readLiveKitCloud(env);
+  if (personal) return { version: 'v1', ...personal, localFallback: true };
+  const gateway = resolveAiGatewayUrl(env);
+  if (!gateway) return { version: 'v1-mini' };
+  return {
+    version: 'v1', baseURL: `${gateway}/v1/call/turn-detector`,
+    apiKey: `rubato-device:${resolveVoiceDeviceId(env)}`, apiSecret: 'rubato-gateway-proxy', localFallback: true,
+  };
+}
+
+export function createTurnDetector(env = process.env) {
+  // Unlike the Fish plugin, LiveKit's turn detector reads baseUrl, not baseURL.
+  const { baseURL, ...options } = turnDetectorOptions(env);
+  return new inference.TurnDetector({ ...options, baseUrl: baseURL });
+}
 
 /** Tells the call service (control.mjs) what was said and when the call ended; best effort. */
 function reporter(callId) {
@@ -86,11 +105,10 @@ export function voiceEngine(companion, picked) {
   if (!choice.ready) throw new Error(choice.reason);
   if (choice.provider === 'elevenlabs')
     return { choice, tts: new elevenlabs.TTS({ apiKey: readElevenLabsKey(), model: choice.model, voiceId: choice.voiceId, language: 'ko' }) };
-  return { choice, tts: new fishaudio.TTS({ apiKey: companion.fishKey, model: choice.model, voiceId: choice.voiceId,
+  return { choice, tts: new fishaudio.TTS({ apiKey: companion.fishKey, baseURL: companion.fishBaseURL, model: choice.model, voiceId: choice.voiceId,
     temperature: companion.voice.temperature, latencyMode: 'balanced' }) };
 }
 
-const ELEVENLABS_LIVE_MODEL = 'scribe_v3_live';
 const ELEVENLABS_MAX_KEYTERMS = 50;
 const ELEVENLABS_MAX_KEYTERM_CHARS = 20;
 
@@ -140,18 +158,42 @@ export async function scribeV3LiveWsConnect(wsUrl, { headers, signal, timeoutMs 
   return ws;
 }
 
-/**
- * Realtime transcription for companion calls: ElevenLabs Scribe v3 Live by default (matching live
- * dictation), with automatic LiveKit FallbackAdapter failover to OpenAI gpt-live-transcribe when
- * both keys exist, or OpenAI alone when ElevenLabs is unset or voice.json sets liveProvider=openai.
- */
-export function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect } = {}) {
-  const provider = readSttProvider(env);
-  const elevenLabsKey = readElevenLabsKey(env);
-  const openAiKey = readOpenAiKey(env);
-  const keyterms = sanitizeElevenLabsKeyterms(companion.keywords);
+// The plugin supplies an xi-api-key header. Single-use credentials instead belong in the URL,
+// and every reconnect (including after a failed handshake) spends a new token.
+function tokenConnector(first, mint, connect) {
+  return async (wsUrl, { signal, timeoutMs } = {}) => {
+    signal?.throwIfAborted();
+    const token = first ?? await mint('elevenlabs');
+    first = null;
+    if (token.provider !== 'elevenlabs') throw new Error('Expected an ElevenLabs live token');
+    const url = new URL(wsUrl);
+    url.searchParams.set('token', token.clientSecret);
+    return connect(url.toString(), { signal, timeoutMs });
+  };
+}
 
-  const elevenStt = provider !== 'openai' && elevenLabsKey
+/** Prefer eligible personal keys, with LiveKit failover when both exist. Otherwise use live dictation's gateway. */
+export async function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect, fetchImpl } = {}) {
+  const provider = readSttProvider(env);
+  let elevenLabsKey = provider !== 'openai' && readElevenLabsKey(env);
+  let openAiKey = provider !== 'elevenlabs' && readOpenAiKey(env);
+  let keyterms = sanitizeElevenLabsKeyterms(companion.keywords);
+  if (!elevenLabsKey && !openAiKey) {
+    const gatewayUrl = resolveAiGatewayUrl(env);
+    if (!gatewayUrl) throw new Error('no ElevenLabs or OpenAI key for transcription and the AI gateway is disabled');
+    const mint = preferred => mintLiveTranscription({
+      fetchImpl, gatewayUrl, deviceId: resolveVoiceDeviceId(env), provider: preferred,
+      supportedProviders: ['elevenlabs', 'openai'], languages: ['ko', 'en'], hints: keyterms,
+    });
+    const token = await mint(provider);
+    if (token.provider === 'elevenlabs') {
+      elevenLabsKey = 'single-use-token'; // required by the SDK, discarded by tokenConnector
+      keyterms = sanitizeElevenLabsKeyterms(token.keyterms);
+      wsConnect = tokenConnector(token, mint, wsConnect);
+    } else openAiKey = token.clientSecret;
+  }
+
+  const elevenStt = elevenLabsKey
     ? new elevenlabs.STT({
       apiKey: elevenLabsKey,
       model: ELEVENLABS_LIVE_MODEL,
@@ -162,10 +204,10 @@ export function transcriptionEngine(companion, { vad, env = process.env, wsConne
     })
     : null;
 
-  const openAiStt = provider !== 'elevenlabs' && openAiKey
+  const openAiStt = openAiKey
     ? new openai.STT({
       apiKey: openAiKey,
-      model: 'gpt-live-transcribe',
+      model: LIVE_TRANSCRIPTION_MODEL,
       useRealtime: true,
       language: 'ko',
       keywords: companion.keywords,
@@ -175,13 +217,12 @@ export function transcriptionEngine(companion, { vad, env = process.env, wsConne
   if (elevenStt && openAiStt) {
     return {
       id: `elevenlabs:${ELEVENLABS_LIVE_MODEL}`,
-      fallback: 'openai:gpt-live-transcribe',
+      fallback: `openai:${LIVE_TRANSCRIPTION_MODEL}`,
       stt: new stt.FallbackAdapter({ sttInstances: [elevenStt, openAiStt], ...(vad ? { vad } : {}) }),
     };
   }
   if (elevenStt) return { id: `elevenlabs:${ELEVENLABS_LIVE_MODEL}`, fallback: null, stt: elevenStt };
-  if (openAiStt) return { id: 'openai:gpt-live-transcribe', fallback: null, stt: openAiStt };
-  throw new Error('no ElevenLabs or OpenAI key for transcription (~/.rubato/voice.json or ~/.config/elevenlabs/api_key)');
+  return { id: `openai:${LIVE_TRANSCRIPTION_MODEL}`, fallback: null, stt: openAiStt };
 }
 
 class CompanionVoice extends voice.Agent {
@@ -286,7 +327,7 @@ export default defineAgent({
     const companion = resolveCompanion(id);
     const engine = voiceEngine(companion, picked);
     const vad = new inference.VAD();
-    const sttEngine = transcriptionEngine(companion, { vad });
+    const sttEngine = await transcriptionEngine(companion, { vad });
     const bridge = createBridge(companion.bridge);
     const callId = job.callId ?? ctx.room.name ?? randomUUID();
     const report = reporter(job.callId);
@@ -321,10 +362,7 @@ export default defineAgent({
     const timings = { current: null };
     logger.info({ voice: engine.choice.id, stt: sttEngine.id, sttFallback: sttEngine.fallback }, 'call voice');
 
-    // The full detector runs on LiveKit Inference with a LiveKit Cloud key; without one, or past the
-    // free monthly allowance, the local mini model judges.
-    const cloud = readLiveKitCloud();
-    const turnDetector = new inference.TurnDetector(cloud ? { version: 'v1', ...cloud, localFallback: true } : { version: 'v1-mini' });
+    const turnDetector = createTurnDetector();
     logger.info({ detector: turnDetector.model }, 'turn detector');
     session = new voice.AgentSession({
       vad,
