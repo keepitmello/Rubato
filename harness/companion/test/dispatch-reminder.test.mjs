@@ -190,15 +190,15 @@ const HOUR = 60 * 60 * 1000;
 const MIN = 60 * 1000;
 const NOW = Date.parse('2026-12-06T12:00:00Z');
 const panel = {
-  leads: [{ sessionId: 'L-run', title: 'Portal CMS 연동 오픈', cwd: '/repo/demo-app', state: 'running', since: NOW - 3 * HOUR }],
+  leads: [{ sessionId: 'L-run', title: 'Portal CMS 연동 오픈', cwd: '/repo/demo-site', state: 'running', since: NOW - 3 * HOUR }],
   finished: [
-    { sessionId: 'L-audit', title: 'Portal CMS 요율 대조', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - HOUR },
-    { sessionId: 'L-cold-big', title: '식은 대형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
-    { sessionId: 'L-cold-small', title: '식은 소형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
-    { sessionId: 'L-unknown-big', title: '미상 대형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
-    { sessionId: 'L-expired', title: '방금 만료된 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - HOUR },
-    { sessionId: 'L-old', title: '지난주 일', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 72 * HOUR },
-    { sessionId: 'L-other', title: '다른 폴더', cwd: '/repo/acmeapp', outcome: 'completed', at: NOW - HOUR },
+    { sessionId: 'L-audit', title: 'Portal CMS 요율 대조', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - HOUR },
+    { sessionId: 'L-cold-big', title: '식은 대형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
+    { sessionId: 'L-cold-small', title: '식은 소형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
+    { sessionId: 'L-unknown-big', title: '미상 대형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
+    { sessionId: 'L-expired', title: '방금 만료된 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - HOUR },
+    { sessionId: 'L-old', title: '지난주 일', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 72 * HOUR },
+    { sessionId: 'L-other', title: '다른 폴더', cwd: '/repo/sampleapp', outcome: 'completed', at: NOW - HOUR },
   ],
 };
 const sessionCacheRows = [
@@ -218,54 +218,54 @@ async function readBoth(run) {
 test('a new lead in a folder where Segno already has active or warm leads is stopped once; cold, unknown, expired and old leads are excluded', async () => {
   const run = sessionWithPanel(panel, { now: NOW, sessions: sessionCacheRows });
   await readBoth(run);
-  const reason = await run.call('session_create', { cwd: '/repo/demo-app', text: long });
+  const reason = await run.call('session_create', { cwd: '/repo/demo-site', text: long });
   assert.match(reason, /^이 폴더엔 내가 맡긴 리드가 이미 있어:\n· Portal CMS 연동 오픈 \(작업 중, L-run\)\n· Portal CMS 요율 대조 \(끝남 .*캐시 25m, L-audit\)/);
   assert.match(reason, /session_send로 그 리드에 보내/);
   assert.match(reason, /fresh: true/);
   assert.doesNotMatch(reason, /L-cold-big|L-cold-small|L-unknown-big|L-expired|L-old|L-other/,
     'cold, unknown-cache, expired, older-than-window and other-folder leads are excluded');
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long }), undefined, 'the next try in that folder goes through');
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long }), undefined, 'the next try in that folder goes through');
 });
 
 test('a folder with only cold or unknown-cache finished leads is never blocked on the first call', async () => {
   const coldOnlyPanel = {
     leads: [],
     finished: [
-      { sessionId: 'L-cold-big', title: '식은 대형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
-      { sessionId: 'L-cold-small', title: '식은 소형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
-      { sessionId: 'L-unknown-big', title: '미상 대형 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - 2 * HOUR },
+      { sessionId: 'L-cold-big', title: '식은 대형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
+      { sessionId: 'L-cold-small', title: '식은 소형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
+      { sessionId: 'L-unknown-big', title: '미상 대형 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - 2 * HOUR },
     ],
   };
   const run = sessionWithPanel(coldOnlyPanel, { now: NOW, sessions: sessionCacheRows });
   await readBoth(run);
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long }), undefined);
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long }), undefined);
 });
 
 test('a finished lead that became active again in session_list is treated as running and blocks once', async () => {
   const reopenedPanel = {
     leads: [],
-    finished: [{ sessionId: 'L-woke', title: '다시 깨어난 리드', cwd: '/repo/demo-app', outcome: 'completed', at: NOW - HOUR }],
+    finished: [{ sessionId: 'L-woke', title: '다시 깨어난 리드', cwd: '/repo/demo-site', outcome: 'completed', at: NOW - HOUR }],
   };
   const run = sessionWithPanel(reopenedPanel, {
     now: NOW,
     sessions: [{ sessionId: 'L-woke', status: 'running', cache: { state: 'cold' }, contextTokens: 150_000 }],
   });
   await readBoth(run);
-  const reason = await run.call('session_create', { cwd: '/repo/demo-app', text: long });
+  const reason = await run.call('session_create', { cwd: '/repo/demo-site', text: long });
   assert.match(reason, /다시 깨어난 리드 \(작업 중, L-woke\)/);
 });
 
 test('fresh: true skips the duplicate-lead pause from the first call, while still requiring skill reads and preserving the guard for later non-fresh calls', async () => {
   const run = sessionWithPanel(panel, { now: NOW, sessions: sessionCacheRows });
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long, fresh: true }), DISPATCH_BLOCK,
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long, fresh: true }), DISPATCH_BLOCK,
     'fresh: true never skips skill reads');
   await readBoth(run);
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long, fresh: true }), undefined,
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long, fresh: true }), undefined,
     'fresh: true goes through immediately even with active and warm leads in that folder');
-  const reason = await run.call('session_create', { cwd: '/repo/demo-app', text: long });
+  const reason = await run.call('session_create', { cwd: '/repo/demo-site', text: long });
   assert.match(reason, /L-run/, 'a later non-fresh call still sees the active/warm leads once');
   assert.match(reason, /L-audit/);
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long, fresh: false }), undefined,
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long, fresh: false }), undefined,
     'after the folder was shown once, the retry passes');
 });
 
@@ -276,7 +276,7 @@ test('sessionLink.list failures degrade safely to active panel leads only and em
     sessionLink: { list: async () => { listCalls += 1; throw new Error('engine busy'); } },
   });
   await readBoth(failingRun);
-  const reason = await failingRun.call('session_create', { cwd: '/repo/demo-app', text: long });
+  const reason = await failingRun.call('session_create', { cwd: '/repo/demo-site', text: long });
   assert.equal(listCalls, 1);
   assert.match(reason, /L-run/);
   assert.doesNotMatch(reason, /L-audit/, 'when cache cannot be confirmed warm, finished leads are not listed');
@@ -287,7 +287,7 @@ test('sessionLink.list failures degrade safely to active panel leads only and em
     sessionLink: { list: async () => { emptyCalls += 1; return { sessions: [] }; } },
   });
   await readBoth(noFinishedRun);
-  assert.match(await noFinishedRun.call('session_create', { cwd: '/repo/demo-app', text: long }), /L-run/);
+  assert.match(await noFinishedRun.call('session_create', { cwd: '/repo/demo-site', text: long }), /L-run/);
   assert.equal(emptyCalls, 0, 'no session_list lookup when there are no recent finished leads in that folder');
 });
 
@@ -302,11 +302,11 @@ test('isWarmCache matches warm unexpired cache states only', () => {
 
 test('the holder check comes after the reads, only for session_create, and never for a folder with no leads', async () => {
   const run = sessionWithPanel(panel, { now: NOW, sessions: sessionCacheRows });
-  assert.equal(await run.call('session_create', { cwd: '/repo/demo-app', text: long }), DISPATCH_BLOCK, 'reads first');
+  assert.equal(await run.call('session_create', { cwd: '/repo/demo-site', text: long }), DISPATCH_BLOCK, 'reads first');
   await readBoth(run);
   assert.equal(await run.call(...send()), undefined, 'a brief to an existing lead is the wanted path');
   assert.equal(await run.call('session_create', { cwd: '/repo/empty', text: long }), undefined);
-  assert.equal(await run.call('session_create', { cwd: 'demo-app', text: long }), undefined, 'relative to the companion home, not the repo');
+  assert.equal(await run.call('session_create', { cwd: 'demo-site', text: long }), undefined, 'relative to the companion home, not the repo');
 });
 
 test('editing agent-allocation.json mid-window requires re-reading only model-guide before companion session_create', async (t) => {
@@ -343,9 +343,9 @@ test('editing agent-allocation.json mid-window requires re-reading only model-gu
 test('a relative folder resolves against the session folder, and a new context window shows the leads again', async () => {
   const run = sessionWithPanel(panel, { cwd: '/repo', now: NOW, sessions: sessionCacheRows });
   await readBoth(run);
-  assert.match(await run.call('session_create', { cwd: 'demo-app', text: long }), /L-audit/);
-  assert.equal(await run.call('session_create', { cwd: 'demo-app', text: long }), undefined);
+  assert.match(await run.call('session_create', { cwd: 'demo-site', text: long }), /L-audit/);
+  assert.equal(await run.call('session_create', { cwd: 'demo-site', text: long }), undefined);
   await run.emit('session_compact', {});
   await readBoth(run);
-  assert.match(await run.call('session_create', { cwd: '/repo/demo-app', text: long }), /L-run/);
+  assert.match(await run.call('session_create', { cwd: '/repo/demo-site', text: long }), /L-run/);
 });

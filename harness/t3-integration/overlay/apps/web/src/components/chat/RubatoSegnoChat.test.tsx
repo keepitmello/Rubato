@@ -222,7 +222,7 @@ it("puts a conversation Segno launched below the reply it led to, and a committe
     null,
     summary({
       launches: [{ id: "k1", tool: "create", sessionId: "S2", title: "원화 출금 설계", model: null, startsWork: true, at: 1, done: 2, error: null }],
-      commits: [{ id: "k2", message: "카줌 셀러 컨택은 수찬 전화 먼저", files: ["memory/status.md"], sha: "5f8e228", at: new Date(2026, 10, 2, 9, 1).getTime() }],
+      commits: [{ id: "k2", message: "공방 셀러 컨택은 도윤 전화 먼저", files: ["memory/status.md"], sha: "5f8e228", at: new Date(2026, 10, 2, 9, 1).getTime() }],
     }),
     null,
     null,
@@ -237,7 +237,7 @@ it("puts a conversation Segno launched below the reply it led to, and a committe
   ).filter(Boolean);
   expect(order).toEqual(["reply", "card", "memory"]);
   const line = host.querySelector("[data-rubato-segno-memory-change]")!;
-  expect(line.textContent).toContain("Memory changed · “카줌 셀러 컨택은 수찬 전화 먼저”");
+  expect(line.textContent).toContain("Memory changed · “공방 셀러 컨택은 도윤 전화 먼저”");
   expect(host.querySelectorAll("[data-rubato-segno-memory-change]")).toHaveLength(1);
   expect(host.querySelector("[data-testid='work-card']")!.getAttribute("data-session")).toBe("S2");
 });

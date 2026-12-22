@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createCompanionHomeFactories } from '../../pi-runtime/features/companion-home/index.mjs';
-import { PIECE_REMINDER, installPromptPieceReminder } from '../../pi-runtime/features/companion-home/prompt-piece-reminder.mjs';
+import { installModelGuideRuntime, activeSkillReads, MODEL_GUIDE_SKILL, DISPATCH_SKILL } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
+import { PIECE_SKILL, PIECE_REMINDER, installPromptPieceReminder } from '../../pi-runtime/features/companion-home/prompt-piece-reminder.mjs';
 
 function home(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-piece-reminder-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'companion');
   for (const sub of ['prompt/lead-roles', 'memory', 'notes']) mkdirSync(path.join(root, sub), { recursive: true });
-  for (const file of ['prompt/soul.md', 'prompt/identity.md', 'prompt/lead-roles/project-ops.md', 'memory/MEMORY.md', 'memory/2026-11-27.md', 'notes/a.md'])
+  for (const file of ['prompt/soul.md', 'prompt/identity.md', 'prompt/lead-roles/demo-role.md', 'memory/MEMORY.md', 'memory/2026-11-27.md', 'notes/a.md'])
     writeFileSync(path.join(root, file), `old ${file}\n`);
   return { root, env: { HOME: dir, RUBATO_COMPANION_HOME: root } };
 }
@@ -20,17 +21,22 @@ function home(t) {
 /** The reminder as the runtime installs it: Pi's call and result events, run for real when a shell is the tool. */
 function session(env, cwd) {
   const handlers = {};
-  installPromptPieceReminder({ on: (name, handler) => (handlers[name] ??= []).push(handler) }, { env });
+  const pi = { on: (name, handler) => (handlers[name] ??= []).push(handler) };
+  const sessionManager = {};
+  installModelGuideRuntime(pi, { env, companion: true, connected: new Set(['agy']) });
+  installPromptPieceReminder(pi, { env });
   let id = 0;
-  const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, { cwd })).find(Boolean);
+  const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, { cwd, sessionManager })).find(Boolean);
   return {
+    sessionManager,
+    agentEnd: () => emit('agent_end', {}),
     agentStart: () => emit('agent_start', {}),
     /** One tool call: the call event, whatever `run` does, then the result event. Returns the reminder text or undefined. */
-    async call(toolName, input, run = () => {}) {
+    async call(toolName, input, run = () => {}, isError = false) {
       const event = { toolCallId: `c${++id}`, toolName, input };
       emit('tool_call', event);
       await run();
-      const patched = emit('tool_result', { ...event, content: [{ type: 'text', text: 'ok' }], isError: false });
+      const patched = emit('tool_result', { ...event, content: [{ type: 'text', text: 'ok' }], isError });
       const added = patched?.content?.slice(1).map((part) => part.text).join('');
       return added?.trim();
     },
@@ -46,7 +52,7 @@ test('apply_patch on a piece and a python write to a piece each carry the remind
   const bashPiece = await run.call('bash', { command: 'python3 write soul' }, shell(root, 'prompt/identity.md'));
   assert.equal(bashPiece, PIECE_REMINDER);
   assert.match(readFileSync(path.join(root, 'prompt/identity.md'), 'utf8'), /x$/);
-  assert.equal(await run.call('bash', { command: 'python3 write lead role' }, shell(root, 'prompt/lead-roles/project-ops.md')), PIECE_REMINDER);
+  assert.equal(await run.call('bash', { command: 'python3 write lead role' }, shell(root, 'prompt/lead-roles/demo-role.md')), PIECE_REMINDER);
   assert.equal(await run.call('bash', { command: 'python3 write resident' }, shell(root, 'memory/MEMORY.md')), PIECE_REMINDER);
   // The same files by the file tools, and the other tools' routes.
   assert.equal(await run.call('edit', { path: path.join(root, 'prompt/user.md') }), PIECE_REMINDER);
@@ -80,4 +86,46 @@ test("the reminder is installed in the companion's own extension, which only a c
   assert.ok(seen.includes('tool_result'));
   assert.match(readFileSync(new URL('../../pi-runtime/features/rubato-components/bootstrap.mjs', import.meta.url), 'utf8'),
     /RUBATO_PI_ROLE === "companion" \? createCompanionHomeFactories/);
+});
+
+test('native ACP skill completions inside cwd share the model-guide hook only for this run', async (t) => {
+  const { root, env } = home(t);
+  const run = session(env, root);
+  const hook = Symbol.for('rubato.agy.skillRead');
+  const write = () => run.call('companion_settings', { action: 'propose', proposal: { piece: 'identity' } });
+  for (const separator of ['/', '\\']) {
+    run.agentStart();
+    const reads = run.sessionManager[hook];
+    const file = (name) => path.join(root, 'skills', name, 'SKILL.md').replaceAll(path.sep, separator);
+    assert.equal(await write(), PIECE_REMINDER);
+    reads.complete(file(DISPATCH_SKILL));
+    const stamp = reads.complete(file(MODEL_GUIDE_SKILL), text => Boolean(text));
+    assert.ok(stamp);
+    reads.complete(file(`not-${PIECE_SKILL}`));
+    reads.complete(`${file(PIECE_SKILL)}.bak`);
+    assert.equal(await write(), PIECE_REMINDER);
+    assert.equal(reads.complete(file(PIECE_SKILL)), undefined);
+    assert.equal(await write(), undefined);
+    const state = activeSkillReads(run);
+    assert.equal(state.dispatching, true);
+    assert.equal(state.modelGuideStamp, stamp);
+    run.agentEnd();
+    assert.equal(run.sessionManager[hook], undefined);
+  }
+});
+
+test('Pi read and shell accept Windows skill paths, not similarly named files', async (t) => {
+  const { root, env } = home(t);
+  const run = session(env, root);
+  const file = `C:\\skills\\${PIECE_SKILL}\\SKILL.md`;
+  const edit = () => run.call('edit', { path: 'prompt/soul.md' });
+  for (const [name, args] of [['read', { path: file }], ['bash', { command: `cat "${file}"` }]]) {
+    run.agentStart();
+    await run.call('read', { path: `${file}.bak` });
+    assert.equal(await edit(), PIECE_REMINDER);
+    await run.call(name, args, undefined, true);
+    assert.equal(await edit(), PIECE_REMINDER);
+    await run.call(name, args);
+    assert.equal(await edit(), undefined);
+  }
 });

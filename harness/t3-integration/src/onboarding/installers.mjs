@@ -30,6 +30,46 @@ function failure(stage, error) {
   return `${stage} (${reason})`;
 }
 
+// Git protects local companion history, but missing Git must not block chat.
+export async function probeGit(options = {}) {
+  const { platform, run, env, exists, local } = context(options);
+  try {
+    // Apple's stub can launch an installer even for --version. Keep status read-only.
+    if (platform === 'darwin') {
+      const { stdout } = await run('/usr/bin/which', ['git']);
+      if (stdout.trim() === '/usr/bin/git') await run('/usr/bin/xcode-select', ['-p']);
+    }
+    const { stdout } = await run('git', ['--version']);
+    if (/^git version \d/.test(stdout)) return { done: true, platform };
+  } catch { /* missing, broken or not visible to the running service */ }
+  if (platform === 'win32' && [env.ProgramFiles, join(local, 'Programs')].some(root =>
+    root && exists(join(root, 'Git', 'cmd', 'git.exe')))) {
+    return { done: false, platform, nextAction: 'check-path',
+      next: 'Git is installed but not usable. Check PATH and fully restart Rubato before rechecking.' };
+  }
+  return { done: false, platform, nextAction: ['darwin', 'win32'].includes(platform) ? 'install-git' : 'manual',
+    next: platform === 'darwin' ? 'Install Apple Command Line Tools (xcode-select --install), then recheck status.'
+      : platform === 'win32' ? 'Install Git for Windows with WinGet or https://git-scm.com/download/win, then fully restart Rubato and recheck status.'
+      : 'Install Git with your package manager, then recheck status.' };
+}
+
+export async function installGit(options = {}) {
+  const ctx = context(options);
+  const before = await probeGit(ctx);
+  if (before.nextAction !== 'install-git') return before;
+  try {
+    if (ctx.platform === 'darwin') await ctx.run('/usr/bin/xcode-select', ['--install']);
+    else await ctx.run('winget.exe', ['install', '--id', 'Git.Git', '--exact', '--source', 'winget'], { timeout: installTimeout });
+  } catch (error) {
+    return { ...before, error: failure('Git installation', error) };
+  }
+  // A successful installer launch is not evidence of a usable Git on this PATH.
+  const after = await probeGit(ctx);
+  return after.done ? after : { ...after, nextAction: 'recheck', next: ctx.platform === 'darwin'
+    ? 'Finish installing Apple Command Line Tools, then recheck status.'
+    : 'Fully restart Rubato to refresh PATH, then recheck status.' };
+}
+
 const macBrowser = `set -euo pipefail
 work=$(mktemp -d)
 trap 'rmdir "$work/mount" 2>/dev/null || true; rm -f "$work/Aside.dmg"; rmdir "$work" || true' EXIT

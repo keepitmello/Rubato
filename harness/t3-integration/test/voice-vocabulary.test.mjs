@@ -24,12 +24,12 @@ test("unverified dream entries never become hints; only the sent spelling is tru
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
   writeFileSync(dictationTermsPath(env), [
     '---', 'description: Names and terms the user says that dictation must spell right', '---', '',
-    '## Conclusion', '- BrokerDemo', '- `AcmeApp`', '- 출금', '- <bad>', '- BrokerDemo', '',
-    '## Evidence', '- 2026-11-20 · `BrokerDemo` · project `demo-app` · "BrokerDemo 입금"', '',
+    '## Conclusion', '- ORBITAL', '- `SampleApp`', '- 출금', '- <bad>', '- ORBITAL', '',
+    '## Evidence', '- 2026-11-20 · `ORBITAL` · project `demo-site` · "ORBITAL 입금"', '',
   ].join('\n'));
   assert.deepEqual(dictationTerms(env), []);
-  recordCorrections({ heard: 'AcmeApp 입금 화면', sent: 'BrokerDemo 입금 화면' }, { env });
-  assert.deepEqual(dictationTerms(env), ['BrokerDemo']);
+  recordCorrections({ heard: 'SampleApp 입금 화면', sent: 'ORBITAL 입금 화면' }, { env });
+  assert.deepEqual(dictationTerms(env), ['ORBITAL']);
   assert.deepEqual(parseDictationTerms('- outside the list\n## Conclusion\n- in\n## Other\n- out'), ['in']);
 });
 
@@ -83,8 +83,8 @@ test("dictation listens for the Mac's own languages unless Settings names others
 test("the live key carries the person's languages and terms", async (t) => {
   const { env, dir } = memoryHome(t);
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
-  writeFileSync(dictationTermsPath(env), '## Conclusion\n- BrokerDemo\n');
-  recordCorrections({ heard: '인피니티 입금 화면', sent: 'BrokerDemo 입금 화면' }, { env });
+  writeFileSync(dictationTermsPath(env), '## Conclusion\n- ORBITAL\n');
+  recordCorrections({ heard: '오비탈 입금 화면', sent: 'ORBITAL 입금 화면' }, { env });
   const configPath = path.join(dir, 'voice.json');
   updateVoiceConfig(configPath, { openaiApiKey: 'sk-test-0123456789abcdefghij', languages: ['ja', 'en'] });
   const runtime = createVoiceRuntime({ configPath, statePath: path.join(dir, 'voice-state.json'), env,
@@ -100,7 +100,7 @@ test("the live key carries the person's languages and terms", async (t) => {
   const transcription = sent[0].session.audio.input.transcription;
   assert.deepEqual(transcription.languages, ['ja', 'en']);
   assert.match(transcription.prompt, /They speak Japanese and English\./);
-  assert.ok(transcription.keywords.includes('BrokerDemo'));
+  assert.ok(transcription.keywords.includes('ORBITAL'));
   assert.ok(transcription.keywords.includes('Rubato'));
 });
 
@@ -108,34 +108,34 @@ test("the live key carries the person's languages and terms", async (t) => {
 test('a fixed name is a hint from the next dictation, first, and leaves once the dream had days to take it', async (t) => {
   const { env } = memoryHome(t);
   mkdirSync(path.dirname(dictationTermsPath(env)), { recursive: true });
-  writeFileSync(dictationTermsPath(env), '## Conclusion\n- 세뇨\n- AcmeApp\n');
+  writeFileSync(dictationTermsPath(env), '## Conclusion\n- 세뇨\n- SampleApp\n');
   let clock = Date.parse('2026-11-24T00:00:00Z');
   const now = () => clock;
   recordCorrections({ heard: '세노한테 보내', sent: '세뇨한테 보내' }, { env, now });
-  recordCorrections({ heard: '샘플앱 확인', sent: 'AcmeApp 확인' }, { env, now });
-  recordCorrections({ heard: '인피니티 확인', sent: 'BrokerDemo 확인' }, { env, now });
+  recordCorrections({ heard: '샘플앱 확인', sent: 'SampleApp 확인' }, { env, now });
+  recordCorrections({ heard: '오비탈 확인', sent: 'ORBITAL 확인' }, { env, now });
   assert.deepEqual(await learnTerms([{ from: '세노', to: '세뇨' }, { from: '다른', to: '용어' }],
     { classify: async () => '지어낸이름', env, now }), []);
   const asked = [];
-  const classify = async (pair) => { asked.push(pair.to); return pair.to === 'BrokerDemo' ? 'BrokerDemo' : null; };
-  const learned = await learnTerms([{ from: '인피니티', to: 'BrokerDemo' }, { from: '안녕', to: '아니' }, { from: '세노', to: '세뇨' }], { classify, env, now });
-  assert.deepEqual(learned, ['BrokerDemo']);
-  assert.deepEqual(asked, ['BrokerDemo', '아니'], 'a term already in the hints is not asked about');
-  assert.deepEqual(dictationTerms(env, now), ['BrokerDemo', '세뇨', 'AcmeApp']);
+  const classify = async (pair) => { asked.push(pair.to); return pair.to === 'ORBITAL' ? 'ORBITAL' : null; };
+  const learned = await learnTerms([{ from: '오비탈', to: 'ORBITAL' }, { from: '안녕', to: '아니' }, { from: '세노', to: '세뇨' }], { classify, env, now });
+  assert.deepEqual(learned, ['ORBITAL']);
+  assert.deepEqual(asked, ['ORBITAL', '아니'], 'a term already in the hints is not asked about');
+  assert.deepEqual(dictationTerms(env, now), ['ORBITAL', '세뇨', 'SampleApp']);
   clock += RECENT_TERM_DAYS * 24 * 60 * 60_000 + 1;
   assert.deepEqual(recentTerms(env, now), []);
-  assert.deepEqual(dictationTerms(env, now), ['세뇨', 'AcmeApp']);
+  assert.deepEqual(dictationTerms(env, now), ['세뇨', 'SampleApp']);
 });
 
 test('the corrections route answers at once and the fix is learned behind it', async (t) => {
   const { env } = memoryHome(t);
   const seen = [];
-  recordCorrections({ heard: ['인피니티 출금 확인해 줘'], sent: 'BrokerDemo 출금 확인해 줘' }, { env, onRecorded: (pairs) => seen.push(...pairs) });
-  assert.deepEqual(seen, [{ from: '인피니티', to: 'BrokerDemo' }]);
+  recordCorrections({ heard: ['오비탈 출금 확인해 줘'], sent: 'ORBITAL 출금 확인해 줘' }, { env, onRecorded: (pairs) => seen.push(...pairs) });
+  assert.deepEqual(seen, [{ from: '오비탈', to: 'ORBITAL' }]);
 });
 
 test("the classifier's answer is a term or nothing, and it asks only subscription models", () => {
-  assert.equal(parseTermAnswer('{"term": "BrokerDemo"}'), 'BrokerDemo');
+  assert.equal(parseTermAnswer('{"term": "ORBITAL"}'), 'ORBITAL');
   assert.equal(parseTermAnswer('Sure: {"term": null}'), null);
   assert.equal(parseTermAnswer('{"term": "<b>x</b>"}'), null);
   assert.equal(parseTermAnswer('not json'), null);

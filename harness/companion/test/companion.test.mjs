@@ -49,7 +49,7 @@ test('a private persona with no copy of the shared delivery piece still gets it'
     // Roo's registration: its own file for every piece of its persona (registry promptFiles).
     const env = { RUBATO_COMPANION_HOME: home, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(promptFiles) };
     const prompt = composeCompanionPrompt({ defaultsDir, env });
-    assert.match(prompt, /private-tools\n\n# 정보를 건네는 방식/);
+    assert.match(prompt, /private-tools\n\n# How to deliver information/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -150,22 +150,22 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   writeSettings({ location: { source: ' ~/.claude/roo-channel/state/user.json ' } }, env);
   assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { ...DEFAULT_SETTINGS.heartbeat, everyMinutes: 45 }, greetings: { ...DEFAULT_SETTINGS.greetings, enabled: false },
     schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
-    dream: { models: [], docs: { cadence: 'weekly', roots: [] } },
+    dream: DEFAULT_SETTINGS.dream,
     reply: { targets: {} },
     steer: { allow: [] },
     approval: { askFirst: null } });
   writeSettings({
     reply: {
       targets: {
-        'lbt-work': { transport: 'tgd', chatId: '-5305863852', prefix: '[세뇨]', label: 'LBT 업무방(세뇨)' },
+        'team-work': { transport: 'tgd', chatId: '-1000000001', prefix: '[세뇨]', label: 'API 업무방(세뇨)' },
       },
     },
   }, env);
   writeSettings({ heartbeat: { everyMinutes: 30 } }, env);
   assert.deepEqual(readSettings(env).reply.targets, {
-    'lbt-work': { transport: 'tgd', chatId: '-5305863852', prefix: '[세뇨]', label: 'LBT 업무방(세뇨)' },
+    'team-work': { transport: 'tgd', chatId: '-1000000001', prefix: '[세뇨]', label: 'API 업무방(세뇨)' },
   }, 'updating another setting preserves reply.targets');
-  writeSettings({ reply: { targets: { 'lbt-work': null } } }, env);
+  writeSettings({ reply: { targets: { 'team-work': null } } }, env);
   assert.deepEqual(readSettings(env).reply.targets, {}, 'null removes a configured target');
   assert.throws(() => writeSettings({ reply: { targets: { user: { chatId: '-1' } } } }, env), /invalid reply target alias/);
   assert.throws(() => writeSettings({ reply: { targets: { 'bad-room': { chatId: '' } } } }, env), /chatId/);
@@ -261,7 +261,7 @@ test("the space beside Segno's chat lists what it follows and what recently fini
   store.finished({ sessionId: 'again', outcome: 'stopped', at: now - 500, title: 'Payments' });
   assert.deepEqual(readFinished(env, { now }).map((entry) => entry.sessionId), ['again', 'done'], 'newest first, older than a day dropped');
   const rows = [
-    { sessionId: 'run', title: 'Login timeout', cwd: '/w/demo-app', status: 'running' },
+    { sessionId: 'run', title: 'Login timeout', cwd: '/w/demo-site', status: 'running' },
     { sessionId: 'ask', title: 'Deploy', cwd: '/w/ops', status: 'waiting' },
     { sessionId: 'answered', title: 'Docs', cwd: '/w/docs', status: 'idle' },
     { sessionId: 'again', title: 'Payments v2', cwd: '/w/pay', status: 'running' },
@@ -273,7 +273,7 @@ test("the space beside Segno's chat lists what it follows and what recently fini
   const panel = composePanel({ following, finished: readFinished(env, { now }), rows });
   assert.deepEqual(panel.leads.map((lead) => [lead.sessionId, lead.state, lead.title]), [
     ['answered', 'asked', 'Docs'], ['run', 'running', 'Login timeout'], ['ask', 'asked', 'Deploy'], ['again', 'running', 'Payments v2']]);
-  assert.equal(panel.leads[1].cwd, '/w/demo-app');
+  assert.equal(panel.leads[1].cwd, '/w/demo-site');
   assert.equal(panel.leads[1].since, now - 60_000);
   // A conversation followed again is not also listed as finished.
   assert.deepEqual(panel.finished.map((entry) => [entry.sessionId, entry.outcome, entry.title]), [['done', 'completed', 'Fix login']]);
@@ -446,7 +446,7 @@ test('pendingDefaultChanges detects bundled companion.pi.md updates for personal
 test('bundled companion.pi.md no longer contradicts external reply capability', () => {
   const text = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
-  assert.match(text, /설정된 외부 방\(`reply`\)/);
+  assert.match(text, /configured external target via `reply`.*scope.*ask first/);
 });
 
 test('what the companion asks first: the person writes it; null keeps the default, an empty text means nothing beyond what goes outside (intent segno-lead-depth)', (t) => {
@@ -471,17 +471,17 @@ test('what the companion asks first: the person writes it; null keeps the defaul
 test('the composed prompt carries the person\'s ask-first list right after the companion piece, a personal companion piece too', (t) => {
   const env = sandbox(t);
   const prompt = composeCompanionPrompt({ defaultsDir, env });
-  const work = prompt.indexOf('# 내가 사는 법');
-  const list = prompt.indexOf('## 먼저 물어볼 것');
+  const work = prompt.indexOf(readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8').trim());
+  const list = prompt.indexOf('## Ask first');
   assert.ok(work >= 0 && list > work, 'after the work rules');
   assert.ok(prompt.includes(DEFAULT_ASK_FIRST));
   writePiece('companion', '# 내가 사는 법\n\n내 방식.', { defaultsDir, env });
   writeSettings({ approval: { askFirst: '- 화면만 물어봐' } }, env);
   const own = composeCompanionPrompt({ defaultsDir, env });
-  assert.match(own, /내 방식\.\n\n## 먼저 물어볼 것\n\n[^\n]+\n\n- 화면만 물어봐/);
+  assert.match(own, /내 방식\.\n\n## Ask first\n\n[^\n]+\n\n- 화면만 물어봐/);
   assert.ok(!own.includes(DEFAULT_ASK_FIRST));
   writeSettings({ approval: { askFirst: '' } }, env);
-  assert.match(composeCompanionPrompt({ defaultsDir, env }), /## 먼저 물어볼 것\n\n[^\n]+\n\n따로 적은 기준은 없어\./);
+  assert.match(composeCompanionPrompt({ defaultsDir, env }), /## Ask first\n\n[^\n]+\n\nNo additional criteria\./);
 });
 
 test('working lead dismissals persist beside placements, prune past 7d, and restore on undo', (t) => {

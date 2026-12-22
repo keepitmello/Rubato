@@ -300,13 +300,13 @@ test("the control tower keeps the panel beside Segno's chat current from the eng
   const { followingStore, readPanel } = await import('../companion.mjs');
   const env = sandbox(t);
   const engine = fakeEngine();
-  engine.sessions.set('lead', { sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-app', status: 'running', runtimeId: 'r-lead', attachments: 1 });
+  engine.sessions.set('lead', { sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-site', status: 'running', runtimeId: 'r-lead', attachments: 1 });
   writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
   followingStore(env).save({ lead: { companionId: 'x', base: { final: null, waiting: false, ui: [] }, since: 1000 } });
   const tower = startTower({ connect: engine.connect, env, pollMs: 60_000 });
   t.after(() => tower.close());
   await tower.ready;
-  assert.deepEqual(readPanel(env).leads, [{ sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-app', state: 'running', since: 1000 }]);
+  assert.deepEqual(readPanel(env).leads, [{ sessionId: 'lead', title: 'Login timeout', cwd: '/w/demo-site', state: 'running', since: 1000 }]);
   engine.sessions.get('lead').status = 'waiting';
   await tower.poke();
   assert.equal(readPanel(env).leads[0].state, 'asked');
@@ -392,7 +392,7 @@ test('sleep: a long context puts Segno to sleep at any hour, even right after th
   noteCompanionActivity({ now: at(21, 14, 59), env: n.env });
   await n.poke(at(21, 15));
   assert.deepEqual(n.notices, [{ text: sleepText(defaultsDir, n.env), what: 'sleep' }]);
-  assert.match(n.notices[0].text, /# 잠 전 갈무리/);
+  assert.match(n.notices[0].text, /# Pre-sleep wrap-up/);
   assert.equal(readState(n.env).sleptIn, null, 'slept in the window that has had no boundary yet');
 });
 
@@ -401,11 +401,11 @@ test('sleepText: product companions read sleep.pi.md; private registered homes u
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const custom = path.join(dir, 'sleep.md');
   writeFileSync(custom, 'CUSTOM_ROO_SLEEP');
-  assert.match(sleepText(defaultsDir, {}), /# 잠 전 갈무리/);
+  assert.match(sleepText(defaultsDir, {}), /# Pre-sleep wrap-up/);
   for (const text of [sleepText(defaultsDir, {}), SLEEP_TEXT]) {
-    assert.ok(text.includes(`${SLEEP_CONTEXT_TOKENS / 10_000}만 토큰`));
+    assert.ok(text.includes(`${SLEEP_CONTEXT_TOKENS.toLocaleString('en-US')} tokens`));
   }
-  assert.match(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'nova', RUBATO_COMPANION_MADE_IN_APP: '1' }), /# 잠 전 갈무리/);
+  assert.match(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'nova', RUBATO_COMPANION_MADE_IN_APP: '1' }), /# Pre-sleep wrap-up/);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo' }), SLEEP_TEXT);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify({ sleep: custom }) }), 'CUSTOM_ROO_SLEEP');
 });

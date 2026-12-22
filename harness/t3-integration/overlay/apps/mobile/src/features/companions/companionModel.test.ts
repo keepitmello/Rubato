@@ -13,7 +13,7 @@ const roo: CompanionEntry = {
   art: "data:image/png;base64,AAAA",
   avatarVersion: 1732170000000,
   pictureSet: true,
-  callsUser: "우용",
+  callsUser: "사용자",
   since: "2026-10-20T00:00:00.000Z",
   onboarding: null,
   callable: { id: "roo", title: "Roo", ready: true },

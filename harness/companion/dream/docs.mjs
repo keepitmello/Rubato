@@ -28,20 +28,46 @@
 // next heartbeat tick (docsReportLine), so the companion reads it when it wakes and tells the user.
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { docsRootPath, docsRootProblem, memoryPiecePath } from '../companion.mjs';
-import { commitOwned, ensureHomeRepo, landsInside, localDate, segnoPaths } from '../home.mjs';
+import { accountHome, commitOwned, ensureHomeRepo, landsInside, localDate, segnoPaths } from '../home.mjs';
+import { defaultDreamModels } from '../providers.mjs';
 import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { recordComponentHealth } from '../health.mjs';
-import { CHILD_TIMEOUT_MS, DREAM_MODELS, WRITABLE, bringHome, childArgs, composeDreamPrompt, dreamPaths, lastLine, localIso,
+import { CHILD_TIMEOUT_MS, DREAM_MESSAGE, WRITABLE, bringHome, childArgs, composeDreamPrompt, dreamPaths, lastLine, localIso,
   materialize, readDreamState, readJson, readText, releaseLock, snapshot, spawnLogged, takeLock, workEnv, writeJson } from './dream.mjs';
 
 /** Hours between docs runs per cadence, a little under the day, week and four weeks (as dream.mjs CADENCE_HOURS). */
 export const DOCS_CADENCE_HOURS = Object.freeze({ daily: 20, weekly: 160, monthly: 640 });
 export const DOCS_BRANCH_PREFIX = 'dream/docs-';
 const INSTRUCTIONS = path.join(import.meta.dirname, 'docs.md');
+
+/** The docs child runs without a skill listing. Give it the actual files, even
+ * on a fresh machine where the shared skills have not yet been synced. */
+function maintenanceSkills(env, stageDir) {
+  const home = accountHome(env);
+  const roots = [...JSON.parse(env.RUBATO_COMPANION_SKILL_DIRS || '[]'), path.join(home, '.agents', 'skills'),
+    path.join(home, '.rubato-pi', 'agent', 'skills')];
+  const skill = (name, fallback) => {
+    const source = [...roots, fallback].map(dir => path.resolve(dir, name, 'SKILL.md')).find(existsSync) ?? null;
+    if (!source || !stageDir) return source;
+    // ACP's directory grants include write access. Keep the live skill out of
+    // those grants and copy its relative reading material into the run instead.
+    const target = path.join(stageDir, name);
+    cpSync(path.dirname(realpathSync(source)), target, { recursive: true,
+      filter: file => {
+        const stat = lstatSync(file);
+        return stat.isDirectory() ? !SKIPPED_DIRS.has(path.basename(file)) : stat.isFile() && /\.md$/i.test(file);
+      } });
+    return path.join(target, 'SKILL.md');
+  };
+  return {
+    harnessEngineeringSkill: skill('harness-engineering', path.resolve(import.meta.dirname, '../../skills')),
+    promptingPrinciplesSkill: skill('prompting-principles', path.resolve(import.meta.dirname, '../skill-defaults')),
+  };
+}
 /** A report folder outside git is fingerprinted by its files' sizes and times, up to this many. */
 const FINGERPRINT_FILE_LIMIT = 20_000;
 const SKIPPED_DIRS = new Set(['.git', 'node_modules']);
@@ -112,12 +138,19 @@ function filesUnder(dir, skip = SKIPPED_DIRS) {
 
 /**
  * Paths under `target` (a folder or one file) that the immutable flag protects: flagged files and
- * folders, and the files inside a flagged folder. macOS and the BSDs keep it as chflags uchg/schg, which find reads; elsewhere
- * there is no such flag and nothing is locked. A find that cannot read some folders still reports what
+ * folders, and the files inside a flagged folder. macOS and the BSDs keep it as chflags uchg/schg, which find reads.
+ * Windows exposes the read-only attribute in the mode bits. A find that cannot read some folders still reports what
  * it found; one that fails outright stops the run rather than going on as if nothing were locked.
  */
 export function immutableFiles(target, platform = process.platform) {
-  if (!BSD.has(platform) || !existsSync(target)) return [];
+  if (!existsSync(target)) return [];
+  if (!BSD.has(platform)) {
+    const files = lstatSync(target).isDirectory() ? filesUnder(target, GIT_ONLY) : [target];
+    return files.filter(file => {
+      const stat = lstatSync(file);
+      return stat.isFile() && !(stat.mode & 0o222);
+    }).sort();
+  }
   let out;
   try {
     // Only git's own folder is left out: a locked document may live anywhere, node_modules included.
@@ -140,6 +173,14 @@ export function immutableFiles(target, platform = process.platform) {
 
 /** Sets or clears the user immutable flag on the link itself, never on what a link points to. */
 function setLocked(file, locked) {
+  if (!BSD.has(process.platform)) {
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.nlink > 1) return false;
+      chmodSync(file, locked ? stat.mode & ~0o222 : stat.mode | 0o200);
+      return true;
+    } catch { return false; }
+  }
   try { execFileSync('chflags', ['-h', locked ? 'uchg' : 'nouchg', file], { stdio: 'ignore' }); return true; } catch { return false; }
 }
 
@@ -210,6 +251,10 @@ function resolveOne(root, env, home) {
       return { ...named, status: 'ready', resolved: full, scope };
     }
     if (root.mode === 'report') {
+      // A commit under memory/work changes the home repository's HEAD, not the
+      // report-only prompt folder. Observe the folder itself for in-home reports.
+      const rel = path.relative(home, full);
+      if (!rel.startsWith('..') && !path.isAbsolute(rel)) return { ...named, status: 'ready', resolved: full };
       const top = git(isFile ? path.dirname(full) : full, ['rev-parse', '--show-toplevel'], { allowFail: true })?.trim();
       return { ...named, status: 'ready', resolved: full, ...(top ? { repo: real(top) ?? top } : {}) };
     }
@@ -421,7 +466,7 @@ function factsSection({ repos, home, reports, skipped, failed }) {
  * `reindex` refreshes the companion's search after home files changed. Returns the run record, also
  * kept at dream/runs/<runId>/run.json; `{ status: 'not-due' }` when the job is not due.
  */
-export async function runDocsDream({ env = process.env, settings, launch, spawnChild = spawnLogged, models = DREAM_MODELS, now = Date.now,
+export async function runDocsDream({ env = process.env, settings, launch, spawnChild = spawnLogged, models = defaultDreamModels(env), now = Date.now,
   manual = false, launchModel, childEnv = (value) => value, timeoutMs = CHILD_TIMEOUT_MS, runAgyChild,
   defaultsDir = companionDefaultsDir(env), reindex } = {}) {
   const at = now();
@@ -492,6 +537,10 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
     const started = snapshot(home, env);
     materialize(workHome, started);
     const editScopes = ready.filter((root) => root.mode === 'edit').map((root) => root.scope);
+    // File snapshots do not represent empty directories on the first night.
+    for (const scope of editScopes) {
+      if (statSync(path.join(home, scope)).isDirectory()) mkdirSync(path.join(workHome, scope), { recursive: true, mode: 0o700 });
+    }
     const homeLocked = editScopes.flatMap((scope) => immutableFiles(path.join(home, scope))).map((file) => posix(path.relative(home, file)));
     homeLockedHere = homeLocked.filter((rel) => existsSync(path.join(workHome, rel)) && setLocked(path.join(workHome, rel), true));
 
@@ -518,6 +567,7 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
 
     const plan = {
       job: 'docs', runAt: localIso(at), runDate, manual, cadence: settings.dream.docs.cadence,
+      ...maintenanceSkills(env, models.some(rung => isAgyModelId(rung.model)) ? path.join(runDir, 'skills') : undefined),
       previous: { lastAt: state.blocks?.docs?.lastAt ?? null, report: state.docsReport?.report ?? null },
       roots: [
         ...ready.filter((root) => root.mode === 'edit').map((root) => ({ path: root.path, mode: 'edit', work: path.join(workHome, root.scope),
@@ -547,7 +597,7 @@ export async function runDocsDream({ env = process.env, settings, launch, spawnC
           model: rung.model,
           thinking: rung.thinking,
           systemPrompt: readFileSync(promptPath, 'utf8'),
-          message: '꿈을 꿀 시간이야. 계획부터 열어.',
+          message: DREAM_MESSAGE,
           cwd: workHome,
           env: childEnv(env),
           extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },

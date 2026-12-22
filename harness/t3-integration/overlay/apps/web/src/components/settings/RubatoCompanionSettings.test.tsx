@@ -75,7 +75,7 @@ const settings = { enabled: true, heartbeat: { enabled: true },
   schedule: { sources: [] }, call: { effort: "conversation" } };
 function row(id: string, title: string | null, extra: Record<string, unknown> = {}) {
   return { id, title, home: `/${id}`, sessionId: `s-${id}`, settings,
-    profile: { callsUser: "오빠", since: "2026-10-20" }, avatarVersion: null, onboarding: null, telegram: false, ...extra };
+    profile: { callsUser: "하루", since: "2026-10-20" }, avatarVersion: null, onboarding: null, telegram: false, ...extra };
 }
 
 import { RubatoCompanionSettingsPanel } from "./RubatoCompanionSettings";
@@ -115,7 +115,7 @@ it("lists a single companion too, with its card in its own words and a way to ch
   expect(host.querySelector("[data-rubato-companion-new]")?.textContent).toContain("New companion");
   await vi.waitFor(() => expect(host.textContent).toContain("겉은 늑대, 속은 강아지"));
   expect(host.querySelector("#rubato-companion-who h2")?.textContent).toBe("Who Segno is");
-  expect(host.textContent).toContain("Calls you 오빠");
+  expect(host.textContent).toContain("Calls you 하루");
   // Segno has no Telegram in its profile: no Telegram row, even while the product answers a status.
   await vi.waitFor(() => expect(host.querySelector("#rubato-companion-voice")).not.toBeNull());
   expect(host.querySelector("#rubato-companion-telegram")).toBeNull();

@@ -26,7 +26,7 @@ import sys, yaml, os, json, subprocess
 suite = yaml.safe_load(open(sys.argv[1]))
 def envelope(msg):
     details = {"v": 1, "messageId": "eval", "kind": msg["kind"], "text": msg["text"],
-               "from": {"sessionId": "segno-eval", "title": "Segno", "cwd": "/Users/wy/.rubato/companion", "companion": True}}
+               "from": {"sessionId": "segno-eval", "title": "Segno", "cwd": os.path.expanduser("~/.rubato/companion"), "companion": True}}
     code = ("import { buildEnvelope } from " + json.dumps(sys.argv[3]) + ";"
             "process.stdout.write(buildEnvelope(JSON.parse(process.argv[1])));")
     return subprocess.run(["node", "--input-type=module", "-e", code, json.dumps(details)],

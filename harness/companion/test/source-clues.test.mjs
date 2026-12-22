@@ -10,7 +10,7 @@ import { CLUE_HEADER, CLUE_TYPE, amountsOf, installSourceClues, needsSource, wor
 const NOW = Date.UTC(2026, 10, 26, 19, 0, 0);
 const sec = (iso) => Math.floor(Date.parse(iso) / 1000);
 
-/** A Telegram store with the two real lines that matter and enough everyday chatter to make a word rare. */
+/** A Telegram store with the synthetic examples that matter and enough everyday chatter to make a word rare. */
 function store(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-source-clues-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -18,10 +18,10 @@ function store(t) {
   const db = new DatabaseSync(file);
   db.exec('create table messages (chat_id text, msg_id integer, date integer, out integer default 0, sender_name text, text text, deleted_at text, primary key (chat_id, msg_id))');
   const add = db.prepare('insert into messages (chat_id, msg_id, date, out, sender_name, text) values (?, ?, ?, ?, ?, ?)');
-  add.run('-4984888159', 364997, sec('2026-11-21T14:04:12Z'), 1, 'me',
-    '아니요 수수료 아닙니다\n\n- 김민규 장 링 걸리기 전에 계정주가 결제앱로 405만 빼둔 겁니다 (21일 오후 2시쯤)\n- 실장 말로는 돈 못 찾을까봐 미리 빼놓으라고 시켰다고 합니다\n- 88 돈인데 지금 중개처가 갖고 있는지 88한테 갔는지는 확인해봐야 합니다');
-  add.run('-4984888159', 368763, sec('2026-11-26T14:43:14Z'), 0, 'Deran', '묶인 통장 실제 잔고\n\n김민규 은행앱 6,050,612 (장부 6,100,612, 5만 차이)\n김민규 결제앱 4,051,000 (장부엔 동결 아님)\n조상범 기업 4,046,198 (장부와 같음)');
-  for (let i = 0; i < 400; i++) add.run('-1', 1000 + i, sec('2026-11-25T00:00:00Z') + i, 0, 'x', `잡담 ${i} 번째 메시지 점검 일정 확인 부탁드립니다 ${'가나다라마바사아자차'.slice(i % 10)}${i % 10 === 0 ? ' 동결' : ''}`);
+  add.run('-100', 101, sec('2026-11-21T14:04:12Z'), 1, 'me',
+    '축제 준비\n야외 공연 무대는 기획팀이 예약했어요. 대여료는 25만 원이에요.');
+  add.run('-100', 102, sec('2026-11-26T14:43:14Z'), 0, 'guest', '준비 사항\n포스터 인쇄는 디자인팀 담당이에요.');
+  for (let i = 0; i < 400; i++) add.run('-1', 1000 + i, sec('2026-11-25T00:00:00Z') + i, 0, 'x', `잡담 ${i} 번째 메시지 점검 일정 확인 부탁드립니다`);
   db.close();
   return file;
 }
@@ -48,54 +48,52 @@ function session(t, { env = {}, file = store(t) } = {}) {
   };
 }
 
-const ORIGINAL = 'tg:-4984888159:364997';
+const ORIGINAL = 'tg:-100:101';
+const ASK = '야외 공연 대여료가 250,000원 맞아?';
 
-test('the user\'s money and who-did-it questions get the original attached', async (t) => {
+test('an amount or a specific attribution question retrieves the matching original line', async (t) => {
   const file = store(t);
-  const asked = [
-    ['카페 400만은 그럼 출금가능인거야?', '계정주가 결제앱로 405만 빼둔 겁니다'],
-    ['결제앱가 동결이라고?', '계정주가 결제앱로 405만 빼둔 겁니다'],
-    ['아니 장 업체가 한 게 아니지 않냐고', '지금 중개처가 갖고 있는지'],
-  ];
-  for (const [words, line] of asked) {
+  for (const words of [ASK, '야외 공연 누가 예약했어?', '공연 누가 무대 예약했어?']) {
     const clue = await session(t, { file }).say(words);
     assert.ok(clue?.startsWith(CLUE_HEADER), words);
-    assert.match(clue, new RegExp(`${ORIGINAL} · 11-21 23:04 · 우용\\(내 계정\\) · .*${line}`, 'u'), words);
+    assert.ok(clue.includes(`${ORIGINAL} · 11-21 23:04 · 내 계정 · 야외 공연 무대는 기획팀이 예약했어요.`), words);
     assert.ok(clue.split('\n').length <= 6, 'a header and at most five lines');
   }
+  assert.match(await session(t, { file }).say('포스터 인쇄는 누가 맡았어?'), /guest · 포스터 인쇄는 디자인팀/);
+  assert.equal(await session(t, { file }).say('공연 누가?'), undefined, 'one rare word is not enough');
 });
 
-test('messages without money, people or who-did-it get nothing', async (t) => {
+test('messages without amounts or attribution questions get nothing', async (t) => {
   const s = session(t);
-  for (const words of ['ㅇㅇ', '자', '스티어링 지양하라고', '원문을 자동으로 붙혀주는 게 가능해?']) assert.equal(await s.say(words), undefined, words);
+  for (const words of ['ㅇㅇ', '자', '공연 일정 알려줘', '야외 공연 준비 중이야']) assert.equal(await s.say(words), undefined, words);
 });
 
 test('an original already shown is not shown again while the topic goes on', async (t) => {
   const s = session(t);
-  assert.ok((await s.say('카페 400만은 그럼 출금가능인거야?'))?.includes(ORIGINAL));
-  const second = await s.say('아니 장 업체가 한 게 아니지 않냐고');
+  assert.ok((await s.say(ASK))?.includes(ORIGINAL));
+  const second = await s.say('야외 공연 누가 예약했어?');
   assert.ok(!second?.includes(ORIGINAL));
 });
 
 test('with nothing found it attaches nothing, not even a note about it', async (t) => {
   const s = session(t);
-  assert.equal(await s.say('쿠팡 오만 구천 팔백원 결제'), undefined);
+  assert.equal(await s.say('교통비 87,000원'), undefined);
   assert.equal((await s.result())?.messages?.some((m) => m.customType === CLUE_TYPE), undefined);
 });
 
 test('an inbox wake carries its 원문 lines through the same search; other wakes and notices get nothing', async (t) => {
   const s = session(t);
   const wake = (what, text) => ({ role: 'custom', customType: 'rubato-session-message', details: { kind: 'wake', what }, content: [{ type: 'text', text }] });
-  const clue = await s.send(wake('inbox', 'INBOX marker=b-1\n\nS-1 🔔 방 · 돈 질문\n원문: 김민규 결제앱 405만 출금 가능한가요?\n원문 위치: tg:-1:1'));
+  const clue = await s.send(wake('inbox', 'INBOX marker=b-1\n\nS-1 🔔 방 · 축제 질문\n원문: 야외 공연 누가 예약했어?\n원문 위치: tg:-1:1'));
   assert.ok(clue?.includes(ORIGINAL));
-  assert.equal(await session(t).send(wake('heartbeat', 'HEARTBEAT tick=0 결제앱 405만')), undefined);
-  assert.equal(await session(t).send({ role: 'custom', customType: 'rubato-session-message', details: { kind: 'notice' }, content: [{ type: 'text', text: '원문: 결제앱 405만 출금' }] }), undefined);
+  assert.equal(await session(t).send(wake('heartbeat', 'HEARTBEAT tick=0 야외 공연 25만')), undefined);
+  assert.equal(await session(t).send({ role: 'custom', customType: 'rubato-session-message', details: { kind: 'notice' }, content: [{ type: 'text', text: '원문: 야외 공연 25만' }] }), undefined);
 });
 
 test('the clue stays after its message on later model calls in the same turn', async (t) => {
   const s = session(t);
-  assert.ok(await s.say('결제앱 405만 출금되나?'));
-  s.messages.push({ role: 'user', content: [{ type: 'text', text: '결제앱가 동결이라고?' }], rubatoAppText: '결제앱가 동결이라고?', timestamp: 100 });
+  assert.ok(await s.say(ASK));
+  s.messages.push({ role: 'user', content: [{ type: 'text', text: '포스터 인쇄는 누가 맡았어?' }], rubatoAppText: '포스터 인쇄는 누가 맡았어?', timestamp: 100 });
   const first = (await s.result()).messages;
   s.messages.push({ role: 'assistant', content: [{ type: 'toolCall', name: 'x' }], timestamp: 101 }, { role: 'toolResult', content: [], timestamp: 102 });
   const again = (await s.result())?.messages ?? s.messages;
@@ -104,16 +102,16 @@ test('the clue stays after its message on later model calls in the same turn', a
 
 test('only Segno\'s session installs it, and a missing store stays silent', async (t) => {
   const other = session(t, { env: { RUBATO_COMPANION_ID: 'ru' } });
-  assert.equal(await other.say('결제앱 405만 출금되나?'), undefined);
+  assert.equal(await other.say(ASK), undefined);
   const gone = session(t, { file: '/nonexistent/tg.db' });
-  assert.equal(await gone.say('결제앱 405만 출금되나?'), undefined);
+  assert.equal(await gone.say(ASK), undefined);
 });
 
 test('it is off unless switched on: the question that got lines before gets none', async (t) => {
   const off = session(t, { env: { RUBATO_COMPANION_SOURCE_CLUES: undefined } });
-  assert.equal(await off.say('카페 400만은 그럼 출금가능인거야?'), undefined);
-  assert.equal(await session(t, { env: { RUBATO_COMPANION_SOURCE_CLUES: '0' } }).say('카페 400만은 그럼 출금가능인거야?'), undefined);
-  assert.ok(await session(t).say('카페 400만은 그럼 출금가능인거야?'));
+  assert.equal(await off.say(ASK), undefined);
+  assert.equal(await session(t, { env: { RUBATO_COMPANION_SOURCE_CLUES: '0' } }).say(ASK), undefined);
+  assert.ok(await session(t).say(ASK));
 });
 
 test('it is a part of the companion-home extension', () => {
@@ -121,10 +119,10 @@ test('it is a part of the companion-home extension', () => {
 });
 
 test('amounts, words and the gate', () => {
-  assert.deepEqual(amountsOf('400만, 4,051,000원 그리고 03:50 11/26 #364997 3건'), [4_000_000, 4_051_000]);
-  assert.deepEqual(wordsOf('장 업체가 한 게').pairs, ['중개처']);
-  assert.ok(wordsOf('결제앱가').words.includes('결제앱'));
+  assert.deepEqual(amountsOf('25만, 250,500원 그리고 03:50 11/26 #100001 3건'), [250_000, 250_500]);
+  assert.deepEqual(wordsOf('야외 공연은').pairs, ['야외공연']);
+  assert.ok(wordsOf('종이비행기가').words.includes('종이비행기'));
   assert.equal(needsSource('ㅇㅇ'), false);
   assert.equal(needsSource('누가 했어'), true);
-  assert.equal(needsSource('조상범 어디 갔어', new Set(['조상범'])), true);
+  assert.equal(needsSource('기획팀 어디 갔어'), false);
 });

@@ -401,7 +401,7 @@ test("actual paged catalog is stable and only fully parses a normal result page"
 
 test("subdirectory scans also keep jsonl files sitting in the sessions root", async () => {
   const root = join(scratchRoot, "mixed-sessions");
-  const nested = join(root, "--Users-wy-project--");
+  const nested = join(root, "--Users-example-project--");
   mkdirSync(nested, { recursive: true });
   writeFileSync(join(root, "flat-today.jsonl"), "{\"type\":\"session\",\"id\":\"flat-today\"}\n");
   writeFileSync(join(nested, "encoded.jsonl"), "{\"type\":\"session\",\"id\":\"encoded\"}\n");

@@ -1,4 +1,4 @@
-// New threads stopped launching with "Failed to launch thread" (user 정우용, 2026-12-05):
+// New threads stopped launching with "Failed to launch thread" (2026-12-05):
 // "재발 안하게 작업하고, 다른 기기에서도 같은 문제 안 발생하게 하고, t3랑 무관하게 루바토가 잘 뜨게 해야함".
 //
 // The app keeps one unsent draft per project, with the thread id it will create, and reuses it

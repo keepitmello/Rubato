@@ -7,6 +7,7 @@ import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.
 import { INPUT_COMMANDS } from './contracts.mjs';
 import { createSessionLink, DELIVER_REQUEST } from './session-link.mjs';
 import { COMPANION_ROLE } from '../../companion/companion.mjs';
+import { initialCompanionModel } from '../../companion/providers.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
 import {
   COMPANION_AGY_PROVIDER,
@@ -30,6 +31,13 @@ export const AGY_RESTORE_ERROR = Symbol('rubato.hosted.agy-restore-error');
  * choice from the restore below.
  */
 const SAVED_SELECTION = Symbol('rubato.hosted.saved-selection');
+
+/** Model restoration always wins over discovery. A fresh Pi session can lack
+ * a model entirely when only the separate Antigravity sign-in is connected. */
+export function openingCompanionSelection(saved, companionId, current, env) {
+  if (saved) return validModelSelection(saved.data);
+  return companionModelSelection(companionId, env) ?? initialCompanionModel(current, env);
+}
 
 /**
  * Parses an ordinary unified Pi-AGY model selection (`provider: 'agy'`, `modelId: 'main/gemini-4-neon'`
@@ -488,8 +496,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 await configureSessionModel(runtime, metadata, scheduled, scope.env, scheduled);
               } else {
                 const saved = entries.findLast(entry => entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY);
-                const selection = saved ? validModelSelection(saved.data)
-                  : companionModelSelection(metadata.companionId, scope.env);
+                const selection = openingCompanionSelection(saved, metadata.companionId, runtime.session.model, scope.env);
                 await configureSessionModel(runtime, metadata, selection, scope.env);
               }
             } catch (error) {

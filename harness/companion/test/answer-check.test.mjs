@@ -103,7 +103,7 @@ test('a short lead-in the model reads as empty lets line 2 answer; a short line 
   const ask = [{ q: '7번 8번이 뭔 상황이야', kind: 'question', line: 2, how: 'answer' }];
   assert.equal(parseAnswer(mapping(ask, { lead_in: true }), { lines: ['쉽게 말하면 이거야.', '7번: 출금을 접어야 할 때야'] }).answered, true);
   assert.equal(parseAnswer(mapping(ask, { lead_in: false }), { lines: ['네 19일부터 바뀌었습니다', '거절되면 개발실에 뜨게 바꾸는 중'] }).answered, false);
-  assert.equal(parseAnswer(mapping(ask, { lead_in: true }), { lines: ['응, 이상하게 한 거 맞아. 오빠가 자는 동안 내가 이렇게 했어:', '- CSR 칸'] }).answered, false,
+  assert.equal(parseAnswer(mapping(ask, { lead_in: true }), { lines: ['응, 이상하게 한 거 맞아. 하루가 자는 동안 내가 이렇게 했어:', '- CSR 칸'] }).answered, false,
     'a long first line is never a lead-in, whatever the model says');
 });
 

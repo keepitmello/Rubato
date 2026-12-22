@@ -383,7 +383,7 @@ describe("scanStoreSessions store rule", () => {
     const { createStoreNameResolver, scanStoreSessions } = await import("./stores")
     const root = realpathSync.native(tempDir())
     const home = join(root, "home")
-    const repo = join(root, "work", "demo-app")
+    const repo = join(root, "work", "demo-site")
     const plain = join(root, "scratch")
     const named = join(root, "lab")
     for (const dir of [home, join(repo, "src"), plain, named]) mkdirSync(dir, { recursive: true })
@@ -405,7 +405,7 @@ describe("scanStoreSessions store rule", () => {
     })
 
     const byStore = Object.fromEntries([...scan.sessions].map(([store, list]) => [store, list.map((session) => session.id)]))
-    expect(byStore).toEqual({ "demo-app": ["in-repo"], home: ["at-home"], rubato: ["named"] })
+    expect(byStore).toEqual({ "demo-site": ["in-repo"], home: ["at-home"], rubato: ["named"] })
   })
 })
 

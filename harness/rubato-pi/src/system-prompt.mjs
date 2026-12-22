@@ -51,6 +51,8 @@ export const COMPANION_SKILL_DIRS = Object.freeze([
   // companion made in the app rewrites itself by prompting-principles, and one that already keeps
   // its own version, in its skillDirs or beside these, keeps reading that one.
   { dir: join(dirname(fileURLToPath(import.meta.url)), "../../companion/skill-defaults"), source: "companion-default" },
+  // Only this maintenance skill, even before the first shared-skill sync.
+  { dir: join(dirname(fileURLToPath(import.meta.url)), "../../skills/harness-engineering"), source: "companion-default" },
 ]);
 /**
  * Operational skills for companions that live on Rubato's own texts (Segno and app-created
@@ -70,7 +72,6 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "artifact-publish",
   "browser-cli",
   "chatgpt-work-outpost",
-  "harness-engineering",
   "codex-discusser",
   "codex-peer",
   "codex-reviewer",

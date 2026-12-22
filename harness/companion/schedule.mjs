@@ -34,9 +34,8 @@
 // so './home.mjs' is the only local import it may have.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import path from 'node:path';
-import { segnoPaths } from './home.mjs';
+import { accountHome, segnoPaths } from './home.mjs';
 
 /** Narrowest first: an item 50 minutes away is in its 1-hour window. */
 export const SCHEDULE_WINDOWS = Object.freeze([Object.freeze({ name: '1h', ms: 60 * 60_000, label: '1시간 전' }),
@@ -50,7 +49,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-export const expandHome = (raw, env) => (raw === '~' || raw.startsWith('~/') ? path.join(env.HOME || homedir(), raw.slice(1)) : raw);
+export const expandHome = (raw, env, platform = process.platform) => (/^~(?:[\\/]|$)/.test(raw)
+  ? (platform === 'win32' ? path.win32 : path).join(accountHome(env, platform), ...raw.slice(2).split(/[\\/]/)) : raw);
 
 /** One source as stored, or undefined when it cannot be one: `{ kind, location, name? }`. */
 export function normalizeSource(value) {

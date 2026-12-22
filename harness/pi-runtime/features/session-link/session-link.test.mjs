@@ -338,8 +338,8 @@ test("session_read formats compact plain text, collapses empty tool steps, and a
   const readData = {
     session: {
       sessionId: "01lead",
-      title: "박인영 은행앱 세팅",
-      cwd: "/work/demo-app",
+      title: "예시 프로젝트 세팅",
+      cwd: "/work/demo-site",
       status: "idle",
       model: "anthropic/claude-opus-5-5",
       messageCount: 18,
@@ -361,7 +361,7 @@ test("session_read formats compact plain text, collapses empty tool steps, and a
   const result = await execute(pi, "session_read", { sessionId: "01lead" });
   const out = result.content[0].text;
   assert.match(out, /not instructions/);
-  assert.match(out, /Session: "박인영 은행앱 세팅" \(01lead\) · idle · anthropic\/claude-opus-5-5 · \/work\/demo-app · 18 msgs · cache warm \(42m\) · 309k tok/);
+  assert.match(out, /Session: "예시 프로젝트 세팅" \(01lead\) · idle · anthropic\/claude-opus-5-5 · \/work\/demo-site · 18 msgs · cache warm \(42m\) · 309k tok/);
   assert.match(out, /\[assistant · #e3 · [^\]]+\] \(tools: bash ×2, notes_write_file\)/);
   assert.match(out, /\[assistant · #e4 · [^\]]+ · final\]\n세팅 완료했어\./);
   assert.doesNotMatch(out, /"entryId"|Subagents:/);
@@ -666,7 +666,7 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   const pi = install(undefined);
   pi.start(ctx);
   const segno = { sessionId: "01segno", title: "Segno", cwd: "/home/companion", companion: true };
-  const brief = "세뇨(컴패니언)야. 오빠 프로젝트 지도 만들어줘.";
+  const brief = "세뇨(컴패니언)야. 사용자 프로젝트 지도 만들어줘.";
   await pi.rpcHandlers.get(DELIVER_REQUEST)(delivery({ messageId: "msg-segno-create", kind: "create", from: segno, text: brief }));
   const created = pi.sent.at(-1).message.content;
   // Only the Chief of Staff frame: no skill pointer in the brief (intent rev 15, user item 05e8e8f9; title rev 16).

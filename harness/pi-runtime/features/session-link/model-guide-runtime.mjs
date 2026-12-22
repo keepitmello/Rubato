@@ -55,12 +55,14 @@ function skillPattern(name) {
 const DISPATCH_PATTERN = skillPattern(DISPATCH_SKILL);
 const MODEL_GUIDE_PATTERN = skillPattern(MODEL_GUIDE_SKILL);
 
+function skillNameOf(target) {
+  if (typeof target !== "string") return undefined;
+  const path = target.trim().replace(/^@/, "").replaceAll("\\", "/");
+  return /(?:^|\/)([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+}
+
 export function isSkillPath(target, skillName) {
-  if (typeof target !== "string") return false;
-  const cleaned = target.trim().replace(/^@/, "");
-  const path = cleaned.replaceAll("\\", "/");
-  const suffix = `${skillName}/SKILL.md`;
-  return path === suffix || path.endsWith(`/${suffix}`);
+  return typeof skillName === "string" && skillNameOf(target) === skillName;
 }
 
 /** Whether this tool call opens the named skill's SKILL.md via read or a read-only shell command. */
@@ -192,9 +194,14 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
 
   // ACP reads don't go through Pi's tool_result. Bind only to the active session;
   // the provider can be shared between parent and child sessions.
+  // Companion reminders are per run, unlike the dispatch gate's per-window state.
+  const nativeSkills = new Set();
   const nativeSkillRead = (path, deliver) => {
-    if (isSkillPath(path, DISPATCH_SKILL)) readDispatching = true;
-    if (!isSkillPath(path, MODEL_GUIDE_SKILL)) return;
+    const skill = skillNameOf(path);
+    if (!skill) return;
+    nativeSkills.add(skill);
+    if (skill === DISPATCH_SKILL) readDispatching = true;
+    if (skill !== MODEL_GUIDE_SKILL) return;
     const stamp = allocationConfigStamp({ env, configPath });
     const { allocation } = readAllocation({ env, configPath, connected });
     const live = renderLiveAllocationForModelGuide(allocation, { quotaLine: readCachedQuotaLine({ env }) });
@@ -204,11 +211,16 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   };
   const nativeReads = {
     complete: nativeSkillRead,
-    current: () => ({ dispatching: readDispatching, modelGuideStamp: readModelGuideStamp }),
+    current: () => ({
+      dispatching: readDispatching,
+      modelGuideStamp: readModelGuideStamp,
+      hasNativeSkill: (name) => nativeSkills.has(name),
+    }),
   };
   const unbindNativeRead = () => {
     if (nativeManager?.[NATIVE_SKILL_READ] === nativeReads) delete nativeManager[NATIVE_SKILL_READ];
     nativeManager = undefined;
+    nativeSkills.clear();
   };
 
   const resetWindow = () => {

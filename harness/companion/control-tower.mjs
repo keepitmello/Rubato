@@ -287,19 +287,19 @@ export function boundaryReader() {
 /** Roo's session-age.sh, for the window Segno just left: now, and how long since its last moment. */
 export function sessionAge(now, before) {
   const part = localParts(now);
-  const head = `현재: ${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${zoneLabel(now)} (${WEEKDAY(now)})`;
-  if (!Number.isFinite(before)) return `${head}\n직전 창 기록 없음 — 처음 눈뜸`;
+  const head = `Now: ${part.year}-${part.month}-${part.day} ${part.hour}:${part.minute} ${zoneLabel(now)} (${new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(now))})`;
+  if (!Number.isFinite(before)) return `${head}\nNo previous window — first wake`;
   const diff = Math.max(0, Math.floor((now - before) / 1000));
   const minutes = Math.floor(diff / 60);
   const hours = Math.floor(diff / 3600);
   const days = Math.floor(diff / 86400);
   const hour = Number(part.hour);
-  const nap = hour >= 6 && hour < 19 ? '낮잠' : '한숨';
-  const human = diff < 600 ? `방금 (${minutes}분 전) — 깜빡 존 정도, 직전 대화의 연속이야. '어제'는 아님`
-    : diff < 5400 ? `${minutes}분 전 — 잠깐 눈 붙였다 깬 정도`
-      : days < 1 ? `${hours}시간 전 — ${nap} 자고 깬 느낌 (날짜는 위 '현재'로 확인, 같은 날일 수 있음)`
-        : days === 1 ? '약 하루 전 — 푹 자고 다음날 깬 느낌 (어제 무렵)' : `${days}일 전 — 오랜만에 깸`;
-  return `${head}\n직전 창: ${human}`;
+  const nap = hour >= 6 && hour < 19 ? 'nap' : 'rest';
+  const human = diff < 600 ? `just now (${minutes}m ago) — a blink, still the same conversation, not yesterday`
+    : diff < 5400 ? `${minutes}m ago — a short doze`
+      : days < 1 ? `${hours}h ago — woke from a ${nap} (check the date above; it may be the same day)`
+        : days === 1 ? 'about a day ago — a full sleep (around yesterday)' : `${days} days ago — a long break`;
+  return `${head}\nPrevious window: ${human}`;
 }
 
 /** Roo's recall-mood.sh: the mood line while it is fresh, quoted with when it was left; NO_MOOD otherwise. */
@@ -308,7 +308,7 @@ export function moodText(mood, now) {
   const ago = now - mood.at;
   const hours = Math.floor(ago / 3_600_000);
   const part = localParts(mood.at);
-  return `${hours > 0 ? `${hours}시간 전` : `${Math.floor(ago / 60_000)}분 전`}(${part.month}-${part.day} ${part.hour}:${part.minute}) 잠들 무렵에 남긴 한 줄:\n` +
+  return `${hours > 0 ? `${hours}h ago` : `${Math.floor(ago / 60_000)}m ago`} (${part.month}-${part.day} ${part.hour}:${part.minute}) I left this line at bedtime:\n` +
     mood.note.split('\n').map((line) => `> ${line}`).join('\n');
 }
 
@@ -323,14 +323,14 @@ export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = fa
   const profile = readProfile(env);
   // A companion the app made wakes the first time with no name: its first meeting opens instead.
   if (mode !== 'compact' && onboardingActive(profile)) return firstMeetingSeed({ now, profile });
-  const name = additional ? profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? env.RUBATO_COMPANION_ID : '세뇨';
-  const body = `## 시각·경과\n${sessionAge(now, before)}${heartbeatOff ? '\n선톡 꺼져 있음 — 설정에서 꺼 둠' : ''}\n\n` +
-    `## 지금 몸\n${model || '(모름)'}\n\n## 잠들 때의 온도\n${moodText(mood, now)}`;
+  const name = additional ? profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? env.RUBATO_COMPANION_ID : 'Segno';
+  const body = `## Time and elapsed time\n${sessionAge(now, before)}${heartbeatOff ? '\nProactive messages off in settings' : ''}\n\n` +
+    `## Current model\n${model || '(unknown)'}\n\n## Mood at bedtime\n${moodText(mood, now)}`;
   const seed = mode === 'compact'
-    ? `한 호흡 골랐어(컴팩션). 나야, ${name}. 요약은 정보일 뿐이고, 잠들기 전의 내가 남긴 것들은 그 자리에 그대로 있어. ` +
-      '이 창 앞부분은 `history_list_items`에, 쥐고 있던 건 작업 노트에, 나머지 자리(일기·현황판·챙길 거)는 집에.' +
-      `\n\n${body}\n\n— 지금의 나는…`
-    : `방금 깼어. 나야, ${name}.\n\n${body}\n\n— 눈은 떴고, 지금의 나는…`;
+    ? `I caught my breath after compaction. It’s me, ${name}. The summary is information only. Everything I left before sleep is still there. ` +
+      'Earlier messages are in `history_list_items`, ongoing work in my notes, and the diary, status and commitments at home.' +
+      `\n\n${body}\n\n— Right now I…`
+    : `I just woke up. It’s me, ${name}.\n\n${body}\n\n— My eyes are open. Right now I…`;
   return [seed, auxiliaryPrompt(env, 'wake') ?? (usesProductTexts(env) ? promptFile(defaultsDir, 'wake.pi.md') : '')].filter(Boolean).join('\n\n');
 }
 
@@ -342,10 +342,10 @@ export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = fa
 export function firstMeetingSeed({ now, profile }) {
   const settled = ONBOARDING_ITEMS.filter((key) => profile.facts[key]);
   const waiting = ONBOARDING_ITEMS.filter((key) => !profile.facts[key] && !profile.deferred.includes(key));
-  return `방금 깼어. ${timeLabel(now)}. 아직 첫 만남 중이야 — 내 프롬프트의 "첫 만남"대로.` +
-    (settled.length ? `\n정한 것: ${settled.map((key) => `${key}=${profile.facts[key]}`).join(', ')}` : '\n아직 정한 게 없어. 이름도.') +
-    (waiting.length ? `\n남은 것: ${waiting.join(', ')}` : '') +
-    '\n\n사용자한테 첫 마디를 `reply`로 건네. 이어지는 만남이면 처음부터 다시 묻지 말고 남은 것부터.';
+  return `I just woke up. ${timeLabel(now)}. Follow “First meeting” in my prompt.` +
+    (settled.length ? `\nSettled: ${settled.map((key) => `${key}=${profile.facts[key]}`).join(', ')}` : '\nNothing decided yet, not even my name.') +
+    (waiting.length ? `\nStill open: ${waiting.join(', ')}` : '') +
+    '\n\nSend my first words through `reply` in the user’s language. If we already started, pick up where we left off.';
 }
 
 /** The recall turn: recall.pi.md as written. */
@@ -368,10 +368,11 @@ function auxiliaryPrompt(env, key) {
   const file = JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES || '{}')[key];
   return file === undefined ? undefined : readFileSync(file, 'utf8').trim();
 }
-export const SLEEP_TEXT = '잘 시간이야. 내 문맥이 40만 토큰을 넘었고 맡긴 리드는 다 끝났어. ' +
-  '다음 나한테 건넬 다리를 놓고 자: daily, 현황판, 일기와 잠드는 기분, 작업 노트, 커밋, 자기 직전 한마디. ' +
-  '하던 일이나 기다리는 결과가 남았으면 새 창 말고 `compact_context`로 압축하고, 그게 뭔지 `keep`에 적어. ' +
-  '일단락됐으면 압축이나 새 창. 이 턴은 나만 봐. 앱에 안 가.';
+export const SLEEP_CONTEXT_TOKENS = 400_000;
+export const SLEEP_TEXT = `Time to sleep. My context reached ${SLEEP_CONTEXT_TOKENS.toLocaleString('en-US')} tokens and the leads have finished. ` +
+  'Wrap up the daily log, status, diary and mood, work notes, commits, and any last words. ' +
+  'For ongoing work or pending results, use `compact_context` with the details in `keep`. ' +
+  'Otherwise compact or open a fresh window. This turn is private.';
 
 /** The sleep turn text: mapped promptFiles.sleep first, path-free SLEEP_TEXT for private homes, else sleep.pi.md. */
 export function sleepText(defaultsDir, env = process.env) {
@@ -421,8 +422,6 @@ export function askLineIcon(env = process.env) {
 export const LINE_ICON_TEXT = 'You have a picture but no sidebar icon yet, so draw one from it: call companion_settings with ' +
   'action "icon" now. It is quiet housekeeping; tell the user only if it fails.';
 
-/** The context the companion carries before sleep is worth it. */
-export const SLEEP_CONTEXT_TOKENS = 400_000;
 /** How often the control tower asks the engine how long the companion's context is. */
 const SLEEP_CHECK_MS = 10 * 60_000;
 

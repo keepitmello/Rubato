@@ -46,7 +46,7 @@ async function liveCall(t, name, { registry = false } = {}) {
       looks.push(look);
       await new Promise((done) => { look.release = done; signal?.addEventListener("abort", () => { look.aborted = true; done(); }, { once: true }); });
       look.finished = !look.aborted;
-      return { content: [{ type: "text", text: look.aborted ? "aborted" : "형님 메시지 40줄" }] };
+      return { content: [{ type: "text", text: look.aborted ? "aborted" : "팀 메시지 40줄" }] };
     } });
   let bridge;
   const file = join(root, "companions.json");
@@ -258,7 +258,7 @@ test("a line spoken while the companion works steers into that work, which finis
   const rows = await eventsOf(await third);
   assert.equal(rows.filter((row) => row.t === "delta").map((row) => row.text).join(""), "다 찾았어. 18일 밤에 한 번 썼더라.");
   assert.equal(call.looks[0].finished, true);
-  assert.match(JSON.stringify(call.requests[1].find((message) => message.role === "toolResult" && message.toolCallId === "look-1").content), /형님 메시지 40줄/);
+  assert.match(JSON.stringify(call.requests[1].find((message) => message.role === "toolResult" && message.toolCallId === "look-1").content), /팀 메시지 40줄/);
   assert.match(JSON.stringify(call.requests[1].at(-1)), /\[voice\] 천천히 해도 돼"/);
   assert.match(JSON.stringify(call.requests[2].at(-1)), /\[voice\] 천천히 해도 돼\. 18일 쪽 봐/);
   assert.doesNotMatch(JSON.stringify(rows), /천천히 볼게/, "words for a line the person talked over stay unspoken");

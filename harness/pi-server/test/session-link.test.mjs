@@ -964,7 +964,7 @@ test("what Segno creates or sends is marked as Segno's, so the lead reads it as 
   const env = await setup(t);
   const segno = await env.make('Segno', { companion: true });
   const lead = await env.make('Lead');
-  const brief = '세뇨(컴패니언)야. 오빠 프로젝트 지도를 만들어줘.';
+  const brief = '세뇨(컴패니언)야. 사용자 프로젝트 지도를 만들어줘.';
   const created = await env.api.create({ from: segno.id, cwd: env.root, title: 'Map', text: brief });
   await env.api.send({ from: segno.id, to: created.sessionId, text: 'also list the stacks' });
   const fromSegno = await env.deliveries(created.sessionId);

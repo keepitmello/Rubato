@@ -43,13 +43,18 @@ async function fixture(t, { platform = "win32" } = {}) {
     detectInstalled: () => ({ aside: false, ego: true }),
   });
   const companionService = createCompanionService({ env });
+  let sessionId = null;
   const onboardingService = createOnboardingService({
     platform,
     env,
     getAuthStatus: () => authService.handle("status"),
     getBrowserStatus: () => browserService.handle("status"),
-    getCompanionStatus: () => companionService.handle("status"),
-    enableCompanion: () => companionService.handle("save-settings", { patch: { enabled: true } }),
+    getCompanionStatus: async () => ({ ...await companionService.handle("status"), sessionId }),
+    enableCompanion: async () => {
+      await companionService.handle("save-settings", { patch: { enabled: true } });
+      // Stand in for the resident engine, not part of the standalone CLI.
+      setTimeout(() => { sessionId = "room"; }, 50);
+    },
     probeAside: async () => ({ done: false }),
     checkComputerUse: () => ({ done: false, installed: false, running: false, permissionsGranted: false, platform }),
   });

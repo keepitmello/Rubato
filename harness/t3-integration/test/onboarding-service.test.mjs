@@ -23,6 +23,7 @@ test("onboarding status requires smoke evidence and a phone decision in addition
       egoModel: "xai/grok-4.7",
     }),
     checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
+    companionWaitMs: 0,
     getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled }, sessionId }),
     enableCompanion: async () => { segnoEnabled = true; },
   });
@@ -199,6 +200,7 @@ test("onboarding exposes probe-ffmpeg / install-ffmpeg and installs missing ffmp
     getCompanionStatus: async () => ({ settings: { enabled: true } }),
     configureAuxiliary: async () => ({ done: true }),
     smokeAuxiliary: async () => ({ done: true }),
+    companionWaitMs: 0,
     probeFfmpeg: () => ({ done: installed, installed, ffmpeg: installed ? "C:\\ffmpeg\\bin\\ffmpeg.exe" : null, ffprobe: installed ? "C:\\ffmpeg\\bin\\ffprobe.exe" : null }),
     installFfmpeg: async () => {
       installed = true;

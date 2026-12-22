@@ -415,6 +415,11 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
         const prompt = await readFile(path.join(outDir, `harness/prompts/.build/${role}.pi.md`), "utf8");
         assert.ok(prompt.length > 100);
       }
+      for (const file of ["skills/harness-engineering/SKILL.md", "companion/skill-defaults/prompting-principles/SKILL.md",
+        "companion/providers.mjs", "pi-runtime/features/session-link/agent-allocation.mjs"]) {
+        assert.ok(await readFile(path.join(outDir, "harness", file), "utf8"), file);
+      }
+      await assert.rejects(readFile(path.join(outDir, "harness/companion/skills/prompting-principles/SKILL.md")), { code: "ENOENT" });
 
       // Verify target-specific native binary kept under engine/pi and wrong-platform stripped
       const keptPrebuild = path.join(outDir, `engine/pi/node_modules/native-pkg/prebuilds/${nativeTarget}/native.node`);

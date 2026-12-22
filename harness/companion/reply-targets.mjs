@@ -7,9 +7,8 @@
 // module imports only Node built-ins and `./home.mjs`.
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
-import { homedir } from 'node:os';
 import path from 'node:path';
-import { segnoPaths } from './home.mjs';
+import { accountHome, segnoPaths } from './home.mjs';
 
 export const REPLY_TARGET_LIMIT = 20;
 export const REPLY_TARGET_TRANSPORTS = Object.freeze(['tgd']);
@@ -136,7 +135,7 @@ export function defaultTgdSocketPath(env = process.env) {
   }
   const stateDir = typeof env.TG_MTPROTO_STATE_DIR === 'string' && env.TG_MTPROTO_STATE_DIR.trim()
     ? env.TG_MTPROTO_STATE_DIR.trim()
-    : path.join(env.HOME || homedir(), '.local', 'state', 'tg-mtproto');
+    : path.join(accountHome(env), '.local', 'state', 'tg-mtproto');
   return path.join(stateDir, 'tgd.sock');
 }
 

@@ -26,9 +26,9 @@ describe('resolveStore', () => {
   };
 
   test('a git subfolder resolves to the root store and creates nothing', () => {
-    const repo = gitRepo(path.join(tmp.dir, 'work', 'Hash-Game'));
+    const repo = gitRepo(path.join(tmp.dir, 'work', 'Demo-Site'));
     mkdirSync(path.join(repo, 'src', 'deep'), { recursive: true });
-    assert.equal(resolveStore(path.join(repo, 'src', 'deep'), agents, home), 'demo-app');
+    assert.equal(resolveStore(path.join(repo, 'src', 'deep'), agents, home), 'demo-site');
     assert.equal(require_exists(agents), false);
   });
 

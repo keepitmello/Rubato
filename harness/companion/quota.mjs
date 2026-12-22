@@ -1,6 +1,7 @@
 import { usageJson } from '../scripts/rubato-auth.mjs';
 import { formatUsageOneLine, leadPoolStates } from '../scripts/rubato-usage.mjs';
 import { writeCachedQuota } from '../pi-runtime/features/session-link/agent-allocation.mjs';
+import { accountHome } from './home.mjs';
 
 export const DEFAULT_QUOTA_TTL_MS = 5 * 60_000;
 export const DEFAULT_QUOTA_STALE_MS = 30 * 60_000;
@@ -15,7 +16,7 @@ export function createQuotaReader({
   ttlMs = DEFAULT_QUOTA_TTL_MS,
   staleMs = DEFAULT_QUOTA_STALE_MS,
   timeoutMs = DEFAULT_QUOTA_TIMEOUT_MS,
-  fetchUsage = (env) => usageJson({ env, ...(env?.HOME ? { home: env.HOME } : {}) }),
+  fetchUsage = (env) => usageJson({ env, home: accountHome(env) }),
   now = Date.now,
   timeZone,
 } = {}) {

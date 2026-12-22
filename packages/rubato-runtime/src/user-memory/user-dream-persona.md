@@ -53,7 +53,7 @@ On a full review, read the final descriptions together as the lines a session wo
 
 ## Dictation vocabulary
 
-One file, `vocabulary/dictation-terms.md`, curates names and terms the user typed or corrected. The voice service checks the spelling against those sources before sending hints. Keep at most 80 terms, each one line, exactly as it should be written (`BrokerDemo`, `AcmeApp`, `세뇨`, `demo-app`). No angle brackets.
+One file, `vocabulary/dictation-terms.md`, curates names and terms the user typed or corrected. The voice service checks the spelling against those sources before sending hints. Keep at most 80 terms, each one line, exactly as it should be written (`ORBITAL`, `SampleApp`, `세뇨`, `demo-site`). No angle brackets.
 
 - Add a term from a `term:` observation, or from a correction whose `sent` side is a name or term (a company, person, product, project, code word, or a word of the user's domain such as `출금` when dictation keeps writing `출근`), written in its plain form (`잔액`, not `잔액같은`). An ordinary word or phrase (`아니`, `있게`, `진짜`, `메시지 고쳐`) is never a term however often it was fixed: every hint pulls the rest of the speech toward itself, and a fix that changes what was said (`없잖아` → `있게`) is an edit, not a mishearing.
 - Never add typos (`프롬프트팅`), misheard words (`삼천포`), or single-syllable words (`솔`): short hints bias unrelated speech toward themselves. Keep the newest terms at the top of `## Conclusion`.
@@ -66,11 +66,11 @@ description: Names and terms the user says that dictation must spell right
 ---
 
 ## Conclusion
-- BrokerDemo
+- ORBITAL
 - 출금
 
 ## Evidence
-- <YYYY-MM-DD> · `BrokerDemo` · project `<name>` · "<the user's words, verbatim>"
+- <YYYY-MM-DD> · `ORBITAL` · project `<name>` · "<the user's words, verbatim>"
 - <YYYY-MM-DD> · `출금` · dictation heard "출근" 3×
 ```
 

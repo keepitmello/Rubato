@@ -224,11 +224,11 @@ describe("a turn the engine runs while T3 holds no stream (RubatoPiInventory.ts)
 describe("where an imported session goes (only the person adds projects)", () => {
   const scratchId = ProjectId.make("no-project");
   const shell = (id: string, workspaceRoot: string) => ({ id: ProjectId.make(id), workspaceRoot }) as never;
-  // A small disk: the home folder is a project, demo-app is a repository with a worktree outside it,
+  // A small disk: the home folder is a project, demo-site is a repository with a worktree outside it,
   // writing-workbench holds career-tracker, its own repository and project.
   const disk: Record<string, GitEntry> = {
-    "/u/repos/demo-app": { kind: "dir" },
-    "/u/.rubato/t3-home/worktrees/demo-app/feat-x": { kind: "file", text: "gitdir: /u/repos/demo-app/.git/worktrees/feat-x\n" },
+    "/u/repos/demo-site": { kind: "dir" },
+    "/u/.rubato/t3-home/worktrees/demo-site/feat-x": { kind: "file", text: "gitdir: /u/repos/demo-site/.git/worktrees/feat-x\n" },
     "/u/repos/writing": { kind: "dir" },
     "/u/repos/writing/career": { kind: "dir" },
     "/u/repos/kazum": { kind: "dir" },
@@ -236,11 +236,11 @@ describe("where an imported session goes (only the person adds projects)", () =>
     "/u/repos/lab/sub": { kind: "file", text: "gitdir: ../.git/modules/sub" },
   };
   const gitAt = (dir: string) => disk[dir] ?? null;
-  const roots = ["/u", "/u/repos/demo-app", "/u/repos/writing", "/u/repos/writing/career", "/u/repos/lab"];
+  const roots = ["/u", "/u/repos/demo-site", "/u/repos/writing", "/u/repos/writing/career", "/u/repos/lab"];
 
   it("finds the project of a folder in the same repository, a worktree's by its main checkout", () => {
-    expect(projectRootOfFolder("/u/repos/demo-app/src", roots, gitAt)).toBe("/u/repos/demo-app");
-    expect(projectRootOfFolder("/u/.rubato/t3-home/worktrees/demo-app/feat-x/src", roots, gitAt)).toBe("/u/repos/demo-app");
+    expect(projectRootOfFolder("/u/repos/demo-site/src", roots, gitAt)).toBe("/u/repos/demo-site");
+    expect(projectRootOfFolder("/u/.rubato/t3-home/worktrees/demo-site/feat-x/src", roots, gitAt)).toBe("/u/repos/demo-site");
     expect(projectRootOfFolder("/u/repos/writing/career/notes", roots, gitAt)).toBe("/u/repos/writing/career");
   });
 
@@ -248,7 +248,7 @@ describe("where an imported session goes (only the person adds projects)", () =>
     // The home folder project would otherwise take every companion home, scratch run and other repository.
     expect(projectRootOfFolder("/u/.rubato/companions/companion-e7c3a57f", roots, gitAt)).toBeNull();
     expect(projectRootOfFolder("/u/repos/kazum", roots, gitAt)).toBeNull();
-    expect(projectRootOfFolder("/private/tmp/demo-app-flex88", roots, gitAt)).toBeNull();
+    expect(projectRootOfFolder("/private/tmp/demo-site-flex88", roots, gitAt)).toBeNull();
     // A submodule is a repository of its own.
     expect(projectRootOfFolder("/u/repos/lab/sub", roots, gitAt)).toBeNull();
   });
@@ -265,16 +265,16 @@ describe("where an imported session goes (only the person adds projects)", () =>
 
   it("puts a session from an unregistered folder under No project, keeping its folder", async () => {
     for (const companionLead of [false, true]) {
-      expect(await place("/private/tmp/demo-app-flex88", { companionLead }))
-        .toEqual({ projectId: scratchId, worktreePath: "/private/tmp/demo-app-flex88" });
+      expect(await place("/private/tmp/demo-site-flex88", { companionLead }))
+        .toEqual({ projectId: scratchId, worktreePath: "/private/tmp/demo-site-flex88" });
     }
   });
 
   it("uses the session folder's own project, and the holding project with the folder as its checkout", async () => {
     expect(await place("/w", { companionLead: false, own: "active" })).toEqual({ projectId: "own" });
-    const cwd = "/u/.rubato/t3-home/worktrees/demo-app/feat-x";
-    expect(await place(cwd, { companionLead: false, shells: [shell("home", "/u"), shell("demo-app", "/u/repos/demo-app")] }))
-      .toEqual({ projectId: "demo-app", worktreePath: cwd });
+    const cwd = "/u/.rubato/t3-home/worktrees/demo-site/feat-x";
+    expect(await place(cwd, { companionLead: false, shells: [shell("home", "/u"), shell("demo-site", "/u/repos/demo-site")] }))
+      .toEqual({ projectId: "demo-site", worktreePath: cwd });
   });
 
   it("keeps a removed project's folder out for an ordinary session, but still shows a companion's lead", async () => {

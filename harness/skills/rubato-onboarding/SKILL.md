@@ -21,8 +21,7 @@ Pick the first command that exists on this machine:
 
 - **Windows (packaged Rubato app, no global Node needed)**:
   `%USERPROFILE%\.rubato\bin\rubato-onboard.cmd`
-  (Fallback if Rubato has never launched once yet:
-  `set ELECTRON_RUN_AS_NODE=1 && "%LOCALAPPDATA%\Programs\Rubato\Rubato.exe" "%LOCALAPPDATA%\Programs\Rubato\resources\rubato\harness\scripts\rubato-onboard.mjs"`)
+  Launch Rubato once to unpack the runtime and create the shim. If the shim is missing, use `%LOCALAPPDATA%\Programs\Rubato\resources\engine\node.exe` with `%RUBATO_BUNDLE_DIR%\harness\scripts\rubato-onboard.mjs`. If unset, the bundle directory is `%LOCALAPPDATA%\Rubato\rt\<sha12>`; take the first 12 characters of `sha256` from the installed `resources\rubato-bundle.json`, not a previous version's folder.
 - **macOS / Linux (packaged Rubato app)**:
   `~/.rubato/bin/rubato-onboard`
   (Fallback: `ELECTRON_RUN_AS_NODE=1 /Applications/Rubato.app/Contents/MacOS/Rubato /Applications/Rubato.app/Contents/Resources/rubato/harness/scripts/rubato-onboard.mjs`)
@@ -60,7 +59,8 @@ Run `<onboard> status --json`. If no provider is ready, ask which to connect. Fo
 
 - Setup uses ego (lite) on macOS and Windows unless the user selected Aside. `install-ego` opens the ego (lite) installer. With Aside selected, `install-aside` installs the browser and CLI and fills missing browser instructions without overwriting custom ones.
 - `setup-computer-use` installs and starts Cua Driver and checks permissions. On macOS the person grants Accessibility and Screen Recording.
-- Segno starts on a fresh setup. Respect an existing off switch. Only use `enable-segno` on request.
+- Segno starts on a fresh setup. Respect an existing off switch. Only use `enable-segno` on request. If enabled without a session, keep Rubato desktop running and recheck status instead of enabling again.
+- Check the separate `git` result for companion history even when all six steps pass. For `install-git`, run `<onboard> install-git --json` once (Git for Windows via WinGet or Apple Command Line Tools). Follow `next` for OS approval, a fresh PATH or manual installation. Recheck `show onboarding` in the resident app; report missing Git separately from chat readiness.
 - `configure-models` checks the effective Dream, title/summary, and worker models without pinning the recommendations. `smoke` uses real models on synthetic data; a saved configuration is not proof of a working model.
 
 ## Bring over existing work

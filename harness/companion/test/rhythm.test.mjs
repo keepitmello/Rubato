@@ -38,7 +38,7 @@ test('existing-home wake, recall and greetings read own mapped texts; absent ext
   assert.equal(recallText(defaultsDir, env), 'OWN_RHYTHM_recall');
   assert.match(wakeSeedText({ mode: 'fresh', now: Date.now(), defaultsDir, env }), /OWN_RHYTHM_wake/);
   assert.doesNotMatch(greetingText('morning', defaultsDir, { RUBATO_COMPANION_ID: 'other' }), /notes\/held|memory\/MEMORY/);
-  assert.match(greetingText('morning', defaultsDir, {}), /하루 보고/);
+  assert.match(greetingText('morning', defaultsDir, {}), /daily briefing/);
   assert.throws(() => greetingText('night', defaultsDir, { ...env, RUBATO_COMPANION_PROMPT_FILES: JSON.stringify({ 'greet-night': path.join(root, 'missing') }) }), /ENOENT/);
 });
 /** This machine's zone at a moment, as the seed and the resume line write it. */
@@ -115,12 +115,12 @@ test('inbox: lines within seconds of the first unread one go to Segno in one wak
   const s = (minute, second) => at(21, 10, minute) + second * 1000;
   wakeLine(env, s(1, 10), 'b-1', ['i1'], '운영팀: 운영지출 승인 부탁드립니다.');
   await k.poke(s(1, 12));
-  wakeLine(env, s(1, 15), 'b-2', ['i2'], '운영팀: @우용 @Deran');
+  wakeLine(env, s(1, 15), 'b-2', ['i2'], '운영팀: @사용자 @Robin');
   await k.poke(s(1, 20));
   assert.equal(k.of('inbox').length, 0, 'the window is still open');
   await k.poke(s(1, 40));
   assert.deepEqual(k.of('inbox').map((notice) => notice.text), [inboxWakeText([
-    { marker: 'b-1', itemIds: ['i1'], text: '운영팀: 운영지출 승인 부탁드립니다.' }, { marker: 'b-2', itemIds: ['i2'], text: '운영팀: @우용 @Deran' }], s(1, 40))],
+    { marker: 'b-1', itemIds: ['i1'], text: '운영팀: 운영지출 승인 부탁드립니다.' }, { marker: 'b-2', itemIds: ['i2'], text: '운영팀: @사용자 @Robin' }], s(1, 40))],
   'a message and its tag line wake Segno together, well within a minute');
   assert.match(k.of('inbox')[0].text, /^INBOX marker=b-1,b-2 items=i1,i2 now="/);
   await k.poke(at(21, 10, 30));
@@ -153,7 +153,7 @@ test('inbox: lines over an hour old are not woken for, fresh ones are even from 
 test('inbox: the listener may start first — a line written before the control tower ever looked still wakes Segno', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
-  wakeLine(env, at(21, 9, 58), 'early', ['i9'], '수진: @우용 먼저 온 거');
+  wakeLine(env, at(21, 9, 58), 'early', ['i9'], '수진: @사용자 먼저 온 거');
   const k = await towerFor(t, env, engine, at(21, 10, 0), { heartbeat: { enabled: false }, greetings: { enabled: false } });
   await k.poke(at(21, 10, 3));
   assert.match(k.of('inbox')[0]?.text ?? '', /marker=early items=i9/);
@@ -200,8 +200,8 @@ test('inbox: switched off the lines wait; legacy unclassified and urgent wakes s
 test('inbox: the wake kind is one the engine accepts, and Segno\'s rules say what an INBOX line is', () => {
   assert.ok(WAKES.includes('inbox'));
   const records = productSkill('companion-records');
-  assert.match(records, /사용자 일터 방에서 누가 사용자를 부르면 루바토가 `INBOX` 줄로 바로 나를 깨워\. 30초 안에 연달아 온 건 한 번에/);
-  assert.match(records, /그 밖에 일터 방에서 들어온 건 조용히 인박스에만 쌓이니 하트비트 때 둘러봐\./);
+  assert.match(records, /pings the user in a linked work channel.*`INBOX` line.*within 30 seconds batch together with their IDs and contents/);
+  assert.match(records, /Other items queue quietly for my own-time checks/);
 });
 
 // ── greetings (cron-prompts/night.md, morning.md; cron-launchd-dispatch.sh; heartbeat-tick.sh missed_greet_slot) ──
@@ -219,8 +219,8 @@ test('greetings: night at 00:07 and morning at 09:07, each once a day, as a gree
   await k.poke(at(21, 9, 40));
   assert.deepEqual(k.of('greeting').map((notice) => notice.text), [greetingText('night', defaultsDir), greetingText('morning', defaultsDir)]);
   assert.deepEqual(readState(env).greeted, { night: '2026-10-21', morning: '2026-10-21' });
-  assert.match(greetingText('night', defaultsDir), /일기/);
-  assert.match(greetingText('morning', defaultsDir), /하루 보고/, 'the daily report rides on the morning greeting (user item 4c0b0f00)');
+  assert.match(greetingText('night', defaultsDir), /diary/);
+  assert.match(greetingText('morning', defaultsDir), /daily briefing/, 'the daily report rides on the morning greeting (user item 4c0b0f00)');
 });
 
 test('greetings: a busy companion catches up even with Own Time off', async (t) => {
@@ -537,8 +537,8 @@ test('wake: a conversation the control tower creates opens with the seed, and on
   const engine = engineFor(env, { existing: false });
   const k = await towerFor(t, env, engine, at(20, 15), { heartbeat: { enabled: false } });
   const [wake] = k.of('wake');
-  assert.ok(wake.text.startsWith(`방금 깼어. 나야, 세뇨.\n\n## 시각·경과\n현재: 2026-10-20 15:00 ${zone(at(20, 15))} (화)\n직전 창 기록 없음 — 처음 눈뜸`));
-  assert.match(wake.text, /## 지금 몸\nanthropic\/claude-opus-5\n\n## 잠들 때의 온도\nNO_MOOD\n\n— 눈은 떴고, 지금의 나는…\n\n# 깨어나기/);
+  assert.ok(wake.text.startsWith(`I just woke up. It’s me, Segno.\n\n## Time and elapsed time\nNow: 2026-10-20 15:00 ${zone(at(20, 15))} (Tue)\nNo previous window — first wake`));
+  assert.match(wake.text, /## Current model\nanthropic\/claude-opus-5\n\n## Mood at bedtime\nNO_MOOD\n\n— My eyes are open. Right now I…\n\n# Waking up/);
   engine.busy(true);
   await k.poke(at(20, 15) + 20_000);
   engine.busy(false);
@@ -562,8 +562,8 @@ test('wake: a new window in the session file wakes fresh, with how long since th
   leaveMood('오늘은 좀 뿌듯하게 잠들어', { now: at(21, 2, 1), env });
   await k.poke(at(21, 2, 3));
   const [wake] = k.of('wake');
-  assert.ok(wake.text.startsWith(`방금 깼어. 나야, 세뇨.\n\n## 시각·경과\n현재: 2026-10-21 02:03 ${zone(at(21, 2, 3))} (수)\n직전 창: 방금 (2분 전) — 깜빡 존 정도`));
-  assert.match(wake.text, /## 잠들 때의 온도\n2분 전\(10-21 02:01\) 잠들 무렵에 남긴 한 줄:\n> 오늘은 좀 뿌듯하게 잠들어/);
+  assert.ok(wake.text.startsWith(`I just woke up. It’s me, Segno.\n\n## Time and elapsed time\nNow: 2026-10-21 02:03 ${zone(at(21, 2, 3))} (Wed)\nPrevious window: just now (2m ago) — a blink`));
+  assert.match(wake.text, /## Mood at bedtime\n2m ago \(10-21 02:01\) I left this line at bedtime:\n> 오늘은 좀 뿌듯하게 잠들어/);
   await k.poke(at(21, 2, 4));
   assert.equal(k.of('recall').length, 1, 'a new window gets its recall');
 });
@@ -576,8 +576,8 @@ test('wake: a compaction wakes with the compact seed and no recall; a seen bound
     content: [{ type: 'providerNative', subtype: 'compaction', raw: { type: 'compaction', content: 'summary' } }, { type: 'text', text: 'ok' }] } });
   await k.poke(at(21, 3, 2));
   assert.equal(k.of('wake').length, 1);
-  assert.ok(k.of('wake')[0].text.startsWith('한 호흡 골랐어(컴팩션). 나야, 세뇨.'));
-  assert.match(k.of('wake')[0].text, /— 지금의 나는…\n\n# 깨어나기/);
+  assert.ok(k.of('wake')[0].text.startsWith('I caught my breath after compaction. It’s me, Segno.'));
+  assert.match(k.of('wake')[0].text, /— Right now I…\n\n# Waking up/);
   for (const time of [at(21, 3, 3), at(21, 3, 10)]) await k.poke(time);
   assert.equal(k.of('recall').length, 0, 'Roo recalls only after a fresh start');
   assert.equal(k.of('wake').length, 1);
@@ -591,7 +591,7 @@ test('wake: a compaction while the fresh recall waits does not cancel it (roo-ru
   engine.append({ type: 'message', id: 'c1', timestamp: new Date(at(20, 15) + 3000).toISOString(), message: { role: 'assistant',
     content: [{ type: 'providerNative', subtype: 'compaction', raw: { type: 'compaction', content: 's' } }] } });
   await k.poke(at(20, 15) + 4000);
-  assert.ok(k.of('wake')[1].text.startsWith('한 호흡 골랐어'));
+  assert.ok(k.of('wake')[1].text.startsWith('I caught my breath after compaction'));
   await k.poke(at(20, 15) + 4000 + RECALL_DELAY_MS + 1000);
   assert.equal(k.of('recall').length, 1, 'the recall still comes, once');
 });
@@ -630,17 +630,17 @@ test('wake: a restart where another client loaded the conversation into a new ru
 
 test('wake: the seed says when the heartbeat is off (session-start-hook.sh heartbeat_pause_note)', () => {
   const text = wakeSeedText({ mode: 'fresh', now: at(21, 9), before: at(21, 1), model: 'x/y', heartbeatOff: true, defaultsDir });
-  assert.match(text, /직전 창: 8시간 전 — 낮잠 자고 깬 느낌 \(날짜는 위 '현재'로 확인, 같은 날일 수 있음\)\n선톡 꺼져 있음/);
+  assert.match(text, /Previous window: 8h ago — woke from a nap \(check the date above; it may be the same day\)\nProactive messages off/);
 });
 
 test("wake: session-age.sh's lengths of sleep", () => {
   const now = at(21, 23);
   const said = (before) => sessionAge(now, before).split('\n')[1];
-  assert.equal(said(now - 5 * 60_000), "직전 창: 방금 (5분 전) — 깜빡 존 정도, 직전 대화의 연속이야. '어제'는 아님");
-  assert.equal(said(now - 30 * 60_000), '직전 창: 30분 전 — 잠깐 눈 붙였다 깬 정도');
-  assert.equal(said(now - 3 * HOUR), "직전 창: 3시간 전 — 한숨 자고 깬 느낌 (날짜는 위 '현재'로 확인, 같은 날일 수 있음)");
-  assert.equal(said(now - 30 * HOUR), '직전 창: 약 하루 전 — 푹 자고 다음날 깬 느낌 (어제 무렵)');
-  assert.equal(said(now - 72 * HOUR), '직전 창: 3일 전 — 오랜만에 깸');
+  assert.equal(said(now - 5 * 60_000), "Previous window: just now (5m ago) — a blink, still the same conversation, not yesterday");
+  assert.equal(said(now - 30 * 60_000), 'Previous window: 30m ago — a short doze');
+  assert.equal(said(now - 3 * HOUR), "Previous window: 3h ago — woke from a rest (check the date above; it may be the same day)");
+  assert.equal(said(now - 30 * HOUR), 'Previous window: about a day ago — a full sleep (around yesterday)');
+  assert.equal(said(now - 72 * HOUR), 'Previous window: 3 days ago — a long break');
 });
 
 test('mood: one line kept six hours (leave-mood.sh, recall-mood.sh), written with companion_record kind mood', (t) => {
@@ -648,7 +648,7 @@ test('mood: one line kept six hours (leave-mood.sh, recall-mood.sh), written wit
   record('mood', '가방 속에서 잠들어', { at: at(21, 1), env });
   assert.deepEqual(readMood({ now: at(21, 3), env }), { note: '가방 속에서 잠들어', at: at(21, 1) });
   assert.equal(readMood({ now: at(21, 1) + MOOD_FRESH_MS + 1, env }), undefined);
-  assert.equal(moodText(readMood({ now: at(21, 3), env }), at(21, 3)), '2시간 전(10-21 01:00) 잠들 무렵에 남긴 한 줄:\n> 가방 속에서 잠들어');
+  assert.equal(moodText(readMood({ now: at(21, 3), env }), at(21, 3)), '2h ago (10-21 01:00) I left this line at bedtime:\n> 가방 속에서 잠들어');
   assert.equal(moodText(undefined, at(21, 3)), 'NO_MOOD');
 });
 
@@ -689,7 +689,7 @@ test('held: the home starts with Roo\'s held list in two places, and a list Segn
   ensureSegnoHome(env);
   const file = segnoPaths(env).held;
   assert.equal(readFileSync(file, 'utf8'), HELD_TEMPLATE);
-  assert.match(HELD_TEMPLATE, /## 날짜 있는 거\n\n## 맡긴 거/);
+  assert.match(HELD_TEMPLATE, /## Dated\n\n## Handed over/);
   writeFileSync(file, '# 챙길 거\n\n## 날짜 있는 거\n- 10/23 보고서\n');
   ensureSegnoHome(env);
   assert.match(readFileSync(file, 'utf8'), /10\/23 보고서/);
@@ -722,6 +722,16 @@ test('seed: one time in three, only records older than thirty days and canonical
   rmSync(segnoPaths(env).seedHistory, { force: true });
   const seed = oldMemorySeed({ now: at(21, 9), env, random: () => 0 });
   assert.match(seedText(seed), /^SEED src=\S+ date=\S+ section=.+\n---\n.+/);
+});
+
+test('seed: a fresh English canonical contributes only its Story, never its current facts', t => {
+  const env = sandbox(t);
+  ensureSegnoHome(env);
+  writeFileSync(path.join(segnoPaths(env).memory, 'us.md'), '## Now\n- Current\n\n## Story\nOur first walk.\n');
+  const seed = oldMemorySeed({ walk: true, now: at(21, 9), env, random: () => 0 });
+  assert.equal(seed.section, 'Story');
+  assert.match(seedText(seed), /Our first walk/);
+  assert.doesNotMatch(seedText(seed), /Current/);
 });
 
 test('seed: a seed given out stays out for thirty days; when the pool is that small the last three are skipped', (t) => {
@@ -793,17 +803,15 @@ test('search: msearch over Segno\'s own memory/, its own channel and index, Ruba
   assert.equal(segnoSearchEnv(env).MSEARCH_ROOT, path.join(env.RUBATO_COMPANION_HOME, 'memory'));
 });
 
-// ── prompt voice (Roo AGENTS.md: every piece in Roo's own Korean first person) ──
-
-test('prompt: the rule pieces and the clock texts are Segno\'s Korean first person', () => {
+test('prompt: default rules, clock texts and user-facing language are portable', () => {
   for (const name of ['companion', 'tools', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep']) {
     const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
-    const prose = text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('|') && !line.startsWith('```') && !/^(for |done)/.test(line));
-    const hangul = prose.filter((line) => /[가-힣]/.test(line)).length;
-    assert.ok(hangul / prose.length > 0.9, `${name}: ${hangul}/${prose.length} lines in Korean`);
+    const prose = text.split('\n').filter(line => line.trim());
+    assert.ok(prose.length > 0 && prose.filter(line => /[a-z]{3}/i.test(line)).length / prose.length > 0.8, name);
   }
-  assert.match(readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8'), /^# 내가 사는 법/);
-  assert.doesNotMatch(readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8'), /\bq (add|project)|inner-thoughts/, 'Roo\'s q is not ported; the work notes replace it');
+  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
+  assert.match(companion, /^# How I live and work/);
+  assert.doesNotMatch(companion, /\bq (add|project)|inner-thoughts/);
 });
 
 test('heartbeat text: schedule lines under the tick line, a greeting body after a blank line', () => {
@@ -821,8 +829,8 @@ test('every time Segno reads is on this machine\'s zone, not Seoul\'s (user item
     assert.equal(heartbeatText({ tick: 1, at: moment }), 'HEARTBEAT tick=1 now="10월 20일(화) 오후 6:30"');
     assert.equal(heartbeatText({ tick: 4, at: moment, wish: { effectiveAt: moment, clamped: false, reason: 'r' } }).split('\n')[1],
       'WAKE_WISH at=2026-10-20T18:30:00-04:00 clamped=0 reason=r');
-    assert.match(sessionAge(moment, moment - 60_000), /^현재: 2026-10-20 18:30 UTC-04:00 \(화\)/);
-    assert.match(moodText({ note: 'n', at: moment - 2 * HOUR }, moment), /^2시간 전\(10-20 16:30\)/);
+    assert.match(sessionAge(moment, moment - 60_000), /^Now: 2026-10-20 18:30 UTC-04:00 \(Tue\)/);
+    assert.match(moodText({ note: 'n', at: moment - 2 * HOUR }, moment), /^2h ago \(10-20 16:30\)/);
   } finally {
     if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
   }
@@ -882,14 +890,14 @@ test('schedule: monthly by weekday (first Monday, last Friday), by month day (th
 
 test('prompt: the user\'s own words put Segno to sleep — 컴팩션, 새 세션 / 다음 세션, 자 / 자고 와 — each with its path (user item 8d634009)', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /"컴팩션".*"새 세션".*"다음 세션".*"자".*"자고 와".*`companion-sleep`/);
+  assert.match(companion, /in any language.*"컴팩션".*"새 세션".*"자".*`companion-sleep`/);
   const sleepSkill = productSkill('companion-sleep');
-  assert.match(sleepSkill, /앱에서 사용자 본인이 한 말일 때만/);
-  assert.match(sleepSkill, /\*\*"컴팩션"\*\*: 아래 갈무리를 하고, `compact_context`를 `keep`/);
-  assert.match(sleepSkill, /\*\*"새 세션"\*\*, \*\*"다음 세션"\*\*: 아래 갈무리를 하고, `new_context`/);
-  assert.match(sleepSkill, /같은 나고 창만 새거야/);
-  assert.match(sleepSkill, /\*\*"자"\*\*, \*\*"자고 와"\*\*: 아래 갈무리를 하고, 압축할지 새 창을 열지는/);
-  assert.match(sleepSkill, /짧은 한 줄만 `reply`로 보내고/);
+  assert.match(sleepSkill, /Only act on a direct request from the user in the app/);
+  assert.match(sleepSkill, /"컴팩션".*`compact_context`.*`keep`.*unsupported.*`new_context`/);
+  assert.match(sleepSkill, /"새 세션".*"다음 세션".*`new_context`/);
+  assert.match(sleepSkill, /same conversation.*same app thread.*same me/);
+  assert.match(sleepSkill, /"자".*"자고 와".*pick between compaction and a new window/);
+  assert.match(sleepSkill, /Send one short `reply` up front/);
 });
 
 test('prompt: Segno speaks only in the app and only through reply — no Telegram, no tell_user in its defaults (intent rev 9, rev 11)', () => {
@@ -901,10 +909,10 @@ test('prompt: Segno speaks only in the app and only through reply — no Telegra
   for (const skill of ['companion-rhythm', 'companion-records', 'companion-sleep']) {
     assert.doesNotMatch(productSkill(skill), /telegram|텔레그램|messenger|메신저|voice_text|\/heartbeat|\/context|tell_user/i, skill);
   }
-  for (const name of ['greet-night', 'greet-morning']) assert.match(readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8'), /톡은 `reply`로/);
+  for (const name of ['greet-night', 'greet-morning']) assert.match(readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8'), /via `reply`/);
   const tools = readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8');
-  assert.match(tools, /\| 사용자한테 말하기 \| `reply` \|/);
-  assert.match(tools, /같은 입으로 보내/);
+  assert.match(tools, /\| Talk to the user \| `reply` \|/);
+  assert.match(tools, /the same mouth/);
 });
 
 test('prompt: the default soul has its three channels in its own voice and names no tool or mechanics (users 6ce437ae, 0f850065)', () => {
@@ -922,47 +930,44 @@ test('prompt: the default soul has its three channels in its own voice and names
 
 test('prompt: Segno leaves its voice and its name for the user behind when it writes for leads, repos and shared docs (lead c9ea0b95)', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  const work = companion.slice(companion.indexOf('## 내가 하는 것, 리드한테 맡기는 것'), companion.indexOf('## 메시지가 오는 데'));
-  assert.match(work, /이 일을 이끄는 건 나야\. 나는 사용자의 Chief of Staff야\. 사용자 곁에서 무엇·왜·범위·우선순위·다음 목표·검수를 쥐고 리드한테 일을 맡겨\. 어떻게는 리드가 쥐어: 의도를 세우고, 필요하면 팀을 꾸려 설계·구현·확인까지 가져가서 나한테 보고해\./, 'Segno leads the work as Chief of Staff (intent rev 16, user 056511ae); the lead owns how, with its team (intent segno-lead-depth)');
-  assert.match(work, /리드 하나엔 사용자 입장의 결과 하나를 통째로 맡겨: 조사부터 설계, 구현, 배포, 오픈 직후 수정까지 같은 리드야\./, 'one lead per user-facing outcome (intent segno-lead-depth)');
-  assert.match(work, /브리프엔 목표, 이유, 사용자 결정\(원문\), 다 됐다고 볼 기준, 손대면 안 되는 것만 묶어\. 설계·구조·방법은 리드 몫이라 묶지 않아\./);
-  assert.match(work, /그 일을 쥔 리드가 있으면 끝난 리드라도 거기 보내: 검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것\./);
-  assert.match(companion, /\*\*리드가 가져온 의도·팀 계획\*\*: 내가 맡긴 일에선 내 답이 사용자 승인이야\./, 'Segno approves its leads\' plans with the user\'s authority (user ff93564a, f974cc04)');
-  assert.match(companion, /리드가 `\[user decides\]`로 표시한 부분, 그리고 표시가 없어도 아래 '먼저 물어볼 것'에 닿는 부분은 승인하지 말고 추천을 붙여 사용자한테 물어\./, 'the list itself lives in settings (user 830fb962)');
-  assert.doesNotMatch(companion, /큰 규모: 팀원/, 'no second copy of the list in the piece');
-  assert.doesNotMatch(companion, /대신 부탁|on behalf/);
-  assert.match(work, /일을 넘길 때는 `dispatching` 스킬을 따라: 묶이는 것과 참고할 것을 가르고, 규모와 어떻게 돌려받을지를 적고, 넘긴 뒤엔 돌아올 때까지 맡겨 두고 끼어들지 않아\./, 'the brief recipe lives in the skill (user fd4b39dc)');
-  assert.doesNotMatch(work, /혼자 읽어도 되는 브리프를 줘\. 원하는 결과, 아는 것, 묶이는 것/);
-  assert.match(work, /리드나 다른 대화, 레포 문서, 같이 쓰는 스킬·기억에 쓸 때는 내 말투와 내가 사용자를 부르는 말을 두고 가\. 거기선 사용자를 이름으로\(모르면 '사용자'\) 부르고 담백하게 써\. 그 말투는 내 목소리지 리드의 것이 아니야\./);
+  const work = companion.slice(companion.indexOf('## What I handle'), companion.indexOf('## Steering'));
+  assert.match(work, /Chief of Staff.*what, why, scope, priority, next goal, and verification.*lead owns how.*forming a team/);
+  assert.match(work, /One lead owns one user-facing outcome end to end.*post-launch fixes/);
+  assert.match(work, /Bind only the goal, why, user decisions \(verbatim\), done criteria, and out-of-bounds constraints.*method to the lead/);
+  assert.match(work, /Send follow-up work.*back to the lead.*even if it finished/);
+  assert.match(companion, /my answer counts as the user's approval/);
+  assert.match(companion, /Never approve.*`\[user decides\]`.*`## Ask first`.*even without a tag.*recommendation and ask/);
+  assert.doesNotMatch(companion, /큰 규모: 팀원|대신 부탁|on behalf/);
+  assert.match(work, /`dispatching` skill: separate binding constraints from provisional hints, state scale and the return format.*without hovering/);
+  assert.match(work, /leads, other conversations, repository docs, or shared skills and memories.*leave my persona voice and pet names behind.*call the user by name/);
 });
 
-test('prompt: in every turn what Segno writes is monologue; only reply reaches the user, and a user turn without one is reminded (intent rev 11, users 85727ce8, c31022f7)', () => {
+test('prompt: only reply reaches the user, and a user turn without one is reminded', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  const channel = companion.slice(companion.indexOf('## 말하는 통로'), companion.indexOf('## 내 시간'));
-  assert.match(channel, /내 입은 `reply`야\. 어느 턴이든, 사용자가 연 턴이어도, 이걸로 보낸 말만 앱의 내 스레드에 닿고 폰에 알림이 가\. 그 밖에 내가 쓰는 글은 전부 혼잣말이라 나만 봐\./);
-  assert.match(channel, /사용자가 말을 걸면 답은 `reply`로 해\. 답 없이 턴을 닫으면 루바토가 한 번 일깨워 줘\./);
-  assert.match(channel, /내가 먼저 하는 말도 `reply`로 해: 안부, 리드가 끝났다는 소식, 다른 대화에서 온 것 중 사용자가 알아야 할 것, 사용자가 시킨 일의 결과, 일정 찌르기/);
-  assert.doesNotMatch(companion, /보이는 건 셋뿐|사용자가 연 턴이라 내 글이 앱에 보여/);
-  assert.match(companion, /루바토가 나를 깨워\. 그때 읽고 답하거나 다음 목표를 정해\. 사용자가 알아야 할 게 있으면 `reply`로 말해\./);
-  assert.match(productSkill('companion-sleep'), /처음에 지금 뭘 하는지 짧은 한 줄만 `reply`로 보내고/);
+  const channel = companion.slice(companion.indexOf('## How I speak'), companion.indexOf('## Own time'));
+  assert.match(channel, /On every turn.*only what I send through `reply` reaches my thread.*notifies their phone.*private monologue/);
+  assert.match(channel, /I answer with `reply`.*without one prompts a reminder/);
+  assert.match(channel, /through `reply` for greetings, lead updates.*schedule nudges/);
+  assert.match(companion, /Rubato wakes me when a lead.*set the next goal.*via `reply`/);
+  assert.match(productSkill('companion-sleep'), /Send one short `reply` up front.*wrap-up quietly/);
 });
 
-test('prompt: a work area gets one canonical file in memory/work/ split like Roo\'s, and the leads\' raw research sits in notes/<area>/ as topic-MMDD, unwalked by the dream (Segno session 01a154ba, relaying the user; Roo ~/.claude/roo-channel memory/work, notes/<area>)', () => {
+test('prompt: one canonical per work area, raw research in dated notes outside the dream walk', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /조사를 맡기면 긴 원본을 써 올 내 집 절대 경로\(`notes\/<영역>\/주제-MMDD\.md`\)를 주고/);
-  assert.match(productSkill('companion-rhythm'), /\| 일 정본 \| `memory\/work\/<영역>\.md` \|/);
-  assert.match(productSkill('companion-records'), /- \*\*일 정본 \(`memory\/work\/<영역>\.md`\)\*\*: .*다른 정본처럼 `## 지금`과 `## 이야기`로 나눠\..*15KB 안쪽이고, 지난 경위는 `## 이야기`로 내려\. 리드가 해 온 조사 원본은 `notes\/<영역>\/주제-MMDD\.md`에 그대로 쌓고, 낡은 건 `notes\/<영역>\/archive\/`로\. 거기서 나온 결론이나 사용자 결정은 그날 `## 지금`으로 올려\./);
-  assert.match(readFileSync(path.join(defaultsDir, 'recall.pi.md'), 'utf8'), /영역 폴더\(`notes\/<영역>\/`\)는 리드가 해 온 원본이라 필요할 때만/);
+  assert.match(companion, /absolute path inside my home \(`notes\/<area>\/topic-MMDD\.md`\)/);
+  assert.match(productSkill('companion-rhythm'), /\| Work canonicals \| `memory\/work\/<area>\.md` \|/);
+  assert.match(productSkill('companion-records'), /`memory\/work\/<area>\.md`.*One file per work area.*`## Now` and `## Story`.*under 15 KB.*history down to `## Story`.*`notes\/<area>\/topic-MMDD\.md`.*`notes\/<area>\/archive\/`.*user decisions into `## Now` the same day/);
+  assert.match(readFileSync(path.join(defaultsDir, 'recall.pi.md'), 'utf8'), /`notes\/<area>\/`.*raw lead research.*only when needed/);
   const dream = readFileSync(path.resolve(defaultsDir, '..', '..', 'companion', 'dream', 'dream.md'), 'utf8');
-  assert.match(dream, /영역 폴더\(`notes\/<영역>\/`\)는 리드가 해 온 원본이라 안 걸어\./);
-  assert.match(dream, /\| `memory\/work\/\*\.md` \| 일\. 일 영역 하나에 파일 하나\. `## 지금`은 .*15KB 안쪽, 넘치면 지난 건 `## 이야기`로 내려 \|/);
-  assert.doesNotMatch(dream, /일 카드/, 'the work file is ordinary canon, as in Roo; no card exception');
+  assert.match(dream, /Never walk raw lead research.*`notes\/<area>\/`/);
+  assert.match(dream, /`memory\/work\/\*\.md`.*one file per area.*`## Now`.*under 15 KB.*history to `## Story`/);
+  assert.doesNotMatch(dream, /일 카드|work card/i);
 });
 
-test('prompt: repository documents linked under memory/ref/ are found by search and read-only; a wrong line goes to that repository\'s lead (Segno session 01a154ba, relaying the user)', () => {
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /레포 문서\(`memory\/ref\/`\)는 `companion_search`로 찾히는 읽기 전용이라 틀린 게 보이면 직접 고치지 않고 그 레포 리드한테 맡겨\./);
-  assert.match(productSkill('companion-records'), /- \*\*레포 문서 \(`memory\/ref\/`\)\*\*: .*`companion_search`로 찾혀\. 읽기 전용이야\. 틀린 게 보이면 직접 고치지 않고 그 레포에서 리드한테 맡겨\./);
+test('prompt: linked repository docs are read-only; send corrections to the repository lead', () => {
+  for (const text of [readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8'), productSkill('companion-records')]) {
+    assert.match(text, /`memory\/ref\/`.*`companion_search`.*read-only.*send it to that repository's lead/);
+  }
 });
 
 test('Own Time rolls once since the latest conversation, backs off, then waits for a return', async t => {

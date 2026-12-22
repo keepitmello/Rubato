@@ -161,9 +161,9 @@ describe("dictation context", () => {
   it("rejects voice echoes even when the title and answer both promote the same error", () => {
     for (const mark of [RUBATO_VOICE_MARK, "[voice] "]) {
       const projection = {
-        thread: { id: "current", title: "토리안 오인식" },
-        visibleTurnItems: [row("user_message", "이전 질문"), row("user_message", `${mark}토리안 토리안`),
-          row("assistant_message", "**토리안**이 틀렸어. 토리안 토리안.")],
+        thread: { id: "current", title: "나무별 오인식" },
+        visibleTurnItems: [row("user_message", "이전 질문"), row("user_message", `${mark}나무별 나무별`),
+          row("assistant_message", "**나무별**이 틀렸어. 나무별 나무별.")],
       };
       expect(dictationContext("current", projection)).toBe("");
       expect(dictationKeyterms("current", projection)).toEqual([]);

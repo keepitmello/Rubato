@@ -224,8 +224,8 @@ test('tool results need their own matching successful call, not a forged name or
   assert.deepEqual(stepRun(run, failedResult), []);
   // External reply targets never mirror into the paired user's direct Telegram chat.
   const extCall = { type: 'message', id: 'ext-call', message: { role: 'assistant', stopReason: 'toolUse',
-    content: [{ type: 'toolCall', id: 'ext-1', name: REPLY_TOOL, arguments: { to: 'lbt-work', text: '수찬아 이거 봐줘' } }] } };
-  const extResult = toolEntry('ext-res', REPLY_TOOL, 'Sent to LBT 업무방(세뇨).', { callId: 'ext-1' });
+    content: [{ type: 'toolCall', id: 'ext-1', name: REPLY_TOOL, arguments: { to: 'team-work', text: '도윤아 이거 봐줘' } }] } };
+  const extResult = toolEntry('ext-res', REPLY_TOOL, 'Sent to API 업무방(세뇨).', { callId: 'ext-1' });
   stepRun(run, extCall);
   assert.deepEqual(stepRun(run, extResult), []);
 });

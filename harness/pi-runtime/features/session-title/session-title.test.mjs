@@ -116,7 +116,7 @@ test("installSessionTitle paints an ASCII tab on session_start", () => {
   pi.handlers.session_start(
     { reason: "new" },
     {
-      cwd: "/Users/wy/Github-repos/agent-taskforce",
+      cwd: "/Users/example/projects/agent-taskforce",
       ui: { setTitle: (title) => titles.push(title) },
       sessionManager: { getEntries: () => [] },
     },

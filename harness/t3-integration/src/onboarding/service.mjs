@@ -2,8 +2,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createAuthService } from '../auth/service.mjs';
 import { createBrowserAgentService } from '../browser-agent/service.mjs';
@@ -11,8 +12,9 @@ import { createCompanionService } from '../companion/service.mjs';
 import { companionEnv, DEFAULT_COMPANION_ID } from '../../../companion/registry.mjs';
 import { defaultBackendForPlatform } from '../../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { readDisabledProviders } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
-import { resolveAgyTarget } from '../../../pi-runtime/features/media-tools/src/model-core/agy-acp-run.mjs';
-import { applyBrowserSoul, installAside, installFfmpeg, probeAside, probeBrowserSoul, probeComputerUse, probeFfmpeg, setupComputerUse } from './installers.mjs';
+import { accountHome } from '../../../companion/home.mjs';
+import { agySignedIn } from '../../../companion/providers.mjs';
+import { applyBrowserSoul, installAside, installFfmpeg, installGit, probeGit, probeAside, probeBrowserSoul, probeComputerUse, probeFfmpeg, setupComputerUse } from './installers.mjs';
 import { auxiliaryStatus, configureAuxiliary, smokeAuxiliary } from './auxiliary.mjs';
 import { createImports } from './imports.mjs';
 import { phoneStatus, setupPhone } from './phone.mjs';
@@ -60,22 +62,6 @@ const phoneChoices = new Set(['skip', 'android', 'ios']);
 const failed = error => ({ done: false, error: error instanceof Error ? error.message : String(error) });
 const probe = fn => Promise.resolve().then(fn).catch(failed);
 
-// T3 signs in to ACP separately from Rubato auth. A configured (but signed-out)
-// instance alone is not enough. Only test for presence; never read the OAuth file.
-function agySignedIn({ env, platform }) {
-  try {
-    const { binaryPath, isolated, profileArgs } = resolveAgyTarget('agy/main/check', env, platform);
-    if (!existsSync(binaryPath)) return false;
-    const home = env.HOME || env.USERPROFILE || homedir();
-    const profile = isolated ? path.join(profileArgs[1], 'antigravity-acp') : path.join(home, '.gemini', 'antigravity-cli');
-    if (existsSync(path.join(profile, 'antigravity-oauth-token'))) return true;
-    if (isolated) return false;
-    // Some local CLI installations store sign-in in the OS keychain.
-    const recent = JSON.parse(readFileSync(path.join(home, '.rubato', 'agy-usage.json'), 'utf8'));
-    return !recent.unavailable && Array.isArray(recent.windows) && Date.now() - Date.parse(recent.checkedAt) < 300_000;
-  } catch { return false; }
-}
-
 export function createOnboardingService(options = {}) {
   const { platform = process.platform, env = process.env, harnessDir = HARNESS_DIR } = options;
   const defaultBrowserBackend = defaultBackendForPlatform(platform);
@@ -92,7 +78,7 @@ export function createOnboardingService(options = {}) {
   const readAuxiliary = options.auxiliaryStatus ?? auxiliaryStatus;
   const readPhone = options.phoneStatus ?? phoneStatus;
   const runInstallEgo = options.installEgo ?? launchEgoInstaller;
-  const home = env.RUBATO_HOME || path.join(env.HOME || env.USERPROFILE || homedir(), '.rubato');
+  const home = env.RUBATO_HOME || path.join(accountHome(env, platform), '.rubato');
   const decision = path.join(home, 'onboarding.json');
   const imports = createImports(context, options, modelsStatus, OnboardingError);
   let job = null;
@@ -137,7 +123,7 @@ export function createOnboardingService(options = {}) {
 
   async function modelsStatus() {
     const state = await probe(readAuth);
-    const disabled = readDisabledProviders(env);
+    const disabled = readDisabledProviders({ ...env, HOME: accountHome(env, platform) });
     const ids = new Set((state.providers ?? []).filter(p => p?.state === 'connected' && !p.disabled)
       .map(p => p.id ?? p.name).filter(id => id && !disabled.has(id)));
     if (!disabled.has('agy') && (options.agySignedIn ?? agySignedIn)(context)) ids.add('agy');
@@ -162,21 +148,41 @@ export function createOnboardingService(options = {}) {
     const preserved = !enabled && Boolean(state.sessionId || (state.home && existsSync(path.join(state.home, 'settings.json'))));
     // Enabling only asks the engine to open the room. Until it has a session and a
     // provider, setup must not report a working companion.
-    return { done: preserved || (enabled && models.done && Boolean(state.sessionId)), enabled, preserved };
+    const sessionReady = enabled && models.done && Boolean(state.sessionId);
+    return { done: preserved || sessionReady, enabled, preserved, sessionReady };
+  }
+
+  async function ensureCompanion(models, explicit = false) {
+    let current = await companionStatus(models);
+    if (!current.enabled && (explicit || !current.preserved)) {
+      await turnOnCompanion();
+      current = await companionStatus(models);
+    }
+    // Allow two resident registry polls (3s each) plus session creation. Never
+    // reapply the switch: a user may turn it off while the room is opening.
+    const deadline = Date.now() + (options.companionWaitMs ?? 8_000);
+    while (current.enabled && !current.sessionReady) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await delay(Math.min(250, remaining));
+      current = await companionStatus(models);
+    }
+    return current;
   }
 
   async function buildStatus(phone = phoneChoice()) {
     const auth = modelsStatus();
-    const [models, browser, computerUse, segno, auxiliary, mobile] = await Promise.all([
+    const [models, browser, computerUse, segno, auxiliary, mobile, git] = await Promise.all([
       auth, probe(browserStatus), probe(() => checkCua(context)), probe(async () => companionStatus(await auth)),
       probe(async () => auxiliaryStep({ ...context, connectedProviders: (await auth).connectedProviders })),
       phone && phone !== 'skip' ? probe(() => readPhone({ ...context, phone })) : phoneStatus({ phone }),
+      probe(() => (options.probeGit ?? probeGit)(context)),
     ]);
     const steps = { models, browser: { backend: defaultBrowserBackend, installed: { aside: false, ego: false }, ...browser },
       computerUse, segno, auxiliary, phone: { phone, ...mobile } };
     const totalCount = Object.keys(steps).length;
     const completedCount = Object.values(steps).filter(s => s.done).length;
-    return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, job };
+    return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, git, job };
   }
 
   async function configureBrowser(asideOnly = false) {
@@ -200,11 +206,7 @@ export function createOnboardingService(options = {}) {
     const work = {
       computerUse: () => (options.setupComputerUse ?? setupComputerUse)(context),
       browser: configureBrowser,
-      segno: async () => {
-        const current = await companionStatus(steps.models);
-        if (!current.enabled && !current.preserved) await turnOnCompanion();
-        return companionStatus(steps.models);
-      },
+      segno: () => ensureCompanion(steps.models),
       auxiliary: async () => {
         const configured = await (options.configureAuxiliary ?? configureAuxiliary)(ctx);
         return configured.done ? smoke(ctx) : configured;
@@ -248,6 +250,7 @@ export function createOnboardingService(options = {}) {
       if (action === 'start') { start(input); return { job }; }
       if (action === 'setup') { await start(input); return buildStatus(); }
       if (action === 'install-aside') return configureBrowser(true);
+      if (action === 'install-git') return (options.installGit ?? installGit)(context);
       if (action === 'probe-ffmpeg') return (options.probeFfmpeg ?? probeFfmpeg)(context);
       if (action === 'install-ffmpeg') return (options.installFfmpeg ?? installFfmpeg)(context);
       if (action === 'setup-computer-use') return (options.setupComputerUse ?? setupComputerUse)(context);
@@ -272,8 +275,9 @@ export function createOnboardingService(options = {}) {
         return { ...result, status: await buildStatus() };
       }
       if (action === 'enable-segno') {
-        if (!(await modelsStatus()).done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
-        await turnOnCompanion();
+        const models = await modelsStatus();
+        if (!models.done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
+        await ensureCompanion(models, true);
         return buildStatus();
       }
       throw new OnboardingError('unknown-action', 'Unknown onboarding action: ' + action, 404);

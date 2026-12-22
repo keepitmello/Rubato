@@ -1,17 +1,5 @@
-// Original lines attached to an incoming message that talks about money, people or who did what, so the
-// companion answers from the room's own words and not from a summary or a memory of them.
-//
-// - Off unless RUBATO_COMPANION_SOURCE_CLUES=1: the first run attached lines from unrelated rooms
-//   (a meeting transcript, another vendor's DB talk), and the user turned it off until that is fixed.
-// - Only Segno's session (the default companion) and only two kinds of incoming words: the user's own
-//   app message and the "원문:" lines of an inbox wake. Other conversations, heartbeats and notices get nothing.
-// - A message that carries no money, no known account holder and no "who did it" gets nothing.
-// - The search reads the local Telegram store (the one `tg recall` reads) directly, over the last 30 days,
-//   and scores each message by the amounts and rare words it shares with the incoming one. At most five
-//   lines come back; with nothing worth showing, nothing is attached, and not a "found nothing" note either.
-// - The same original is not shown twice within 30 minutes, so a topic that goes on gets its lines once.
-// - Nothing is blocked and nothing is written into the transcript: the lines ride along in the context
-//   the model reads, after the message they belong to, and stay there for the rest of the session.
+// Opt-in context for Segno: match incoming app or inbox questions against recent local
+// Telegram originals. Suppress repeats and keep the clues out of the transcript.
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -24,17 +12,10 @@ const TOPIC_MS = 20 * 60_000;
 const BUDGET_MS = 1000;
 const MEMO_LIMIT = 200;
 
-const MONEY_WORDS = /출금|입금|동결|잔액|잔고|수수료|송금|이체|정산|환전|충전|계좌|통장|결제앱|은행앱|카페|토스|핑|통협|묶[인여이]|빼[둔둠놓]|돈|금액|얼마/u;
-const WHO_DID = /누가|누구|(?:이|가|은|는)\s*(?:한|했|시킨|시켰|뺀|뺐|보낸|보냈|넣은|넣었|옮긴|옮겼)|한\s*(?:게|거|건|것)\s*아니|업체가|계정주|실장이/u;
-const BANKS = "은행앱|카카오뱅크|결제앱|카페|토스|기업|우리|대구|농협|국민|신한|하나|새마을|부산|경남|광주|전북|제주|수협|우체국|케이뱅크|SC";
-const HOLDER = new RegExp(`(?<![가-힣])([가-힣]{3})\\s*(?:${BANKS})(?![가-힣])`, "gu");
+const WHO_DID = /누가|누구|(?:이|가|은|는)\s*(?:한|했|보낸|보냈|옮긴|옮겼)|\bwho\b/iu;
 const JOSA = /(?:에서는|에서|으로는|으로|이라고|라고|이랑|한테|에게|까지|부터|처럼|보다|이나|이가|입니다|인데|이고|이야|이지|인가|이다|은|는|이|가|을|를|의|에|도|로|과|와|만|랑|야)$/u;
-// A row that shares only everyday words with the message is chatter; it has to share one of these, an amount,
-// or an adjacent pair before it counts.
-const ANCHOR = new RegExp(`${BANKS}|계정주|중개처|실장|업체`, "u");
-const ALIASES = Object.freeze({ 카페: ["결제앱"], 결제앱: ["카페"], 은행앱: ["카카오뱅크"], 카카오뱅크: ["은행앱"] });
 
-/** The size of an amount word: 400만 → 4,000,000. Plain numbers must carry a comma, a unit or five digits. */
+/** The size of an amount word: 25만 → 250,000. Plain numbers must carry a comma, a unit or five digits. */
 export function amountsOf(text) {
   const out = [];
   const body = String(text);
@@ -54,7 +35,7 @@ export function amountsOf(text) {
 }
 
 const compact = (text) => String(text).replace(/\s+/g, "");
-/** The word and what is left when a particle is cut: 결제앱가 → 결제앱가, 결제앱, 카카오페 (a final 이 may belong to the word). */
+// Keep both cuts when a particle may also be the word's last syllable.
 const stems = (word) => {
   const out = new Set([word]);
   const long = word.replace(JOSA, "");
@@ -74,21 +55,15 @@ export function wordsOf(text) {
     for (const variant of stems(word)) {
       if (variant.length < 2) continue;
       words.add(variant);
-      for (const alias of ALIASES[variant] ?? []) words.add(alias);
     }
     const next = raw[i + 1];
-    // "장 업체가" is looked up as 중개처: a one-letter word only means something beside its neighbour.
-    if (next && /^(?:업체|주|링)/u.test(next)) pairs.add(stem(word + next));
+    if (word.length >= 2 && next?.length >= 2) pairs.add(stem(word + next));
   });
   return { words: [...words], pairs: [...pairs] };
 }
 
-/** Whether the message is about money, a known account holder or who did what. */
-export function needsSource(text, holders = new Set()) {
-  const body = String(text);
-  if (amountsOf(body).length || MONEY_WORDS.test(body) || WHO_DID.test(body)) return true;
-  for (const name of holders) if (body.includes(name)) return true;
-  return false;
+export function needsSource(text) {
+  return amountsOf(text).length > 0 || WHO_DID.test(text);
 }
 
 const kst = (seconds) => {
@@ -113,11 +88,11 @@ function bestLine(text, cues) {
 
 /**
  * The rows of `pool` that share the most with the incoming words, best first. An amount counts when it is the
- * same or within 2% of one in the message (400만 and 4,051,000 meet). A word weighs by how rare it is in the pool;
- * a word in more than 4% of the pool weighs nothing. A row needs an amount, a pair, an account or vendor word, or a
- * known account holder. Rows that repeat what a better row already says (same amounts, same sender) are skipped.
+ * same or within 2% of one in the message (25만 and 251,000 meet). A word weighs by how rare it is in the pool;
+ * a word in more than 4% of the pool weighs nothing. Require an amount, an adjacent pair, or two
+ * distinct rare words from the current message. Rows that repeat what a better row already says (same amounts, same sender) are skipped.
  */
-export function rankPool(pool, cues, { limit = CLUE_LIMIT, holders = new Set(), skip = () => false } = {}) {
+export function rankPool(pool, cues, { limit = CLUE_LIMIT, skip = () => false } = {}) {
   const flats = pool.map((row) => compact(row.text));
   const size = pool.length || 1;
   const weigh = (needle) => {
@@ -133,22 +108,14 @@ export function rankPool(pool, cues, { limit = CLUE_LIMIT, holders = new Set(), 
     let score = 0;
     let anchored = false;
     let amountHit = false;
-    for (const a of cues.amounts) if (values.some((v) => near(v, a))) { anchored = amountHit = true; score += 4; }
+    for (const a of cues.amounts) if (values.some((v) => near(v, a))) { anchored = amountHit = true; score += 5.5; }
     for (const [pair, weight] of pairWeight) if (weight && flat.includes(pair)) { anchored = true; score += 2 + weight; }
     const hit = cues.words.filter((word) => wordWeight.get(word) && flat.includes(word));
     const distinct = hit.filter((word) => !hit.some((other) => other !== word && other.includes(word)));
-    for (const word of hit) {
-      // 카카오페 inside 결제앱: only the longer word counts.
-      if (hit.some((other) => other !== word && other.includes(word))) continue;
-      const weight = wordWeight.get(word);
-      score += weight * (cues.topic?.has(word) ? 0.5 : 1);
-      if (!cues.topic?.has(word) && (ANCHOR.test(word) || holders.has(word))) anchored = true;
-    }
-    // Asked about an amount, a row without it needs two different words to count.
-    if (cues.amounts.length && !amountHit && distinct.length < 2) return;
-    // A statement of money (an amount, an account holder) beats a question about it.
-    if (values.length || amountsOf(row.text).length) score += 1.5;
-    if ([...holders].some((name) => row.text.includes(name))) score += 1;
+    const current = distinct.filter((word) => !cues.topic?.has(word));
+    if (current.length >= 2) anchored = true;
+    if (cues.amounts.length && !amountHit && current.length < 2) return;
+    for (const word of distinct) score += wordWeight.get(word) * (cues.topic?.has(word) ? 0.5 : 1);
     if (/[?？]\s*$|(?:까요|나요|ㄹ까|세요)\s*$/u.test(row.text.trim())) score -= 2;
     if (row.text.length > 400) score -= 1.5;
     if (anchored && score >= 4) scored.push({ row, score });
@@ -212,27 +179,21 @@ export function installSourceClues(pi, { env = process.env, now = Date.now, open
   const memo = new Map();
   const seen = new Map();
   let topic = { at: 0, words: new Set() };
-  let holders = { at: 0, names: new Set() };
 
   async function find(words) {
+    if (!needsSource(words)) return "";
     const started = now();
     let db;
     try { db = await open(tgDbPath(env)); } catch { return ""; }
     try {
       const since = Math.floor(now() / 1000) - WINDOW_DAYS * 86400;
       const pool = db.prepare("select chat_id, msg_id, date, out, sender_name, text from messages where date >= ? and deleted_at is null and text <> ''").all(since);
-      if (now() - holders.at > 10 * 60_000) {
-        const names = new Set();
-        for (const row of pool) for (const match of row.text.matchAll(HOLDER)) names.add(match[1]);
-        holders = { at: now(), names };
-      }
-      if (!needsSource(words, holders.names)) return "";
       const { words: terms, pairs } = wordsOf(words);
       const cues = { amounts: amountsOf(words), words: [...terms], pairs, topic: new Set() };
       if (now() - topic.at <= TOPIC_MS) for (const word of topic.words) if (!terms.includes(word) && !pairs.includes(word)) { cues.words.push(word); cues.topic.add(word); }
       topic = { at: now(), words: new Set([...terms, ...pairs]) };
       for (const [id, at] of seen) if (now() - at > SEEN_MS) seen.delete(id);
-      const rows = rankPool(pool, cues, { holders: holders.names, skip: (row) => seen.has(`${row.chat_id}:${row.msg_id}`) });
+      const rows = rankPool(pool, cues, { skip: (row) => seen.has(`${row.chat_id}:${row.msg_id}`) });
       if (!rows.length || now() - started > BUDGET_MS) return "";
       for (const row of rows) seen.set(`${row.chat_id}:${row.msg_id}`, now());
       return clueText(rows, cues);

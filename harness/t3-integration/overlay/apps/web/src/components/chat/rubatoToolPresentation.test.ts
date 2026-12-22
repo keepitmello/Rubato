@@ -263,10 +263,10 @@ describe("rubatoToolPresentation", () => {
       verb: "기억 검색",
       primary: "Seno setup",
     });
-    expect(formatCompanionToolDisplay("read", "companion/notes/lbt-request-replay/REPORT.md")).toEqual({
+    expect(formatCompanionToolDisplay("read", "companion/notes/project-request-replay/REPORT.md")).toEqual({
       verb: "읽기",
       primary: "REPORT.md",
-      secondary: "companion/notes/lbt-request-replay",
+      secondary: "companion/notes/project-request-replay",
     });
     expect(formatCompanionToolDisplay("Run mcp_rubato-tools_memory_search", "Seno setup")).toEqual({
       verb: "기억 검색",

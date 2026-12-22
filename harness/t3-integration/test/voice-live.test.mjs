@@ -20,7 +20,7 @@ const okSecret = (seen) => async (url, options) => {
 test('the Mac asks OpenAI for a short-lived transcription key and hands back only that key', async () => {
   const seen = [];
   const minted = await mintLiveTranscription({ apiKey: 'sk-real', fetchImpl: okSecret(seen), languages: ['ko', 'en'],
-    hints: ['Rubato', '루바토', 'BrokerDemo'] });
+    hints: ['Rubato', '루바토', 'ORBITAL'] });
   assert.deepEqual(minted, {
     clientSecret: 'ek_test', expiresAt: 1_795_000_000_000, model: LIVE_TRANSCRIPTION_MODEL, callsUrl: LIVE_CALLS_URL,
   });
@@ -37,7 +37,7 @@ test('the Mac asks OpenAI for a short-lived transcription key and hands back onl
   // Low delay gives mixed Korean/English speech a bit more audio context than minimal (live.mjs).
   assert.equal(transcription.delay, LIVE_TRANSCRIPTION_DELAY);
   assert.equal(LIVE_TRANSCRIPTION_DELAY, 'low');
-  assert.deepEqual(transcription.keywords, ['Rubato', '루바토', 'BrokerDemo']);
+  assert.deepEqual(transcription.keywords, ['Rubato', '루바토', 'ORBITAL']);
   // A live-only model takes no server turn detection; it streams words as they are heard.
   assert.equal(body.session.audio.input.turn_detection, undefined);
   // Avoid server-side noise reduction on top of microphone audio; it clips Korean consonants.

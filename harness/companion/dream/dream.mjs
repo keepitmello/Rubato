@@ -9,7 +9,7 @@
 //   <home>/memory/to-ask.md                   what to ask the user (Roo inbox/pending-confirmations.md)
 //   <home>/memory/weekly/YYYY-WNN.md          the Sunday look back
 //   <home>/memory/MEMORY.md                   the resident memory piece, read into Segno's prompt
-//   <home>/notes/held.md                      what the user handed over (Roo notes/사용자-챙길거.md)
+//   <home>/notes/held.md                      what the user handed over
 //   <home>/dream/                             this file's own state, lock, runs and log; not tracked
 //
 // Nothing here reaches Segno's conversation (intent companion-segno, user item bfe3d27d): the dream is
@@ -27,7 +27,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { defaultDreamModels } from '../providers.mjs';
 import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveStandaloneNodeForChild } from '../../rubato-pi/src/select-node.mjs';
 import { StringDecoder } from 'node:string_decoder';
@@ -37,7 +37,7 @@ import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
-import { REPLY_TOOL, SAY_TOOL, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
+import { REPLY_TOOL, SAY_TOOL, accountHome, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { recordComponentHealth } from '../health.mjs';
 import { resolveMsearchExec } from '../../msearch/msearch.mjs';
 import { requestSharedMemory, shareRoute } from '../../msearch/src/authority.mjs';
@@ -117,19 +117,9 @@ export function weeklySearchCheck(home, search, env = process.env) {
 /** Roo's dream runs at 04:07 (launchd com.roo.cron.memory); Segno's starts at or after it, once a day. */
 export const DREAM_AT = Object.freeze({ hour: 4, minute: 7 });
 /**
- * The model the dream runs on, in fallback order. Roo dreams on Opus with high thinking
- * (agents-src/memory-maintainer.md frontmatter), the same body it is awake in; Segno is awake on
- * anthropic/claude-opus-5-5 too. Sonnet catches a night Opus is out.
- */
-export const DREAM_MODELS = Object.freeze([
-  Object.freeze({ model: 'anthropic/claude-opus-5-5', thinking: 'high' }),
-  Object.freeze({ model: 'anthropic/claude-sonnet-5-5', thinking: 'high' }),
-]);
-
-/**
  * The models a companion dream runs on: the dream ladder the user set (`memory.dream.models` in
  * ~/.rubato/rubato.jsonc, which Settings › Memory writes; the file's `[senpi]` section wins, as it does
- * for the engine's own dream), else DREAM_MODELS. `config` is that file as written, so the schema's
+ * for the engine's own dream), else no override. `config` is that file as written, so the schema's
  * default ladder never stands in for the user's choice; `ladder` turns entries into rungs
  * (packages/rubato-runtime src/dream/ladder.ts dreamLadder); a reasoning level outside `levels`
  * (config-core REASONING_LEVELS) leaves the rung on the model's own level.
@@ -139,8 +129,7 @@ export function companionDreamModels(config, ladder, levels = []) {
   const entries = (Array.isArray(models) ? models : [])
     .filter((entry) => typeof entry === 'string' || typeof entry?.model === 'string')
     .map((entry) => (typeof entry === 'string' || levels.includes(entry.reasoning) ? entry : { model: entry.model }));
-  const rungs = entries.length ? ladder(entries) : [];
-  return rungs.length ? rungs : DREAM_MODELS;
+  return entries.length ? ladder(entries) : [];
 }
 /**
  * How often each part of the dream comes due (Roo maintainer_preflight.py): a little under 24, 48 and
@@ -201,14 +190,10 @@ const INSTRUCTIONS = path.join(import.meta.dirname, 'dream.md');
 export const WRITABLE = (rel) => rel.startsWith('memory/') || rel.startsWith('notes/');
 /** The resident memory piece and Roo's guard over it (scripts/memory-core-guard.py). */
 const RESIDENT = 'memory/MEMORY.md';
-const PROTECTED_SECTION = '잊으면 안 되는 말들';
+const PROTECTED_SECTIONS = new Set(['Words to remember', '잊으면 안 되는 말들']);
 const QUOTE = /"[^"\n]+"|“[^”\n]+”/g;
-/**
- * Roo's ratchet: MEMORY.md may not grow past its smallest committed size plus 200 characters, from
- * the first dream on (the user chose Roo's rule over free growth for a young piece, item 279ef49b).
- * Roo's 5,000-character target is a warning only, as in Roo.
- */
-export const MEMORY_GUARD = Object.freeze({ toleranceChars: 200, targetChars: 5_000 });
+/** Count Unicode code points, including newlines, independent of any earlier size. */
+export const MEMORY_GUARD = Object.freeze({ targetChars: 5_000 });
 const DATE_FILE = /^(\d{4}-\d{2}-\d{2})\.md$/;
 /**
  * On macOS and Linux the engine may run from launchd or a service manager with a bare PATH; the
@@ -361,7 +346,7 @@ export function planDream({ at, state = {}, env = process.env, manual = false })
 
 function agentDirOf(env) {
   const pinned = env.RUBATO_PI_CODING_AGENT_DIR;
-  return pinned && pinned.trim() ? pinned : path.join(env.HOME || homedir(), '.rubato-pi', 'agent');
+  return pinned && pinned.trim() ? pinned : path.join(accountHome(env), '.rubato-pi', 'agent');
 }
 
 const real = (file) => { try { return realpathSync(file); } catch { return path.resolve(file); } };
@@ -623,7 +608,7 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
     if (found.length >= 30) break;
   }
   if (!found.length) return 0;
-  const home = env.HOME || env.USERPROFILE || homedir();
+  const home = accountHome(env);
   const root = env.RUBATO_MEMORY_HOME?.trim() ? path.resolve(home, env.RUBATO_MEMORY_HOME) : path.join(home, '.rubato', 'memory');
   if (shareRoute(root, root)?.mode === 'client') {
     // Only vocabulary leaves the companion. Not the quote from its conversation,
@@ -706,7 +691,7 @@ export function snapshot(root, env = process.env) {
       else if (entry.isFile() && isText(full)) out.set(path.relative(root, full).split(path.sep).join('/'), readFileSync(full));
     }
   };
-  const resident = path.relative(segnoPaths(env).home, memoryPiecePath(env));
+  const resident = path.relative(segnoPaths(env).home, memoryPiecePath(env)).split(path.sep).join('/');
   const parts = [...COPIED, resident, ...JSON.parse(env.RUBATO_COMPANION_DREAM_READ_PATHS || '[]'),
     ...JSON.parse(env.RUBATO_COMPANION_DREAM_WRITE_PATHS || '[]')];
   for (const part of new Set(parts)) {
@@ -782,31 +767,28 @@ export function bringHome({ home, base, dreamed, scratch, guard = () => undefine
   return { applied, refused, conflicts, guarded };
 }
 
-/** Quotes in MEMORY.md's `## 잊으면 안 되는 말들`, with how many times each appears. */
+/** Protect both the shipped heading and older homes, even during a partial migration. */
 function protectedQuotes(text) {
-  const lines = text.split('\n');
-  const start = lines.findIndex((line) => /^##\s+/.test(line) && line.replace(/^##\s+/, '').trim() === PROTECTED_SECTION);
-  if (start < 0) return new Map();
-  const end = lines.findIndex((line, index) => index > start && /^##\s+/.test(line));
   const counts = new Map();
-  for (const quote of lines.slice(start + 1, end < 0 ? undefined : end).join('\n').match(QUOTE) ?? []) counts.set(quote, (counts.get(quote) ?? 0) + 1);
+  let protect = false;
+  for (const line of text.split('\n')) {
+    if (/^##\s+/.test(line)) protect = PROTECTED_SECTIONS.has(line.slice(2).trim());
+    else if (protect) for (const quote of line.match(QUOTE) ?? []) counts.set(quote, (counts.get(quote) ?? 0) + 1);
+  }
   return counts;
 }
 
-/**
- * Roo's memory-core-guard over the resident piece: no quote in `## 잊으면 안 되는 말들` may go, and
- * the piece may not grow past its ratchet (MEMORY_GUARD). Returns why it refuses, or undefined.
- */
-export function guardResidentMemory(before, after, baselineChars) {
+/** Refuse deletion, lost quotes, or a change that does not fit the resident budget. */
+export function guardResidentMemory(before, after) {
   if (after === undefined) return { reason: 'MEMORY.md would be deleted' };
   const beforeText = before?.toString('utf8') ?? '';
   const afterText = after.toString('utf8');
   const kept = protectedQuotes(afterText);
   const missing = [...protectedQuotes(beforeText)].filter(([quote, count]) => (kept.get(quote) ?? 0) < count).map(([quote]) => quote);
-  const { allowedMaxChars } = residentGuardPlan(beforeText, baselineChars);
+  const allowedMaxChars = MEMORY_GUARD.targetChars;
   const afterChars = [...afterText].length;
   if (missing.length) return { reason: 'protected quote missing', missing };
-  if (afterChars > allowedMaxChars) return { reason: 'MEMORY.md grew past its ratchet', afterChars, allowedMaxChars };
+  if (afterChars > allowedMaxChars) return { reason: `MEMORY.md exceeds its ${allowedMaxChars.toLocaleString('en-US')}-character budget`, afterChars, allowedMaxChars };
   return undefined;
 }
 
@@ -939,11 +921,13 @@ export function recoverCrashedDreams({ env = process.env, now = Date.now } = {})
   return recovered;
 }
 
+export const DREAM_MESSAGE = 'Open the plan in DREAM_RUN_DIR/plan.json and carry out tonight’s dream.';
+
 /** The child's argv: a print-mode engine run with file tools only and no extensions (Rubato's dream childArgs). */
 export function childArgs(launch, { promptPath, sessionDir, rung, launchModel = (model) => model }) {
   return [...launch.prefixArgs, '-p', '--system-prompt', promptPath, '--tools', 'read,bash,edit,write', '--no-extensions',
     '--no-skills', '--no-prompt-templates', '--no-context-files', '--session-dir', sessionDir, '--model', launchModel(rung.model),
-    ...(rung.thinking ? ['--thinking', rung.thinking] : []), '꿈을 꿀 시간이야. 계획부터 열어.'];
+    ...(rung.thinking ? ['--thinking', rung.thinking] : []), DREAM_MESSAGE];
 }
 
 /** Runs the child with its output in a log; resolves to its exit code (null when it was stopped). */
@@ -1013,7 +997,7 @@ async function runWorkerTask({ mode, req, runDir, env, spawnWorker, timeoutMs })
  * run's time (the conversation to the newest moment it read), a skipped or failed part keeps its old
  * mark so the next dream reads the same ground again.
  */
-export async function runCompanionDream({ env = process.env, launch, spawnChild = spawnLogged, models = DREAM_MODELS,
+export async function runCompanionDream({ env = process.env, launch, spawnChild = spawnLogged, models = defaultDreamModels(env),
   now = Date.now, manual = false, launchModel, childEnv = (value) => value, timeoutMs = CHILD_TIMEOUT_MS,
   workerTimeoutMs = WORKER_CHILD_TIMEOUT_MS, spawnWorker = spawnWorkerChild, runAgyChild, onPhase,
   defaultsDir = companionDefaultsDir(env), sessionFiles = () => segnoSessionFiles(env), reindex, search } = {}) {
@@ -1100,10 +1084,10 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     plan.dated = hasDatedItems(home, env);
     plan.recall = recallCandidates(env, at);
     const countNodeBin = await resolveStandaloneNodeForChild(env).catch(() => null);
-    plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), readDreamState(env).memoryGuard?.baselineChars, resident, { nodeBin: countNodeBin });
+    plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), resident, { nodeBin: countNodeBin });
     // Roo dreams every night. Segno's skips a night only when there is nothing to do at all: no new
     // record or talk, no Sunday, no sweep due, nothing dated that may have passed, no mail or calendar.
-    const nothingToDo = !manual && plan.raw.daily.length === 0 && plan.raw.diary.length === 0 && !plan.transcript && !plan.sunday
+    const nothingToDo = !manual && !plan.memoryGuard.overTarget && plan.raw.daily.length === 0 && plan.raw.diary.length === 0 && !plan.transcript && !plan.sunday
       && !(plan.blocks.cleanup.due && (plan.cleanup.newRange.length > 0 || plan.cleanup.backlog.length > 0))
       && !plan.dated && !plan.checks.mail && !plan.checks.calendar;
     if (nothingToDo) {
@@ -1119,9 +1103,9 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // a supervised child process so the 512MB resident worker thread stays thin.
     const workHome = path.join(runDir, 'home');
     const baseDir = path.join(runDir, 'snapshot-base');
-    const snapped = await runWorkerTask({
+    await runWorkerTask({
       mode: 'snapshot',
-      req: { env, home, workHome, baseDir, resident },
+      req: { env, home, workHome, baseDir },
       runDir,
       env,
       spawnWorker,
@@ -1139,7 +1123,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
           model: rung.model,
           thinking: rung.thinking,
           systemPrompt: readFileSync(promptPath, 'utf8'),
-          message: '꿈을 꿀 시간이야. 계획부터 열어.',
+          message: DREAM_MESSAGE,
           cwd: workHome,
           env: childEnv(env),
           extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },
@@ -1176,16 +1160,15 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       rmSync(path.join(outDir, 'result.json'), { force: true });
     }
     if (!ok) {
-      record = { ...base, status: 'failed', reason: 'every model failed; see child-*.log', attempts };
+      record = { ...base, status: 'failed', reason: models.length ? 'every model failed; see child-*.log' : 'No connected Dream model. Connect a provider or configure Dream models.', attempts };
       return record;
     }
 
     await markPhase('bring-home');
     const result = readJson(path.join(outDir, 'result.json')) ?? {};
-    const guardState = readDreamState(env).memoryGuard ?? {};
     const { applied, refused, conflicts, guarded } = await runWorkerTask({
       mode: 'bring-home',
-      req: { env, home, baseDir, workHome, runDir, resident, baselineChars: guardState.baselineChars },
+      req: { env, home, baseDir, workHome, runDir, resident },
       runDir,
       env,
       spawnWorker,
@@ -1194,6 +1177,13 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const message = oneLine(result.message) || `${plan.runDate} 꿈`;
     const commit = applied.length ? commitOwned(applied, `dream: ${message}`, { env }) : undefined;
     const blocks = result.blocks && typeof result.blocks === 'object' ? result.blocks : {};
+    // An unchanged file never passes through the write guard. Don't report a
+    // successful trim when the model left a legacy oversized file untouched.
+    if (plan.memoryGuard.overTarget && !applied.includes(resident) && !guarded.some(item => item.path === resident)) {
+      const afterChars = [...readRaw(memoryPiecePath(env))].length;
+      const allowedMaxChars = plan.memoryGuard.allowedMaxChars;
+      if (afterChars > allowedMaxChars) guarded.push({ path: resident, reason: 'MEMORY.md still needs trimming', afterChars, allowedMaxChars });
+    }
     const partial = result.status !== 'done' || refused.length > 0 || conflicts.length > 0 || guarded.length > 0;
     // What did not come home (a conflict, or a change outside the dream's places) is not done: the
     // next dream reads the same ground again.
@@ -1211,7 +1201,6 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     }
     const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0 || Boolean(sharedError);
     if (!held) advance(env, { at, plan, blocks, result, transcript: plan.transcriptFor === 'selfReview' ? transcript : undefined });
-    if (applied.includes(resident)) ratchetResident(env, home, snapped.residentBefore ?? undefined);
     if (existsSync(checksFile) && ![...conflicts, ...refused, ...locked].includes(plan.layout.held)) {
       writeFileSync(paths.checks, readFileSync(checksFile), { mode: 0o600 });
     }
@@ -1222,7 +1211,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
     const searchHealth = plan.sunday ? weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env) : undefined;
     if (searchHealth) writeJson(paths.state, { ...readDreamState(env), weeklySearch: { at: localIso(at), ...searchHealth } });
-    appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
+    appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), ...guarded.map(item => `- Not applied: ${item.path} (${item.reason})`), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
       .filter(Boolean).join('\n'), runId);
     record = { ...base, status: partial || held ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
       ...(sharedError ? { reason: sharedError } : {}),
@@ -1247,6 +1236,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       writeJson(runFile, record);
       writeJson(paths.state, {
         ...readDreamState(env),
+        memoryGuard: undefined, // Retire the legacy baseline without touching any resident text.
         activeRunId: null,
         lastRunAt: base.startedAt,
         lastRunId: runId,
@@ -1276,26 +1266,18 @@ export function dreamWritable(env = process.env) {
 }
 
 /** What the guard will hold MEMORY.md to tonight, for the dream to see before it writes (plan.memoryGuard). */
-export function residentGuardPlan(beforeText, baselineChars, resident = RESIDENT, { nodeBin } = {}) {
+export function residentGuardPlan(beforeText, resident = RESIDENT, { nodeBin, platform = process.platform, electron = process.versions?.electron } = {}) {
   const currentChars = [...beforeText].length;
-  const baseline = Math.min(Number.isFinite(baselineChars) ? baselineChars : currentChars, currentChars);
   const execBin = nodeBin || process.execPath;
-  const needsNodeMode = !nodeBin && Boolean(process.versions?.electron) && process.platform !== 'win32';
-  const countCommand = `${needsNodeMode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}"${execBin}" "${COUNT_CHARS}" ${resident}`;
-  return { currentChars, baselineChars: baseline, allowedMaxChars: baseline + MEMORY_GUARD.toleranceChars,
+  const needsNodeMode = !nodeBin && Boolean(electron);
+  const windows = platform === 'win32';
+  const quote = value => `'${value.replaceAll("'", windows ? "''" : "'\\''")}'`;
+  const prefix = windows ? `${needsNodeMode ? "$env:ELECTRON_RUN_AS_NODE='1'; " : ''}& ` : needsNodeMode ? 'ELECTRON_RUN_AS_NODE=1 ' : '';
+  const countCommand = prefix + [execBin, COUNT_CHARS, resident].map(quote).join(' ');
+  return { currentChars, allowedMaxChars: MEMORY_GUARD.targetChars,
     targetChars: MEMORY_GUARD.targetChars, overTarget: currentChars > MEMORY_GUARD.targetChars,
     countCommand,
     protectedQuotes: [...protectedQuotes(beforeText).keys()] };
-}
-
-/** The guard's baseline moves down with the piece and never up (Roo's ratchet). */
-function ratchetResident(env, home, before) {
-  const chars = (text) => [...text].length;
-  const now = chars(readRaw(memoryPiecePath(env)));
-  const stored = readDreamState(env).memoryGuard?.baselineChars;
-  const start = before === undefined ? now : chars(before.toString('utf8'));
-  const baseline = Math.min(Number.isFinite(stored) ? stored : start, start, now);
-  writeJson(dreamPaths(env).state, { ...readDreamState(env), memoryGuard: { baselineChars: Math.max(baseline, 0) } });
 }
 
 function describeSearchHealth(health) {
@@ -1362,7 +1344,7 @@ export function commandExists(name, env, platform = process.platform) {
 /** Something dated that may have passed: a line under the held list's dated part or the user's 예약된 것. */
 function hasDatedItems(home, env = process.env) {
   const held = readText(segnoPaths(env).held);
-  const dated = /^##\s+날짜 있는 거\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(held)?.[1] ?? '';
+  const dated = /^##\s+(?:Dated|날짜 있는 거)\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(held)?.[1] ?? '';
   if (dated.split('\n').some((line) => /^\s*[-*]\s+\S/.test(line))) return true;
   const booked = /예약된 것:?\s*(.*)$/m.exec(readText(path.join(home, 'memory', 'user.md')))?.[1]?.trim() ?? '';
   return booked !== '' && !/^없음/.test(booked);

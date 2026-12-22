@@ -29,12 +29,12 @@ function gitRepo(path: string): string {
 describe("resolveProjectStore", () => {
   it("#given a subfolder of a git repository #when resolved #then the store is named after the repository root", () => {
     const { root, env } = sandbox()
-    const repo = gitRepo(join(root, "work", "Hash-Game"))
+    const repo = gitRepo(join(root, "work", "Demo-Site"))
     mkdirSync(join(repo, "src", "deep"), { recursive: true })
 
     const store = resolveProjectStore(undefined, join(repo, "src", "deep"), { env })
 
-    expect(store?.id).toBe("demo-app")
+    expect(store?.id).toBe("demo-site")
     expect(store?.root).toBe(repo)
     expect(existsSync(join(env.RUBATO_MEMORY_HOME, "agents"))).toBe(false)
   })

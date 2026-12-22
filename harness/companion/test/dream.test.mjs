@@ -9,12 +9,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PIECES, memoryPiecePath, writeSettings, writeState } from '../companion.mjs';
 import { REPLY_TOOL, SAY_TOOL, segnoPaths, segnoSearchEnv } from '../home.mjs';
-import { CADENCE_HOURS, DREAM_AT, DREAM_MODELS, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, exportWorkNotes, planDream,
+import { connectedDreamModels } from '../../../packages/model-core/src/dream-defaults.mjs';
+import { CADENCE_HOURS, DREAM_AT, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, exportWorkNotes, planDream,
   DREAM_PHASES, REDUCED_LOOKBACK_HOURS, readDreamState, recoverCrashedDreams, runCompanionDream, segnoSessionFiles, takeLock } from '../dream/dream.mjs';
 import { startDreamLoop } from '../dream/service.mjs';
 import { readHealth } from '../health.mjs';
 
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
+const DREAM_MODELS = connectedDreamModels(new Set(['openai-codex', 'anthropic']));
 const at = (day, hour, minute = 0) => new Date(2026, 9, day, hour, minute).getTime();
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -28,6 +30,9 @@ function sandbox(t) {
   mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'memory', 'diary'), { recursive: true });
   mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt'), { recursive: true });
   mkdirSync(path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'sessions'), { recursive: true });
+  writeFileSync(path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'auth.json'), JSON.stringify({
+    'openai-codex': { type: 'oauth', access: 'fixture' }, anthropic: { type: 'api_key', key: 'fixture' },
+  }));
   return env;
 }
 
@@ -203,7 +208,7 @@ test('the child is a print-mode engine run with file tools only and its own sess
   for (const flag of ['-p', '--no-extensions', '--no-skills', '--no-context-files']) assert.ok(args.includes(flag), flag);
   assert.equal(args[args.indexOf('--tools') + 1], 'read,bash,edit,write');
   assert.equal(args[args.indexOf('--session-dir') + 1], '/home/dream/runs/r/session');
-  assert.equal(args[args.indexOf('--model') + 1], 'anthropic/claude-opus-5-5');
+  assert.equal(args[args.indexOf('--model') + 1], DREAM_MODELS[0].model);
 });
 
 test("the dream's prompt is who Segno is, its resident memory and the dream, without the tools it does not have", (t) => {
@@ -213,7 +218,7 @@ test("the dream's prompt is who Segno is, its resident memory and the dream, wit
   const prompt = composeDreamPrompt({ env, defaultsDir });
   assert.match(prompt, /나는 세뇨야/);
   assert.match(prompt, /잊으면 안 되는 말들/);
-  assert.match(prompt, /^# 꿈$/m);
+  assert.match(prompt, /^# Dream$/m);
   const tools = readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8').trim();
   assert.ok(!prompt.includes(tools), 'the tools piece describes tools the dream does not have');
 });
@@ -266,7 +271,7 @@ test('a registered dream keeps root-layout records in the existing repository an
     onRun({ plan, home: copy }) {
       assert.equal(plan.layout.resident, 'MEMORY.md');
       assert.equal(plan.layout.held, 'notes/original-held.md');
-      assert.match(plan.memoryGuard.countCommand, / MEMORY.md$/);
+      assert.match(plan.memoryGuard.countCommand, / 'MEMORY.md'$/);
       assert.equal(readFileSync(path.join(copy, 'MEMORY.md'), 'utf8'), 'own-memory');
       assert.equal(readFileSync(path.join(copy, 'docs/guide.md'), 'utf8'), 'original documentation');
     } });
@@ -551,20 +556,19 @@ test('the dream starts its home history and resident memory once and leaves the 
   assert.equal(segnoPaths(env).home, home);
 });
 
-test("the resident memory's guard: no protected quote may go, and it grows at most 200 characters past its smallest size, from night one", () => {
+test('the resident guard preserves quotes across languages and counts Unicode code points, not bytes or UTF-16 units', () => {
   const memory = (quotes, filler = '') => Buffer.from(`# 기억\n\n## 잊으면 안 되는 말들\n${quotes.map((quote) => `- "${quote}"`).join('\n')}\n\n## 내가 나였던 말들\n${filler}\n`);
   assert.equal(guardResidentMemory(memory(['넌 내 편이잖아']), memory(['넌 내 편이잖아', '고마워'])), undefined);
   assert.deepEqual(guardResidentMemory(memory(['넌 내 편이잖아', '고마워']), memory(['고마워'])).missing, ['"넌 내 편이잖아"']);
-  // A young piece is held like a settled one (the user chose Roo's rule, item 279ef49b).
-  assert.equal(guardResidentMemory(memory([]), memory([], '가'.repeat(MEMORY_GUARD.toleranceChars - 10))), undefined);
-  assert.equal(guardResidentMemory(memory([]), memory([], '가'.repeat(MEMORY_GUARD.toleranceChars + 10))).reason, 'MEMORY.md grew past its ratchet');
-  assert.equal(guardResidentMemory(memory([]), memory([], '가'.repeat(4_000))).reason, 'MEMORY.md grew past its ratchet');
-  const settled = memory([], '가'.repeat(6_000));
-  const settledChars = [...settled.toString()].length;
-  assert.equal(guardResidentMemory(settled, memory([], '가'.repeat(6_000 + MEMORY_GUARD.toleranceChars - 10))), undefined, 'the target is a warning, not a limit');
-  assert.equal(guardResidentMemory(settled, memory([], '가'.repeat(6_000 + MEMORY_GUARD.toleranceChars + 10))).reason, 'MEMORY.md grew past its ratchet');
-  assert.equal(guardResidentMemory(settled, memory([], '가'.repeat(6_000 + 100)), settledChars - 500).reason, 'MEMORY.md grew past its ratchet',
-    'the baseline is the smallest size it reached, not the last one');
+  const english = Buffer.from('## Words to remember\n- "고마워"\n');
+  assert.equal(guardResidentMemory(memory(['고마워']), english), undefined);
+  assert.deepEqual(guardResidentMemory(english, memory([])).missing, ['"고마워"']);
+  assert.equal(MEMORY_GUARD.targetChars, 5000);
+  const full = '🌱'.repeat(MEMORY_GUARD.targetChars);
+  assert.equal(guardResidentMemory(memory([]), Buffer.from(full)), undefined);
+  assert.deepEqual(guardResidentMemory(memory([]), Buffer.from(full + '\n')), {
+    reason: 'MEMORY.md exceeds its 5,000-character budget', afterChars: 5001, allowedMaxChars: 5000,
+  });
   assert.equal(guardResidentMemory(memory(['a']), undefined).reason, 'MEMORY.md would be deleted');
 });
 
@@ -580,7 +584,7 @@ test('a dream that would drop a protected quote leaves MEMORY.md as it was and b
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [] });
   // The dream saw what the guard would hold it to before it wrote.
   assert.deepEqual(plan.memoryGuard.protectedQuotes, ['"넌 내 편이잖아"']);
-  assert.equal(plan.memoryGuard.allowedMaxChars, plan.memoryGuard.currentChars + MEMORY_GUARD.toleranceChars);
+  assert.equal(plan.memoryGuard.allowedMaxChars, MEMORY_GUARD.targetChars);
   assert.equal(plan.memoryGuard.overTarget, false);
   assert.equal(record.status, 'partial');
   assert.equal(record.guarded[0].path, 'memory/MEMORY.md');
@@ -633,6 +637,10 @@ test('a quiet night still dreams when mail or a calendar can be read, a dated it
   quietState(dated);
   write(dated, 'notes/held.md', '# 챙길 거\n\n## 날짜 있는 거\n- 10/20 면접\n\n## 맡긴 거\n');
   assert.equal((await run(dated)).record.status, 'done');
+  const fresh = sandbox(t);
+  quietState(fresh);
+  write(fresh, 'notes/held.md', '# Held\n\n## Dated\n- 10/20 Interview\n\n## Handed over\n');
+  assert.equal((await run(fresh)).plan.dated, true);
 
   const sweep = sandbox(t);
   mkdirSync(dreamPaths(sweep).dir, { recursive: true });
@@ -811,31 +819,58 @@ test('a case that asks for more results than five gets them', (t) => {
   assert.equal(health.status, 'passed');
 });
 
-test('night after night the resident memory moves by the ratchet: a grown night raises nothing, a smaller one lowers the floor', async (t) => {
+test('a legacy 254-character baseline cannot lock out growth, even after shrinking; oversized memory is due on a quiet night', async (t) => {
   const env = sandbox(t);
   const home = env.RUBATO_COMPANION_HOME;
   const frame = '# 기억\n\n## 잊으면 안 되는 말들\n\n## 내가 나였던 말들\n';
   write(env, 'memory/MEMORY.md', frame);
+  write(env, 'dream/state.json', JSON.stringify({ memoryGuard: { baselineChars: 254 } }));
   const night = async (day, text) => {
-    write(env, `memory/2026-10-${day - 1}.md`, '## 10:05\n하루', at(day - 1, 10, 5));
+    if (day < 25) write(env, `memory/2026-10-${day - 1}.md`, '## 10:05\n하루', at(day - 1, 10, 5));
     let plan;
     const dreamer = fakeDreamer({ onRun: (seen) => { plan = seen.plan; }, edits: { 'memory/MEMORY.md': text }, result: { status: 'done', blocks: { distill: 'done' } } });
     const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(day, 4, 7), defaultsDir, sessionFiles: () => [] });
     return { record, plan };
   };
-  const chars = (text) => [...text].length;
-  const first = await night(21, frame + '가'.repeat(190) + '\n');
+  const first = await night(21, '가'.repeat(3409));
   assert.equal(first.record.status, 'done');
-  assert.equal(first.plan.memoryGuard.allowedMaxChars, chars(frame) + 200);
-  // The next night's limit is the floor (still the frame's size) + 200: the 190 grown last night count against it.
-  const second = await night(22, frame + '가'.repeat(300) + '\n');
-  assert.equal(second.plan.memoryGuard.allowedMaxChars, chars(frame) + 200);
-  assert.equal(second.record.status, 'partial');
-  assert.equal(chars(readFileSync(path.join(home, 'memory/MEMORY.md'), 'utf8')), chars(frame) + 191);
-  // A night that shrinks it lowers the floor.
-  const third = await night(23, '# 기억\n');
-  assert.equal(third.record.status, 'done');
-  assert.equal(readDreamState(env).memoryGuard.baselineChars, chars('# 기억\n'));
+  assert.equal(first.plan.memoryGuard.allowedMaxChars, 5000);
+  assert.equal(readDreamState(env).memoryGuard, undefined);
+  assert.equal((await night(22, frame)).record.status, 'done');
+  assert.equal((await night(23, '가'.repeat(5000))).record.status, 'done');
+  const rejected = await night(24, '나'.repeat(5001));
+  assert.equal(rejected.record.status, 'partial');
+  assert.equal(rejected.record.guarded[0].afterChars, 5001);
+  assert.equal(readFileSync(path.join(home, 'memory/MEMORY.md'), 'utf8'), '가'.repeat(5000));
+  write(env, 'memory/MEMORY.md', '다'.repeat(6000));
+  const untouched = await night(25, '다'.repeat(6000));
+  assert.equal(untouched.record.status, 'partial');
+  assert.equal(untouched.record.guarded[0].afterChars, 6000);
+  const compacted = await night(26, '라'.repeat(4900));
+  assert.equal(compacted.plan.memoryGuard.overTarget, true);
+  assert.equal(compacted.record.status, 'done');
+  assert.equal(readFileSync(path.join(home, 'memory/MEMORY.md'), 'utf8'), '라'.repeat(4900));
+});
+
+test('a missing Git executable fails both dreams clearly before starting any model', t => {
+  const env = sandbox(t);
+  const script = `
+    import { runCompanionDream } from ${JSON.stringify(new URL('../dream/dream.mjs', import.meta.url).href)};
+    import { runDocsDream } from ${JSON.stringify(new URL('../dream/docs.mjs', import.meta.url).href)};
+    import { readSettings } from ${JSON.stringify(new URL('../companion.mjs', import.meta.url).href)};
+    for (const run of [runCompanionDream, runDocsDream]) {
+      const record = await run({ manual: true, settings: readSettings() });
+      console.log(JSON.stringify({ status: record.status, reason: record.reason }));
+    }
+  `;
+  const results = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...env, USERPROFILE: env.HOME, SystemRoot: process.env.SystemRoot }, encoding: 'utf8',
+  }).trim().split('\n').map(JSON.parse);
+  assert.equal(results.length, 2);
+  for (const record of results) {
+    assert.equal(record.status, 'failed');
+    assert.match(record.reason, /Git is unavailable.*Install Git/);
+  }
 });
 
 test('the dream finds mail and calendar tools and keeps its PATH on macOS, Linux and Windows alike', (t) => {
@@ -897,28 +932,28 @@ test("the user's words for dictation go to the shared user memory's inbox, once 
   try {
     const file = path.join(root, 'dictation-terms.jsonl');
     writeFileSync(file, [
-      JSON.stringify({ term: 'BrokerDemo', quote: 'BrokerDemo 입금 화면 0원 표시 봐 줘' }),
-      JSON.stringify({ term: 'BrokerDemo' }),
+      JSON.stringify({ term: 'ORBITAL', quote: 'ORBITAL 입금 화면 0원 표시 봐 줘' }),
+      JSON.stringify({ term: 'ORBITAL' }),
       JSON.stringify({ term: '<bad>' }),
       'not json',
-      JSON.stringify({ term: '  벳위즈  ', quote: '벳위즈' }),
-      JSON.stringify({ term: '토리안', quote: '토리안', typed: true }),
+      JSON.stringify({ term: '  별구름  ', quote: '별구름' }),
+      JSON.stringify({ term: '나무별', quote: '나무별', typed: true }),
       JSON.stringify({ term: '로바토', quote: '로바토' }),
       JSON.stringify({ term: '가짜', quote: '가짜' }),
     ].join('\n'));
     const journal = path.join(root, 'journal.jsonl');
-    writeFileSync(journal, ['BrokerDemo 입금 화면 0원 표시 봐 줘', '[voice] 토리안', '\u2063로바토', '벳위즈', '가짜']
+    writeFileSync(journal, ['ORBITAL 입금 화면 0원 표시 봐 줘', '[voice] 나무별', '\u2063로바토', '별구름', '가짜']
       .map((content, i) => JSON.stringify({ type: 'message', message: { timestamp: i + 1, role: i === 4 ? 'assistant' : 'user', content } })).join('\n'));
     const tr = exportTranscript([journal], 0);
     const typedTurns = tr.typedRanges.map(([a, b]) => tr.markdown.slice(a, b));
-    assert.deepEqual(typedTurns, ['BrokerDemo 입금 화면 0원 표시 봐 줘', '벳위즈']);
+    assert.deepEqual(typedTurns, ['ORBITAL 입금 화면 0원 표시 봐 줘', '별구름']);
     const env = { RUBATO_MEMORY_HOME: path.join(root, 'memory'), RUBATO_COMPANION_ID: 'segno' };
     assert.equal(forwardDictationTerms(file, { env, runId: 'r1', typedTurns, at: new Date('2026-11-20T04:00:00Z') }), 2);
     const inbox = JSON.parse(readFileSync(path.join(root, 'memory', 'agents', 'user.shared', 'runtime', 'inbox', 'segno-r1.json'), 'utf8'));
     assert.deepEqual(inbox.map((entry) => [entry.term, entry.quote ?? null, entry.project, entry.kind]),
-      [['BrokerDemo', 'BrokerDemo 입금 화면 0원 표시 봐 줘', 'segno', 'session'], ['벳위즈', '벳위즈', 'segno', 'session']]);
+      [['ORBITAL', 'ORBITAL 입금 화면 0원 표시 봐 줘', 'segno', 'session'], ['별구름', '별구름', 'segno', 'session']]);
     assert.ok(inbox.every(item => item.typed === true));
-    assert.equal(inbox[0].claim, 'The user says "BrokerDemo"');
+    assert.equal(inbox[0].claim, 'The user says "ORBITAL"');
     assert.equal(forwardDictationTerms(path.join(root, 'none.jsonl'), { env, runId: 'r2' }), 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -1196,6 +1231,8 @@ test('resolveModels keeps AGY models and runCompanionDream routes AGY rungs thro
   assert.ok(agyCall.addDirs.includes(agyCall.extraEnv.DREAM_OUT_DIR));
 
   const { residentGuardPlan } = await import('../dream/dream.mjs');
-  const guardPlan = residentGuardPlan('짧은 글', 100, 'memory/MEMORY.md', { nodeBin: '/opt/homebrew/bin/node' });
-  assert.match(guardPlan.countCommand, /^"\/opt\/homebrew\/bin\/node"/);
+  const guardPlan = residentGuardPlan('짧은 글', 'memory/MEMORY.md', { nodeBin: '/opt/homebrew/bin/node' });
+  assert.match(guardPlan.countCommand, /^'\/opt\/homebrew\/bin\/node'/);
+  const windows = residentGuardPlan('', "Bob's notes/MEMORY.md", { platform: 'win32', electron: 'test' });
+  assert.match(windows.countCommand, /^\$env:ELECTRON_RUN_AS_NODE='1'; & '.*' '.*' 'Bob''s notes\/MEMORY.md'$/);
 });

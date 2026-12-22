@@ -1946,14 +1946,14 @@ test('the companion room names a person\'s message to the engine by its messenge
   const sent = Date.parse('2026-11-08T10:00:00.000Z');
   const branch = [
     telegram('tg', 31493, '혹시 노트에 적었으면 지워'),
-    prompt('quick', '파트너A 쪽에 답해줘', sent + 200),
+    prompt('quick', '테스트팀 쪽에 답해줘', sent + 200),
     // Sent while a turn ran: the engine took it in when that turn ended, minutes later.
     prompt('queued', '아까 그것도 실수야', sent + 6 * 60_000),
     prompt('picture', '[Image: a.png; ref=r1] 이게 뭐야\n\n<t3_context version="1">\n<context kind="image" id="r1">\n</context>\n</t3_context>', sent + 300),
   ];
   assert.equal(companionEntry(branch, 'room', { messageId: sessionMessageId('room', 'm-31493') }), 'tg');
   const typed = (text, at = sent) => companionEntry(branch, 'room', { messageId: 'app-1', text, createdAt: new Date(at).toISOString() });
-  assert.equal(typed('파트너A 쪽에 답해줘'), 'quick');
+  assert.equal(typed('테스트팀 쪽에 답해줘'), 'quick');
   assert.equal(typed('아까 그것도 실수야', sent + 10_000), 'queued');
   assert.equal(typed('![a.png](t3-context://v1/image/r1) 이게 뭐야'), 'picture');
   // T3 also names where it saved each file (Roo's room, 2026-11-26: every picture message was refused).
@@ -1970,7 +1970,7 @@ test('the companion room names a person\'s message to the engine by its messenge
   assert.equal(companionEntry(spoken, 'room', { messageId: 'app-3', text: '\u2063아니  뭐 그런 보고서가 뭔지는\n', createdAt: new Date(sent).toISOString() }), 'spoken');
   // Words the engine never took in, or a message with no id, name nothing rather than a neighbour.
   assert.equal(typed('보낸 적 없는 말'), null);
-  assert.equal(companionEntry(branch, 'room', { text: '파트너A 쪽에 답해줘', createdAt: new Date(sent).toISOString() }), null);
+  assert.equal(companionEntry(branch, 'room', { text: '테스트팀 쪽에 답해줘', createdAt: new Date(sent).toISOString() }), null);
 });
 
 test('the room names a message by id even in an outlined listing, which keeps no words', () => {

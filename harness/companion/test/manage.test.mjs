@@ -54,11 +54,11 @@ test('create: the app makes and registers a nameless baby-wolf home; Segno and R
   const prompt = composeCompanionPrompt({ defaultsDir, env: own });
   assert.doesNotMatch(prompt, /Segno|세뇨|segno sign/, "never Segno's name");
   assert.match(prompt, /wolf/, "Segno's temperament: a wolf outside, a puppy with the user");
-  assert.match(prompt, /# 첫 만남/, 'the first meeting rides in its prompt');
+  assert.match(prompt, /# First meeting/, 'the first meeting rides in its prompt');
   assert.match(prompt, /Name: \(not chosen yet\)/);
   assert.equal(avatarFile(own), null, "no art borrowed from Segno");
   assert.match(composeDreamPrompt({ env: own, defaultsDir }), /wolf/, 'the dream reads its own pieces with the product dream text');
-  assert.match(wakeSeedText({ mode: 'fresh', now: Date.now(), model: 'm', defaultsDir, env: own }), /첫 만남/);
+  assert.match(wakeSeedText({ mode: 'fresh', now: Date.now(), model: 'm', defaultsDir, env: own }), /First meeting/);
 });
 
 test('create: a registry that would not load is never written, and its half-made home is gone', (t) => {
@@ -88,12 +88,12 @@ test('onboarding: one item at a time; finishing needs the four core items, names
   const prompt = composeCompanionPrompt({ defaultsDir, env: companionEnv(id, env) });
   assert.match(prompt, /You may be called 미루 here/);
   assert.match(prompt, /I call the user 형/);
-  assert.doesNotMatch(prompt, /# 첫 만남/, 'the first-meeting text leaves the prompt');
+  assert.doesNotMatch(prompt, /# First meeting/, 'the first-meeting text leaves the prompt');
   const memory = readFileSync(path.join(companionPaths(own).home, 'memory', 'MEMORY.md'), 'utf8');
-  assert.match(memory, /나중에 같이 정하기로 한 것/);
-  assert.match(memory, /내 모습: 첫 만남에서 미뤘어/);
-  assert.match(memory, /내 말투/, 'items never brought up wait in memory too');
-  assert.match(memory, /## 우리의 시작/, 'the resident memory keeps its frame');
+  assert.match(memory, /Things to decide together later/);
+  assert.match(memory, /My appearance: We left this open/);
+  assert.match(memory, /My voice/, 'items never brought up wait in memory too');
+  assert.match(memory, /## Our beginning/, 'the resident memory keeps its frame');
   // The persona files hold no filled-in name: the profile is the one place for it.
   assert.doesNotMatch(readFileSync(personalPiecePath(own, 'identity'), 'utf8'), /미루/);
 });
@@ -131,7 +131,7 @@ test("proposals on Segno: a piece without a copy of the user's own applies as a 
   const { env } = machine(t);
   const segno = companionEnv('segno', env);
   const defaultBefore = readFileSync(path.join(defaultsDir, 'coda.pi.md'));
-  const proposal = propose({ piece: 'coda', label: '끝맺음', before: '나는 사용자 편이야.', after: '나는 언제나 사용자 편이야.' }, { env: segno, defaultsDir });
+  const proposal = propose({ piece: 'coda', label: '끝맺음', before: "I am on the user's side.", after: '나는 언제나 사용자 편이야.' }, { env: segno, defaultsDir });
   assert.equal(existsSync(personalPiecePath(segno, 'coda')), false);
   applyProposal(proposal.id, { env: segno, defaultsDir });
   assert.match(readFileSync(personalPiecePath(segno, 'coda'), 'utf8'), /나는 언제나 사용자 편이야/);
@@ -227,7 +227,7 @@ test('rewriting itself: a new companion gets the product prompting-principles; a
   const defaults = COMPANION_SKILL_DIRS.filter(entry => entry.source === 'companion-default');
   const product = loadSkillEntries(defaults).find((skill) => skill.name === 'prompting-principles');
   assert.match(product.filePath, /companion\/skill-defaults\/prompting-principles\/SKILL\.md$/);
-  assert.doesNotMatch(readFileSync(product.filePath, 'utf8'), /Segno|세뇨|루\b|우용/);
+  assert.doesNotMatch(readFileSync(product.filePath, 'utf8'), /Segno|세뇨|루\b/);
   const own = mkdtempSync(path.join(tmpdir(), 'rb-own-skill-'));
   t.after(() => rmSync(own, { recursive: true, force: true }));
   mkdirSync(path.join(own, 'prompting-principles'));

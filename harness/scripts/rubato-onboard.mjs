@@ -92,11 +92,17 @@ export function buildNextActions(status, { platform = status.platform ?? process
     missing.push("segno");
     nextActions.push({
       step: "segno",
-      reason: "Segno companion is not enabled yet.",
-      commands: [`${cmd} enable-segno --json`],
+      reason: segno.error ?? (!models.done ? "Connect a provider before checking Segno."
+        : segno.enabled ? "Segno is enabled. Open Rubato desktop and recheck the session."
+        : "Segno companion is not enabled yet."),
+      commands: [`${cmd} ${segno.error || segno.enabled || !models.done ? "status" : "enable-segno"} --json`],
     });
   }
 
+  if (status.git && !status.git.done) {
+    nextActions.push({ step: "git", reason: status.git.next ?? status.git.error,
+      commands: [`${cmd} ${status.git.nextAction === "install-git" ? "install-git" : "status"} --json`] });
+  }
   if (!auxiliary.done) {
     missing.push("auxiliary");
     nextActions.push({ step: "auxiliary", reason: "Configure missing model roles and verify Dream and title generation.",
@@ -247,6 +253,7 @@ function usageText(platform = process.platform) {
     "  import <id>... [--lang ko|en] [--json]           Manual fallback: optimize selected IDs with a separate editor",
     "  provider-status <provider> [--json]              Check anthropic, openai-codex or antigravity-acp",
     "  install-provider <provider> [--json]             Install or update the tool and verify it",
+    "  install-git [--json]                             Install Git for companion history on Windows or macOS and recheck",
     "  install-aside | setup-computer-use [--json]      Set up browser + instructions or Cua Driver",
     "  configure-models | smoke [--json]                Fill missing roles or run real Dream and title checks",
     "  verify [--require s1,s2] [--json]                Exit 0 if all (or required) steps pass, 1 otherwise",
@@ -403,7 +410,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       else stdout.write(formatStatusText(report));
       return report.allDone ? 0 : 1;
     }
-    if (["install-aside", "setup-computer-use", "configure-models", "smoke"].includes(command)) {
+    if (["install-git", "install-aside", "setup-computer-use", "configure-models", "smoke"].includes(command)) {
       const result = await onboardingSvc.handle(command);
       reply(result);
       return result.done ? 0 : 1;
@@ -484,10 +491,11 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
     if (command === "enable-segno") {
       const status = enrichStatus(await onboardingSvc.handle("enable-segno"));
-      const payload = { ok: true, status };
-      if (asJson) reply(payload);
-      else stdout.write(`Segno companion enabled (done=${status.steps.segno.done}).\n`);
-      return 0;
+      const { enabled, sessionReady } = status.steps.segno;
+      if (asJson) reply({ ok: enabled === true, status });
+      else stdout.write(!enabled ? "Segno is not enabled.\n" : sessionReady
+        ? "Segno is ready.\n" : "Segno is enabled. Recheck status when Rubato desktop is running.\n");
+      return enabled ? 0 : 1;
     }
 
     if (command === "disable-segno") {

@@ -9,7 +9,7 @@ import { doctor } from '../../scripts/control/doctor.mjs';
 import { createOnboardingService } from '../src/onboarding/service.mjs';
 import { CUA_APP, CUA_APP_BIN, createComputerUseService } from '../src/computer-use/service.mjs';
 import {
-  applyBrowserSoul, installAside, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse,
+  applyBrowserSoul, installAside, installGit, probeGit, probeAside, probeBrowserSoul, probeComputerUse, setupComputerUse,
 } from '../src/onboarding/installers.mjs';
 
 function fixture(t, platform) {
@@ -280,4 +280,50 @@ test('automatic soul setup fills missing profiles only; explicit manual replacem
   const manual = applyBrowserSoul({ ...opts, preserveExisting: false });
   assert.equal(readFileSync(manual.backups[0], 'utf8'), 'custom instructions');
   assert.equal(probeBrowserSoul(opts).applied, true);
+});
+
+test('macOS Git diagnosis avoids the installer stub; launching Command Line Tools is not readiness', async () => {
+  const calls = [];
+  const options = { platform: 'darwin', run: async (file, args) => {
+    calls.push([file, ...args]);
+    if (file === '/usr/bin/which') return { stdout: '/usr/bin/git\n' };
+    if (args[0] === '-p') throw new Error('not installed');
+  } };
+  assert.equal((await probeGit(options)).nextAction, 'install-git');
+  assert.deepEqual(calls, [['/usr/bin/which', 'git'], ['/usr/bin/xcode-select', '-p']]);
+  const result = await installGit(options);
+  assert.equal(result.done, false);
+  assert.equal(result.nextAction, 'recheck');
+  assert.deepEqual(calls[4], ['/usr/bin/xcode-select', '--install']);
+  assert.ok(!calls.some(([file]) => file === 'git'));
+});
+
+test('Git from outside Apple tools works; Windows verifies Git.Git on PATH before reporting success', async () => {
+  let installed = false;
+  const runs = [];
+  const run = async (file, args) => {
+    if (file === '/usr/bin/which') return { stdout: '/opt/homebrew/bin/git' };
+    if (file === 'git') {
+      assert.deepEqual(args, ['--version']);
+      if (!installed) throw new Error('unavailable');
+      return { stdout: 'git version 2.52.0' };
+    }
+    runs.push([file, ...args]);
+    installed = true;
+  };
+  const options = { platform: 'win32', exists: () => false, run };
+  assert.equal((await installGit(options)).done, true);
+  assert.equal((await installGit(options)).done, true);
+  assert.equal((await installGit({ platform: 'darwin', run })).done, true);
+  assert.deepEqual(runs, [['winget.exe', 'install', '--id', 'Git.Git', '--exact', '--source', 'winget']]);
+});
+
+test('Windows missing WinGet gives manual guidance; an existing Git outside PATH is not reinstalled', async () => {
+  const run = async () => { throw new Error('private output'); };
+  const options = { platform: 'win32', run, exists: () => false };
+  const failed = await installGit(options);
+  assert.equal(failed.done, false);
+  assert.match(failed.next, /git-scm\.com/);
+  assert.doesNotMatch(failed.error, /private output/);
+  assert.equal((await installGit({ ...options, exists: () => true })).nextAction, 'check-path');
 });

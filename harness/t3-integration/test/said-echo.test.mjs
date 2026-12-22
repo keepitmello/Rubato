@@ -143,7 +143,7 @@ test('only confirmed Telegram sends to the person appear in the app; a matching 
 test('reply addressed to an external destination does not echo into the user app thread', () => {
   const call = (id, args, ts) => ({ role: 'assistant', content: [{ type: 'toolCall', id, name: REPLY_TOOL, arguments: args }], timestamp: ts });
   const messages = [
-    call('ext', { to: 'lbt-work', text: '수찬아 확인해줘' }, 1), result('ext', REPLY_TOOL, 2),
+    call('ext', { to: 'team-work', text: '도윤아 확인해줘' }, 1), result('ext', REPLY_TOOL, 2),
     call('usr', { to: 'user', text: '직접 답장' }, 3), result('usr', REPLY_TOOL, 4),
     call('def', { text: '기본 답장' }, 5), result('def', REPLY_TOOL, 6),
   ];

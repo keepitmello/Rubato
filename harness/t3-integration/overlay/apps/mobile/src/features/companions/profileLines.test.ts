@@ -4,10 +4,10 @@ import { callsUserLine, hasFinalConsonant, sinceLine, withName } from "./profile
 
 describe("the profile's lines", () => {
   it("picks 라고 or 이라고 by the last sound", () => {
-    expect(callsUserLine("오빠", "ko-KR")).toBe("나를 오빠라고 불러");
-    expect(callsUserLine("형님", "ko-KR")).toBe("나를 형님이라고 불러");
-    expect(callsUserLine("Wooyong", "ko-KR")).toBe("나를 Wooyong라고 불러");
-    expect(callsUserLine("오빠", "en-US")).toBe("Calls you 오빠");
+    expect(callsUserLine("하루", "ko-KR")).toBe("나를 하루라고 불러");
+    expect(callsUserLine("팀장", "ko-KR")).toBe("나를 팀장이라고 불러");
+    expect(callsUserLine("Alex", "ko-KR")).toBe("나를 Alex라고 불러");
+    expect(callsUserLine("하루", "en-US")).toBe("Calls you 하루");
     expect(hasFinalConsonant("닭")).toBe(true);
     expect(hasFinalConsonant("")).toBe(false);
   });

@@ -439,12 +439,12 @@ test("computerUseSupportedOnPlatform enables macOS and Windows and buildWorkerEn
 	assert.equal(computerUseSupportedOnPlatform("linux"), false);
 
 	const winEnv = buildWorkerEnv(
-		{ USERPROFILE: "C:\\Users\\wy", LOCALAPPDATA: "C:\\Users\\wy\\AppData\\Local", Path: "C:\\Windows\\System32" },
+		{ USERPROFILE: "C:\\Users\\example", LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local", Path: "C:\\Windows\\System32" },
 		"win32",
 	);
-	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy\\AppData\\Local", "Programs", "Cua", "cua-driver", "bin")));
-	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy", ".cua-driver", "packages", "current")));
-	assert.ok(winEnv.Path.includes(join("C:\\Users\\wy\\AppData\\Local", "cua-driver")));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\example\\AppData\\Local", "Programs", "Cua", "cua-driver", "bin")));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\example", ".cua-driver", "packages", "current")));
+	assert.ok(winEnv.Path.includes(join("C:\\Users\\example\\AppData\\Local", "cua-driver")));
 	assert.ok(winEnv.Path.includes("C:\\Windows\\System32"));
 	assert.equal(winEnv.PATH, undefined);
 });

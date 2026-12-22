@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { homedir } from 'node:os';
+import { companionHomeFor } from './home.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 export const INBOX_STATUSES = Object.freeze(['open', 'in-progress', 'waiting', 'done', 'dropped']);
@@ -35,11 +35,7 @@ export function isValidInboxClass(value) {
   return typeof value === 'string' && INBOX_CLASSES.includes(value);
 }
 
-/** The same rule as `companionHome` in companion.mjs; repeated because this file is also staged. */
-export function companionHomeFor(env = process.env) {
-  if (env.RUBATO_COMPANION_HOME) return path.resolve(env.RUBATO_COMPANION_HOME);
-  return path.join(env.HOME || homedir(), '.rubato', 'companion');
-}
+export { companionHomeFor };
 
 export function inboxPath(env = process.env) {
   return path.join(companionHomeFor(env), 'inbox', 'inbox.sqlite');

@@ -11,15 +11,17 @@
 //
 // A night's dream is two jobs in turn: the memory dream (dream.mjs), then, when its cadence has come
 // and the companion has roots to tend, document upkeep (docs.mjs). Both run on one ladder: the
-// companion's own dream.models, else the user's memory.dream.models, else dream.mjs DREAM_MODELS.
+// companion's own dream.models, else the user's memory.dream.models, else connected providers.
 import { pathToFileURL } from 'node:url';
 import { existsSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { homedir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { readSettings, readState } from '../companion.mjs';
-import { DREAM_MODELS, companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
+import { accountHome, companionHomeFor } from '../home.mjs';
+import { defaultDreamModels } from '../providers.mjs';
+import { companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
 import { runDocsDream } from './docs.mjs';
 import { runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 
@@ -40,9 +42,9 @@ async function resolveLaunch(env) {
  * The dream ladder for this companion, first found of: its own `dream.models` (companion settings,
  * set by talking to it or on Settings › Companion), the user's `memory.dream.models` in
  * ~/.rubato/rubato.jsonc (else rubato.json), read the way Settings › Memory reads it
- * (t3-integration memory/service.mjs), and dream.mjs DREAM_MODELS. The global file is only read; the
+ * (t3-integration memory/service.mjs), and the connected defaults. The global file is only read; the
  * user-memory and project dreams read it themselves. A global file that cannot be read or parsed is
- * reported and falls back to DREAM_MODELS.
+ * reported and falls back to connected defaults.
  */
 const FALLBACK_REASONING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 function fallbackDreamLadder(models) {
@@ -67,23 +69,24 @@ export async function resolveModels(env, onError = () => {}) {
     const own = readSettings(env).dream.models;
     if (own.length) {
       const rungs = companionDreamModels({ memory: { dream: { models: own } } }, dreamLadder, REASONING_LEVELS);
-      if (rungs !== DREAM_MODELS) return rungs;
+      if (rungs.length) return rungs;
     }
-    const home = env.HOME || homedir();
+    const home = accountHome(env);
     const jsonc = path.join(home, '.rubato', 'rubato.jsonc');
     const json = path.join(home, '.rubato', 'rubato.json');
     const file = !existsSync(jsonc) && existsSync(json) ? json : jsonc;
-    if (!existsSync(file)) return DREAM_MODELS;
+    if (!existsSync(file)) return defaultDreamModels(env);
     const { parse } = createRequire(path.join(repoRoot, 'packages', 'rubato-config-core', 'package.json'))('jsonc-parser');
     const errors = [];
     const config = parse(await readFile(file, 'utf8'), errors, { allowTrailingComma: true });
     // A file that does not parse is not the user's ladder; half of one could name the wrong model.
     if (errors.length) throw new Error(`${file} does not parse (${errors.length} error${errors.length > 1 ? 's' : ''}); the dream keeps its own models`);
-    return companionDreamModels(config, dreamLadder, REASONING_LEVELS);
+    const configured = companionDreamModels(config, dreamLadder, REASONING_LEVELS);
+    if (configured.length) return configured;
   } catch (error) {
     onError(error);
-    return DREAM_MODELS;
   }
+  return defaultDreamModels(env);
 }
 
 /** One night: the memory dream, then document upkeep when it is due. The record is the memory dream's, with `docs` beside it. */
@@ -167,7 +170,7 @@ export async function start(ctx) {
   // The account's own home folder, not $HOME: a sandbox that only moves HOME is still a sandbox
   // (the same rule as home.mjs segnoSearchEnv).
   const liveHome = path.join(userInfo().homedir, '.rubato', 'companion');
-  const ownHome = path.resolve(env.RUBATO_COMPANION_HOME || path.join(env.HOME || userInfo().homedir, '.rubato', 'companion')) === liveHome;
+  const ownHome = path.resolve(companionHomeFor(env)) === liveHome;
   const run = async () => {
     const models = await resolveModels(env, ctx.onError);
     let launchPromise;

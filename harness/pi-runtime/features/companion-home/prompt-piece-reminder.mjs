@@ -3,7 +3,7 @@
 // redirect: seen by comparing the files before and after, so no command is parsed), and a
 // `companion_settings` proposal for a piece. It never blocks. The companion reads it where it already
 // looks, in the result of the call it just made, so it works when the companion has forgotten the
-// skill exists (the skill's "문장 대신 길을 내").
+// skill exists.
 //
 // Only a companion session loads this (bootstrap.mjs adds companion-home for RUBATO_PI_ROLE=companion),
 // so a lead or any other conversation never sees it. A run that already opened the skill is not
@@ -12,11 +12,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import { activeSkillReads, opensSkillCall } from "../session-link/model-guide-runtime.mjs";
 import { segnoPaths } from "./home.mjs";
 
 export const PIECE_SKILL = "prompting-principles";
-export const PIECE_REMINDER = `시스템 프롬프트 조각을 고치는 중이야. ${PIECE_SKILL} 스킬을 먼저 열고 그 결대로 써. ` +
-  "덧대지 말고 그 섹션을 내 말로 처음부터 다시, 내가 원하는 모습 그대로 쓰고, 사용자가 한 말을 원문 그대로 붙이지 않아.";
+export const PIECE_REMINDER = `I am editing my own prompt. Open the ${PIECE_SKILL} skill first. ` +
+  "Rewrite the section in my own words, the way I want to be, rather than adding a patch or pasting the user's words verbatim.";
 
 const PIECE_NAMES = Object.freeze(["preamble", "soul", "identity", "user", "companion", "coda"]);
 const WRITING_TOOLS = Object.freeze({ write: "path", edit: "path" });
@@ -64,19 +65,8 @@ function namesPiece(event, cwd, pieces) {
   return false;
 }
 
-const skillFile = (name) => new RegExp(`${name}/SKILL\\.md`);
-const SKILL_FILE = skillFile(PIECE_SKILL);
-const SHELL_READER = /^\s*(?:cat|head|tail|less|more|nl|bat|sed\s+-n|rg|grep)\b[^|;&<>]*/;
-
-/** Whether this call reads the skill: the file tool on its SKILL.md, or a shell that only prints it. */
 export function opensSkill(event, name = PIECE_SKILL) {
-  const file = name === PIECE_SKILL ? SKILL_FILE : skillFile(name);
-  if (event?.toolName === "read") return file.test(String(event.input?.path ?? ""));
-  if (event?.toolName === "bash") {
-    const command = String(event.input?.command ?? "");
-    return SHELL_READER.test(command) && file.test(command);
-  }
-  return false;
+  return opensSkillCall(event, name);
 }
 
 export function installPromptPieceReminder(pi, { env = process.env } = {}) {
@@ -85,14 +75,14 @@ export function installPromptPieceReminder(pi, { env = process.env } = {}) {
   const pieces = () => pieceFiles(env);
   pi.on("agent_start", () => { skillOpened = false; shellsBefore.clear(); });
   pi.on("tool_call", (event, ctx) => {
-    if (opensSkill(event)) skillOpened = true;
     if (event?.toolName === "bash") shellsBefore.set(event.toolCallId, fingerprints(pieces()));
     return undefined;
   });
   pi.on("tool_result", (event, ctx) => {
     const before = shellsBefore.get(event?.toolCallId);
     shellsBefore.delete(event?.toolCallId);
-    if (skillOpened) return undefined;
+    if (!event?.isError && opensSkill(event)) skillOpened = true;
+    if (skillOpened || activeSkillReads(ctx)?.hasNativeSkill?.(PIECE_SKILL)) return undefined;
     const set = pieces();
     const writes = before ? changed(before, fingerprints(set)) : namesPiece(event, ctx?.cwd || segnoPaths(env).home, set);
     if (!writes) return undefined;

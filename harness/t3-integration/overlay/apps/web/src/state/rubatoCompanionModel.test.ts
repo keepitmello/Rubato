@@ -169,8 +169,8 @@ describe("lines with the name in them", () => {
     expect(companionLine("who-title", "미룬", "ko")).toBe("미룬은 이런 애야");
     expect(companionLine("me-title", "세뇨", "ko")).toBe("세뇨가 아는 나");
     expect(companionLine("me-title", "미룬", "ko")).toBe("미룬이 아는 나");
-    expect(companionLine("calls-user", "오빠", "ko")).toBe("나를 오빠라고 불러");
-    expect(companionLine("calls-user", "형님", "ko")).toBe("나를 형님이라고 불러");
+    expect(companionLine("calls-user", "하루", "ko")).toBe("나를 하루라고 불러");
+    expect(companionLine("calls-user", "팀장", "ko")).toBe("나를 팀장이라고 불러");
     expect(companionLine("calls-user", "boss", "en")).toBe("Calls you boss");
   });
 

@@ -16,18 +16,18 @@ const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t
 const STATUS = `# 현황판
 
 ## 열린 것
-- 카줌: 셀러 첫 다섯 곳 메일 vs 수찬 전화 오빠 답 대기. (daily 11-06)
-- AcmeApp LBT: 리드가 구현 중.
+- 공방: 셀러 첫 다섯 곳 메일 vs 도윤 전화 하루 답 대기. (daily 11-06)
+- SampleApp API: 리드가 구현 중.
   완성되면 운영 배포.
 
 ## 지금 이 순간
 `;
-const TO_ASK = `# 오빠한테 물어볼 것
+const TO_ASK = `# 하루한테 물어볼 것
 
 - 메일 IMAP 인증이 17일째 실패해. 비번이 바뀌었는지. (꿈 10-22~11-07)
-- [user 조각 제안] "지금 서 있는 자리"에 카줌 한 줄. (daily 11-03)
+- [user 조각 제안] "지금 서 있는 자리"에 공방 한 줄. (daily 11-03)
 `;
-const USER = `# 오빠
+const USER = `# 하루
 
 > 큰 윤곽 말고 겪으며 안 결만.
 
@@ -40,11 +40,11 @@ const USER = `# 오빠
 
 - 옛날 이야기.
 `;
-const US = `# 오빠랑 나
+const US = `# 하루랑 나
 
 ## 지금
 
-- 호칭은 언제나 "오빠". (daily 10-21)
+- 호칭은 언제나 "하루". (daily 10-21)
 `;
 
 async function companionHome(home) {
@@ -60,8 +60,8 @@ async function companionHome(home) {
   await writeFile(path.join(memory, '2026-11-07.md'), '\n## 스테이크 설명서\n- 일\n');
   await writeFile(path.join(memory, 'diary', '2026-11-08.md'), '## 밤\n떨렸다.\n');
   await writeFile(path.join(memory, 'diary', '2026-11-06.md'), '## 낮\n조용했다.\n');
-  await writeFile(path.join(memory, 'weekly', '2026-W44.md'), '# 2026-W44\n\n## 이야기\n\n카줌이 생긴 주였어. 그리고 더.\n');
-  await writeFile(path.join(memory, 'entities', '수찬.md'), '---\ntype: entity\ncanonical: 수찬\naka: [데란, Deran]\nsummary: 오빠의 소꿉친구.\nupdated: 2026-11-06\n---\n\n# 수찬\n');
+  await writeFile(path.join(memory, 'weekly', '2026-W44.md'), '# 2026-W44\n\n## 이야기\n\n공방이 생긴 주였어. 그리고 더.\n');
+  await writeFile(path.join(memory, 'entities', '도윤.md'), '---\ntype: entity\ncanonical: 도윤\naka: [로빈, Robin]\nsummary: 하루의 소꿉친구.\nupdated: 2026-11-06\n---\n\n# 도윤\n');
   await writeFile(path.join(memory, 'entities', 'aliases.md'), '# aliases\n');
   await writeFile(path.join(dir, 'dream', 'state.json'), JSON.stringify({ lastRunAt: '2026-11-09T04:07:23+09:00', lastRunId: 'dream-1', lastStatus: 'failed', blocks: { weekly: { lastAt: '2026-11-01T04:07:26+09:00' } } }));
   await writeFile(path.join(dir, 'dream', 'runs', 'dream-1', 'run.json'), JSON.stringify({ status: 'failed', reason: 'every model failed', attempts: [{ model: 'anthropic/claude-opus-5-5', ok: false, error: 'rate limit' }] }));
@@ -117,21 +117,21 @@ test('a companion\'s records read as the page shows them', async (t) => {
   assert.equal(view.status.path, 'memory/status.md');
   assert.deepEqual(view.status.sections.map((section) => [section.title, section.items.length]), [['열린 것', 2]]);
   assert.equal(view.status.sections[0].items[0].refs, 'daily 11-06');
-  assert.equal(view.status.sections[0].items[1].text, 'AcmeApp LBT: 리드가 구현 중. 완성되면 운영 배포.');
+  assert.equal(view.status.sections[0].items[1].text, 'SampleApp API: 리드가 구현 중. 완성되면 운영 배포.');
   assert.deepEqual(view.questions.items.map((item) => item.proposal), [false, true]);
-  assert.equal(view.questions.items[1].text, '"지금 서 있는 자리"에 카줌 한 줄.');
+  assert.equal(view.questions.items[1].text, '"지금 서 있는 자리"에 공방 한 줄.');
   // Only the current section of user.md and us.md, each line tagged with its file.
   assert.deepEqual(view.about.map((line) => [line.kind, line.text]), [
     ['user', '리드 모델은 비용과 크기로 본다. API로 돈이 나가는 모델은 싫어한다.'],
     ['user', '맡길 땐 끝까지 맡긴다. 로그인까지.'],
-    ['us', '호칭은 언제나 "오빠".'],
+    ['us', '호칭은 언제나 "하루".'],
   ]);
   assert.deepEqual(view.records.map((day) => [day.date, Boolean(day.daily), Boolean(day.diary)]), [
     ['2026-11-08', true, true], ['2026-11-07', true, false], ['2026-11-06', false, true],
   ]);
   assert.equal(view.records[0].headline, '정식판 배포, 롤백 · 홈 A/B 반려');
-  assert.deepEqual(view.weekly, [{ week: '2026-W44', path: 'memory/weekly/2026-W44.md', headline: '카줌이 생긴 주였어.' }]);
-  assert.deepEqual(view.entities.map((entity) => [entity.name, entity.aka]), [['수찬', ['데란', 'Deran']]]);
+  assert.deepEqual(view.weekly, [{ week: '2026-W44', path: 'memory/weekly/2026-W44.md', headline: '공방이 생긴 주였어.' }]);
+  assert.deepEqual(view.entities.map((entity) => [entity.name, entity.aka]), [['도윤', ['로빈', 'Robin']]]);
   assert.equal(view.dream.lastStatus, 'failed');
   assert.equal(view.dream.attempts[0].error, 'rate limit');
   // Ids hold across reads, so a sent mark finds its line again.
@@ -145,7 +145,7 @@ test('the page reads only inside the companion\'s memory and never follows a lin
   for (const bad of ['memory/ref/secret.md', '../outside/secret.md', 'notes/held.md', 'memory/../settings.json', '/etc/passwd', 'memory/status.json']) {
     await assert.rejects(service.handle('companion-file', { path: bad }), (error) => error.status === 400 || error.status === 404, bad);
   }
-  const found = await service.handle('companion-search', { query: '수찬 전화' });
+  const found = await service.handle('companion-search', { query: '도윤 전화' });
   assert.deepEqual(found.results.map((hit) => hit.path), ['memory/status.md']);
   assert.equal((await service.handle('companion-search', { query: 'not segno' })).results.length, 0, 'search does not follow links');
   const history = await service.handle('companion-history', { path: 'memory/user.md' });

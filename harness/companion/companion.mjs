@@ -104,7 +104,7 @@ export const CALL_EFFORTS = Object.freeze(['conversation', 'low', 'medium', 'hig
  * it comes (`cadence`) and the folders or files it tends (`roots`). Each root is `{ path, mode }`:
  * `edit` changes it in place and is only for a place inside the companion's home; `branch` works in
  * a git worktree of the root's repository and leaves its commits on a `dream/docs-YYYYMMDD` branch for
- * review; `report` only reads. No roots (the default) means the job never runs.
+ * review; `report` only reads. Explicitly clearing the roots disables upkeep.
  */
 export const DOCS_CADENCES = Object.freeze(['off', 'daily', 'weekly', 'monthly']);
 export const DOCS_ROOT_MODES = Object.freeze(['edit', 'branch', 'report']);
@@ -152,7 +152,7 @@ export function steerKeyForDelivery(data) {
 /**
  * `dream.models` is this companion's own dream ladder: the models its memory dream and its docs job
  * run on, in fallback order, each `{ model: "<provider>/<id>", reasoning? }` as in the global
- * `memory.dream.models`. Empty (the default) means the global ladder, then dream.mjs DREAM_MODELS
+ * `memory.dream.models`. Empty (the default) means the global ladder, then connected providers
  * (dream/service.mjs resolveModels).
  */
 export const DREAM_MODEL_LIMIT = 8;
@@ -191,7 +191,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
   call: Object.freeze({ effort: 'medium' }),
-  dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([]) }) }),
+  dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([
+    Object.freeze({ path: './memory/work', mode: 'edit' }),
+    Object.freeze({ path: './prompt', mode: 'report' }),
+  ]) }) }),
   reply: Object.freeze({ targets: Object.freeze({}) }),
   steer: Object.freeze({ allow: Object.freeze([]) }),
   approval: Object.freeze({ askFirst: null }),
@@ -199,26 +202,31 @@ export const DEFAULT_SETTINGS = Object.freeze({
 /** A location source longer than this is not a path. */
 const LOCATION_SOURCE_LIMIT = 2048;
 
-/** A docs root's path with `~/` read against HOME, resolved; undefined when it is not a usable path. */
+/** `./` names this companion's home (never process.cwd); `~/` names the account home. */
 export function docsRootPath(value, env = process.env) {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
   if (!text || text.length > LOCATION_SOURCE_LIMIT || /[\u0000-\u001f]/.test(text)) return undefined;
-  if (text === '~' || text.startsWith('~/')) return path.join(accountHome(env), text.slice(1));
+  if (/^~(?:[\\/]|$)/.test(text)) return path.join(accountHome(env), ...text.slice(2).split(/[\\/]/));
+  if (/^\.[\\/]/.test(text)) {
+    const parts = text.slice(2).split(/[\\/]/);
+    if (parts.includes('..')) return undefined;
+    return path.join(companionHome(env), ...parts);
+  }
   return path.isAbsolute(text) ? path.resolve(text) : undefined;
 }
 
 const insideOf = (root, target) => { const rel = path.relative(root, target); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 
 /**
- * Why a docs root cannot be kept, or undefined when it can: the path must be absolute (or `~/…`),
+ * Why a docs root cannot be kept, or undefined when it can: an explicit base is required,
  * `edit` only inside the companion's home (anywhere else a change would have no review), and a
  * place inside the home is never a `branch` (the home keeps its own history).
  */
 export function docsRootProblem(root, env = process.env) {
   if (!root || typeof root !== 'object' || Array.isArray(root)) return 'each docs root is { path, mode }';
   const full = docsRootPath(root.path, env);
-  if (!full) return 'a docs root path is absolute or starts with ~/';
+  if (!full) return 'a docs root path is absolute or starts with ~/ or ./';
   if (!DOCS_ROOT_MODES.includes(root.mode)) return `a docs root's mode is one of ${DOCS_ROOT_MODES.join(', ')}`;
   const inHome = insideOf(companionHome(env), full);
   if (root.mode === 'edit' && !inHome) return "edit is only for a place inside the companion's home; a repository is a branch root, anything else a report root";
@@ -229,7 +237,9 @@ export function docsRootProblem(root, env = process.env) {
 function normalizeDocs(value, env) {
   const input = value && typeof value === 'object' ? value : {};
   const seen = new Set();
-  const roots = (Array.isArray(input.roots) ? input.roots : [])
+  // Hand-registered homes may have a different layout. Never opt them in implicitly.
+  const defaults = input.roots === undefined && usesProductTexts(env) ? DEFAULT_SETTINGS.dream.docs.roots : [];
+  const roots = (Array.isArray(input.roots) ? input.roots : defaults)
     .filter((root) => !docsRootProblem(root, env))
     .map((root) => ({ path: root.path.trim(), mode: root.mode }))
     .filter((root) => !seen.has(root.path) && seen.add(root.path))
@@ -1037,9 +1047,9 @@ export function composeCompanionPrompt({ defaultsDir, env = process.env, readFil
   // rules that say what to do with it; read from settings, so a personal companion piece gets it too.
   const askFirst = askFirstText(readSettings(env));
   pieces.splice(pieces.findIndex((piece) => piece.id === 'companion') + 1, 0, { id: 'ask-first', text: [
-    '## 먼저 물어볼 것',
-    '사용자가 설정에 적은 기준이야. 리드 계획에서 여기 닿는 부분은 내가 승인하지 않아. 바깥으로 나가는 것(발송, 배포, 결제, 지우기)은 이 글과 상관없이 늘 물어.',
-    askFirst || '따로 적은 기준은 없어.',
+    '## Ask first',
+    'I ask the user to decide these parts of a lead’s plan instead of approving them myself. I always ask before sending, deploying, paying or deleting, regardless of this list.',
+    askFirst || 'No additional criteria.',
   ].join('\n\n') });
   const marked = { memory: [MEMORY_OPEN, MEMORY_CLOSE], coda: [CODA_OPEN, CODA_CLOSE] };
   return pieces.filter((piece) => piece.text.length > 0)

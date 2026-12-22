@@ -142,12 +142,12 @@ describe("the task panel's rows", () => {
 
   it("filters dismissed history by title or project folder", () => {
     const items: SegnoFinished[] = [
-      { sessionId: "1", title: "TxGame 정품알 확인", cwd: "/w/demo-app", outcome: "completed", at: 3 },
-      { sessionId: "2", title: "랜딩 레포 분리", cwd: "/w/acmeapp", outcome: "completed", at: 2 },
+      { sessionId: "1", title: "TxGame 정품알 확인", cwd: "/w/demo-site", outcome: "completed", at: 3 },
+      { sessionId: "2", title: "랜딩 레포 분리", cwd: "/w/sampleapp", outcome: "completed", at: 2 },
     ];
     expect(filterDismissed(items, "").map((x) => x.sessionId)).toEqual(["1", "2"]);
     expect(filterDismissed(items, "txgame").map((x) => x.sessionId)).toEqual(["1"]);
-    expect(filterDismissed(items, "acmeapp").map((x) => x.sessionId)).toEqual(["2"]);
+    expect(filterDismissed(items, "sampleapp").map((x) => x.sessionId)).toEqual(["2"]);
     expect(filterDismissed(items, "nothing")).toEqual([]);
   });
 });

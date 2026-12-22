@@ -17,13 +17,13 @@ describe("the phone's project list", () => {
     const scratch = "/Users/wy/.rubato/t3-home/scratch";
     const listed = listedProjectScopes(
       [
-        scope("demo-app", ["/repos/demo-app"]),
+        scope("demo-site", ["/repos/demo-site"]),
         scope("no-project", [scratch]),
         scope("old", ["/repos/old"], { archived: true }),
         scope("rubato-lab", ["/repos/rubato-lab"], { pinned: true }),
       ],
       () => scratch,
     );
-    expect(listed.map((entry) => entry.key)).toEqual(["rubato-lab", "demo-app"]);
+    expect(listed.map((entry) => entry.key)).toEqual(["rubato-lab", "demo-site"]);
   });
 });

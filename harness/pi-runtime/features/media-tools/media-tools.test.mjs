@@ -145,7 +145,7 @@ test("media-tools source closure is runtime-owned and carries webfetch, look_at,
 	for (const sourceFile of sourceFiles(fileURLToPath(new URL("./src", import.meta.url)))) {
 		const source = readFileSync(sourceFile, "utf8");
 		assert.doesNotMatch(source, /["']@code-yeongyu\/senpi(?:["'/])/, `Senpi runtime import in ${sourceFile}`);
-		assert.doesNotMatch(source, /\/Users\/wy|rubato-senpi-source/, `checkout path in ${sourceFile}`);
+		assert.doesNotMatch(source, /\/Users\/[^/\s]+\/|rubato-senpi-source/, `checkout path in ${sourceFile}`);
 	}
 	const module = await import("./src/index.mjs");
 	assert.equal(typeof module.default, "function");

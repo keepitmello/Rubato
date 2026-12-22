@@ -39,10 +39,7 @@ function runSnapshot(req) {
   const started = snapshot(req.home, req.env ?? {});
   materialize(req.workHome, started);
   materialize(req.baseDir, started);
-  return {
-    count: started.size,
-    residentBefore: typeof req.resident === 'string' && started.has(req.resident) ? started.get(req.resident).toString('utf8') : null,
-  };
+  return { count: started.size };
 }
 
 function runBringHome(req) {
@@ -51,14 +48,13 @@ function runBringHome(req) {
   const dreamed = existsSync(req.workHome) ? snapshot(req.workHome, env) : new Map();
   const writable = dreamWritable(env);
   const resident = req.resident;
-  const baselineChars = req.baselineChars;
   const outcome = bringHome({
     home: req.home,
     base,
     dreamed,
     scratch: req.runDir,
     writable,
-    guard: (rel, live, next) => (rel === resident ? guardResidentMemory(live, next, baselineChars) : undefined),
+    guard: (rel, live, next) => (rel === resident ? guardResidentMemory(live, next) : undefined),
   });
   return outcome;
 }

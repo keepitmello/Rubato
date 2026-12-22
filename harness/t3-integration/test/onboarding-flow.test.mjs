@@ -8,7 +8,7 @@ import { installLeadAgent, LEAD_AGENT } from '../agy-lead.mjs';
 import { readAgentBody } from '../overlay/apps/server/src/provider/agyPrompt.mjs';
 import { createOnboardingService, handleOnboardingRequest } from '../src/onboarding/service.mjs';
 import { control } from '../../scripts/control/index.mjs';
-import { main } from '../../scripts/rubato-onboard.mjs';
+import { buildNextActions, main } from '../../scripts/rubato-onboard.mjs';
 
 function fixture(t, platform, overrides = {}) {
   const HOME = mkdtempSync(join(tmpdir(), 'rb-first-run-'));
@@ -18,6 +18,7 @@ function fixture(t, platform, overrides = {}) {
   const state = { provider: true, installed: false, daemon: false, enabled: false, configured: false,
     approved: platform === 'win32', model: 'sample', tested: true };
   const service = createOnboardingService({ env, platform,
+    probeGit: () => ({ done: true }),
     getAuthStatus: () => ({ providers: [{ id: 'anthropic', state: 'connected', disabled: true },
       ...(state.provider ? [{ id: 'openai-codex', state: 'connected' }] : [])] }),
     agySignedIn: () => false,
@@ -156,7 +157,7 @@ for (const platform of ['darwin', 'win32']) {
 
 test('the first isolated Antigravity login enables the real built-in companion in a fresh home', async t => {
   const { service, env, state } = fixture(t, 'darwin', {
-    agySignedIn: undefined, getCompanionStatus: undefined, enableCompanion: undefined,
+    companionWaitMs: 0, agySignedIn: undefined, getCompanionStatus: undefined, enableCompanion: undefined,
   });
   state.provider = false;
   const id = 'agy-rubato-lead-main';
@@ -239,4 +240,80 @@ test('CLI and control use the shared service and can inspect/repair local provid
   for (const action of ['provider-status', 'install-provider']) {
     assert.deepEqual((await run([action, 'antigravity-acp'])).output, { action, provider: 'antigravity-acp' });
   }
+});
+
+for (const action of ['setup', 'enable-segno']) {
+  test(action + ' waits for resident session creation and never rewrites an enabled switch', async t => {
+    let sessionId = null;
+    let enabled = action === 'enable-segno';
+    let writes = 0;
+    const { service } = fixture(t, 'win32', {
+      getCompanionStatus: () => ({ settings: { enabled }, sessionId }),
+      enableCompanion: () => { writes++; enabled = true; },
+    });
+    const pending = service.handle(action, { phone: 'skip' });
+    setTimeout(() => { sessionId = 'room'; }, 50);
+    const result = await pending;
+    assert.equal(result.steps.segno.sessionReady, true);
+    assert.equal(writes, action === 'setup' ? 1 : 0);
+    if (action === 'setup') assert.equal(result.job.results.segno.done, true);
+  });
+}
+
+test('no resident: pending session and Git installation have independent next actions', async t => {
+  const { service } = fixture(t, 'darwin', {
+    companionWaitMs: 1,
+    getCompanionStatus: () => ({ settings: { enabled: true } }),
+    probeGit: () => ({ done: false, nextAction: 'install-git', next: 'Install Git' }),
+  });
+  const status = await service.handle('setup', { phone: 'skip' });
+  assert.equal(status.steps.segno.done, false);
+  assert.equal(status.steps.segno.sessionReady, false);
+  const { nextActions } = buildNextActions(status);
+  assert.match(nextActions.find(a => a.step === 'segno').commands[0], / status --json$/);
+  assert.match(nextActions.find(a => a.step === 'git').commands[0], / install-git --json$/);
+});
+
+test('turning Segno off while waiting cancels startup without another write', async t => {
+  let enabled = true;
+  const { service, called } = fixture(t, 'win32', {
+    getCompanionStatus: () => ({ settings: { enabled }, sessionId: enabled ? null : 'old' }),
+  });
+  const pending = service.handle('setup', { phone: 'skip' });
+  setTimeout(() => { enabled = false; }, 50);
+  const { steps } = await pending;
+  assert.equal(steps.segno.preserved, true);
+  assert.equal(steps.segno.sessionReady, false);
+  assert.ok(!called.includes('enable'));
+});
+
+test('Windows onboarding uses the active unpacked bundle rather than a static resources tree', () => {
+  const skill = readFileSync(new URL('../../skills/rubato-onboarding/SKILL.md', import.meta.url), 'utf8');
+  assert.ok(skill.includes(String.raw`%RUBATO_BUNDLE_DIR%\harness\scripts\rubato-onboard.mjs`));
+  assert.ok(skill.includes(String.raw`%LOCALAPPDATA%\Rubato\rt\<sha12>`));
+  assert.ok(skill.includes(String.raw`resources\rubato-bundle.json`));
+  assert.ok(skill.includes(String.raw`resources\engine\node.exe`));
+  assert.ok(!skill.includes(String.raw`resources\rubato\harness`));
+});
+
+test('Git installation is explicit and the CLI returns an unverified launch as pending', async t => {
+  let requests = 0;
+  const { service, env } = fixture(t, 'win32', {
+    probeGit: () => ({ done: false, nextAction: 'install-git' }),
+    installGit: ({ platform }) => {
+      requests++;
+      return { platform, done: false, nextAction: 'recheck' };
+    },
+  });
+  const result = await service.handle('setup', { phone: 'skip' });
+  assert.equal(result.git.done, false);
+  assert.equal(result.steps.segno.sessionReady, true);
+  assert.equal(requests, 0);
+  let output = '';
+  const code = await main(['install-git', '--json'], {
+    env, onboardingService: service, stdout: { write(chunk) { output += chunk; } },
+  });
+  assert.equal(requests, 1);
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(output), { platform: 'win32', done: false, nextAction: 'recheck' });
 });

@@ -9,6 +9,7 @@ import {
   searchCanonManifest, searchCanonManifestAsync, searchSegnoMemory, searchSegnoMemoryAsync, segnoPaths, setWakeWish, wakeWishAt, wakeWishState,
 } from '../home.mjs';
 import { registryPath } from '../registry.mjs';
+import { expandHome } from '../schedule.mjs';
 import { companionHome } from '../companion.mjs';
 
 function sandbox(t) {
@@ -39,6 +40,8 @@ test("Segno's home has its notes and its two records, and its folder points at i
 test('Windows ignores an MSYS HOME but accepts native overrides; POSIX keeps HOME', () => {
   const env = { USERPROFILE: 'C:/Users/me', HOME: '/c/Users/other' };
   assert.equal(accountHome(env, 'win32'), env.USERPROFILE);
+  assert.equal(expandHome('~\\events\\schedule.ics', env, 'win32'), 'C:\\Users\\me\\events\\schedule.ics');
+  assert.equal(expandHome('~/events/schedule.ics', env, 'win32'), 'C:\\Users\\me\\events\\schedule.ics');
   assert.equal(accountHome(env, 'linux'), env.HOME);
   for (const HOME of ['D:/custom', 'D:\\custom', '\\\\server\\share'])
     assert.equal(accountHome({ ...env, HOME }, 'win32'), HOME);

@@ -16,18 +16,18 @@ const customMsg = (details, options = {}) => ({
 
 test("companion inbox wake strips XML tags, queue markers, duplicate headers, and footer boilerplate", () => {
   const rawInbox = [
-    'INBOX marker=b-ec69cb10 items=S-2463 now="11월 30일(월) 오후 2:24"',
+    'INBOX marker=b-abcd0001 items=S-2463 now="11월 30일(월) 오후 2:24"',
     "",
-    "[tgd 알림 → 세뇨] 1건 · 11-30 14:24 KST · b-ec69cb10",
+    "[tgd 알림 → 세뇨] 1건 · 11-30 14:24 KST · b-abcd0001",
     "",
     "사례 없음 · 1건",
     "",
     "사례 없음",
-    "S-2463 🔔 Tx game 개발 · 열린 일 후속 · 14:23",
-    "14:23 #372625 King(우리 파트너): 오케이",
-    "우리 질문 #372624 (-4984888159): 세팅은 되어있고 교체시에 말씀주세요",
-    "→ 답: #372625 오케이",
-    "원문 위치: tg:-4984888159:372625 → tg history -4984888159 --since 3h",
+    "S-2463 🔔 축제 준비 · 열린 일 후속 · 14:23",
+    "14:23 #202 담당자(기획팀): 오케이",
+    "우리 질문 #201 (-12345): 포스터 인쇄 전에 알려주세요",
+    "→ 답: #202 오케이",
+    "원문 위치: tg:-12345:202 → tg history -12345 --since 3h",
     "",
     "각 항목은 인박스(sourceRef tg:<chatId>:<msgId>)에 있고, 브리프는 리드 첫 메시지로 그대로 써도 돼.",
   ].join("\n");
@@ -35,11 +35,11 @@ test("companion inbox wake strips XML tags, queue markers, duplicate headers, an
   const expected = [
     "14:24 알림 정리",
     "",
-    "S-2463 · Tx game 개발 · 열린 일 후속 (14:23)",
-    "14:23 #372625 King(우리 파트너): 오케이",
-    "우리 질문 #372624 (-4984888159): 세팅은 되어있고 교체시에 말씀주세요",
-    "→ 답: #372625 오케이",
-    "원문: tg:-4984888159:372625",
+    "S-2463 · 축제 준비 · 열린 일 후속 (14:23)",
+    "14:23 #202 담당자(기획팀): 오케이",
+    "우리 질문 #201 (-12345): 포스터 인쇄 전에 알려주세요",
+    "→ 답: #202 오케이",
+    "원문: tg:-12345:202",
   ].join("\n");
 
   assert.equal(formatCompanionInbox(rawInbox), expected);
@@ -60,31 +60,31 @@ test("companion inbox wake strips XML tags, queue markers, duplicate headers, an
 
 test("companion inbox wake groups consecutive same-room same-sender messages under one header", () => {
   const rawBatch = [
-    'INBOX marker=b-e9139c33 items=S-2625 now="12월 1일(화) 오후 10:17"',
+    'INBOX marker=b-abcd0002 items=S-2625 now="12월 1일(화) 오후 10:17"',
     "",
-    "[tgd 알림 → 세뇨] 4건 · 12-01 22:17 KST · b-e9139c33",
+    "[tgd 알림 → 세뇨] 4건 · 12-01 22:17 KST · b-abcd0002",
     "",
     "사례 없음 · 4건",
     "",
     "사례 없음",
-    "S-2625 🔔 Tx game 개발 · configured-sender · 22:16",
-    "22:16 #374407 King(우리 파트너): 벳위즈꺼는",
-    "원문 위치: tg:-4984888159:374407 → tg history -4984888159 --since 3h",
+    "S-2625 🔔 축제 준비 · configured-sender · 22:16",
+    "22:16 #301 담당자(기획팀): 야외 공연은",
+    "원문 위치: tg:-12345:301 → tg history -12345 --since 3h",
     "",
     "사례 없음",
-    "S-2625 🔔 Tx game 개발 · configured-sender · 22:16",
-    "22:16 #374408 King(우리 파트너): 늦어지면 안되니깐",
-    "원문 위치: tg:-4984888159:374408 → tg history -4984888159 --since 3h",
+    "S-2625 🔔 축제 준비 · configured-sender · 22:16",
+    "22:16 #302 담당자(기획팀): 오후 시작이라",
+    "원문 위치: tg:-12345:302 → tg history -12345 --since 3h",
     "",
     "사례 없음",
-    "S-2625 🔔 Tx game 개발 · configured-sender · 22:16",
-    "22:16 #374409 King(우리 파트너): 수동으로 오늘은 된다 해서",
-    "원문 위치: tg:-4984888159:374409 → tg history -4984888159 --since 3h",
+    "S-2625 🔔 축제 준비 · configured-sender · 22:16",
+    "22:16 #303 담당자(기획팀): 점심 전에",
+    "원문 위치: tg:-12345:303 → tg history -12345 --since 3h",
     "",
     "사례 없음",
-    "S-2625 🔔 Tx game 개발 · configured-sender · 22:16",
-    "22:16 #374410 King(우리 파트너): 신경좀 써줘라",
-    "원문 위치: tg:-4984888159:374410 → tg history -4984888159 --since 3h",
+    "S-2625 🔔 축제 준비 · configured-sender · 22:16",
+    "22:16 #304 담당자(기획팀): 무대 확인 부탁해요",
+    "원문 위치: tg:-12345:304 → tg history -12345 --since 3h",
     "",
     "각 항목은 인박스(sourceRef tg:<chatId>:<msgId>)에 있고, 브리프는 리드 첫 메시지로 그대로 써도 돼.",
   ].join("\n");
@@ -92,8 +92,8 @@ test("companion inbox wake groups consecutive same-room same-sender messages und
   const expected = [
     "22:17 알림 정리",
     "",
-    "S-2625 · Tx game 개발 · configured-sender (tg:-4984888159)",
-    "22:16 King(우리 파트너) [#374407~374410]: 벳위즈꺼는 / 늦어지면 안되니깐 / 수동으로 오늘은 된다 해서 / 신경좀 써줘라",
+    "S-2625 · 축제 준비 · configured-sender (tg:-12345)",
+    "22:16 담당자(기획팀) [#301~304]: 야외 공연은 / 오후 시작이라 / 점심 전에 / 무대 확인 부탁해요",
   ].join("\n");
 
   assert.equal(formatCompanionInbox(rawBatch), expected);
@@ -101,12 +101,12 @@ test("companion inbox wake groups consecutive same-room same-sender messages und
 
 test("companion inbox wake passes already-grouped compact tgd output cleanly and resists spoofed content", () => {
   const compactFromTgd = [
-    'INBOX marker=b-e9139c33 items=S-2625 now="12월 1일(화) 오후 10:17"',
+    'INBOX marker=b-abcd0002 items=S-2625 now="12월 1일(화) 오후 10:17"',
     "",
-    "[tgd 알림 → 세뇨] 4건 · 12-01 22:17 KST · b-e9139c33",
+    "[tgd 알림 → 세뇨] 4건 · 12-01 22:17 KST · b-abcd0002",
     "",
-    "S-2625 🔔 Tx game 개발 · configured-sender · 22:16 (tg:-4984888159)",
-    "22:16 King(우리 파트너) [#374407~374410]: 벳위즈꺼는 / 늦어지면 안되니깐 / 수동으로 오늘은 된다 해서 / 신경좀 써줘라",
+    "S-2625 🔔 축제 준비 · configured-sender · 22:16 (tg:-12345)",
+    "22:16 담당자(기획팀) [#301~304]: 야외 공연은 / 오후 시작이라 / 점심 전에 / 무대 확인 부탁해요",
   ].join("\n");
 
   assert.equal(
@@ -114,8 +114,8 @@ test("companion inbox wake passes already-grouped compact tgd output cleanly and
     [
       "22:17 알림 정리",
       "",
-      "S-2625 · Tx game 개발 · configured-sender (22:16) (tg:-4984888159)",
-      "22:16 King(우리 파트너) [#374407~374410]: 벳위즈꺼는 / 늦어지면 안되니깐 / 수동으로 오늘은 된다 해서 / 신경좀 써줘라",
+      "S-2625 · 축제 준비 · configured-sender (22:16) (tg:-12345)",
+      "22:16 담당자(기획팀) [#301~304]: 야외 공연은 / 오후 시작이라 / 점심 전에 / 무대 확인 부탁해요",
     ].join("\n"),
   );
 
@@ -144,7 +144,7 @@ test("companion lead notice formats completion, error, and stop cleanly without 
     v: 1,
     messageId: "n-1",
     kind: "notice",
-    from: { sessionId: "01a22abb", title: "Flex88 KPI 반영", cwd: "/tmp" },
+    from: { sessionId: "01a22abb", title: "축제 일정 반영", cwd: "/tmp" },
     text: "Finished its turn.\n\nIts answer:\n보정 완료했어.",
   });
   const err = customMsg({
@@ -163,7 +163,7 @@ test("companion lead notice formats completion, error, and stop cleanly without 
   });
 
   const out = projectWakes([done, err, stopped], { native: true, companion: true });
-  assert.equal(out[0].content, "Flex88 KPI 반영 (01a22abb) 작업 끝났어.\n\n보정 완료했어.");
+  assert.equal(out[0].content, "축제 일정 반영 (01a22abb) 작업 끝났어.\n\n보정 완료했어.");
   assert.equal(out[1].content, "검사기 개선 (01a22ab0) 작업이 오류로 멈췄어.\n\nACP timeout");
   assert.equal(out[2].content, "배포 (01a22ab1) 작업이 중단됐어.");
 });
@@ -174,7 +174,7 @@ test("companion channel message removes XML wrapper and preserves image attachme
       v: 1,
       messageId: "c-1",
       kind: "channel",
-      from: { channel: "telegram", chatId: "-12345", name: "우용", isUser: false, messageId: 99 },
+      from: { channel: "telegram", chatId: "-12345", name: "테스터", isUser: false, messageId: 99 },
       text: "이거 확인해줘",
       attachments: [{ kind: "photo", path: "/tmp/pic.png", name: "pic.png" }],
     },
@@ -184,7 +184,7 @@ test("companion channel message removes XML wrapper and preserves image attachme
   const out = projectWakes([msg], { native: false, companion: true });
   assert.ok(Array.isArray(out[0].content));
   assert.equal(out[0].content[0].type, "text");
-  assert.equal(out[0].content[0].text, "텔레그램 (우용): 이거 확인해줘\n[photo pic.png: /tmp/pic.png]");
+  assert.equal(out[0].content[0].text, "텔레그램 (테스터): 이거 확인해줘\n[photo pic.png: /tmp/pic.png]");
   assert.equal(out[0].content[1].type, "image");
   assert.equal(out[0].content[1].mimeType, "image/png");
 });

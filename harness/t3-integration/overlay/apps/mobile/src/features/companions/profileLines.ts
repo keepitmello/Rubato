@@ -8,7 +8,7 @@ export function hasFinalConsonant(word: string): boolean {
   return code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
 }
 
-/** "나를 오빠라고 불러" / "Calls you 오빠": what the companion calls the person, as its profile says it. */
+/** "나를 하루라고 불러" / "Calls you 하루": what the companion calls the person, as its profile says it. */
 export function callsUserLine(value: string, locale: string): string {
   if (!locale.toLowerCase().startsWith("ko")) return `Calls you ${value}`;
   return `나를 ${value}${hasFinalConsonant(value) ? "이라고" : "라고"} 불러`;

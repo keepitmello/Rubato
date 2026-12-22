@@ -25,7 +25,7 @@ function sandbox(t) {
   execFileSync('bash', [path.join(prompts, 'build.sh')], { stdio: 'ignore' });
   const home = path.join(dir, 'companion');
   mkdirSync(path.join(home, 'prompt'), { recursive: true });
-  for (const piece of ['preamble', 'soul', 'identity', 'user']) writeFileSync(path.join(home, 'prompt', `${piece}.md`), `${MARK} ${piece} 오빠`);
+  for (const piece of ['preamble', 'soul', 'identity', 'user']) writeFileSync(path.join(home, 'prompt', `${piece}.md`), `${MARK} ${piece} 하루`);
   return { dir, env: { HOME: dir, RUBATO_PROMPTS_DIR: prompts, RUBATO_COMPANION_HOME: home } };
 }
 
@@ -44,7 +44,7 @@ test("a lead, owner, verifier or subagent prompt carries nothing of Segno: not i
     const prompt = loadRolePrompt(role, { env });
     assert.ok(prompt.length > 1000, `${role} has its own prompt`);
     assert.ok(!prompt.includes(MARK), `${role} carries no personal Segno piece`);
-    assert.ok(!prompt.includes('오빠'), `${role} carries no name Segno calls the user by`);
+    assert.ok(!prompt.includes('하루'), `${role} carries no name Segno calls the user by`);
     for (const line of segnoDefaults) assert.ok(!prompt.includes(line), `${role} carries no default Segno piece: ${line.slice(0, 40)}`);
   }
   assert.ok(loadRolePrompt('companion', { env }).includes(MARK), 'the companion itself is composed from them');
@@ -75,7 +75,8 @@ test("Segno's own skills are listed for Segno only, and the shared skills folder
   // Not bundled into the folder every session and CLI reads, and taken out of it on update.
   assert.ok(existsSync(path.join(COMPANION_SKILL_DIRS[0].dir, 'companion-settings', 'SKILL.md')));
   // The defaults a companion's own skill of the same name replaces: listed for companions only, after their own.
-  assert.ok(existsSync(path.join(COMPANION_SKILL_DIRS.at(-1).dir, 'prompting-principles', 'SKILL.md')));
+  assert.ok(COMPANION_SKILL_DIRS.some(({ dir }) => existsSync(path.join(dir, 'prompting-principles', 'SKILL.md'))));
+  assert.match(segno, /harness-engineering/, 'bundled fallback works before shared-skill sync');
   assert.match(segno, /prompting-principles/);
   assert.doesNotMatch(lead, /prompting-principles/);
   assert.ok(!existsSync(path.join(harness, 'skills', 'prompting-principles')));
@@ -88,11 +89,11 @@ test('every companion filters out coding/worker/conflicting shared skills while 
   const shared = path.join(dir, 'shared');
   const own = path.join(dir, 'own-skills');
   const excludedSample = [
-    'vercel-react-best-practices', 'dispatched', 'memory-discipline', 'harness-engineering',
+    'vercel-react-best-practices', 'dispatched', 'memory-discipline',
     'codex-discusser', 'codex-peer', 'codex-reviewer', 'reverse-engineer-anything',
     'operate-duo-windows', 'wy-server', 'artifact-publish', 'context-handoff',
   ];
-  for (const name of ['dispatching', 'model-guide', ...excludedSample]) {
+  for (const name of ['dispatching', 'model-guide', 'harness-engineering', ...excludedSample]) {
     mkdirSync(path.join(shared, name), { recursive: true });
     writeFileSync(path.join(shared, name, 'SKILL.md'), `---\nname: ${name}\ndescription: "Shared ${name}."\n---\n`);
   }
@@ -115,7 +116,7 @@ test('every companion filters out coding/worker/conflicting shared skills while 
     assert.doesNotMatch(appMade, new RegExp(`"${excluded}"`), `app-made companion excludes ${excluded}`);
     assert.doesNotMatch(roo, new RegExp(`"${excluded}"`), `registered companion excludes ${excluded}`);
   }
-  for (const kept of ['dispatching', 'model-guide']) {
+  for (const kept of ['dispatching', 'model-guide', 'harness-engineering']) {
     assert.match(segno, new RegExp(`"${kept}"`));
     assert.match(roo, new RegExp(`"${kept}"`));
   }

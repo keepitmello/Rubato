@@ -72,7 +72,7 @@ function sizeAt(q) {
 }
 
 // ---- content ----
-const WORDS = ('오빠 지금 세션 엔진 대화 기록 메모 확인 했어 그래서 다음 파일 경로 테스트 빌드 실패 원인 고쳤어 좋아 '
+const WORDS = ('하루 지금 세션 엔진 대화 기록 메모 확인 했어 그래서 다음 파일 경로 테스트 빌드 실패 원인 고쳤어 좋아 '
   + 'the engine thread session file test build commit branch result change value error output path read write '
   + 'function return const await async import export class 측정 시간 결과 정리 이어서 남은 것 먼저 봐줘 응 맞아').split(' ');
 function corpus(rng, bytes) {
@@ -113,7 +113,7 @@ const NOTE_ENTRY = 'rubato.context-note.v1';
 const MODE_ENTRY = 'rubato.context-mode.v1';
 const COMPANION_ENTRY = 'rubato.companion';
 const TOOLS = ['bash', 'read', 'edit', 'write', 'grep', 'eval'];
-const NOTE_PATHS = ['now.md', 'now.md', 'now.md', 'todo.md', 'people/오빠.md', 'projects/rubato.md'];
+const NOTE_PATHS = ['now.md', 'now.md', 'now.md', 'todo.md', 'people/하루.md', 'projects/rubato.md'];
 
 /**
  * Writes one conversation of about `bytes` to `file`, entry by entry. Returns its metadata and, when

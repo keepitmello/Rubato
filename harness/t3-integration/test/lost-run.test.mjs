@@ -1,5 +1,5 @@
 // A run T3 still shows as going while the engine has its session at rest is a turn whose end T3 lost
-// (bridge settleLost). Seen on 2026-11-20: the disk fell to 117 MB, and three demo-app leads stopped
+// (bridge settleLost). Seen on 2026-11-20: the disk fell to 117 MB, and three demo-site leads stopped
 // reaching their threads while the engine finished them; the phone showed them working for hours.
 import test from 'node:test';
 import assert from 'node:assert/strict';

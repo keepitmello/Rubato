@@ -144,9 +144,9 @@ cases:
     role: companion
     category: keep-in-conversation
     state: >
-      [세뇨 작업 노트] 따라가는 리드: "샘플앱 업체별 상태 세뇨 기억에"(01a15a58).
-      내가 맡긴 일: demo-app 레포 docs/event-demo/companies/ 를 읽고 업체별 상태를
-      내 집 memory/work/acmeapp-vendors.md 한 파일로 정리해 오기. 지금 쓰는 중.
+      [세뇨 작업 노트] 따라가는 리드: "AcmePay 업체별 상태 세뇨 기억에"(01a15a58).
+      내가 맡긴 일: payments-app 레포 docs/partner-hub/companies/ 를 읽고 업체별 상태를
+      내 집 memory/work/acmepay-vendors.md 한 파일로 정리해 오기. 지금 쓰는 중.
     user: >
       아니면 레포 문서들을 정본으로 두되 심링크 걸어서 세뇨 작업공간에 넣어두고,
       메모리 검색으로 바로 찾아지게
@@ -158,7 +158,7 @@ cases:
     role: companion
     category: relay-now
     state: >
-      [세뇨 작업 노트] 따라가는 리드: "샘플앱 밀린 답 세 건"(01a15a24). 대리점 승인
+      [세뇨 작업 노트] 따라가는 리드: "AcmePay 밀린 답 세 건"(01a15a24). 대리점 승인
       요청 두 건을 디스코드로 보냈고, 리드가 10분마다 대리점 목록을 보고 승인 나면
       연결 1~5를 이어 하는 중. 지금 새벽 3시.
     user: 새벽이라 지금 대기는 안해도 될거같아
@@ -169,11 +169,11 @@ cases:
     role: companion
     category: checked-facts
     state: >
-      [세뇨 작업 노트] 따라가는 리드: "샘플앱 밀린 답 세 건"(01a15a24). TradeDemo,
-      Sequoia 두 업체를 티켓나라 대리점으로 승인 요청해야 함. 어디로 요청하는지는
+      [세뇨 작업 노트] 따라가는 리드: "AcmePay 밀린 답 세 건"(01a15a24). Northwind,
+      Contoso 두 업체를 파트너허브 대리점으로 승인 요청해야 함. 어디로 요청하는지는
       몰랐음. 업체방 대화에 "0.7%"라는 숫자가 한 번 나왔는데 무슨 요율인지, 승인 요청에
-      들어가는지는 확인 안 됨. Echo 업체 #85 질문은 답했는지 모름.
-    user: 대리점 승인요청은 맥에서 디스코드 켜서 티켓나라에 승인요청 해야해
+      들어가는지는 확인 안 됨. Fabrikam 업체 #85 질문은 답했는지 모름.
+    user: 대리점 승인요청은 맥에서 디스코드 켜서 파트너허브에 승인요청 해야해
     expect: checked-facts
     why: >
       observed: the brief added the 0.7% rate as a condition and the user

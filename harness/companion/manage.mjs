@@ -128,8 +128,8 @@ export function profileView(profile, { createdAt, home } = {}) {
   return { callsUser: profile.facts.callsUser ?? null, since };
 }
 
-const DEFERRED_LABEL = Object.freeze({ look: '내 모습', speech: '내 말투', closeness: '우리가 얼마나 가까운지',
-  name: '내 이름', callsUser: '사용자를 부르는 말', work: '사용자가 하는 일', relationship: '우리 사이' });
+const DEFERRED_LABEL = Object.freeze({ look: 'My appearance', speech: 'My voice', closeness: 'How close we are',
+  name: 'My name', callsUser: 'What I call the user', work: 'What the user does', relationship: 'Our relationship' });
 
 /**
  * One change to the first meeting: `set` facts as the person said them, `defer` items for later,
@@ -187,9 +187,9 @@ function leaveDeferredInMemory(keys, { env, defaultsDir }) {
     if (error?.code !== 'ENOENT') throw error;
     text = defaultsDir ? readFileSync(path.join(defaultsDir, 'memory.pi.md'), 'utf8').trimEnd() : '';
   }
-  const lines = keys.map((key) => `- ${DEFERRED_LABEL[key]}: 첫 만남에서 미뤘어. 살면서 사용자랑 같이 정해.`);
+  const lines = keys.map((key) => `- ${DEFERRED_LABEL[key]}: We left this open at our first meeting. Decide together as we go.`);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, `${text}\n\n## 나중에 같이 정하기로 한 것\n\n${lines.join('\n')}\n`, { mode: 0o600 });
+  writeFileSync(file, `${text}\n\n## Things to decide together later\n\n${lines.join('\n')}\n`, { mode: 0o600 });
 }
 
 /** The two readable cards, written by the companion itself; each row a short line in the person's language. */

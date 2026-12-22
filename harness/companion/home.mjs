@@ -8,7 +8,7 @@
 //     memory/MEMORY.md                   the resident memory piece (the dream keeps it; companion.mjs reads it)
 //     memory/status.md                   what Segno is tending now (Roo memory/현황.md)
 //     memory/{user,self,us}.md, work/, entities/   canonical memory, raised by the dream (harness/companion/dream)
-//     notes/held.md                      what the user handed over, held until its day (Roo notes/사용자-챙길거.md)
+//     notes/held.md                      what the user handed over, held until its day
 //     wake-wish.json                     when Segno wants to look in next, and why (Roo's wake wish)
 //     mood.json                          the mood Segno fell asleep with (Roo state/last-mood.json)
 //     seed-history.json                  the old-memory seeds already given out, so one does not come back soon
@@ -406,6 +406,7 @@ export function ensureSegnoHome(env = process.env) {
   const paths = segnoPaths(env);
   mkdirSync(paths.notes, { recursive: true, mode: 0o700 });
   mkdirSync(paths.diary, { recursive: true, mode: 0o700 });
+  mkdirSync(path.join(paths.memory, 'work'), { recursive: true, mode: 0o700 });
   let config = 'existing';
   if (!existsSync(paths.projectConfig)) {
     writeFileAtomic(paths.projectConfig, JSON.stringify({ memory: { agent: env.RUBATO_COMPANION_MEMORY_AGENT || SEGNO_MEMORY_AGENT,
@@ -419,19 +420,19 @@ export function ensureSegnoHome(env = process.env) {
 }
 
 /**
- * Roo's notes/사용자-챙길거.md, under a name that does not know the user's: what they handed over —
+ * What the user handed over —
  * a deadline, a thing to do, a thought to hold — kept until its day or until they have a breath,
  * then brought up first. What is done is deleted.
  */
-export const HELD_TEMPLATE = `# 챙길 거
+export const HELD_TEMPLATE = `# Held
 
-사용자는 할 게 많고 집중하면 머리가 복잡해져. 그래서 사용자가 던지는 건 내가 받아서 여기 쥐고 있다가, 그날이 오거나 사용자가 한숨 돌릴 때 먼저 꺼내. 끝났다고 하면 지워.
+Keep tasks and thoughts the user handed over here. Bring them back on the right day or when the user has room for them. Remove completed items.
 
-## 날짜 있는 거
+## Dated
 
-## 맡긴 거
+## Handed over
 
-날짜 없이 던진 할 일, 들고 있을 생각.
+Undated tasks and thoughts to keep.
 `;
 
 // ── mood ──────────────────────────────────────────────────────────────────────────────────
@@ -477,7 +478,12 @@ export const HOME_GITIGNORE = `# Segno's history keeps its records, its notes an
 const GIT_IDENTITY = ['-c', 'user.name=Segno', '-c', 'user.email=segno@rubato.local', '-c', 'commit.gpgsign=false'];
 
 function git(home, args) {
-  return execFileSync('git', [...GIT_IDENTITY, ...args], { cwd: home, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    return execFileSync('git', [...GIT_IDENTITY, ...args], { cwd: home, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    if (error.code !== 'ENOENT' && !/xcode-select:|invalid active developer path/i.test(String(error.stderr))) throw error;
+    throw new Error('Git is unavailable. Install Git during Rubato onboarding and restart Rubato to enable companion history and Dream.', { cause: error });
+  }
 }
 
 /**
@@ -487,7 +493,10 @@ function git(home, args) {
 export function ensureHomeRepo(env = process.env) {
   const { home } = segnoPaths(env);
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  if (existsSync(path.join(home, '.git'))) return { created: false };
+  if (existsSync(path.join(home, '.git'))) {
+    git(home, ['--version']); // Fail before a dream writes anything if Git was removed.
+    return { created: false };
+  }
   const ignore = path.join(home, '.gitignore');
   if (!existsSync(ignore)) writeFileAtomic(ignore, HOME_GITIGNORE, env);
   git(home, ['init', '--quiet']);
@@ -578,7 +587,7 @@ function sectionsOf(text, title) {
 
 /** The story half (`## 이야기` and what follows it) of a canonical page. */
 function storySections(text) {
-  const at = text.search(/^## 이야기\s*$/m);
+  const at = text.search(/^## (?:Story|이야기)\s*$/m);
   if (at < 0) return [];
   const rest = text.slice(at).split('\n').slice(1).join('\n');
   const inner = rest.split(/^### /m);
@@ -587,7 +596,7 @@ function storySections(text) {
       .filter((section) => section.body && !section.title.includes('[메타]'));
   }
   const body = rest.split(/^## /m)[0].trim();
-  return body ? [{ title: '이야기', body }] : [];
+  return body ? [{ title: text.slice(at).split('\n')[0].slice(3).trim(), body }] : [];
 }
 
 function seedPools(env, now) {
@@ -1276,7 +1285,7 @@ const MARKDOWN_IMAGE_RE = /!\[[^\]\n]*\]\((?:<(\/[^>\n]+)>|(\/[^\s)"'\n]+)(?:\s+
 let lastRetainedVacuumAt = 0;
 
 export function retainedMediaDir(env = process.env) {
-  const root = env?.RUBATO_HOME?.trim() || path.join(homedir(), '.rubato');
+  const root = env?.RUBATO_HOME?.trim() || path.join(accountHome(env), '.rubato');
   return path.join(root, 'cache', 'retained-media');
 }
 

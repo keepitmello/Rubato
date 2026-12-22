@@ -2,7 +2,7 @@
 // settings that drive it, and how the companion hears about it.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,9 @@ import { DEFAULT_SETTINGS, DREAM_REASONING_LEVELS, readSettings, writeSettings, 
 import { REASONING_LEVELS } from '../../../packages/rubato-config-core/src/schema/reasoning-vocabulary.ts';
 import { heartbeatText } from '../control-tower.mjs';
 import { DOCS_CADENCE_HOURS, docsDue, docsReportLine, immutableFiles, runDocsDream } from '../dream/docs.mjs';
-import { DREAM_MODELS, companionDreamModels, dreamPaths, readDreamState, releaseLock, runCompanionDream, takeLock } from '../dream/dream.mjs';
+import { companionDreamModels, dreamPaths, readDreamState, releaseLock, runCompanionDream, takeLock } from '../dream/dream.mjs';
+import { connectedDreamModels } from '../../../packages/model-core/src/dream-defaults.mjs';
+import { ensureSegnoHome } from '../home.mjs';
 import { dreamNight, resolveModels } from '../dream/service.mjs';
 import { companionSettings } from '../settings.mjs';
 import { appEntry } from '../messenger/test/helpers.mjs';
@@ -24,13 +26,14 @@ const darwin = process.platform === 'darwin';
 const ID = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false'];
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...ID, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const launch = { command: 'node', prefixArgs: ['cli.js'], env: {} };
+const DREAM_MODELS = connectedDreamModels(new Set(['anthropic']));
 
 function sandbox(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-docs-dream-'));
   // Locked fixtures are unlocked before the folder goes.
   t.after(() => { if (darwin) try { execFileSync('chflags', ['-R', 'nouchg', dir]); } catch {} rmSync(dir, { recursive: true, force: true }); });
   const env = { HOME: dir, RUBATO_COMPANION_HOME: path.join(dir, 'companion'), RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent'),
-    PATH: process.env.PATH, MSEARCH_STATE_DIR: path.join(dir, 'msearch-state') };
+    PATH: process.env.PATH, ANTHROPIC_API_KEY: 'fixture', MSEARCH_STATE_DIR: path.join(dir, 'msearch-state') };
   mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'memory'), { recursive: true });
   mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt'), { recursive: true });
   return { dir, env, home: env.RUBATO_COMPANION_HOME };
@@ -77,7 +80,7 @@ test('the docs job comes on its own cadence, only with roots, and a first run is
   const roots = [{ path: '/tmp/x', mode: 'report' }];
   const settings = (cadence, list = roots) => ({ dream: { docs: { cadence, roots: list } } });
   assert.equal(DEFAULT_SETTINGS.dream.docs.cadence, 'weekly');
-  assert.deepEqual(DEFAULT_SETTINGS.dream.docs.roots, []);
+  assert.deepEqual(DEFAULT_SETTINGS.dream.docs.roots, [{ path: './memory/work', mode: 'edit' }, { path: './prompt', mode: 'report' }]);
   assert.equal(docsDue({ at: at(21, 4), settings: settings('weekly', []) }).due, false, 'no roots: never');
   assert.equal(docsDue({ at: at(21, 4), settings: settings('off') }).due, false);
   assert.equal(docsDue({ at: at(21, 4), settings: settings('off'), manual: true }).due, true, 'a hand-started run with roots goes');
@@ -101,7 +104,7 @@ test('the user sets the docs job by talking to the companion, and the Settings p
   const call = (request) => companionSettings({ sessionId: 'S1', sessionsDir, env, service, request, telegram: false });
 
   const shown = await call({ action: 'show' });
-  assert.deepEqual(shown.settings.companion.dream, { models: [], docs: { cadence: 'weekly', roots: [] } });
+  assert.deepEqual(shown.settings.companion.dream, DEFAULT_SETTINGS.dream);
   const roots = [{ path: path.join(home, 'memory'), mode: 'edit' }, { path: '~/work/project/docs', mode: 'branch' }, { path: '/srv/money', mode: 'report' }];
   const answer = await call({ action: 'change', change: { companion: { dream: { docs: { roots, cadence: 'daily' } } } } });
   assert.deepEqual(answer.settings.companion.dream.docs, { cadence: 'daily', roots });
@@ -284,22 +287,61 @@ test('immutable files are found by their flag, not by their name', { skip: !darw
   assert.deepEqual(immutableFiles(path.join(dir, 'f'), 'linux'), [], 'no such flag elsewhere');
 });
 
-test('the companion dream runs on the dream ladder the user set in rubato.jsonc, and on its own models when none is set', async (t) => {
+test('a fresh workspace tends its empty work directory and reports on prompt copies with bundled skills', async t => {
+  const { env, home, dir } = sandbox(t);
+  ensureSegnoHome(env);
+  const prompt = put(path.join(home, 'prompt', 'soul.md'), 'Original');
+  const tender = fakeTender({ work({ plan }) {
+    const [work, report] = plan.roots;
+    assert.equal(work.mode, 'edit');
+    assert.equal(report.mode, 'report');
+    assert.ok(existsSync(plan.harnessEngineeringSkill));
+    assert.ok(existsSync(plan.promptingPrinciplesSkill));
+    assert.equal(plan.harnessEngineeringSkill, path.resolve(import.meta.dirname, '../../skills/harness-engineering/SKILL.md'));
+    assert.equal(plan.promptingPrinciplesSkill, path.resolve(import.meta.dirname, '../skill-defaults/prompting-principles/SKILL.md'));
+    writeFileSync(path.join(work.work, 'today.md'), 'Made in copy');
+    writeFileSync(path.join(report.work, 'soul.md'), 'Never apply');
+  } });
+  const run = () => runDocsDream({ env, settings: readSettings(env), defaultsDir, launch, now: () => at(21, 4), spawnChild: tender.spawnChild });
+  const result = await run();
+  assert.equal(result.status, 'done', JSON.stringify(result));
+  assert.deepEqual(result.sourceChanged, []);
+  assert.equal(readFileSync(path.join(home, 'memory', 'work', 'today.md'), 'utf8'), 'Made in copy');
+  assert.equal(readFileSync(prompt, 'utf8'), 'Original');
+  assert.equal((await run()).status, 'not-due');
+  const personal = put(path.join(dir, '.agents', 'skills', 'harness-engineering', 'SKILL.md'), '# Personal');
+  const other = fakeTender();
+  await runDocsDream({ env, settings: readSettings(env), defaultsDir, launch, manual: true, spawnChild: other.spawnChild });
+  assert.equal(other.seen[0].plan.harnessEngineeringSkill, personal);
+  writeSettings({ dream: { docs: { roots: [] } } }, env);
+  assert.deepEqual(readSettings(env).dream.docs.roots, []);
+  assert.deepEqual(readSettings({ ...env, RUBATO_COMPANION_ID: 'custom', RUBATO_COMPANION_HOME: path.join(dir, 'custom') }).dream.docs.roots, []);
+});
+
+test('Windows read-only files are locked without chflags', t => {
+  const { dir } = sandbox(t);
+  const file = put(path.join(dir, 'docs', 'locked.md'), 'Content');
+  chmodSync(file, 0o444);
+  try { assert.deepEqual(immutableFiles(path.dirname(file), 'win32'), [file]); }
+  finally { chmodSync(file, 0o600); }
+});
+
+test('the companion dream runs on the user ladder, and never invents credentials when no provider is connected', async (t) => {
   const { dir } = sandbox(t);
   const env = { HOME: dir };
-  assert.equal(await resolveModels(env), DREAM_MODELS, 'no config file');
+  assert.deepEqual(await resolveModels(env), [], 'no config file');
   put(path.join(dir, '.rubato', 'rubato.jsonc'), '{\n  // 꿈\n  "memory": { "dream": { "enabled": false, },\n  },\n}\n');
-  assert.equal(await resolveModels(env), DREAM_MODELS, 'a config without a ladder: the schema default is not the user\'s choice');
+  assert.deepEqual(await resolveModels(env), [], 'a config without a ladder: the schema default is not the user\'s choice');
   put(path.join(dir, '.rubato', 'rubato.jsonc'), '{ "memory": { "dream": { "models": [ { "model": "xai/grok-4.7", "reasoning": "medium" }, "anthropic/claude-haiku-5-5" ] } } }');
   const readErrors = [];
   const ladder = await resolveModels(env, (error) => readErrors.push(error.message));
   assert.deepEqual(readErrors, [], 'the user\'s file is read, not skipped for a missing parser');
   assert.deepEqual(ladder, [{ model: 'xai/grok-4.7', thinking: 'medium' }, { model: 'anthropic/claude-haiku-5-5' }]);
-  assert.equal(companionDreamModels({ memory: { dream: { models: ['not-a-model', { reasoning: 'high' }] } } }, dreamLadder), DREAM_MODELS,
+  assert.deepEqual(companionDreamModels({ memory: { dream: { models: ['not-a-model', { reasoning: 'high' }] } } }, dreamLadder), [],
     'nothing launchable falls back');
   const errors = [];
   put(path.join(dir, '.rubato', 'rubato.jsonc'), '{ "memory": { "dream": { "models": [ { "model": 3 } ] } } }');
-  assert.equal(await resolveModels(env, (error) => errors.push(error)), DREAM_MODELS);
+  assert.deepEqual(await resolveModels(env, (error) => errors.push(error)), []);
 });
 
 test('a night is the memory dream, then the docs job; the docs job neither hides nor breaks the memory record', async (t) => {
@@ -415,7 +457,7 @@ test('the ladder honours the [senpi] section, drops an unknown reasoning level, 
   assert.deepEqual(await resolveModels(env), [{ model: 'anthropic/claude-sonnet-5-5' }]);
   put(path.join(dir, '.rubato', 'rubato.jsonc'), '{ "memory": { "dream": { "models": [ "example/model"');
   const errors = [];
-  assert.equal(await resolveModels(env, (error) => errors.push(error)), DREAM_MODELS);
+  assert.deepEqual(await resolveModels(env, (error) => errors.push(error)), []);
   assert.match(errors[0].message, /does not parse/);
 });
 
@@ -634,7 +676,7 @@ test('a companion\'s own dream models come first, then the user\'s memory.dream.
   assert.equal((await resolveModels(env, (error) => errors.push(error)))[0].model, 'anthropic/claude-opus-5-5');
   assert.deepEqual(errors, []);
   writeSettings({ dream: { models: [] } }, env);
-  assert.equal(await resolveModels(env, () => {}), DREAM_MODELS, 'none of its own and a broken global file: Rubato\'s own');
+  assert.deepEqual(await resolveModels(env, () => {}), DREAM_MODELS, 'a broken global file still uses connected providers');
   writeFileSync(configFile, before);
   assert.equal(readFileSync(configFile, 'utf8'), before, 'the global config is untouched');
   // Another companion's home has its own settings: one companion's ladder is not another's.
@@ -695,5 +737,11 @@ test('docs dream snapshots report-only roots into runDir and never grants live r
   assert.equal(readFileSync(path.join(reportDir, 'spec.md'), 'utf8'), 'original immutable spec\n');
   assert.notEqual(seenPlan.roots[0].work, reportDir);
   assert.equal(seenAgy.addDirs.includes(reportDir), false);
+  for (const skill of [seenPlan.harnessEngineeringSkill, seenPlan.promptingPrinciplesSkill]) {
+    assert.ok(skill.startsWith(path.join(seenAgy.extraEnv.DREAM_RUN_DIR, 'skills') + path.sep));
+    assert.match(readFileSync(skill, 'utf8'), /^---/);
+    assert.ok(seenAgy.addDirs.includes(seenAgy.extraEnv.DREAM_RUN_DIR));
+  }
+  assert.ok(existsSync(path.join(path.dirname(seenPlan.harnessEngineeringSkill), 'references/07-evals-and-migration.md')));
   assert.deepEqual(record.sourceChanged, []);
 });

@@ -1262,7 +1262,7 @@ export class RubatoPiBridge {
    * A thread whose session the engine has at rest (idle or stored) for LOST_RUN_QUIET_MS while T3 still
    * shows a run of it going, begun before the session last moved: T3 lost that turn's end. On
    * 2026-11-20 the disk fell to 117 MB, the engine's disk guard cut two leads' model requests, and three
-   * demo-app leads stopped reaching their threads while the engine finished them; the phone showed
+   * demo-site leads stopped reaching their threads while the engine finished them; the phone showed
    * them working for hours. The thread first gets every message it lacks, wherever T3 thinks it had a
    * stream, then the run closes (RubatoPiSessions settleLostRuns). Only repair detached threads:
    * an attached adapter owns the turn even when the engine is idle waiting on a background wake.
