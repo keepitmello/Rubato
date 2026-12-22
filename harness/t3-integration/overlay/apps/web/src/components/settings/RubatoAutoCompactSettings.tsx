@@ -78,7 +78,7 @@ export function RubatoAutoCompactSettingsRows() {
     <>
       <SettingsRow
         {...searchableSetting("rubato-auto-compact-enabled")}
-        description="Applies to ordinary threads unless you change Auto-compact in that thread."
+        description="Applies to threads and companions unless changed individually."
         control={
           <Switch
             aria-label="Auto-compact by default"
