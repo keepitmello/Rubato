@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { defaultAgentDir, launchEnv } from "./brand.mjs";
+import { launchEnv } from "./brand.mjs";
+import { resolveAgentDir } from "./runtime-paths.mjs";
 import { enableRubatoCompileCache } from "./compile-cache.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { listNodeCandidates, pickNode, runningNode } from "./select-node.mjs";
@@ -72,22 +72,7 @@ export function skillPathArgs(dirs = SKILL_DIRS) {
   return dirs.flatMap(({ dir }) => (existsSync(dir) ? ["--skill", dir] : []));
 }
 
-const AGENT_DIR_ENV_NAMES = Object.freeze([
-  "RUBATO_PI_CODING_AGENT_DIR",
-  "SENPI_CODING_AGENT_DIR",
-  "PI_CODING_AGENT_DIR",
-]);
-
-export function resolveLaunchAgentDir(env = process.env, home = env.HOME || homedir()) {
-  for (const name of AGENT_DIR_ENV_NAMES) {
-    const value = env?.[name];
-    if (typeof value !== "string" || value.length === 0) continue;
-    if (value === "~") return home;
-    if (value.startsWith("~/") || value.startsWith("~\\")) return join(home, value.slice(2));
-    return value;
-  }
-  return defaultAgentDir(home);
-}
+export const resolveLaunchAgentDir = resolveAgentDir;
 
 /**
  * pi argv. Candidate already supplies providers, prompt rules,

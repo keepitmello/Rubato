@@ -23,6 +23,7 @@ export interface RubatoRuntimePaths {
   readonly bundleDir: string | null;
   readonly manifest: { readonly version: string; readonly commit: string } | null;
   readonly stateDir: string;
+  readonly agentDir: string;
   readonly harnessDir: string;
   readonly piServerCli: string;
   readonly bridgeModule: string;
@@ -192,7 +193,8 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
   };
 
   const spawnEngine = (resolved: RubatoRuntimePaths) => {
-    const logDir = NodePath.join(resolved.stateDir, "agent", "logs");
+    const logDir = NodePath.join(resolved.agentDir, "logs");
+    NodeFS.mkdirSync(resolved.stateDir, { recursive: true, mode: 0o700 });
     NodeFS.mkdirSync(logDir, { recursive: true, mode: 0o700 });
     const sink = NodeFS.openSync(NodePath.join(logDir, "pi-server.log"), "a", 0o600);
     const startedAt = Date.now();
@@ -403,12 +405,16 @@ export async function bootPackagedRubato(options: PackagedBootOptions): Promise<
   const env = options.env ?? process.env;
   const paths = await lifecycle.prepare();
   if (!paths) return { mode: "dev", engineStarted: Promise.resolve(null) };
-  const t3Home = NodePath.dirname(NodePath.dirname(options.serverSettingsPath));
+  const stateDir = NodePath.dirname(options.serverSettingsPath);
+  const t3Home = NodePath.dirname(stateDir);
+  // The engine resolves AGY accounts from the app's settings, including when
+  // the app uses a state directory outside the default user profile.
+  env.RUBATO_T3_STATE_DIR = stateDir;
   const settingsEnv: NodeJS.ProcessEnv = {
     ...env,
     RUBATO_GUI_T3_HOME: t3Home,
     RUBATO_GUI_BRIDGE: paths.bridgeModule,
-    RUBATO_GUI_DESCRIPTOR: NodePath.join(paths.stateDir, "agent", "server", "connection.json"),
+    RUBATO_GUI_DESCRIPTOR: NodePath.join(paths.agentDir, "server", "connection.json"),
     RUBATO_GUI_CATALOGUE: NodePath.dirname(paths.stateDir),
   };
   const code = await (options.runNode ?? runNodeScript)(

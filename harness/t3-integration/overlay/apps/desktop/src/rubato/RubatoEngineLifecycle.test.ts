@@ -55,6 +55,7 @@ function fixture(mode: "normal" | "crash" | "stubborn" = "normal", calls: unknow
   const files = { pids: NodePath.join(root, "pids.json"), messages: NodePath.join(root, "messages.jsonl") };
   const paths: RubatoRuntimePaths = {
     mode: "packaged", bundleDir, manifest: { version: "0.1.1", commit: "abc" }, stateDir: NodePath.join(root, "home", ".rubato-pi"),
+    agentDir: NodePath.join(root, "Alternate Profile", "agent"),
     harnessDir: NodePath.join(bundleDir, "harness"), piServerCli: cli, bridgeModule: NodePath.join(bundleDir, "harness", "t3-integration", "src", "bridge.mjs"),
   };
   const synced: unknown[] = [];
@@ -204,7 +205,8 @@ describe("packaged boot", () => {
     expect(order[0]).toBe("settings:write-gui-settings.mjs");
     expect(settingsEnv.RUBATO_GUI_BRIDGE).toBe(f.paths.bridgeModule);
     expect(settingsEnv.RUBATO_GUI_T3_HOME).toBe(NodePath.join(f.root, "t3-home"));
-    expect(settingsEnv.RUBATO_GUI_DESCRIPTOR).toBe(NodePath.join(f.paths.stateDir, "agent", "server", "connection.json"));
+    expect(settingsEnv.RUBATO_GUI_DESCRIPTOR).toBe(NodePath.join(f.paths.agentDir, "server", "connection.json"));
+    expect(f.env.RUBATO_T3_STATE_DIR).toBe(NodePath.join(f.root, "t3-home", "userdata"));
     expect((await boot.engineStarted)?.status).toBe("running");
     expect(order).toEqual(["settings:write-gui-settings.mjs", "migrate"]);
     await lifecycle.stop({ force: true });
