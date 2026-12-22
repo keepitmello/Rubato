@@ -5015,7 +5015,7 @@
     "This session's prompt cache is cold. Send anyway?": "이 세션의 캐시가 식어 있습니다. 보낼까요?",
     "Auto-compact": "자동 압축",
     "Auto-compact by default": "기본으로 자동 압축 켜기",
-    "Applies to ordinary threads unless you change Auto-compact in that thread.": "스레드에서 따로 바꾸지 않는 한 일반 스레드 전체에 적용됩니다.",
+    "Applies to threads and companions unless changed individually.": "개별적으로 바꾸지 않는 한 스레드와 컴패니언 전체에 적용됩니다.",
     "Used for summary mode and models without a built-in rollover line.": "요약 모드와 기본 전환선이 없는 모델에만 적용됩니다.",
     "At this size, save notes before the cache expires. Summary mode compacts immediately instead.": "이 크기 이상이면 캐시가 식기 전에 노트를 미리 저장합니다. 요약 모드는 바로 압축합니다.",
     "Compacts near the threshold. In notes mode, saved work opens in a new window if you return after the cache expires.": "임계점에 가까워지면 문맥을 정리합니다. 노트 모드에서는 캐시가 만료된 뒤 돌아오면 저장한 작업을 새 창에서 이어갑니다.",
