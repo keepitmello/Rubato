@@ -83,7 +83,7 @@ describe("recommendedSkillModels", () => {
     { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
     { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
     { slug: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5" },
-    { slug: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
+    { slug: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" },
   ];
 
   it("picks Helium/Luna/Haiku for finding and Neon/Sol/Opus for drafting per connected provider", () => {
@@ -95,7 +95,7 @@ describe("recommendedSkillModels", () => {
     expect(recommendedSkillModels(catalogue, "draft")).toEqual([
       { providerLabel: "Gemini", model: "agy/main/gemini-4-neon", name: "Neon 4", reasoning: "medium" },
       { providerLabel: "GPT", model: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol", reasoning: "medium" },
-      { providerLabel: "Claude", model: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5", reasoning: "high" },
+      { providerLabel: "Claude", model: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6", reasoning: "high" },
     ]);
   });
 

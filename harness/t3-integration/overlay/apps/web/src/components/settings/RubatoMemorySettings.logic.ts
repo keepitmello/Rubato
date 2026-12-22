@@ -125,7 +125,7 @@ const DRAFT_RULES: readonly ProviderRecommendationRule[] = [
   {
     providerLabel: "Claude",
     reasoning: "high",
-    match: (slug) => (slug === "anthropic/claude-opus-5-5" ? 1 : 0),
+    match: (slug) => (slug === "anthropic/claude-opus-5-6" ? 1 : 0),
   },
 ];
 

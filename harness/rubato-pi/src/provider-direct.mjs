@@ -159,7 +159,6 @@ const FABLE_52_COST = Object.freeze({ input: 8, output: 40, cacheRead: 0.2, cach
  * 5.1 과 같아 id·표시명·**가격**만 덮는다. 틀이 Fable 5 가 아닌 이유: pin 의 Fable 5 행은
  * 대화 중 effort 표시가 없고 Opus 로 넘기는 `allowedFallbackModels` 를 싣는데, 5.1 행에는
  * 둘 다 5.2 와 맞게 들어 있다. pin 에 5.1 이 없으면 `fable51Models` 가 만든 행을 쓴다.
- * Claude Code 하한(2.1.290)은 `transforms/misc-claude-code-version.mjs` 가 소유한다.
  */
 export function fable52Models(nativeModels) {
   if (nativeModels.some((model) => model.id === FABLE_52_ID)) return [];
@@ -190,17 +189,7 @@ const OPUS_55_TEMPLATE_ID = "claude-opus-5";
 const OPUS_55_COST = Object.freeze({ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 });
 
 /**
- * Opus 5.5 는 pinned anthropic catalog 에 없다. pin 을 올릴 수 없다 — 0.86.1 이 최신
- * published 이고 그 카탈로그가 Opus 5 에서 멈춘다. 그래서 pin 의 Opus 5 에서 파생한다.
- *
- * 필드를 손으로 다 적지 않는다. `api`, `compat`, `thinkingLevelMap` 같은 것을 빼뜨리면
- * provider 가 조용히 다른 요청을 만든다. `GET /v1/models` 실측(2026-09-22)에서 5.5 의
- * context(1M)·max output(128k)·effort 단계(low~max)·capability 플래그가 Opus 5 와
- * 전부 같았으므로 Opus 5 가 틀이 된다. id·표시명·**가격**만 덮는다.
- *
- * 이 행만으로는 부족하다. setup-token 레인은 Claude Code 신원으로 나가고 Anthropic 이
- * Opus 5.5 를 Claude Code 2.1.280 이상에만 연다 — 하한은
- * `transforms/misc-claude-code-version.mjs` 가 소유한다.
+ * 구형 pin 에서도 저장된 Opus 5.5 세션을 열 수 있게 Opus 5 에서 파생한다.
  */
 export function opus55Models(nativeModels) {
   if (nativeModels.some((model) => model.id === OPUS_55_ID)) return [];
@@ -210,6 +199,21 @@ export function opus55Models(nativeModels) {
     ...template,
     id: OPUS_55_ID,
     name: "Opus 5.5",
+    cost: OPUS_55_COST,
+    thinkingLevelMap: CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP,
+  }];
+}
+
+const OPUS_56_ID = "claude-opus-5-6";
+
+/** Opus 5.6 은 5.5 와 가격·창(1M)·출력(128K)·adaptive thinking(low~max)이 같다. */
+export function opus56Models(nativeModels) {
+  if (nativeModels.some((model) => model.id === OPUS_56_ID)) return [];
+  const template = nativeModels.find((model) => model.id === OPUS_55_ID) ?? opus55Models(nativeModels)[0];
+  return [{
+    ...template,
+    id: OPUS_56_ID,
+    name: "Opus 5.6",
     cost: OPUS_55_COST,
   }];
 }
@@ -258,7 +262,7 @@ const HAIKU_55_COST = Object.freeze({
  * 지원한다. `thinking: { type: "disabled" }` 는 xhigh/max 와 per-message effort 변경 및
  * `thinking.block_binding` 에서 400 을 반환하므로 `off` 를 막고 effort 를 제어 레버로 쓴다.
  */
-const HAIKU_55_THINKING_LEVEL_MAP = Object.freeze({
+const CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP = Object.freeze({
   off: null,
   minimal: null,
   low: "low",
@@ -296,7 +300,7 @@ export function haiku55Models(nativeModels) {
     contextWindow: 1_000_000,
     maxTokens: 128_000,
     cost: HAIKU_55_COST,
-    thinkingLevelMap: HAIKU_55_THINKING_LEVEL_MAP,
+    thinkingLevelMap: CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP,
     compat: { ...(template.compat ?? {}), ...HAIKU_55_COMPAT },
   }];
 }
@@ -771,14 +775,14 @@ export async function directProviders({
   );
 
   // Anthropic 은 pinned provider + setup-token fallback resolver 하나다. wire 와
-  // tool 이름 규칙은 pin 이 소유한다. 이전 카탈로그에서만 누락된 모델을 파생한다. Fable 5.1 은 피커에서 빠졌지만
-  // 그 id 로 저장된 세션·설정이 계속 열리도록 정의는 남긴다.
-  // 피커는 현재 세대(fable 5.2, opus 5.5, sonnet 5.5, haiku 5.5)로 줄인다.
+  // tool 이름 규칙은 pin 이 소유한다. pin 에 빠진 모델만 파생한다. 피커에서 내린
+  // Fable 5.1 과 Opus 5.5 도 저장된 세션·설정이 계속 열리도록 정의는 남긴다.
   const anthropicBase = withClaudeSetupToken(anthropicProvider(), anthropic ?? { env });
   const anthropicNative = withPickerIds(
     withExtraModels(anthropicBase, [
       ...fable52Models(anthropicBase.getModels()),
       ...fable51Models(anthropicBase.getModels()),
+      ...opus56Models(anthropicBase.getModels()),
       ...opus55Models(anthropicBase.getModels()),
       ...sonnet55Models(anthropicBase.getModels()),
       ...haiku55Models(anthropicBase.getModels()),

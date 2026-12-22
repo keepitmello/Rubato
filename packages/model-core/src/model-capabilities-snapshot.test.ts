@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { getBundledModelCapabilitiesSnapshot, getModelCapabilities } from "./model-capabilities"
 
 import {
   buildModelCapabilitiesSnapshotFromModelsDev,
@@ -6,6 +7,25 @@ import {
 } from "./model-capabilities-snapshot"
 
 describe("model-capabilities-snapshot", () => {
+  test("Opus 5.6 account rows share the bundled adaptive model capabilities", () => {
+    const bundledSnapshot = getBundledModelCapabilitiesSnapshot(buildModelCapabilitiesSnapshotFromModelsDev({}))
+    const id = "claude-opus-5-6"
+    expect(bundledSnapshot.models[id]?.limit).toEqual({ context: 1_000_000, output: 128_000 })
+    for (const suffix of ["", "-sub", "-sub2"]) {
+      const model = getModelCapabilities({ providerID: "anthropic", modelID: id + suffix, bundledSnapshot })
+      expect(model).toMatchObject({
+        canonicalModelID: id,
+        family: "claude-opus",
+        supportsThinking: true,
+        supportsTemperature: false,
+        variants: ["low", "medium", "high", "xhigh", "max"],
+        maxOutputTokens: 128_000,
+        toolCall: true,
+        modalities: { input: ["text", "image"], output: ["text"] },
+      })
+    }
+  })
+
   test("builds a normalized snapshot from models.dev provider data", () => {
     const raw = {
       openai: {

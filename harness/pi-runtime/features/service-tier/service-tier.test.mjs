@@ -544,6 +544,14 @@ test("a [sub] account clone is judged on the model, not on the account suffix", 
   assert.equal(supportsFastMode(gatewaySub), false);
 });
 
+test("native Anthropic Fast stops at Opus 5.5 on every account", () => {
+  for (const suffix of ["", "-sub", "-sub2"]) {
+    const opus = { ...MODELS.anthropic, id: `claude-opus-5-6${suffix}` };
+    assert.equal(supportsFastMode(opus), false, opus.id);
+    assert.equal(supportsFastMode({ ...opus, id: `claude-opus-5-5${suffix}` }), true);
+  }
+});
+
 test("Fable gets Fast from 5.2 on; 5.1 and 5 stay without it", () => {
   const fable = (id) => ({ ...MODELS.anthropic, id, name: id });
   assert.equal(fastWireMode(fable("claude-fable-5-2")), "anthropic-fast");

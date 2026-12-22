@@ -12,7 +12,7 @@ describe("createRuntimeSeatModelResolver", () => {
       const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: join(dir, "agent-allocation.json") }
       const resolver = createRuntimeSeatModelResolver(env)
       const catalog = [
-        "anthropic/claude-opus-5-5",
+        "anthropic/claude-opus-5-6",
         "anthropic/claude-sonnet-5-5",
         "agy/gemini-4-neon",
         "openai-codex/gpt-6.3-astra",
@@ -20,7 +20,7 @@ describe("createRuntimeSeatModelResolver", () => {
       ]
 
       expect(resolver({ seat: "subagentMain", availableModels: catalog })).toEqual({
-        model: "anthropic/claude-opus-5-5",
+        model: "anthropic/claude-opus-5-6",
         effort: "high",
       })
       expect(resolver({ seat: "subagentLight", availableModels: catalog })).toEqual({
@@ -31,7 +31,7 @@ describe("createRuntimeSeatModelResolver", () => {
         resolver({
           seat: "verifier",
           availableModels: catalog,
-          preferDifferentFamilyFrom: ["anthropic/claude-opus-5-5"],
+          preferDifferentFamilyFrom: ["anthropic/claude-opus-5-6"],
         }),
       ).toEqual({
         model: "agy/gemini-4-neon",
