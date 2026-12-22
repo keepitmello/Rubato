@@ -14,6 +14,7 @@ import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { cropDiameter, mobileColumn } from "../../lib/rubatoResponsive";
 import { renderAvatar } from "./avatarPicture";
 import { setCompanionAvatar } from "./companionsStore";
 import { copy } from "./copy";
@@ -39,7 +40,8 @@ export function AvatarCropScreen(_props: StaticScreenProps<CompanionAvatarCropPa
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const params = route.params;
   const image = { width: Number(params.width) || 1, height: Number(params.height) || 1 };
-  const diameter = Math.min(screenWidth - 48, 360);
+  const diameter = cropDiameter(screenWidth, screenHeight, insets);
+  const controls = mobileColumn("control", screenWidth, insets);
   const base = coverScale(image, diameter);
   const zoom = useSharedValue(1);
   const startZoom = useSharedValue(1);
@@ -132,7 +134,7 @@ export function AvatarCropScreen(_props: StaticScreenProps<CompanionAvatarCropPa
       </View>
       <View
         className="flex-row items-center justify-between px-6"
-        style={{ position: "absolute", left: 0, right: 0, bottom: insets.bottom + 16 }}
+        style={{ position: "absolute", left: controls.left, right: controls.right, bottom: insets.bottom + 16 }}
       >
         <Pressable accessibilityRole="button" onPress={close} disabled={saving} hitSlop={10} className="py-3 active:opacity-60">
           <Text className="text-[17px]" style={{ color: "#fff" }}>

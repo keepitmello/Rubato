@@ -6,10 +6,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
+  Platform,
   View,
 } from "react-native";
 import { parse, SvgAst } from "react-native-svg";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { diagramSize } from "../lib/rubatoResponsive";
 
 import { MarkdownImageAvailableWidthContext } from "../features/threads/ThreadMarkdownImage";
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
@@ -52,7 +54,8 @@ function RubatoSvgFigure(props: {
   const { figure, title, textStyle } = props;
   const ko = useLocale().startsWith("ko");
   const theme = useUniwindTheme();
-  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -73,14 +76,7 @@ function RubatoSvgFigure(props: {
         : null,
     [availableWidth, figure.width, figure.height],
   );
-  const expandedSize = useMemo(() => {
-    const targetWidth = Math.max(320, Math.floor(window.width - 24));
-    const ratio = figure.height / figure.width;
-    return {
-      width: targetWidth,
-      height: Math.max(120, Math.round(targetWidth * ratio)),
-    };
-  }, [window.width, figure.width, figure.height]);
+  const expandedSize = diagramSize(viewport.width, viewport.height, figure.height / figure.width);
 
   return (
     <>
@@ -126,7 +122,8 @@ function RubatoSvgFigure(props: {
         presentationStyle="pageSheet"
         onRequestClose={() => setExpanded(false)}
       >
-        <View style={[styles.modalRoot, { backgroundColor: theme["--color-sheet-solid"] }]}>
+        <View style={[styles.modalRoot, { backgroundColor: theme["--color-sheet-solid"] },
+          Platform.OS === "android" && { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
           <View
             style={[
               styles.modalHeader,
@@ -161,13 +158,14 @@ function RubatoSvgFigure(props: {
             </Pressable>
           </View>
           <ScrollView
+            onLayout={({ nativeEvent: { layout } }) => setViewport({ width: layout.width, height: layout.height })}
             style={styles.modalScroll}
             contentContainerStyle={styles.modalContent}
             maximumZoomScale={4}
             minimumZoomScale={1}
             centerContent
           >
-            <SvgAst
+            {expandedSize.width > 0 ? <SvgAst
               ast={figure.ast}
               override={{
                 width: expandedSize.width,
@@ -175,7 +173,7 @@ function RubatoSvgFigure(props: {
                 color: textStyle.color,
                 viewBox,
               }}
-            />
+            /> : null}
           </ScrollView>
         </View>
       </Modal>

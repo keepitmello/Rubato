@@ -11,10 +11,11 @@
 //   theme's accent and back a moment later on its own clock, the caret after them; once the final
 //   text lands it all turns from muted to full ink (ChatGPT's dictation, measured from the user's recording). It stays the draft's editor, read-only, so the keyboard stays up; the final text goes
 //   into the draft through T3's controller at stop (client-runtime rubatoLiveDictationDisplay.ts).
+import { columnStyle } from "../../lib/rubatoResponsive";
 import { liveDictationDisplay } from "@t3tools/client-runtime/voice-input";
 import { createDictationEdits, liveDictationPieces, liveDictationStore } from "@t3tools/shared/rubatoLiveDictation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AppState, Modal, Pressable, StyleSheet, View } from "react-native";
+import { AppState, Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -282,7 +283,7 @@ function FullScreenComposer(props: {
       onRequestClose={props.onClose}
     >
       <View className="flex-1 bg-screen">
-        <View className="flex-row justify-end px-4 pt-4">
+        <View className="flex-row justify-end px-4" style={{ ...columnStyle("conversation"), paddingTop: Platform.OS === "android" ? insets.top + 16 : 16 }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={EXPAND_LABELS.close}
@@ -298,7 +299,7 @@ function FullScreenComposer(props: {
             />
           </Pressable>
         </View>
-        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ ...columnStyle("conversation"), flex: 1 }}>
           <View className="flex-1 px-5 pt-1">
             <ComposerEditor {...editor} autoFocus scrollEnabled style={{ flex: 1 }} />
           </View>

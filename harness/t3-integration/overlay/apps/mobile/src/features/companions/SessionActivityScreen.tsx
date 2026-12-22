@@ -1,3 +1,4 @@
+import { columnStyle } from "../../lib/rubatoResponsive";
 import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -382,6 +383,7 @@ function AgentWorkList({ rows, context, controls, loading, failed }: {
   ];
   return (
     <ScrollView
+      style={columnStyle("activity")}
       nestedScrollEnabled
       className="flex-1"
       contentInsetAdjustmentBehavior="automatic"

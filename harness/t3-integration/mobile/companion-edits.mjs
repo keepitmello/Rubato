@@ -59,6 +59,7 @@ export const mobileCompanionOverlays = [
   `${companions}/roomColors.ts`,
   `${companions}/roomColors.test.ts`,
   `${companions}/roomLayout.ts`,
+  `${companions}/roomLayout.test.ts`,
   `${companions}/roomInner.ts`,
   `${companions}/roomInner.test.ts`,
   `${companions}/RoomInnerSheet.tsx`,
@@ -192,7 +193,7 @@ export const mobileCompanionEdits = {
     ['import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";\n',
       'import { CompanionThreadBar } from "../companions/CompanionThreadBar";\n'],
     ['          <RenderErrorBoundary\n            key={selectedThreadKey}\n',
-      '          <CompanionThreadBar environmentId={props.environmentId} threadId={props.selectedThread.id} />\n',
+      '          <CompanionThreadBar environmentId={props.environmentId} threadId={props.selectedThread.id} contentMaxWidth={contentMaxWidth} />\n',
       'before'],
   ],
   'packages/client-runtime/package.json': [

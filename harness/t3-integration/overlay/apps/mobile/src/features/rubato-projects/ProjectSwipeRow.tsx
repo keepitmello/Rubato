@@ -1,8 +1,8 @@
 // A project row that slides left to remove the project (useRemoveProject). The row keeps its own
 // look; the swipe is the one T3 gives threads and Settings gives a saved microphone.
 import { useGT } from "gt-react-native";
-import type { ReactNode } from "react";
-import { useWindowDimensions } from "react-native";
+import { useState, type ReactNode } from "react";
+import { View } from "react-native";
 
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 
@@ -14,13 +14,13 @@ export function ProjectSwipeRow(props: {
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-  const { width } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
   return (
     <ThreadSwipeable
       backgroundColor="transparent"
-      enabled={props.enabled}
+      enabled={width > 0 && props.enabled !== false}
       fullSwipeAction="primary"
-      fullSwipeWidth={width - 40}
+      fullSwipeWidth={width}
       onDelete={props.onRemove}
       primaryAction={{
         accessibilityLabel: `${gt`Remove project`}: ${props.title}`,
@@ -33,7 +33,7 @@ export function ProjectSwipeRow(props: {
       threadKey={`project:${props.projectKey}`}
       threadTitle={props.title}
     >
-      {() => props.children}
+      {() => <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>{props.children}</View>}
     </ThreadSwipeable>
   );
 }

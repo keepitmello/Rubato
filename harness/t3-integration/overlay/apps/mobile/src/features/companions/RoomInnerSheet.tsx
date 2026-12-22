@@ -1,6 +1,7 @@
 // Quiet one-line span summary in the companion room and the bottom sheet that opens when tapped.
 // Mirrors the desktop room's RubatoSegnoInner.tsx wording and placement, using a native pageSheet
 // modal on the phone so reading tool details never disturbs the chat scroll position.
+import { columnStyle } from "../../lib/rubatoResponsive";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, View } from "react-native";
@@ -281,7 +282,7 @@ export function RoomInnerSheet(props: {
         />
 
         {/* A sheet's bar: the title centred with its time under it, Done on the right. */}
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: ROOM_SIDE, paddingTop: 10, paddingBottom: 8 }}>
+        <View style={{ ...columnStyle("activity"), flexDirection: "row", alignItems: "center", paddingHorizontal: ROOM_SIDE, paddingTop: 10, paddingBottom: 8 }}>
           <View style={{ width: 64 }} />
           <View style={{ flex: 1, alignItems: "center", gap: 1 }}>
             <Text className="font-semibold text-foreground" style={{ fontSize: 17, lineHeight: 22 }} numberOfLines={1}>
@@ -306,7 +307,7 @@ export function RoomInnerSheet(props: {
         </View>
 
         <ScrollView
-          style={{ flex: 1 }}
+          style={{ ...columnStyle("activity"), flex: 1 }}
           contentContainerStyle={{ paddingTop: 4, paddingBottom: Math.max(28, insets.bottom + 12) }}
         >
           {items === null ? (

@@ -1,6 +1,15 @@
 {
   "upstreamCommit": "e305ce735b1616446523182d6b9b661a346db173",
   "targets": {
+    "apps/mobile/src/components/ui/ScreenScrollView.tsx": "88e4150a92e13e33877c52f596969d238b34a04c998088d69970065c8d147ad1",
+    "apps/mobile/src/components/ui/SheetScrollView.tsx": "eb0e603fb446479edb7e2eaa42c90474567394a82050b93e6847adb47208aa4f",
+    "apps/mobile/src/features/usage/UsageRouteScreen.tsx": "5f82dd31be2d6b6dad23e8c8789bfc62bd9e5cf2ca5c7564a3a36c84f99d501d",
+    "apps/mobile/src/features/layout/WorkspaceEmptyDetail.tsx": "45fcfdd6007cfa532a49babf182943a1a23d9aced4abcd808691cbeeb1688247",
+    "apps/mobile/src/features/layout/workspace/AndroidWorkspaceSidebar.android.tsx": "3c126ca8c9cf1fba4fef57b15fe1016654d0a5500a2342af42d13a0089af1a9b",
+    "apps/mobile/src/features/layout/workspace/AndroidWorkspaceNavigation.android.tsx": "c571643fe2041c8f5f0ebae2909baac9c18e5ac8142069f3c59e9d421da47cb7",
+    "apps/mobile/src/features/layout/workspace/workspace-detail-selection.ts": "5344ea4dc640fee88845e90f55892536719fee77f508f062c38e7a6b32dbb60d",
+    "apps/mobile/src/features/layout/workspace/workspace-tab-navigation.ts": "32254cf6025ba74c5ab87c0896e1baed3860538a0e78ab6e793ecb95a4ea0940",
+    "apps/mobile/src/features/layout/workspace/workspace-selection-store.ts": "c1d450d82b09283dc8a24a11fb6cb41e634bf1668b658cec6e5018dfb4689cb8",
     "apps/mobile/src/features/settings/ThreadSettingsSections.tsx": "5668a862ead567cb4c81b2d48c7a5a8a933214a6c866e9f0a890e14dd51f6741",
     "packages/client-runtime/src/state/threadList.ts": "9dbf778802a18e5e41ba95c74d2e1cf35def44cf1d89b0007e1f4645459276c8",
     "apps/mobile/src/features/layout/workspace/WorkspaceListHeader.types.ts": "a33b169416316ceea041a9ffc248df8d404fa6e88e3d2c79a164b45a8bc7e43a",

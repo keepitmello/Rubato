@@ -552,6 +552,13 @@ function estimateTextWidth(text: string, fontSize: number): number {
   return units * fontSize;
 }
 
+/** Cards keep short pairs together only if both labels and values actually fit. */
+export function cardFieldFitsHalf(label: string, value: string, width: number, fontSize: number) {
+  const half = (width - 22 - 10) / 2; // card padding and column gap
+  return half >= 7 * fontSize && estimateTextWidth(label, fontSize) <= half
+    && estimateTextWidth(value, fontSize) <= half;
+}
+
 /**
  * Computes mobile table column layout:
  * - 2..4 columns that fit comfortably in `availableWidth` -> "fit" mode (zero horizontal scroll).
@@ -565,8 +572,8 @@ export function computeMobileTableLayout(
   fontSize = 12,
 ): MobileTableLayout {
   const colCount = headers.length;
-  const safeWidth = Math.max(240, Math.floor(availableWidth));
-  const cellPad = 14;
+  const safeWidth = Math.max(1, Math.floor(availableWidth));
+  const cellPad = 15; // two 7pt insets and the separator
 
   const maxLineWidths = headers.map((header, colIdx) => {
     let maxW = estimateTextWidth(header.plainText, fontSize);
@@ -583,18 +590,20 @@ export function computeMobileTableLayout(
   // Natural minimum width per column so short columns never break awkwardly.
   const minWidths = maxLineWidths.map((w, idx) => {
     const headerW = Math.ceil(estimateTextWidth(headers[idx]?.plainText ?? "", fontSize) + cellPad);
-    return Math.max(42, Math.min(w, Math.max(headerW, 74)));
+    return Math.max(42, Math.min(w, Math.max(headerW, cellPad + Math.ceil(fontSize * 5))));
   });
 
   const minTotal = minWidths.reduce((sum, w) => sum + w, 0);
 
   // 2..4 columns: fit into screen width whenever readable.
+  if (colCount === 1) return { mode: "fit", columnWidths: [safeWidth], totalWidth: safeWidth };
   if (colCount <= 4 && minTotal <= safeWidth) {
-    const naturalTotal = maxLineWidths.reduce((sum, w) => sum + w, 0);
+    const natural = maxLineWidths.map((w, idx) => Math.max(w, minWidths[idx]!));
+    const naturalTotal = natural.reduce((sum, w) => sum + w, 0);
     if (naturalTotal <= safeWidth) {
       const extra = safeWidth - naturalTotal;
       const baseAdd = Math.floor(extra / colCount);
-      const widths = maxLineWidths.map((w, idx) =>
+      const widths = natural.map((w, idx) =>
         idx === colCount - 1 ? w + (extra - baseAdd * (colCount - 1)) : w + baseAdd,
       );
       return { mode: "fit", columnWidths: widths, totalWidth: safeWidth };
@@ -622,11 +631,26 @@ export function computeMobileTableLayout(
   }
 
   // 5+ columns (or too wide to fit): pin column 0 on the left, scroll remaining columns horizontally.
-  const firstColumnWidth = Math.max(
-    84,
-    Math.min(Math.round(safeWidth * 0.32), Math.min(maxLineWidths[0] ?? 104, 132)),
+  const firstColumnWidth = Math.min(
+    Math.floor(safeWidth * 0.42),
+    Math.max(84, Math.min(Math.round(safeWidth * 0.36), maxLineWidths[0] ?? 104, 132)),
   );
-  const otherColumnWidths = maxLineWidths.slice(1).map((w) => Math.max(66, Math.min(w + 6, 180)));
+  // Show whole columns at rest. Share the leftover pixels across the visible columns
+  // instead of leaving a clipped word at the right edge. A wider cell wraps.
+  const viewport = safeWidth - firstColumnWidth;
+  const otherColumnWidths = maxLineWidths.slice(1).map((w) => Math.min(viewport, Math.max(66, Math.min(w + 6, 180))));
+  let remaining = viewport;
+  let visible = 0;
+  for (const width of otherColumnWidths) {
+    if (width > remaining) break;
+    remaining -= width;
+    visible++;
+  }
+  for (let i = 0; i < visible; i++) {
+    const extra = Math.floor(remaining / (visible - i));
+    otherColumnWidths[i] = otherColumnWidths[i]! + extra;
+    remaining -= extra;
+  }
   const scrollContentWidth = otherColumnWidths.reduce((sum, w) => sum + w, 0);
 
   return {

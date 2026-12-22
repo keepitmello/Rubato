@@ -1,8 +1,9 @@
 // The room's measures, taken from Messages on the user's iPhone at the same scale (user 76b939e4
 // and b2a00025 sent the screenshots; 402 pt wide). One place, so the bubble, its markdown and its
 // files agree.
+import { MOBILE_COLUMNS } from "../../lib/rubatoResponsive";
 
-/** A bubble is at most this share of the screen's width (279 of 402 pt). */
+/** Default prose width (279 of 402 pt); larger text may take more of the column. */
 export const BUBBLE_MAX_WIDTH = 0.694;
 /** The words' inset from the bubble's sides. */
 export const BUBBLE_PADDING_X = 14;
@@ -15,7 +16,7 @@ export const BUBBLE_LINE_RATIO = 1.19;
 export const GAP_IN_GROUP = 4;
 export const GAP_BEFORE_GROUP = 10;
 /** The room's sides. */
-export const ROOM_SIDE = 16;
+export const ROOM_SIDE = MOBILE_COLUMNS.conversation.inset;
 /** Composer: the + circle and the field's height when it holds one line; its sides with and without the keyboard. */
 export const COMPOSER_HEIGHT = 39;
 export const COMPOSER_SIDE = 28;
@@ -26,3 +27,26 @@ export const HEADER_AVATAR = 59;
 export const HEADER_NAME_HEIGHT = 31;
 /** From the top safe edge to the bottom of the name's pill. */
 export const HEADER_DEPTH = 86;
+
+/** Width is the room's own safe frame, not necessarily the whole window. */
+export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
+  const nameHeight = Math.max(HEADER_NAME_HEIGHT, Math.ceil(21 * fontScale) + 10);
+  const headerTop = android ? top + 6 : top;
+  const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - 2 * ROOM_SIDE - 24));
+  const bubbleWidth = Math.min(maxBubble, 520, Math.floor(width * BUBBLE_MAX_WIDTH * Math.max(1, fontScale)));
+  return {
+    headerTop,
+    nameHeight,
+    headerBottom: headerTop + HEADER_DEPTH + nameHeight - HEADER_NAME_HEIGHT + (android ? 1 : 0),
+    nameWidth: Math.max(0, Math.min(220, width - 2 * ROOM_SIDE - 39)),
+    bubbleWidth,
+    // A table needs stable constraints even when its contents switch to cards.
+    blockWidth: Math.min(maxBubble, 600),
+  };
+}
+
+export const ROW_TIME_SIZE = 11.5;
+export function timeRevealWidth(fontScale: number, measured: number) {
+  // Keep the timestamp completely off screen at rest, including the list's right gutter.
+  return Math.max(64, ROOM_SIDE + 4 + Math.ceil(measured || ROW_TIME_SIZE * 6 * fontScale));
+}

@@ -10,6 +10,7 @@ import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, Alert, Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { columnStyle, MOBILE_COLUMNS } from "../../lib/rubatoResponsive";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -44,6 +45,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   const showMascot = useCompanionMascot(companionId);
   const { companion } = useCompanion(companionId, environmentId);
   const [viewing, setViewing] = useState(false);
+  const [wide, setWide] = useState(false);
   const [showPictureOptions, setShowPictureOptions] = useState(false);
   const [modelPage, setModelPage] = useState<readonly string[] | null>(null);
   const [applied, setApplied] = useState<{ threadId: ThreadId; selection: CompanionModelSelection } | null>(null);
@@ -145,11 +147,18 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
     ...(companion?.art ? [{ label: copy.viewPicture, onPress: () => setViewing(true) }] : []),
   ];
   const openOptions = () => {
-    if (Platform.OS === "ios") {
+    if (Platform.OS === "ios" && !Platform.isPad) {
       ActionSheetIOS.showActionSheetWithOptions(
         { title: copy.changePicture, options: [...options.map((option) => option.label), copy.cancel], cancelButtonIndex: options.length },
         (index) => options[index]?.onPress(),
       );
+      return;
+    }
+    if (Platform.OS === "ios") {
+      Alert.alert(copy.changePicture, undefined, [
+        ...options.map(({ label, onPress }) => ({ text: label, onPress })),
+        { text: copy.cancel, style: "cancel" },
+      ]);
       return;
     }
     setShowPictureOptions(true);
@@ -165,7 +174,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       heading = group.title ?? heading;
     }
     return (
-      <ScrollView className="flex-1 bg-screen px-6 pt-8" key={modelPage.join("/")}>
+      <ScrollView className="flex-1 bg-screen px-6 pt-8" contentContainerStyle={columnStyle("settings")} key={modelPage.join("/")}>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: switching }} disabled={switching}
           onPress={() => setModelPage(modelPage.length ? modelPage.slice(0, -1) : null)} className="min-h-11 justify-center">
           <Text className="text-primary">{copy.back}</Text>
@@ -192,7 +201,8 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
     );
   }
   return (
-    <ScrollView className="flex-1 bg-screen" contentContainerClassName="items-center px-6 pb-6 pt-10">
+    <ScrollView className="flex-1 bg-screen" contentContainerClassName="items-center px-6 pb-6 pt-10"
+      contentContainerStyle={columnStyle("detail")} onLayout={event => setWide(event.nativeEvent.layout.width >= 500)}>
       <Pressable accessibilityRole="button" accessibilityLabel={copy.changePicture} onPress={openOptions} className="active:opacity-80">
         <CompanionAvatar companionId={companionId} art={companion?.art ?? null} title={named ? title : "?"} size={AVATAR} />
         <View
@@ -207,7 +217,8 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
           <View className="flex-1 justify-end bg-black/40">
             <Pressable accessibilityRole="button" accessibilityLabel={copy.cancel}
               className="flex-1" onPress={() => setShowPictureOptions(false)} />
-            <View className="rounded-t-2xl bg-grouped-card px-6 pb-8 pt-4">
+            <ScrollView className="rounded-t-2xl bg-grouped-card" contentContainerClassName="px-6 pb-8 pt-4"
+              style={{ ...columnStyle("settings"), maxWidth: 540, maxHeight: "85%", flexGrow: 0 }}>
               <Text accessibilityRole="header" className="pb-2 font-t3-bold text-foreground">{copy.changePicture}</Text>
               {options.map(({ label, onPress }) => (
                 <Pressable key={label} accessibilityRole="button" className="min-h-11 justify-center"
@@ -218,7 +229,7 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
               <Pressable accessibilityRole="button" className="min-h-11 justify-center" onPress={() => setShowPictureOptions(false)}>
                 <Text className="text-foreground">{copy.cancel}</Text>
               </Pressable>
-            </View>
+            </ScrollView>
           </View>
         </Modal>
       ) : null}
@@ -229,14 +240,18 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
         <Text className="mt-1 text-[15px] text-foreground-muted">{callsUserLine(companion.callsUser, phoneLocale())}</Text>
       ) : null}
       {since ? <Text className="mt-0.5 text-[13px] text-foreground-muted">{since}</Text> : null}
-      <Pressable accessibilityRole="button" onPress={openOptions} className="mt-6 rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
-        <Text className="font-t3-bold text-[15px] text-foreground">{copy.changePicture}</Text>
+      <View className={wide ? "mt-6 w-full flex-row gap-2" : "mt-6 items-center gap-2"} style={{ maxWidth: 420 }}>
+      <Pressable accessibilityRole="button" onPress={openOptions} style={wide ? { flex: 1 } : undefined}
+        className="justify-center rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
+        <Text className="text-center font-t3-bold text-[15px] text-foreground">{copy.changePicture}</Text>
       </Pressable>
       {menu ? (
-        <Pressable accessibilityRole="button" onPress={() => setModelPage([])} className="mt-2 rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
-          <Text className="font-t3-bold text-[15px] text-foreground">{copy.changeModel}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setModelPage([])} style={wide ? { flex: 1 } : undefined}
+          className="justify-center rounded-full border-[0.5px] border-border px-5 py-2.5 active:opacity-70">
+          <Text className="text-center font-t3-bold text-[15px] text-foreground">{copy.changeModel}</Text>
         </Pressable>
       ) : null}
+      </View>
       <Modal visible={viewing} transparent animationType="fade" onRequestClose={() => setViewing(false)}>
         <Pressable
           accessibilityRole="button"
@@ -246,7 +261,8 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
           style={{ backgroundColor: "rgba(0,0,0,0.92)" }}
         >
           {companion?.art ? (
-            <Image source={{ uri: companion.art }} contentFit="contain" style={{ width: "92%", aspectRatio: 1 }} accessibilityIgnoresInvertColors />
+            <Image source={{ uri: companion.art }} contentFit="contain"
+              style={{ width: "92%", height: "92%", maxWidth: MOBILE_COLUMNS.detail.maxWidth }} accessibilityIgnoresInvertColors />
           ) : null}
         </Pressable>
       </Modal>

@@ -2,7 +2,7 @@ import { MenuView } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -14,6 +14,7 @@ import {
 import { useCompanions } from "./companionsStore";
 
 export function CompanionThreadBar(props: {
+  readonly contentMaxWidth: number | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
 }) {
@@ -50,7 +51,10 @@ export function CompanionThreadBar(props: {
     <View
       style={{
         backgroundColor: theme["--color-grouped-card"],
-        borderBottomWidth: 0.5,
+        width: "100%",
+        alignSelf: "center",
+        maxWidth: props.contentMaxWidth,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: theme["--color-border"],
       }}
       className="flex-row items-center justify-between gap-2 px-4 py-2"
@@ -78,7 +82,7 @@ export function CompanionThreadBar(props: {
           }}
         >
           <View
-            style={{ borderColor: theme["--color-border"], borderWidth: 0.5 }}
+            style={{ borderColor: theme["--color-border"], borderWidth: StyleSheet.hairlineWidth }}
             className="rounded-full px-2.5 py-1"
           >
             <Text className="text-xs font-semibold text-foreground">{gt`Move to companion`}</Text>

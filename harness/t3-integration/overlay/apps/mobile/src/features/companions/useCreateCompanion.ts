@@ -14,7 +14,7 @@ import { copy } from "./copy";
 
 function choose(title: string, options: readonly string[]): Promise<number | null> {
   return new Promise(resolve => {
-    if (Platform.OS === "ios") {
+    if (Platform.OS === "ios" && !Platform.isPad) {
       ActionSheetIOS.showActionSheetWithOptions({ title, options: [...options, copy.cancel], cancelButtonIndex: options.length },
         index => resolve(index === options.length ? null : index));
     } else {
@@ -43,7 +43,7 @@ async function pickModel(accounts: ReturnType<typeof companionModelAccounts>): P
 function pickMac(macs: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>): Promise<EnvironmentId | null> {
   if (macs.length <= 1) return Promise.resolve(macs[0]?.environmentId ?? null);
   return new Promise((resolve) => {
-    if (Platform.OS === "ios") {
+    if (Platform.OS === "ios" && !Platform.isPad) {
       ActionSheetIOS.showActionSheetWithOptions(
         { title: copy.pickMac, options: [...macs.map((mac) => mac.label), copy.cancel], cancelButtonIndex: macs.length },
         (index) => resolve(macs[index]?.environmentId ?? null),

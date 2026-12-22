@@ -2,22 +2,16 @@
 // file lines name, drawn the way the app draws a message in a thread, at the bubble's size and in
 // the theme's colors (the person's bubble in white, on its accent: roomColors.ts).
 import { useMemo } from "react";
-import { useWindowDimensions } from "react-native";
 
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { MarkdownImageAvailableWidthContext } from "../threads/ThreadMarkdownImage";
 import { SENT_FOREGROUND } from "./roomColors";
-import { BUBBLE_MAX_WIDTH, BUBBLE_PADDING_X } from "./roomLayout";
 import type { RoomMedia } from "./roomMedia";
 
-/** How wide a bubble's content can be: the bubble's widest, less its sides. */
-export function bubbleContentWidth(screenWidth: number) {
-  return Math.floor(screenWidth * BUBBLE_MAX_WIDTH - BUBBLE_PADDING_X * 2);
-}
-
 export function BubbleMarkdown(props: {
+  readonly contentWidth: number;
   readonly markdown: string;
   readonly body: { readonly fontSize: number; readonly lineHeight: number };
   readonly mine?: boolean;
@@ -27,7 +21,6 @@ export function BubbleMarkdown(props: {
   const { fontFamilies, monoFontFamily } = useAppearancePreferences();
   const regular = fontFamilies.regular;
   const bold = fontFamilies.bold;
-  const { width } = useWindowDimensions();
   const mine = props.mine === true;
   const textStyle = useMemo(() => {
     const color = mine ? SENT_FOREGROUND : theme["--color-foreground"];
@@ -56,7 +49,7 @@ export function BubbleMarkdown(props: {
   }, [theme, regular, bold, monoFontFamily, mine, props.body.fontSize, props.body.lineHeight]);
   const media = props.media;
   return (
-    <MarkdownImageAvailableWidthContext value={bubbleContentWidth(width)}>
+    <MarkdownImageAvailableWidthContext value={props.contentWidth}>
       <SelectableMarkdownText
         markdown={props.markdown}
         textStyle={textStyle}

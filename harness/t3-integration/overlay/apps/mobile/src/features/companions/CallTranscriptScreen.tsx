@@ -1,6 +1,7 @@
 // One call's whole transcript in an iOS sheet (route CompanionCall; medium and large detents, swipe
 // down to close). The call's summary stays pinned at the top while what both sides said scrolls
 // under it, each line beside its speaker.
+import { columnStyle } from "../../lib/rubatoResponsive";
 import { useIsFocused, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useMemo, useState } from "react";
@@ -71,7 +72,7 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
   }, [transcript]);
   return (
     <View className="flex-1 bg-screen">
-      <View className="border-b-[0.5px] border-border px-4 pb-3 pt-5">
+      <View style={columnStyle("conversation")} className="border-b-[0.5px] border-border px-4 pb-3 pt-5">
         {call ? <CallSummary call={call} iconSurface="card" /> : null}
       </View>
       {call === null ? (
@@ -80,6 +81,7 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
         </View>
       ) : (
         <FlatList
+          style={columnStyle("conversation")}
           data={lines}
           keyExtractor={lineKey}
           ItemSeparatorComponent={separator}

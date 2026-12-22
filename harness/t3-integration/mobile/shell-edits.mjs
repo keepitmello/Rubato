@@ -337,7 +337,15 @@ export const shellEdits = {
     ["import { PullRequestsScreen } from \"../../pull-requests/PullRequestsScreen\";\n",
       "import { CompanionListRouteScreen, useCreateCompanion } from \"../../rubato-shell/companionSurface\";\nimport { FloatingActionButton } from \"../../../components/ui/FloatingActionButton\";\n"],
     ["    tab === \"threads\" ? (\n      <HomeRouteScreen />",
-      "    tab === \"companions\" ? (\n      <CompanionsPane />\n    ) : tab === \"threads\" ? (\n      <HomeRouteScreen />", 'replace'],
+      `    layout.usesSplitView && tab === "companions" ? (
+      <>
+        <AppBar embedded title={gt\`Companions\`} />
+        <WorkspaceEmptyDetail tab={tab} />
+      </>
+    ) : tab === "companions" ? (
+      <CompanionsPane />
+    ) : tab === "threads" ? (
+      <HomeRouteScreen />`, 'replace'],
     // Back returns to the tab the app opens on, Companions.
     ["  useHardwareBack(\n    tab !== \"threads\" && enabled.includes(\"threads\") && searchResting === true,\n    () => {\n      selectTab(\"threads\");",
       "  useHardwareBack(\n    tab !== \"companions\" && enabled.includes(\"companions\") && searchResting === true,\n    () => {\n      selectTab(\"companions\");", 'replace'],

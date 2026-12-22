@@ -3,12 +3,14 @@ import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import {
@@ -36,6 +38,7 @@ export function RubatoHtmlPreviewBlock(props: {
   const { segment, textStyle } = props;
   // One language per screen: the app's locale picks Korean or English for these labels.
   const ko = useLocale().startsWith("ko");
+  const insets = useSafeAreaInsets();
   const { themeAppearance, themeVariables: theme } = useAppearancePreferences();
   const dark = themeAppearance === "dark";
   // The preview page, its frame and its buttons wear the active theme: an opaque card to read on.
@@ -138,7 +141,8 @@ export function RubatoHtmlPreviewBlock(props: {
         presentationStyle="pageSheet"
         onRequestClose={() => setExpanded(false)}
       >
-        <View style={[styles.modalRoot, { backgroundColor: surfaceBg }]}>
+        <View style={[styles.modalRoot, { backgroundColor: surfaceBg },
+          Platform.OS === "android" && { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
           <View style={[styles.modalHeader, { borderBottomColor: borderColor, backgroundColor: headerBg }]}>
             <Text
               numberOfLines={1}

@@ -26,7 +26,7 @@ export function BubbleAttachments(props: { readonly attachments: ReadonlyArray<C
             attachmentId={attachment.id}
             name={attachment.name}
             mimeType={attachment.mimeType}
-            className="h-[180px] w-[220px] rounded-[14px]"
+            className="h-[180px] w-[220px] max-w-full rounded-[14px]"
             onPressPreview={media.onPressPreview}
           />
         ) : isFileAttachment(attachment) ? (

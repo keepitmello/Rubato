@@ -1,9 +1,10 @@
 // The call the phone is on, drawn like iOS's own call screen: the companion's face blurred behind
 // everything, its face and name, what it is doing, its latest words, and glass buttons for mute and
 // speaker beside the red end button. The system call screen shows the same call while locked.
+import { columnStyle } from "../../lib/rubatoResponsive";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { Modal, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -98,7 +99,7 @@ export function CallPill(props: { readonly current: CurrentCall; readonly compan
   const time = current.connectedAt === null ? copy.connecting : callLength(now - current.connectedAt);
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 1000 }]}>
-      <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 52, right: 12 }}>
+      <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 52, right: insets.right + 12 }}>
         <GlassSurface
           glassEffectStyle="regular"
           chrome="none"
@@ -133,6 +134,7 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const short = useWindowDimensions().height - insets.top - insets.bottom < 560;
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? current.call.title ?? current.call.companion;
   const status =
@@ -144,7 +146,7 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
   return (
     <Modal visible animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={callActions.hangUp}>
       <CallBackdrop art={art} />
-      <View style={{ position: "absolute", top: insets.top + 8, left: 20, zIndex: 1 }}>
+      <View style={{ position: "absolute", top: insets.top + 8, left: insets.left + 20, zIndex: 1 }}>
         <GlassSurface
           glassEffectStyle="clear"
           chrome="none"
@@ -163,9 +165,9 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
           </Pressable>
         </GlassSurface>
       </View>
-      <View className="flex-1 items-center px-8" style={{ paddingTop: insets.top + 56, paddingBottom: insets.bottom + 32 }}>
-        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={120} />
-        <Text className="mt-5 font-t3-bold text-[30px]" style={{ color: "#FFFFFF" }}>
+      <View className="flex-1 items-center px-8" style={{ ...columnStyle("control"), paddingTop: insets.top + (short ? 8 : 56), paddingBottom: insets.bottom + (short ? 8 : 32) }}>
+        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={short ? 56 : 120} />
+        <Text numberOfLines={1} className={short ? "mt-1 font-t3-bold text-[22px]" : "mt-5 font-t3-bold text-[30px]"} style={{ color: "#FFFFFF" }}>
           {title}
         </Text>
         <Text className="mt-1 text-[16px]" style={{ color: "rgba(255,255,255,0.75)", fontVariant: ["tabular-nums"] }}>
@@ -173,17 +175,17 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
         </Text>
         <View className="w-full flex-1 justify-center gap-3">
           {theirs ? (
-            <Text numberOfLines={5} className="text-center text-[21px] leading-[29px]" style={{ color: "#FFFFFF" }}>
+            <Text numberOfLines={short ? 1 : 5} className="text-center text-[21px] leading-[29px]" style={{ color: "#FFFFFF" }}>
               {spokenText(theirs.text)}
             </Text>
           ) : null}
           {mine ? (
-            <Text numberOfLines={2} className="text-center text-[15px] leading-[21px]" style={{ color: "rgba(255,255,255,0.65)" }}>
+            <Text numberOfLines={short ? 1 : 2} className="text-center text-[15px] leading-[21px]" style={{ color: "rgba(255,255,255,0.65)" }}>
               {spokenText(mine.text)}
             </Text>
           ) : null}
         </View>
-        <View className="w-full flex-row items-start justify-around">
+        <View style={{ maxWidth: 420 }} className="w-full flex-row items-start justify-around">
           <RoundButton
             label={copy.mute}
             icon={current.muted ? "mic.slash.fill" : "mic.slash"}
@@ -206,26 +208,27 @@ export function CallScreen(props: { readonly current: CurrentCall; readonly comp
 /** A companion's ring the app shows itself, only where CallKit is not built in. */
 export function RingScreen(props: { readonly call: CallRecord; readonly companion: CompanionEntry | null }) {
   const insets = useSafeAreaInsets();
+  const short = useWindowDimensions().height - insets.top - insets.bottom < 560;
   const art = props.companion?.art ?? null;
   const title = props.companion?.title ?? props.call.title ?? props.call.companion;
   return (
     <Modal visible animationType="fade" presentationStyle="overFullScreen" transparent statusBarTranslucent onRequestClose={() => void callActions.decline()}>
       <CallBackdrop art={art} />
-      <View className="flex-1 items-center px-8" style={{ paddingTop: insets.top + 72, paddingBottom: insets.bottom + 44 }}>
-        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={120} />
-        <Text className="mt-5 font-t3-bold text-[30px]" style={{ color: "#FFFFFF" }}>
+      <View className="flex-1 items-center px-8" style={{ ...columnStyle("control"), paddingTop: insets.top + (short ? 8 : 72), paddingBottom: insets.bottom + (short ? 8 : 44) }}>
+        <CompanionAvatar companionId={props.companion?.id} art={art} title={title} size={short ? 56 : 120} />
+        <Text numberOfLines={1} className={short ? "mt-1 font-t3-bold text-[22px]" : "mt-5 font-t3-bold text-[30px]"} style={{ color: "#FFFFFF" }}>
           {title}
         </Text>
         <Text className="mt-1 text-[16px]" style={{ color: "rgba(255,255,255,0.75)" }}>
           {copy.isCalling}
         </Text>
         {props.call.reason ? (
-          <Text className="mt-6 text-center text-[16px] leading-[22px]" style={{ color: "#FFFFFF" }}>
+          <Text numberOfLines={short ? 2 : 6} className="mt-6 text-center text-[16px] leading-[22px]" style={{ color: "#FFFFFF" }}>
             {props.call.reason}
           </Text>
         ) : null}
         <View className="flex-1" />
-        <View className="w-full flex-row justify-around">
+        <View style={{ maxWidth: 340 }} className="w-full flex-row justify-around">
           <RoundButton label={copy.decline} icon="phone.down.fill" fill={END_RED} onPress={() => void callActions.decline()} />
           <RoundButton label={copy.answer} icon="phone.fill" fill={ANSWER_GREEN} onPress={() => void callActions.answer()} />
         </View>

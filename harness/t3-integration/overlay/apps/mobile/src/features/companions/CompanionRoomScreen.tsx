@@ -7,8 +7,9 @@
 import { CommonActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { BlurView } from "expo-blur";
+import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Alert, Keyboard, Platform, Pressable, ScrollView, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -38,6 +39,11 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { TableParentPanContext } from "../../native/RubatoTableBlock";
+import { hasRubatoBlockSegments } from "../../lib/rubatoMarkdownSegments";
+import { mobileColumn } from "../../lib/rubatoResponsive";
+import { useSidebarToggle } from "../layout/useSidebarToggle";
 import { composerStripAttachments } from "../../lib/composerImages";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppActive } from "../../lib/appState";
@@ -67,7 +73,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { clearThreadComposerError, threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { SentMessageEditBanner, SentMessageMenu, useEditedMessageId, type SentMessageLabels } from "../rubato-message-edit/SentMessageMenu";
 import "../rubato-cache/coldCacheGuard";
-import { useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
+import { RubatoContextRingButton, useRubatoContextRingIcon } from "../rubato-cache/RubatoContextRingButton";
 import { BubbleAttachments } from "./BubbleAttachments";
 import { BubbleFiles } from "./BubbleFiles";
 import { BubbleMarkdown } from "./BubbleMarkdown";
@@ -85,7 +91,6 @@ import { takeRoomRequest, useRoomRequest } from "./roomRequests";
 import { SENT_FOREGROUND, sentBubbleColor } from "./roomColors";
 import {
   BUBBLE_LINE_RATIO,
-  BUBBLE_MAX_WIDTH,
   BUBBLE_PADDING_X,
   BUBBLE_PADDING_Y,
   BUBBLE_RADIUS,
@@ -95,8 +100,10 @@ import {
   GAP_BEFORE_GROUP,
   GAP_IN_GROUP,
   HEADER_AVATAR,
-  HEADER_DEPTH,
-  HEADER_NAME_HEIGHT,
+  HEADER_BUTTON,
+  ROW_TIME_SIZE,
+  roomLayout,
+  timeRevealWidth,
   ROOM_SIDE,
 } from "./roomLayout";
 import { roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
@@ -111,7 +118,6 @@ import {
   receivedEntering,
   ROOM_SPRING,
   sentEntering,
-  TIME_REVEAL,
   usePendingFade,
   useRevealStyle,
 } from "./RoomMotion";
@@ -123,12 +129,11 @@ export type CompanionRoomParams = {
 };
 
 const LOCALE = phoneLocale();
-/**
- * The status bar's height, from the window: inside a screen whose stack bar shows, the screen's own
- * top inset also counts the bar, which pushed the face and the blur down over the messages.
- */
-const STATUS_TOP = initialWindowMetrics?.insets.top ?? 59;
+const RoomMeasures = createContext<ReturnType<typeof roomLayout> & { revealWidth: number } | null>(null);
+const rowTimeStyle = { fontSize: ROW_TIME_SIZE, lineHeight: 15, includeFontPadding: false };
 const timeFormat = new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit" });
+// Measure both day periods with tabular digits in the same font as the visible timestamps.
+const timeSample = [11, 23].map(hour => timeFormat.format(new Date(2026, 0, 1, hour, 58))).join("\n");
 
 /** The two bubble colors and the words on the companion's. */
 type BubbleColors = { readonly sent: string; readonly received: string; readonly receivedText: string };
@@ -184,13 +189,12 @@ function RoomHeader(props: {
   /** What hangs under the header (a first conversation's chips): the soft edge reaches past it. */
   readonly below: number;
 }) {
-  // The window's status bar height: with the bar shown, the safe-area top counts the bar too (f32806572).
-  const top = STATUS_TOP;
+  const { headerTop, headerBottom, nameHeight, nameWidth } = useContext(RoomMeasures)!;
   const named = props.companion === null || props.companion.macTitle !== null;
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: top + HEADER_DEPTH + props.below + 24 }}>
-      <TopEdge height={top + HEADER_DEPTH + props.below} />
-      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: top - 1.5, alignItems: "center" }}>
+    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, top: 0, height: headerBottom + props.below + 24 }}>
+      <TopEdge height={headerBottom + props.below} />
+      <View pointerEvents="box-none" accessibilityRole="header" accessibilityLabel={props.title} style={{ position: "absolute", left: 0, right: 0, top: Math.max(0, headerTop - (Platform.OS === "ios" ? 1.5 : 0)), alignItems: "center" }}>
         <CompanionAvatar companionId={props.companion?.id} art={props.companion?.art ?? null} title={named ? props.title : "?"} size={HEADER_AVATAR} />
         <Pressable
           accessibilityRole="button"
@@ -201,9 +205,9 @@ function RoomHeader(props: {
         >
         <GlassSurface
           chrome="none"
-          style={{ marginTop: -3, height: HEADER_NAME_HEIGHT, borderRadius: HEADER_NAME_HEIGHT / 2, paddingLeft: 14, paddingRight: 11, flexDirection: "row", alignItems: "center", gap: 4 }}
+          style={{ marginTop: -3, height: nameHeight, borderRadius: nameHeight / 2, paddingLeft: 14, paddingRight: 11, flexDirection: "row", alignItems: "center", gap: 4 }}
         >
-          <Text numberOfLines={1} className="font-t3-bold text-foreground" style={{ fontSize: 17, lineHeight: 21, maxWidth: 220 }}>
+          <Text numberOfLines={1} className="font-t3-bold text-foreground" style={{ fontSize: 17, lineHeight: 21, includeFontPadding: false, maxWidth: nameWidth }}>
             {props.title}
           </Text>
           <SymbolView name="chevron.right" size={10} weight="bold" tintColorClassName="accent-icon-muted" />
@@ -220,8 +224,8 @@ function TimeLine(props: { readonly at: number }) {
   const [now] = useState(() => Date.now());
   const { day, time } = separatorParts(props.at, now, LOCALE);
   return (
-    <Text className="text-center text-foreground-muted" style={{ fontSize: 12, lineHeight: 15, marginTop: 14, marginBottom: -1 }}>
-      <Text className="font-t3-bold text-foreground-muted" style={{ fontSize: 12, lineHeight: 15 }}>{day}</Text> {time}
+    <Text className="text-center text-foreground-muted tabular-nums" style={{ fontSize: 12, lineHeight: 16, includeFontPadding: false, marginTop: 14 }}>
+      <Text className="font-t3-bold text-foreground-muted">{day}</Text> {time.replace(/\s/g, "\u00a0")}
     </Text>
   );
 }
@@ -339,9 +343,10 @@ const RoomRow = memo(function RoomRow(props: {
 
 /** A message's time, just past the room's right edge: the drag to the left brings it in. */
 function RowTime(props: { readonly at: number }) {
+  const { revealWidth } = useContext(RoomMeasures)!;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: -TIME_REVEAL, width: TIME_REVEAL - 8, justifyContent: "center" }}>
-      <Text className="text-right text-foreground-muted" style={{ fontSize: 11.5, lineHeight: 14 }} numberOfLines={1}>
+    <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: -revealWidth, width: revealWidth - ROOM_SIDE, justifyContent: "center" }}>
+      <Text className="text-right text-foreground-muted tabular-nums" style={rowTimeStyle} numberOfLines={1}>
         {timeFormat.format(props.at)}
       </Text>
     </View>
@@ -360,7 +365,10 @@ function Bubble(props: {
   const mine = item.side === "me";
   // In points: a percentage would be of the long-press menu around the person's bubble, which
   // takes its size from the bubble.
-  const { width } = useWindowDimensions();
+  const { bubbleWidth, blockWidth } = useContext(RoomMeasures)!;
+  const block = !mine && hasRubatoBlockSegments(item.text);
+  const width = block ? blockWidth : bubbleWidth;
+  const contentWidth = width - 2 * BUBBLE_PADDING_X;
   const fade = usePendingFade(item.pending !== null);
   const color = mine ? props.colors.sent : props.colors.received;
   return (
@@ -369,7 +377,8 @@ function Bubble(props: {
       style={[
         {
           alignSelf: mine ? "flex-end" : "flex-start",
-          maxWidth: Math.floor(width * BUBBLE_MAX_WIDTH),
+          maxWidth: width,
+          width: block ? width : undefined,
           // A bubble grows from its tail, as in Messages.
           transformOrigin: mine ? "right bottom" : "left bottom",
         },
@@ -402,20 +411,20 @@ function Bubble(props: {
           </View>
         ) : null}
         {item.text && !mine ? (
-          <BubbleMarkdown markdown={item.text} body={props.body} media={props.media} />
+          <BubbleMarkdown contentWidth={contentWidth} markdown={item.text} body={props.body} media={props.media} />
         ) : item.text || (item.streaming && item.attachments.length === 0) ? (
           <Text
             selectable={!mine}
             style={[
               props.body,
-              { color: mine ? SENT_FOREGROUND : props.colors.receivedText },
+              { includeFontPadding: false, color: mine ? SENT_FOREGROUND : props.colors.receivedText },
               item.voiced ? VOICE_UNDERLINE : null,
             ]}
           >
             {item.text || "…"}
           </Text>
         ) : null}
-        {item.files ? <BubbleFiles files={item.files} body={props.body} mine={mine} media={props.media} /> : null}
+        {item.files ? <BubbleFiles contentWidth={contentWidth} files={item.files} body={props.body} mine={mine} media={props.media} /> : null}
       </View>
     </Animated.View>
   );
@@ -551,7 +560,7 @@ function RoomComposer(props: {
     const side = interpolate(keyboard.progress.value, [0, 1], [COMPOSER_SIDE, COMPOSER_SIDE_TYPING]);
     return { paddingLeft: side, paddingRight: side };
   });
-  const fieldInset = (COMPOSER_HEIGHT - props.body.lineHeight) / 2;
+  const fieldInset = Math.max(0, (COMPOSER_HEIGHT - props.body.lineHeight) / 2);
   return (
     // The screen's keyboard padding moves the list only: an absolute child is placed from the
     // padding box, under the keyboard. The composer rides the keyboard as the thread's does.
@@ -896,6 +905,7 @@ function RoomBody(props: {
   // back on release. It lets go at the first move to the right and never starts at the left edge, so
   // the back swipe keeps its own (user b29122dd: with failOffsetX 12 the back swipe stopped working).
   const reveal = useSharedValue(0);
+  const { revealWidth, headerBottom } = useContext(RoomMeasures)!;
   const timeDrag = useMemo(
     () =>
       Gesture.Pan()
@@ -906,15 +916,15 @@ function RoomBody(props: {
         .onUpdate((event) => {
           "worklet";
           const pulled = Math.max(0, -event.translationX);
-          reveal.set(pulled <= TIME_REVEAL ? pulled : TIME_REVEAL + (pulled - TIME_REVEAL) * 0.2);
+          reveal.set(pulled <= revealWidth ? pulled : revealWidth + (pulled - revealWidth) * 0.2);
         })
         .onFinalize(() => {
           "worklet";
           reveal.set(withSpring(0, ROOM_SPRING));
         }),
-    [reveal],
+    [reveal, revealWidth],
   );
-  const headerHeight = STATUS_TOP + HEADER_DEPTH + props.topInset;
+  const headerHeight = headerBottom + props.topInset;
   const scrollIndicatorInsets = useMemo(
     () => ({ top: composerHeight, bottom: headerHeight }),
     [composerHeight, headerHeight],
@@ -949,6 +959,7 @@ function RoomBody(props: {
     <>
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
+          <TableParentPanContext value={timeDrag}>
           {/* Inverted: the header component sits at the bottom, the footer at the top. */}
           <Animated.FlatList
             ref={listRef}
@@ -999,6 +1010,7 @@ function RoomBody(props: {
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
           />
+          </TableParentPanContext>
         </View>
       </GestureDetector>
       {awayFromEnd ? (
@@ -1066,8 +1078,103 @@ function OtherRoomFrame({ children }: React.PropsWithChildren) {
 }
 const RoomFrame = Platform.OS === "ios" ? IosRoomFrame : OtherRoomFrame;
 
-export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParams>) {
+type RoomActions = {
+  readonly gutter: number;
+  readonly environmentId: string | undefined;
+  readonly threadId: string | undefined;
+  readonly onWork: () => void;
+  readonly onCall: () => void;
+  readonly callLabel: string;
+};
+
+// Android hides the native stack bar. Its placed Toolbar is a no-op.
+function AndroidRoomActions({ environmentId, threadId, onWork, onCall, callLabel }: RoomActions) {
   const gt = useGT();
+  const navigation = useNavigation();
+  const theme = useUniwindTheme();
+  const sidebar = useSidebarToggle();
+  const leading = navigation.canGoBack() ? null : sidebar;
+  const { headerTop } = useContext(RoomMeasures)!;
+  const button = { width: HEADER_BUTTON, height: HEADER_BUTTON };
+  return (
+    <View pointerEvents="box-none" className="absolute flex-row justify-between"
+      style={{ top: headerTop + 6, left: ROOM_SIDE, right: ROOM_SIDE }}>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2 }}>
+        <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+          onPress={leading?.onPress ?? (() => navigation.goBack())}>
+          <SymbolView name={leading?.icon ?? "chevron.left"} size={24} tintColorClassName="accent-foreground" />
+        </Pressable>
+      </GlassSurface>
+      <GlassSurface chrome="none" style={{ borderRadius: HEADER_BUTTON / 2, flexDirection: "row" }}>
+        {environmentId && threadId ? (
+          <RubatoContextRingButton size={HEADER_BUTTON} environmentId={environmentId} threadId={threadId}
+            accessibilityLabel={gt`Work`} onPress={onWork} />
+        ) : null}
+        <Pressable style={button} className="items-center justify-center active:opacity-60"
+          accessibilityRole="button" accessibilityLabel={callLabel} onPress={onCall}>
+          <IconPhone size={21} color={theme["--color-foreground"]} />
+        </Pressable>
+      </GlassSurface>
+    </View>
+  );
+}
+
+function IosRoomActions({ environmentId, threadId, onWork, onCall, callLabel, gutter }: RoomActions) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const sidebar = useSidebarToggle();
+  const leading = navigation.canGoBack() ? null : sidebar;
+  const ring = useRubatoContextRingIcon({ environmentId, threadId, accessibilityLabel: gt`Work` });
+  return (
+    <>
+      {leading || (gutter > 0 && navigation.canGoBack()) ? (
+        <Toolbar placement="left">
+          {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+          <Toolbar.Button icon={leading?.icon ?? "chevron.left"} accessibilityLabel={leading?.accessibilityLabel ?? gt`Back`}
+            onPress={leading?.onPress ?? (() => navigation.goBack())} />
+        </Toolbar>
+      ) : null}
+      <Toolbar placement="right">
+        {gutter > 0 ? <Toolbar.Spacer width={gutter} /> : null}
+        <Toolbar.Button accessibilityLabel={callLabel} icon="phone.fill" onPress={onCall} />
+        {/* UIKit lays out right-bar items from the outside in. */}
+        {environmentId && threadId ? (
+          <Toolbar.Button icon={ring.icon} accessibilityLabel={ring.accessibilityLabel} onPress={onWork} />
+        ) : null}
+      </Toolbar>
+    </>
+  );
+}
+const RoomActions = Platform.OS === "android" ? AndroidRoomActions : IosRoomActions;
+
+export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParams>) {
+  const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const [paneWidth, setPaneWidth] = useState(0);
+  const [timeWidth, setTimeWidth] = useState(0);
+  const column = mobileColumn("conversation", paneWidth || width, insets);
+  // UIKit's screen inset counts its own stack bar; only the transparent bar overlays the room.
+  const top = Platform.OS === "android" ? insets.top
+    : NATIVE_LIQUID_GLASS_SUPPORTED ? initialWindowMetrics?.insets.top ?? insets.top : 0;
+  const measures = useMemo(() => ({
+    ...roomLayout(column.width, fontScale, top, Platform.OS === "android"),
+    revealWidth: timeRevealWidth(fontScale, timeWidth),
+  }), [column.width, fontScale, top, timeWidth]);
+  return (
+    <View className="flex-1 bg-screen" onLayout={event => setPaneWidth(event.nativeEvent.layout.width)}
+      style={{ paddingLeft: column.left, paddingRight: column.right }}>
+      <Text accessible={false} importantForAccessibility="no" pointerEvents="none" className="absolute opacity-0 tabular-nums"
+        style={rowTimeStyle} onLayout={event => setTimeWidth(event.nativeEvent.layout.width)}>{timeSample}</Text>
+      <RoomMeasures value={measures}>
+        <RoomContent gutter={column.gutter} />
+      </RoomMeasures>
+    </View>
+  );
+}
+
+function RoomContent({ gutter }: { readonly gutter: number }) {
+  const measures = useContext(RoomMeasures)!;
   const route = useRoute<RouteProp<Record<string, CompanionRoomParams>>>();
   const navigation = useNavigation();
   const { companionId, environmentId, threadId } = route.params;
@@ -1093,12 +1200,14 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
     () => ({
       // No title in the bar: the name stands in its pill under the face.
       title: "",
+      // setOptions merges across split-view resizes: explicitly restore the native Back button.
+      headerBackVisible: gutter === 0,
       unstable_navigationItemStyle: "navigator" as const,
       // UIKit's scroll edge reads the inverted list from the wrong end and blurs the whole room;
       // the room draws its own edge (TopEdge).
       scrollEdgeEffects: NO_EDGE_EFFECTS,
     }),
-    [title],
+    [title, gutter],
   );
   const callable = companion?.callable ?? null;
   const call = useCallback(() => {
@@ -1108,14 +1217,9 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
     }
     void callActions.dial(environmentId as EnvironmentId, companionId, title);
   }, [callable, environmentId, companionId, title]);
-  const contextRingNative = useRubatoContextRingIcon({
-    environmentId,
-    threadId,
-    accessibilityLabel: gt`Work`,
-  });
   return (
     <RoomFrame>
-      <NativeStackScreenOptions options={options} optionsVersion={[title]} />
+      <NativeStackScreenOptions options={options} optionsVersion={[title, gutter]} />
       {environmentId && threadId ? (
         <RoomBody
           key={`${environmentId}:${threadId}`}
@@ -1138,27 +1242,20 @@ export function CompanionRoomScreen(_props: StaticScreenProps<CompanionRoomParam
       <RoomHeader companion={companion} title={title} onProfile={openProfile} below={topInset} />
       {onboarding ? (
         <View
-          style={{ position: "absolute", top: STATUS_TOP + HEADER_DEPTH, left: 0, right: 0 }}
+          style={{ position: "absolute", top: measures.headerBottom, left: 0, right: 0 }}
           onLayout={(event) => setChipsHeight(event.nativeEvent.layout.height)}
         >
           <OnboardingChips onboarding={onboarding} />
         </View>
       ) : null}
-      <Toolbar placement="right">
-        <Toolbar.Button
-          accessibilityLabel={callable?.ready ? copy.call : copy.cannotCall}
-          icon="phone.fill"
-          onPress={call}
-        />
-        {/* UIKit lays out right-bar items from the outside in. */}
-        {environmentId && threadId ? (
-          <Toolbar.Button
-            icon={contextRingNative.icon}
-            accessibilityLabel={contextRingNative.accessibilityLabel}
-            onPress={() => { Keyboard.dismiss(); navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId })); }}
-          />
-        ) : null}
-      </Toolbar>
+      <RoomActions environmentId={environmentId} threadId={threadId} gutter={gutter}
+        callLabel={callable?.ready ? copy.call : copy.cannotCall} onCall={call}
+        onWork={() => {
+          if (!environmentId || !threadId) return;
+          Keyboard.dismiss();
+          navigation.dispatch(openSessionActivity({ environmentId, threadId, companionId }));
+        }}
+      />
     </RoomFrame>
   );
 }

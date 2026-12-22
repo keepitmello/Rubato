@@ -25,6 +25,7 @@
 // Two files must never edit one file at the same anchor: apply.mjs undoes an edit by
 // finding addition+anchor, and a second addition in between hides the first.
 import { shellEdits, shellOverlays } from './shell-edits.mjs';
+import { tabletEdits, tabletOverlays } from './tablet-edits.mjs';
 import { depsEdits, depsOverlays } from './deps-edits.mjs';
 import { mobilePushEdits, mobilePushOverlays } from './push-edits.mjs';
 import { mobileCompanionEdits, mobileCompanionOverlays } from './companion-edits.mjs';
@@ -53,6 +54,7 @@ import { mobileWatchLaterEdits, mobileWatchLaterOverlays } from './watch-later-e
 
 const tables = [
   [shellEdits, shellOverlays],
+  [tabletEdits, tabletOverlays],
   [depsEdits, depsOverlays],
   [mobilePushEdits, mobilePushOverlays],
   [mobileCompanionEdits, mobileCompanionOverlays],

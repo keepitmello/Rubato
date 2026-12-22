@@ -51,7 +51,7 @@ export function CallSummary(props: { readonly call: CallRecord; readonly iconSur
         <Text numberOfLines={1} className="font-t3-bold text-[16px] text-foreground" style={missed ? { color: missedColor } : undefined}>
           {copy[headline.key]}
         </Text>
-        <Text numberOfLines={1} className="mt-0.5 text-[13px] text-foreground-muted">
+        <Text className="mt-0.5 text-[13px] text-foreground-muted tabular-nums" style={{ includeFontPadding: false }}>
           {call.direction === "incoming" ? copy.incoming : copy.outgoing} · {clock.format(call.createdAt)}
         </Text>
       </View>

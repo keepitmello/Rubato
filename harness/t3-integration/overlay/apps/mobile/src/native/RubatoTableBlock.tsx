@@ -1,9 +1,11 @@
 import { useLocale } from "gt-react-native";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
 import { useResolveClassNames } from "uniwind";
 
 import {
+  cardFieldFitsHalf,
   computeMobileTableLayout,
   type RubatoDetailsSegment,
   type RubatoTableSegment,
@@ -13,6 +15,22 @@ import {
 } from "../lib/rubatoMarkdownSegments";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+
+// A swipe over the scrollable columns belongs to the table, not the room's timestamp pan.
+export const TableParentPanContext = createContext<GestureType | null>(null);
+
+function ScrollableColumns({ children, scroll }: { readonly children: ReactNode; readonly scroll: boolean }) {
+  const parent = useContext(TableParentPanContext);
+  const gesture = useMemo(() => parent ? Gesture.Native().blocksExternalGesture(parent) : null, [parent]);
+  if (!scroll) return <View style={{ flex: 1 }}>{children}</View>;
+  const content = (
+    <ScrollView horizontal bounces={false} nestedScrollEnabled={Platform.OS === "android"}
+      showsHorizontalScrollIndicator style={{ flex: 1, minWidth: 0 }}>
+      {children}
+    </ScrollView>
+  );
+  return gesture ? <GestureDetector gesture={gesture}>{content}</GestureDetector> : content;
+}
 
 const MONO_FONT = Platform.select({
   ios: "Menlo",
@@ -90,6 +108,8 @@ function TableCellText(props: {
         fontFamily: baseFont,
         fontSize,
         lineHeight,
+        includeFontPadding: false,
+        fontVariant: ["tabular-nums"],
         textAlign: textAlignFrom(align),
       }}
     >
@@ -139,15 +159,22 @@ export function RubatoTableBlock(props: {
   const theme = useUniwindTheme();
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
-  const [rowHeights, setRowHeights] = useState<Record<number, { left: number; right: number }>>({});
-
+  const { fontScale } = useWindowDimensions();
   const fontSize = Math.max(11.5, Math.round(textStyle.fontSize * 0.82 * 10) / 10);
   const lineHeight = Math.round(fontSize * 1.42);
-  const effectiveWidth = measuredWidth > 0 ? measuredWidth : 340;
+  const scaledSize = fontSize * fontScale;
+  const effectiveWidth = Math.floor(measuredWidth - 2 * StyleSheet.hairlineWidth);
+  const [rowHeights, setRowHeights] = useState<Record<number, { left: number; right: number }>>({});
+  const [measures, setMeasures] = useState({ effectiveWidth, scaledSize });
+  // Stretched rows report their old minimum after a resize. Drop both sides together.
+  if (measures.effectiveWidth !== effectiveWidth || measures.scaledSize !== scaledSize) {
+    setMeasures({ effectiveWidth, scaledSize });
+    setRowHeights({});
+  }
 
   const layout = useMemo(
-    () => computeMobileTableLayout(segment.headers, segment.rows, effectiveWidth, fontSize),
-    [segment.headers, segment.rows, effectiveWidth, fontSize],
+    () => computeMobileTableLayout(segment.headers, segment.rows, effectiveWidth, scaledSize),
+    [segment.headers, segment.rows, effectiveWidth, scaledSize],
   );
 
   const reportRowHeight = useCallback((rowIdx: number, side: "left" | "right", height: number) => {
@@ -177,11 +204,12 @@ export function RubatoTableBlock(props: {
   const toggleButtonBorder = theme["--color-secondary-border"];
   const toggleButtonText = theme["--color-primary-text"];
   const toggleLabel = viewMode === "table" ? (ko ? "카드로 보기" : "Show as cards") : ko ? "표로 보기" : "Show as table";
+  const scroll = layout.mode === "sticky" && layout.firstColumnWidth + layout.scrollContentWidth > effectiveWidth;
   const toolbarStatus =
     viewMode === "table"
       ? ko
-        ? `${segment.headers.length}열 표 · 좌우로 밀기`
-        : `${segment.headers.length} columns · swipe sideways`
+        ? `${segment.headers.length}열 표${scroll ? " · 좌우로 밀기" : ""}`
+        : `${segment.headers.length} columns${scroll ? " · swipe sideways" : ""}`
       : ko
         ? `${segment.rows.length}개 항목 · 카드 보기`
         : `${segment.rows.length} rows · cards`;
@@ -194,13 +222,16 @@ export function RubatoTableBlock(props: {
         if (w > 0 && w !== measuredWidth) setMeasuredWidth(w);
       }}
     >
-      {layout.mode === "sticky" ? (
+      {measuredWidth > 0 && layout.mode === "sticky" ? (
         <View style={styles.toolbar}>
           <Text
             style={{
               color: textStyle.mutedColor,
               fontFamily: textStyle.fontFamily,
               fontSize: 11.5,
+              includeFontPadding: false,
+              fontVariant: ["tabular-nums"],
+              flexShrink: 1,
             }}
           >
             {toolbarStatus}
@@ -219,6 +250,7 @@ export function RubatoTableBlock(props: {
                 color: toggleButtonText,
                 fontFamily: textStyle.boldFontFamily,
                 fontSize: 11.5,
+                includeFontPadding: false,
               }}
             >
               {toggleLabel}
@@ -227,7 +259,7 @@ export function RubatoTableBlock(props: {
         </View>
       ) : null}
 
-      {layout.mode === "fit" ? (
+      {measuredWidth === 0 ? null : layout.mode === "fit" ? (
         <View
           style={[
             styles.tableBox,
@@ -378,13 +410,7 @@ export function RubatoTableBlock(props: {
             ))}
           </View>
 
-          <ScrollView
-            horizontal
-            bounces={false}
-            nestedScrollEnabled={Platform.OS === "android"}
-            showsHorizontalScrollIndicator
-            style={{ flex: 1 }}
-          >
+          <ScrollableColumns scroll={scroll}>
             <View style={{ width: layout.scrollContentWidth }}>
               <View
                 onLayout={(e) => reportRowHeight(0, "right", e.nativeEvent.layout.height)}
@@ -463,7 +489,7 @@ export function RubatoTableBlock(props: {
                 </View>
               ))}
             </View>
-          </ScrollView>
+          </ScrollableColumns>
         </View>
       ) : (
         <View style={styles.cards}>
@@ -503,6 +529,7 @@ export function RubatoTableBlock(props: {
                           color: tonePalette.fg,
                           fontFamily: textStyle.boldFontFamily,
                           fontSize: 11,
+                          includeFontPadding: false,
                         }}
                       >
                         {toneCell.plainText}
@@ -515,11 +542,11 @@ export function RubatoTableBlock(props: {
                   {row.map((cell, colIdx) => {
                     if (colIdx === 0 || colIdx === toneIdx) return null;
                     const headerLabel = segment.headers[colIdx]?.plainText ?? "";
-                    const isLong = cell.plainText.length > 22;
+                    const half = cardFieldFitsHalf(headerLabel, cell.plainText, effectiveWidth, scaledSize);
                     return (
                       <View
                         key={cellKey(`cf${rowIdx}`, cell, colIdx)}
-                        style={isLong ? styles.cardFieldFull : styles.cardFieldHalf}
+                        style={half ? styles.cardFieldHalf : styles.cardFieldFull}
                       >
                         {headerLabel ? (
                           <Text
@@ -527,6 +554,7 @@ export function RubatoTableBlock(props: {
                               color: textStyle.mutedColor,
                               fontFamily: textStyle.fontFamily,
                               fontSize: 11,
+                              includeFontPadding: false,
                               marginBottom: 2,
                             }}
                           >
@@ -615,15 +643,23 @@ export function RubatoDetailsBlock(props: {
 const styles = StyleSheet.create({
   root: {
     alignSelf: "stretch",
+    width: "100%",
+    minWidth: 0,
     marginVertical: 4,
     gap: 6,
   },
   toolbar: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
     alignItems: "center",
     justifyContent: "space-between",
   },
   toggleButton: {
+    maxWidth: "100%",
+    minHeight: 32,
+    justifyContent: "center",
+    marginLeft: "auto",
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 6,
@@ -661,6 +697,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   toneBadge: {
+    maxWidth: "46%",
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 5,
@@ -672,7 +709,8 @@ const styles = StyleSheet.create({
     columnGap: 10,
   },
   cardFieldHalf: {
-    width: "46%",
+    flexBasis: "45%",
+    flexGrow: 1,
   },
   cardFieldFull: {
     width: "100%",

@@ -91,7 +91,7 @@ export function ProposalCard(props: {
         </View>
       )}
       {open ? (
-        <View className="mt-3 flex-row items-center gap-2">
+        <View className="mt-3 flex-row flex-wrap items-center gap-2">
           <CardButton
             label={proposal.kind === "avatar" ? copy.pictureApply : copy.apply}
             kind="primary"

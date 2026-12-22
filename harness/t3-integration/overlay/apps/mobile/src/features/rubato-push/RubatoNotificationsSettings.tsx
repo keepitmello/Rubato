@@ -1,6 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { useCallback, useEffect, useState } from "react";
-import { ActionSheetIOS, AppState, Linking, Platform } from "react-native";
+import { ActionSheetIOS, Alert, AppState, Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -32,7 +32,7 @@ type Permission = "checking" | "granted" | "ask" | "off";
 
 const SOUND_CHOICES = [
   { id: "mac", label: "Follow Mac Settings" },
-  { id: "default", label: "iPhone Default" },
+  { id: "default", label: "System Default" },
   { id: "builtin:completion", label: "Completion Chime" },
   { id: "builtin:input", label: "Input Chime" },
 ] as const satisfies ReadonlyArray<{ id: PushSoundChoice; label: string }>;
@@ -130,6 +130,13 @@ export function RubatoNotificationsSettings() {
 
   const registered = state !== null;
   const chooseSound = (key: (typeof SOUND_ROWS)[number]["key"], label: string) => {
+    if (Platform.OS === "ios" && Platform.isPad) {
+      Alert.alert(label, undefined, [
+        ...SOUND_CHOICES.map(choice => ({ text: choice.label, onPress: () => changePreference(key, choice.id) })),
+        { text: "Cancel", style: "cancel" },
+      ]);
+      return;
+    }
     ActionSheetIOS.showActionSheetWithOptions(
       { title: label, options: [...SOUND_CHOICES.map((choice) => choice.label), "Cancel"], cancelButtonIndex: SOUND_CHOICES.length },
       (index) => {
@@ -147,7 +154,7 @@ export function RubatoNotificationsSettings() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title="This iPhone">
+        <SettingsSection title="This device">
           <SettingsSwitchRow
             icon="bell.badge"
             label="Allow Notifications"
@@ -187,7 +194,7 @@ export function RubatoNotificationsSettings() {
           <SettingsSwitchRow
             icon={{ ios: "phone", android: "smartphone" }}
             label="Companion Calls"
-            subtitle="A companion calling rings this iPhone. Off: only the Mac rings."
+            subtitle="A companion calling rings this device. Off: only the Mac rings."
             disabled={!registered}
             value={preferences.companionCalls}
             onValueChange={(on) => changePreference("companionCalls", on)}

@@ -7,6 +7,7 @@
 // It opens from the Working list, a conversation's session activity, and a subagent card.
 import { StackActions, useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import type { LegendListRef } from "@legendapp/list/react-native";
+import { MOBILE_COLUMNS, columnStyle } from "../../lib/rubatoResponsive";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -353,6 +354,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       />
       <NestedAgentCardContext.Provider value={renderLaunch}>
         <ThreadFeed
+          contentMaxWidth={MOBILE_COLUMNS.coding.maxWidth}
           environmentId={environmentId}
           threadId={params.threadId as ThreadId}
           detailRef={null}
@@ -377,8 +379,9 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       {bottom === "notice" ? (
         <View
           onLayout={onBottomLayout}
-          className="absolute inset-x-0 bottom-0 border-border bg-screen"
+          className="absolute bottom-0 border-border bg-screen"
           style={{
+            ...columnStyle("coding"),
             borderTopWidth: StyleSheet.hairlineWidth,
             paddingHorizontal: 16,
             paddingTop: 12,
@@ -399,6 +402,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
             <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}>
               <View onLayout={onBottomLayout}>
                 <ThreadComposer
+                  contentMaxWidth={MOBILE_COLUMNS.coding.maxWidth}
                   canOperateThread={canOperate}
                   placeholder={l("에이전트에게 말하기", "Message the agent")}
                   connectionState={runtime?.connectionState ?? "available"}

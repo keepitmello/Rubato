@@ -5,7 +5,8 @@ import { CommonActions, useNavigation, useRoute, type RouteProp, type StaticScre
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, View } from "react-native";
+import { columnStyle, pictureGrid } from "../../lib/rubatoResponsive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -22,7 +23,6 @@ export type CompanionPicturesParams = {
   readonly threadId: string;
 };
 
-const COLUMNS = 3;
 const GAP = 4;
 
 function Tile(props: {
@@ -53,7 +53,7 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
   const route = useRoute<RouteProp<Record<string, CompanionPicturesParams>>>();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
   const environmentId = route.params.environmentId as EnvironmentId;
   const threadId = route.params.threadId as ThreadId;
   const target = { environmentId, threadId };
@@ -71,7 +71,7 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
     [items, threadId],
   );
   const [busy, setBusy] = useState<string | null>(null);
-  const size = Math.floor((width - 32 - GAP * (COLUMNS - 1)) / COLUMNS);
+  const { size, columns } = pictureGrid(width, GAP);
   const choose = async (picture: RoomPicture) => {
     if (busy) return;
     setBusy(picture.key);
@@ -92,11 +92,13 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
     setBusy(null);
   };
   return (
-    <View className="flex-1 bg-screen">
+    <View className="flex-1 bg-screen" style={columnStyle("browse")}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       <Text className="px-4 pb-3 pt-5 font-t3-bold text-[17px] text-foreground">{copy.roomPictures}</Text>
-      <FlatList
+      {size > 0 ? <FlatList
+        key={columns}
         data={pictures}
-        numColumns={COLUMNS}
+        numColumns={columns}
         keyExtractor={(item) => item.key}
         columnWrapperStyle={{ gap: GAP }}
         contentContainerStyle={{ paddingHorizontal: 16, gap: GAP, paddingBottom: insets.bottom + 24, flexGrow: 1 }}
@@ -108,7 +110,7 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
             <Text className="text-[15px] text-foreground-muted">{copy.noRoomPictures}</Text>
           </View>
         }
-      />
+      /> : null}
     </View>
   );
 }

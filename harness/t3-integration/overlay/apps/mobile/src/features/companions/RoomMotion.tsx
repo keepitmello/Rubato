@@ -353,9 +353,6 @@ export function usePendingFade(pending: boolean) {
   return useAnimatedStyle(() => ({ opacity: shown.get() }));
 }
 
-/** How far the room slides left to show each message's time (Messages' drag). */
-export const TIME_REVEAL = 64;
-
 /** A row's slide while the person drags the room left; its time stands just past its right edge. */
 export function useRevealStyle(reveal: SharedValue<number>) {
   return useAnimatedStyle(() => ({ transform: [{ translateX: -reveal.get() }] }));

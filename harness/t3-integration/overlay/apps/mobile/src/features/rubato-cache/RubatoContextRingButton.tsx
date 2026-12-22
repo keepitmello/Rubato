@@ -104,6 +104,7 @@ export function useRubatoContextRingIcon(input: ContextRingInput): {
 }
 
 export function RubatoContextRingButton(props: ContextRingInput & {
+  readonly size?: number;
   readonly environmentId: string;
   readonly threadId: string;
   readonly disabled?: boolean;
@@ -120,6 +121,7 @@ export function RubatoContextRingButton(props: ContextRingInput & {
       accessibilityLabel={accessibilityLabel}
       disabled={props.disabled}
       onPress={props.onPress}
+      style={props.size ? { width: props.size, height: props.size } : undefined}
       className="h-9 min-w-9 flex-row items-center justify-center gap-1 px-1.5 active:opacity-60"
     >
       <Svg width={20} height={20} viewBox="0 0 24 24">

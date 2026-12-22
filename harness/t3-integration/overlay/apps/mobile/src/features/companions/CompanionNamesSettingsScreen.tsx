@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { CompanionAvatar } from "./CompanionAvatar";
@@ -91,8 +91,7 @@ export function CompanionNamesSettingsScreen() {
   const { companions } = useCompanions();
   const callers = companions.filter((companion) => companion.calls);
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      <NativeStackScreenOptions options={{ title: copy.companionsSettings }} />
+    <SettingsScreen title={copy.companionsSettings}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -114,6 +113,6 @@ export function CompanionNamesSettingsScreen() {
           />
         ))}
       </ScrollView>
-    </View>
+    </SettingsScreen>
   );
 }

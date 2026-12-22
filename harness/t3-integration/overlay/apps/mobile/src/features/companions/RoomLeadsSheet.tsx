@@ -1,3 +1,4 @@
+import { columnStyle } from "../../lib/rubatoResponsive";
 import { useAtomValue } from "@effect/atom-react";
 import { MenuView, type MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -66,6 +67,7 @@ export function RoomWorkList(props: {
   return (
       <GestureHandlerRootView className="flex-1 bg-sheet" collapsable={false}>
         <FlatList
+          style={columnStyle("activity")}
           nestedScrollEnabled
           contentInsetAdjustmentBehavior="automatic"
           data={rows}
