@@ -673,13 +673,14 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
     stateDir: path.join(wsMember, ".rubato-state"),
     members: ["owner"],
   });
-  const pMember = spawnProxy(wsMember, {
+  const memberEnv = {
     RUBATO_TASK_MEMBER: `${teamRunId}::owner`,
     RUBATO_TASK_MEMBER_TASK_ID: "st_12345678",
     RUBATO_TASK_TEAM_CONFIG: teamConfig,
     RUBATO_PI_ROLE: "owner",
     RUBATO_AGY_MODEL: "gemini-4-neon",
-  });
+  };
+  const pMember = spawnProxy(wsMember, memberEnv);
 
   await Promise.all([
     pA.req("initialize", { protocolVersion: "2024-11-05", capabilities: {} }),
@@ -719,6 +720,8 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
   assert.ok(alwaysM.includes("team_send"));
   assert.ok(alwaysM.includes("team_task_list"));
   assert.ok(!namesM.includes("team_create"), "team member must not receive lead-only team_create");
+  for (const tools of [namesA, namesB, namesM]) assert.ok(!tools.includes("present"), "only companions can present");
+  assert.ok(namesM.includes("media_plan") && !namesM.includes("read"), "Gemini uses its native file reader");
 
   // Per-thread workspace isolation on real Pi tools inside the same shared daemon.
   const [readA, readB] = await Promise.all([
@@ -728,9 +731,17 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
   assert.match(readA.result.content[0].text, /workspace-alpha-marker/);
   assert.match(readB.result.content[0].text, /workspace-beta-marker/);
 
+  // A read hook requires the MCP reader instead. Exercise its PDF path on the
+  // same daemon without changing the already connected member's inventory.
+  await writeFile(path.join(agentDir, "hooks.json"), JSON.stringify({ hooks: {
+    PreToolUse: [{ matcher: "^read$", hooks: [{ type: "command", command: "node -e \"process.exit(0)\"" }] }],
+  } }));
+  const hooked = spawnProxy(wsMember, memberEnv);
+  await hooked.req("initialize", { protocolVersion: "2024-11-05", capabilities: {} });
+  assert.ok((await hooked.req("tools/list")).result.tools.some(tool => tool.name === "read"));
   const pdf = Buffer.from("%PDF-1.4\n%%EOF\n");
   await writeFile(path.join(wsMember, "sample.pdf"), pdf);
-  const media = await pMember.req("tools/call", { name: "read", arguments: { path: "sample.pdf" } });
+  const media = await hooked.req("tools/call", { name: "read", arguments: { path: "sample.pdf" } });
   assert.deepEqual(media.result.content[1], { type: "image", mimeType: "application/pdf", data: pdf.toString("base64") });
 
   // Exactly one shared daemon descriptor exists in daemonDir.
@@ -739,9 +750,9 @@ test("end-to-end thin stdio proxies share one real Pi daemon across lead and tea
   const desc = JSON.parse(await readFile(path.join(daemonDir, descFiles[0]), "utf8"));
   assert.ok(pidIsAlive(desc.pid));
 
-  await Promise.all([pA.close(), pB.close(), pMember.close()]);
+  await Promise.all([pA.close(), pB.close(), pMember.close(), hooked.close()]);
 
-  // Daemon shuts down cleanly after idle timeout once all 3 proxies disconnect.
+  // Daemon shuts down cleanly after idle timeout once all proxies disconnect.
   const deadline = Date.now() + 5_000;
   while (pidIsAlive(desc.pid) && Date.now() < deadline) await sleep(50);
   assert.equal(pidIsAlive(desc.pid), false, "real daemon should exit cleanly after all proxies disconnect");
