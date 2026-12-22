@@ -21,16 +21,19 @@ import {
 const XAI_GROK = PRODUCT_MODEL_ORDER.xai[0]
 const BAI_FLASH = PRODUCT_MODEL_ORDER["b-ai"][0]
 const [OPENGATEWAY_FLASH, OPENGATEWAY_FLASH_ECO] = PRODUCT_MODEL_ORDER.opengateway
-const [FABLE, OPUS] = PRODUCT_MODEL_ORDER.anthropic
+const [FABLE, OPUS, SONNET] = PRODUCT_MODEL_ORDER.anthropic
 const [SOL] = PRODUCT_MODEL_ORDER["openai-codex"]
 const pick = (item: { provider: string; id: string }) => `${item.provider}/${item.id}`
 
 describe("product model catalog", () => {
-  test("only the current Opus generation is offered on each Anthropic account", () => {
+  test("only the current Opus and Sonnet generations is offered on each Anthropic account", () => {
     expect(OPUS).toBe("claude-opus-5-6")
+    expect(SONNET).toBe("claude-sonnet-5-6")
     for (const suffix of ["", "-sub", "-sub2"]) {
       expect(isProductCatalogSlug(`anthropic/${OPUS}${suffix}`)).toBe(true)
       expect(isProductCatalogSlug(`anthropic/claude-opus-5-5${suffix}`)).toBe(false)
+      expect(isProductCatalogSlug(`anthropic/${SONNET}${suffix}`)).toBe(true)
+      expect(isProductCatalogSlug(`anthropic/claude-sonnet-5-5${suffix}`)).toBe(false)
     }
   })
 

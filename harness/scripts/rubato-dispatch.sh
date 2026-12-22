@@ -9,7 +9,7 @@ DEFAULT_STDOUT_MAX=8192
 
 usage() {
   cat <<'USAGE'
-Usage: rubato dispatch <name> [ultrafast|eco|deepseek|grok|grokfast|fable|astra|opus|opussub] [--model PROVIDER/MODEL[:THINKING]] [--effort LEVEL] [--cwd DIR] < brief.md
+Usage: rubato dispatch <name> [ultrafast|eco|deepseek|grok|grokfast|fable|astra|opus|opussub|sonnet|sonnetsub] [--model PROVIDER/MODEL[:THINKING]] [--effort LEVEL] [--cwd DIR] < brief.md
        rubato dispatch <name> --continue < followup.md
 
 `dispatch` on PATH is the same command.
@@ -34,6 +34,8 @@ Models (no alias = ultrafast):
   astra     openai-codex/gpt-6.3-astra:xhigh
   opus      anthropic/claude-opus-5-6:high
   opussub   anthropic/claude-opus-5-6-sub:high
+  sonnet    anthropic/claude-sonnet-5-6:high
+  sonnetsub anthropic/claude-sonnet-5-6-sub:high
 USAGE
 }
 
@@ -59,6 +61,8 @@ alias_to_model() {
     astra) echo "openai-codex/gpt-6.3-astra:xhigh" ;;
     opus) echo "anthropic/claude-opus-5-6:high" ;;
     opussub) echo "anthropic/claude-opus-5-6-sub:high" ;;
+    sonnet) echo "anthropic/claude-sonnet-5-6:high" ;;
+    sonnetsub) echo "anthropic/claude-sonnet-5-6-sub:high" ;;
     *) return 1 ;;
   esac
 }
@@ -166,7 +170,7 @@ while [[ $# -gt 0 ]]; do
       CWD="$2"
       shift 2
       ;;
-    ultrafast|eco|deepseek|grok|grokfast|fable|astra|opus|opussub)
+    ultrafast|eco|deepseek|grok|grokfast|fable|astra|opus|opussub|sonnet|sonnetsub)
       if [[ -n "$MODEL_ALIAS" ]]; then
         echo "rubato dispatch: model already set to $MODEL_ALIAS" >&2
         exit 2

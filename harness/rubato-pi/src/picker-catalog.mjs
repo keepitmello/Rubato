@@ -19,7 +19,7 @@ export const GEMINI_API_PICKER_IDS = Object.freeze(["gemini-4-hydrogen"]);
 export const ANTHROPIC_PICKER_IDS = Object.freeze([
   "claude-fable-5-2",
   "claude-opus-5-6",
-  "claude-sonnet-5-5",
+  "claude-sonnet-5-6",
   "claude-haiku-5-5",
   "claude-fable-5",
   "claude-opus-4-6",
@@ -49,12 +49,12 @@ export const CODEX_SUB_PICKER_IDS = Object.freeze(["gpt-6.2-sol", "gpt-6.3-astra
  * getModels 에만 다시 만들고 피커 필터에서는 뺀다. 새 세대를 내릴 때 그 모델을 여기 더한다.
  */
 export const RETIRED_SUB_BASES = Object.freeze({
-  anthropic: Object.freeze(["claude-opus-5-5"]),
+  anthropic: Object.freeze(["claude-opus-5-5", "claude-sonnet-5-5"]),
   "openai-codex": Object.freeze(["gpt-6.2-astra"]),
 });
 
 /** Anthropic `[sub]` 는 Fable, Opus, Sonnet 만. Haiku 는 한 계정으로만 고른다. */
-export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-5"]);
+export const ANTHROPIC_SUB_PICKER_IDS = Object.freeze(["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"]);
 
 export const SUB_MODEL_SUFFIX = "-sub";
 export const SUB2_MODEL_SUFFIX = "-sub2";

@@ -40,11 +40,12 @@ describe("resolveActualContextLimit", () => {
     expect(actualLimit).toBe(400_000)
   })
 
-  it("returns GA 1M for direct Opus 5.6 on every account without explicit 1M mode", () => {
+  it("returns GA 1M for direct Opus and Sonnet 5.6 on every account without explicit 1M mode", () => {
     delete process.env[ANTHROPIC_CONTEXT_ENV_KEY]
     delete process.env[VERTEX_CONTEXT_ENV_KEY]
     for (const suffix of ["", "-sub", "-sub2"]) {
       expect(resolveActualContextLimit("anthropic", `claude-opus-5-6${suffix}`)).toBe(1_000_000)
+      expect(resolveActualContextLimit("anthropic", `claude-sonnet-5-6${suffix}`)).toBe(1_000_000)
     }
   })
 

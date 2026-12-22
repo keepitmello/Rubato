@@ -83,6 +83,7 @@ describe("recommendedSkillModels", () => {
     { slug: "openai-codex/gpt-6-luna", name: "GPT-6 Luna" },
     { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
     { slug: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5" },
+    { slug: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
     { slug: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" },
   ];
 
@@ -126,6 +127,14 @@ describe("filterDefaultLadderToCatalogue", () => {
     { slug: "xai/grok-4.7" },
     { slug: "openai-codex/gpt-6.2-sol" },
   ];
+
+  it("keeps the current Dream fallback rather than the retired Sonnet in the default ladder", () => {
+    const sonnet = { model: "anthropic/claude-sonnet-5-6", reasoning: "high" as const };
+    expect(filterDefaultLadderToCatalogue(
+      [{ model: "anthropic/claude-sonnet-5-5", reasoning: "high" }, sonnet],
+      [...catalogue, { slug: sonnet.model }],
+    )).toEqual([sonnet]);
+  });
 
   it("keeps only models in the live catalogue and maps canonical AGY aliases to the live slug", () => {
     expect(resolveDreamCatalogueSlug("agy/main/gemini-4-neon", catalogue)).toBe("agy/gemini-4-neon");

@@ -37,7 +37,7 @@ export const ANSWER_CHECK_TOOL_NAMES = Object.freeze(["reply", "say"]);
  * runs when Sonnet's quota is gone on both accounts.
  */
 export const ANSWER_CHECK_MODELS = Object.freeze([
-  Object.freeze([Object.freeze({ provider: "anthropic", id: "claude-sonnet-5-5" }), Object.freeze({ provider: "anthropic", id: "claude-sonnet-5-5-sub" })]),
+  Object.freeze([Object.freeze({ provider: "anthropic", id: "claude-sonnet-5-6" }), Object.freeze({ provider: "anthropic", id: "claude-sonnet-5-6-sub" })]),
   Object.freeze([Object.freeze({ provider: "anthropic", id: "claude-haiku-5-5" }), Object.freeze({ provider: "anthropic", id: "claude-haiku-5-5-sub" })]),
 ]);
 export const ANSWER_CHECK_TIMEOUT_MS = 30_000;

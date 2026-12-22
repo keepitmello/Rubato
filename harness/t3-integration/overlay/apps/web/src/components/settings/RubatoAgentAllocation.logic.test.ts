@@ -166,7 +166,7 @@ describe("independent Research and Browser & Computer Use pools", () => {
         ...EMPTY_ALLOCATION.seats,
         workerMain: {
           models: [
-            { model: "anthropic/claude-sonnet-5-5", effort: "high" as const },
+            { model: "anthropic/claude-sonnet-5-6", effort: "high" as const },
             { model: "openai-codex/gpt-6.2-sol", effort: "high" as const },
           ],
         },
@@ -208,7 +208,7 @@ describe("independent Research and Browser & Computer Use pools", () => {
         },
         workerMain: {
           models: [
-            { model: "anthropic/claude-sonnet-5-5", effort: "high" as const },
+            { model: "anthropic/claude-sonnet-5-6", effort: "high" as const },
             { model: "openai-codex/gpt-6.1-terra", effort: "high" as const },
           ],
         },

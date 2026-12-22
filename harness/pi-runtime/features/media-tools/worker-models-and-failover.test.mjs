@@ -216,7 +216,7 @@ test("credential-pool-state deprioritizes blocked providers without mutating con
 		const env = { HOME: dir, PI_CODING_AGENT_DIR: agentDir, PATH: "" };
 		const candidates = resolveComputerUseCandidates({ tier: "main", env });
 		assert.deepEqual(candidates[0], { model: "openai-codex/gpt-6.1-terra", effort: "high" });
-		assert.deepEqual(candidates[1], { model: "anthropic/claude-sonnet-5-5", effort: "high" });
+		assert.deepEqual(candidates[1], { model: "anthropic/claude-sonnet-5-6", effort: "high" });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

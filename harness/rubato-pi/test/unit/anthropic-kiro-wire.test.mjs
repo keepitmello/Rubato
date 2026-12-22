@@ -34,7 +34,7 @@ function viaRuntime(provider) {
   };
 }
 
-// 파생되는 현재 세대 opus 행은 피커 명단이 소유한다.
+// 파생되는 현재 세대 행은 피커 명단이 소유한다.
 const DERIVED_OPUS = ANTHROPIC_PICKER_IDS.find((id) => id.startsWith("claude-opus-5-"));
 const DERIVED_SONNET = ANTHROPIC_PICKER_IDS.find((id) => id.startsWith("claude-sonnet-5-"));
 const DERIVED_HAIKU = ANTHROPIC_PICKER_IDS.find((id) => id.startsWith("claude-haiku-5-"));
@@ -156,23 +156,25 @@ async function anthropicWithSetupToken(t) {
 
 // ------------------------------------------------------- Anthropic OAuth wire
 
-test("Opus 5.6 sends adaptive thinking and the selected effort without Fast", async (t) => {
-  const anthropic = await anthropicWithSetupToken(t);
-  const model = modelById(anthropic, DERIVED_OPUS);
-  for (const reasoning of ["low", "medium", "high", "xhigh", "max"]) {
-    const captured = {};
-    await drain(anthropic.streamSimple(
-      model,
-      { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] },
-      { fetch: capturingFetch(textSse(), captured), apiKey: SETUP_TOKEN, reasoning, sessionId: reasoning, maxRetries: 0, env: {} },
-    ));
-    assert.equal(captured.body.model, DERIVED_OPUS);
-    assert.equal(captured.body.thinking.type, "adaptive");
-    // The SDK keeps the cached top-level effort fixed and sends the active level on the last message.
-    assert.equal(captured.body.messages.at(-1).output_config.effort, reasoning);
-    assert.equal(captured.body.speed, undefined);
-  }
-});
+for (const id of [DERIVED_OPUS, DERIVED_SONNET]) {
+  test(`${id} sends adaptive thinking and the selected effort without Fast`, async (t) => {
+    const anthropic = await anthropicWithSetupToken(t);
+    const model = modelById(anthropic, id);
+    for (const reasoning of ["low", "medium", "high", "xhigh", "max"]) {
+      const captured = {};
+      await drain(anthropic.streamSimple(
+        model,
+        { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] },
+        { fetch: capturingFetch(textSse(), captured), apiKey: SETUP_TOKEN, reasoning, sessionId: reasoning, maxRetries: 0, env: {} },
+      ));
+      assert.equal(captured.body.model, id);
+      assert.equal(captured.body.thinking.type, "adaptive");
+      // The SDK keeps the cached top-level effort fixed and sends the active level on the last message.
+      assert.equal(captured.body.messages.at(-1).output_config.effort, reasoning);
+      assert.equal(captured.body.speed, undefined);
+    }
+  });
+}
 
 test("OAuth 경로의 tool 이름 규칙은 pinned 대소문자 교정뿐이다", async (t) => {
   const anthropic = await anthropicWithSetupToken(t);
@@ -250,13 +252,6 @@ test("pinned Anthropic 모델 metadata 를 다시 적지 않았다", async () =>
   );
   const derivedById = new Map(derived.map((model) => [model.id, model]));
 
-  // Opus 5.6 은 id·표시명 외에는 5.5 와 같다.
-  if (derivedById.has(DERIVED_OPUS)) {
-    const { id: _opusId, name: _opusName, ...opusRest } = derivedById.get(DERIVED_OPUS);
-    const { id: _opusTplId, name: _opusTplName, ...opusTemplateRest } = byId.get("claude-opus-5-5");
-    assert.deepEqual(opusRest, opusTemplateRest);
-  }
-
   // Fable 5.2 도 id·표시명·가격만 다르고 나머지는 5.1 틀 그대로다.
   if (derivedById.has(DERIVED_FABLE) && byId.has("claude-fable-5-1")) {
     const { id: _fId, name: _fName, cost: _fCost, ...fableRest } = derivedById.get(DERIVED_FABLE);
@@ -264,8 +259,12 @@ test("pinned Anthropic 모델 metadata 를 다시 적지 않았다", async () =>
     assert.deepEqual(fableRest, fableTemplateRest);
   }
 
-  // Sonnet 5.5 와 Haiku 5.5 는 가격까지 틀(Sonnet 5, Haiku 4.5)과 같다 — id·표시명만 다르다.
-  for (const [id, templateId] of [[DERIVED_SONNET, "claude-sonnet-5"], [DERIVED_HAIKU, "claude-haiku-4-5"]]) {
+  // Opus·Sonnet 5.6 은 id·표시명 외에는 5.5 와 같다.
+  for (const [id, templateId] of [
+    [DERIVED_OPUS, "claude-opus-5-5"],
+    [DERIVED_SONNET, "claude-sonnet-5-5"],
+    [DERIVED_HAIKU, "claude-haiku-4-5"],
+  ]) {
     if (!derivedById.has(id)) continue;
     const { id: _id, name: _name, ...rest } = derivedById.get(id);
     const { id: _tplId, name: _tplName, ...templateRest } = byId.get(templateId);
