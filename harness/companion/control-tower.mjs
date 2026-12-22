@@ -854,8 +854,12 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const recallOwed = !meeting && (pending === 'fresh' || pending === 'recall' || (boundary && boundary.id !== woke.boundary && boundary.mode === 'fresh'));
     if (boundary && boundary.id !== woke.boundary) { pending = boundary.mode; before = boundary.before; }
     if (pending === 'fresh' || pending === 'compact') {
-      const model = await active.command({ type: 'get_state' }).then((value) => value?.model, () => undefined);
-      await notify(sessionId, wakeSeedText({ mode: pending, now: at, before, model: model ? `${model.provider ?? ''}${model.provider ? '/' : ''}${model.id ?? ''}` : '',
+      const current = await active.command({ type: 'get_state' });
+      const model = current?.model;
+      // Pi's Agent substitutes unknown/unknown when findInitialModel has no authenticated provider.
+      // Keep the seed pending and skip the rest of this tick until a real model is selected.
+      if (!model?.provider || !model.id || model.provider === 'unknown' || current.companionModelError) return true;
+      await notify(sessionId, wakeSeedText({ mode: pending, now: at, before, model: `${model.provider}/${model.id}`,
         mood: readMood({ now: at, env }), heartbeatOff: !settings.heartbeat.enabled, defaultsDir, env }), 'wake');
       saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } });
       lastBusyAt = at;

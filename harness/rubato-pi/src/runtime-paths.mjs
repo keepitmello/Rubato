@@ -195,6 +195,9 @@ export function readBundleManifest(bundleDir, { read = (file) => readFileSync(fi
 /** What changes when the app is replaced by another build: the key the asset sync compares. */
 export const bundleFingerprint = (manifest) => `${manifest.version}+${manifest.commit}+${manifest.builtAt ?? ""}`;
 
+const t3Keys = ["RUBATO_T3_STATE_DIR", "RUBATO_T3_HOME", "T3CODE_HOME", "RUBATO_GUI_T3_HOME"];
+const t3Overrides = env => Object.fromEntries(t3Keys.filter(key => nonEmpty(env[key])).map(key => [key, env[key]]));
+
 /** Paths both modes share once the root is known. */
 function layout(root) {
   const harness = join(root, "harness");
@@ -227,7 +230,7 @@ export function resolveRuntimePaths({ env = process.env, resourcesPath = process
     const manifest = readBundleManifest(bundleDir, read ? { read } : undefined);
     const synced = join(stateDir, SYNCED_BUNDLE_DIRNAME, "current");
     return {
-      mode: "packaged", bundleDir, manifest, home, stateDir, agentDir, toolPath, ...layout(bundleDir),
+      mode: "packaged", bundleDir, manifest, t3Env: t3Overrides(env), home, stateDir, agentDir, toolPath, ...layout(bundleDir),
       engine: { piRoot: join(bundleDir, "engine", "pi"), pluginDir: join(bundleDir, "engine", "plugin") },
       synced: { root: synced, promptsDir: join(synced, "prompts"), skillsDir: join(synced, "skills") },
     };
@@ -248,7 +251,7 @@ export function resolveRuntimePaths({ env = process.env, resourcesPath = process
  * what they start), so each finds the bundle the same way. Empty in dev mode: a checkout keeps
  * its own wiring.
  */
-export function packagedRuntimeEnv(paths, { platform = process.platform } = {}) {
+export function packagedRuntimeEnv(paths, { platform = process.platform, env = paths.t3Env ?? process.env } = {}) {
   if (paths.mode !== "packaged") return {};
   const agentDir = nonEmpty(paths.agentDir)
     ? paths.agentDir
@@ -256,6 +259,7 @@ export function packagedRuntimeEnv(paths, { platform = process.platform } = {}) 
   const toolPath = paths.toolPath
     ?? (nonEmpty(paths.home) ? buildToolSearchPath({}, { home: paths.home, platform }) : undefined);
   return {
+    ...paths.t3Env, ...t3Overrides(env),
     [BUNDLE_DIR_ENV]: paths.bundleDir,
     RUBATO_PI_ENGINE_DIR: paths.engine.piRoot,
     RUBATO_ENGINE_DIR: paths.engine.pluginDir,

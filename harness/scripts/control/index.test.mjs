@@ -114,7 +114,7 @@ test("doctor isolates a failed service and reports actionable, non-sensitive hea
   assert.deepEqual(broken.checks.mcp.invalid, ["broken"]);
 });
 
-test("live bridge uses bearer on loopback only, accepts registered methods and never echoes upstream errors or secrets", async t => {
+test("live bridge uses bearer on loopback only, accepts registered methods and shows rejection reasons without secrets", async t => {
   const { ctx, show, change } = fixture(t);
   const token = randomUUID(), secret = randomUUID(), bridge = join(ctx.home, "t3-local-bridge.json");
   const seen = [];
@@ -126,7 +126,7 @@ test("live bridge uses bearer on loopback only, accepts registered methods and n
     if (req.method === "GET") res.end(JSON.stringify({ validBackends: ["fixture"], botToken: secret, access_token: secret }));
     else {
       res.statusCode = 400;
-      res.end(JSON.stringify({ error: { code: "invalid-backend", message: secret } }));
+      res.end(JSON.stringify({ error: { code: "invalid-backend", message: seen.length === 2 ? secret : `Unknown account: ${token} password=${secret}` } }));
     }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -139,6 +139,8 @@ test("live bridge uses bearer on loopback only, accepts registered methods and n
     e.message.includes("invalid-backend") && !e.message.includes(secret));
   assert.deepEqual(seen, [["/rubato/browser-agent/status", "GET", true, ""],
     ["/rubato/browser-agent/update", "POST", true, { backend: "other" }]]);
+  await assert.rejects(change("browser", "update", { backend: "other" }), e =>
+    e.message.includes("HTTP 400: invalid-backend. Unknown account:") && !e.message.includes(token) && !e.message.includes(secret));
   writeFileSync(bridge, JSON.stringify({ url: "http://example.invalid:9876", token }));
   await assert.rejects(show("browser"), /Invalid local bridge/);
 });

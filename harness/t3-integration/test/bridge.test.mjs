@@ -2019,6 +2019,38 @@ test('the companion room\'s rewind stops the companion\'s own work first, and to
   assert.equal(compacting.sent.includes('abort'), false);
 });
 
+test("a companion mark can arrive after the first successful inventory response", async () => {
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  let lists = 0;
+  bridge.viaInventory = async () => [{ sessionId: 's', companion: ++lists === 2 }];
+  assert.equal(await bridge.companionSession('s', { retryMs: 0 }), true);
+  assert.equal(lists, 2);
+  assert.equal(await bridge.companionSession('ordinary', { attempts: 2, retryMs: 0 }), false);
+  assert.equal(lists, 4);
+  bridge.viaInventory = async () => {
+    if (++lists === 5) throw new Error('inventory unavailable');
+    return [];
+  };
+  assert.equal(await bridge.companionSession('ordinary', { waitForMark: false, retryMs: 0 }), false);
+  assert.equal(lists, 6, 'ordinary sessions retry failed lists but do not wait for a nonexistent mark');
+});
+
+test("a room pick sends only the selected route and an explicit context reset", async () => {
+  const bridge = Object.create(RubatoPiBridge.prototype);
+  bridge.viaInventory = async () => [{ sessionId: 's', companion: true }];
+  const sent = [];
+  bridge.withSession = async (_threadId, _sessionId, use) => use({ command: (command) => sent.push(command) });
+  const modelSelection = { instanceId: 'rubato', model: 'agy/main/gemini-4-neon-high' };
+  for (const freshContext of [false, true]) {
+    await bridge.setCompanionModel({ threadId: 'room', sessionId: 's', ...modelSelection, freshContext,
+      options: [{ id: 'reasoningEffort', value: 'high' }] });
+  }
+  assert.deepEqual(sent, [
+    { type: 'set_companion_model', modelSelection },
+    { type: 'set_companion_model', modelSelection, freshContext: true },
+  ]);
+});
+
 test("the companion room's model picker sets the companion's session model at once; any other conversation waits for its next turn", async () => {
   const run = async ({ companion = true, model = 'anthropic/claude-opus-5-5-sub' } = {}) => {
     const sent = [];

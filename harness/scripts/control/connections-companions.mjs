@@ -137,7 +137,9 @@ export const companions = {
           settings: readSettings(own), proactivePreferences: proactivePreferences(own),
           call: publicCall(profile.call), telegram: { registered: profile.telegram, ...telegramView(own) } };
       }),
-      choices: { companionId: profiles.map(p => p.id), models: catalogSlugs(), heartbeatEveryMinutes: HEARTBEAT_MINUTES,
+      choices: { companionId: profiles.map(p => p.id), models: catalogSlugs(),
+        instanceId: 'Use the configured Rubato provider instance ID for provider/model slugs. For a bare Gemini model ID use its Antigravity account instance ID.',
+        heartbeatEveryMinutes: HEARTBEAT_MINUTES,
         heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES, maxDailyCap: MAX_PROACTIVE_CAP,
         callEffort: CALL_EFFORTS, callFields: callKeys, steerAllow: STEER_ALLOW_KINDS,
         docsCadence: DOCS_CADENCES, docsRootMode: DOCS_ROOT_MODES, dreamReasoning: DREAM_REASONING_LEVELS },

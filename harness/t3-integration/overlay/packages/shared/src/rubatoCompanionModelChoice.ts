@@ -21,6 +21,7 @@
 // The selection carries no options: the Mac refuses them (harness/companion/registry.mjs
 // validModelSelection), and the account's catalog default effort applies.
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
+import { agyAccounts, agyUnifiedAccountAliases } from "./rubatoAgyAccounts.ts";
 
 export const COMPANION_GEMINI_DEFAULT_MODEL = "gemini-4-hydrogen";
 const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
@@ -47,7 +48,10 @@ export interface CompanionModelAccount {
 type ProviderSnapshot = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "installed" | "status" | "availability" | "displayName"
-> & { readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }> };
+> & {
+  readonly auth?: { readonly status: string };
+  readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
+};
 type InstanceSettings = ServerSettings["providerInstances"] | undefined;
 
 const isGemini = (slug: string) => /^gemini-/i.test(slug);
@@ -63,15 +67,41 @@ function environmentValue(instances: InstanceSettings, instanceId: string, name:
   return entry?.value.trim() || null;
 }
 
+/** A stale catalog can outlive a login. Exclude both its agent instances and its unified routes. */
+export function signedOutCompanionAccounts(providers: ReadonlyArray<ProviderSnapshot>, instances: InstanceSettings,
+  names?: Readonly<Record<string, string>>) {
+  const live = new Map<string, ProviderSnapshot>(providers.map((provider) => [provider.instanceId, provider]));
+  const entries = Object.entries(instances ?? {}).filter(([, instance]) => instance.driver === "antigravity");
+  const aliases = agyUnifiedAccountAliases(instances, names);
+  const signedOut = new Set<string>();
+  for (const account of agyAccounts(entries, live)) {
+    if (account.state !== "signin" && !account.prompts.some(
+      (prompt) => prompt.enabled && live.get(prompt.instanceId)?.auth?.status === "unauthenticated",
+    )) continue;
+    for (const prompt of account.prompts) signedOut.add(prompt.instanceId);
+    const route = aliases.get(account.key);
+    if (route) signedOut.add(route.alias);
+  }
+  return signedOut;
+}
+
+export function isCompanionEngineModel(slug: string, signedOut: ReadonlySet<string>) {
+  if (!slug.includes("/") || slug.startsWith("rubato-companion-acp")) return false;
+  const account = /^agy\/([^/]+)\//.exec(slug)?.[1];
+  return !account || !signedOut.has(account);
+}
+
 /** The accounts a new companion may run Gemini on, in the order the Mac lists its providers. */
 export function companionModelAccounts(
   providers: ReadonlyArray<ProviderSnapshot>,
   instances: InstanceSettings,
+  signedOut = signedOutCompanionAccounts(providers, instances),
 ): ReadonlyArray<CompanionModelAccount> {
   const accounts: CompanionModelAccount[] = [];
   let cliLoginOffered = false;
   for (const provider of providers) {
     if (provider.driver !== "antigravity" || !provider.enabled || provider.installed === false) continue;
+    if (provider.auth?.status === "unauthenticated" || signedOut.has(provider.instanceId)) continue;
     if ((provider.status !== "ready" && provider.status !== "warning") || provider.availability === "unavailable") continue;
     if (environmentValue(instances, provider.instanceId, LOCAL_AGY_AGENT) === null) continue;
     const isolated = /^(1|true)$/i.test(environmentValue(instances, provider.instanceId, LOCAL_AGY_ISOLATED) ?? "");

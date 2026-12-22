@@ -4,7 +4,8 @@ import { realpath } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { buildStockPiArgs, stockPiSupportEnv } from '../../rubato-pi/src/launch.mjs';
-import { createSessionLink } from './session-link.mjs';
+import { INPUT_COMMANDS } from './contracts.mjs';
+import { createSessionLink, DELIVER_REQUEST } from './session-link.mjs';
 import { COMPANION_ROLE } from '../../companion/companion.mjs';
 import { clearCompanionEnv, companionEnv, companionModelSelection, validModelSelection } from '../../companion/registry.mjs';
 import {
@@ -97,6 +98,11 @@ export function createOrdinaryAgyDispatcher({
   listAgyModels = listConfiguredAgyModels,
 }) {
   return async (command) => {
+    if (runtime[AGY_RESTORE_ERROR] && (INPUT_COMMANDS.has(command.type) || command.type === 'continue' ||
+        (command.type === 'extension_request' && command.name === DELIVER_REQUEST))) {
+      return transport.output({ id: command.id, type: 'response', command: command.type,
+        success: false, error: runtime[AGY_RESTORE_ERROR] });
+    }
     if (!metadata?.companion && !scheduled) {
       if (command.type === 'get_available_models') {
         const agyModels = await listAgyModels(env).catch(() => []);
@@ -106,15 +112,6 @@ export function createOrdinaryAgyDispatcher({
         } finally {
           if (command.id !== undefined) pendingAgyModels.delete(command.id);
         }
-      }
-      if ((command.type === 'prompt' || command.type === 'follow_up' || command.type === 'steer') && runtime[AGY_RESTORE_ERROR]) {
-        return transport.output({
-          id: command.id,
-          type: 'response',
-          command: command.type,
-          success: false,
-          error: runtime[AGY_RESTORE_ERROR],
-        });
       }
       if (command.type === 'set_model') {
         const parsed = parseOrdinaryAgyModel(command.provider, command.modelId);
@@ -496,8 +493,12 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 await configureSessionModel(runtime, metadata, selection, scope.env);
               }
             } catch (error) {
-              await runtime.dispose();
-              throw error;
+              if (routeEntry) {
+                await runtime.dispose();
+                throw error;
+              }
+              // Keep the room editable, but never run a turn on Pi's fallback provider.
+              runtime[AGY_RESTORE_ERROR] = `Saved companion model could not be restored (${error.message}). Select an available companion model.`;
             }
           } else {
             // Ordinary Pi thread resumed on a persisted AGY model: restore its ACP route automatically.
@@ -535,6 +536,9 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           const wrappedTransport = {
             ...transport,
             output: (frame) => {
+              if (metadata.companion && frame?.type === 'response' && frame.command === 'get_state' && frame.success && runtime[AGY_RESTORE_ERROR]) {
+                return transport.output({ ...frame, data: { ...frame.data, companionModelError: runtime[AGY_RESTORE_ERROR] } });
+              }
               if (!metadata.companion && !scheduled && frame?.type === 'response' &&
                   frame.command === 'get_available_models' && frame.success && Array.isArray(frame.data?.models)) {
                 const agyModels = pendingAgyModels.get(frame.id);
@@ -576,16 +580,20 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
               if (command.type !== 'set_companion_model') return ordinaryDispatch(command);
               try {
                 if (!metadata.companion) throw new Error('Only a companion room can set its own companion model');
-                if (runtime.session.isStreaming) throw new Error('Wait for the companion to finish before changing its model');
                 const selection = validModelSelection(command.modelSelection);
+                await settleCompanionRetry(runtime.session);
                 const freshContext = command.freshContext === true;
                 const previous = runtime.session.sessionManager.getBranch().findLast(entry =>
                   entry.type === 'custom' && entry.customType === COMPANION_MODEL_ENTRY);
-                const previousSelection = previous ? validModelSelection(previous.data)
-                  : companionModelSelection(metadata.companionId, scope.env);
+                let previousSelection = null;
+                if (previous) {
+                  try { previousSelection = validModelSelection(previous.data); }
+                  catch { /* A malformed marker must not prevent its own replacement. */ }
+                } else previousSelection = companionModelSelection(metadata.companionId, scope.env);
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
                 if (JSON.stringify(selection) !== JSON.stringify(previousSelection) || freshContext)
                   runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
+                runtime[AGY_RESTORE_ERROR] = undefined;
                 if (freshContext) {
                   appendFreshCompanionWindow(runtime.session);
                 }
@@ -610,6 +618,15 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
   };
   return hosted;
 }
+export async function settleCompanionRetry(session) {
+  // Pi keeps isStreaming true throughout the abortable backoff. Never interrupt a live turn.
+  if (session.isRetrying) {
+    session.abortRetry();
+    await session.waitForIdle();
+  }
+  if (session.isStreaming || session.isRetrying) throw new Error('Wait for the companion to finish before changing its model');
+}
+
 export function appendFreshCompanionWindow(session) {
   const branch = session.sessionManager.getBranch();
   const lastWindow = branch.findLast(entry =>

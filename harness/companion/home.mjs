@@ -77,14 +77,16 @@ export const SEGNO_MEMORY_AGENT = 'segno';
 export const RECORD_KINDS = Object.freeze(['daily', 'diary', 'note', 'mood']);
 export const NOTE_NAME = /^[a-z0-9][a-z0-9-]{0,60}$/;
 
-/**
- * The same rule as `companionHome` in companion.mjs, which is its canonical home; it is repeated
- * here because this file also runs where companion.mjs is not staged. `test/home.test.mjs` holds
- * the two together.
- */
+// A Unix-style MSYS HOME is not the Windows profile seen by the desktop.
+export function accountHome(env = process.env, platform = process.platform) {
+  const home = env.HOME;
+  if (home?.trim() && (platform !== 'win32' || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(home))) return home;
+  return env.USERPROFILE?.trim() ? env.USERPROFILE : homedir();
+}
+
 export function companionHomeFor(env = process.env) {
   if (env.RUBATO_COMPANION_HOME) return path.resolve(env.RUBATO_COMPANION_HOME);
-  return path.join(env.HOME || homedir(), '.rubato', 'companion');
+  return path.join(accountHome(env), '.rubato', 'companion');
 }
 
 export function segnoPaths(env = process.env) {
@@ -674,7 +676,7 @@ export const SEGNO_SEARCH = Object.freeze({ channel: 'segno', index: 'segno_idx'
  * index of its own, named from its path: it can never re-sync the live Segno's index to its files.
  */
 export function segnoSearchEnv(env = process.env) {
-  const home = env.HOME || homedir();
+  const home = accountHome(env);
   const own = companionHomeFor(env);
   // The account's own home from the user database, not $HOME: a sandbox that only moves HOME is a
   // sandbox too.
@@ -761,7 +763,7 @@ function resolveCanonPath(rawPath, env) {
   const trimmed = String(rawPath ?? '').trim();
   if (!trimmed || /[\u0000-\u001f]/.test(trimmed)) return undefined;
   if (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.resolve(path.join(env.HOME || homedir(), trimmed.slice(2)));
+    return path.resolve(path.join(accountHome(env), trimmed.slice(2)));
   }
   if (path.isAbsolute(trimmed)) return path.resolve(trimmed);
   return path.resolve(companionHomeFor(env), trimmed);
@@ -1067,7 +1069,7 @@ export function searchSegnoMemory(query, { index = false, scope = 'own', env = p
   const mode = index ? 'own' : normalizeSearchScope(scope);
   const runOnce = (args, globalMemory) => {
     const spec = resolveSegnoMsearchInvocation(args, env, { globalMemory });
-    return String(run(spec.command, spec.args, { cwd: globalMemory ? (env.HOME || homedir()) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+    return String(run(spec.command, spec.args, { cwd: globalMemory ? accountHome(env) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(spec.shell ? { shell: true } : {}) })).trim() || 'NO RELEVANT MEMORY';
   };
   const runOwn = () => {
@@ -1109,7 +1111,7 @@ export async function searchSegnoMemoryAsync(query, { index = false, scope = 'ow
   const mode = index ? 'own' : normalizeSearchScope(scope);
   const runOnce = async (args, globalMemory) => {
     const spec = resolveSegnoMsearchInvocation(args, env, { globalMemory });
-    const result = await run(spec.command, spec.args, { cwd: globalMemory ? (env.HOME || homedir()) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
+    const result = await run(spec.command, spec.args, { cwd: globalMemory ? accountHome(env) : segnoPaths(env).memory, env: spec.env, encoding: 'utf8',
       timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, ...(spec.shell ? { shell: true } : {}) });
     const raw = typeof result === 'string' ? result : result?.stdout ?? '';
     return String(raw).trim() || 'NO RELEVANT MEMORY';

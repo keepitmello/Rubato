@@ -18,6 +18,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { EnvironmentAuth } from "./auth/EnvironmentAuth.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { rubatoBridgeFor } from "./provider/Drivers/RubatoPiDriver.ts";
 import { ProviderInstanceRegistry } from "./provider/ProviderInstanceRegistry.ts";
 import { piSessionOfThread, rubatoBridge } from "./provider/RubatoPiSessions.ts";
 import { authorized } from "./RubatoServiceRoute.ts";
@@ -35,6 +36,18 @@ class CompanionModelRefused extends Schema.TaggedError<CompanionModelRefused>()(
 const refused = (code: string, message: string) => new CompanionModelRefused({ code, message });
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+/** Only AGY routes encode effort in the engine's model id. Other drivers can also lack a Pi bridge. */
+export function companionTargetModel(selection: ModelSelection, driverKind: string | undefined): string {
+  const { model, options } = selection;
+  if (driverKind !== "antigravity" && !model.startsWith("agy/")) return model;
+  const value = options?.find(
+    (option) => (option.id === "thought_level" || option.id === "reasoningEffort") && typeof option.value === "string",
+  )?.value;
+  const effort = typeof value === "string" ? value.trim() : "";
+  return /^(low|medium|high|xhigh|max)$/.test(effort) && !/-(low|medium|high|xhigh|max)$/.test(model)
+    ? `${model}-${effort}` : model;
+}
+
 export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* () {
   const auth = yield* EnvironmentAuth;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -47,23 +60,13 @@ export const rubatoCompanionModelRouteLayer = Layer.unwrap(Effect.gen(function* 
   ) {
     const session = yield* piSessionOfThread(threadId).pipe(Effect.mapError((cause) => refused("no-session", describe(cause))));
     if (session === null) return yield* refused("no-session", "This conversation has no Rubato session.");
-    const nativeBridge = yield* rubatoBridge(modelSelection.instanceId);
+    const registry = yield* ProviderInstanceRegistry;
+    const instance = yield* registry.getInstance(modelSelection.instanceId);
+    const nativeBridge = instance ? rubatoBridgeFor(instance) ?? null : null;
     const bridge = nativeBridge ?? (yield* rubatoBridge());
     if (bridge === null) return yield* refused("unavailable", "The Rubato provider is not running.");
     // The engine first: it refuses any conversation that is not a companion's, and then the thread keeps its pick.
-    const effortOption = modelSelection.options?.find(
-      (option) =>
-        (option.id === "thought_level" || option.id === "reasoningEffort") &&
-        typeof option.value === "string",
-    );
-    const agyEffort = typeof effortOption?.value === "string" ? effortOption.value.trim() : "";
-    const targetModel =
-      (nativeBridge === null || modelSelection.model.startsWith("agy/")) &&
-      agyEffort &&
-      /^(low|medium|high|xhigh|max)$/.test(agyEffort) &&
-      !/-(low|medium|high|xhigh|max)$/.test(modelSelection.model)
-        ? `${modelSelection.model}-${agyEffort}`
-        : modelSelection.model;
+    const targetModel = companionTargetModel(modelSelection, instance?.driverKind);
     yield* Effect.tryPromise({
       try: () => bridge.setCompanionModel({ threadId, sessionId: session.sessionId, model: targetModel,
         instanceId: modelSelection.instanceId, ...(freshContext ? { freshContext: true } : {}) }),

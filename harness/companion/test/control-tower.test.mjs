@@ -61,7 +61,7 @@ function fakeEngine() {
       },
       async command(command) {
         if (!attachedTo) throw new Error('No session is attached');
-        if (command.type === 'get_state') return { model: engine.model ?? { provider: 'anthropic', id: 'claude-test' } };
+        if (command.type === 'get_state') return engine.state ?? { model: engine.model ?? { provider: 'anthropic', id: 'claude-test' } };
         if (command.type !== 'get_session_stats') throw new Error(`unexpected command ${command.type}`);
         return { sessionId: attachedTo, sessionFile: engine.sessionFile, contextUsage: { tokens: engine.contextTokens, contextWindow: 1_000_000 } };
       },
@@ -82,6 +82,28 @@ function fakeEngine() {
   };
   return engine;
 }
+
+test('first enable holds the wake until Pi has a usable model, without losing the attachment', async t => {
+  const env = sandbox(t);
+  writeSettings({ enabled: true }, env);
+  const engine = fakeEngine();
+  engine.state = {};
+  const sent = [];
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000,
+    notify: async (_id, _text, kind) => sent.push(kind) });
+  t.after(() => tower.close());
+  await tower.ready;
+  engine.state = { model: { provider: 'unknown', id: 'unknown' } };
+  await tower.poke();
+  engine.state = { model: { provider: 'native', id: 'fallback' }, companionModelError: 'cannot restore' };
+  await tower.poke();
+  assert.deepEqual(sent, []);
+  assert.equal(readState(env).woke.pending, 'fresh');
+  engine.state = { model: { provider: 'rubato-companion-acp', id: 'gemini-test' } };
+  await tower.poke();
+  assert.deepEqual(sent, ['wake']);
+  assert.equal(engine.clients, 1);
+});
 
 test('turned off, the control tower creates and holds nothing', async (t) => {
   const env = sandbox(t);

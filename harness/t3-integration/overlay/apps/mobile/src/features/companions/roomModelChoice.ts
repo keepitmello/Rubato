@@ -5,6 +5,8 @@
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
 import {
   companionModelAccounts,
+  isCompanionEngineModel,
+  signedOutCompanionAccounts,
   type CompanionModelSelection,
 } from "@t3tools/shared/rubatoCompanionModelChoice";
 
@@ -12,13 +14,12 @@ import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.type
 import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";
 
 const RUBATO_DRIVER = "rubato-pi";
-/** The engine's private route for a Gemini companion; the engine refuses it as a pick (hosted-runtime.mjs). */
-const COMPANION_AGY_ROUTE = "rubato-companion-acp";
 
 type ProviderSnapshot = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "installed" | "status" | "availability" | "displayName"
 > & {
+  readonly auth?: { readonly status: string };
   readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string; readonly subProvider?: string | undefined }>;
 };
 
@@ -32,6 +33,7 @@ export interface RoomModelLabels {
 export interface RoomModelMenuInput {
   readonly providers: ReadonlyArray<ProviderSnapshot>;
   readonly instances: ServerSettings["providerInstances"] | undefined;
+  readonly accountNames?: ServerSettings["rubatoAccountNames"] | undefined;
   /** The provider instance that carries the room's thread (its modelSelection.instanceId). */
   readonly owner: string | null;
   /** The pick this room applied last; null when it applied none. */
@@ -56,7 +58,7 @@ const same = (a: CompanionModelSelection | null, b: CompanionModelSelection) =>
   a !== null && a.instanceId === b.instanceId && (a.model === b.model || baseGemini(a.model) === baseGemini(b.model));
 
 /** The models of the engine that owns the thread, one group per sub-provider in catalog order. */
-function rubatoGroups(input: RoomModelMenuInput): ReadonlyArray<{
+function rubatoGroups(input: RoomModelMenuInput, signedOut: ReadonlySet<string>): ReadonlyArray<{
   readonly name: string;
   readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
 }> {
@@ -68,8 +70,7 @@ function rubatoGroups(input: RoomModelMenuInput): ReadonlyArray<{
   const groups = new Map<string, Array<{ readonly slug: string; readonly name: string }>>();
   for (const model of engine.models) {
     const name = subProviderOf(model);
-    // A Rubato model is "provider/modelId"; the engine refuses anything else, and its Gemini route.
-    if (!name || !model.slug.includes("/") || name.startsWith(COMPANION_AGY_ROUTE)) continue;
+    if (!name || !isCompanionEngineModel(model.slug, signedOut)) continue;
     const group = groups.get(name) ?? [];
     group.push({ slug: model.slug, name: model.name });
     groups.set(name, group);
@@ -92,7 +93,8 @@ export function roomModelMenu(input: RoomModelMenuInput): Pick<AppBarMenu, "titl
   });
   const items: AppBarMenuItem[] = [];
   const engine = input.owner;
-  const groups = rubatoGroups(input);
+  const signedOut = signedOutCompanionAccounts(input.providers, input.instances, input.accountNames);
+  const groups = rubatoGroups(input, signedOut);
   if (engine !== null && groups.length > 0) {
     const rows = (models: ReadonlyArray<{ readonly slug: string; readonly name: string }>) =>
       models.map((model) => action({ instanceId: engine, model: model.slug }, model.name));
@@ -109,7 +111,7 @@ export function roomModelMenu(input: RoomModelMenuInput): Pick<AppBarMenu, "titl
             })),
     });
   }
-  for (const account of companionModelAccounts(input.providers, input.instances)) {
+  for (const account of companionModelAccounts(input.providers, input.instances, signedOut)) {
     items.push({
       id: `gemini:${account.instanceId}`,
       title: input.labels.gemini(account.label),

@@ -26,7 +26,7 @@ function fixture(t, platform, overrides = {}) {
     installAside: () => { called.push('aside'); state.installed = true; return { done: true }; },
     checkComputerUse: () => ({ done: state.daemon && state.approved, running: state.daemon, permissionsGranted: state.approved }),
     setupComputerUse: () => { called.push('cua'); state.daemon = true; return { done: state.approved }; },
-    getCompanionStatus: () => ({ settings: { enabled: state.enabled }, home: join(HOME, 'segno') }),
+    getCompanionStatus: () => ({ settings: { enabled: state.enabled }, sessionId: state.enabled ? 'room' : null, home: join(HOME, 'segno') }),
     enableCompanion: () => { called.push('enable'); state.enabled = true; },
     auxiliaryStatus: () => ({ done: state.configured, model: state.model, ...(!state.configured && { error: 'missing-usable-model' }) }),
     configureAuxiliary: () => { called.push('configure'); state.configured = true; return { done: true }; },
@@ -39,6 +39,15 @@ function fixture(t, platform, overrides = {}) {
 }
 
 for (const platform of ['darwin', 'win32']) {
+  test(platform + ': direct enable requires a provider and an existing session alone does not count as ready', async t => {
+    const { service, state, called } = fixture(t, platform);
+    state.provider = false;
+    await assert.rejects(service.handle('enable-segno'), { code: 'missing-provider' });
+    assert.deepEqual(called, []);
+    state.enabled = true;
+    assert.equal((await service.handle('status')).steps.segno.done, false);
+  });
+
   test(platform + ': fresh onboarding and control setup use ego, never the Aside installer', async t => {
     let installed = false;
     const { service, called, env } = fixture(t, platform, {
@@ -166,6 +175,7 @@ test('the first isolated Antigravity login enables the real built-in companion i
   const result = await service.handle('setup', { phone: 'skip' });
   assert.deepEqual(result.steps.models.connectedProviders, ['agy']);
   assert.equal(result.steps.segno.enabled, true);
+  assert.equal(result.steps.segno.done, false, 'this fixture has no engine to open a session');
   const settings = join(env.RUBATO_HOME, 'companion', 'settings.json');
   assert.equal(JSON.parse(readFileSync(settings, 'utf8')).enabled, true);
   const custom = '{"enabled":false,"custom":"keep"}';

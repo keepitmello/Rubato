@@ -64,7 +64,11 @@ export function createContext(options = {}) {
     if (!response.ok || result === null) {
       const code = result?.error?.code;
       const reason = typeof code === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(code) ? `: ${code}` : "";
-      throw new Error(`${target.pathname} returned HTTP ${response.status}${reason}.`);
+      const message = result?.error?.message;
+      // Opaque token-only errors have no diagnostic value.
+      const detail = typeof message === "string" && !/^[\w.-]{24,}$/.test(message.trim())
+        ? redact(message.trim(), [bridge.token]) : "";
+      throw new Error(`${target.pathname} returned HTTP ${response.status}${reason}.${detail ? ` ${detail}` : ""}`);
     }
     return result;
   });

@@ -155,18 +155,20 @@ export function createOnboardingService(options = {}) {
       ...(state.configError && { error: 'Check the existing browser settings before installing.' }) };
   }
 
-  async function companionStatus() {
+  async function companionStatus(models) {
     const state = await readCompanion();
     const enabled = state.settings?.enabled === true;
     // A deliberate off is a valid existing setup. Absence means a new installation.
     const preserved = !enabled && Boolean(state.sessionId || (state.home && existsSync(path.join(state.home, 'settings.json'))));
-    return { done: enabled || preserved, enabled, preserved };
+    // Enabling only asks the engine to open the room. Until it has a session and a
+    // provider, setup must not report a working companion.
+    return { done: preserved || (enabled && models.done && Boolean(state.sessionId)), enabled, preserved };
   }
 
   async function buildStatus(phone = phoneChoice()) {
     const auth = modelsStatus();
     const [models, browser, computerUse, segno, auxiliary, mobile] = await Promise.all([
-      auth, probe(browserStatus), probe(() => checkCua(context)), probe(companionStatus),
+      auth, probe(browserStatus), probe(() => checkCua(context)), probe(async () => companionStatus(await auth)),
       probe(async () => auxiliaryStep({ ...context, connectedProviders: (await auth).connectedProviders })),
       phone && phone !== 'skip' ? probe(() => readPhone({ ...context, phone })) : phoneStatus({ phone }),
     ]);
@@ -199,8 +201,9 @@ export function createOnboardingService(options = {}) {
       computerUse: () => (options.setupComputerUse ?? setupComputerUse)(context),
       browser: configureBrowser,
       segno: async () => {
-        if (!(await companionStatus()).done) await turnOnCompanion();
-        return companionStatus();
+        const current = await companionStatus(steps.models);
+        if (!current.enabled && !current.preserved) await turnOnCompanion();
+        return companionStatus(steps.models);
       },
       auxiliary: async () => {
         const configured = await (options.configureAuxiliary ?? configureAuxiliary)(ctx);
@@ -269,6 +272,7 @@ export function createOnboardingService(options = {}) {
         return { ...result, status: await buildStatus() };
       }
       if (action === 'enable-segno') {
+        if (!(await modelsStatus()).done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
         await turnOnCompanion();
         return buildStatus();
       }

@@ -17,7 +17,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { RubatoThreadImporter, SAID_RUN_PREFIX, isRubatoRun, isSaidRun, layer as importerLayer, saidRunId, sessionMessageRecords,
   sessionMessageRun } from "./RubatoThreadImporter.ts";
-import { LEAD_MARK_GRACE_MS, emptySession, engineRunning, engineThreadModelSelection, leadMarkPending,
+import { LEAD_MARK_GRACE_MS, emptySession, engineRunning, engineThreadModelSelection, importedThreadModel, leadMarkPending,
   projectRootOfFolder, sessionLocation, type GitEntry } from "./RubatoPiInventory.ts";
 import { gapsFromProviderEvents } from "./RubatoPiSessions.ts";
 
@@ -323,6 +323,18 @@ describe("a lead opened by a companion", () => {
   it("treats the opening handoff as history even before Pi counts a normal message", () => {
     expect(emptySession({ status: "stored", messageCount: 0, companionLead: true })).toBe(false);
     expect(emptySession({ status: "stored", messageCount: 0 })).toBe(true);
+  });
+
+  it("imports a silent companion on the native default even before it has a usable model", () => {
+    const room = { status: "stored", messageCount: 0, companion: true };
+    expect(emptySession(room)).toBe(false);
+    for (const model of [undefined, null, "", "gemini-4-neon", "rubato-companion-acp-segno/gemini-4-neon"]) {
+      expect(importedThreadModel(room, model)).toBe("default");
+    }
+    for (const model of ["anthropic/claude-opus-5-5", "agy/main/gemini-4-neon"]) {
+      expect(importedThreadModel(room, model)).toBe(model);
+    }
+    expect(importedThreadModel({}, undefined)).toBeUndefined();
   });
 
   it("waits for the lead mark on a session listed right after it was created", () => {

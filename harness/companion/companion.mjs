@@ -25,10 +25,9 @@
 // The companion and tools pieces are Rubato's work rules and are never copied: they keep following
 // updates. A personal file without a base was not seeded (an older home), so its base is unknown.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
+import { accountHome, companionHomeFor, DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
 import { DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
@@ -205,7 +204,7 @@ export function docsRootPath(value, env = process.env) {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
   if (!text || text.length > LOCATION_SOURCE_LIMIT || /[\u0000-\u001f]/.test(text)) return undefined;
-  if (text === '~' || text.startsWith('~/')) return path.join(env.HOME || homedir(), text.slice(1));
+  if (text === '~' || text.startsWith('~/')) return path.join(accountHome(env), text.slice(1));
   return path.isAbsolute(text) ? path.resolve(text) : undefined;
 }
 
@@ -238,10 +237,7 @@ function normalizeDocs(value, env) {
   return { cadence: DOCS_CADENCES.includes(input.cadence) ? input.cadence : DEFAULT_SETTINGS.dream.docs.cadence, roots };
 }
 
-export function companionHome(env = process.env) {
-  if (env.RUBATO_COMPANION_HOME) return path.resolve(env.RUBATO_COMPANION_HOME);
-  return path.join(env.HOME || homedir(), '.rubato', 'companion');
-}
+export const companionHome = companionHomeFor;
 
 export function companionPaths(env = process.env) {
   const home = companionHome(env);

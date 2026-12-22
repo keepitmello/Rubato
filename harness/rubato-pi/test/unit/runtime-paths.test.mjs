@@ -267,12 +267,15 @@ test("packagedRuntimeEnv populates PI_CODING_AGENT_DIR and preserves explicit pr
   assert.equal(defaultEnv.PI_CODING_AGENT_DIR, expectedDefault);
   assert.equal(defaultEnv.RUBATO_PI_CODING_AGENT_DIR, expectedDefault);
 
+  const t3 = { RUBATO_T3_STATE_DIR: "state", RUBATO_T3_HOME: "home", T3CODE_HOME: "code", RUBATO_GUI_T3_HOME: "gui" };
   const customDir = join(f.root, "custom-agent");
   const customPaths = resolveRuntimePaths({
-    env: { HOME: f.home, RUBATO_PI_CODING_AGENT_DIR: customDir },
+    env: { HOME: f.home, ...t3, RUBATO_PI_CODING_AGENT_DIR: customDir },
     resourcesPath: f.resources,
   });
   const customEnv = packagedRuntimeEnv(customPaths);
+  for (const [key, value] of Object.entries(t3)) assert.equal(customEnv[key], value);
+  assert.deepEqual(packagedRuntimeEnv({ mode: "dev" }, { env: t3 }), {});
   assert.equal(customEnv.PI_CODING_AGENT_DIR, resolve(customDir));
   assert.equal(customEnv.RUBATO_PI_CODING_AGENT_DIR, resolve(customDir));
   assert.ok(defaultEnv.PATH || defaultEnv.Path, "packagedRuntimeEnv must provide unified tool search PATH");

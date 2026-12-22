@@ -45,7 +45,8 @@ vi.mock("./rubatoHttp", () => ({
     fake.calls.push({ action, body });
     const settings = { enabled: false, heartbeat: { enabled: true }, schedule: { sources: [] } };
     if (action === "companions") return { companions: [
-      { id: "segno", title: "Segno", home: "/segno", sessionId: "s1", settings: fake.saved.get("segno") ?? settings },
+      { id: "segno", title: "Segno", home: "/segno", sessionId: "s1", settings: fake.saved.get("segno") ?? settings,
+        activeModelSelection: { instanceId: "rubato", model: "agy/main/gemini-4-neon-xhigh" } },
       { id: "other", title: "Other", home: "/original-repo", sessionId: "s2", settings: fake.saved.get("other") ?? settings },
     ] };
     if (action === "thread") return { threadId: body.sessionId === "s1" ? "thread-1" : "thread-2" };
@@ -62,10 +63,21 @@ vi.mock("./rubatoHttp", () => ({
 }));
 
 import { RubatoCompanionSettingsPanel } from "../components/settings/RubatoCompanionSettings";
-import { companionComposerSettings, companionForThread, isCompanionThread, rubatoCompanion, useRubatoCompanion } from "./rubatoCompanion";
+import { acceptCompanionStatus, companionComposerSettings, companionForThread, companionModelSelectionForUi,
+  isCompanionThread, rubatoCompanion, selectCompanion, useRubatoCompanion } from "./rubatoCompanion";
 
 let dispose: (() => void) | undefined;
-afterEach(() => { dispose?.(); fake.saved.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { dispose?.(); fake.saved.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("decodes both kinds of Gemini effort without splitting a native model", () => {
+  for (const [model, id] of [["agy/main/gemini-4-neon", "reasoningEffort"], ["gemini-4-neon", "thought_level"]]) {
+    expect(companionModelSelectionForUi({ instanceId: "route", model: `${model}-high` })).toEqual({
+      instanceId: "route", model, options: [{ id, value: "high" }],
+    });
+  }
+  const native = { instanceId: "rubato", model: "provider/model-high" };
+  expect(companionModelSelectionForUi(native)).toEqual(native);
+});
 
 it("the rendered list switches homes and subsequent settings requests without changing the sibling", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -81,6 +93,7 @@ it("the rendered list switches homes and subsequent settings requests without ch
   await vi.waitFor(() => expect(host.querySelectorAll("[data-rubato-companion-item]")).toHaveLength(2));
   expect(isCompanionThread("thread-1")).toBe(true);
   expect(isCompanionThread("thread-2")).toBe(true);
+  expect(host.querySelector('[aria-label="Thinking effort"]')?.textContent).toContain("Extra High");
   // A companion's room steers while it works, whatever Settings › Chat says; any other thread keeps it.
   const chat = { followUpBehavior: "queue" as const, timestampFormat: "locale" };
   const room = companionComposerSettings(chat, "thread-1");
@@ -104,7 +117,17 @@ it("the rendered list switches homes and subsequent settings requests without ch
   });
   expect(reachOut.getAttribute("aria-checked")).toBe("false");
   expect(companionForThread("thread-1")?.settings.heartbeat.enabled).toBe(true);
-  await rubatoCompanion.saveSettings("local" as never, { enabled: true });
+  // The rail selects, then enables. Deliver the earlier roster last.
+  const stale = await rubatoCompanion.companions("local" as never);
+  const delayed = Promise.withResolvers<typeof stale>();
+  const polls = vi.spyOn(rubatoCompanion, "companions").mockReturnValueOnce(delayed.promise);
+  await act(async () => {
+    selectCompanion("other");
+    acceptCompanionStatus(await rubatoCompanion.saveSettings("local" as never, { enabled: true }));
+  });
+  expect(polls).toHaveBeenCalledTimes(2);
+  await act(async () => { delayed.resolve(stale); });
+  expect(current.status?.settings.enabled).toBe(true);
   expect(fake.calls.findLast(item => item.action === "save-settings")?.body.companionId).toBe("other");
   expect(fake.calls.filter(item => item.action === "save-settings" && item.body.companionId === "segno")).toHaveLength(0);
 });

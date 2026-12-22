@@ -18,6 +18,7 @@ export const companionOverlays = [
   'apps/server/src/RubatoCompanionRewind.ts',
   'apps/server/src/RubatoCompanionRewind.test.ts',
   'apps/server/src/RubatoCompanionModel.ts',
+  'apps/server/src/RubatoCompanionModel.test.ts',
   'apps/web/src/state/rubatoExternalCompanion.ts',
   'apps/web/src/state/rubatoCompanion.ts',
   'apps/web/src/state/rubatoCompanion.test.tsx',
@@ -100,6 +101,12 @@ export const companionEdits = {
   // works on its own between messages (applyCompanionModel, user item bceb5547). v0.1.11 keeps the
   // picker's handler in useComposerSelection.ts.
   'apps/web/src/components/chat/useComposerSelection.ts': [
+    // The native owner still stores the old model when the room runs on a legacy AGY account.
+    // Compare with the displayed room selection before treating a return to that model as a no-op.
+    ['      draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;\n',
+      '      draft?.modelSelectionByProvider[shownInstanceId] ??\n' +
+      '      companionModelSelectionForUi(companionForThread(activeThread.id)?.activeModelSelection) ??\n' +
+      '      activeThread.modelSelection;\n', 'replace'],
     ['    if (\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      resolvedDriverKind !== null &&\n',
       '    if (\n      !isCompanionThread(activeThread.id) &&\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      resolvedDriverKind !== null &&\n', 'replace'],
     ['    if (\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      activeRuntime?.providerInstanceId\n',
@@ -120,7 +127,7 @@ export const companionEdits = {
         '',
       ].join('\n'), 'replace'],
     ['import { toastManager } from "../ui/toast";\n',
-      'import { isCompanionThread, switchCompanionModelWithPrompt } from "../../state/rubatoCompanion";\n'],
+      'import { companionForThread, companionModelSelectionForUi, isCompanionThread, switchCompanionModelWithPrompt } from "../../state/rubatoCompanion";\n'],
   ],
   // Effort / option picks in a companion room (e.g. Neon High -> Medium) apply immediately to the
   // companion session rather than skipping because the thread stays owned by the native Rubato bridge.

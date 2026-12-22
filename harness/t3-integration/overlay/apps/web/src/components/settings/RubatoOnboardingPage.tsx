@@ -5,7 +5,7 @@ import type { ModelSelection } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CircleDashedIcon, DownloadIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -17,6 +17,7 @@ import {
 } from "../../providerInstances";
 import { uiLanguage } from "../../rubatoI18n";
 import { useProjects } from "../../state/entities";
+import { refreshAfterCompanionChange } from "../../state/rubatoCompanion";
 import {
   rubatoOnboarding,
   setRubatoOnboardingDismissed,
@@ -218,6 +219,14 @@ export function RubatoOnboardingPage() {
   const providers = useAtomValue(primaryServerProvidersAtom);
 
   const { status, loading, refresh } = useRubatoOnboarding(environmentId);
+  const startingSegno = status?.steps.segno.enabled && !status.steps.segno.done && status.steps.models.done;
+  useEffect(() => {
+    if (!environmentId || !status?.steps.segno.enabled) return;
+    refreshAfterCompanionChange(environmentId);
+    if (!startingSegno) return;
+    const timer = window.setInterval(() => void refresh(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [environmentId, refresh, startingSegno, status?.steps.segno.enabled]);
   const dismissed = useRubatoOnboardingDismissed();
   const [busy, setBusy] = useState<string | null>(null);
   const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string | undefined>>>({});
@@ -624,7 +633,11 @@ export function RubatoOnboardingPage() {
           index={4}
           title={STEP_TITLES.segno.en}
           summary={
-            segno.preserved ? "Segno is off. Your choice was kept." : segno.enabled
+            segno.preserved ? "Segno is off. Your choice was kept." : !models.done
+              ? (uiLanguage() === "ko" ? "세뇨를 사용하려면 먼저 모델 계정을 연결하세요." : "Connect a model provider first to use Segno.")
+              : startingSegno
+              ? (uiLanguage() === "ko" ? "세뇨를 켰어요. 대화방이 열리길 기다리고 있어요." : "Segno is on. Waiting for its conversation to open.")
+              : segno.enabled
               ? "Segno is on. It keeps track of work across your projects and helps with notifications and schedules."
               : "Turn on Segno, the companion that looks after your projects as a whole, and say hello."
           }
@@ -640,7 +653,7 @@ export function RubatoOnboardingPage() {
                 <Button
                   size="sm"
                   variant="default"
-                  disabled={busy !== null}
+                  disabled={busy !== null || !models.done}
                   onClick={() =>
                     void runAction(
                       "enable-segno",

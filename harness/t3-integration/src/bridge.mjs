@@ -609,16 +609,16 @@ export class RubatoPiBridge {
    * mark). Only a yes is kept: a session never loses the mark, but a no can be early or wrong. A
    * no once kept, from a list that timed out on a busy engine or caught a session before its mark,
    * showed Segno's new conversation as an ordinary thread for good: its wakes as turns, its replies
-   * nowhere (2026-11-01). A list that fails is asked again a few times before the answer is no.
+   * nowhere (2026-11-01). Retry both a failed list and a list that arrived before the mark.
    */
-  async companionSession(sessionId, { attempts = 3, retryMs = 1000 } = {}) {
-    return this.markedSession(sessionId, () => this.companionSessions?.get(sessionId) === true, { attempts, retryMs });
+  async companionSession(sessionId, options) {
+    return this.markedSession(sessionId, () => this.companionSessions?.get(sessionId) === true, options);
   }
   /** Whether a session is a lead a companion created (the engine list's `companionLead` mark), kept like companionSession's yes. */
-  async companionLeadSession(sessionId, { attempts = 3, retryMs = 1000 } = {}) {
-    return this.markedSession(sessionId, () => this.companionLeads?.has(sessionId) === true, { attempts, retryMs });
+  async companionLeadSession(sessionId, options) {
+    return this.markedSession(sessionId, () => this.companionLeads?.has(sessionId) === true, options);
   }
-  async markedSession(sessionId, marked, { attempts, retryMs }) {
+  async markedSession(sessionId, marked, { attempts = 3, retryMs = 1000, waitForMark = true } = {}) {
     if (typeof sessionId !== 'string' || !sessionId) return false;
     if (marked()) return true;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -634,7 +634,10 @@ export class RubatoPiBridge {
           }
           if (row.companionLead === true) this.companionLeads.add(row.sessionId);
         }
-        return marked();
+        if (marked()) return true;
+        // A normal thread has no mark. Passive probes retry inventory errors but must not
+        // delay every ordinary attach and backfill by two seconds on a successful list.
+        if (!waitForMark) return false;
       }
       if (attempt < attempts && !this.closed) await new Promise((resolve) => setTimeout(resolve, retryMs));
     }
@@ -656,14 +659,15 @@ export class RubatoPiBridge {
   async companionOpened(threadId, startedAt = null, openedByPerson = false) {
     const sessionId = this.rpcFor(threadId)?.sessionId ?? (await this.boundSession?.(threadId))?.sessionId;
     if (typeof sessionId !== 'string' || !sessionId) return false;
-    if (await this.companionLeadSession(sessionId)) return true;
+    if (await this.companionLeadSession(sessionId, { waitForMark: false })) return true;
     if (openedByPerson) return false;
     const opener = await this.runOpenerOf(sessionId, startedAt);
     if (opener?.kind === 'person') return false;
     if (opener?.kind === 'session' && opener.companion) return true;
     if (opener?.kind !== 'session') return false;
     return typeof opener.sessionId === 'string'
-      && (await this.companionSession(opener.sessionId) || await this.companionLeadSession(opener.sessionId));
+      && (await this.companionSession(opener.sessionId, { waitForMark: false }) ||
+          await this.companionLeadSession(opener.sessionId, { waitForMark: false }));
   }
   /**
    * Who opened the run that started at `startedAt` (events.mjs runOpener). The newest stretch of the
@@ -1054,7 +1058,7 @@ export class RubatoPiBridge {
     // This V1 path projects every event of a session; T3's V2 server never opens it (it streams
     // through openRpc), and Segno's conversation, a chat log only the V2 stream filters, must not use it.
     const resumed = input.resumeCursor?.sessionId;
-    if (typeof resumed === 'string' && await this.companionSession(resumed))
+    if (typeof resumed === 'string' && await this.companionSession(resumed, { waitForMark: false }))
       throw new Error("Segno's conversation opens only on T3's V2 stream (companion-thread.mjs)");
     let sessionId;
     if (input.resumeCursor !== undefined && input.resumeCursor !== null) {
@@ -1121,7 +1125,7 @@ export class RubatoPiBridge {
       context.projection.event('session.started', { resume: context.session.resumeCursor });
       // Segno's thread replays only the person's messages and what Segno said with reply or say,
       // as in importedMessages; any other conversation replays all of it.
-      const companion = await this.companionSession(context.sessionId);
+      const companion = await this.companionSession(context.sessionId, { waitForMark: false });
       if (snapshot.state.isStreaming && !companion) context.projection.begin();
       for (const item of saidEchoes(snapshot.messages, context.session.threadId).values()) void this.deliverSessionMessage(context, item);
       snapshot.messages.forEach((message, index) => {
@@ -1282,7 +1286,7 @@ export class RubatoPiBridge {
     const thread = await this.projectedThread(threadId);
     if (!thread) return false;
     const gaps = this.streamGaps && !everyHole ? await this.streamGaps(threadId) : undefined;
-    const companion = await this.companionSession(sessionId);
+    const companion = await this.companionSession(sessionId, { waitForMark: false });
     if (companion) {
       (this.companionRooms ??= new Set()).add(threadId);
       this.push?.companionRoom(threadId, this.companionIdOf(sessionId) ?? 'segno');
