@@ -65,11 +65,11 @@ test("worker candidate resolution follows split defaults across subscription and
 			"openai-codex": { access: "t1" },
 		}));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-sonnet-5-6", effort: "high" },
 			{ model: "openai-codex/gpt-6.2-sol", effort: "medium" },
 		]));
 		assert.deepEqual(byModel(resolveComputerUseCandidates({ tier: "light", env })), byModel([
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-sonnet-5-6", effort: "high" },
 			{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
 		]));
 
@@ -87,11 +87,11 @@ test("worker candidate resolution follows split defaults across subscription and
 		// Claude only
 		writeFileSync(authPath, JSON.stringify({ anthropic: { key: "k1" } }));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "main", env })), byModel([
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-sonnet-5-6", effort: "high" },
 			{ model: "anthropic/claude-opus-5-6", effort: "high" },
 		]));
 		assert.deepEqual(byModel(resolveEgoCandidates({ tier: "light", env })), byModel([
-			{ model: "anthropic/claude-sonnet-5-5", effort: "high" },
+			{ model: "anthropic/claude-sonnet-5-6", effort: "high" },
 			{ model: "anthropic/claude-haiku-5-5", effort: "high" },
 		]));
 

@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_MODEL_ID } from "../../src/defaults.mjs";
+import { ANTHROPIC_PICKER_IDS } from "../../src/picker-catalog.mjs";
 import { OPENGATEWAY_FLASH_ECO_MODEL_ID } from "../../src/session-defaults.mjs";
 
 const dispatchSource = fileURLToPath(new URL("../../../scripts/rubato-dispatch.sh", import.meta.url));
@@ -92,14 +92,17 @@ test("--effort replaces an alias's default level", (t) => {
   assert.match(box.args().at(-1), /^openai-codex\/[^:]+:low$/);
 });
 
-test("opus and opussub dispatch the current Opus on the requested account", (t) => {
-  const box = harness(t);
-  for (const [alias, suffix] of [["opus", ""], ["opussub", "-sub"]]) {
-    const result = box.run(["job-a", alias]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(box.args().at(-1), `anthropic/${DEFAULT_MODEL_ID}${suffix}:high`);
-  }
-});
+for (const family of ["opus", "sonnet"]) {
+  test(`${family} and ${family}sub dispatch the current model on the requested account`, (t) => {
+    const box = harness(t);
+    const model = ANTHROPIC_PICKER_IDS.find((id) => id.startsWith(`claude-${family}-`));
+    for (const [alias, suffix] of [[family, ""], [`${family}sub`, "-sub"]]) {
+      const result = box.run(["job-a", alias]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(box.args().at(-1), `anthropic/${model}${suffix}:high`);
+    }
+  });
+}
 
 test("the caller's Pi session env does not reach the worker", (t) => {
   const box = harness(t);

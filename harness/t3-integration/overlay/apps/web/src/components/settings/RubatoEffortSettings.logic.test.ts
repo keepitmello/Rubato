@@ -16,6 +16,13 @@ describe("nearestLevel", () => {
 describe("modelEffortView", () => {
   const settings = { defaultLevel: "xhigh" as const, models: { "anthropic/claude-haiku-5-5": "low" as const } };
 
+  it("lets Sonnet 5.6 follow xhigh and clamps unsupported minimal up to low", () => {
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    const slug = "anthropic/claude-sonnet-5-6";
+    expect(modelEffortView(slug, levels, settings)).toEqual({ own: null, followed: "xhigh" });
+    expect(modelEffortView(slug, levels, { ...settings, defaultLevel: "minimal" }).followed).toBe("low");
+  });
+
   it("shows a following model at the level it will really start at", () => {
     expect(modelEffortView("anthropic/claude-sonnet-5-5", SONNET, settings)).toEqual({ own: null, followed: "high" });
   });

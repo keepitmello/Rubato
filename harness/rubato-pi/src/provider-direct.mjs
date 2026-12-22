@@ -221,12 +221,7 @@ export function opus56Models(nativeModels) {
 const SONNET_55_ID = "claude-sonnet-5-5";
 const SONNET_55_TEMPLATE_ID = "claude-sonnet-5";
 
-/**
- * Sonnet 5.5 는 pinned anthropic catalog 에 없어 pin 의 Sonnet 5 에서 파생한다.
- * `GET /v1/models`(2026-09-29)의 창·출력·effort·adaptive thinking 이 Sonnet 5 와
- * 같고, 공식 가격표도 같은 $2/$10 · cache hit $0.20 · 5m write $2.50 이라 id 와
- * 표시명만 덮는다.
- */
+/** 구형 pin 에서도 Sonnet 5.5 의 캐시 단가와 adaptive thinking 설정을 복원한다. */
 export function sonnet55Models(nativeModels) {
   if (nativeModels.some((model) => model.id === SONNET_55_ID)) return [];
   const template = nativeModels.find((model) => model.id === SONNET_55_TEMPLATE_ID);
@@ -235,6 +230,22 @@ export function sonnet55Models(nativeModels) {
     ...template,
     id: SONNET_55_ID,
     name: "Sonnet 5.5",
+    cost: { ...template.cost, cacheRead: 0.1 },
+    thinkingLevelMap: CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP,
+    compat: { ...template.compat, ...CLAUDE_55_ADAPTIVE_COMPAT },
+  }];
+}
+
+const SONNET_56_ID = "claude-sonnet-5-6";
+
+/** Sonnet 5.6 은 5.5 와 가격·창(1M)·출력(128K)·adaptive thinking(low~max)이 같다. */
+export function sonnet56Models(nativeModels) {
+  if (nativeModels.some((model) => model.id === SONNET_56_ID)) return [];
+  const template = nativeModels.find((model) => model.id === SONNET_55_ID) ?? sonnet55Models(nativeModels)[0];
+  return [{
+    ...template,
+    id: SONNET_56_ID,
+    name: "Sonnet 5.6",
   }];
 }
 
@@ -272,7 +283,7 @@ const CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP = Object.freeze({
   max: "max",
 });
 
-const HAIKU_55_COMPAT = Object.freeze({
+const CLAUDE_55_ADAPTIVE_COMPAT = Object.freeze({
   supportsMidConvoEffort: true,
   supportsMidConvoSystemMessages: true,
   supportsMidConvoToolChanges: true,
@@ -301,7 +312,7 @@ export function haiku55Models(nativeModels) {
     maxTokens: 128_000,
     cost: HAIKU_55_COST,
     thinkingLevelMap: CLAUDE_ADAPTIVE_THINKING_LEVEL_MAP,
-    compat: { ...(template.compat ?? {}), ...HAIKU_55_COMPAT },
+    compat: { ...(template.compat ?? {}), ...CLAUDE_55_ADAPTIVE_COMPAT },
   }];
 }
 
@@ -776,7 +787,7 @@ export async function directProviders({
 
   // Anthropic 은 pinned provider + setup-token fallback resolver 하나다. wire 와
   // tool 이름 규칙은 pin 이 소유한다. pin 에 빠진 모델만 파생한다. 피커에서 내린
-  // Fable 5.1 과 Opus 5.5 도 저장된 세션·설정이 계속 열리도록 정의는 남긴다.
+  // Fable 5.1, Opus 5.5, Sonnet 5.5 도 저장된 세션·설정이 계속 열리도록 정의는 남긴다.
   const anthropicBase = withClaudeSetupToken(anthropicProvider(), anthropic ?? { env });
   const anthropicNative = withPickerIds(
     withExtraModels(anthropicBase, [
@@ -784,6 +795,7 @@ export async function directProviders({
       ...fable51Models(anthropicBase.getModels()),
       ...opus56Models(anthropicBase.getModels()),
       ...opus55Models(anthropicBase.getModels()),
+      ...sonnet56Models(anthropicBase.getModels()),
       ...sonnet55Models(anthropicBase.getModels()),
       ...haiku55Models(anthropicBase.getModels()),
     ]),

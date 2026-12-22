@@ -6,7 +6,7 @@ import { join } from "node:path";
 /**
  * Anthropic enforces a minimum Claude Code version per model generation.
  *
- *   Opus 5.6 -> 2.1.354
+ *   Opus 5.6, Sonnet 5.6 -> 2.1.354
  *
  * When a user's machine has a newer official Claude Code CLI installed, Rubato
  * sends that live local version instead of a stale hardcoded literal. This floor

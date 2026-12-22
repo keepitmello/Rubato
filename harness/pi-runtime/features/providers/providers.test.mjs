@@ -870,6 +870,16 @@ async function anthropicRows(t) {
 
 const asked = () => ({ role: "user", content: [{ type: "text", text: "hi" }], timestamp: Date.now() });
 
+test("Sonnet transcripts reopen on the original model and account even after picker retirement", async (t) => {
+  const current = PRODUCT_MODEL_ORDER.anthropic.find((id) => id.startsWith("claude-sonnet-"));
+  for (const base of [current, "claude-sonnet-5-5"]) {
+    for (const suffix of ["", "-sub", "-sub2"]) {
+      const selected = base + suffix;
+      assert.equal(await resumedModel(t, [selected, asked(), answeredBy(base)]), selected);
+    }
+  }
+});
+
 // An account row (`…-sub2`) sends its base id, so its answers name the base model. Reopening the
 // conversation from its transcript (an engine wake, not the app's next turn) must keep the account.
 test("a resumed conversation keeps the account row its answers came through", async (t) => {

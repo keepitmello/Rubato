@@ -16,6 +16,21 @@ export const SUPPLEMENTAL_MODEL_CAPABILITIES: Record<string, ModelCapabilitiesSn
 			output: 128000,
 		},
 	},
+	"claude-sonnet-5-6": {
+		id: "claude-sonnet-5-6",
+		family: "claude-sonnet",
+		reasoning: true,
+		temperature: false,
+		toolCall: true,
+		modalities: {
+			input: ["text", "image"],
+			output: ["text"],
+		},
+		limit: {
+			context: 1000000,
+			output: 128000,
+		},
+	},
 	"kimi-k3": {
 		id: "kimi-k3",
 		family: "kimi",

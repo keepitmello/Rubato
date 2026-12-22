@@ -119,7 +119,7 @@ export const DREAM_AT = Object.freeze({ hour: 4, minute: 7 });
 /** Default companion dream: try Opus first, then Sonnet if Opus is unavailable. */
 export const DREAM_MODELS = Object.freeze([
   Object.freeze({ model: 'anthropic/claude-opus-5-6', thinking: 'high' }),
-  Object.freeze({ model: 'anthropic/claude-sonnet-5-5', thinking: 'high' }),
+  Object.freeze({ model: 'anthropic/claude-sonnet-5-6', thinking: 'high' }),
 ]);
 
 /**

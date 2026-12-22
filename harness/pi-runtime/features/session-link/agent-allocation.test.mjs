@@ -32,7 +32,7 @@ import { slimToolDescription, SLIM_DESCRIPTIONS } from "../parity-gaps/slim.mjs"
 
 const OPUS = "anthropic/claude-opus-5-6";
 const OPUS_SUB = "anthropic/claude-opus-5-6-sub";
-const SONNET = "anthropic/claude-sonnet-5-5";
+const SONNET = "anthropic/claude-sonnet-5-6";
 const HAIKU = "anthropic/claude-haiku-5-5";
 const NEON = "agy/main/gemini-4-neon";
 const HELIUM = "agy/main/gemini-helium";
@@ -513,7 +513,7 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   });
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
   assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
-  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-5 \(high\), agy\/main\/gemini-4-neon \(low\)/);
+  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/main\/gemini-4-neon \(low\)/);
   // Legacy per-role avoid rule (verifier) still surfaces as an exception line; duplicated non-overridden roles are omitted.
   assert.match(renderedSpread, /- Team verifier: .*; never openai-codex\/gpt-6\.3-astra, openai-codex\/gpt-6\.1-sol/);
   assert.doesNotMatch(renderedSpread, /- Team owner:/);
@@ -533,8 +533,8 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   });
   const renderedSingle = injectModelGuideAllocation(rawSkill, singleModelOnly);
   assert.match(renderedSingle, /- Primary models: anthropic\/claude-opus-5-6 \(high\)/);
-  assert.match(renderedSingle, /- Light models: anthropic\/claude-sonnet-5-5 \(high\)/);
-  assert.match(renderedSingle, /- Research: anthropic\/claude-sonnet-5-5 \(high\)/);
+  assert.match(renderedSingle, /- Light models: anthropic\/claude-sonnet-5-6 \(high\)/);
+  assert.match(renderedSingle, /- Research: anthropic\/claude-sonnet-5-6 \(high\)/);
   assert.match(renderedSingle, /- Browser & Computer Use: no model set/);
   assert.match(renderedSingle, /- Note: Prefer Opus for architecture\./);
   assert.doesNotMatch(renderedSingle, /## Weigh quota headroom/);

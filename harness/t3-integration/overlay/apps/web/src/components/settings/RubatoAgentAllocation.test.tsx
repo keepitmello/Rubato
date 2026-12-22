@@ -251,8 +251,8 @@ describe("AgentAllocationView", () => {
 describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
   const FULL_CATALOGUE = [
     { slug: "anthropic/claude-fable-5-2", name: "Claude Fable 5.2" },
-    { slug: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
-    { slug: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    { slug: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" },
+    { slug: "anthropic/claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
     { slug: "anthropic/claude-haiku-5-5", name: "Claude Haiku 5.5" },
     { slug: "openai-codex/gpt-6.3-astra", name: "GPT-6.3 Astra" },
     { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" },
@@ -277,6 +277,10 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
 
     const rows = container.querySelectorAll("tbody tr");
     expect(rows.length).toBe(MODEL_BENCHMARKS.length);
+    const sonnet = Array.from(rows).find((row) => row.textContent?.includes("Claude Sonnet 5.6"));
+    expect(Array.from(sonnet!.querySelectorAll("td"), (cell) => cell.textContent).slice(1)).toEqual([
+      "— (1221)", "—", "—", "$2 / $10",
+    ]);
     expect(container.textContent).toContain("Model benchmarks (2026-12-15)");
     expect(container.textContent).toContain("Intelligence (AA)");
     expect(container.textContent).toContain("OSWorld");

@@ -115,6 +115,10 @@ test("display labels and stock patch replace item.id", () => {
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-fable-5-1", model: {} }), "Fable 5.1");
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-6", model: {} }), "Opus 5.6");
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-opus-5-6-sub", model: {} }), "Opus 5.6 [sub]");
+  const sonnet = MODEL_ORDER.anthropic[2];
+  assert.equal(modelPickerLabel({ provider: "anthropic", id: sonnet, model: {} }), "Sonnet 5.6");
+  assert.equal(modelPickerLabel({ provider: "anthropic", id: `${sonnet}-sub`, model: {} }), "Sonnet 5.6 [sub]");
+  assert.equal(modelPickerLabel({ provider: "anthropic", id: `${sonnet}-sub2`, model: {} }), "Sonnet 5.6 [sub2]");
   assert.equal(modelPickerLabel({ provider: "anthropic", id: "claude-fable-5-1-sub", model: {} }), "Fable 5.1 [sub]");
   assert.equal(modelPickerLabel({ provider: "openai-codex", id: "gpt-daybreak-blue-latest", model: { name: "Daybreak Blue" } }), "Daybreak Blue");
   const patched = patchModelSelector(readFileSync(stockPath, "utf8"));

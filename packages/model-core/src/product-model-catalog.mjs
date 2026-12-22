@@ -30,7 +30,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
   anthropic: Object.freeze([
     "claude-fable-5-2",
     "claude-opus-5-6",
-    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
     // 옛 버전을 그 버전 그대로 돌리는 자리. 피커 목록(picker-catalog.mjs)과 짝이다.
     "claude-fable-5",

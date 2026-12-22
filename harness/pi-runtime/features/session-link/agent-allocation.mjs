@@ -88,7 +88,7 @@ const DEFAULT_LEAD_MAIN = Object.freeze([
     provider: "anthropic",
     model: "anthropic/claude-opus-5-6",
     effort: "high",
-    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+    singleReserve: { model: "anthropic/claude-sonnet-5-6", effort: "high" },
   },
   {
     provider: "agy",
@@ -120,7 +120,7 @@ const DEFAULT_LEAD_MAIN = Object.freeze([
 const DEFAULT_LEAD_LIGHT = Object.freeze([
   {
     provider: "anthropic",
-    model: "anthropic/claude-sonnet-5-5",
+    model: "anthropic/claude-sonnet-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
   },
@@ -165,7 +165,7 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   },
   {
     provider: "anthropic",
-    model: "anthropic/claude-sonnet-5-5",
+    model: "anthropic/claude-sonnet-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-opus-5-6", effort: "high" },
   },
@@ -205,7 +205,7 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
   },
   {
     provider: "anthropic",
-    model: "anthropic/claude-sonnet-5-5",
+    model: "anthropic/claude-sonnet-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
   },
@@ -223,7 +223,7 @@ const DEFAULT_API_MAIN = Object.freeze([
     provider: "anthropic",
     model: "anthropic/claude-opus-5-6",
     effort: "high",
-    singleReserve: { model: "anthropic/claude-sonnet-5-5", effort: "high" },
+    singleReserve: { model: "anthropic/claude-sonnet-5-6", effort: "high" },
   },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   {
@@ -241,7 +241,7 @@ const DEFAULT_API_MAIN = Object.freeze([
 const DEFAULT_API_LIGHT = Object.freeze([
   {
     provider: "anthropic",
-    model: "anthropic/claude-sonnet-5-5",
+    model: "anthropic/claude-sonnet-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
   },
@@ -261,7 +261,7 @@ const DEFAULT_API_LIGHT = Object.freeze([
 const DEFAULT_API_WORKER_LIGHT = Object.freeze([
   {
     provider: "anthropic",
-    model: "anthropic/claude-sonnet-5-5",
+    model: "anthropic/claude-sonnet-5-6",
     effort: "high",
     singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" },
   },

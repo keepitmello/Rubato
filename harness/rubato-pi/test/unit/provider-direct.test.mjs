@@ -20,6 +20,7 @@ import {
   fable52Models,
   haiku55Models,
   opus56Models,
+  sonnet56Models,
   CODEX_CONTEXT_WINDOWS,
   gpt6CodexModels,
   nativeProviderFactoryLoader,
@@ -437,40 +438,47 @@ test("Fable 5.2 는 pin 에 5.1 이 없으면 Fable 5 에서 만든 5.1 행을 �
   assert.throws(() => fable52Models([{ id: "claude-opus-5" }]), /claude-fable-5/);
 });
 
-test("Opus 5.6 inherits the native 5.5 adaptive contract and yields to a native 5.6 row", async () => {
-  const providers = await directProviders();
-  const rows = providers.find((provider) => provider.id === "anthropic").getModels();
-  const template = rows.find((row) => row.id === "claude-opus-5-5");
-  const [model] = opus56Models([template]);
-  assert.equal(model.id, "claude-opus-5-6");
-  assert.equal(model.name, "Opus 5.6");
-  assert.deepEqual(model.cost, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 });
-  assert.equal(model.contextWindow, 1_000_000);
-  assert.equal(model.maxTokens, 128_000);
-  assert.equal(model.compat.forceAdaptiveThinking, true);
-  assert.deepEqual(model.thinkingLevelMap, {
-    off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max",
+for (const [family, derive, cost] of [
+  ["Opus", opus56Models, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }],
+  ["Sonnet", sonnet56Models, { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }],
+]) {
+  const base = `claude-${family.toLowerCase()}-5`;
+  test(`${family} 5.6 inherits the native 5.5 adaptive contract and yields to a native 5.6 row`, async () => {
+    const providers = await directProviders();
+    const rows = providers.find((provider) => provider.id === "anthropic").getModels();
+    const template = rows.find((row) => row.id === `${base}-5`);
+    const [model] = derive([template]);
+    assert.equal(model.id, `${base}-6`);
+    assert.equal(model.name, `${family} 5.6`);
+    assert.deepEqual(model.cost, cost);
+    assert.equal(model.contextWindow, 1_000_000);
+    assert.equal(model.maxTokens, 128_000);
+    assert.equal(model.compat.forceAdaptiveThinking, true);
+    assert.deepEqual(model.thinkingLevelMap, {
+      off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max",
+    });
+    assert.deepEqual(derive([model]), []);
+    const [fallback] = derive([rows.find((row) => row.id === base)]);
+    assert.deepEqual(fallback.cost, model.cost);
+    assert.deepEqual(fallback.thinkingLevelMap, model.thinkingLevelMap);
+    if (family === "Sonnet") assert.deepEqual(fallback.compat, model.compat);
   });
-  assert.deepEqual(opus56Models([model]), []);
-  const [fallback] = opus56Models([rows.find((row) => row.id === "claude-opus-5")]);
-  assert.deepEqual(fallback.cost, model.cost);
-  assert.deepEqual(fallback.thinkingLevelMap, model.thinkingLevelMap);
-});
 
-test("Opus 5.6 replaces 5.5 in the picker without losing any saved account row", async () => {
-  const credential = { accounts: [{ name: "default" }, { name: "sub" }, { name: "sub2" }] };
-  const providers = await directProviders({ readStoredCredential: () => credential });
-  const anthropic = providers.find((provider) => provider.id === "anthropic");
-  const rows = anthropic.getModels();
-  const picker = anthropic.filterModels(rows, credential).map((row) => row.id);
-  for (const suffix of ["", "-sub", "-sub2"]) {
-    const current = `claude-opus-5-6${suffix}`;
-    const retired = `claude-opus-5-5${suffix}`;
-    assert.ok(picker.includes(current), current);
-    assert.ok(!picker.includes(retired), retired);
-    for (const id of [current, retired]) assert.equal(rows.filter((row) => row.id === id).length, 1, id);
-  }
-});
+  test(`${family} 5.6 replaces 5.5 in the picker without losing any saved account row`, async () => {
+    const credential = { accounts: [{ name: "default" }, { name: "sub" }, { name: "sub2" }] };
+    const providers = await directProviders({ readStoredCredential: () => credential });
+    const anthropic = providers.find((provider) => provider.id === "anthropic");
+    const rows = anthropic.getModels();
+    const picker = anthropic.filterModels(rows, credential).map((row) => row.id);
+    for (const suffix of ["", "-sub", "-sub2"]) {
+      const current = `${base}-6${suffix}`;
+      const retired = `${base}-5${suffix}`;
+      assert.ok(picker.includes(current), current);
+      assert.ok(!picker.includes(retired), retired);
+      for (const id of [current, retired]) assert.equal(rows.filter((row) => row.id === id).length, 1, id);
+    }
+  });
+}
 
 test("Haiku 5.5 는 공식 5.5 스펙(1M/128K/2단 가격/adaptive thinking/effort low~max)을 싣는다", async () => {
   const sonnet55 = {
