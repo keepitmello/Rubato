@@ -1,5 +1,4 @@
-// One reply, several bubbles: where a reply's text breaks into the messages the person sees.
-// The app keeps the same rule (overlay/packages/shared/src/rubatoReplyBubbles.ts) with the same cases.
+// One reply, several bubbles: where a reply's text breaks into Telegram messages.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REPLY_BUBBLES_MAX, replyBubbleGapMs, replyBubbles } from '../home.mjs';

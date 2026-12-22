@@ -1191,11 +1191,11 @@ export function replyDisplayText({ text, voice_text, files } = {}) {
 // ── one reply, several bubbles ───────────────────────────────────────────────────────────
 // A reply reads like a messenger chat, not a letter (user, 2026-11-22: "카톡처럼 여러개로 끊어서"):
 // the companion calls reply once, and each paragraph — words between blank lines — reaches the
-// person as its own bubble, one after another, in the app and on Telegram. What only makes sense
+// person as its own bubble on Telegram. What only makes sense
 // whole stays whole: a fenced code block, a list whose items are spread over blank lines, a line
 // that leads into what follows (ends with ':'), a heading, an indented continuation, and the file
-// lines (filesMarkdown), which ride with the last words. The app keeps the same rule in
-// overlay/packages/shared/src/rubatoReplyBubbles.ts; change both together.
+// lines (filesMarkdown), which ride with the last words. The app groups structured and longer
+// replies more tightly in overlay/packages/shared/src/rubatoReplyBubbles.ts.
 
 /** At most this many bubbles; what is left joins the last one. */
 export const REPLY_BUBBLES_MAX = 8;

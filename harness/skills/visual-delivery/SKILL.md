@@ -33,6 +33,7 @@ Use responsive HTML for comparisons, architecture, before/after diffs, timelines
 - Use CSS Grid (`grid-template-columns: repeat(auto-fit, minmax(230px, 1fr))`) so desktop shows side-by-side comparison and mobile stacks cleanly.
 - Use user-controlled interactivity (chips, sliders, toggles, step buttons) whenever outcomes shift with an input or choice—prefer user-paced controls over auto-looping animation.
 - Self-contained only: inline all CSS and JS with zero external CDN or network requests; support light and dark cleanly (`:root { color-scheme: light dark; }` and `@media (prefers-color-scheme: dark)`).
+- In `present`, inherit the app's color scheme and use its CSS variables: `--bg`, `--paper`, `--ink`, `--muted`, `--line`, `--raised`, `--accent`, `--on-accent`, `--gap`, `--radius`, `--hit`. HTML controls only explore the visual. Put confirmed answers and HTTPS links in native `actions`.
 - For inline lead replies, open the fence with ```` ```html preview title="…" ```` (plain ```` ```html ```` renders as code) and keep to 1 key visual per reply (at most 2 when truly distinct).
 
 ### Tables & tone cells
@@ -49,7 +50,7 @@ Fold long evidence in `<details><summary>…</summary>…</details>` while keepi
 
 | Surface | Lead threads | Companions (Segno, etc.) |
 |---|---|---|
-| Short chat / status | Normal prose | `reply` bubble (1–2 lines, plain talk—never tables, raw IDs, or long HTML) |
+| Short chat / requested status | Normal prose | `reply` bubble (1–2 lines, plain talk—never tables, raw IDs, or long HTML) |
 | Dense visuals, comparisons, multi-part decisions | Inline `html preview`, `mermaid`, `svg`, or compact table | Open the situation first in a 1–2 line `reply` bubble, then deliver the free-form HTML in the companion overlay surface (`present` when available, else an attached HTML file via `reply`) so chat stays messenger-clean and the card never lands as a cold question |
 
 - **Register boundary (all languages):** Keep the companion's personal voice, intimacy, and casual register in chat bubbles (`reply`). Inside an opened presentation (`present`) and visual UI controls (headings, labels, option descriptions, buttons), use the active language's clean, neutral brief/UI register—concise noun phrases and scannable statements rather than persona chatter or casual imperative endings—keeping conversational tone only inside quoted outbound reply drafts when shown.
