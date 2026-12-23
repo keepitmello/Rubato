@@ -8,6 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PIECES, memoryPiecePath, writeSettings, writeState } from '../companion.mjs';
+import { RESTART_CONTINUE_TEXT } from '../answer-check.mjs';
+import { SYSTEM_ANCHOR } from '../../pi-runtime/features/session-link/message.mjs';
 import { REPLY_TOOL, SAY_TOOL, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { connectedDreamModels } from '../../../packages/model-core/src/dream-defaults.mjs';
 import { CADENCE_HOURS, DREAM_AT, MEMORY_GUARD, SEARCH_CASES, childArgs, guardResidentMemory, judgeSearchCase, weeklySearchCheck, commandExists, composeDreamPrompt, dreamDue, dreamPaths, FALLBACK_PATH, workEnv, exportTranscript, exportWorkNotes, planDream,
@@ -371,6 +373,40 @@ test('a dream that cannot finish moves no watermark and commits nothing; the nex
   assert.equal(state.blocks, undefined);
   assert.equal(state.lastAttemptDate, '2026-10-21', 'a failed night is not retried every minute');
   assert.equal(git(env.RUBATO_COMPANION_HOME, 'log', '--format=%s').trim().split('\n').length, 1, 'only the home\'s first commit');
+});
+
+test('a fallback starts from the original snapshot and cannot publish failed edits or side outputs', async (t) => {
+  const env = sandbox(t);
+  const original = write(env, 'memory/user.md', 'original');
+  const note = write(env, 'notes/held.md', 'still held');
+  const checks = write(env, 'dream/checks.json', '{"seen":[]}');
+  const failed = fakeDreamer({ code: 1, onRun({ home, env: child, plan }) {
+    writeFileSync(path.join(home, 'memory/user.md'), 'partial rewrite');
+    writeFileSync(path.join(home, 'memory/new.md'), 'partial addition');
+    rmSync(path.join(home, 'notes/held.md'));
+    writeFileSync(plan.checks.file, '{"seen":["unprocessed"]}');
+    for (const name of ['dictation-terms.jsonl', 'log.md', 'result.json']) writeFileSync(path.join(child.DREAM_OUT_DIR, name), '{}');
+    writeFileSync(original, 'concurrent live edit');
+  } });
+  let beforeRetry;
+  const retry = fakeDreamer({ result: { status: 'done', blocks: {}, changed: [] }, onRun({ home, env: child, plan }) {
+    beforeRetry = {
+      user: readFileSync(path.join(home, 'memory/user.md'), 'utf8'),
+      outputs: ['dictation-terms.jsonl', 'log.md', 'result.json'].filter(name => existsSync(path.join(child.DREAM_OUT_DIR, name))),
+      checks: readFileSync(plan.checks.file, 'utf8'),
+    };
+  } });
+  const record = await runCompanionDream({ env, launch, manual: true, defaultsDir, now: () => at(21, 4, 7), sessionFiles: () => [],
+    spawnChild: opts => (failed.calls.length ? retry : failed).spawnChild(opts) });
+  assert.deepEqual(record.attempts.map(a => a.ok), [false, true]);
+  assert.deepEqual(record.changed, []);
+  assert.equal(record.status, 'done');
+  assert.equal(record.commit, null);
+  assert.deepEqual(beforeRetry, { user: 'original', outputs: [], checks: '{"seen":[]}' });
+  assert.equal(readFileSync(original, 'utf8'), 'concurrent live edit');
+  assert.equal(readFileSync(note, 'utf8'), 'still held');
+  assert.equal(readFileSync(checks, 'utf8'), '{"seen":[]}');
+  assert.equal(existsSync(path.join(env.RUBATO_COMPANION_HOME, 'memory/new.md')), false);
 });
 
 test('a child that touches the persona changes only its copy, and the night is read again; its notes sweep comes home', async (t) => {
@@ -924,6 +960,47 @@ test('a reply the tool answered with an error, or never answered, is not heard a
   assert.match(out, /\[reply 안 감\] 못 간 말/);
   assert.match(out, /\[reply 확인 안 됨\] 모르는 말/);
   assert.doesNotMatch(out, /\[reply\] 못 간 말|\[reply\] 모르는 말/);
+});
+
+test('Dream follows the active branch through non-message entries, including for reply outcomes and dictation', t => {
+  const file = path.join(sandbox(t).HOME, 'branch.jsonl');
+  const row = (id, parentId, message) => ({ type: 'message', id, parentId, message });
+  writeFileSync(file, [
+    row('root', null, { timestamp: 1, role: 'user', content: 'before mark' }),
+    row('call', 'root', { timestamp: 3, role: 'assistant', content: [{ type: 'toolCall', id: 'r', name: REPLY_TOOL, arguments: { text: 'sent?' } }] }),
+    row('old', 'call', { timestamp: 4, role: 'toolResult', toolCallId: 'r', isError: false }),
+    row('gone', 'old', { timestamp: 5, role: 'user', content: 'rewound', rubatoAppText: true }),
+    { type: 'custom', id: 'fork', parentId: 'call' },
+    row('live', 'fork', { timestamp: 6, role: 'user', content: 'kept', rubatoAppText: true }),
+    row('later', 'live', { timestamp: 7, role: 'assistant', content: 'abandoned' }),
+    { type: 'custom', id: 'leaf', parentId: 'live' },
+  ].map(e => JSON.stringify(e)).join('\n'));
+  const tr = exportTranscript([file], 2);
+  assert.doesNotMatch(tr.markdown, /rewound|abandoned|before mark/);
+  assert.match(tr.markdown, /\[reply 확인 안 됨\] sent\?/);
+  assert.equal(tr.coveredThrough, 6);
+  assert.deepEqual(tr.typedRanges.map(([a, b]) => tr.markdown.slice(a, b)), ['kept']);
+});
+
+test('Dream exports only original app words, never restart, generated, system or provider text as dictation', t => {
+  const file = path.join(sandbox(t).HOME, 'origins.jsonl');
+  const turns = [
+    { content: 'restart', rubatoOrigin: 'restart', rubatoAppText: 'not human' },
+    { content: `legacy restart: ${RESTART_CONTINUE_TEXT}` },
+    { content: 'generated', rubatoAppText: null },
+    { content: 'runtime', rubatoOrigin: 'runtime' },
+    { content: 'direct client', rubatoOrigin: 'person', rubatoAppText: null },
+    { content: SYSTEM_ANCHOR },
+    { content: 'provider envelope', rubatoAppText: 'actual words' },
+    { content: 'old words\n\n<t3_context version="1">\nprovider context\n</t3_context>' },
+    { content: RESTART_CONTINUE_TEXT, rubatoOrigin: 'person', rubatoAppText: true },
+  ];
+  writeFileSync(file, turns.map((turn, i) => JSON.stringify({ type: 'message', message: { role: 'user', timestamp: i + 1, ...turn } })).join('\n'));
+  const tr = exportTranscript([file], 0);
+  assert.deepEqual(tr.typedRanges.map(([a, b]) => tr.markdown.slice(a, b)), ['actual words', 'old words', RESTART_CONTINUE_TEXT]);
+  assert.equal(tr.messages, 4);
+  assert.match(tr.markdown, /사용자\n\ndirect client/);
+  assert.doesNotMatch(tr.markdown, /restart|generated|runtime|<system>|provider/);
 });
 
 test("the user's words for dictation go to the shared user memory's inbox, once each", async () => {

@@ -27,14 +27,18 @@ import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
   realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cp, rm } from 'node:fs/promises';
 import { defaultDreamModels } from '../providers.mjs';
 import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveStandaloneNodeForChild } from '../../rubato-pi/src/select-node.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SESSION_MESSAGE_TYPE as SESSION_MESSAGE, SYSTEM_ANCHOR } from '../../pi-runtime/features/session-link/message.mjs';
+import { originOf, sourceText } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
+import { isRestartContinuation } from '../answer-check.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
 import { REPLY_TOOL, SAY_TOOL, accountHome, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
@@ -405,8 +409,6 @@ export function segnoSessionFiles(env = process.env) {
   return files.sort();
 }
 
-const SESSION_MESSAGE = 'rubato-session-message';
-
 /**
  * What Segno said to the user, as the dream hears it. Everything Segno writes in a turn is its own
  * monologue; the user hears only what it sends with `reply` or says aloud with `say` (home.mjs
@@ -475,13 +477,46 @@ function forEachJsonlLine(file, visit, chunkBytes = 512 * 1024) {
   } finally { closeSync(fd); }
 }
 
+// Walk from the last journal entry, not the last *message*. Keep links even across old,
+// filtered or custom entries, but never retain the full journal (often 250MB+).
+function activeBranch(file, project) {
+  const nodes = new Map();
+  const linear = [];
+  let leaf;
+  forEachJsonlLine(file, line => {
+    let entry;
+    try { entry = JSON.parse(line); } catch { return; }
+    if (!entry || entry.type === 'session') return;
+    const value = project(entry);
+    if (typeof entry.id === 'string') {
+      nodes.set(entry.id, { parentId: entry.parentId, value });
+      if (entry.parentId !== undefined) leaf = entry.id;
+    }
+    if (leaf === undefined && value) linear.push(value);
+  });
+  if (leaf === undefined) return linear; // Legacy journals without parent links.
+  const branch = [];
+  while (nodes.has(leaf)) {
+    const { parentId, value } = nodes.get(leaf);
+    nodes.delete(leaf); // A corrupt cycle must not hang the export.
+    if (value) branch.push(value);
+    leaf = parentId;
+  }
+  return branch.reverse();
+}
+
 /** Keeps only the fields `describe()` reads so retained candidates stay tiny even on 250MB+ journals. */
 function slimTranscriptEntry(entry) {
   if (entry?.type === 'message') {
     const role = entry.message?.role;
     if (role === 'user') {
-      const text = textOf(entry.message?.content);
-      return text ? { type: 'message', message: { role: 'user', content: text, rubatoOrigin: entry.message.rubatoOrigin } } : undefined;
+      const { rubatoOrigin, rubatoAppText } = entry.message;
+      const legacy = rubatoOrigin === undefined && rubatoAppText === undefined;
+      if ((!legacy && originOf(entry, { companion: true }) !== 'human') || isRestartContinuation(entry.message)) return;
+      const text = sourceText(entry).trim();
+      if (!text || text === SYSTEM_ANCHOR) return;
+      // Direct clients explicitly mark a person but have no original app input to verify.
+      return { type: 'message', message: { role, content: text, direct: rubatoAppText === null } };
     }
     if (role === 'assistant') {
       const content = entry.message?.content;
@@ -506,22 +541,20 @@ export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDG
   const items = [];
   for (const file of files) {
     // How each tool call ended (its toolResult), so a reply that failed is not heard as said.
-    const outcomes = new Map();
-    const candidates = [];
-    forEachJsonlLine(file, (line) => {
-      let entry;
-      try { entry = JSON.parse(line); } catch { return; }
+    const branch = activeBranch(file, entry => {
       const message = entry?.message;
       if (entry?.type === 'message' && message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
-        outcomes.set(message.toolCallId, { isError: message.isError === true });
-        return;
+        return { toolCallId: message.toolCallId, isError: message.isError === true };
       }
       const at = typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry?.timestamp ?? '');
       if (!Number.isFinite(at) || at <= sinceMs) return;
       const slim = slimTranscriptEntry(entry);
-      if (slim) candidates.push({ at, entry: slim });
+      if (slim) return { at, entry: slim };
     });
-    for (const { at, entry } of candidates) {
+    const outcomes = new Map();
+    for (const row of branch) if (row.toolCallId !== undefined) outcomes.set(row.toolCallId, row);
+    for (const { at, entry } of branch) {
+      if (!entry) continue;
       const item = describe(entry, outcomes);
       if (item) items.push({ at, ...item });
     }
@@ -559,7 +592,7 @@ function describe(entry, outcomes) {
     const text = role === 'assistant' ? [textOf(entry.message?.content), sentOf(entry.message?.content, outcomes)].filter(Boolean).join('\n\n')
       : textOf(entry.message?.content);
     if (!text) return undefined;
-    if (role === 'user') return { who: '사용자 (앱)', text, user: !entry.message.rubatoOrigin || entry.message.rubatoOrigin === 'person' };
+    if (role === 'user') return entry.message.direct ? { who: '사용자', text } : { who: '사용자 (앱)', text, user: true };
     if (role === 'assistant') return { who: '나', text };
     return undefined;
   }
@@ -569,7 +602,8 @@ function describe(entry, outcomes) {
   if (details.kind === 'wake') return { mark: `Rubato 시계가 깨움 (${details.what ?? 'wake'})` };
   if (details.kind === 'channel') {
     const from = details.from ?? {};
-    return { who: from.isUser ? `사용자 (${from.channel ?? '메신저'})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text, user: from.isUser === true };
+    const user = originOf(entry, { companion: true }) === 'messenger';
+    return { who: user ? `사용자 (${from.channel})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text, user: user && typeof details.text === 'string' };
   }
   if (!text) return undefined;
   const from = details.from?.title ?? details.from?.sessionId ?? '다른 대화';
@@ -707,6 +741,7 @@ export function snapshot(root, env = process.env) {
 
 /** Writes `files` (a snapshot) under `root`. */
 export function materialize(root, files) {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
   for (const [rel, bytes] of files) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true, mode: 0o700 });
     writeFileSync(path.join(root, rel), bytes, { mode: 0o600 });
@@ -1076,7 +1111,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // The seen-mail ledger is the run's copy; it comes home only with the held list it feeds (Roo
     // writes both in one run), so a dream that fails or cannot bring held.md home sees the mail again.
     const checksFile = path.join(runDir, 'checks.json');
-    if (existsSync(paths.checks)) writeFileSync(checksFile, readFileSync(paths.checks), { mode: 0o600 });
+    const initialChecks = existsSync(paths.checks) ? readFileSync(paths.checks) : undefined;
     plan.checks = { mail: commandExists('himalaya', env), calendar: commandExists('khal', env), file: checksFile };
     plan.workNotes = exported.workNotes;
     plan.layout = Object.fromEntries(['resident', 'held', 'status', 'diary', 'memory'].map(key =>
@@ -1116,6 +1151,16 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const attempts = [];
     let ok = false;
     for (const [index, rung] of models.entries()) {
+      // bringHome diffs the entire workbench, not result.changed. Never inherit a failed
+      // attempt's edits, deletions, ledger or side outputs. Live edits still merge against base.
+      if (index > 0) {
+        await rm(workHome, { recursive: true, force: true });
+        await cp(baseDir, workHome, { recursive: true });
+        await rm(outDir, { recursive: true, force: true });
+        mkdirSync(outDir, { mode: 0o700 });
+        rmSync(checksFile, { force: true });
+      }
+      if (initialChecks) writeFileSync(checksFile, initialChecks, { mode: 0o600 });
       const logPath = path.join(runDir, `child-${index + 1}.log`);
       let exit;
       if (isAgyModelId(rung.model)) {
@@ -1143,7 +1188,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
         }
         exit = await spawnChild({
           command: resolvedLaunch.command,
-          args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, 'session'), rung, launchModel }),
+          args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, `session-${index + 1}`), rung, launchModel }),
           cwd: workHome,
           env: workEnv(childEnv(env), { ...resolvedLaunch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
           logPath, timeoutMs,
@@ -1155,8 +1200,6 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
         ? 'child exited 0 without writing out/result.json'
         : (exit.error || lastLine(logPath, exit.code, reported));
       attempts.push({ model: rung.model, ok: false, error: errorText });
-      // A rung that died part way may have written files; the next rung starts from them, as a
-      // second Roo dream would. Only result.json is cleared, so a stale one is not read as this rung's.
       rmSync(path.join(outDir, 'result.json'), { force: true });
     }
     if (!ok) {
@@ -1360,22 +1403,12 @@ export function exportWorkNotes(env, target, files = segnoSessionFiles(env)) {
   const { sessionId } = readState(env);
   const file = files.find((candidate) => { try { return JSON.parse(firstLine(candidate))?.id === sessionId; } catch { return false; } });
   if (!file) return undefined;
-  const byId = new Map();
-  let leaf;
-  forEachJsonlLine(file, (line) => {
-    let entry;
-    try { entry = JSON.parse(line); } catch { return; }
-    if (typeof entry?.id !== 'string' || entry.type === 'session') return;
-    const node = entry.type === 'custom' && entry.customType === NOTE_ENTRY
-      ? { parentId: entry.parentId, isNote: true, name: entry.data?.path, text: entry.data?.text }
-      : { parentId: entry.parentId };
-    byId.set(entry.id, node);
-    leaf = node;
+  const branch = activeBranch(file, entry => {
+    if (entry.type === 'custom' && entry.customType === NOTE_ENTRY) return { name: entry.data?.path, text: entry.data?.text };
   });
   const notes = new Map();
-  for (let node = leaf; node; node = byId.get(node.parentId)) {
-    if (!node.isNote) continue;
-    if (typeof node.name === 'string' && typeof node.text === 'string' && !notes.has(node.name)) notes.set(node.name, node.text);
+  for (const { name, text } of branch) {
+    if (typeof name === 'string' && typeof text === 'string') notes.set(name, text);
   }
   const kept = [...notes].filter(([, text]) => text.trim()).sort(([a], [b]) => a.localeCompare(b));
   if (!kept.length) return undefined;

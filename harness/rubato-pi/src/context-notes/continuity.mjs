@@ -60,7 +60,7 @@ function laneOf(entry) {
   if (entry.type === "message" && entry.message.role === "user") return "app";
 }
 
-function sourceText(entry) {
+export function sourceText(entry) {
   if (entry.type === "custom_message") return typeof entry.details?.text === "string" ? entry.details.text : visibleText(entry);
   const m = entry.message;
   if (typeof m.rubatoAppText === "string") return m.rubatoAppText;
