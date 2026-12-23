@@ -58,13 +58,14 @@ const skills = {
     const { loadSkillEntries } = await import("../../rubato-pi/src/skills-section.mjs");
     const user = dirname(home);
     const root = fileURLToPath(new URL("../../", import.meta.url));
+    const { settlementRow } = await import("../../companion/presentations.mjs");
     const entries = loadSkillEntries([
       { dir: join(user, ".agents", "skills"), source: "agents" },
       { dir: join(env.RUBATO_PI_CODING_AGENT_DIR || env.PI_CODING_AGENT_DIR || join(user, ".rubato-pi", "agent"), "skills"), source: "pi" },
       { dir: join(root, "skills"), source: "bundled" },
       { dir: join(root, "companion", "skills"), source: "companion" },
       { dir: join(root, "companion", "product-skills"), source: "companion-product" },
-    ], { env });
+    ], { env, filter: skill => skill.name !== "companion-first-week" || (env.RUBATO_PI_ROLE === "companion" && Boolean(settlementRow(env))) });
     const choices = { name: entries.map(entry => entry.name) };
     if (name === undefined) return { values: entries, choices };
     // Never construct paths from a caller's name.

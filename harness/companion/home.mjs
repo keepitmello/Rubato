@@ -338,7 +338,7 @@ export async function deliverReply({ branch = [], card = false, text, env = proc
       throw new Error('Own Time delivery paused. Keep the idea for the morning in notes/for-morning.md.');
     if (!paired && topic && rows.some(row => sameTopic(row.topic, topic)))
       throw new Error('This topic already reached the user in the past 14 days.');
-    const result = await send();
+    const result = await send({ ownTime: true });
     if (paired) delete last.intro;
     else rows.push({ at, topic, ...(!card && turn.wakeId && { intro: turn.wakeId }) });
     writeFileAtomic(proactiveHistory, JSON.stringify(rows) + '\n', env);

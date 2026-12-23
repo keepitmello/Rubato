@@ -7,6 +7,7 @@ import { skillsSection, SKILL_DIRS } from "./skills-section.mjs";
 import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
+import { settlementRow } from "../../companion/presentations.mjs";
 import { usesProductTexts } from "../../companion/registry.mjs";
 
 // The companion's closing piece goes to the very end of the system prompt (companion.mjs codaLast).
@@ -508,7 +509,11 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
         .map(dir => ({ dir, source: 'personal-companion' }));
       const product = usesProductTexts(env) ? COMPANION_PRODUCT_SKILL_DIRS : [];
       const filter = (skill, source) => COMPANION_OWN_SKILL_SOURCES.has(source) || !COMPANION_EXCLUDED_SHARED_SKILLS.has(skill.name);
-      parts.push(takeListing(() => listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env })));
+      // The ordinary catalog stays pinned for cache stability. Only this entry
+      // has a shorter lifetime than the session (including resumed ACP turns).
+      const listing = takeListing(() => listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env }));
+      parts.push(listing.includes('"companion-first-week"') && !settlementRow(env)
+        ? listing.replace(/^\["companion-first-week",.*\n/gm, "") : listing);
     } else {
       parts.push(takeListing(() => listSkills(hooks.skillDirs, { env })));
     }

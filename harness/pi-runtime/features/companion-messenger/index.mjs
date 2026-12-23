@@ -150,14 +150,14 @@ function registerSettingsTool(pi, sessionLink, telegram) {
       "action \"propose\" puts a rewrite of part of one of your prompt pieces (or a picture you drew for yourself) in front of the user as a card; " +
       "it is saved only when they press Apply. action \"summary\" writes your two profile cards. action \"onboarding\" records your first meeting. " +
       "action \"icon\" draws your sidebar icon from your picture as a line drawing; it takes no other field. " +
-      "Only the user can change a setting or settle the first meeting: a change from a turn opened by anyone or anything else is refused." +
+      "Only a user turn permits settings changes or onboarding. Action \"settlement\" updates first-week bookkeeping on any turn." +
       (telegram ? " The bot token and the Fish Audio key are set here too (botToken, fishKey)." : ""),
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["action"],
       properties: {
-        action: { type: "string", enum: ["show", "change", "propose", "summary", "onboarding", "icon"] },
+        action: { type: "string", enum: ["show", "change", "propose", "summary", "onboarding", "settlement", "icon"] },
         piece: { type: "string", description: "With show: the id of one prompt piece whose text to read." },
         change: {
           type: "object",
@@ -177,6 +177,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
           type: "object",
           description: "With summary: { who?: { line?, nature?, speech?, bond? }, me?: { work?, now?, talk?, trust? } }, each a short line in the user's language.",
         },
+        settlement: { type: "object", description: "First-week bookkeeping only, on any turn. Partial fields from companion-first-week; graduate: true to finish." },
         onboarding: {
           type: "object",
           description: "Rename the built-in companion with onboarding: { set: { name } }. First meeting: { set?: { name?, callsUser?, work?, relationship?, look?, speech?, closeness? }, defer?: [keys], finish?: true }.",
@@ -190,7 +191,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
         return { content: [text(JSON.stringify(drawn, null, 2))], details: drawn };
       }
       const answer = await sessionLink.companionSettings({ sessionId, action: params.action, piece: params.piece, change: params.change,
-        proposal: params.proposal, summary: params.summary, onboarding: params.onboarding });
+        proposal: params.proposal, summary: params.summary, onboarding: params.onboarding, settlement: params.settlement });
       return { content: [text(JSON.stringify(answer, null, 2))], details: answer };
     },
   });

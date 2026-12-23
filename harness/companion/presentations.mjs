@@ -2,7 +2,8 @@
 // The compact timeline never reads an HTML body. Read cursors and deliveries live
 // here too, not in the control tower's read/modify/write state.json.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { updateSettlement } from './settlement.mjs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { companionHomeFor, landsInside } from './home.mjs';
@@ -39,6 +40,23 @@ function room(env, work) {
   } finally { db.close(); } // Rolls back a failed change. No lock held during delivery.
 }
 
+const builtIn = env => (env.RUBATO_COMPANION_ID || 'segno') === 'segno';
+
+// Called before creating the first session or seeding any files. Absence of a
+// settlement row in a previously used home means graduated, never a migration.
+export function activateSettlement(env, rows, at = Date.now()) {
+  if (!builtIn(env) || rows.some(row => row.companion && (row.companionId ?? 'segno') === 'segno')) return;
+  const home = companionHomeFor(env);
+  if (existsSync(home) && readdirSync(home).some(name => !['settings.json', '.DS_Store'].includes(name))) return;
+  return room(env, db => updateSettlement(db, { event: 'activate', at }));
+}
+
+export function settlementRow(env, options) {
+  if (!builtIn(env) || !existsSync(path.join(companionHomeFor(env), 'room.sqlite'))) return;
+  const row = room(env, db => updateSettlement(db, options));
+  if (row && (!row.state.graduatedAt || options?.event === 'patch')) return row;
+}
+
 function presence(db) {
   const { lastReadAt, lastUserMessageAt } = db.prepare('SELECT * FROM presence').get();
   const { unreadCount, latest } = db.prepare('SELECT count(*) AS unreadCount, max(at) AS latest FROM unread').get();
@@ -66,7 +84,11 @@ export function markRead(at, env = process.env) {
 }
 
 export function recordUserMessage(env = process.env, at) {
-  return room(env, db => advance(db, 'lastUserMessageAt', at ?? presence(db).asOf));
+  return room(env, db => {
+    const result = advance(db, 'lastUserMessageAt', at ?? presence(db).asOf);
+    if (builtIn(env)) updateSettlement(db, { event: 'user', at: result.lastUserMessageAt });
+    return result;
+  });
 }
 
 function delivered(db, id, previous = 0) {
@@ -76,8 +98,12 @@ function delivered(db, id, previous = 0) {
   return at;
 }
 
-export function recordDelivery(env = process.env) {
-  return room(env, db => delivered(db, `reply:${randomUUID()}`));
+export function recordDelivery(env = process.env, { tip = false } = {}) {
+  return room(env, db => {
+    const at = delivered(db, `reply:${randomUUID()}`);
+    if (builtIn(env)) updateSettlement(db, { event: tip ? 'tip' : 'reply', at });
+    return at;
+  });
 }
 
 function line(value, name, limit) {

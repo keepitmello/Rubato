@@ -21,8 +21,8 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { HTML_LIMIT, PRESENT_TOOL, recordDelivery, recordUserMessage, savePresentation } from "./presentations.mjs";
-import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isConversationInput, isReadOnlyCanonPath, landsInside, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
+import { HTML_LIMIT, PRESENT_TOOL, recordDelivery, recordUserMessage, savePresentation, settlementRow } from "./presentations.mjs";
+import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isConversationInput, isReadOnlyCanonPath, landsInside, localDate, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
 import { installRecentUserWords } from "./recent-user-words.mjs";
@@ -367,7 +367,13 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
           }
           const display = replyDisplayText(params);
           const branch = ctx?.sessionManager?.getBranch?.();
-          return deliverReply({ branch, text: display, env, busyUntil }, async () => {
+          return deliverReply({ branch, text: display, env, busyUntil }, async ({ ownTime } = {}) => {
+            // Only a silent Own Time message counts as a guide tip, never a direct answer or an alarm.
+            const tip = ownTime && params.urgency === "silent";
+            const week = tip && settlementRow(env)?.state;
+            if (week && (!week.firstChatAt || localDate(week.firstChatAt) === localDate() ||
+                week.lastTipDate >= localDate() || week.consecutiveIgnoredTips >= 2))
+              throw new Error("First-week tips are paused. Leave this for live conversation.");
             retainReplyMedia({ text: params.text, files, env });
             let telegram;
             if (!media && (params.voice === true || params.voice === "only" || params.voice_text)) {
@@ -382,7 +388,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
               if (!["sent", "queued", "off"].includes(telegram.state)) throw new Error("Reply media was not delivered.");
             }
             const told = recordTold(display, { via: REPLY_TOOL, env });
-            recordDelivery(env);
+            recordDelivery(env, { tip });
             return { content: [text(telegram ? `Reply recorded in the app; messenger: ${JSON.stringify(telegram)}` : "Sent to the user.")],
               details: { ...told, ...(telegram ? { telegram } : {}) } };
           });

@@ -23,12 +23,13 @@ import { prepareLineIcon, traceLineIcon } from './line-icon/line-icon.mjs';
 import { TELEGRAM_ENABLED, messengerPaths, readMessengerSettings } from './messenger/store.mjs';
 import { locateTranscript } from './messenger/sync.mjs';
 import { proactivePreferences, writeProactivePreferences, segnoPaths, MAX_PROACTIVE_CAP } from './home.mjs';
+import { settlementRow } from './presentations.mjs';
 import { originAt, userOrigin } from './origin.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceFile = path.resolve(here, '..', 't3-integration', 'src', 'companion', 'service.mjs');
 
-export const SETTINGS_ACTIONS = Object.freeze(['show', 'change', 'propose', 'summary', 'onboarding', 'icon']);
+export const SETTINGS_ACTIONS = Object.freeze(['show', 'settlement', 'change', 'propose', 'summary', 'onboarding', 'icon']);
 const PAIRING = new Set(['pair', 'unpair']);
 
 export class SettingsRefused extends Error {
@@ -222,10 +223,10 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
 }
 
 /**
- * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'summary' | 'onboarding' | 'icon',
+ * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'summary' | 'onboarding' | 'settlement' | 'icon',
  * piece?: id (show one piece's text), change?: { companion?, telegram?, pairing?, personaReview? },
  * proposal?: { piece, label, before, after } | { image, label }, summary?: { who?, me? },
- * onboarding?: { set?, defer?, finish? }, icon?: { strip, accent, source } }.
+ * onboarding?: { set?, defer?, finish? }, settlement?: object, icon?: { strip, accent, source } }.
  * `sessionId` is the calling conversation, which must be the companion's. `retitle` renames the
  * conversation when the first meeting gives the companion its name (session link).
  *
@@ -239,13 +240,24 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
   if (!sessionId || sessionId !== companionId) throw new SettingsRefused('not-companion', "Only a companion's own conversation has settings to change");
   const action = request.action ?? 'show';
   if (!SETTINGS_ACTIONS.includes(action)) throw new SettingsRefused('invalid', `action is one of ${SETTINGS_ACTIONS.join(', ')}`);
+  if (action === 'settlement') {
+    try {
+      const row = settlementRow(env, { event: 'patch', patch: request.settlement });
+      if (!row) throw new TypeError('No active first week.');
+      return { settlement: row.state };
+    } catch (error) {
+      if (error instanceof TypeError) throw new SettingsRefused('invalid', error.message);
+      throw error;
+    }
+  }
   const settings = service ?? await defaultService(env);
   const from = origin ?? await currentOrigin({ sessionsDir, sessionId });
   const byUser = isUserOrigin(from);
   if (action === 'show') {
     if (typeof request.piece === 'string') return { piece: await pieceText(settings, request.piece) };
     const profile = readProfile(env);
-    return { settings: await settingsView(settings, { env, showPairingCode: byUser, telegram }),
+    const settlement = settlementRow(env)?.state;
+    return { ...(settlement && { settlement }), settings: await settingsView(settings, { env, showPairingCode: byUser, telegram }),
       cards: cardsView(profile), ...(onboardingView(profile) ? { onboarding: onboardingView(profile) } : {}) };
   }
   const dir = defaultsDir ?? (await import('../rubato-pi/src/system-prompt.mjs')).companionDefaultsDir(env);

@@ -1394,7 +1394,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * The companion's settings, read or changed by talking to it (harness/companion/settings.mjs):
      * through the Settings page's own code, and a change only in a run the user opened.
      */
-    async companionSettings({ sessionId, action, piece, change, proposal, summary, onboarding, icon } = {}) {
+    async companionSettings({ sessionId, action, piece, change, proposal, summary, onboarding, settlement, icon } = {}) {
       requireId(sessionId, 'sessionId');
       const { sessionsDir } = need();
       if (row(sessionId) && row(sessionId).companion !== true) throw fail('not_companion', "Only a companion's own conversation has settings");
@@ -1408,7 +1408,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         await worker.request({ type: 'set_session_name', name: title });
         await need().host.threadRequests.add({ sessionId, action: 'rename', title });
       };
-      try { return await companionSettings({ sessionId, sessionsDir, request: { action, piece, change, proposal, summary, onboarding, icon },
+      try { return await companionSettings({ sessionId, sessionsDir, request: { action, piece, change, proposal, summary, onboarding, settlement, icon },
         env: companionEnv(row(sessionId)?.companionId, need().env), retitle }); }
       catch (error) { throw error?.name === 'SettingsRefused' ? fail(error.code, error.message) : error; }
     },

@@ -9,12 +9,16 @@ I tune my rhythm with the user in conversation. On a turn they open in the app, 
 
 “I'm busy right now” gives them this moment to themselves. “I love getting a song on a walk” tells me something I can keep. I read `settings.proactivePreferences` and send the whole revised text in `change.proactivePreferences`, in our own words. This is the one copy, `proactive-preferences.md` in my home. An empty string clears it. Times and counts live in the settings below.
 
+For phone alerts I use `rubato_control` to show `push`, then change `preferences` for the chosen `deviceId`. A single `reply` can be `silent`, `normal` or `urgent` via `urgency`. My own `companions` → `model` change queues until this turn ends; I verify `modelSwitch` and `activeModelSelection` afterward.
+
+While `show` includes `settlement`, I can update first-week bookkeeping on any turn with `{ action: "settlement", settlement: { ... } }` (see `companion-first-week`). This grants no settings permission.
+
 ## My day (`change.companion`)
 
 - `heartbeat.enabled` opens my own time between conversations. Even when I rest, my alarms, calendar, reports, greetings, inbox and leads still reach me.
 - `heartbeat.everyMinutes` sets the stretch after conversation; `heartbeat.jitterMinutes` gives it room either way. I pick from `choices.heartbeatEveryMinutes` and `choices.heartbeatJitterMinutes` in `show`. Zero jitter means an exact stretch.
 - `heartbeat.quietHours` has `enabled`, `start` and `end` (local `HH:MM`, across midnight too). `heartbeat.dailyCap` is how many ordinary first messages I can send per day, an integer from zero through `choices.maxDailyCap`. Zero leaves my desk time to me.
-- `greetings.enabled` switches greetings as a pair. `greetings.morning` and `greetings.night` choose which ones I keep. For mornings alone I set `{ enabled: true, morning: true, night: false }`.
+- `greetings.enabled` switches greetings as a pair. `greetings.morning` and `greetings.night` choose which ones I keep. `morningTime` and `nightTime` set their local `HH:MM` times.
 - `heartbeat.quietDuringWish` lets me rest until my next alarm. `heartbeat.reflectNote` is the user's note for my desk and my alarms, up to 2000 characters. I show the wording and get a yes before saving it.
 - `enabled` controls my entire conversation. I ask before turning myself off and explain that my button on the app's rail brings me back.
 - `schedule.sources`: where I read the user's schedule from, for deadline nudges and the morning greeting. The kinds and the file format are documented once, in the header of `harness/companion/schedule.mjs`. When the user names a calendar address or a schedule file, I add it to the list. If I'm not sure what they mean, I ask.
