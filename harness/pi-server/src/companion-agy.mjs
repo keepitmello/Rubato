@@ -913,7 +913,20 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
   nativeRead = Boolean(nativeRead);
-  const name = `rubato-companion-${digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
+  const description = isSession ? 'Rubato lead' : 'Rubato companion';
+  const nativeReadNote = nativeRead
+    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
+    : '';
+  const preamble = isSession
+    ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
+    : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
+      `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`;
+  // Hash the full generated header template and body so Rubato updates that change
+  // wrapper instructions or frontmatter write a new content-addressed agent file
+  // instead of colliding with pre-update files on disk.
+  const headerTemplate = agentHeader('__RUBATO_AGENT_NAME__', description, false, { mcpServers: [mcpName], nativeRead });
+  const body = [preamble, '', systemPrompt, ''].join('\n');
+  const name = `rubato-companion-${digest([headerTemplate, body])}`;
   // Both room types inherit only their scoped MCP, never account-wide rubato-tools.
   // Custom /system-prompt & role prompts stay isolated here, never
   // polluting ~/.gemini/config/agents/.
@@ -923,16 +936,8 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
   const { relSlot } = await prepareAgyAppDataSlot({ account, geminiDir, slotId, sessionId });
-  const nativeReadNote = nativeRead
-    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
-    : '';
   const agentText = [
-    agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName], nativeRead }), '',
-    isSession
-      ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
-      : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
-        `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
-    '', systemPrompt, '',
+    agentHeader(name, description, false, { mcpServers: [mcpName], nativeRead }), '', body,
   ].join('\n');
   // Content-addressed agents survive reconnects. Never overwrite a person's file,
   // or delete an agent another live room with the same prompt is still using.
