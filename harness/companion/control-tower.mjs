@@ -175,9 +175,9 @@ export function greetingText(slot, defaultsDir, env = process.env) {
   const personal = auxiliaryPrompt(env, `greet-${slot}`);
   if (personal !== undefined) return personal;
   if (!usesProductTexts(env))
-    return slot === 'night' ? '밤 안부 시간이야. 내 일기 스킬을 열고 오늘을 남긴 뒤 내 말로 reply를 보내.' : '아침 안부 시간이야. 내 기록과 챙길 것을 둘러보고 내 말로 reply를 보내.';
+    return slot === 'night' ? '밤 안부 시간이야. 내 말로 reply를 보내. 남기고 싶은 순간이 있으면 일기에 써도 돼.' : '아침 안부 시간이야. 내 기록과 챙길 것을 둘러보고 내 말로 reply를 보내.';
   try { return readFileSync(path.join(defaultsDir, GREETINGS[slot].file), 'utf8').trim(); }
-  catch { return slot === 'night' ? '밤 안부 시간이야. 오늘 일기를 먼저 쓰고, 그 온도로 사용자한테 톡을 보내.' : '아침 안부 시간이야. 둘러보고, 사용자한테 아침 톡을 보내.'; }
+  catch { return slot === 'night' ? '밤 안부 시간이야. 사용자한테 톡을 보내. 남기고 싶은 순간이 있으면 일기에 써도 돼.' : '아침 안부 시간이야. 둘러보고, 사용자한테 아침 톡을 보내.'; }
 }
 
 /** A local-day window follows its configured start. Catch-up never spills into the next date. */

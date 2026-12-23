@@ -125,15 +125,18 @@ export function splitLargeSection(content) {
   return chunks;
 }
 
-/** 메타 기록(기억에 대한 기억) 표시. 정본은 `[메타]` 표식과 `<root>/memory/meta-overrides.json`. */
+/** A companion searches from memory/ itself. Also honor older nested and home-root files. */
 export function loadMetaOverrides(memoryRoot) {
-  try {
-    const entries = JSON.parse(readFileSync(path.join(memoryRoot, 'memory', 'meta-overrides.json'), 'utf8'));
-    if (!Array.isArray(entries)) return new Set();
-    return new Set(entries.filter((e) => e && typeof e === 'object').map((e) => `${String(e.rel_path ?? '')}\u0000${String(e.section ?? '')}`));
-  } catch {
-    return new Set();
+  const overrides = new Set();
+  for (const dir of [memoryRoot, path.join(memoryRoot, 'memory')]) {
+    let entries;
+    try { entries = JSON.parse(readFileSync(path.join(dir, 'meta-overrides.json'), 'utf8')); } catch { continue; }
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (typeof e?.rel_path === 'string' && typeof e.section === 'string') overrides.add(`${e.rel_path}\u0000${e.section}`);
+    }
   }
+  return overrides;
 }
 
 export function metaFlag(rel, section, overrides) {

@@ -43,7 +43,7 @@ export function canonicalPages(env) {
       const name = entry.name;
       const file = path.join(dir, name);
       if (name.startsWith('.') || /[\u0000-\u001f<>\\]/.test(name)) continue;
-      if (entry.isDirectory() && (!root || ['areas', 'work'].includes(name))) { walk(file); continue; }
+      if (root && entry.isDirectory() && ['areas', 'work'].includes(name)) { walk(file); continue; }
       if (!entry.isFile() || !name.endsWith('.md') || file === resident || file === status ||
           (root && /^(?:\d{4}-\d\d-\d\d|to-ask|status|MEMORY|현황)\.md$/i.test(name))) continue;
       try {
@@ -66,17 +66,26 @@ export function canonicalPages(env) {
 export function canonicalDirectory(env) {
   const pages = canonicalPages(env).slice(0, AREA_LIMIT);
   if (!pages.length) return '';
-  const lines = ['## Canonical Directory', 'Open the matching page for lived judgment, exceptions and sources.'];
-  let remaining = DIRECTORY_CHARS - length(lines.join('\n'));
+  const lines = ['## Canonical Directory', 'Open a page for their judgment and exceptions.'];
+  const remaining = DIRECTORY_CHARS - length(lines.join('\n'));
   const entries = pages.filter(page => length(page.path) < 160);
   while (entries.length && entries.reduce((n, p) => n + length(p.path) + 12, 0) > remaining) entries.pop();
-  const labels = remaining - entries.reduce((n, p) => n + length(p.path) + 3, 0);
-  let spare = labels;
+  let spare = remaining - entries.reduce((n, p) => n + length(p.path) + 3, 0);
+  // Settle short descriptions first. All unfilled rows share the rest evenly,
+  // with the spare characters going to the highest-ranked rows.
+  const widths = entries.map(page => Math.min(110, length(page.label)));
+  let unfilled = entries.length;
+  for (const width of widths.toSorted((a, b) => a - b)) {
+    if (width > Math.floor(spare / unfilled)) break;
+    spare -= width;
+    unfilled--;
+  }
+  const share = unfilled ? Math.floor(spare / unfilled) : 110;
+  let extra = unfilled ? spare % unfilled : 0;
   for (const [i, page] of entries.entries()) {
-    const room = Math.min(110, Math.floor(spare / (entries.length - i)));
+    const room = widths[i] <= share ? widths[i] : share + (extra-- > 0 ? 1 : 0);
     const label = length(page.label) <= room ? page.label : [...page.label].slice(0, room - 1).join('') + '…';
     lines.push(`${page.path}: ${label}`);
-    spare -= length(label);
   }
   return entries.length ? lines.join('\n') : '';
 }

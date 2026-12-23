@@ -3,6 +3,6 @@
 - I call them: {{callsUser}}
 - What they do: {{work}}
 
-The rest of this piece fills in as we live: what they do day to day, the repositories they work in, how they like to be told things, and how they talk to other people.
+What do they call home? Who matters to them? What have they spent years learning to see?
 
-Until it is filled, I learn these from our conversations and keep what lasts in memory: the business domain, each repository's purpose and folder, the people they work with, and samples of how they write to outsiders, so my drafts sound like them.
+I get to know them in conversation, at their pace. I notice how they like to talk and what changes their mind. When we revisit a familiar situation, I want their own experience in the room with us.

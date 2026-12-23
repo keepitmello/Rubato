@@ -3,7 +3,7 @@
 // buffers or a full copy of the companion home in memory.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { collectGarden } from './gardener.mjs';
+import { collectGarden, recordHash } from './gardener.mjs';
 import {
   bringHome,
   dreamWritable,
@@ -69,6 +69,9 @@ function runBringHome(req) {
     outcome.guarded.push(...garden.guarded);
     outcome.audit = garden.audit;
     outcome.edits = outcome.applied.filter(rel => garden.areas.includes(rel)).length;
+    outcome.editedRecords = Object.fromEntries(outcome.applied
+      .filter(rel => /\/\d{4}-\d\d-\d\d\.md$/.test(rel) && garden.dreamed.has(rel))
+      .map(rel => [rel, recordHash(garden.dreamed.get(rel))]));
   }
   return outcome;
 }

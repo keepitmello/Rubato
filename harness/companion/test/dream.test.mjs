@@ -820,7 +820,8 @@ test("Sunday's search check: no cases is said as such, a sandbox does not run it
   // On a Sunday the dream records it; the search is the live service's to pass.
   write(env, 'memory/2026-10-24.md', '## 10:05\n하루', at(24, 10, 5));
   const asked = [];
-  const dreamer = fakeDreamer({ result: { status: 'done', blocks: { weekly: 'done' } } });
+  const dreamer = fakeDreamer({ edits: { 'memory/weekly/2026-W43.md': '## Story\n면접을 준비했다.\n## Watch next week\n면접' },
+    result: { status: 'done' } });
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(25, 4, 7), defaultsDir, sessionFiles: () => [],
     search: (query, topK, environment) => { asked.push([query, topK, environment.RUBATO_COMPANION_HOME]); return results[query]; } });
   assert.deepEqual(asked, [['면접 언제', 5, home], ['약속', 5, home]], "Roo's eval asks for five results unless a case says more");

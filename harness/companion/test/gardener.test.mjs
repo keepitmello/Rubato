@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRolePromptExtension, COMPANION_ROLE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 import { createCompanionAgyProvider, FRESH_COMPANION_WINDOW_SOURCE } from '../../pi-server/src/companion-agy.mjs';
-import { SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
-import { AREA_LIMIT, DIRECTORY_CHARS, canonicalDirectory } from '../canonicals.mjs';
-import { refreshLiveStatus } from '../control-tower.mjs';
-import { REPLY_TOOL, localDate } from '../home.mjs';
+import { NOTE_ENTRY, SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
+import { loadMetaOverrides, metaFlag } from '../../msearch/src/chunk.mjs';
+import { AREA_LIMIT, DIRECTORY_CHARS, canonicalDirectory, canonicalPages } from '../canonicals.mjs';
+import { renderProfile, writeState } from '../companion.mjs';
+import { greetingText, refreshLiveStatus } from '../control-tower.mjs';
+import { REPLY_TOOL, localDate, segnoSearchEnv } from '../home.mjs';
 import { openInbox } from '../inbox.mjs';
-import { MEMORY_GUARD, TRANSCRIPT_BUDGET_CHARS, readDreamState, runCompanionDream } from '../dream/dream.mjs';
-import { AREA_BYTES, EDIT_LIMIT, freshManual, gardenerPlan, integrityIssues } from '../dream/gardener.mjs';
+import { CADENCE_HOURS, MEMORY_GUARD, TRANSCRIPT_BUDGET_CHARS, composeDreamPrompt, isoWeek, readDreamState, runCompanionDream } from '../dream/dream.mjs';
+import { AREA_BYTES, EDIT_LIMIT, REGROWTH_BYTES, freshManual, gardenerPlan, integrityIssues } from '../dream/gardener.mjs';
 
 const defaultsDir = path.resolve(import.meta.dirname, '../../prompts/companion');
 const read = file => readFileSync(file, 'utf8');
@@ -20,7 +23,8 @@ const write = (file, text) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
 };
-const now = new Date(2026, 9, 25, 4, 7).getTime(); // Sunday, deliberately.
+const now = new Date(2026, 9, 24, 4, 7).getTime();
+const sunday = new Date(2026, 9, 25, 4, 7).getTime();
 const when = now - 8 * 3_600_000;
 const daily = `memory/${localDate(when)}.md`;
 const diary = `memory/diary/${localDate(when)}.md`;
@@ -254,7 +258,7 @@ test('both write fences, provenance and reviewed cards hold; retry has one timel
       put('notes/held.md', 'wrong job');
       return;
     }
-    put(craft, page('현장', '“invented”'));
+    put(craft, page('현장', '## Words to remember\n“invented”'));
     put('memory/areas/no-proof.md', page('missing', 'unknown'));
     put('memory/status.md', 'engine-owned');
     put(card, '# new');
@@ -303,8 +307,8 @@ test('a truncated night resumes from the precise millisecond, not from the next 
 
 test('Sunday is not maintenance; byte size, broad-page count and cumulative edits are independent triggers', async t => {
   const { env, file, run } = fixture(t, []);
-  assert.equal(new Date(now).getDay(), 0);
-  assert.equal((await run(() => assert.fail())).status, 'noop');
+  assert.equal(new Date(sunday).getDay(), 0);
+  assert.equal((await run(() => assert.fail(), { now: () => sunday })).status, 'noop');
   write(file(craft), 'x'.repeat(AREA_BYTES));
   const plan = edits => gardenerPlan(env, { gardener: { edits } });
   assert.equal(plan(EDIT_LIMIT - 1).due, false);
@@ -410,4 +414,298 @@ test('live status refreshes leads and open inbox in place without touching held 
   assert.match(read(status), /^# Personal\nold/);
   assert.doesNotMatch(read(status), /urgent|appointment/);
   assert.equal(read(file('notes/held.md')), 'deadline');
+});
+
+test('large legacy chronicles and work archives do not demand structural maintenance or crowd out practice', async t => {
+  const { env, file, run } = fixture(t, []);
+  for (const [name, kb] of [['us', 87], ['self', 44], ['user', 40]]) write(file(`memory/${name}.md`), 'x'.repeat(kb * 1024));
+  for (let i = 0; i < 18; i++) {
+    const label = i < 3 ? `상담 현장에서 알아차리는 단서와 개입을 결정하는 예외 ${i}` : `분야 ${i}`;
+    const work = file(`memory/work/domain-${String(i).padStart(2, '0')}.md`);
+    write(work, page(label, `practice ${i}`));
+    utimesSync(work, now / 1000 - i, now / 1000 - i);
+    if (i < 6) write(file(`memory/work/archive/${i}.md`), page(`archived ${i}`, 'x'.repeat(65_000)));
+  }
+  write(file('memory/areas/archive/old.md'), page('archived area', 'x'.repeat(65_000)));
+  const pages = canonicalPages(env);
+  assert.equal(pages.length, 21);
+  assert.ok(pages.every(p => !p.path.includes('archive/')));
+  const directory = canonicalDirectory(env);
+  assert.ok([...directory].length <= DIRECTORY_CHARS);
+  assert.doesNotMatch(directory, /archive/);
+  for (let n = 0; n < 3; n++) assert.ok(directory.includes(pages[n].label), directory);
+  for (const at of [now, now + 2 * 86_400_000]) {
+    assert.deepEqual(gardenerPlan(env, readDreamState(env)).reasons, []);
+    assert.equal((await run(() => assert.fail('quiet legacy night'), { now: () => at })).status, 'noop');
+  }
+});
+
+test('when an oversized or numerous set of areas is worth keeping, only meaningful growth retriggers it', async t => {
+  const { env, run, file } = fixture(t, []);
+  write(file(craft), page('긴 이야기', 'x'.repeat(AREA_BYTES)));
+  for (let i = 0; i < AREA_LIMIT; i++) write(file(`memory/areas/p${i}.md`), page(`topic ${i}`, `content ${i}`));
+  const record = await run(({ plan }) => {
+    assert.deepEqual(plan.maintenance.reasons, ['size', 'count']);
+    return { maintenance: 'done' };
+  });
+  assert.equal(record.status, 'done');
+  const reasons = () => gardenerPlan(env, readDreamState(env)).reasons;
+  assert.deepEqual(reasons(), []);
+  assert.equal((await run(() => assert.fail())).status, 'noop');
+  appendFileSync(file(craft), 'x'.repeat(REGROWTH_BYTES - 1));
+  assert.deepEqual(reasons(), []);
+  appendFileSync(file(craft), 'x');
+  assert.deepEqual(reasons(), ['size']);
+  write(file('memory/areas/one-more.md'), page('more', 'new'));
+  assert.deepEqual(reasons(), ['size', 'count']);
+});
+
+test('water filling gives equally demanding descriptions the same space, with remainder in rank order', t => {
+  const { file, env } = fixture(t, []);
+  for (let i = 0; i < AREA_LIMIT; i++) {
+    const path = file(`memory/areas/${i}.md`);
+    write(path, page(i < 10 ? `${i} ${'🌱'.repeat(100)}` : `짧은 ${i}`, `${i}`));
+    utimesSync(path, now / 1000 - i, now / 1000 - i);
+  }
+  const directory = canonicalDirectory(env);
+  const rows = directory.split('\n').filter(row => row.includes('.md: '));
+  const lengths = rows.slice(0, 10).map(row => [...row.split(': ')[1]].length);
+  assert.deepEqual(lengths, lengths.toSorted((a, b) => b - a));
+  assert.ok(lengths[0] - lengths.at(-1) <= 1);
+  assert.ok(rows.slice(10).every(row => !row.endsWith('…')));
+  assert.equal([...directory].length, DIRECTORY_CHARS);
+});
+
+test('quotation marks in prose, inline code, mail, a question, a diary and a reflection are ordinary text', async t => {
+  const { env, file, run } = fixture(t);
+  const record = await run(({ plan, get, put }) => {
+    if (plan.job === 'evidence') {
+      put(craft, page('상담', '“재개 신호”라고 부르자. `if (code === "ok")`'));
+      put('notes/held.md', 'Reply to "Q4 Invoice"');
+      put('memory/to-ask.md', '「공간」이라는 이름은 어때?');
+      return { sources: { [craft]: ['t1'] }, scenes: ['t1'], timeline: [line] };
+    }
+    put(diary, '오늘은 “드디어”라는 말이 떠올랐다.');
+    put(resident, get(resident) + '## Our own language\n“좋은 신호”\n');
+  });
+  assert.equal(record.status, 'done', JSON.stringify(record));
+  assert.equal(readDreamState(env).gardener.through, now);
+  assert.match(read(file(craft)), /재개 신호/);
+  assert.match(read(file(diary)), /드디어/);
+  assert.match(read(file('notes/held.md')), /Invoice/);
+  assert.match(read(file('memory/to-ask.md')), /공간/);
+  assert.match(read(file(resident)), /좋은 신호/);
+});
+
+test('fabricated and misattributed words stay out of both resident voice sections in both heading languages', async t => {
+  for (const [heading, quote] of [['Words to remember', 'made up'], ['잊으면 안 되는 말들', '그 순간이구나.'],
+    ['Words that were unmistakably me', 'made up'], ['내가 나였던 말들', '다칠 위험이 있으면']]) {
+    const { file, run } = fixture(t);
+    const record = await run(({ plan, get, put }) => {
+      if (plan.job === 'evidence') return { scenes: ['t1', 't2'], timeline: [line] };
+      put(resident, `${get(resident)}## ${heading}\n- “${quote}”\n`);
+    });
+    assert.match(record.guarded[0].reason, /Unverified quote/);
+    assert.ok(!read(file(resident)).includes(quote));
+  }
+});
+
+test('entity integrity is local to relative Markdown links and direct Markdown area pages', () => {
+  const contents = Buffer.from(page('same', 'same content'));
+  const card = 'memory/entities/guide.md';
+  const files = new Map([[craft, contents], ['memory/areas/sample.json', contents],
+    ['memory/work/sample.before-vaultone-split', contents], ['memory/work/archive/old.md', contents],
+    [card, Buffer.from('[mac](/Users/a/doc.md) [web](https://example.test/story.md) [url](file:///path.md) [win](D:\\dev\\repo.md)')]]);
+  assert.deepEqual(integrityIssues(files), []);
+  files.set(card, Buffer.from('[local](other.md)'));
+  files.set('memory/work/another.md', contents);
+  assert.match(integrityIssues(files).join('\n'), /Missing entity.*other\.md/);
+  assert.match(integrityIssues(files).join('\n'), /Duplicate area/);
+});
+
+test('lead completions and notices survive intact as other voices, never as dictation or attributed user words', async t => {
+  const report = 'AcornPay ' + '진행 '.repeat(600) + '결제 작업 완료';
+  const entries = ['notice', 'message'].map((kind, i) => ({
+    id: `m${i}`, parentId: i ? 'm0' : null, type: 'custom_message', customType: SESSION_MESSAGE_TYPE,
+    timestamp: new Date(when + i).toISOString(), details: { kind, from: { title: '결제 리드' }, text: i ? '다른 대화' : report },
+  }));
+  const { run, file } = fixture(t, entries);
+  const result = await run(({ plan, turns, cwd, put, get }) => {
+    if (plan.job === 'evidence') {
+      assert.deepEqual(turns.map(row => row.text), [report, '다른 대화']);
+      assert.deepEqual(turns.map(row => row.speaker), ['other', 'other']);
+      assert.match(turns[0].who, /결제 리드/);
+      write(path.join(cwd, '../out/dictation-terms.jsonl'), JSON.stringify({ term: 'AcornPay', quote: 'AcornPay 진행' }));
+      return { timeline: [{ source: 't1', text: '리드가 결제 작업을 마쳤다.' }], scenes: ['t1'] };
+    }
+    put(resident, get(resident) + '- “결제 작업 완료”');
+  });
+  assert.equal(result.dictationTerms, undefined);
+  assert.match(result.guarded[0].reason, /Unverified quote/);
+  assert.match(read(file(daily)), /결제 작업/);
+});
+
+test('A reads actual work notes and recall paths, proposes persona updates, B can tend self-reproach without new scenes', async t => {
+  const entries = [{ type: 'session', id: 'active' }, ...journal,
+    { type: 'custom', customType: NOTE_ENTRY, id: 'n', parentId: 'ok', data: { path: 'now.md', text: '함께 익힌 신호' } }];
+  const { env, file, run, calls } = fixture(t, entries);
+  writeState({ sessionId: 'active' }, env);
+  write(file(craft), page('상담', judgment));
+  write(file('prompt/user.md'), '기존 사용자 소개');
+  appendFileSync(file(resident), '## Our own language\nI am defective.\n');
+  const { MSEARCH_CHANNEL } = segnoSearchEnv(env);
+  write(path.join(env.MSEARCH_STATE_DIR, 'recall-log.jsonl'), [1, 2, 3].map(n => JSON.stringify({
+    ts: new Date(now - n * 86_400_000).toISOString(), caller: 'cli', hits: [{
+      key: `msearch:memory:channel:${MSEARCH_CHANNEL}:practice`, rel_path: 'areas/상담.md', section: 'Now',
+    }],
+  })).join('\n'));
+  const record = await run(({ plan, turns, get, put }) => {
+    assert.equal(plan.recall[0].path, craft);
+    assert.equal(plan.recall[0].distinctDays, 3);
+    if (plan.job === 'evidence') {
+      assert.match(read(plan.workNotes), /함께 익힌 신호/);
+      put('memory/us.md', page('우리의 배움', '함께 익힌 신호'));
+      put('memory/to-ask.md', 'prompt/user.md: 기존 소개를 상담 선생님으로 바꿀까?');
+      return { timeline: [line], sources: { 'memory/us.md': ['workNotes', craft] }, tendResident: true };
+    }
+    assert.deepEqual(turns, []);
+    assert.ok(get(plan.recall[0].path).includes(judgment));
+    put(resident, get(resident).replace('I am defective.', ''));
+  });
+  assert.equal(record.status, 'done', JSON.stringify(record));
+  assert.deepEqual(calls, ['evidence', 'continuity']);
+  assert.equal(read(file('prompt/user.md')), '기존 사용자 소개');
+  assert.match(read(file('memory/to-ask.md')), /상담 선생님/);
+  assert.match(read(file('memory/us.md')), /함께 익힌 신호/);
+  assert.doesNotMatch(read(file(resident)), /defective/);
+  assert.match(read(file(resident)), /약속/);
+});
+
+test('A sweeps existing personal drafts and due records, preserving facts and a simultaneous B diary append', async t => {
+  const { run, file, env } = fixture(t);
+  const old = 'memory/2026-06-11.md';
+  const targets = ['memory/self.md', 'memory/us.md', 'notes/now.md', diary, old];
+  const clean = '속상했다. “그래도 내일 다시 만나자.”\n';
+  for (const name of targets) write(file(name), clean + '또 세 번이나 틀렸다.\n');
+  const record = await run(({ plan, put, get }) => {
+    if (plan.job === 'evidence') {
+      assert.ok(plan.cleanup.due);
+      assert.deepEqual(plan.cleanup.files.sort(), [old, diary].sort());
+      assert.ok(plan.cleanup.backlog.includes('2026-06-11'));
+      assert.ok(plan.cleanup.newRange.includes(localDate(when)));
+      for (const name of targets) put(name, clean);
+      put(craft, page('다음 만남', '내일 다시 만나기로 했다.'));
+      return { sources: { [craft]: [old] }, timeline: [line], scenes: ['t1'] };
+    }
+    put(diary, get(diary) + '\n## 오늘의 장면\n나도 마음이 놓였다.');
+  });
+  assert.equal(record.status, 'done', JSON.stringify(record));
+  for (const name of targets) {
+    assert.ok(read(file(name)).includes(clean));
+    assert.doesNotMatch(read(file(name)), /세 번/);
+  }
+  assert.match(read(file(diary)), /마음이 놓였다/);
+  assert.equal(readDreamState(env).blocks.cleanup.cleanedBacklogThrough, '2026-06-11');
+  assert.equal((await run(() => assert.fail(), { now: () => now + (CADENCE_HOURS.cleanup - 1) * 3_600_000 })).status, 'noop');
+});
+
+test('Sunday story uses the week once, keeps follow-ups, and the engine reads new and legacy search exceptions', async t => {
+  const { run, file, env } = fixture(t);
+  assert.equal((await run(() => ({ timeline: [{ ...line, meta: true }] }))).status, 'done');
+  assert.match(read(file(daily)), /^## 20:07 \[메타\]$/m);
+  const sundayClock = { now: () => sunday };
+  const weekly = `memory/weekly/${isoWeek(sunday)}.md`;
+  const searchCase = { name: '면담', query: '말할 때', top_k: 3, expected_any: [{ rel_path: 'us.md', section: 'Story' }] };
+  write(file('memory/memory/meta-overrides.json'), JSON.stringify([{ rel_path: 'self.md', section: 'Earlier' }]));
+  const record = await run(({ plan, put, turns }) => {
+    assert.ok(plan.weekly.due);
+    assert.equal(plan.weekly.file, weekly);
+    assert.deepEqual(plan.weekly.files, [daily]);
+    assert.equal(plan.maintenance.due, false);
+    assert.equal(plan.cleanup.due, false);
+    assert.deepEqual(plan.raw.daily, []);
+    assert.deepEqual(turns, []);
+    put(weekly, '## Story\n그 아이의 표정이 바뀌던 날.\n## Watch next week\n다음 만남 준비');
+    put('notes/held.md', '다음에 만나면 이어서 이야기하기');
+    put('memory/meta-overrides.json', JSON.stringify([{ rel_path: 'us.md', section: '찾기', note: '검색 회고' }]));
+    put('memory/search-golden.json', JSON.stringify({ cases: [searchCase] }));
+  }, { ...sundayClock, search: query => query === searchCase.query ? searchCase.expected_any : [] });
+  assert.equal(record.status, 'done', JSON.stringify(record));
+  assert.equal(record.searchHealth.passed, 1);
+  assert.match(read(file(weekly)), /Watch next week/);
+  assert.match(read(file('notes/held.md')), /이어서/);
+  const overrides = loadMetaOverrides(segnoSearchEnv(env).MSEARCH_ROOT);
+  assert.equal(metaFlag('self.md', 'Earlier', overrides), '1');
+  assert.equal(metaFlag('us.md', '찾기', overrides), '1');
+  assert.equal(metaFlag('us.md', '[메타] 기억 검색', overrides), '1');
+  assert.equal(metaFlag('us.md', 'Story', overrides), '0');
+  assert.equal(readDreamState(env).blocks.weekly.week, isoWeek(sunday));
+  assert.equal((await run(() => assert.fail(), sundayClock)).status, 'noop');
+});
+
+test('Sunday checks search cases even in a quiet week without calling a model', async t => {
+  const { run, file, calls } = fixture(t, []);
+  write(file('memory/search-golden.json'), JSON.stringify({ cases: [{ query: 'ghost', expected_empty: true }] }));
+  const result = await run(() => assert.fail(), { now: () => sunday, search: () => [] });
+  assert.equal(result.searchHealth.passed, 1);
+  assert.deepEqual(calls, []);
+});
+
+test('mistake sweep permissions stay narrow, even on a night when cleanup is due', async t => {
+  const { run, file } = fixture(t);
+  const blocked = ['notes/research/interview.md', 'prompt/user.md', 'memory/weekly/2021-W10.md', 'memory/2020-02-03.md',
+    'memory/diary/2020-02-03.md', 'memory/other.json', 'memory/work/archive/backup.md'];
+  for (const name of blocked) write(file(name), 'original');
+  for (let n = 1; n <= 7; n++) write(file(`memory/2026-09-0${n}.md`), 'recent backlog');
+  const record = await run(({ put }) => {
+    for (const name of blocked) put(name, 'attempt');
+    put('notes/new.md', 'not an existing draft');
+    return { timeline: [line] };
+  });
+  assert.equal(record.watermarks, 'held');
+  assert.deepEqual(record.refused.sort(), [...blocked, 'notes/new.md'].sort());
+  for (const name of blocked) assert.equal(read(file(name)), 'original');
+  assert.ok(!existsSync(file('notes/new.md')));
+});
+
+test('invalid or destructive search sidecar replacements leave the originals intact', async t => {
+  const { run, file } = fixture(t);
+  const meta = 'memory/meta-overrides.json', golden = 'memory/search-golden.json';
+  write(file(meta), '[{"rel_path":"self.md","section":"Story"}]');
+  write(file(golden), '{"cases":[{"query":"where?"}]}');
+  const result = await run(({ put }) => {
+    put(meta, '[]');
+    put(golden, 'not JSON');
+    return { timeline: [line] };
+  });
+  assert.equal(result.guarded.length, 2);
+  assert.match(read(file(meta)), /Story/);
+  assert.match(read(file(golden)), /where/);
+});
+
+test('actual job prompts carry the writing, review, search, persona and sweep contracts', t => {
+  const { env } = fixture(t, []);
+  const a = composeDreamPrompt({ env, defaultsDir });
+  const b = composeDreamPrompt({ env, defaultsDir, job: 'continuity' });
+  for (const phrase of ['living prose', 'private shorthand', 'why it mattered', 'commit hashes', 'code identifiers', '[MM-DD]',
+    'workNotes', 'recall', 'before-and-after proposal', 'memory/to-ask.md', 'memory/self.md', 'memory/us.md',
+    'cleanup.files', 'failure tallies', 'lesson', 'exact quotes', 'real feelings', 'weekly.due', '## Story', '## Watch next week',
+    'talk about this later', '[메타]', 'memory/meta-overrides.json', 'memory/search-golden.json', 'expected_any']) {
+    assert.ok(a.includes(phrase), phrase);
+  }
+  assert.match(b, /sweep `MEMORY.md`.*failure tallies.*real emotions/);
+  assert.doesNotMatch(a + b, /[—]/);
+});
+
+test('the app-made user piece keeps both profile facts without assuming a developer or outgoing drafts', t => {
+  const { env, home } = fixture(t, []);
+  const source = read(path.join(defaultsDir, 'new/user.pi.md'));
+  const text = renderProfile(source, { facts: { callsUser: '선생님', work: '상담' } }, { ...env, RUBATO_COMPANION_MADE_IN_APP: '1' }, 'user');
+  assert.match(text, /선생님[\s\S]*상담/);
+  assert.doesNotMatch(text, /repositor|business domain|drafts|outsiders|—/i);
+  for (const e of [env, { ...env, RUBATO_COMPANION_ID: 'private' }]) {
+    const fallback = greetingText('night', home, e);
+    assert.match(fallback, /남기고 싶은 순간이 있으면/);
+    assert.doesNotMatch(fallback, /일기를 먼저|남긴 뒤/);
+  }
 });

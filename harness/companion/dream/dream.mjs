@@ -31,7 +31,7 @@ import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { isRestartContinuation } from '../answer-check.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
-import { continuityTurns, freshManual, gardenerPlan, timelines, writeChunks } from './gardener.mjs';
+import { continuityTurns, freshManual, gardenerPlan, recordHash, retainedGarden, timelines, writeChunks } from './gardener.mjs';
 import { REPLY_TOOL, SAY_TOOL, accountHome, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { recordComponentHealth } from '../health.mjs';
 import { resolveMsearchExec } from '../../msearch/msearch.mjs';
@@ -300,8 +300,8 @@ function datedFiles(dir) {
 }
 
 /**
- * Common clock and optional handwritten additions. Only homes with their own instructions
- * use the old sweep and block cadence. A first dream reads back at most a week.
+ * Weekly storytelling and the rolling record sweep are independent of structural
+ * maintenance. Homes with private instructions retain their original block contract.
  */
 export function planDream({ at, state = {}, env = process.env, manual = false }) {
   const paths = segnoPaths(env);
@@ -314,15 +314,18 @@ export function planDream({ at, state = {}, env = process.env, manual = false })
   const diary = datedFiles(paths.diary);
   const relative = (file) => path.relative(paths.home, file).split(path.sep).join('/');
   const garden = isGarden(env);
-  const handwritten = entry => fresh(entry) && landsInside(paths.home, entry.file) &&
-    (!garden || Boolean(freshManual(readRaw(entry.file)).trim()));
+  const handwritten = entry => {
+    if (!fresh(entry) || !landsInside(paths.home, entry.file)) return false;
+    if (!garden) return true;
+    const text = readRaw(entry.file);
+    return state.gardener?.editedRecords?.[relative(entry.file)] !== recordHash(text) && Boolean(freshManual(text).trim());
+  };
   const common = {
     runAt: localIso(at), runDate: today, runHm: hm(at), manual,
-    raw: { daily: daily.filter(handwritten).map(entry => relative(entry.file)), diary: diary.filter(fresh).map(entry => relative(entry.file)) },
+    raw: { daily: daily.filter(handwritten).map(entry => relative(entry.file)), diary: diary.filter(handwritten).map(entry => relative(entry.file)) },
     transcript: null,
     previous: { lastRunAt: state.lastRunAt ?? null, lastStatus: state.lastStatus ?? null, lastRunId: state.lastRunId ?? null },
   };
-  if (garden) return { ...common, job: 'evidence', maintenance: gardenerPlan(env, state) };
   const distill = blockDue(blocks.distill?.lastAt, CADENCE_HOURS.distill, at, manual);
   const selfReview = blockDue(blocks.selfReview?.lastAt, CADENCE_HOURS.selfReview, at, manual);
   const cleanup = blockDue(blocks.cleanup?.lastAt, CADENCE_HOURS.cleanup, at, manual);
@@ -334,13 +337,30 @@ export function planDream({ at, state = {}, env = process.env, manual = false })
   const newFrom = cleanedThrough ? addDays(cleanedThrough, 1) : addDays(yesterday, -(BACKLOG_DAYS - 1));
   const newRange = days.filter((date) => date >= newFrom && date <= yesterday);
   const backlogTop = blocks.cleanup?.cleanedBacklogThrough ? addDays(blocks.cleanup.cleanedBacklogThrough, -1) : addDays(newFrom, -1);
-  const backlog = days.filter((date) => date <= backlogTop && date >= addDays(backlogTop, -(BACKLOG_DAYS - 1)));
+  // Walk recorded days in a sparse home so a week with no diary never stalls
+  // the historical sweep. Private plans retain their calendar-week ranges.
+  const backlog = garden ? days.filter(date => date <= backlogTop).slice(-BACKLOG_DAYS)
+    : days.filter((date) => date <= backlogTop && date >= addDays(backlogTop, -(BACKLOG_DAYS - 1)));
+  const ranges = { cleanedThrough: cleanedThrough ?? null, cleanedBacklogThrough: blocks.cleanup?.cleanedBacklogThrough ?? null, newRange, backlog };
+  const week = isoWeek(at);
+  const sunday = new Date(at).getDay() === 0;
+  if (garden) {
+    const dated = [...daily, ...diary].filter(entry => landsInside(paths.home, entry.file));
+    const sweepDays = new Set([...newRange, ...backlog]);
+    const files = cleanup.due ? dated.filter(entry => sweepDays.has(entry.date)).map(entry => relative(entry.file)) : [];
+    const due = sunday && blocks.weekly?.week !== week;
+    const weekFiles = due ? dated.filter(entry => entry.date >= addDays(today, -6) && entry.date <= today)
+      .map(entry => relative(entry.file)) : [];
+    return { ...common, job: 'evidence', maintenance: gardenerPlan(env, state), isoWeek: week,
+      weekly: { due, file: relative(path.join(paths.memory, 'weekly', `${week}.md`)), files: weekFiles },
+      cleanup: { ...ranges, due: cleanup.due, files } };
+  }
 
   return {
     ...common,
-    sunday: new Date(at).getDay() === 0, isoWeek: isoWeek(at),
+    sunday, isoWeek: week,
     blocks: { distill, selfReview, cleanup },
-    cleanup: { cleanedThrough: cleanedThrough ?? null, cleanedBacklogThrough: blocks.cleanup?.cleanedBacklogThrough ?? null, newRange, backlog },
+    cleanup: ranges,
   };
 }
 
@@ -612,8 +632,8 @@ function describe(entry, outcomes, garden) {
   }
   if (!text) return undefined;
   const from = details.from?.title ?? details.from?.sessionId ?? '다른 대화';
-  if (garden) return undefined; // Other threads and system notices are not conversation turns.
-  return { who: `${details.kind === 'notice' ? '알림' : '메시지'} · ${from}`, text: text.length > 1200 ? `${text.slice(0, 1200)} …` : text };
+  return { who: `${details.kind === 'notice' ? '알림' : '메시지'} · ${from}`, speaker: 'other',
+    text: !garden && text.length > 1200 ? `${text.slice(0, 1200)} …` : text };
 }
 
 // ── the run ─────────────────────────────────────────────────────────────────────────────────────
@@ -1135,11 +1155,22 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), resident, { nodeBin: countNodeBin });
     const legacySweep = !garden && (plan.sunday || (plan.blocks.cleanup.due &&
       (plan.cleanup.newRange.length > 0 || plan.cleanup.backlog.length > 0)));
+    // A blank first week has no story to tell. A quiet Sunday after an active week still does.
+    if (garden && !plan.weekly.files.length && !plan.transcript) plan.weekly.due = false;
     const evidenceDue = manual || plan.raw.daily.length || plan.raw.diary.length || plan.transcript || legacySweep ||
-      plan.maintenance?.due || plan.dated || plan.checks.mail || plan.checks.calendar;
+      plan.maintenance?.due || plan.weekly?.due || plan.cleanup.files?.length || plan.dated || plan.checks.mail || plan.checks.calendar;
+    function checkSearch() {
+      if (new Date(at).getDay() !== 0) return;
+      const health = weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env);
+      writeJson(paths.state, { ...readDreamState(env), weeklySearch: { at: localIso(at), ...health } });
+      return health;
+    }
     const nothingToDo = !evidenceDue && !plan.memoryGuard.overTarget;
     if (nothingToDo) {
       record = { ...base, status: 'noop', reason: 'nothing to do tonight' };
+      if (garden && new Date(at).getDay() === 0 && !state.weeklySearch?.at?.startsWith(today)) {
+        record.searchHealth = checkSearch();
+      }
       return record;
     }
     // The dream works on its own copy of the home, so nothing it does lands in the live home until
@@ -1249,12 +1280,12 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       if (plan.maintenance.due && report.maintenance !== 'done') throw new Error('Missing maintenance report');
     } : undefined);
     let continuity;
-    if (garden && result && (scenes.length || plan.memoryGuard.overTarget)) {
+    if (garden && result && (scenes.length || plan.memoryGuard.overTarget || result.tendResident === true)) {
       const dir = path.join(runDir, 'continuity');
       continuityHome = path.join(dir, 'home');
       await cp(baseDir, continuityHome, { recursive: true });
       continuity = await runJob(dir, { job: 'continuity', runAt: plan.runAt, runDate: plan.runDate,
-        layout: plan.layout, memoryGuard: plan.memoryGuard }, scenes);
+        layout: plan.layout, memoryGuard: plan.memoryGuard, recall: result.tendResident === true ? plan.recall : [] }, scenes);
     }
     if (!result || (continuityHome && !continuity)) {
       record = { ...base, status: 'failed', reason: models.length ? 'every model failed; see child-*.log' : 'No connected Dream model. Connect a provider or configure Dream models.', attempts };
@@ -1262,10 +1293,11 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     }
 
     await markPhase('bring-home');
-    const { applied, refused, conflicts, guarded, audit, edits } = await runWorkerTask({
+    const { applied, refused, conflicts, guarded, audit, edits, editedRecords } = await runWorkerTask({
       mode: 'bring-home',
       req: { env, home, baseDir, workHome, runDir, resident, continuityHome,
-        garden: garden ? { layout: plan.layout, turns, scenes, result, rows, maintenance: plan.maintenance, manual: manualFiles } : undefined },
+        garden: garden ? { layout: plan.layout, turns, scenes, result, rows, maintenance: plan.maintenance, manual: manualFiles,
+          workNotes: Boolean(plan.workNotes), recall: plan.recall, weekly: plan.weekly, cleanup: plan.cleanup } : undefined },
       runDir,
       env,
       spawnWorker,
@@ -1274,6 +1306,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const message = oneLine(result.message) || `${plan.runDate} 꿈`;
     const commit = applied.length ? commitOwned(applied, `dream: ${message}`, { env }) : undefined;
     const blocks = garden ? { distill: 'done', continuity: continuity ? 'done' : 'skipped',
+      weekly: plan.weekly.due ? 'done' : 'skipped', cleanup: evidenceDue && plan.cleanup.due ? 'done' : 'skipped',
       maintenance: plan.maintenance.due ? 'done' : 'skipped' } : result.blocks && typeof result.blocks === 'object' ? result.blocks : {};
     // An unchanged file never passes through the write guard. Don't report a
     // successful trim when the model left a legacy oversized file untouched.
@@ -1299,7 +1332,8 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     }
     const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0 || Boolean(sharedError) ||
       (garden && guarded.some(item => item.path !== resident));
-    if (!held) advance(env, { at, plan, blocks, result, edits, transcript: garden || plan.transcriptFor === 'selfReview' ? transcript : undefined });
+    if (!held) advance(env, { at, plan, blocks, result, edits, editedRecords,
+      transcript: garden || plan.transcriptFor === 'selfReview' ? transcript : undefined });
     if (existsSync(checksFile) && ![...conflicts, ...refused, ...guarded.map(item => item.path)].includes(plan.layout.held)) {
       writeFileSync(paths.checks, readFileSync(checksFile), { mode: 0o600 });
     }
@@ -1308,8 +1342,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // Roo's first step, done last here: what the dream wrote is searchable for Segno from now on.
     const index = applied.length && reindex ? firstLineOf(reindex(env)) : undefined;
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
-    const searchHealth = new Date(at).getDay() === 0 ? weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env) : undefined;
-    if (searchHealth) writeJson(paths.state, { ...readDreamState(env), weeklySearch: { at: localIso(at), ...searchHealth } });
+    const searchHealth = checkSearch();
     appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), ...guarded.map(item => `- Not applied: ${item.path} (${item.reason})`), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
       .filter(Boolean).join('\n'), runId);
     record = { ...base, status: partial || held ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
@@ -1484,13 +1517,14 @@ export function workEnv(env, extra, platform = process.platform) {
 }
 
 /** Moves each watermark the child covered. */
-function advance(env, { at, plan, blocks, result, transcript, edits }) {
+function advance(env, { at, plan, blocks, result, transcript, edits, editedRecords }) {
   const state = readDreamState(env);
   const next = { ...(state.blocks ?? {}) };
   const runAt = localIso(at);
   if (plan.maintenance) {
     // Transcript pagination needs milliseconds. Keep the handwritten-file watermark independent.
     state.gardener = { through: transcript.truncated ? transcript.coveredThrough : at,
+      retained: plan.maintenance.due ? retainedGarden(env) : state.gardener?.retained, editedRecords,
       edits: plan.maintenance.due ? 0 : plan.maintenance.edits + edits };
   }
   if (blocks.distill === 'done') next.distill = { lastAt: runAt };
@@ -1500,8 +1534,8 @@ function advance(env, { at, plan, blocks, result, transcript, edits }) {
   }
   if (blocks.cleanup === 'done') {
     next.cleanup = { lastAt: runAt,
-      cleanedThrough: isDate(result.cleanedThrough) ? result.cleanedThrough : plan.cleanup.newRange.at(-1) ?? plan.cleanup.cleanedThrough,
-      cleanedBacklogThrough: isDate(result.cleanedBacklogThrough) ? result.cleanedBacklogThrough
+      cleanedThrough: !plan.maintenance && isDate(result.cleanedThrough) ? result.cleanedThrough : plan.cleanup.newRange.at(-1) ?? plan.cleanup.cleanedThrough,
+      cleanedBacklogThrough: !plan.maintenance && isDate(result.cleanedBacklogThrough) ? result.cleanedBacklogThrough
         : plan.cleanup.backlog[0] ?? plan.cleanup.cleanedBacklogThrough };
   }
   if (blocks.weekly === 'done') next.weekly = { lastAt: runAt, week: plan.isoWeek };
