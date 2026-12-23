@@ -168,15 +168,40 @@ preserve_gradle_diagnostics() {
 
 mkdir -p "$out"
 gradlew=./gradlew; [ "$windows" = 1 ] && gradlew=./gradlew.bat
+run_gradle_release() {
+  local extra=("$@")
+  (cd android && "$gradlew" assembleRelease -PreactNativeArchitectures="$abis" ${gradle_extra[@]+"${gradle_extra[@]}"} ${extra[@]+"${extra[@]}"} --no-daemon \
+    > "$out/android.log" 2>&1)
+}
+is_transient_gradle_failure() {
+  grep -Eq \
+    'Plugin \[id: .*\] was not found|Could not resolve |Could not GET |Could not HEAD |Connection reset|ConnectException|SocketTimeoutException|UnknownHostException|Read timed out|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout' \
+    "$out/android.log"
+}
 t_gradle_start="$(date +%s)"
-(cd android && "$gradlew" assembleRelease -PreactNativeArchitectures="$abis" ${gradle_extra[@]+"${gradle_extra[@]}"} --no-daemon \
-  > "$out/android.log" 2>&1) \
-  || {
-    printf '[build-android] gradlew assembleRelease failed after %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
-    preserve_gradle_diagnostics
-    grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30
-    exit 1
-  }
+gradle_attempts="${RUBATO_GRADLE_MAX_ATTEMPTS:-2}"
+gradle_retry_delay="${RUBATO_GRADLE_RETRY_DELAY_SECS:-15}"
+gradle_ok=0
+for attempt in $(seq 1 "$gradle_attempts"); do
+  if [ "$attempt" -eq 1 ]; then
+    if run_gradle_release; then gradle_ok=1; break; fi
+  else
+    if run_gradle_release --refresh-dependencies; then gradle_ok=1; break; fi
+  fi
+  if [ "$attempt" -lt "$gradle_attempts" ] && is_transient_gradle_failure; then
+    printf '[build-android] transient Gradle resolution failure on attempt %s/%s after %ss; retrying with --refresh-dependencies in %ss...\n' \
+      "$attempt" "$gradle_attempts" "$(( $(date +%s) - t_gradle_start ))" "$gradle_retry_delay" >&2
+    sleep "$gradle_retry_delay"
+    continue
+  fi
+  break
+done
+if [ "$gradle_ok" -ne 1 ]; then
+  printf '[build-android] gradlew assembleRelease failed after %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
+  preserve_gradle_diagnostics
+  grep -E 'FAILURE|error:|What went wrong|\* What|e: ' "$out/android.log" | tail -30
+  exit 1
+fi
 printf '[build-android] gradlew assembleRelease finished in %ss\n' "$(( $(date +%s) - t_gradle_start ))" >&2
 preserve_gradle_diagnostics
 apk="$out/Rubato.apk"

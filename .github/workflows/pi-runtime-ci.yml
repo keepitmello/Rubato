@@ -128,6 +128,9 @@ jobs:
 
   macos-native-pty:
     name: Stock Pi macOS (native PTY)
+    # Release version-bump pushes trigger desktop-release on the same push; skip the
+    # macOS PTY lane on Release commits so it never competes with release Apple runners.
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v') }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:

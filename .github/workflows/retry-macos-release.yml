@@ -17,7 +17,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       (github.event.workflow_run.conclusion == 'failure' ||
        github.event.workflow_run.conclusion == 'cancelled') &&
-      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.run_attempt <= 3 &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -46,7 +46,7 @@ jobs:
             const { data: { workflow_runs: [latest] } } = await github.rest.actions.listWorkflowRuns({
               ...repo, workflow_id: run.workflow_id, event: 'push', per_page: 1
             });
-            if (latest?.id !== run.id || latest.run_attempt !== 1 || latest.status !== 'completed') return;
+            if (latest?.id !== run.id || latest.run_attempt !== run.run_attempt || latest.status !== 'completed') return;
             // Two job-specific reruns would race on the same run. Retry the failed
             // subset together only after verifying every unsuccessful job above.
             if (pending.length > 1) {

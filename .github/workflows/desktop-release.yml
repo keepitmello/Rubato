@@ -131,16 +131,22 @@ jobs:
           fi
           HEAD_SHA="$(git rev-parse HEAD)"
           PREV_TAG=""
+          PREV_HAS_APK="false"
+          PUBLISHED_TAGS="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+            --jq '.[] | select(.draft == false) | .tag_name' 2>/dev/null || true)"
           while IFS= read -r candidate; do
             [[ "${candidate}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
             [[ "${candidate}" == "${CURRENT_TAG}" ]] && continue
             CAND_SHA="$(git rev-list -n 1 "${candidate}" 2>/dev/null || true)"
             [[ -n "${CAND_SHA}" && "${CAND_SHA}" != "${HEAD_SHA}" ]] || continue
+            if [[ -n "${PUBLISHED_TAGS}" ]] && ! grep -qxF "${candidate}" <<<"${PUBLISHED_TAGS}"; then
+              echo "Skipping unpublished/failed tag ${candidate} when resolving previous release"
+              continue
+            fi
             PREV_TAG="${candidate}"
             break
           done < <(git tag --merged HEAD --list 'v*.*.*' --sort=-version:refname)
 
-          PREV_HAS_APK="false"
           if [[ -n "${PREV_TAG}" ]]; then
             ASSET_NAMES="$(gh release view "${PREV_TAG}" --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null || true)"
             if grep -qx 'Rubato.apk' <<<"${ASSET_NAMES}" && grep -qx 'Rubato.json' <<<"${ASSET_NAMES}"; then
@@ -804,8 +810,13 @@ jobs:
 
   build-ios:
     name: Build iOS (TestFlight)
-    needs: [preflight]
-    if: ${{ needs.preflight.outputs.run_ios == 'true' }}
+    # Run after build-macos finishes so two macos-26 jobs never compete for GitHub's
+    # hosted Apple capacity at once; publish-release never waits on iOS.
+    needs: [preflight, build-macos]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success'
+      && needs.preflight.outputs.run_ios == 'true'
+      && (needs.preflight.outputs.run_macos != 'true' || needs.build-macos.result == 'success') }}
     # The standard arm64 image ships Xcode 26 with Swift 6.2+; the
     # separate xcode-27 pool is not needed to build or submit Rubato.
     runs-on: macos-26

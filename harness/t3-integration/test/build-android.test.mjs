@@ -61,9 +61,20 @@ if [ "$3" = expo ] && [ "$4" = prebuild ]; then
   echo '    applicationId "com.example.rubato"' > android/app/build.gradle
   cat > android/gradlew <<'G'
 #!/bin/bash
-echo "$*" > "${path.join(root, 'gradle.args')}"
+echo "$*" >> "${path.join(root, 'gradle.args')}"
 cp app/proguard-rules.pro "${path.join(root, 'proguard.txt')}"
-[ "\${STUB_GRADLE_FAIL:-}" = 1 ] && { echo '* What went wrong:'; exit 1; }
+count_file="${path.join(root, 'gradle.count')}"
+count=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$count" > "$count_file"
+if [ "\${STUB_GRADLE_FAIL:-}" = 1 ]; then
+  echo '* What went wrong:'
+  exit 1
+fi
+if [ "\${STUB_GRADLE_TRANSIENT_ONCE:-}" = 1 ] && [ "$count" -eq 1 ]; then
+  echo "* What went wrong:"
+  echo "Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention', version: '1.0.0'] was not found"
+  exit 1
+fi
 mkdir -p app/build/outputs/apk/release app/build/intermediates
 ${withProfile ? 'mkdir -p build/reports/profile && printf "%s" "<table><tr><td>:app:compileReleaseKotlin</td><td class=\\"numeric\\">4m12.30s</td><td></td></tr></table>" > build/reports/profile/profile-test.html' : ''}
 echo apk > app/build/outputs/apk/release/app-release.apk
@@ -147,10 +158,28 @@ test('the Android runtime version is the same for a package at a Mac and a Windo
 });
 
 test('a failed build removes the native tree and keeps the log', (t) => {
-  const { result, out, android } = run(t, { fail: true });
+  const { result, out, android, gradle } = run(t, { fail: true, extraEnv: { RUBATO_GRADLE_RETRY_DELAY_SECS: '0' } });
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.ok(existsSync(path.join(out, 'android.log')));
   assert.ok(!existsSync(android), 'android/ is removed');
+  assert.equal(gradle.split('\n').filter(Boolean).length, 1, 'non-transient failures do not retry');
+});
+
+test('a transient Gradle plugin resolution failure retries once with --refresh-dependencies and succeeds', (t) => {
+  const { result, out, android, gradle } = run(t, {
+    extraEnv: {
+      STUB_GRADLE_TRANSIENT_ONCE: '1',
+      RUBATO_GRADLE_RETRY_DELAY_SECS: '0',
+    },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(existsSync(path.join(out, 'Rubato.apk')));
+  assert.ok(!existsSync(android), 'android/ is removed');
+  const calls = gradle.split('\n').filter(Boolean);
+  assert.equal(calls.length, 2, 'retries once on transient resolution error');
+  assert.doesNotMatch(calls[0], /--refresh-dependencies/);
+  assert.match(calls[1], /--refresh-dependencies/);
+  assert.match(result.stderr, /transient Gradle resolution failure/);
 });
 
 test('with a device attached the APK is installed and its launcher activity opened', (t) => {

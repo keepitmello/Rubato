@@ -101,14 +101,14 @@ test('the release workflow runs on version tags and by hand, and builds macOS ar
   assert.match(JSON.stringify(android[1].steps), /upload-artifact/, 'Android job still hands its APK over as a workflow artifact');
 });
 
-test('only a runner acquisition failure on the newest release retries unassigned Apple jobs once', async () => {
+test('only a runner acquisition failure on the newest release retries unassigned Apple jobs up to 3 times', async () => {
   const wf = workflow();
   const retry = YAML.parse(readFileSync(path.join(path.dirname(WORKFLOW), 'retry-macos-release.yml'), 'utf8'));
   assert.deepEqual(retry.on.workflow_run.workflows, [wf.name]);
   const job = retry.jobs.retry;
   assert.match(job.if, /workflow_run\.conclusion == 'failure'/);
   assert.match(job.if, /workflow_run\.conclusion == 'cancelled'/);
-  assert.match(job.if, /workflow_run\.run_attempt == 1/);
+  assert.match(job.if, /workflow_run\.run_attempt <= 3/);
   assert.match(job.if, /workflow_run\.event == 'push'/);
   assert.match(job.if, /head_repository\.full_name == github\.repository/);
   const AsyncFunction = (async () => {}).constructor;
@@ -116,8 +116,9 @@ test('only a runner acquisition failure on the newest release retries unassigned
   const repo = { owner: 'test', repo: 'app' };
   const run = { id: 10, workflow_id: 1, head_branch: 'v1.2.3', status: 'completed', run_attempt: 1 };
   const unavailable = 'The job was not acquired by Runner of type hosted even after multiple attempts';
-  async function replay({ mac, ios, latest, message = unavailable, iosMessage = unavailable, windows = 'success' } = {}) {
+  async function replay({ mac, ios, latest, runPatch, message = unavailable, iosMessage = unavailable, windows = 'success' } = {}) {
     const calls = [];
+    const activeRun = { ...run, ...runPatch };
     const jobs = [
       { id: 20, name: wf.jobs['build-macos'].name, conclusion: 'cancelled', steps: [], runner_id: 0, ...mac },
       { id: 23, name: wf.jobs['build-ios'].name, conclusion: 'success', steps: [], runner_id: 0, ...ios },
@@ -126,14 +127,18 @@ test('only a runner acquisition failure on the newest release retries unassigned
     ];
     const actions = {
       listJobsForWorkflowRun: () => ({ data: { jobs } }),
-      listWorkflowRuns: () => ({ data: { workflow_runs: [{ ...run, ...latest }] } }),
+      listWorkflowRuns: () => ({ data: { workflow_runs: [{ ...activeRun, ...latest }] } }),
     };
     const checks = { listAnnotations: ({ check_run_id }) => ({ data: [{ message: check_run_id === 23 ? iosMessage : message }] }) };
     await decide({ rest: { actions, checks }, request: (...args) => calls.push(args) },
-      { repo, payload: { workflow_run: run } });
+      { repo, payload: { workflow_run: activeRun } });
     return calls;
   }
   assert.deepEqual(await replay(), [['POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...repo, job_id: 20 }]]);
+  assert.deepEqual(await replay({ runPatch: { run_attempt: 2 } }),
+    [['POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...repo, job_id: 20 }]]);
+  assert.deepEqual(await replay({ runPatch: { run_attempt: 3 } }),
+    [['POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun', { ...repo, job_id: 20 }]]);
   const ios = { conclusion: 'cancelled' };
   assert.deepEqual(await replay({ ios }), [['POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs', { ...repo, run_id: run.id }]]);
   assert.deepEqual(await replay({ mac: { conclusion: 'success' }, ios }),
@@ -147,15 +152,24 @@ test('only a runner acquisition failure on the newest release retries unassigned
   ]) assert.deepEqual(await replay(scenario), []);
 });
 
-test('iOS is assigned to the standard Apple runner and does not restore Xcode 27 compilation cache', () => {
+test('iOS is serialized after macOS on the standard Apple runner, release commits skip macOS PTY CI, and PREV_TAG skips unpublished tags', () => {
   const jobs = workflow().jobs;
   const ios = jobs['build-ios'];
   assert.equal(ios['runs-on'], jobs['build-macos']['runs-on']);
   assert.match(ios['runs-on'], /^macos-/);
+  assert.deepEqual([...ios.needs].sort(), ['build-macos', 'preflight']);
+  assert.match(String(ios.if), /needs\.build-macos\.result == 'success'/);
   const cache = ios.steps.filter((step) => step.with?.path?.includes('RubatoXcodeCAS'));
   assert.equal(cache.length, 2);
   assert.equal(cache[0].with.key, cache[1].with.key);
   assert.doesNotMatch(JSON.stringify(cache), /xcode27/);
+
+  const planStep = jobs.preflight.steps.find((step) => /resolve platform plan/i.test(step.name ?? ''));
+  assert.match(planStep.run, /PUBLISHED_TAGS=/);
+  assert.match(planStep.run, /select\(\.draft == false\)/);
+
+  const piCi = YAML.parse(readFileSync(path.join(path.dirname(WORKFLOW), 'pi-runtime-ci.yml'), 'utf8'));
+  assert.match(String(piCi.jobs['macos-native-pty'].if), /!startsWith\(github\.event\.head_commit\.message, 'Release v'\)/);
 });
 
 test('a tag release never publishes an unsigned macOS app (missing signing secrets fail the build)', { skip: !posix && 'bash' }, (t) => {
