@@ -910,19 +910,58 @@ export function seedPromptPieces({ defaultsDir, env = process.env } = {}) {
 }
 
 /**
+ * Optional upstream release notes shipped alongside bundled prompt defaults
+ * (`default-update-notes.json`) so existing companions on other machines learn
+ * *why* a default changed and whether upstream recommends adopting it.
+ */
+export function readDefaultUpdateNotes(defaultsDir) {
+  if (!defaultsDir) return { version: undefined, pieces: {} };
+  const file = path.join(defaultsDir, 'default-update-notes.json');
+  const raw = readOptional(file, (p) => readFileSync(p, 'utf8'));
+  if (!raw) return { version: undefined, pieces: {} };
+  try {
+    const parsed = JSON.parse(raw);
+    const version = typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
+    const pieces = {};
+    if (parsed?.pieces && typeof parsed.pieces === 'object') {
+      for (const [id, entry] of Object.entries(parsed.pieces)) {
+        if (typeof entry?.note === 'string' && entry.note.trim()) {
+          pieces[id] = {
+            note: entry.note.trim(),
+            recommended: entry.recommended === true,
+            ...(version ? { version } : {}),
+          };
+        }
+      }
+    }
+    return { version, pieces };
+  } catch {
+    return { version: undefined, pieces: {} };
+  }
+}
+
+/**
  * The product defaults that moved away from the base a person's copy was seeded from. A copy with no
  * base (an older home) is not reviewed automatically: there is nothing to compare it to, so the
  * person asks for that review from the Settings page.
  */
 export function pendingDefaultChanges({ defaultsDir, env = process.env } = {}) {
   if (!defaultsDir) throw new TypeError('a review needs the folder the default pieces live in');
+  const notes = readDefaultUpdateNotes(defaultsDir);
   const pending = [];
   for (const id of SEEDED_PIECES) {
     const base = readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
     if (base === undefined) continue;
     const defaultText = readFileSync(defaultPiecePath(defaultsDir, id, env), 'utf8').trim();
     if (defaultText === base) continue;
-    pending.push({ id, baseText: base, defaultText, defaultPath: defaultPiecePath(defaultsDir, id, env) });
+    const updateNote = notes.pieces[id];
+    pending.push({
+      id,
+      baseText: base,
+      defaultText,
+      defaultPath: defaultPiecePath(defaultsDir, id, env),
+      ...(updateNote ? { updateNote } : {}),
+    });
   }
   // Homes carrying a personalized `prompt/companion.md` also receive a review card when the bundled
   // `companion.pi.md` moves, without overwriting the personal file.
@@ -933,11 +972,13 @@ export function pendingDefaultChanges({ defaultsDir, env = process.env } = {}) {
       const defaultText = readFileSync(defaultPath, 'utf8').trim();
       const base = readOptional(basePiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
       if (base !== undefined ? defaultText !== base : personalCompanion !== defaultText) {
+        const updateNote = notes.pieces.companion;
         pending.push({
           id: 'companion',
           ...(base === undefined ? { baseUnknown: true } : { baseText: base }),
           defaultText,
           defaultPath,
+          ...(updateNote ? { updateNote } : {}),
         });
       }
     }

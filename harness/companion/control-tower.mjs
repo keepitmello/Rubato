@@ -35,7 +35,7 @@ import { activateSettlement, settlementRow } from './presentations.mjs';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
-  pendingDefaultChanges, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
+  pendingDefaultChanges, readDefaultUpdateNotes, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
 import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState,
   inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
@@ -394,10 +394,16 @@ export function sleepText(defaultsDir, env = process.env) {
  * Segno reads both with its ordinary file tools. What changed is for Segno to find and report.
  */
 export function changedDefaultsText(pending) {
-  return pending.map(({ id, defaultPath, baseUnknown }) => `Rubato's default ${id} changed. The new default is at ${defaultPath}; ` +
+  return pending.map(({ id, defaultPath, baseUnknown, updateNote }) => `Rubato's default ${id} changed. The new default is at ${defaultPath}; ` +
     (baseUnknown
       ? `no prior base copy existed before this check (prompt/.base/${id}.md will track from this default). `
       : `the one your file was copied from is prompt/.base/${id}.md in your home. `) +
+    (updateNote?.note
+      ? `Upstream update note${updateNote.version ? ` (v${updateNote.version})` : ''}: ${updateNote.note} ` +
+        (updateNote.recommended
+          ? `Upstream recommends adopting or weaving these improvements into your prompt/${id}.md while keeping the personal traits, tone preferences, and memories you and the user care about. `
+          : '')
+      : '') +
     `Compare them with your own ` +
     `prompt/${id}.md and tell the user briefly what changed, whether it clashes with yours, and what you ` +
     'recommend, with the reason. Change your file only after the user says which changes to take.').join('\n\n');
@@ -405,9 +411,16 @@ export function changedDefaultsText(pending) {
 
 /** The review the Settings button asks for: the four files against the defaults folder, no change needed. */
 export function requestedReviewText(defaultsDir) {
+  const notes = readDefaultUpdateNotes(defaultsDir);
+  const entries = Object.entries(notes.pieces);
+  const noteBlock = entries.length
+    ? `\n\nUpstream update notes${notes.version ? ` (v${notes.version})` : ''}:\n` +
+      entries.map(([id, { note, recommended }]) =>
+        `- ${id}${recommended ? ' (recommended to adopt or weave in while keeping personal traits)' : ''}: ${note}`).join('\n')
+    : '';
   return `The user asked you to look over who you are against Rubato's defaults, which are in ${defaultsDir}. ` +
     'Compare them with your own files in prompt/ and tell the user briefly where they differ and what you would ' +
-    'take, with the reason. Change your files only after the user says which changes to take.';
+    'take, with the reason. Change your files only after the user says which changes to take.' + noteBlock;
 }
 
 /**

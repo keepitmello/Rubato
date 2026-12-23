@@ -627,6 +627,44 @@ test('the page can ask Segno to review even when no default moved', async (t) =>
   assert.equal(notices.length, 1, 'a request does not repeat by itself');
 });
 
+test('persona review carries upstream default-update-notes and adoption nudge for recommended pieces', async (t) => {
+  const env = sandbox(t);
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  const first = defaultsCopy(t);
+  seedPromptPieces({ defaultsDir: first, env });
+  const moved = defaultsCopy(t, {
+    soul: '# I am Segno\n\nMajor voice overhaul.\n',
+    identity: '# Identity\n\nMinor wording tweak.\n',
+  });
+  writeFileSync(path.join(moved, 'default-update-notes.json'), JSON.stringify({
+    version: '0.2.22',
+    pieces: {
+      soul: { recommended: true, note: 'Overhauled selfhood and memory continuity.' },
+      identity: { recommended: false, note: 'Minor punctuation cleanup.' },
+    },
+  }));
+  const engine = fakeEngine();
+  engine.existing(env);
+  const notices = [];
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: moved,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => tower.close());
+  await tower.ready;
+  await tower.poke();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /Upstream update note \(v0\.2\.22\): Overhauled selfhood and memory continuity\./);
+  assert.match(notices[0].text, /Upstream recommends adopting or weaving these improvements into your prompt\/soul\.md/);
+  assert.match(notices[0].text, /Upstream update note \(v0\.2\.22\): Minor punctuation cleanup\./);
+  assert.doesNotMatch(notices[0].text, /recommends adopting.*prompt\/identity\.md/);
+  // On-demand Settings review also surfaces the upstream notes for older homes without .base copies.
+  requestPersonaReview(env);
+  await tower.poke();
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].text, /Upstream update notes \(v0\.2\.22\):/);
+  assert.match(notices[1].text, /- soul \(recommended to adopt or weave in while keeping personal traits\): Overhauled selfhood/);
+  assert.match(notices[1].text, /- identity: Minor punctuation cleanup\./);
+});
+
 // ── heartbeat: Roo's tick, ported ───────────────────────────────────────────────────────────
 
 /** A day with the heartbeat on every 30 minutes and Segno's session file under the test's control. */
