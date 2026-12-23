@@ -103,9 +103,21 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
   const pending = new Map(), turnIds = new Map(), origins = new Map();
   // One MCP connection has no session selector. Never expose an ambiguous session.
   const windows = new Map(), permissions = new Map(), prompts = new Map(), active = new Map();
+  const waiting = new Map();
+  const blocked = sid => [...permissions.values()].some(request => request.sid === sid);
+  const defer = (sid, dispatch) => {
+    if (!waiting.has(sid)) waiting.set(sid, []);
+    waiting.get(sid).push(dispatch);
+  };
+  const drain = (sid, ready) => {
+    const queue = waiting.get(sid);
+    waiting.delete(sid);
+    for (const dispatch of queue ?? []) dispatch(ready);
+  };
   let generation = 0;
   const newWindow = () => ({ dispatching: false, modelGuideStamp: null, windowGeneration: generation++, reads: new Map() });
   const clearReads = sid => {
+    drain(sid, false);
     windows.get(sid)?.reads.clear();
     for (const [id, request] of permissions) if (request.sid === sid) permissions.delete(id);
   };
@@ -250,13 +262,13 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       if (method === 'session/update' && ['compaction', 'compaction_update'].includes(update?.sessionUpdate)) {
         const next = newWindow();
         for (const key of window.reads.keys()) next.reads.set(key, { finished: true });
-        clearReads(sid);
         windows.set(sid, next);
         return;
       }
       const prompt = active.get(sid);
       if (!prompt) return;
       const permission = method === 'session/request_permission';
+      if (permission) permissions.set(id, { sid });
       if (!permission && (method !== 'session/update' || !['tool_call', 'tool_call_update'].includes(update?.sessionUpdate))) return;
       const call = permission ? params.toolCall : update;
       const key = call?.toolCallId;
@@ -285,6 +297,15 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       const skill = /(?:^|\/)(dispatching|model-guide)\/SKILL\.md$/.exec(entry.path?.replaceAll('\\', '/'))?.[1];
       if (skill === 'dispatching') window.dispatching = true;
       if (skill !== 'model-guide' || !child.stdin.writable) return;
+      const dispatch = ready => {
+        if (!ready || !child.stdin.writable || window !== windows.get(sid) || !active.has(sid)) return;
+        try { sendGuide(active.get(sid), window); } catch { /* optional settings */ }
+      };
+      if (blocked(sid)) defer(sid, dispatch);
+      else dispatch(true);
+    };
+    const sendGuide = (prompt, window) => {
+      const { sid } = prompt;
       const stamp = allocationConfigStamp({ env });
       const text = renderLiveAllocationForModelGuide(readAllocation({ env }).allocation, { quotaLine: readCachedQuotaLine({ env }) });
       const next = { id: `${prefix}${++sequence}`, sid, turnId: prompt.turnId, previousId: prompt.id, stamp, window };
@@ -294,15 +315,24 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
       prompts.set(next.id, next);
       active.set(sid, next);
     };
-    const forward = async (line) => {
+    const forward = async (line, resumed = false) => {
       let wire;
       try { wire = JSON.parse(line); } catch { child.stdin.write(`${line}\n`); return; }
       if (!wire.method && permissions.has(wire.id)) {
-        const { entry, allowed } = permissions.get(wire.id);
-        permissions.delete(wire.id);
+        const request = permissions.get(wire.id);
+        const { sid, entry, allowed } = request;
         const outcome = wire.result?.outcome;
-        entry.pending--;
-        if (wire.error || outcome?.outcome !== 'selected' || !allowed.includes(outcome.optionId)) entry.denied = true;
+        if (entry) {
+          entry.pending--;
+          if (wire.error || outcome?.outcome !== 'selected' || !allowed.includes(outcome.optionId)) entry.denied = true;
+        }
+        speed?.fromClient(wire);
+        child.stdin.write(`${line}\n`, error => {
+          if (permissions.get(wire.id) !== request) return;
+          permissions.delete(wire.id);
+          if (!blocked(sid)) drain(sid, !error && child.stdin.writable);
+        });
+        return;
       }
       if (!wire.method && typeof wire.id === 'string' && wire.id.startsWith(prefix)) {
         pending.get(wire.id)?.finish(wire.result);
@@ -318,9 +348,9 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
           line = JSON.stringify(wire);
         }
       }
-      speed?.fromClient(wire);
+      if (!resumed) speed?.fromClient(wire);
       if (wire.method === 'session/prompt' && typeof wire.params?.sessionId === 'string') {
-        if (waitMcp) {
+        if (waitMcp && !resumed) {
           if (!mcpReady) {
             let timer;
             await Promise.race([
@@ -333,6 +363,14 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
           }
         }
         const sid = wire.params.sessionId;
+        // Never await here: the answer and cancellation share this client queue.
+        if (active.has(sid) && blocked(sid)) {
+          defer(sid, ready => {
+            if (ready && active.has(sid)) void forward(line, true).catch(() => {});
+            else write(output, { jsonrpc: '2.0', id: wire.id, result: { stopReason: 'cancelled' } });
+          });
+          return;
+        }
         if (!windows.has(sid)) windows.set(sid, newWindow());
         const route = { id: wire.id, turnId: wire.id, sid };
         prompts.set(wire.id, route);
@@ -397,23 +435,31 @@ export async function runAgyApprovalBridge(command, args, { input = process.stdi
           const route = prompts.get(wire.id);
           prompts.delete(wire.id);
           const { sid, turnId, next } = route;
-          // A live steer ends the old wire prompt, not the client's turn. Each
-          // client steer has its own turnId and still gets exactly one reply.
-          if (next) {
-            if (wire.result?.stopReason === 'end_turn' && turnIds.has(turnId) && prompts.has(next.id)) {
-              next.window.modelGuideStamp = next.stamp;
-            }
-            return;
-          }
-          // An unabsorbed internal request may fail while the original is still running.
+          const absorbed = !wire.error && wire.result?.stopReason === 'end_turn';
+          // Unlink an unabsorbed guide, even when another guide was queued
+          // behind it while permissions drained. The client still owns its ID.
           const previous = prompts.get(route.previousId);
           if (wire.error && previous && previous.next === route) {
-            delete previous.next;
+            previous.next = next;
+            if (next) next.previousId = previous.id;
             if (active.get(sid) === route) active.set(sid, previous);
             return;
           }
           if (route.window && route.window.modelGuideStamp === route.stamp &&
               (wire.error || wire.result?.stopReason === 'cancelled')) route.window.modelGuideStamp = null;
+          if (route.previousReply && /can't add this prompt|waiting for a permission or question answer/i.test(wire.error?.message)) {
+            wire = route.previousReply;
+            line = JSON.stringify(wire);
+          }
+          // A live steer ends the old wire prompt, not the client's turn. Each
+          // client steer has its own turnId and still gets exactly one reply.
+          if (next) {
+            next.previousReply = wire;
+            if (absorbed && turnIds.has(turnId) && prompts.has(next.id)) {
+              next.window.modelGuideStamp = next.stamp;
+            }
+            return;
+          }
           cancel(turnId);
           if (active.get(sid) === route) {
             // A client steer can fail or finish before the prompt it interrupted.

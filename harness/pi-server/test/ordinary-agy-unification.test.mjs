@@ -1734,7 +1734,7 @@ test('sole isolated sub2 account keeps its [sub2] picker label and refuses legac
   assert.equal(byAlias.profile, byInstanceId.profile);
 });
 
-for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
+for (const terminal of ['end_turn', 'cancelled', 'rejected', 'permission race']) {
   test(`native guide needs an absorbed ACP steer and tracks its final ${terminal} outcome`, { timeout: 10000 }, async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'rb-guide-ack-'));
     const peer = path.join(root, 'peer.mjs');
@@ -1755,7 +1755,22 @@ for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
             options: [{ kind: 'allow_once', optionId: 'yes' }] } });
         } else if (id === 'permission') {
           if (result.outcome.optionId !== 'yes') process.exit(1);
+          if (${terminal === 'permission race'}) {
+            update({ sessionUpdate: 'tool_call', toolCallId: 'other', kind: 'read' });
+            out({ id: 'other', method: 'session/request_permission', params: { sessionId,
+              toolCall: { toolCallId: 'other', kind: 'read', name: 'read_file', rawInput: { Path: '/screenshot.png' } },
+              options: [{ kind: 'allow_once', optionId: 'yes' }] } });
+          }
           update({ sessionUpdate: 'tool_call_update', toolCallId: 'guide', status: 'completed' });
+        } else if (id === 'other') {
+          if (result.outcome.optionId !== 'yes') process.exit(1);
+        } else if (method === 'session/prompt' && ${terminal === 'permission race'} && !steer) {
+          steer = id;
+          out({ id, error: { code: -1, message: "Can't add this prompt to session guide: the running prompt is waiting for a permission or question answer" } });
+          update({ sessionUpdate: 'tool_call_update', toolCallId: 'other', status: 'completed' });
+          out({ id: first, result: { stopReason: 'end_turn' } });
+        } else if (method === 'session/prompt' && ${terminal === 'permission race'}) {
+          out({ id, result: { stopReason: 'end_turn' } });
         } else if (method === 'session/prompt') steer = id;
         else if (method === 'mock/absorb') out({ id: first, result: { stopReason: 'end_turn' } });
         else if (method === 'mock/finish') out(${JSON.stringify(terminal)} === 'rejected'
@@ -1771,6 +1786,7 @@ for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
     const gate = () => handlers.tool_call({ toolName: 'computer_use' }, ctx);
     handlers.agent_start({}, ctx);
     const sent = Promise.withResolvers(), journal = Promise.withResolvers();
+    const permission = Promise.withResolvers(), writes = [];
     let child, closed;
     const route = createCompanionAgyProvider({
       ordinary: true, account: { model: HYDROGEN }, sessionManager: manager,
@@ -1781,12 +1797,17 @@ for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
           account: { home: root, profile: path.join(root, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
           spawnProcess(_cmd, _args, options) {
             child = spawn(process.execPath, [peer], options);
+            const write = child.stdin.write.bind(child.stdin);
+            child.stdin.write = (line, ...args) => {
+              writes.push(JSON.parse(line));
+              return write(line, ...args);
+            };
             closed = once(child, 'close');
             return child;
           },
         });
         const steer = conn.steer;
-        conn.steer = blocks => { const ok = steer(blocks); sent.resolve(ok); return ok; };
+        conn.steer = (...args) => { const ok = steer(...args); sent.resolve(ok); return ok; };
         return conn;
       },
     });
@@ -1794,12 +1815,27 @@ for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
     manager.addUser('read guide');
     const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read guide' }] }, {
       providerExecCwd: root, providerExecAgentDir: root, providerNativeReadAllowed: () => true,
-      providerAuthorizeNativeRead: async () => true, providerExecuteTool: () => assert.fail('no tool replay'),
+      providerAuthorizeNativeRead: async (_, file) => file === '/screenshot.png' ? permission.promise : true,
+      providerExecuteTool: () => assert.fail('no tool replay'),
       providerOpenSessionMcp: async () => ({ url: 'http://localhost/', headers: [{ value: 'test' }], close() {} }),
       onToolResult: result => journal.resolve(result),
     });
     assert.equal(await Promise.race([sent.promise, stream.result]), true);
     assert.equal((await gate()).block, true);
+    if (terminal === 'permission race') {
+      assert.equal(writes.filter(w => w.method === 'session/prompt').length, 1);
+      assert.equal(route.steer({ text: 'keep working' }), true);
+      assert.equal(writes.filter(w => w.method === 'session/prompt').length, 1);
+      permission.resolve(true);
+      const message = await stream.result;
+      assert.notEqual(message.stopReason, 'error');
+      assert.equal(child.killed, false);
+      assert.equal((await gate()).block, true);
+      assert.equal((await journal.promise).details.modelGuideAllocationStamp, undefined);
+      assert.deepEqual(writes.filter(w => w.id === 'other' || w.method === 'session/prompt').map(w => w.method ?? w.id),
+        ['session/prompt', 'other', 'session/prompt', 'session/prompt']);
+      return;
+    }
     child.stdin.write('{"method":"mock/absorb"}\n');
     const result = await journal.promise;
     assert.ok(result.details.modelGuideAllocationStamp);

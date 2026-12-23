@@ -649,18 +649,18 @@ export async function resolveCompanionAgy(selection, env = process.env) {
   return { home, profile, isolated, command, model: selection.model };
 }
 
-function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, authorizeRead, speedTracker }) {
-  let sequence = 0, latestPromptId;
+function connect(child, { onUpdate, isActive, getTurn, mcpName = 'rubato_companion', onUnavailableTool, authorizeRead, speedTracker }) {
+  let sequence = 0;
   const pending = new Map();
   let closed;
   let sessionId;
   let usage;
   const availableCommandsBySession = new Map();
   const availableCommandsWaiters = new Map();
-  const send = data => {
+  const send = (data, flushed) => {
     const wire = { jsonrpc: '2.0', ...data };
     try { speedTracker?.fromClient(wire); } catch { /* best-effort telemetry */ }
-    child.stdin.write(`${JSON.stringify(wire)}\n`);
+    child.stdin.write(`${JSON.stringify(wire)}\n`, flushed);
   };
   const stop = error => {
     closed ??= error;
@@ -706,6 +706,8 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
       } else if (msg.method && Object.hasOwn(msg, 'id')) {
         // A native file title may contain the MCP name as part of a filename.
         if (msg.method === 'session/request_permission') {
+          const turn = msg.params?.sessionId === sessionId && getTurn();
+          if (turn) turn.permissions++;
           const call = msg.params?.toolCall;
           const rawServer = call?.rawInput?.ServerName ?? call?.rawInput?.serverName ?? call?.rawInput?.server_name;
           const isRead = call?.name === 'read_file' || (call?.kind === 'read' && call?.rawInput?.Path != null);
@@ -729,7 +731,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
             if (once && await authorizeRead(call).catch(() => false) && isActive() && msg.params.sessionId === sessionId)
               option = once;
           }
-          if (!option) {
+          if (!option && turn === getTurn()) {
             if (isActive() && msg.params?.sessionId === sessionId && call?.toolCallId && !isRubatoMcp)
               onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'cancelled' });
             console.error(`companion-agy: denied permission for toolCall name=${JSON.stringify(call?.name ?? null)} title=${JSON.stringify(call?.title ?? null)} server=${JSON.stringify(rawServer ?? null)}`);
@@ -737,7 +739,12 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
               onUnavailableTool(call?.name ?? call?.title ?? 'unknown');
           }
           send({ id: msg.id, result: { outcome: option ? { outcome: 'selected', optionId: option.optionId }
-            : { outcome: 'cancelled' } } });
+            : { outcome: 'cancelled' } } }, error => {
+            if (error) return stop(error);
+            if (turn && --turn.permissions === 0) {
+              for (const dispatch of turn.waiting.splice(0)) dispatch();
+            }
+          });
         } else send({ id: msg.id, error: { code: -32601, message: 'Client method not provided' } });
       } else if (pending.has(msg.id)) {
         const item = pending.get(msg.id);
@@ -758,7 +765,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   };
   return {
     get closed() { return Boolean(closed); },
-    get promptPending() { return pending.has(latestPromptId); },
+    get promptPending() { return [...pending.values()].some(item => item.method === 'session/prompt'); },
     get usage() { return usage; },
     bind(id) {
       if (sessionId !== id) usage = undefined;
@@ -839,12 +846,11 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     ) {
       if (closed) throw closed;
       const id = ++sequence;
-      if (method === 'session/prompt') latestPromptId = id;
       const timer = timeoutMs === undefined ? undefined
         : setTimeout(() => stop(new Error(`Antigravity did not answer ${method}`)), timeoutMs);
       try {
         return await new Promise((resolve, reject) => {
-          pending.set(id, { resolve, reject });
+          pending.set(id, { method, resolve, reject });
           send({ id, method, params });
         });
       } finally { clearTimeout(timer); }
@@ -978,6 +984,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
         })
       : null;
     connection = connect(child, {
+      getTurn: () => active,
       isActive: () => Boolean(active) && !active.signal?.aborted,
       onUpdate: update => active?.onUpdate(update),
       authorizeRead: nativeRead ? async call => {
@@ -1132,16 +1139,38 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
         }
         return false;
       },
-      steer(steerPrompt) {
+      steer(steerPrompt, { auxiliary = false } = {}) {
         if (!active || active.signal?.aborted || connection.closed || !connection.promptPending) return false;
         // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
         // running prompt with `end_turn` and continues tools/subagents under the new prompt.
-        const running = active.running;
-        const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt });
-        next.catch(() => {});
-        active.steeredQueue.push(next);
-        active.running = next;
-        active.absorbed = running?.then(result => result?.stopReason === 'end_turn', () => false) ?? Promise.resolve(false);
+        const turn = active;
+        const absorbed = Promise.withResolvers(), outcome = Promise.withResolvers();
+        turn.absorbed = absorbed.promise;
+        turn.outcome = outcome.promise;
+        outcome.promise.catch(() => {});
+        const dispatch = () => {
+          if (active !== turn || turn.signal?.aborted || connection.closed || !connection.promptPending) {
+            absorbed.resolve(false);
+            outcome.resolve({ stopReason: 'cancelled' });
+            return;
+          }
+          const running = turn.running;
+          const next = connection.request('session/prompt', { sessionId, prompt: steerPrompt });
+          outcome.resolve(next);
+          // Keep the raw rejection for gate revocation, not for the turn drain.
+          const tracked = next.catch(error => {
+            absorbed.resolve(false);
+            if (!auxiliary || !/can't add this prompt|waiting for a permission or question answer/i.test(error.message)) throw error;
+            if (turn.running === tracked) turn.running = running;
+            return running;
+          });
+          tracked.catch(() => {});
+          turn.steeredQueue.push(tracked);
+          turn.running = tracked;
+          running.then(result => absorbed.resolve(result?.stopReason === 'end_turn'), () => absorbed.resolve(false));
+        };
+        if (turn.permissions) turn.waiting.push(dispatch);
+        else dispatch();
         return true;
       },
       /** Settles once agy has taken the latest steer into the turn (its previous prompt resolved). */
@@ -1149,14 +1178,15 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
         return active?.absorbed ?? Promise.resolve(false);
       },
       steerOutcome() {
-        return active?.running;
+        return active?.outcome;
       },
       async prompt({ prompt, signal, onUpdate, authorizeRead }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
         signal?.throwIfAborted();
-        active = { signal, onUpdate, authorizeRead, unavailableTools: [], steeredQueue: [] };
+        active = { signal, onUpdate, authorizeRead, unavailableTools: [], steeredQueue: [], permissions: 0, waiting: [] };
         let cancelFallback;
         const onTurnAbort = () => {
+          for (const dispatch of active.waiting.splice(0)) dispatch();
           // Cancel the turn in place so the live AGY process stays reusable for the next turn or rewind.
           if (sessionId && connection?.cancelTurn) {
             cancelFallback = connection.cancelTurn({ graceMs: cancelGraceMs });
@@ -1181,12 +1211,16 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
           // Rejecting a native tool cancels AGY's entire turn. Continue once on
           // the same history, never replaying actions with possible side effects.
           if (active.unavailableTools.length) {
+            // A denied tool ended this prompt. Do not carry delayed steers
+            // into the recovery prompt, even if authorization finishes later.
+            for (const dispatch of active.waiting.splice(0)) dispatch();
             active.unavailableTools = [];
             result = await (active.running = connection.request('session/prompt', { sessionId, prompt: [{ type: 'text', text:
               `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
               `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
               'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
               'If you cannot continue with those tools, explain the blocker to the user.' }] }));
+            while (active.steeredQueue.length) result = await active.steeredQueue.shift();
             signal?.throwIfAborted();
             if (active.unavailableTools.length) {
               onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text',
@@ -1204,7 +1238,9 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
           throw error;
         } finally {
           cancelFallback?.clear();
+          const waiting = active.waiting;
           active = undefined;
+          for (const dispatch of waiting.splice(0)) dispatch();
           signal?.removeEventListener('abort', onTurnAbort);
         }
       },
@@ -1798,7 +1834,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             if (completed && sessionManager?.[NATIVE_SKILL_READ]) {
               try {
                 const stamp = sessionManager[NATIVE_SKILL_READ].complete(entry.path, (text, { grant, revoke }) => {
-                  if (connection?.steer?.([{ type: 'text', text }]) !== true) return false;
+                  if (connection?.steer?.([{ type: 'text', text }], { auxiliary: true }) !== true) return false;
                   if (!connection.steerAbsorbed) return true;
                   // Capture both promises before any other steer replaces them.
                   const absorbed = connection.steerAbsorbed();
@@ -1812,7 +1848,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                     }
                     entry.finish?.();
                   };
-                  outcome?.then(result => { if (result?.stopReason === 'cancelled') fail(); }, fail);
+                  outcome?.then(result => { if (signal.aborted || result?.stopReason === 'cancelled') fail(); }, fail);
                   Promise.resolve(absorbed).then(ok => {
                     if (!entry.finish) return;
                     if (ok === true && !signal.aborted) details.modelGuideAllocationStamp = grant();
@@ -1869,7 +1905,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             const result = await pending;
             const live = connection;
             const delivered = steerToolImages(name, result, blocks =>
-              currentTurn === turn && !turn.signal.aborted && typeof live?.steer === 'function' && live.steer(blocks));
+              currentTurn === turn && !turn.signal.aborted && typeof live?.steer === 'function' && live.steer(blocks, { auxiliary: true }));
             // Hold the tool result until agy has taken the images into the turn, so the model's
             // next step already sees them instead of answering from the "attached" note alone.
             if (delivered !== result && typeof live?.steerAbsorbed === 'function') {

@@ -144,14 +144,15 @@ const withoutBlankLabels = (payload) => {
 // Provider errors arrive as `errorMessage`, often wrapping a JSON body. T3 paints
 // `item.completed.detail` and `turn.completed.errorMessage`; empty failed items
 // look like a hang because the spinner has nothing to replace.
+const displayError = value => nonempty(nonempty(value)?.replace(/^(?:(?:rubato|senpi):no-turn-retry:\s*)+/, ''));
 export const errorDetail = (message) => {
-  const raw = nonempty(message?.errorMessage);
+  const raw = displayError(message?.errorMessage);
   if (!raw) return;
   const start = raw.indexOf('{');
   if (start === -1) return raw;
   try {
     const parsed = JSON.parse(raw.slice(start));
-    const inner = nonempty(parsed?.error?.message) || nonempty(parsed?.message);
+    const inner = displayError(parsed?.error?.message) || displayError(parsed?.message);
     return inner ?? raw;
   } catch {
     return raw;

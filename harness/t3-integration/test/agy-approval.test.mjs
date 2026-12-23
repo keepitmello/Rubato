@@ -629,4 +629,55 @@ test('native skill steering preserves client prompt IDs, denial, cancellation an
   assert.equal((await snapshot()).modelGuideStamp, allocationConfigStamp({ configPath }));
   send({ agent: finish(newer) });
   assert.deepEqual(await next(), finish(5));
+
+  await prompt(6);
+  await update({ sessionUpdate: 'compaction' });
+  const hold = id => agent({ id, method: 'session/request_permission', params: { sessionId,
+    toolCall: { toolCallId: `parallel-${id}`, name: 'read_file', kind: 'read', rawInput: { Path: '/screen.png' } },
+    options: [{ kind: 'allow_once', optionId: 'ok' }] } });
+  const answer = id => client({ id, result: { outcome: { outcome: 'selected', optionId: 'ok' } } });
+  await hold(91);
+  await hold(92);
+  await read('parallel-guide', 'model-guide');
+  await answer(92);
+  await answer(91);
+  const { echo: live } = await next();
+  assert.match(live.params.prompt[0].text, /live bridge setting/);
+  const busy = { code: -1, message: "Can't add this prompt to session active: the running prompt is waiting for a permission or question answer" };
+  send({ agent: { id: live.id, error: busy } });
+  await hold(93);
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  send({ id: 7, method: 'session/prompt', params: { sessionId, prompt: [] } });
+  await answer(93);
+  assert.equal((await next()).echo.id, 7);
+  await agent(finish(6));
+  await agent(finish(7));
+
+  await prompt(8);
+  await hold(94);
+  await read('cancel-before-flush', 'model-guide');
+  send({ id: 9, method: 'session/prompt', params: { sessionId, prompt: [] } });
+  send({ method: 'session/cancel', params: { sessionId } });
+  assert.deepEqual(await next(), { jsonrpc: '2.0', ...finish(9, 'cancelled') });
+  assert.equal((await next()).echo.method, 'session/cancel');
+  await answer(94);
+  await agent(finish(8, 'cancelled'));
+  await prompt(10);
+  await hold(95);
+  await read('parallel-a', 'model-guide');
+  await read('parallel-b', 'model-guide');
+  await answer(95);
+  const firstLive = (await next()).echo.id;
+  const secondLive = (await next()).echo.id;
+  send({ agent: { id: firstLive, error: busy } });
+  send({ agent: { id: secondLive, error: busy } });
+  await agent(finish(10));
+  await prompt(11);
+  const late = await guide('late-rejection');
+  send({ agent: finish(11) });
+  send({ agent: { id: late, error: busy } });
+  assert.deepEqual(await next(), finish(11));
+  await prompt(12);
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  await agent(finish(12));
 });

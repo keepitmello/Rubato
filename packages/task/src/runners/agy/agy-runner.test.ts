@@ -27,7 +27,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { skills?: "live" | "reject" | "abort"; delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
+function makeFakeAgy(options: { skills?: "live" | "reject" | "abort" | "race" | "settled"; delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -184,10 +184,27 @@ rl.on("line", (line) => {
         emit({ sessionUpdate: "tool_call_update", toolCallId: "deny", kind: "read", status: "completed",
           rawInput: { Path: "/skills/model-guide/SKILL.md" } });
         read("dispatch", "dispatching", "completed");
+        if (skills === "race" || skills === "settled") {
+          process.stdout.write([
+            { id: 556, method: "session/request_permission", params: { sessionId: "sess-1",
+              toolCall: { toolCallId: "other", name: "read_file", kind: "read", rawInput: { Path: "/screen.png" } },
+              options: [{ kind: "allow_once", optionId: "yes" }] } },
+            { method: "session/update", params: { sessionId: "sess-1", update: {
+              sessionUpdate: "tool_call_update", kind: "read", toolCallId: "guide", status: "completed",
+              rawInput: { Path: "/skills/model-guide/SKILL.md" },
+            } } },
+            ...(skills === "settled" ? [{ id: msg.id, result: { stopReason: "end_turn" } }] : []),
+          ].map(frame => JSON.stringify(frame) + "\\n").join(""));
+          return;
+        }
         read("guide", "model-guide", "completed", true);
         return;
       }
       if (promptCount === 2) {
+        if (skills === "race") {
+          send({ id: msg.id, error: { code: -1, message: "Can't add this prompt to session sess-1: the running prompt is waiting for a permission or question answer" } });
+          return send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
+        }
         send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
         if (skills === "reject") return send({ id: msg.id, error: { code: -1, message: "steer rejected" } });
       } else if (text === "late-read") {
@@ -1496,7 +1513,7 @@ rl.on("line", (line) => {
   })
 })
 
-for (const skills of ["live", "reject", "abort"] as const) {
+for (const skills of ["live", "reject", "abort", "race", "settled"] as const) {
   test(`ACP native skill reads: ${skills}`, async () => {
     const fake = makeFakeAgy({ skills, mcpReadyDelayMs: 0 })
     const configDir = path.join(fake.home, ".gemini", "config")
@@ -1530,11 +1547,21 @@ for (const skills of ["live", "reject", "abort"] as const) {
         return
       }
       expect((await outcome).status).toBe(skills === "reject" ? "error" : "completed")
-      expect(attempts).toBe(1)
+      expect(attempts).toBe(skills === "settled" ? 0 : 1)
       expect(await (await get()).json()).toEqual({
-        dispatching: true, modelGuideStamp: skills === "reject" ? null : "current", windowGeneration: 0,
+        dispatching: true, modelGuideStamp: skills === "live" ? "current" : null, windowGeneration: 0,
       })
       const prompts = fake.readLogs().filter(line => line.method === "session/prompt")
+      if (skills === "settled") {
+        expect(prompts).toHaveLength(1)
+        return
+      }
+      if (skills === "race") {
+        expect(fake.readLogs().filter(line => line.id === 556 || line.method === "session/prompt")
+          .map(line => line.method ?? line.result.outcome.optionId)).toEqual(["session/prompt", "yes", "session/prompt"])
+        await handle.followUp("still connected")
+        expect((await handle.waitForOutcome()).status).toBe("completed")
+      }
       expect(prompts[1].params.prompt).toEqual([{ type: "text", text: "current live allocation" }])
       expect(readFileSync(path.join(spec.stateDir, AGY_TRANSCRIPT_FILE), "utf8")).not.toContain("current live allocation")
       if (skills === "live") {

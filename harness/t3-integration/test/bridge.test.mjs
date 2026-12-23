@@ -12,6 +12,7 @@ import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
 import { CATALOGUE_REUSE_MS, catalogueConfigStamp, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
+import { TURN_RETRY_SUPPRESSION_PREFIX } from '../../pi-runtime/features/providers/auth-pool/classify.mjs';
 import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS } from '../../rubato-pi/src/context-budget.mjs';
 import {t3Modules} from './t3-source.mjs';
 import { CODEX_ULTRAFAST_MODEL_IDS } from '../../../packages/model-core/src/product-model-catalog.mjs';
@@ -1405,6 +1406,14 @@ test('reopening a session does not replay retried attempts as error lines', () =
   for (const message of [failedAttempt(1, 'Connection error.'), answer(2),
     failedAttempt(3, 'Connection error.'), failedAttempt(4, 'Request timed out.'), answer(5)]) p.message(message, true);
   assert.deepEqual(failedItems(), []);
+});
+
+test('errorDetail hides retry suppression markers in plain and wrapped provider errors', () => {
+  for (const prefix of [TURN_RETRY_SUPPRESSION_PREFIX, 'senpi:no-turn-retry:']) {
+    assert.equal(errorDetail({ errorMessage: `${prefix} terminated` }), 'terminated');
+    assert.equal(errorDetail({ errorMessage: `${prefix}{"error":{"message":"quota exceeded"}}` }), 'quota exceeded');
+    assert.equal(errorDetail({ errorMessage: `HTTP 403: {"message":"${prefix} denied"}` }), 'denied');
+  }
 });
 
 test('errorDetail unwraps a JSON provider body', () => {

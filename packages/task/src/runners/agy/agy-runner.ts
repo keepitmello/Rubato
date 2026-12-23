@@ -84,6 +84,8 @@ export function isUnreadyAgyAvailableCommands(commands: unknown): boolean {
 
 type JsonRpcRecord = Record<string, unknown>
 
+const DROPPED_STEER = Symbol("dropped steer")
+
 type PendingRequest = {
   readonly method?: string
   readonly resolve: (result: unknown) => void
@@ -504,8 +506,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   readonly #closedReads = new Set<string>() // denied or already terminal; ACP can repeat a full update
   #skills: SkillReads = { dispatching: false, modelGuideStamp: null, windowGeneration: 0 }
   #steeredPrompts: Promise<unknown>[] = []
-  #latestPrompt?: Promise<unknown>
-  #latestPromptId?: number
+  readonly #prompts = new Map<number, Promise<unknown>>()
+  #permissions = 0
+  readonly #waiting: Array<(ready: boolean) => void> = []
   #inboxPoller: AgyMemberInboxPoller | undefined
   #transcript: AgyTranscript | undefined
   readonly #toolNames = new Map<string, string>()
@@ -545,6 +548,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       if (this.#stderr.length < 4096) this.#stderr += text
     })
     child.once("exit", (code, signal) => {
+      this.#prompts.clear()
+      this.#flushWaiting()
       this.#inboxPoller?.shutdown()
       this.#controlClose?.()
       this.#release()
@@ -623,7 +628,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     }
   }
 
-  #write(message: Record<string, unknown>): void {
+  #write(message: Record<string, unknown>, flushed?: (error?: Error | null) => void): void {
     if (
       this.#disposed ||
       this.#child.exitCode !== null ||
@@ -633,7 +638,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     ) {
       throw new Error("agy acp transport is closed")
     }
-    this.#child.stdin.write(`${JSON.stringify(message)}\n`)
+    this.#child.stdin.write(`${JSON.stringify(message)}\n`, flushed)
   }
 
   request(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
@@ -748,11 +753,11 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.#parentNotes.length = 0
       if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
     }
-    this.#latestPromptId = id
-    this.#latestPrompt = new Promise((resolve, reject) => {
+    const request = new Promise<unknown>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
     })
-    return this.#latestPrompt
+    this.#prompts.set(id, request)
+    return request
   }
 
   notify(method: string, params: Record<string, unknown>): void {
@@ -774,6 +779,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       const pending = this.#pending.get(parsed.id)
       if (pending === undefined) return
       this.#pending.delete(parsed.id)
+      this.#prompts.delete(parsed.id)
+      if (!this.#prompts.size) this.#flushWaiting()
       if (pending.timer !== undefined) clearTimeout(pending.timer)
       if (isRecord(parsed.error)) {
         const message = typeof parsed.error.message === "string" ? parsed.error.message : "ACP request failed"
@@ -808,10 +815,17 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         const result = optionId !== undefined
           ? { outcome: { outcome: "selected", optionId } }
           : { outcome: { outcome: "cancelled" } }
+        const local = params.sessionId === undefined || params.sessionId === this.sessionId
+        if (local) this.#permissions++
+        // Bun can call the write callback inline. Consume the rest of this
+        // stdout batch (including cancellations and more permissions) first.
+        const flushed = (error?: Error | null) => queueMicrotask(() => {
+          if (local && --this.#permissions === 0) this.#flushWaiting(!error)
+        })
         try {
-          this.#write({ jsonrpc: "2.0", id: parsed.id, result })
-        } catch {
-          // ignore if process is closing
+          this.#write({ jsonrpc: "2.0", id: parsed.id, result }, flushed)
+        } catch (error) {
+          flushed(error as Error)
         }
         return
       }
@@ -839,7 +853,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #observeRead(update: JsonRpcRecord): void {
     // Responses leave #pending in wire order, before #promptActive changes in
     // a microtask. A later frame in the same chunk cannot steer a settled turn.
-    if (this.#latestPromptId === undefined || !this.#pending.has(this.#latestPromptId)) return
+    if (!this.#prompts.size) return
     const id = update.toolCallId
     if (typeof id !== "string" || !id || this.#closedReads.has(id) || !this.#promptActive || this.#aborted || this.#disposed) return
     const entry = this.#reads.get(id) ?? { read: false, path: "" }
@@ -856,14 +870,21 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     const skill = /(?:^|\/)(dispatching|model-guide)\/SKILL\.md$/.exec(entry.path.replaceAll("\\", "/"))?.[1]
     const window = this.#skills
     if (skill === "dispatching") window.dispatching = true
-    const previous = this.#latestPrompt
-    if (skill !== "model-guide" || !previous || !this.#resolveModelGuide) return
+    if (skill !== "model-guide" || !this.#resolveModelGuide) return
+    void this.#whenReady(previous => {
+      if (this.#skills !== window) return
+      this.#sendGuide(previous, window)
+    }).catch(() => {})
+  }
+
+  #sendGuide(previous: Promise<unknown>, window: SkillReads): void {
+    if (!this.#resolveModelGuide) return
     try {
       const { stamp, text } = this.#resolveModelGuide()
       if (!text.trim() || !stamp) return
       // A block array bypasses user journaling and leaves queued parent notes alone.
       const next = this.#sendPromptRequest([{ type: "text", text }])
-      this.#queueSteer(next)
+      this.#queueSteer(next, true)
       // ACP acknowledges a live steer by ending the preceding prompt.
       let failed = false
       const revoke = () => {
@@ -1047,7 +1068,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           // ACP ends the previous prompt when a live steer arrives, even while
           // the same work continues. Keep the manager's original outcome pending.
           while (this.#steeredPrompts.length > 0) {
-            result = await this.#steeredPrompts.shift()
+            const steered = await this.#steeredPrompts.shift()
+            if (steered !== DROPPED_STEER) result = steered
           }
         } catch (error: unknown) {
           if (this.#aborted) {
@@ -1240,29 +1262,60 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.startTurn(text, { tracked: true, ...options })
       return
     }
-    this.#queueSteer(this.#sendPromptRequest(text, options))
+    const sent = await this.#whenReady(() => {
+      this.#queueSteer(this.#sendPromptRequest(text, options))
+      return true
+    })
+    if (!sent) throw new Error("AGY prompt ended before steer delivery")
   }
 
   async deliverToolMedia(prompt: JsonRpcRecord[]): Promise<boolean> {
-    const previous = this.#latestPrompt
-    if (!this.#promptActive || this.#aborted || !previous) return false
-    this.#queueSteer(this.#sendPromptRequest(prompt))
+    const sent = await this.#whenReady(previous => {
+      const next = this.#sendPromptRequest(prompt)
+      this.#queueSteer(next, true)
+      return { previous, next }
+    })
+    if (!sent) return false
     // AGY resolves the previous request when it absorbs the steer. Never wait for
     // the new request here: the model is still waiting on this very tool call.
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await Promise.race([previous, new Promise(resolve => { timer = setTimeout(resolve, 10_000) })])
-      return true
+      return await Promise.race([
+        sent.previous.then(() => true),
+        sent.next.then(() => false, () => false),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), 10_000) }),
+      ])
     } finally {
       clearTimeout(timer)
     }
   }
 
-  #queueSteer(next: Promise<unknown>): void {
+  #flushWaiting(ready = false): void {
+    for (const dispatch of this.#waiting.splice(0)) dispatch(ready)
+  }
+
+  // Dispatch synchronously in wire order, including when the last permission write drains.
+  #whenReady<T>(send: (previous: Promise<unknown>) => T): Promise<T | undefined> {
+    return new Promise((resolve, reject) => {
+      const dispatch = (ready: boolean) => {
+        const previous = [...this.#prompts.values()].at(-1)
+        if (!ready || !previous || !this.#promptActive || this.#disposed || this.#aborted) return resolve(undefined)
+        try { resolve(send(previous)) } catch (error) { reject(error) }
+      }
+      if (this.#permissions && this.#prompts.size && this.#promptActive) this.#waiting.push(dispatch)
+      else dispatch(true)
+    })
+  }
+
+  #queueSteer(next: Promise<unknown>, auxiliary = false): void {
+    const tracked = auxiliary ? next.catch(error => {
+      if (/can't add this prompt|waiting for a permission or question answer/i.test(error.message)) return DROPPED_STEER
+      throw error
+    }) : next
     // A later prompt may fail before an earlier one settles. The original
     // outcome above owns that failure; avoid an unhandled rejection meanwhile.
-    next.catch(() => {})
-    this.#steeredPrompts.push(next)
+    tracked.catch(() => {})
+    this.#steeredPrompts.push(tracked)
   }
 
   async followUp(text: string): Promise<void> {
@@ -1311,6 +1364,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       return
     }
     this.#disposed = true
+    this.#flushWaiting()
     this.#promptActive = false
     this.#turnTracked = false
     this.#resolvePendingWaiter({ kind: "cancelled" })
