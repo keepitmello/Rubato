@@ -3,13 +3,18 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createInspector } from '../src/session-inspect.mjs';
 import { BACKFILL } from '../src/session-search.mjs';
+import { packVector, unpackVector, TURN_CHARS } from '../src/session-search-index.mjs';
+import { cosineDistance, vectorNorm, vectorToBlob } from '../../msearch/src/store.mjs';
+import { TRANSLATION_KO_PROMPT } from '../../msearch/src/translate-prompt.mjs';
+import { EMBEDDING_BATCH_SIZE } from '../../msearch/src/ai.mjs';
 
 const message = (id, content, role = 'user') => ({ id, type: 'message', message: { content, role, timestamp: 100 } });
 const line = entry => JSON.stringify(entry) + '\n';
-function fixture(t, embed, timeoutMs) {
+function fixture(t, embed, timeoutMs, extra = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-search-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const sessionsDir = path.join(root, 'sessions');
@@ -19,11 +24,11 @@ function fixture(t, embed, timeoutMs) {
     writeFileSync(file, [ { type: 'session', id, cwd }, { type: 'session_info', name: title }, message('u', content) ].map(line).join(''));
     return file;
   };
-  const { search } = createInspector({ agentDir: root, sessionsDir, cwds: () => [root],
-    client: embed ? { model: 'mock', embed } : undefined, timeoutMs });
+  const client = embed ? { model: 'mock', embed, ...extra } : undefined;
+  const { search } = createInspector({ agentDir: root, sessionsDir, cwds: () => [root], client, timeoutMs });
   const results = async (query, options = {}) => (await search({ query, ...options })).results;
   const ids = async (...args) => (await results(...args)).map(r => r.sessionId ?? r.agentId);
-  return { root, add, results, ids, index: () => new DatabaseSync(path.join(root, 'server', 'session-search.sqlite')) };
+  return { root, add, results, ids, client, index: () => new DatabaseSync(path.join(root, 'server', 'session-search.sqlite')) };
 }
 
 test('spacing in both directions, title weighting, compact readable entry anchors and identifier precision', async t => {
@@ -60,7 +65,7 @@ test('English queries retrieve Korean samples; only changed samples are embedded
   assert.deepEqual(mac.map(r => r.sessionId), ['mac']);
   assert.equal(mac[0].hits[0].entryId, 'u');
   assert.equal(calls[0].length, 3);
-  assert.ok(calls[0].every(s => s.length <= 1500 && !s.includes('private_tool_path')));
+  assert.ok(calls[0].every(s => s.length <= TURN_CHARS && !s.includes('private_tool_path')));
   assert.deepEqual(await ids('timeline scrollbar'), ['ui']);
   assert.equal(calls.at(-1).length, 1);
   assert.deepEqual(await ids('compact desktop', { exclude: 'mac' }), []);
@@ -89,6 +94,108 @@ test('a failed or stalled embedding request cannot suppress lexical evidence', a
     add('one', 'one', 'rareterm');
     assert.deepEqual(await ids('rareterm'), ['one']);
   }
+});
+
+test('per-vector int8 scale round-trips and preserves cosine with a reusable scan buffer', () => {
+  let seed = 7;
+  const values = () => Float32Array.from({ length: 1536 }, () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 2 ** 31 - 1;
+  });
+  const dist = (a, b) => cosineDistance(a, vectorNorm(a), b, vectorNorm(b));
+  for (let i = 0; i < 32; i++) {
+    const query = values(), value = values().map(x => x * (i + 1) / 1000);
+    const blob = packVector(value), scratch = new Float32Array(value.length);
+    const decoded = unpackVector(blob, scratch);
+    assert.ok(blob.byteLength < value.byteLength * 0.26);
+    assert.equal(decoded, scratch);
+    const scale = blob.readFloatLE(1);
+    assert.ok(decoded.every((x, k) => Math.abs(x - value[k]) <= scale * 0.501));
+    assert.ok(Math.abs(dist(query, value) - dist(query, decoded)) < 0.001);
+  }
+  assert.equal(packVector([0, 0]), null);
+  assert.equal(packVector([1, NaN]), null);
+});
+
+test('a v2 float index is compacted in place without asking for a single embedding', async t => {
+  const calls = [];
+  const { add, ids, index } = fixture(t, async texts => {
+    calls.push(texts);
+    return texts.map(() => [1, 0]);
+  });
+  add('one', '기록', '예전 파일 statev2.sqlite');
+  await ids('statev2.sqlite');
+  const db = index();
+  t.after(() => db.close());
+  db.prepare('INSERT INTO embeddings SELECT ?,hash,? FROM turns').run('mock', vectorToBlob([1, 0]));
+  db.exec('PRAGMA user_version=2; DROP TABLE translations');
+  assert.deepEqual(await ids('statev2.sqlite'), ['one']);
+  assert.deepEqual(calls, []);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.deepEqual([...unpackVector(db.prepare('SELECT vector FROM embeddings').get().vector, new Float32Array(2))], [1, 0]);
+  assert.deepEqual(await ids('검색'), ['one']);
+  assert.deepEqual(calls, [['검색']]);
+});
+
+test('Korean translation and English searches share one bounded batch; cache keys include prompt and model', async t => {
+  const translations = [], calls = [];
+  const query = 'spare battery', ko = '예비 배터리';
+  const { add, ids, index, client } = fixture(t, async texts => {
+    calls.push(texts);
+    return texts.map(() => [0, 1]);
+  }, 500, { translateModel: 'test-model', translate: async (...args) => { translations.push(args); return ko; } });
+  add('english', '', query);
+  add('korean', '', ko);
+  for (let i = 0; i < EMBEDDING_BATCH_SIZE; i++) add(`bg${i}`, '', `주제 ${i}`);
+  assert.deepEqual((await ids(query)).sort(), ['english', 'korean']);
+  assert.deepEqual(translations, [[query, client.translateModel, { target: 'ko', timeoutMs: 500 }]]);
+  assert.deepEqual(calls[0].slice(0, 2), [query, ko]);
+  assert.equal(calls[0].length, EMBEDDING_BATCH_SIZE);
+  await ids(query);
+  assert.equal(translations.length, 1);
+  assert.equal(calls.length, 2);
+  const db = index();
+  t.after(() => db.close());
+  const digest = createHash('sha256').update(`${client.translateModel}\n${TRANSLATION_KO_PROMPT}`).digest('hex');
+  assert.equal(db.prepare('SELECT text FROM translations WHERE version=? AND query=?').get(digest, query).text, ko);
+  db.exec("UPDATE translations SET version='old-prompt', text='무효'");
+  await ids(query);
+  client.translateModel = 'another-model';
+  await ids(query);
+  assert.equal(translations.length, 3);
+  for (const q of ['build error', '수정 확인', 'statev2.sqlite', 'v1.2', 'a/b', 'foo_bar', 'search foo-bar']) await ids(q);
+  assert.equal(calls.length, 4);
+  for (const q of ['mixed 한글', '1234', '예비 배터리']) await ids(q);
+  assert.equal(translations.length, 3);
+});
+
+test('offline, stalled, rejected and common translations leave the original query intact', async t => {
+  const query = 'desk lamp';
+  for (const translate of [() => { throw new Error('offline'); }, async () => { throw Object.assign(new Error('429'), { status: 429 }); },
+    () => new Promise(() => {}), async () => '', async () => '수정 확인']) {
+    const calls = [];
+    const { add, ids } = fixture(t, async texts => { calls.push(texts); return texts.map(() => [1, 0]); }, 20, { translate });
+    add('one', '', query);
+    add('noise', '', '수정 확인');
+    assert.deepEqual(await ids(query), ['one']);
+    assert.equal(calls[0].length, 3);
+    assert.equal(calls[0][0], query);
+  }
+});
+
+test('an ambiguous English plateau cannot drown out an isolated Korean turn or promote a translated negative', async t => {
+  const query = 'orbital velocity', negative = 'quantum blockchain submarine';
+  const { add, ids } = fixture(t, async texts => texts.map(s => {
+    if (s === query) return [1, 0, 0];
+    if (s === '공전 속도') return [0, 1, 0];
+    if (s === negative || s === '양자 블록체인 잠수함') return [0, 0, 1];
+    return s.includes('행성') ? [0, 1, 0] : [1, 0, 0];
+  }), 500, { translate: async q => q === query ? '공전 속도' : '양자 블록체인 잠수함' });
+  add('answer', '', '행성이 움직이는 빠르기');
+  for (let i = 0; i < 35; i++) add(`bg${i}`, '', `잡담 ${i}`);
+  assert.deepEqual(await ids(query), ['answer']);
+  assert.deepEqual(await ids(negative), []);
+  assert.deepEqual(await ids(negative), []);
 });
 
 test('one newest-first batch, no warm source rewrites; append, delete and scoped ACP child', async t => {
@@ -142,7 +249,11 @@ test('hosted worker uses the configured route, scopes samples and falls back on 
   const server = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
-    const { input } = JSON.parse(text);
+    const { input, target } = JSON.parse(text);
+    if (req.url === '/v1/translate-query') {
+      assert.equal(target, 'ko');
+      return res.writeHead(429).end('{}');
+    }
     requests.push({ url: req.url, input });
     if (requests.length > 1) return res.writeHead(429).end('{}');
     res.end(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [1, 0] })) }));
@@ -178,6 +289,115 @@ test('Hangul compounds respect word edges, query splits, qualifiers and particle
   for (const query of ['맥미니', '맥 미니', '새 맥 미니']) assert.deepEqual((await ids(query)).sort(), ['joined', 'split'], query);
   assert.deepEqual(await ids('구매 맥 미니 결정'), ['joined'], 'a split word need not start the query or share its order');
   for (const query of ['에어 팟', '에어팟']) assert.deepEqual((await ids(query)).sort(), ['audio', 'audio2'], query);
+});
+
+test('inflected Korean stems start at a word edge, including with a misleading semantic match', async t => {
+  const { add, ids } = fixture(t);
+  add('forms', '일정', '카드를 이동해서 배치하고 사용조차 안 된 것은 삭제했습니다.');
+  for (const query of ['이동', '사용', '삭제', '카드 이동', '사용 삭제']) {
+    assert.deepEqual(await ids(query), ['forms'], query);
+  }
+  const trap = fixture(t, async texts => texts.map(() => [1, 0]));
+  trap.add('other', '간단', '수정 확인 가나다라 마바사 종이거래 이맥 미니멀');
+  for (const query of ['정확', '라마', '이거', '맥미니', '맥 미니']) assert.deepEqual(await trap.ids(query), []);
+});
+
+test('rare words cover a question despite a missing qualifier, but generic or weak fragments do not', async t => {
+  const { add, ids } = fixture(t);
+  for (let i = 0; i < 16; i++) add(`f${i}`, `기록 ${i}`, '화면 구성을 자세하게 설명하자');
+  add('yes', '메뉴', '우클릭으로 대화 상단 고정하는 기능');
+  add('no', '상단', '화면 구성을 자세하게 설명하자');
+  assert.deepEqual(await ids('오른쪽 클릭으로 대화 상단 고정'), ['yes']);
+  assert.deepEqual(await ids('상단에서 대화를 고정하는 방법'), ['yes']);
+  assert.deepEqual(await ids('화면 구성을 자세하게'), []);
+  assert.deepEqual(await ids('고정 고정 재고 물류 지도'), []);
+  assert.deepEqual(await ids('화면 구성 상단 소화기 경보'), []);
+  assert.deepEqual(await ids('대화 상단 고정 statev2.sqlite'), []);
+  add('full', '정리', '오른쪽 클릭으로 대화 상단 고정');
+  assert.deepEqual(await ids('오른쪽 클릭으로 대화 상단 고정'), ['full'], 'do not pad exact results with partial matches');
+  add('log', '로그', `증기선 ${'기록 '.repeat(200)}교량 ${'기록 '.repeat(200)}외곽`);
+  assert.deepEqual(await ids('증기선 교량 외곽 터널'), [], 'one passage must support the partial match');
+  for (let i = 0; i < 12; i++) add(`b${i}`, '참고', '상세한 내용');
+  assert.deepEqual(await ids('상세'), [], 'a widespread adjective is not enough for stem-only recall');
+});
+
+test('a semantic hit anchors the matching question and answer deep in a long transcript; migration and append reuse hashes', async t => {
+  const calls = [];
+  const { add, results, index } = fixture(t, async texts => {
+    calls.push(texts);
+    return texts.map(s => /orbital period|공전주기/.test(s) ? [1, 0] : [0, 1]);
+  });
+  const file = add('long', '여행', '다른 계획 '.repeat(1200));
+  appendFileSync(file, [
+    message('a1', '첫 답변', 'assistant'),
+    message('u2', '금성에 대해 알려줘'),
+    message('tool', 'sensitive output', 'toolResult'),
+    message('a2', '공전주기는 224.7일이야', 'assistant'),
+    message('u3', '이제 돌아가자'),
+    message('a3', '네', 'assistant'),
+  ].map(line).join(''));
+  const query = 'orbital period';
+  const [found] = await results(query, { tools: true });
+  assert.deepEqual(found.hits.map(h => h.entryId), ['u2', 'a2']);
+  assert.match(found.hits[1].snippet, /224.7일/);
+  assert.equal(calls[0].length, 4);
+  assert.ok(calls[0].every(x => x.length <= TURN_CHARS && !x.includes('sensitive')));
+  const db = index();
+  t.after(() => db.close());
+  // Construct a legacy database, including its pre-int8 payloads.
+  for (const { sample, hash } of db.prepare('SELECT sample,hash FROM turns').all()) {
+    db.prepare('UPDATE embeddings SET vector=? WHERE hash=?').run(vectorToBlob(sample.includes('공전주기') ? [1, 0] : [0, 1]), hash);
+  }
+  db.exec('DROP TABLE turns; PRAGMA user_version=1');
+  assert.equal((await results(query))[0].hits[0].entryId, 'u2');
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('SELECT count(*) n FROM turns').get().n, 3);
+  assert.deepEqual(calls.at(-1), [query]);
+  appendFileSync(file, line(message('u4', '내일 또 만나')));
+  await results(query);
+  assert.deepEqual(calls.at(-1), [query, '내일 또 만나']);
+  rmSync(file);
+  assert.deepEqual(await results(query), []);
+  assert.equal(db.prepare('SELECT count(*) n FROM embeddings').get().n, 0);
+});
+
+test('a passage with both clues beats a distant first occurrence, retaining the answer entry', async t => {
+  const { add, results } = fixture(t);
+  const file = add('page', '색인', '설명해줘');
+  appendFileSync(file, line(message('long-answer', '활주로 '.repeat(1500) + '활주로 야간 조명은 청색이야.', 'assistant')));
+  const [result] = await results('활주로 야간 조명');
+  assert.equal(result.hits[0].entryId, 'long-answer');
+  assert.match(result.hits[0].snippet, /활주로 야간 조명은 청색/);
+  assert.ok(result.hits[0].snippet.length <= 242);
+});
+
+test('semantic ties and unrelated queries abstain; backfill includes both ends of one long thread', async t => {
+  const calls = [];
+  const { add, ids } = fixture(t, async texts => {
+    calls.push(texts);
+    return texts.map(s => /submarine|펭귄/.test(s) ? [0, 1] : [1, 0]);
+  });
+  const file = add('long', 'history', 'firstEntry');
+  for (let i = 0; i < BACKFILL + 2; i++) appendFileSync(file, line(message(`u${i}`, `turn${i}`)));
+  assert.deepEqual(await ids('quantum blockchain submarine'), []);
+  assert.equal(calls[0].length, BACKFILL + 1);
+  assert.equal(calls[0][1], `turn${BACKFILL + 1}`);
+  assert.ok(calls[0].some(s => s.includes('firstEntry')));
+  add('another', 'second', 'other information');
+  for (const query of ['남극 펭귄 짝짓기 계절', '수정 확인', 'build error', 'ambiguous']) assert.deepEqual(await ids(query), []);
+});
+
+test('a separated semantic outlier can win a narrow distribution but not a flat plateau', async t => {
+  const { add, ids } = fixture(t, async texts => texts.map(s => {
+    if (s === 'distant concept') return [1, 0];
+    const cos = s.startsWith('winner') ? 0.40 : 0.31 + (Number(s.slice(1)) % 6) / 200;
+    return [cos, Math.sqrt(1 - cos * cos)];
+  }));
+  for (let i = 0; i < 36; i++) add(`row${i}`, '', `x${i}`);
+  add('one', '', 'winner');
+  assert.deepEqual(await ids('distant concept'), ['one']);
+  add('two', '', 'winner too');
+  assert.deepEqual(await ids('distant concept'), []);
 });
 
 test('NFC and NFD search each other, including titles; index explicitly enables FK cascades', async t => {
@@ -219,7 +439,6 @@ test('common English and Korean inflections abstain even on a tiny profile', asy
 });
 
 test('oldest of 300 is not starved, newest stays first, five bounded calls cover all samples', async t => {
-  const { EMBEDDING_BATCH_SIZE } = await import('../../msearch/src/ai.mjs');
   const calls = [];
   const { add, ids } = fixture(t, async texts => {
     calls.push(texts);
@@ -269,4 +488,51 @@ test('relative semantic cluster requires >=32 sessions, tighter gap when partial
   fx2.add('mac2', 'mac2', '윈도우 이사 맥 미니');
   for (let i = 0; i < 35; i++) fx2.add(`bg${i}`, `bg${i}`, `잡담 ${i}`);
   assert.deepEqual(await fx2.ids('mac mini purchase'), ['mac1', 'mac2'], 'two related hits do not cancel each other out against 0.80 background');
+});
+
+test('verification regressions: multi-term single new stem, translation cache hygiene, and corrupt vector safety', async t => {
+  // B1: single newly-stemmed 2-syllable Korean term inside a 3-term query keeps conjugation matching
+  const fx1 = fixture(t);
+  fx1.add('target', '', '우클릭 메뉴를 고정하는 기능');
+  for (let i = 0; i < 11; i++) fx1.add(`s${i}`, '', i < 4 ? `고정 항목 ${i}` : `기타 기록 ${i}`);
+  assert.deepEqual(await fx1.ids('우클릭 미존재 고정은'), ['target']);
+
+  // B2: translation cache normalizes case/whitespace and rejects oversized/multi-line replies
+  let tCalls = 0;
+  const fx2 = fixture(t, async texts => texts.map(s => /배터리/.test(s) ? [1, 0] : [0, 1]), undefined, {
+    translate: async q => {
+      tCalls += 1;
+      return q.includes('bad') ? 'line1\n"ignored" ' + 'word '.repeat(200) + '가' : '  "예비 배터리"  ';
+    },
+  });
+  fx2.add('bat', '전원', '예비 배터리 교체');
+  assert.deepEqual(await fx2.ids('spare battery'), ['bat']);
+  assert.deepEqual(await fx2.ids('  Spare Battery  '), ['bat']);
+  assert.equal(tCalls, 1, 'case/whitespace variants reuse one cached translation');
+  assert.deepEqual(await fx2.ids('bad multiline reply'), [], 'oversized multi-line reply is rejected and not cached');
+  const db2 = fx2.index();
+  t.after(() => db2.close());
+  assert.equal(db2.prepare('SELECT count(*) n FROM translations').get().n, 1);
+
+  // B3: corrupt/non-blob/truncated/negative-scale/subnormal vectors never brick migration or invert cosine
+  const { openIndex, packVector, unpackVector } = await import('../src/session-search-index.mjs');
+  assert.equal(packVector([1e-44, 0, 0, 0]), null, 'subnormal float32 scale underflow returns null');
+  const packed = packVector([-1, 0, 0, 0]);
+  packed.writeFloatLE(-new DataView(packed.buffer, packed.byteOffset).getFloat32(1, true), 1);
+  assert.equal(unpackVector(packed, new Float32Array(4)), null, 'negative scale is rejected');
+
+  const fx3 = fixture(t);
+  fx3.add('ok', '제목', '정상 대화');
+  await fx3.ids('정상');
+  const db3 = fx3.index();
+  db3.exec(`
+    INSERT INTO embeddings VALUES('m', 'bad-text', 'not-a-blob');
+    INSERT INTO embeddings VALUES('m', 'bad-len', X'01020304050607');
+    PRAGMA user_version=2;
+  `);
+  db3.close();
+  const reopened = openIndex(fx3.root);
+  t.after(() => reopened.close());
+  assert.equal(reopened.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(reopened.prepare('SELECT count(*) n FROM embeddings').get().n, 0, 'corrupt rows dropped cleanly');
 });

@@ -13,7 +13,7 @@ import {
   parseRerankSelection, RERANK_MAX_CANDIDATE_CHARS, RERANK_MAX_CANDIDATES,
   RERANK_MAX_QUERY_CHARS, RERANK_PROMPT, rerankRequest,
 } from './rerank-prompt.mjs';
-import { TRANSLATION_MAX_QUERY_CHARS, TRANSLATION_PROMPT, translationRequest } from './translate-prompt.mjs';
+import { frameTranslationQuery, TRANSLATION_MAX_QUERY_CHARS, translationPromptFor, translationRequest } from './translate-prompt.mjs';
 
 export const EMBEDDING_BATCH_SIZE = 64;
 /** The gateway refuses a request whose inputs add up to more than 200k characters; stay under it. */
@@ -257,13 +257,16 @@ export function createAiClient(config, { route = apiRoute(config), fetchImpl = g
     return out;
   }
 
-  async function translateVia(activeRoute, text, translateModel, timeoutMs) {
+  async function translateVia(activeRoute, text, translateModel, timeoutMs, target = 'en') {
     if (activeRoute.mode === 'none') throw offline();
     if (activeRoute.mode === 'gateway') {
-      const data = await postJson(`${activeRoute.url}/v1/translate-query`, activeRoute, { query: text, model: translateModel }, timeoutMs, fetchImpl);
+      const payload = target === 'ko'
+        ? { query: text, model: translateModel, target: 'ko' }
+        : { query: text, model: translateModel };
+      const data = await postJson(`${activeRoute.url}/v1/translate-query`, activeRoute, payload, timeoutMs, fetchImpl);
       return String(data?.translation ?? data?.translated ?? '').trim();
     }
-    const body = translationRequest(text, translateModel);
+    const body = translationRequest(text, translateModel, target);
     let data;
     try {
       data = await postJson(`${activeRoute.baseUrl}/chat/completions`, activeRoute, body, timeoutMs, fetchImpl);
@@ -277,7 +280,7 @@ export function createAiClient(config, { route = apiRoute(config), fetchImpl = g
     return String(data?.choices?.[0]?.message?.content ?? '').trim();
   }
 
-  async function translate(query, translateModel, { timeoutMs = 10_000 } = {}) {
+  async function translate(query, translateModel, { timeoutMs = 10_000, target = 'en' } = {}) {
     const text = Array.from(String(query)).slice(0, TRANSLATION_MAX_QUERY_CHARS).join('');
     if (route.mode === 'none') throw offline();
     if (route.mode === 'codex') {
@@ -285,8 +288,8 @@ export function createAiClient(config, { route = apiRoute(config), fetchImpl = g
         const reply = await postCodexResponses({
           codex: route.codex,
           model: translateModel,
-          instructions: TRANSLATION_PROMPT,
-          userText: `<query>${text}</query>`,
+          instructions: translationPromptFor(target),
+          userText: frameTranslationQuery(text),
           timeoutMs,
           fetchImpl,
         });
@@ -294,9 +297,9 @@ export function createAiClient(config, { route = apiRoute(config), fetchImpl = g
       } catch {
         // Fall back to OpenAI API key or gateway on auth expiry, 429, or transient failure.
       }
-      return translateVia(route.fallback, text, translateModel, timeoutMs);
+      return translateVia(route.fallback, text, translateModel, timeoutMs, target);
     }
-    return translateVia(route, text, translateModel, timeoutMs);
+    return translateVia(route, text, translateModel, timeoutMs, target);
   }
 
   async function rerankVia(activeRoute, query, candidateLines, rerankModel, timeoutMs) {

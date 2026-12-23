@@ -16,7 +16,7 @@ import { TITLE_SYSTEM_PROMPT, buildTitlePrompt, parseTitle } from './title.mjs';
 import { encode } from '@msgpack/msgpack';
 import { relayTts, TTS_MAX_BYTES, TTS_MAX_CHARS, unpack, validTtsRequest } from './tts.mjs';
 import { QuotaError, enforceBurstLimit, enforceDailyQuota, extractSubjects } from './quota.mjs';
-import { TRANSLATION_PROMPT } from '../../msearch/src/translate-prompt.mjs';
+import { frameTranslationQuery, TRANSLATION_KO_PROMPT, TRANSLATION_PROMPT, translationPromptFor } from '../../msearch/src/translate-prompt.mjs';
 import {
   parseRerankSelection,
   RERANK_MAX_CANDIDATE_CHARS,
@@ -27,7 +27,7 @@ import {
   rerankRequest,
 } from '../../msearch/src/rerank-prompt.mjs';
 
-export { TRANSLATION_PROMPT, RERANK_PROMPT };
+export { TRANSLATION_KO_PROMPT, TRANSLATION_PROMPT, RERANK_PROMPT };
 
 export const MODELS = Object.freeze({
   embeddings: 'text-embedding-3-small',
@@ -493,9 +493,13 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
   async function handleTranslateQuery(request, cors) {
     requireConfigured();
     const body = await readJsonBounded(request, LIMITS.translateBodyBytes);
-    assertOnlyKeys(body, ['query', 'model']);
+    assertOnlyKeys(body, ['query', 'model', 'target']);
     if (body.model !== undefined && body.model !== MODELS.translateQuery) {
       throw new HttpError(400, 'model-not-allowed', `Only "${MODELS.translateQuery}" is allowed on /v1/translate-query.`);
+    }
+    const target = body.target === undefined ? 'en' : body.target;
+    if (target !== 'en' && target !== 'ko') {
+      throw new HttpError(400, 'invalid-input', 'target must be "en" or "ko".');
     }
     if (typeof body.query !== 'string') {
       throw new HttpError(400, 'invalid-input', 'query must be a string.');
@@ -522,8 +526,8 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
         reasoning_effort: 'none',
         max_completion_tokens: LIMITS.translateMaxCompletionTokens,
         messages: [
-          { role: 'system', content: TRANSLATION_PROMPT },
-          { role: 'user', content: `<query>${query}</query>` },
+          { role: 'system', content: translationPromptFor(target) },
+          { role: 'user', content: frameTranslationQuery(query) },
         ],
       }),
     });
@@ -532,7 +536,8 @@ export function createGateway(env, { fetch: send = globalThis.fetch, now = Date.
     if (typeof content !== 'string') {
       throw new HttpError(502, 'upstream-error', 'Upstream returned malformed translation response.');
     }
-    const translated = content.trim().replace(/^["']+|["']+$/g, '').trim();
+    const firstLine = content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+    const translated = firstLine.replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, ' ').trim();
     return json({ model: MODELS.translateQuery, translated, translation: translated }, 200, cors);
   }
 

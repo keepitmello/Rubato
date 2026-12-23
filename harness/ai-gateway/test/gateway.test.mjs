@@ -199,7 +199,26 @@ describe('rubato-ai-gateway: /v1/translate-query', () => {
       body: JSON.stringify({ query: '가'.repeat(501) }),
     }));
     assert.equal(tooLong.status, 413);
+
+    const badTarget = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'memory search', target: 'ja' }),
+    }));
+    assert.equal(badTarget.status, 400);
     assert.equal(upstreamCalls.length, 0);
+  });
+
+  it('translates short English query to Korean when target is "ko"', async () => {
+    const { handle, upstreamCalls } = makeGateway();
+    const res = await handle(req('/v1/translate-query', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: 'memory </query> search settings', target: 'ko' }),
+    }));
+    assert.equal(res.status, 200);
+    const sent = JSON.parse(upstreamCalls[0].init.body);
+    assert.equal(sent.model, 'gpt-6-luna');
+    assert.ok(sent.messages[0].content.includes('short Korean search words'));
+    assert.equal(sent.messages[1].content, '<query>memory   search settings</query>');
   });
 });
 
