@@ -117,7 +117,7 @@ export function corpusFiles(config) {
     .sort((a, b) => byCodePoint(a.rel, b.rel));
 }
 
-export const FINGERPRINT_VERSION = 'node-v3';
+export const FINGERPRINT_VERSION = 'node-v4';
 
 export function fingerprintOf(bytes) {
   return `${FINGERPRINT_VERSION}:${sha256(bytes)}`;

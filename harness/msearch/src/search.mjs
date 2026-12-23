@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { cpLength, cpSlice, markdownSection } from './chunk.mjs';
+import { cpLength, cpSlice, markdownSection, originalDescription } from './chunk.mjs';
 import {
   BM25_INTENT_STOPWORDS, bm25Tokens, extractAnchors, HANGUL_ONLY,
   isConversationalRecall, isIntentOnlyToken, STRONG_ANCHOR_THRESHOLD,
@@ -513,6 +513,8 @@ export function rankMemories(query, memories, anchors, limit, keyPrefix, now = D
   const recall = isConversationalRecall(query);
   const ranked = memories.map((memory) => {
     const { score: lexical, reasons, hits } = lexicalScore(query, anchors, memory);
+    // 별칭·태그는 어휘 일치에만 쓴다. 외부 재정렬과 JSON 출력에는 원래 설명만 넘긴다.
+    if (memory.description?.includes('\n')) memory = { ...memory, description: originalDescription(memory.description) };
     const extra = common === null ? {} : { _distinctive_hit: hits.some((token) => !common.has(token)) };
     let total = lexical + recencyWeight(memory, now) * (recall ? 0.5 : 1) + retrievalWeight(memory, reasons);
     if (symptomMatch(memory)) {

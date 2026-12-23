@@ -41,24 +41,37 @@ export function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** `(description, body)` — frontmatter 의 한 줄짜리 `description` 과 frontmatter 를 뺀 본문. */
+/** 설명과 검색용 요약·별칭·태그만 읽는다. 출처 등 다른 필드는 색인하지 않는다. */
 export function extractFrontmatter(content) {
   const match = /^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)/.exec(content);
   if (!match) return { description: '', body: content };
   const body = content.slice(match[0].length);
   let description = '';
+  const terms = [];
+  let block = false;
   for (const line of match[1].split('\n')) {
-    if (line.startsWith(' ') || line.startsWith('\t')) continue;
-    const cut = line.indexOf(':');
-    if (cut < 0) continue;
-    if (line.slice(0, cut).trim() !== 'description') continue;
-    let raw = line.slice(cut + 1).trim();
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (block && /^(?:\s|-\s)/.test(line)) {
+      terms.push(line.trim().replace(/^-\s+/, ''));
+      continue;
+    }
+    block = false;
+    const field = /^(description|summary|aka|tags)\s*:(.*)$/.exec(line.trimEnd());
+    if (!field) continue;
+    let raw = field[2].trim();
+    if (field[1] !== 'description' && (!raw || /^[>|][-+]?$/.test(raw))) {
+      block = true;
+      continue;
+    }
     if (raw.length >= 2 && raw[0] === raw.at(-1) && (raw[0] === '"' || raw[0] === "'")) raw = raw.slice(1, -1).trim();
-    description = raw;
-    break;
+    if (field[1] === 'description') description = raw;
+    else if (raw) terms.push(raw);
   }
-  return { description, body };
+  return { description, body, terms: dedupe(terms).join('\n') };
 }
+
+// 색인 설명의 첫 줄은 원래 한 줄짜리 description, 나머지는 로컬 어휘 검색 전용이다.
+export const originalDescription = text => text?.split('\n', 1)[0];
 
 export function extractTitle(content, file) {
   const match = /^#\s+(.+)$/m.exec(content);
@@ -134,16 +147,18 @@ export function metaFlag(rel, section, overrides) {
  * 절을 먼저 남긴다.
  */
 export function chunkMarkdown(content, { file, rel, mtime, keyPrefix }) {
-  const { description, body } = extractFrontmatter(content);
+  const { description, body, terms } = extractFrontmatter(content);
   const title = extractTitle(body, file);
   const sections = body.split(/\n##\s+/);
   const id = fileId(rel);
+  const searchDescription = terms ? `${description}\n${terms}` : description;
   const make = (section, text, chunkIdx) => ({
-    key: `${keyPrefix}${id}:${chunkIdx}`, title, section, content: text, rel, chunkIdx, mtime, description,
+    key: `${keyPrefix}${id}:${chunkIdx}`, title, section, content: text, rel, chunkIdx, mtime,
+    description: searchDescription,
   });
   const chunks = [];
   const summary = summaryText(description, body);
-  if (summary && cpLength(summary) >= 20) chunks.push(make('Summary', summary, 'summary'));
+  if (terms || cpLength(summary) >= 20) chunks.push(make('Summary', summary || title, 'summary'));
 
   let sectionChunks = [];
   sections.forEach((section, sectionIdx) => {
@@ -197,7 +212,7 @@ export function symptomProbes(content) {
 }
 
 export function embeddingInput(chunk) {
-  return cpSlice(`${chunk.title}\n${chunk.description}\n${chunk.section}\n${chunk.rel}\n${metadataTerms(chunk.rel)}\n---\n${chunk.content}`, 0, 8000);
+  return cpSlice(`${chunk.title}\n${originalDescription(chunk.description)}\n${chunk.section}\n${chunk.rel}\n${metadataTerms(chunk.rel)}\n---\n${chunk.content}`, 0, 8000);
 }
 
 /** 어휘 색인에 들어가는 글. 제목·설명·절·경로·경로 낱말·본문. */

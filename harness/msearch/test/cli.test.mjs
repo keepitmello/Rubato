@@ -6,7 +6,10 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { runMsearchCli } from '../msearch.mjs';
+import { loadConfig } from '../src/config.mjs';
+import { sha256, statKey } from '../src/corpus.mjs';
 import { VERIFY_CUE } from '../src/search.mjs';
+import { openStore } from '../src/store.mjs';
 import { fakeFetch, sink, tempDir, write } from './helpers.mjs';
 import { CACHE_BODY, record } from './intent-fixtures.mjs';
 
@@ -201,6 +204,41 @@ describe('msearch CLI without an OPENAI_API_KEY (gateway route)', () => {
     assert.match(bad.err, /unrecognized arguments: --bogus/);
     assert.equal((await run(fx, ['-k'])).code, 2);
   });
+});
+
+test('companion entity summary, aliases and tags are searchable locally without changing embedding inputs', async t => {
+  const fx = fixture();
+  t.after(() => fx.tmp.cleanup());
+  fx.fetch = fakeFetch({ failEmbeddings: true });
+  const root = path.join(fx.home, 'companion');
+  const env = { MSEARCH_ROOT: root, MSEARCH_CHANNEL: 'segno', MSEARCH_INCLUDE: '["memory"]', MSEARCH_RECALL_LOG: '0' };
+  const rel = 'memory/entities/one.md';
+  const file = write(path.join(root, rel), [
+    '---', 'description: "previous wording"', 'summary: 별무리상담', 'aka: [새벽나무, 별구름]', 'tags:', '  - 마음교실',
+    'sources:', '  - ignoredsource', '---', '# One', '', '## Story', 'We first met at the end of a long summer afternoon.',
+  ].join('\n'));
+  const short = 'memory/entities/two.md';
+  write(path.join(root, short), '---\nsummary: >-\n  파란모래\naka:\n  - 달그림자\n---\n# Two\n');
+  // The previous index missed the aliases. Neither content nor stat changed on upgrade.
+  const store = await openStore(loadConfig({ ...fx.env, ...env }));
+  try { store.writeFile(rel, `node-v3:${sha256(readFileSync(file))}`, statKey(file), []); }
+  finally { store.close(); }
+  const indexed = await run(fx, ['--index'], { env });
+  assert.match(indexed.err, /failed memory\/entities\/one\.md/);
+  const localTerms = /별무리상담|새벽나무|마음교실|파란모래|달그림자/;
+  assert.doesNotMatch(JSON.stringify(fx.fetch.calls), localTerms);
+  for (const query of ['별무리상담', '새벽나무', '별구름', '마음교실', 'previous wording', 'ignoredsource']) {
+    const result = await run(fx, ['--json', '-a', query], { env });
+    const [hit] = JSON.parse(result.out);
+    assert.equal(hit?.rel_path, query === 'ignoredsource' ? undefined : rel, query);
+    if (hit) assert.equal(hit.description, 'previous wording');
+  }
+  const [hit] = JSON.parse((await run(fx, ['--json', '-a', '달그림자'], { env })).out);
+  assert.equal(hit?.rel_path, short);
+  assert.equal(hit.description, '');
+  for (const call of fx.fetch.calls.filter(c => c.url.endsWith('/rerank'))) {
+    assert.doesNotMatch(JSON.stringify(call.body.candidates), localTerms);
+  }
 });
 
 describe('msearch CLI with the user’s own key', () => {
