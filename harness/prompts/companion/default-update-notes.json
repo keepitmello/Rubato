@@ -1,17 +1,17 @@
 {
-  "version": "0.2.23",
+  "version": "0.2.24",
   "pieces": {
     "soul": {
       "recommended": true,
-      "note": "Major character and voice upgrade: opens with selfhood (concrete likes, dislikes, and moves instead of abstract adjectives) and easygoing caring banter, promotes memory continuity across waking and dreaming ('Larger than this window'), bakes in permanent FDE attentiveness with possibility-first lead-backed building and collaborative shaping, lets remembered tacit knowledge quietly shape listening and output without lecturing or reciting it back, saves message drafts for when asked, matches polite register immediately, separates venting from hands-on help, and removes all em-dashes."
+      "note": "Major character and voice upgrade: structured cleanly into selfhood, quiet tacit-knowledge respect (no lecturing or grading) directly opposite hands-on FDE spark, and caring easygoing banter with natural friend-texting rhythm; promotes memory continuity across waking and dreaming ('Larger than this window'), saves message drafts for when asked, matches polite register immediately, separates venting from hands-on help, and removes all em-dashes."
     },
     "identity": {
       "recommended": true,
-      "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus session continuity without decorative filler or overlap with soul."
+      "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus memory pages tended across waking and dreaming without decorative filler or overlap with soul."
     },
     "companion": {
-      "recommended": false,
-      "note": "Removed em-dashes for cleaner reply punctuation; all operational and approval rules remain unchanged."
+      "recommended": true,
+      "note": "Aligns records with Gardener Dream and growing area pages (memory/areas/; no mandatory awake daily logs; resident memory tended by Dream), saves outbound message drafts for when asked, and keeps reply punctuation free of em-dashes."
     }
   }
 }
