@@ -36,12 +36,11 @@ export async function notifySegnoCompletion(input: SegnoCompletion): Promise<voi
       ? null
       : await rubatoCompanion
           .said(input.environmentId, input.threadId, input.runId)
-          .then((answer) => answer.text)
           .catch(() => null);
   const companion = companionForThread(input.threadId);
-  const notice = segnoNotice(said, companion?.title);
+  const notice = segnoNotice(said?.text, companion?.title);
   if (notice === null) return;
-  if (hasNotificationSound(input.mode)) {
+  if (said?.urgency !== "silent" && hasNotificationSound(input.mode)) {
     void playNotificationSound("companion", () =>
       hasNotificationSound(getClientSettings().notificationMode),
     );

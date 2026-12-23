@@ -98,6 +98,7 @@ const replyParameters = (media) => {
   return {
     type: "object", additionalProperties: false,
     properties: {
+      urgency: { type: "string", enum: ["normal", "silent", "urgent"], description: "Notification level for the user. Silent for non-urgent tips; urgent for decisions needing attention. Default normal." },
       text: { type: "string", minLength: 1, description: "What you say to the person." },
       files: { type: "array", maxItems: 10, items: { type: "string" }, description: media
         ? "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open; the connected messenger sends them too."
@@ -375,7 +376,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
             if (media && (files.length || params.voice === true || params.voice === "only" || params.voice_text)) {
               const sessionId = ctx?.sessionManager?.getSessionId?.();
               const result = await sessionLink.telegramSend({ text: params.text, files: params.files, voice: params.voice,
-                voiceText: params.voice_text, sanitize: params.sanitize, to: "user", source: "reply", sessionId });
+                voiceText: params.voice_text, sanitize: params.sanitize, to: "user", source: "reply", ...(params.urgency && { urgency: params.urgency }), sessionId });
               telegram = { state: result.state, messageIds: result.messageIds ?? [], ...(result.note ? { note: result.note } : {}) };
               // "off": Telegram delivery is turned off, or a call is up; the app has the reply.
               if (!["sent", "queued", "off"].includes(telegram.state)) throw new Error("Reply media was not delivered.");

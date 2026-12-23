@@ -602,7 +602,7 @@ export class RubatoRpcConnection {
     // Live words only (a backfill is history): the phone hears them as a message (push/service.mjs).
     if (item && this.companion && this.bridge.push) {
       void Promise.resolve(this.bridge.push.companionSaid({ id: item.id, threadId: this.threadId,
-        companionId: this.bridge.companionIdOf?.(this.sessionId) ?? undefined, text: item.text, at: Date.parse(item.createdAt) }))
+        companionId: this.bridge.companionIdOf?.(this.sessionId) ?? undefined, text: item.text, ...(item.context?.records?.[0]?.payload?.urgency && { urgency: item.context.records[0].payload.urgency }), at: Date.parse(item.createdAt) }))
         .catch((error) => this.log('companion message not pushed', error));
     }
   }

@@ -93,7 +93,7 @@ export function stepRun(run, entry) {
         if ([REPLY_TOOL, SAY_TOOL].includes(part.name)
           && (part.name !== REPLY_TOOL || [undefined, null, '', 'user'].includes(args.to))
           && typeof args.text === 'string' && args.text.trim())
-          run.calls[part.id] = { name: part.name, text: args.text.trim() };
+          run.calls[part.id] = { name: part.name, text: args.text.trim(), ...(args.urgency === 'silent' && { silent: true }) };
         else if (part.name === TELEGRAM_SEND_TOOL && [undefined, null, '', 'user'].includes(args.to))
           run.calls[part.id] = { name: part.name, texts: [args.text, args.voice_text].filter(value => typeof value === 'string').map(normalize) };
       }
@@ -113,7 +113,7 @@ export function stepRun(run, entry) {
     return [];
   }
   return [{ entryId: entry.id, text: call.text, final: true, quiet: false,
-    disableNotification: run.trigger.kind === 'app',
+    disableNotification: call.silent === true || run.trigger.kind === 'app',
     // reply is explicitly addressed to the person, regardless of the surrounding channel.
     trigger: { kind: 'reply' },
     duplicate: run.toolTexts.some(sent => sent && sent.includes(normalize(call.text))) }];

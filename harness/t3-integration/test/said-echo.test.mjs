@@ -80,11 +80,12 @@ test('a provider reply is appended and pushed while the companion turn is still 
   conn.companion = true;
   conn.asked = true;
   conn.companionStream.accept({ type: 'agent_start' });
-  conn.saidMessage({ type: 'tool_execution_start', toolCallId: 'early', toolName: REPLY_TOOL, args: { text: '바로 할게' } });
+  conn.saidMessage({ type: 'tool_execution_start', toolCallId: 'early', toolName: REPLY_TOOL, args: { text: '바로 할게', urgency: 'silent' } });
   conn.saidMessage({ type: 'tool_execution_end', toolCallId: 'early', toolName: REPLY_TOOL,
     result: result('early', REPLY_TOOL, 2), isError: false });
   assert.equal(conn.turnReplied, true);
   assert.deepEqual(written.map(item => item.text), ['바로 할게']);
+  assert.equal(pushed[0].urgency, 'silent');
   assert.deepEqual(pushed.map(item => item.text), ['바로 할게']);
   conn.saidMessage({ type: 'message_end', message: calling('early', REPLY_TOOL, '바로 할게', 1) });
   conn.saidMessage({ type: 'message_end', message: result('early', REPLY_TOOL, 2) });

@@ -1342,7 +1342,7 @@ export class RubatoPiBridge {
       // What a companion said while its room had no stream is news on the phone too, if it is fresh.
       if (companion && !historical && this.push && item.context?.records?.some((record) => record.kind === SAID_KIND)) {
         void Promise.resolve(this.push.companionSaid({ id: item.id, threadId, companionId: this.companionIdOf(sessionId) ?? undefined,
-          text: item.text, at: Date.parse(item.createdAt) })).catch(this.onError);
+          text: item.text, ...(item.context?.records?.[0]?.payload?.urgency && { urgency: item.context.records[0].payload.urgency }), at: Date.parse(item.createdAt) })).catch(this.onError);
       }
     }
     if (missing.length) t3BridgeLog('backfilled', `${threadId} ${missing.length}`);

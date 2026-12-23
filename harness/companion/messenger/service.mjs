@@ -772,7 +772,7 @@ export function startCompanionMessenger({
     // Read the current journal, not the mirror cursor: a tool can run before the next sync pass.
     const file = op === 'send' && target === 'user' && sessionsDir
       ? await locateTranscript(sessionsDir, request.sessionId ?? readCompanionState(env).sessionId) : undefined;
-    const disableNotification = file ? (await runAt(file)).run.trigger.kind === 'app' : false;
+    const disableNotification = request.urgency === 'silent' || (file ? (await runAt(file)).run.trigger.kind === 'app' : false);
     let messageId = request.messageId ?? request.message_id;
     if (op === 'react' && (messageId === undefined || messageId === null || messageId === '') && target === 'user') {
       messageId = readState(env).lastIncoming?.messageId;

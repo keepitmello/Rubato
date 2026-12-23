@@ -436,3 +436,20 @@ test('turning off suppressMobileWhenDesktopFocused lets mobile alerts through wh
   await push.companionSaid({ id: 'm1', threadId: 'room', companionId: 'segno', text: 'hi', at: clock });
   assert.equal(alerts().length, 2);
 });
+
+test('control patches one phone without exposing grants or overriding a silent reply', async t => {
+  const { control } = await import('../../scripts/control/index.mjs');
+  const { push, sent, phones } = service(t, { phonePreferences: { companionMessageSound: 'builtin:input' } });
+  for (const deviceId of ['a', 'b']) phones.push({ deviceId, grantId: 'private', grant: 'secret', preferences: { threads: true } });
+  const ctx = { request: async (url, init) => (await ask(push, url.split('/').at(-1), init.body)).json() };
+  const patch = preferences => control({ action: 'change', domain: 'push', operation: 'preferences', input: { deviceId: 'b', preferences } }, ctx);
+  await patch({ companionMessages: false });
+  await assert.rejects(patch({ threads: 'no' }), /Invalid phone preference/);
+  const { values } = await control({ action: 'show', domain: 'push' }, ctx);
+  assert.deepEqual(values, [{ deviceId: 'a', preferences: { threads: true } }, { deviceId: 'b', preferences: { threads: true, companionMessages: false } }]);
+  for (const urgency of ['silent', 'urgent']) await push.companionSaid({ id: urgency, urgency, companionId: 'segno', text: 'Hello', at: NOW });
+  assert.equal(sent[0].urgency, 'silent');
+  assert.equal(sent[0].sound, undefined);
+  assert.equal(sent[1].urgency, 'urgent');
+  assert.equal(sent[1].sound, phoneSoundFile('builtin:input'));
+});

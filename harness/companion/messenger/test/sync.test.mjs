@@ -293,3 +293,13 @@ test('a figure nothing can draw goes as its caption, marked as a picture the app
   assert.deepEqual(sentTexts(box), ['두 마우스 겹쳐 봤어.', '[그림] 형태 차이를 설명하기 위한 개략도 (앱에서 볼 수 있어)', '앞이 2mm 짧아.']);
   assert.equal(box.fake.uploads.length, 0);
 });
+
+test('silent proactive replies mute both the mirror and media outbox', async t => {
+  const box = await paired(t);
+  const [call, result] = mouth('r', 'tip');
+  call.message.content.find(item => item.type === 'toolCall').arguments.urgency = 'silent';
+  transcript(box, [wakeEntry('w', 'greeting', 'hi'), call, result]);
+  await settle(box.service);
+  await box.service.send({ source: 'reply', text: 'another', urgency: 'silent' });
+  for (const text of ['tip', 'another']) assert.equal(box.fake.sent.find(row => row.text === text).disableNotification, true);
+});

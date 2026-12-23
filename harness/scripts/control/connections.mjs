@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { PUSH_KINDS, normalizePreferences } from '../../push-relay/mac/grants.mjs';
 import { EXTERNAL_COMPANION_PRESETS } from '../../companion/registry.mjs';
 import { updateVoiceConfig, voiceSettingsStatus, voiceLiveProvider } from '../../t3-integration/src/voice/settings.mjs';
 import { companions } from './connections-companions.mjs';
@@ -162,4 +163,22 @@ const phone = {
   },
 };
 
-export const domains = { companions, 'external-companions': external, voice, calls, tailscale, phone };
+const push = {
+  description: 'Notification switches and sounds on each paired phone.',
+  operations: { preferences: 'Patch {deviceId, preferences:{threads?, companionThreads?, companionMessages?, companionCalls?, liveActivity?, threadSound?, companionMessageSound?}}.' },
+  async show(ctx) {
+    const { phones } = await post(ctx, 'push/status');
+    return { values: phones.map(phone => pick(phone, ['deviceId', 'label', 'preferences'])),
+      choices: { switches: PUSH_KINDS, sound: ['mac', 'default', 'builtin:completion', 'builtin:input'] } };
+  },
+  change(ctx, operation, { deviceId, preferences }) {
+    if (typeof deviceId !== 'string' || !deviceId || !preferences || typeof preferences !== 'object' ||
+        Array.isArray(preferences) || !Object.keys(preferences).length) throw new Error('Supply deviceId and a preferences patch.');
+    const valid = normalizePreferences(preferences);
+    if (Object.entries(preferences).some(([key, value]) => !Object.hasOwn(valid, key) || valid[key] !== value))
+      throw new Error('Invalid phone preference. Use show push for switches and sound choices.');
+    return post(ctx, 'push/preferences', { deviceId, preferences });
+  },
+};
+
+export const domains = { push, companions, 'external-companions': external, voice, calls, tailscale, phone };

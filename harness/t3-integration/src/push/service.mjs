@@ -362,7 +362,7 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
       if (typeof deviceId !== 'string' || !preferences || typeof preferences !== 'object')
         throw new PushRequestError(400, 'invalid', 'deviceId and preferences are required');
       const saved = grants.setPreferences(deviceId, preferences);
-      if (!saved) throw new PushRequestError(404, 'not-paired', 'This phone is not paired for push with this Mac yet.');
+      if (!saved) throw new PushRequestError(404, 'not-paired', 'This phone is not paired for push with this computer yet.');
       return { preferences: saved };
     },
     telegram({ enabled }) {
@@ -528,7 +528,7 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
      * Something a companion said reached its room (`id` once per thing said, `at` when it was
      * said). Resolves with the delivery results, or null when nothing went out.
      */
-    async companionSaid({ id, threadId, companionId = rooms.get(threadId), title, text, at = now(), environmentId }) {
+    async companionSaid({ id, urgency, threadId, companionId = rooms.get(threadId), title, text, at = now(), environmentId }) {
       if (!companionId || !id || told.has(id)) return null;
       told.add(id);
       if (told.size > 500) told.delete(told.values().next().value);
@@ -537,6 +537,8 @@ export function createPushService({ home = PUSH_HOME, log = pushLog, grants = cr
       if (suppressMobile(at)) return null;
       const alert = companionAlert({ companionId, title: title ?? companionTitle(companionId), text, threadId, environmentId });
       if (!alert) return null;
+      if (urgency === 'silent') return grants.pushAll({ ...alert, urgency }, { preference: 'companionMessages' });
+      if (urgency === 'urgent') alert.urgency = urgency;
       const sound = phoneSoundFile(desktopSounds().companion) ?? 'default';
       return grants.pushAll({ ...alert, sound }, {
         preference: 'companionMessages',

@@ -198,14 +198,15 @@ const segnoSaid = Effect.fn("RubatoCompanion.segnoSaid")(function* (request: Htt
       { error: { code: "invalid", message: "threadId and runId are needed." } },
       { status: 400 },
     );
-  const rows = yield* sql<{ readonly text: string | null }>`
-      SELECT json_extract(m.payload_json, '$.text') AS text
+  const rows = yield* sql<{ readonly text: string | null; readonly urgency: string | null }>`
+      SELECT json_extract(m.payload_json, '$.text') AS text,
+        json_extract(m.payload_json, '$.context.records[0].payload.urgency') AS urgency
       FROM orchestration_v2_projection_messages m
       WHERE m.thread_id = ${threadId} AND m.run_id = ${runId} AND m.role = 'assistant' AND m.streaming = 0
       ORDER BY m.created_at DESC, m.message_id DESC
       LIMIT 1
     `;
-  return HttpServerResponse.jsonUnsafe({ text: rows[0]?.text ?? null });
+  return HttpServerResponse.jsonUnsafe({ text: rows[0]?.text ?? null, ...(rows[0]?.urgency && { urgency: rows[0].urgency }) });
 }, Effect.orElseSucceed(() =>
     HttpServerResponse.jsonUnsafe(
       { error: { code: "said-lookup-failed", message: "Could not read what Segno said." } },

@@ -140,7 +140,9 @@ export const sessionMessageRecords = (threadId: ThreadId, entry: SessionMessage,
       return { message, turnItem, at };
     }
     const message: OrchestrationV2ConversationMessage = { createdBy: "agent", creationSource: "provider", id: messageId, threadId,
-      runId, nodeId: null, role: "assistant", text: entry.text, attachments: [], streaming: false, createdAt: at, updatedAt: at };
+      runId, nodeId: null, role: "assistant", text: entry.text,
+      ...(entry.context?.records.some(record => record.kind === SAID_KIND && (record.payload as { urgency?: string })?.urgency)
+        ? { context: entry.context } : {}), attachments: [], streaming: false, createdAt: at, updatedAt: at };
     const turnItem: OrchestrationV2TurnItem = { ...common, type: "assistant_message", messageId, text: entry.text, streaming: false };
     return { message, turnItem, at };
   }

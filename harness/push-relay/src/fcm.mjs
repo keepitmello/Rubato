@@ -53,7 +53,7 @@ export function accessTokenRequest(account, assertion) {
  * (APNs thread-id; expo-notifications' threadIdentifier groups them under a summary) and `tag` replaces
  * the earlier alert with the same collapse id.
  */
-export function fcmMessage({ token, title, subtitle = null, body, threadId = null, data = {}, rubato = null, collapseId = null }) {
+export function fcmMessage({ token, urgency, title, subtitle = null, body, threadId = null, data = {}, rubato = null, collapseId = null }) {
   return {
     message: {
       token,
@@ -62,11 +62,11 @@ export function fcmMessage({ token, title, subtitle = null, body, threadId = nul
         message: body,
         ...(subtitle ? { subtitle } : {}),
         body: JSON.stringify({ ...data, ...(rubato ? { rubato } : {}) }),
-        channelId: ANDROID_CHANNEL,
+        channelId: urgency === 'silent' ? `${ANDROID_CHANNEL}-silent` : ANDROID_CHANNEL,
         ...(threadId ? { threadIdentifier: threadId } : {}),
         ...(collapseId ? { tag: collapseId } : {}),
       },
-      android: { priority: 'HIGH', ...(collapseId ? { collapse_key: collapseId } : {}) },
+      android: { priority: urgency === 'silent' ? 'NORMAL' : 'HIGH', ...(collapseId ? { collapse_key: collapseId } : {}) },
     },
   };
 }

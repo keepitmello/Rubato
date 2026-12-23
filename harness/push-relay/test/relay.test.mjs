@@ -315,3 +315,14 @@ test('a card APNs no longer knows is forgotten', async () => {
   // The phone's own alert token is untouched.
   assert.equal((await db.prepare('SELECT apns_token FROM devices WHERE id = ?').bind(device.deviceId).first()).apns_token, tokenA);
 });
+
+test('silent alerts omit APNs sound and select a low-importance Android channel', async () => {
+  const { fcmMessage, ANDROID_CHANNEL } = await import('../src/fcm.mjs');
+  const { call, phone, grantFor, sent } = await setup();
+  const { grant } = await grantFor(await phone());
+  for (const urgency of ['silent', 'urgent']) await call('POST', '/v1/push', { auth: grant, body: { ...alert, urgency } });
+  assert.equal(sent[0].payload.aps.sound, undefined);
+  assert.equal(sent[0].payload.aps['interruption-level'], 'passive');
+  assert.equal(sent[1].payload.aps['interruption-level'], 'time-sensitive');
+  assert.equal(fcmMessage({ ...alert, urgency: 'silent' }).message.data.channelId, `${ANDROID_CHANNEL}-silent`);
+});

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const state = vi.hoisted(() => ({
   said: "**안녕!** 오늘 아침 일정은 `10:00` 회의 하나야.\n\n- 우산 챙겨" as string | null,
+  urgency: "normal",
   saidFails: false,
   focused: true,
   visible: "visible",
@@ -31,7 +32,7 @@ vi.mock("../../state/rubatoCompanion", async (importOriginal) => {
         state.saidCall(...args);
         return state.saidFails
           ? Promise.reject(new Error("offline"))
-          : Promise.resolve({ text: state.said });
+          : Promise.resolve({ text: state.said, urgency: state.urgency });
       },
     },
   };
@@ -66,7 +67,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(state, {
     said: "**안녕!** 오늘 아침 일정은 `10:00` 회의 하나야.\n\n- 우산 챙겨",
-    saidFails: false,
+    urgency: "normal",
+  saidFails: false,
     focused: true,
     visible: "visible",
   });
@@ -82,6 +84,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("segnoNotice", () => {
+  it("shows a silent message without the companion chime", async () => {
+    state.urgency = "silent";
+    await notifySegnoCompletion(completion({ mode: "notifications-and-sound" }));
+    expect(state.sound).not.toHaveBeenCalled();
+    expect(state.add).toHaveBeenCalled();
+  });
   it("plays the companion chime in sound mode", async () => {
     await notifySegnoCompletion(completion({ mode: "notifications-and-sound" }));
     expect(state.sound).toHaveBeenCalledWith("companion", expect.any(Function));

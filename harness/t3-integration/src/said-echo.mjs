@@ -33,7 +33,7 @@ export function saidItem({ threadId, toolCallId, args, timestamp, voice = false 
     createdAt: atOf(timestamp),
     ownRun: true,
     context: { version: 1, records: [{ version: 1, contextId: SAID_KIND, kind: SAID_KIND, label: 'Segno',
-      payload: { v: 1, toolCallId, ...(voice ? { voice: true } : {}) } }] },
+      payload: { v: 1, toolCallId, ...(['silent', 'urgent'].includes(args.urgency) && { urgency: args.urgency }), ...(voice ? { voice: true } : {}) } }] },
   };
 }
 

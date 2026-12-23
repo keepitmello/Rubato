@@ -54,6 +54,11 @@ describe("session message records", () => {
     const decodedItem = Schema.decodeSync(OrchestrationV2TurnItem)(Schema.encodeSync(OrchestrationV2TurnItem)(turnItem));
     expect(decodedMessage).toMatchObject({ id: "rubato-session:tg", role: "assistant", createdBy: "agent", text: "밥은 먹었어?" });
     expect(decodedMessage.context).toBeUndefined();
+    const silent = sessionMessageRecords(threadId, { role: "session", id: "silent", text: "quiet",
+      createdAt: "2026-10-20T03:00:00.000Z", context: { version: 1, records: [{ ...echo.records[0], payload: { urgency: "silent" } }] } as never }, 10);
+    expect(Schema.encodeSync(OrchestrationV2ConversationMessage)(silent.message)).toMatchObject({
+      context: { records: [{ payload: { urgency: "silent" } }] },
+    });
     expect(decodedItem).toMatchObject({ id: "rubato-session:tg", type: "assistant_message", messageId: "rubato-session:tg", ordinal: 9 });
   });
   it("write a turn the engine ran while the thread had no stream in the role it had in the session", () => {

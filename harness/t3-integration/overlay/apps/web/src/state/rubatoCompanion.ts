@@ -413,7 +413,7 @@ export const rubatoCompanion = {
     call<{ threadId: string | null }>(env, "thread", current ? { sessionId, current } : { sessionId }),
   /** What Segno said in a run of its thread that just ended; null when it said nothing to the person. */
   said: (env: EnvironmentId | null, threadId: string, runId: string) =>
-    call<{ text: string | null }>(env, "said", { threadId, runId }),
+    call<{ text: string | null; urgency?: "silent" | "urgent" }>(env, "said", { threadId, runId }),
   /**
    * A summary of what the companion did in each span between the room's bubbles: span i ends at
    * bubble i (`boundaries`, ms, oldest first) and the last span runs on after the last bubble.

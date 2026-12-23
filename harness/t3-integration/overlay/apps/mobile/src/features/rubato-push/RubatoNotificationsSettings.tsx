@@ -31,7 +31,7 @@ import {
 type Permission = "checking" | "granted" | "ask" | "off";
 
 const SOUND_CHOICES = [
-  { id: "mac", label: "Follow Mac Settings" },
+  { id: "mac", label: "Follow Desktop Settings" },
   { id: "default", label: "System Default" },
   { id: "builtin:completion", label: "Completion Chime" },
   { id: "builtin:input", label: "Input Chime" },
@@ -194,7 +194,7 @@ export function RubatoNotificationsSettings() {
           <SettingsSwitchRow
             icon={{ ios: "phone", android: "smartphone" }}
             label="Companion Calls"
-            subtitle="A companion calling rings this device. Off: only the Mac rings."
+            subtitle="A companion calling rings this device. Off: only the computer rings."
             disabled={!registered}
             value={preferences.companionCalls}
             onValueChange={(on) => changePreference("companionCalls", on)}
@@ -219,7 +219,7 @@ export function RubatoNotificationsSettings() {
             <SettingsSwitchRow
               icon="timer"
               label="Live Activity"
-              subtitle="Running threads on the lock screen and in the Dynamic Island while the Mac works."
+              subtitle="Running threads on the lock screen and in the Dynamic Island while the computer works."
               disabled={!registered}
               value={preferences.liveActivity}
               onValueChange={(on) => changePreference("liveActivity", on)}
@@ -236,7 +236,7 @@ export function RubatoNotificationsSettings() {
           <SettingsSwitchRow
             icon="desktopcomputer"
             label="Mute While Desktop Focused"
-            subtitle="Skip phone alerts while the Rubato app on your Mac is focused."
+            subtitle="Skip phone alerts while the Rubato app on your computer is focused."
             disabled={status === null}
             value={status?.suppressMobileWhenDesktopFocused !== false}
             onValueChange={changeMuteOnDesktopFocus}
@@ -253,9 +253,9 @@ export function RubatoNotificationsSettings() {
             />
           </SettingsSection>
         ) : null}
-        <SettingsSection title="Macs">
+        <SettingsSection title="Computers">
           {saved.length === 0 ? (
-            <SettingsRow icon="desktopcomputer" label="No Mac paired yet" />
+            <SettingsRow icon="desktopcomputer" label="No computer paired yet" />
           ) : (
             saved.map((connection) => (
               <SettingsRow

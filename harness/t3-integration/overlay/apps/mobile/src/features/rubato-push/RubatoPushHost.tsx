@@ -29,6 +29,9 @@ const ANDROID_CHANNEL = "rubato";
 
 async function alertToken(): Promise<string | null> {
   if (!ios) {
+    await Notifications.setNotificationChannelAsync(`${ANDROID_CHANNEL}-silent`, {
+      name: "Rubato (silent)", importance: Notifications.AndroidImportance.LOW, sound: null, enableVibrate: false,
+    });
     await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL, {
       name: "Rubato",
       importance: Notifications.AndroidImportance.HIGH,

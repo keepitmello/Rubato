@@ -39,14 +39,15 @@ export async function signProviderToken({ teamId, keyId, privateKey, issuedAt })
  * `mutableContent` lets the app's service extension redraw it (a companion message as a message).
  * `sound` is 'default' or a file the app keeps in Library/Sounds, the same chime the Mac plays.
  */
-export function alertPayload({ title, subtitle = null, body, threadId, data = {}, rubato = null, category = null, mutableContent = false, sound = 'default' }) {
+export function alertPayload({ title, subtitle = null, body, threadId, data = {}, rubato = null, category = null, mutableContent = false, urgency, sound = 'default' }) {
   const fields = { ...data, ...(rubato ? { rubato } : {}) };
   return {
     ...fields,
     body: fields,
     aps: {
       alert: { title, ...(subtitle ? { subtitle } : {}), body },
-      sound,
+      ...(urgency === 'silent' ? { 'interruption-level': 'passive' } : { sound }),
+      ...(urgency === 'urgent' ? { 'interruption-level': 'time-sensitive' } : {}),
       ...(threadId ? { 'thread-id': threadId } : {}),
       ...(category ? { category } : {}),
       ...(mutableContent ? { 'mutable-content': 1 } : {}),
