@@ -25,6 +25,9 @@ export interface CompanionTimelineEvent {
   readonly summary: string;
   readonly startedAt: string;
   readonly updatedAt: string;
+  /** Only the first tick reserves a landmark in the sampled rail. */
+  readonly startEntryId?: string;
+  readonly endEntryId?: string;
   readonly source?: "model" | "fallback" | "manual";
 }
 

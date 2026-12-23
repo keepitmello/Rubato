@@ -52,24 +52,28 @@ export interface RoomPanel {
   })[];
 }
 
-export interface RoomTask extends PanelEntry {
-  readonly summary: string | null;
+export interface RoomTask extends Pick<PanelEntry, "sessionId" | "title"> {
   readonly at: number | null;
-  readonly status: RoomPanel["leads"][number]["state"] | RoomPanel["finished"][number]["outcome"];
+  readonly status: RoomPanel["leads"][number]["state"];
 }
 
-/** A resumed lead can also have older endings. One line per task, most recent first.
- * Keep yesterday's news off the composer; the desktop panel still holds its history. */
-export function roomTasks(panel: RoomPanel, now: number): RoomTask[] {
-  const latest = new Map<string, RoomTask>();
-  for (const { sessionId, title, summary, at, outcome } of panel.finished) {
-    if (now - at >= 86_400_000 || (latest.get(sessionId)?.at ?? -1) >= at) continue;
-    latest.set(sessionId, { sessionId, title, summary: summary?.trim() || null, at, status: outcome });
+/** The composer is for live work. History and reply summaries belong to Manage tasks. */
+export function roomTasks(panel: RoomPanel): RoomTask[] {
+  const tasks = new Map<string, RoomTask>();
+  for (const { sessionId, title, since, state } of panel.leads) {
+    tasks.set(sessionId, { sessionId, title, at: since, status: state });
   }
-  for (const { sessionId, title, summary, since, state } of panel.leads) {
-    latest.set(sessionId, { sessionId, title, summary: summary?.trim() || null, at: since, status: state });
-  }
-  return [...latest.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  // Tasks without a start time follow the timed ones in panel order.
+  return [...tasks.values()].sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER));
+}
+
+export function roomTaskHeadline(tasks: readonly RoomTask[]) {
+  return tasks.find(task => task.status === "asked") ?? tasks.find(task => task.status === "running") ?? tasks[0];
+}
+
+export function roomTaskStatus(task: RoomTask, label: (key: "Needs reply" | "In progress" | "In progress ({count})") => string, count = 1) {
+  if (task.status === "asked") return label("Needs reply");
+  return count > 1 ? label("In progress ({count})").replace("{count}", String(count)) : label("In progress");
 }
 
 /** Only an app-rendered Open button navigates. Never take URLs or choices from a WebView message. */

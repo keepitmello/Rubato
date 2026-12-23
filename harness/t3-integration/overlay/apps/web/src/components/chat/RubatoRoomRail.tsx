@@ -2,10 +2,10 @@ import type {
   CompanionTimeline, CompanionTimelineDay, CompanionTimelineMatch, CompanionTimelineTick,
 } from "@t3tools/shared/rubatoCompanionTimeline";
 import {
-  companionDayKey, companionDayLabel, companionRailNeighbor, companionRailTicks,
+  INDEX_FADE_MS, INDEX_LINGER_MS, companionDayKey, companionDayLabel, companionIndexLabel, companionRailNeighbor, companionRailTicks,
 } from "@t3tools/shared/rubatoCompanionTimelineUi";
-import { ChevronDownIcon, ChevronUpIcon, SparklesIcon, UserRoundIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SegnoChatItem } from "./rubatoSegnoRoom";
 import "./RubatoRoomRail.css";
 
@@ -37,7 +37,6 @@ interface RailProps {
   activeId: string | null;
   searching: boolean;
   language: string;
-  name?: string | null | undefined;
   now: number;
   onFlip: (dayKey: string) => void;
   onJump: (id: string) => void;
@@ -49,18 +48,53 @@ export function RubatoRoomRail(props: RailProps) {
   const { page, matches, activeId, language, now, onWheel } = props;
   const { dayKey, days, ticks } = page;
   const ko = language.startsWith("ko");
-  const marks = useMemo(() => companionRailTicks(ticks, matches, activeId), [ticks, matches, activeId]);
+  const live = useMemo(() => companionRailTicks(ticks, matches, activeId), [ticks, matches, activeId]);
   const root = useRef<HTMLElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const previous = useRef(dayKey);
-  const held = useRef<number | null>(null);
-  const [preview, setPreview] = useState<number | null>(null);
+  const held = useRef<{ pointer: number; marks: typeof live; top: number; height: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [reading, setReading] = useState<{ marks: typeof live; slot: number; fading?: boolean } | null>(null);
+  const preview = reading?.slot ?? null;
+  const marks = reading?.marks ?? live;
+  const lens = useRef<HTMLDivElement>(null);
+  const reset = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    held.current = null;
+    setReading(null);
+  }, []);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) reset(); };
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("blur", reset);
+    window.addEventListener("wheel", reset, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("wheel", reset);
+      if (timer.current !== null) clearTimeout(timer.current);
+    };
+  }, [reset]);
+  useLayoutEffect(() => {
+    const node = lens.current;
+    const scale = strip.current;
+    if (!node || !scale || preview === null) return;
+    const align = () => {
+      const rect = scale.getBoundingClientRect();
+      const center = (preview + 0.5) * rect.height / marks.length;
+      const inset = node.offsetHeight / 2 + 6;
+      node.style.top = `${Math.max(inset - rect.top, Math.min(center, window.innerHeight - inset - rect.top))}px`;
+    };
+    align();
+    window.addEventListener("resize", align);
+    return () => window.removeEventListener("resize", align);
+  }, [preview, marks]);
   const label = (key: string) => companionDayLabel(key, language, now);
   useLayoutEffect(() => {
     const old = previous.current;
     previous.current = dayKey;
-    setPreview(null);
-    held.current = null;
+    reset();
     const el = strip.current?.parentElement;
     if (!el?.animate || !old || !dayKey || old === dayKey ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -69,7 +103,7 @@ export function RubatoRoomRail(props: RailProps) {
       { transform: "translateY(0)", opacity: 1 },
     ], { duration: 245, easing: "cubic-bezier(.18,.72,.2,1)" });
     return () => motion.cancel();
-  }, [dayKey]);
+  }, [dayKey, props.searching, reset]);
   useEffect(() => {
     const el = root.current;
     el?.addEventListener("wheel", onWheel, { passive: false });
@@ -82,7 +116,7 @@ export function RubatoRoomRail(props: RailProps) {
     const text = direction === -1 ? (ko ? "이전 날" : "Previous day") : (ko ? "다음 날" : "Next day");
     const hit = badge && matches.find((match) => match.dayKey === badge.dayKey);
     return (
-      <div className="rb-room-flip" onPointerEnter={() => setPreview(null)}>
+      <div className="rb-room-flip" onPointerEnter={reset}>
         <button type="button" disabled={!adjacent} aria-label={text}
           onClick={() => adjacent && props.onFlip(adjacent.dayKey)}>
           <Icon size={20} strokeWidth={1.8} />
@@ -97,62 +131,74 @@ export function RubatoRoomRail(props: RailProps) {
     );
   };
   const at = (y: number) => {
-    const rect = strip.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(marks.length - 1, Math.floor((y - rect.top) * marks.length / rect.height)));
+    const rect = held.current ?? strip.current!.getBoundingClientRect();
+    const scale = held.current?.marks ?? live;
+    const slot = Math.max(0, Math.min(scale.length - 1, Math.floor((y - rect.top) * scale.length / rect.height)));
+    return { marks: scale, slot };
   };
-  const choose = (index: number) => {
-    setPreview(null);
-    const mark = marks[index];
-    if (mark?.match) props.onMatch(mark.match);
-    else if (mark) props.onJump(mark.tick.entryId);
+  const point = (slot: number) => {
+    reset();
+    setReading({ marks, slot });
+  };
+  const choose = (target: { marks: typeof live; slot: number }) => {
+    reset();
+    const mark = target.marks[target.slot];
+    if (!mark) return;
+    setReading(target);
+    timer.current = setTimeout(() => {
+      setReading({ ...target, fading: true });
+      timer.current = setTimeout(reset, INDEX_FADE_MS);
+    }, INDEX_LINGER_MS);
+    if (mark.match) props.onMatch(mark.match);
+    else props.onJump(mark.tick.entryId);
   };
   const tick = preview === null ? null : marks[preview]?.tick;
-  const event = tick?.event;
   const time = (iso: string) => new Date(iso).toLocaleTimeString(language, {
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   });
-  const role = event?.kind === "companion"
-    ? (ko ? `${props.name || "세뇨"} 활동` : `${props.name || "Segno"} activity`)
-    : (ko ? "내 일과" : "My day");
   return (
     <nav ref={root} data-rubato-room-rail="" data-searching={props.searching || undefined}
       aria-label={ko ? "하루 대화" : "Conversation by day"}
-      onPointerLeave={() => { if (held.current === null) setPreview(null); }}>
+      onPointerLeave={() => { if (!held.current && !timer.current) reset(); }}>
       {arrow(-1)}
       <div className="rb-room-page">
         <div className="rb-room-day">{label(dayKey)}</div>
         <div ref={strip} className="rb-room-strip" tabIndex={0} role="slider"
           aria-label={ko ? "대화 훑어보기" : "Browse conversation"} aria-orientation="vertical"
           aria-valuemin={1} aria-valuemax={marks.length} aria-valuenow={(preview ?? 0) + 1}
-          aria-valuetext={tick ? `${time(tick.createdAt)} ${event?.title ?? tick.preview}` : label(dayKey)}
-          onBlur={() => setPreview(null)}
+          aria-valuetext={tick ? `${time(tick.createdAt)} ${companionIndexLabel(tick, language)}` : label(dayKey)}
+          onBlur={reset}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setPreview(null);
-            else if (e.key === "Enter" || e.key === " ") choose(preview ?? 0);
-            else if (e.key === "Home") setPreview(0);
-            else if (e.key === "End") setPreview(marks.length - 1);
-            else if (e.key === "ArrowDown") setPreview(Math.min(marks.length - 1, (preview ?? -1) + 1));
-            else if (e.key === "ArrowUp") setPreview(Math.max(0, (preview ?? marks.length) - 1));
+            if (e.key === "Escape") reset();
+            else if (e.key === "Enter" || e.key === " ") choose({ marks, slot: preview ?? 0 });
+            else if (e.key === "Home") point(0);
+            else if (e.key === "End") point(marks.length - 1);
+            else if (e.key === "ArrowDown") point(Math.min(marks.length - 1, (preview ?? -1) + 1));
+            else if (e.key === "ArrowUp") point(Math.max(0, (preview ?? marks.length) - 1));
             else return;
             e.stopPropagation();
             e.preventDefault();
           }}
           onPointerDown={(e) => {
             if (e.button !== 0 || !e.isPrimary) return;
+            reset();
             e.currentTarget.setPointerCapture(e.pointerId);
-            held.current = e.pointerId;
-            setPreview(at(e.clientY));
+            const { top, height } = e.currentTarget.getBoundingClientRect();
+            held.current = { pointer: e.pointerId, marks, top, height };
+            setReading(at(e.clientY));
           }}
           onPointerMove={(e) => {
-            if (held.current === e.pointerId || (held.current === null && e.pointerType === "mouse"))
-              setPreview(at(e.clientY));
+            if (held.current?.pointer === e.pointerId) setReading(at(e.clientY));
+            else if (!held.current && e.pointerType === "mouse" && !e.buttons) {
+              reset();
+              setReading(at(e.clientY));
+            }
           }}
           onPointerUp={(e) => {
-            if (held.current !== e.pointerId) return;
-            held.current = null;
-            choose(at(e.clientY));
+            if (held.current?.pointer === e.pointerId) choose(at(e.clientY));
           }}
-          onLostPointerCapture={() => { held.current = null; setPreview(null); }}
+          onPointerCancel={reset}
+          onLostPointerCapture={(e) => { if (held.current?.pointer === e.pointerId) reset(); }}
         >
           {marks.map(({ tick, active, match, accent }, i) => (
             <span key={tick.entryId} data-room-tick={tick.entryId} data-event={accent ? tick.event?.kind : undefined}
@@ -160,20 +206,12 @@ export function RubatoRoomRail(props: RailProps) {
               <i />
             </span>
           ))}
-          {tick && preview !== null ? (
-            <button type="button" tabIndex={-1} className="rb-room-peek dropdown-glass"
-              style={{ top: `${(preview + 0.5) * 100 / marks.length}%` }}
-              onClick={() => choose(preview)}
-              onPointerMove={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-              <span data-role={event?.kind}>
-                {event && <>{event.kind === "user" ? <UserRoundIcon size={15} /> : <SparklesIcon size={15} />}{role}</>}
-                <time>{time(event?.startedAt ?? tick.createdAt)}
-                  {event && time(event.startedAt) !== time(event.updatedAt) ? `–${time(event.updatedAt)}` : ""}
-                </time>
-              </span>
-              <strong translate="no">{event?.title || tick.preview}</strong>
-              {event?.summary ? <small translate="no">{event.summary}</small> : null}
-            </button>
+          {tick ? (
+            <div ref={lens} aria-hidden className="rb-room-peek dropdown-glass"
+              style={{ opacity: reading?.fading ? 0 : 1, transitionDuration: reading?.fading ? `${INDEX_FADE_MS}ms` : "0ms" }}>
+              <time>{time(tick.createdAt)}</time>
+              <strong translate="no">{companionIndexLabel(tick, language)}</strong>
+            </div>
           ) : null}
         </div>
       </div>

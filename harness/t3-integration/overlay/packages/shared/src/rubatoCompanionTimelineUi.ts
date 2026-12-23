@@ -6,6 +6,8 @@ import type {
 
 /** Keep the same strip on both screens. A busy day changes what a mark represents, not the pitch. */
 const RAIL_CAPACITY = 24;
+export const INDEX_LINGER_MS = 1_400;
+export const INDEX_FADE_MS = 230;
 
 export function companionDayKey(at: number): string {
   const date = new Date(at);
@@ -39,6 +41,26 @@ export function companionRailNeighbor(days: readonly CompanionTimelineDay[], day
   return { adjacent, badge };
 }
 
+/** Scrubbing identifies a time and topic, never the text of a message or search result. */
+export function companionIndexLabel(tick: CompanionTimelineTick, language: string) {
+  const { event } = tick;
+  if (event?.source === "manual" || event?.source === "model") {
+    const title = event.title.replace(/\s+/gu, " ").trim();
+    if (title) return title;
+  }
+  const ko = language.startsWith("ko");
+  const hour = new Date(tick.createdAt).getHours();
+  if (!Number.isFinite(hour)) return ko ? "최근 대화" : "Recent conversation";
+  if (hour < 6) return ko ? "새벽 대화" : "Early morning chat";
+  if (hour < 12) return ko ? "오전 대화" : "Morning chat";
+  if (hour < 18) return ko ? "오후 대화" : "Afternoon chat";
+  return ko ? "저녁 대화" : "Evening chat";
+}
+
+function isLandmark({ event, entryId }: CompanionTimelineTick) {
+  return event && event.source !== "fallback" && (event.startEntryId ?? event.id) === entryId;
+}
+
 export function companionRailTicks(
   ticks: readonly CompanionTimelineTick[],
   matches: readonly CompanionTimelineMatch[],
@@ -48,7 +70,7 @@ export function companionRailTicks(
   const size = Math.min(ticks.length, RAIL_CAPACITY);
   // Choose evenly spaced representatives, reserving a slot for each landmark even when two
   // would fall into the same bucket. Search uses the *whole* bucket, not just the representative.
-  const anchors = ticks.flatMap((tick, i) => tick.event ? [i] : []).slice(0, size);
+  const anchors = ticks.flatMap((tick, i) => isLandmark(tick) ? [i] : []).slice(0, size);
   const indices = new Set(anchors);
   const remaining = size - indices.size;
   if (remaining) {
@@ -74,7 +96,7 @@ export function companionRailTicks(
         tick = candidate;
       }
     }
-    const accent = !!representative.event && accents-- > 0;
+    const accent = !!isLandmark(representative) && accents-- > 0;
     return { tick, match, active: match !== null && match.entryId === activeEntryId, accent };
   });
 }

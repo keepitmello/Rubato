@@ -14,8 +14,6 @@ export function useDeliveryCopy() {
   return useCallback((key: keyof typeof dictionary.exact) => ko ? dictionary.exact[key] : key, [ko]);
 }
 
-export const running = (task: RoomTask) => task.status === "running" || task.status === "asked" || task.status === "queued";
-
 // RoomBody is keyed by environment + thread. Keep the last good content while reconnecting,
 // but never acknowledge a snapshot from the previous visit.
 export function useRoomDelivery(environmentId: EnvironmentId, companionId: string, visible: boolean) {
@@ -50,9 +48,9 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       const panel = await postRubato<RoomPanel>(environmentId, "/rubato/companion", "panel",
         { companionId }, { signal, timeoutMs: 4_000 });
       if (signal.aborted) return false;
-      const rows = roomTasks(panel, Date.now());
+      const rows = roomTasks(panel);
       setTasks((old) => JSON.stringify(old) === JSON.stringify(rows) ? old : rows);
-      return rows.some(running) ? 3_000 : 10_000;
+      return rows.length ? 3_000 : 10_000;
     });
   }, [environmentId, companionId, visible]);
   return { tasks, cards, reading, boundary, chosen };

@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { presentationDocument, presentationUrl, roomTasks } from "./rubatoRoomDelivery.ts";
+import { presentationDocument, presentationUrl, roomTaskHeadline, roomTasks } from "./rubatoRoomDelivery.ts";
 
 describe("companion room delivery", () => {
-  it("shows one row per task, including recent endings but not stale history", () => {
-    const now = 2 * 86_400_000;
-    const task = { sessionId: "a", title: "Review", summary: "Checking copy" };
-    const ending = { ...task, outcome: "completed" as const, at: now - 1 };
-    const finished = [{ ...ending, at: 1 }];
-    expect(roomTasks({ leads: [], finished }, now)).toEqual([]);
-    expect(roomTasks({
-      leads: [{ ...task, state: "running", since: now }],
-      finished: [ending, ...finished, { ...ending, sessionId: "b" }],
-    }, now)).toEqual([
-      { ...task, at: now, status: "running" },
-      { ...task, sessionId: "b", at: now - 1, status: "completed" },
-    ]);
+  it("keeps only live titles, oldest first with unknown times stable and questions prioritized", () => {
+    const task = { sessionId: "a", title: "Review", summary: "Private reply" };
+    const finished = [{ ...task, outcome: "completed" as const, at: Date.now() }];
+    expect(roomTasks({ leads: [], finished })).toEqual([]);
+    const tasks = roomTasks({ finished, leads: [
+      { ...task, state: "running", since: 3 },
+      { ...task, sessionId: "b", state: "asked", since: null },
+      { ...task, sessionId: "c", state: "queued", since: 1 },
+      { ...task, sessionId: "d", state: "running", since: null },
+    ] });
+    expect(tasks.map(row => row.sessionId)).toEqual(["c", "a", "b", "d"]);
+    expect(tasks.every(row => !("summary" in row))).toBe(true);
+    expect(roomTaskHeadline(tasks)?.sessionId).toBe("b");
+    expect(roomTaskHeadline(tasks.slice(0, 2))?.sessionId).toBe("a");
   });
 
   it("allows only explicit https targets", () => {

@@ -3,7 +3,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
-import { companionDayKey } from "@t3tools/shared/rubatoCompanionTimelineUi";
+import { INDEX_FADE_MS, INDEX_LINGER_MS, companionDayKey } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import "~/index.css";
 import "~/rubatoPolish.css";
 import { applyThemePalette } from "../../themePalette";
@@ -13,6 +13,7 @@ import { render } from "../../../test/render";
 import { RubatoSegnoChat } from "./RubatoSegnoChat";
 import { RubatoRoomSearchButton } from "./RubatoRoomFind";
 import { closeThreadFind, openThreadFind } from "./threadFindStore";
+import { RubatoRoomProgress } from "./RubatoRoomProgress";
 import { RubatoRoomRail } from "./RubatoRoomRail";
 import { useChatShortcuts } from "./useChatShortcuts";
 import type { CompanionTimeline } from "@t3tools/shared/rubatoCompanionTimeline";
@@ -60,7 +61,7 @@ const timeline: CompanionTimeline = {
   ticks: Array.from({ length: 24 }, (_, i) => ({
     entryId: String(i), messageId: String(i), createdAt: at, role: "user", preview: `Message ${i}`,
     ...([2, 11, 19].includes(i) ? { event: {
-      id: String(i), kind: i === 19 ? "companion" : "user", title: "점심 회의",
+      id: String(i), source: "model", kind: i === 19 ? "companion" : "user", title: "점심 회의",
       summary: "금요일 시연 순서와 역할 분담", startedAt: at, updatedAt: at,
     } } : {}),
   })),
@@ -85,7 +86,11 @@ it("keeps 21 marks quiet, previews only on hover and sends a badge past empty da
   expect(rail.querySelectorAll("[data-room-tick]:not([data-event])")).toHaveLength(21);
   expect(rail.querySelector(".rb-room-peek")).toBeNull();
   await userEvent.hover(rail.querySelector<HTMLElement>('[data-room-tick="11"]')!);
-  expect(rail.querySelector(".rb-room-peek")?.textContent).toContain("점심 회의");
+  expect(rail.querySelector(".rb-room-peek")?.textContent).toBe("12:10점심 회의");
+  expect(rail.querySelector(".rb-room-peek")?.getBoundingClientRect().height).toBe(35);
+  await userEvent.hover(rail.querySelector<HTMLElement>('[data-room-tick="12"]')!);
+  expect(rail.querySelector(".rb-room-peek")?.textContent).toBe("12:10오후 대화");
+  expect(rail.querySelector("[role=slider]")?.getAttribute("aria-valuetext")).toBe("12:10 오후 대화");
   await screen.rerender(view(true));
   const ink = (id: number) => getComputedStyle(rail.querySelector(`[data-room-tick="${id}"] i`)!).backgroundColor;
   await expect.poll(() => ink(2)).toBe(ink(1));
@@ -95,6 +100,58 @@ it("keeps 21 marks quiet, previews only on hover and sends a badge past empty da
   expect(onFlip).toHaveBeenCalledWith("2026-12-22");
   await screen.getByRole("button", { name: "12/21 · 2" }).click();
   expect(onMatch).toHaveBeenCalledWith(older);
+});
+
+it("pins the drag across a poll, then clears the index on blur and cancel without jumping again", async () => {
+  const onJump = vi.fn();
+  const view = (page: CompanionTimeline) => (
+    <div data-rubato-segno-room="" style={{ position: "relative", height: 640, width: 900 }}>
+      <RubatoRoomRail page={page} language="ko" now={Date.parse(at)} searching={false} matches={[]} activeId={null}
+        onMatch={() => {}} onJump={onJump} onWheel={() => {}} onFlip={() => {}} />
+    </div>
+  );
+  await using screen = await render(view(timeline));
+  const one = (selector: string) => screen.container.querySelector<HTMLElement>(selector);
+  await userEvent.hover(one('[data-room-tick="11"]')!);
+  await commands.pointerDown();
+  await screen.rerender(view({ ...timeline, ticks: timeline.ticks.slice(3) }));
+  await commands.pointerUp();
+  expect(onJump).toHaveBeenCalledExactlyOnceWith("11");
+  expect(one(".rb-room-peek")?.textContent).toBe("12:10점심 회의");
+  window.dispatchEvent(new Event("blur"));
+  await expect.poll(() => one(".rb-room-peek")).toBeNull();
+  for (const cancel of [() => window.dispatchEvent(new Event("blur")),
+    () => one("[role=slider]")!.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }))]) {
+    await userEvent.hover(one('[data-room-tick="19"]')!);
+    await commands.pointerDown();
+    cancel();
+    await commands.pointerUp();
+    await expect.poll(() => one(".rb-room-peek")).toBeNull();
+    expect(onJump).toHaveBeenCalledOnce();
+  }
+});
+
+it("fits the Korean dock to the composer lane and wraps long titles in the glass sheet", async () => {
+  await setUiLanguage("ko");
+  onTestFinished(() => setUiLanguage("en"));
+  const long = "한글로 적어 둔 긴 작업 제목을 끝까지 확인하기 ".repeat(8).trim();
+  const tasks = [{ sessionId: "a", title: long, status: "running" as const, at: Date.parse(at) },
+    { sessionId: "b", title: "자료 확인", status: "queued" as const, at: null }];
+  await using screen = await render(
+    <div data-rubato-segno-room="" style={{ position: "relative", height: 480, width: 840 }}>
+      <div className="chat-content-lane" data-composer="" />
+      <RubatoRoomProgress tasks={tasks} bottom={32} environmentId={EnvironmentId.make("local")} locale="ko" />
+    </div>, { locale: "ko" });
+  const bar = screen.container.querySelector<HTMLElement>("[data-rubato-room-progress]")!;
+  expect(bar.getBoundingClientRect().width).toBe(screen.container.querySelector("[data-composer]")!.getBoundingClientRect().width);
+  expect(bar.textContent).toContain("진행 중 2건");
+  await userEvent.click(bar);
+  await expect.element(page.getByRole("heading", { name: "진행 현황" })).toBeVisible();
+  const row = document.querySelector<HTMLElement>("[data-rubato-progress-task]")!;
+  expect(row.textContent).toBe(`${long}12:10 시작진행 중이동`);
+  expect(row.querySelector("[translate=no]")!.getBoundingClientRect().height).toBeGreaterThan(30);
+  expect(row.tagName).not.toBe("BUTTON");
+  if (import.meta.env.VITE_RUBATO_SCREENSHOTS) await page.screenshot({ path: "room-progress.png" });
 });
 
 it("opens the companion search, loads a detached match, then highlights the selected day's bubble and rail", async () => {
@@ -191,7 +248,7 @@ it("opens the companion search, loads a detached match, then highlights the sele
   await expect.poll(() => activeRange()?.toString()).toBe("회의");
   expect(activeRange().getBoundingClientRect().top).toBeLessThan(620);
   root.classList.add("dark");
-  for (const theme of ["ocean", "dusk"]) {
+  for (const theme of ["ocean", "nocturne", "dusk"]) {
     applyThemePalette(theme, "dark");
     await userEvent.hover(one('[data-room-tick="11"]')!);
     const card = one(".rb-room-peek")!;
@@ -200,9 +257,9 @@ it("opens the companion search, loads a detached match, then highlights the sele
   }
   await commands.pointerDown();
   await userEvent.hover(one('[data-room-tick="19"]')!);
-  await expect.poll(() => one(".rb-room-peek")?.textContent).toContain("세뇨 활동");
+  await expect.poll(() => one(".rb-room-peek")?.textContent).toBe("12:29점심 회의");
   await commands.pointerUp();
-  await expect.poll(() => one(".rb-room-peek")).toBeNull();
+  await expect.poll(() => one(".rb-room-peek"), { timeout: INDEX_LINGER_MS + INDEX_FADE_MS + 800 }).toBeNull();
   await page.viewport(560, 720);
   await userEvent.hover(one('[data-room-tick="11"]')!);
   expect(one(".rb-room-peek")?.getBoundingClientRect().width).toBe(0);

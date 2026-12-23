@@ -3,7 +3,7 @@ import type { RoomItem } from "./roomModel";
 
 export const ROOM_RECENT_DAYS = 3;
 export const FIND_HEIGHT = 54;
-export const PREVIEW_HEIGHT = 44;
+export const INDEX_HEIGHT = 44;
 export const RAIL_PITCH = 7.5;
 export const FLIP_HEIGHT = 24;
 export const DAY_HEIGHT = 12;
@@ -70,19 +70,4 @@ export function matchPieces(text: string, query: string) {
   if (!query) return [text];
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.split(new RegExp(`(${escaped})`, "giu"));
-}
-
-/** Layout reads are taken once, before the scrub. Move each side as a group, so even a
- * multi-line reply sitting across the preview doesn't collide with it or its neighbours. */
-export type RowFrame = { id: string; top: number; bottom: number };
-export function previewOffsets(rows: readonly RowFrame[], center: number) {
-  const gap = PREVIEW_HEIGHT / 2 + 6;
-  let up = 0;
-  let down = 0;
-  const above = (row: RowFrame) => (row.top + row.bottom) / 2 < center;
-  for (const row of rows) {
-    if (above(row)) up = Math.min(up, center - gap - row.bottom);
-    else down = Math.max(down, center + gap - row.top);
-  }
-  return new Map(rows.map(row => [row.id, above(row) ? up : down]));
 }

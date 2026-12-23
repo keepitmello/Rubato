@@ -7,7 +7,7 @@ import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/
 import { companionRailTicks } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { RAIL_WIDTH, ROOM_LEFT, ROOM_SIDE, roomLayout } from "./roomLayout";
 import { roomItems, type RoomMessageInput } from "./roomModel";
-import { matchingBubbles, matchPieces, nextHit, oldestRoomDay, previewOffsets, PREVIEW_HEIGHT, railLayout, targetIndex, tickAt } from "./roomTimelineModel";
+import { matchingBubbles, matchPieces, nextHit, oldestRoomDay, railLayout, targetIndex, tickAt } from "./roomTimelineModel";
 import { useRoomJump, useRoomTimeline, type RoomTimeline } from "./useRoomTimeline";
 
 const post = vi.hoisted(() => vi.fn());
@@ -36,19 +36,6 @@ describe("phone timeline geometry", () => {
     for (const width of [312, 360, 402, 680]) {
       expect(ROOM_LEFT - RAIL_WIDTH).toBeGreaterThanOrEqual(8);
       expect(ROOM_LEFT + roomLayout(width, 1.8, 0, false).blockWidth + ROOM_SIDE).toBeLessThanOrEqual(width);
-    }
-  });
-  it("opens space at the thumb without covering multi-line rows or moving them into neighbours", () => {
-    const frames = [0, 40, 210, 270].map((top, i) => ({ top, bottom: [36, 205, 265, 310][i]!, id: `${i}` }));
-    for (let center = 0; center < 330; center += 7.5) {
-      const shifts = previewOffsets(frames, center);
-      let previous = -Infinity;
-      for (const { top, bottom, id } of frames) {
-        const shift = shifts.get(id)!;
-        expect(top + shift).toBeGreaterThan(previous);
-        expect(bottom + shift <= center - PREVIEW_HEIGHT / 2 || top + shift >= center + PREVIEW_HEIGHT / 2).toBe(true);
-        previous = bottom + shift;
-      }
     }
   });
 });
@@ -148,6 +135,18 @@ it("mounts an estimated list window for an unmeasured destination and cancels re
     await act(async () => root.render(createElement(Probe, { canceled: true })));
     await vi.advanceTimersByTimeAsync(100);
     expect(scrollToIndex).toHaveBeenCalledTimes(2);
+    scrollToIndex.mockClear();
+    scrollToOffset.mockClear();
+    await act(async () => root.render(createElement(Probe, { canceled: false })));
+    await vi.advanceTimersByTimeAsync(40);
+    for (let i = 0; i < 9; i++) {
+      retry({ index, averageItemLength: 65 });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(scrollToIndex).toHaveBeenCalledTimes(9);
+    expect(scrollToOffset).toHaveBeenCalledTimes(8);
+    retry({ index, averageItemLength: 999 });
+    expect(scrollToOffset).toHaveBeenCalledTimes(8);
   } finally {
     await act(async () => root.unmount());
   }

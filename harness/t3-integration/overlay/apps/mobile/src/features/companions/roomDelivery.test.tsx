@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import type { EnvironmentId } from "@t3tools/contracts";
 import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
-import type { PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
+import { roomTaskHeadline, roomTaskStatus, type PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { unreadRow, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
+import { unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
 import { roomItems } from "./roomModel";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 
@@ -89,6 +89,30 @@ it("polls only while active, waits for the bottom and cancels a pending receipt 
   await tick(3_000);
   await tick();
   expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(2);
+});
+
+it("polls active titles without reply text, then drops the dock when the last lead finishes", async () => {
+  vi.useFakeTimers();
+  state.locale = "ko";
+  const lead = { sessionId: "a", title: "자료 확인", since: 100, state: "running", summary: "본문" };
+  const queued = { ...lead, sessionId: "b", title: "다음 작업", since: null, state: "queued" };
+  let leads = [queued, lead];
+  const finished = [{ ...lead, outcome: "completed", at: Date.now() }];
+  state.post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads, finished } : snapshot);
+  function Room() {
+    const { tasks } = useRoomDelivery(env, "segno", true);
+    const label = useDeliveryCopy();
+    const current = roomTaskHeadline(tasks);
+    return current ? <span>{current.title} · {roomTaskStatus(current, label, tasks.length)}</span> : null;
+  }
+  await act(async () => root.render(<Room />));
+  expect(host.textContent).toBe("자료 확인 · 진행 중 2건");
+  leads = [lead, { ...queued, state: "asked" }];
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(host.textContent).toBe("다음 작업 · 확인 필요");
+  leads = [];
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(host.childElementCount).toBe(0);
 });
 
 it("preserves the takeaway and localizes the answered badge without a T3 catalog hash", async () => {

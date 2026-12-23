@@ -440,20 +440,33 @@ it("updates one compact card, opens an isolated document, and sends only a confi
   expect(document.querySelector("[data-rubato-present-modal]")).toBeNull();
 });
 
-it("docks progress at the measured composer and opens the associated lead from the plain list", async () => {
+it("docks only live titles, prioritizes a question and navigates only from its explicit action", async () => {
   api.presentations.mockResolvedValue(snapshot);
   api.thread.mockResolvedValue({ threadId: "work" });
-  const panel = { leads: [{ sessionId: "lead", title: "Release", state: "running" as const, since: Date.now(), summary: "Checking" }], finished: [] };
-  await act(async () => root.render(<RoomPanelContext.Provider value={panel}>{liveRoom}</RoomPanelContext.Provider>));
+  const lead = { sessionId: "lead", title: "Release", state: "running" as const, since: new Date(2026, 0, 1, 8, 10).getTime(), summary: "Checking" };
+  const question = { ...lead, sessionId: "ask", title: "Which version?", state: "asked" as const, since: lead.since + 1000 };
+  const finished = [{ ...lead, sessionId: "old", title: "Yesterday", at: Date.now(), outcome: "completed" as const }];
+  const render = (leads: (typeof lead | typeof question)[]) => act(async () =>
+    root.render(<RoomPanelContext.Provider value={{ leads, finished }}>{liveRoom}</RoomPanelContext.Provider>));
+  await render([question, lead]);
   const bar = host.querySelector<HTMLButtonElement>("[data-rubato-room-progress]")!;
   expect(bar.parentElement!.parentElement!.style.bottom).toBe("80px");
-  expect(bar.textContent).toContain("Checking");
+  expect(bar.textContent).toBe("Which version?Needs reply");
   await act(async () => bar.click());
-  const row = document.querySelector<HTMLButtonElement>("[data-rubato-progress-task]")!;
-  expect(row.textContent).toContain("Release");
-  await act(async () => row.click());
+  const rows = document.querySelectorAll<HTMLElement>("[data-rubato-progress-task]");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.textContent).toContain("ReleaseStarted at 08:10In progress");
+  expect(rows[1]!.textContent).toContain("Which version?");
+  expect(document.querySelector("[data-rubato-progress-list]")?.textContent).not.toContain("Checking");
+  await act(async () => rows[0]!.click());
+  expect(api.thread).not.toHaveBeenCalled();
+  await act(async () => rows[0]!.querySelector("button")!.click());
   expect(api.thread).toHaveBeenCalledWith(env, "lead");
   expect(api.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { environmentId: env, threadId: "work" } }));
+  await render([lead, { ...lead, sessionId: "other" }]);
+  expect(bar.textContent).toBe("ReleaseIn progress (2)");
+  await render([]);
+  expect(host.querySelector("[data-rubato-room-progress]")).toBeNull();
 });
 
 it("keeps the stage intact behind a modal, without a second progress board over the illustration", async () => {
@@ -471,7 +484,7 @@ it("keeps the stage intact behind a modal, without a second progress board over 
     const art = host.querySelector("[data-rubato-segno-stage] img");
     expect(art).not.toBeNull();
     expect(host.querySelector("[data-rubato-segno-panel]")).toBeNull();
-    expect(host.querySelector("[data-rubato-room-progress]")?.textContent).toContain("Checking");
+    expect(host.querySelector("[data-rubato-room-progress]")?.textContent).toBe("ReleaseIn progress");
     await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-present-card]")!.click());
     const popup = document.querySelector("[data-rubato-present-modal]")!;
     expect(host.contains(popup)).toBe(false);

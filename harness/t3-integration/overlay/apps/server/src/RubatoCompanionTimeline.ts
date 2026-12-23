@@ -216,8 +216,22 @@ export const readTimeline = Effect.fn("CompanionTimeline.read")(function* (
   const days = rows.map((row) => ({ ...row, matchCount: counts.get(row.dayKey) ?? 0 }));
   const events = dayKey ? yield* readEvents(sql, room.threadId, dayKey) : [];
   const bubbles = dayKey ? yield* readBubbles(sql, room, dayKey) : [];
-  const ticks = bubbles.map(({ entryId, createdAt, role, text }) => {
-    const event = events.find((item) => item.startEntryId === entryId);
+  // Require both boundaries in this view. A missing/hidden end must never claim the rest of the day.
+  const position = new Map(bubbles.map((bubble, index) => [bubble.entryId, index]));
+  const topics = new Map<number, RoomEvent>();
+  for (const event of events) {
+    const start = position.get(event.startEntryId);
+    const end = position.get(event.endEntryId);
+    if (start === undefined || end === undefined || end < start) continue;
+    if (event.source === "fallback") {
+      // Offline titles and summaries are raw excerpts. Retain provenance only at the anchor.
+      topics.set(start, { ...event, title: "", summary: "" });
+      continue;
+    }
+    for (let i = start; i <= end; i++) topics.set(i, event);
+  }
+  const ticks = bubbles.map(({ entryId, createdAt, role, text }, index) => {
+    const event = topics.get(index);
     return { entryId, messageId: entryId, createdAt, role, preview: excerpt(text),
       ...(event ? { event: { ...event, id: event.eventId } } : {}) };
   });

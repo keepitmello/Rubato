@@ -124,7 +124,6 @@
   border-radius: 2px;
   background: var(--quiet);
 }
-[data-room-tick][data-point] i { width: 14px; background: var(--muted-foreground); }
 [data-room-tick][data-event] i { width: 19px; height: 2.5px; }
 [data-rubato-room-rail]:not([data-searching]) [data-room-tick][data-event="user"] i {
   background: var(--primary);
@@ -154,36 +153,48 @@
   height: 3.5px;
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--hit) 32%, transparent);
 }
-.rb-room-peek {
+[data-rubato-room-rail] .rb-room-strip [data-room-tick][data-point] i {
+  width: 28px;
+  height: 3px;
+  background: var(--primary);
+  box-shadow: none;
+}
+[data-room-tick][data-point] i::after { display: none; }
+.rb-room-peek.dropdown-glass {
   position: absolute;
+  pointer-events: none;
   left: 44px;
   transform: translateY(-50%);
-  width: 218px;
-  padding: 15px 16px;
-  border-radius: var(--rb-radius-pop);
-  cursor: pointer;
-  text-align: left;
-  color: var(--foreground);
-}
-.rb-room-peek::before { content: ""; position: absolute; inset: 0 100% 0 -8px; }
-.rb-room-peek > span {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 550;
+  gap: 9px;
+  width: max-content;
+  max-width: calc(clamp(280px, 24cqw, 380px) - 76px);
+  height: 35px;
+  padding-inline: 12px;
+  border-radius: var(--rb-radius-menu);
+  color: var(--foreground);
   white-space: nowrap;
-  color: var(--muted-foreground);
+  --lens: color-mix(in oklab, var(--popover) 90%, var(--toolbar-control));
+  background: color-mix(in oklab, var(--lens) 97%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--rb-hairline-strong), inset 0 0.5px var(--rb-rim), var(--rb-shadow-float);
+  transition-property: opacity;
+  transition-timing-function: ease-out;
 }
-[data-rubato-room-rail]:not([data-searching]) [data-role="user"] { color: var(--primary); }
-[data-rubato-room-rail]:not([data-searching]) [data-role="companion"] { color: var(--info); }
-.rb-room-peek time { margin-left: auto; color: var(--muted-foreground); font-weight: 400; }
-.rb-room-peek strong, .rb-room-peek small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rb-room-peek strong { font-size: 16px; line-height: 21px; margin-top: 9px; }
-.rb-room-peek small { font-size: 13px; line-height: 18px; margin-top: 4px; color: var(--muted-foreground); }
+.rb-room-peek time { color: var(--primary); font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rb-room-peek time::after {
+  content: "";
+  display: inline-block;
+  vertical-align: -2px;
+  margin-left: 9px;
+  width: 0.5px;
+  height: 13px;
+  background: color-mix(in oklab, var(--foreground) 26%, transparent);
+}
+.rb-room-peek strong { overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
 @container companion-room (width < 760px) {
   [data-rubato-room-rail] { left: 8px; }
-  .rb-room-peek, .rb-room-badge span { display: none; }
+  .rb-room-peek.dropdown-glass, .rb-room-badge span { display: none; }
   .rb-room-flip > .rb-room-badge { left: 29px; padding: 0 3px; max-width: 26px; overflow: hidden; }
 }
 @container companion-room (height < 250px) {
@@ -191,5 +202,4 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-room-tick] i { transition: width 100ms, background 120ms; }
-  .rb-room-peek { transition: top 90ms ease-out; }
 }

@@ -122,6 +122,10 @@ it.live("classifies fixed windows; sends only new text and events; continue and 
     ]);
     const timeline = yield* readTimeline(sql, room, { query: "아침" });
     expect(timeline.matches).toHaveLength(15);
+    expect(timeline.ticks.map(tick => tick.event?.title)).toEqual([
+      ...Array(9).fill("회사 도착"), ...Array(5).fill("리서치 완료"), undefined,
+    ]);
+    expect(timeline.ticks[8]?.event).toMatchObject({ source: "model", startEntryId: "m0" });
     expect(timeline.days).toMatchObject([{ turnCount: 15, eventCount: 2, matchCount: 15, indexStatus: "indexed" }]);
   }).pipe(Effect.provide(db)));
 
@@ -132,7 +136,10 @@ it.live("offline gaps, Dream retry, historical inserts, rewinds and a stale in-f
     for (let i = 7; i < 14; i++) yield* add(sql, `m${i}`, { ...makeMessage(i), createdAt: at(13, i) }, false, "later");
     yield* settle(sql);
     yield* runTimelineJob(sql, { generateText: () => Promise.reject(new Error("offline")) });
-    expect((yield* readTimeline(sql, room, {})).days[0]?.indexStatus).toBe("fallback");
+    const offline = yield* readTimeline(sql, room, {});
+    expect(offline.days[0]?.indexStatus).toBe("fallback");
+    expect(offline.ticks[0]?.event).toMatchObject({ source: "fallback", title: "", summary: "" });
+    expect(offline.ticks[1]?.event).toBeUndefined();
     expect(yield* readEvents(sql, room.threadId, dayKey)).toMatchObject([
       { source: "fallback", startEntryId: "m0" }, { source: "fallback", startEntryId: "m7" },
     ]);

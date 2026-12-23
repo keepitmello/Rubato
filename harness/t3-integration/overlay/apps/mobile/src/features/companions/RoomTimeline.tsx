@@ -1,26 +1,24 @@
-import { companionDayLabel, companionRailNeighbor, companionRailTicks } from "@t3tools/shared/rubatoCompanionTimelineUi";
+import { INDEX_FADE_MS, INDEX_LINGER_MS, companionDayLabel, companionIndexLabel, companionRailNeighbor, companionRailTicks } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import IconSearch from "@tabler/icons-react-native/IconSearch";
-import IconSparkles from "@tabler/icons-react-native/IconSparkles";
-import IconUser from "@tabler/icons-react-native/IconUser";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
 import IconX from "@tabler/icons-react-native/IconX";
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, TextInput, View, type ViewInstance } from "react-native";
+import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { Pressable, TextInput, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { DEFAULT_MOBILE_THEME_ID, getMobileThemeColors, themeColorToNativeColor } from "../../lib/mobileTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { copy, dateFormat, phoneLocale } from "./copy";
-import { RAIL_WIDTH, ROOM_LEFT } from "./roomLayout";
-import { DAY_HEIGHT, FLIP_HEIGHT, PREVIEW_HEIGHT, previewOffsets, railLayout, tickAt, type RowFrame } from "./roomTimelineModel";
+import { RAIL_WIDTH } from "./roomLayout";
+import { DAY_HEIGHT, FLIP_HEIGHT, INDEX_HEIGHT, railLayout, tickAt } from "./roomTimelineModel";
 import type { RoomTimeline } from "./useRoomTimeline";
 
 const language = phoneLocale();
-const time = dateFormat({ hour: "2-digit", minute: "2-digit", hour12: false });
+const time = dateFormat({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const centered = { alignItems: "center", justifyContent: "center" } as const;
 
 /** The CSS subset exposed through Uniwind omits the four search roles. Read them from
@@ -67,29 +65,43 @@ export function RoomFind({ timeline, top, close }: { timeline: RoomTimeline; top
   );
 }
 
-const Gap = createContext<{ nodes: Map<string, ViewInstance>; offsets: Map<string, number> } | null>(null);
+type Scrub = {
+  dayKey: string;
+  ticks: ReturnType<typeof companionRailTicks>;
+  pitch: number;
+  slot: number;
+};
 
-export function RailRow({ id, children }: { id: string; children: ReactNode }) {
-  const { nodes, offsets } = useContext(Gap)!;
-  return <View ref={node => { if (node) nodes.set(id, node); else nodes.delete(id); }} collapsable={false}
-    style={{ transform: [{ translateY: offsets.get(id) ?? 0 }] }}>{children}</View>;
-}
-
-/** The list and preview share one coordinate system. Take a snapshot of mounted cells only
- * when a vertical scrub wins, before moving the rows. No measurements during ordinary scroll. */
-export function RoomRail({ timeline, title, top, bottom, reveal, children }: {
-  timeline: RoomTimeline; title: string; top: number; bottom: number; reveal: SharedValue<number>; children: ReactNode;
+/** A sibling overlay, never a container for list rows. Freeze the scale under the finger even
+ * when a poll resamples the day. Gesture finalization and the fade share one lifetime. */
+export function RoomRail({ timeline, top, bottom, reveal, ref }: {
+  timeline: RoomTimeline; top: number; bottom: number; reveal: SharedValue<number>; ref?: Ref<() => void>;
 }) {
-  const nodes = useRef(new Map<string, ViewInstance>()).current;
-  const frames = useRef<RowFrame[]>([]);
-  const [offsets, setOffsets] = useState(new Map<string, number>());
   const [available, setAvailable] = useState(0);
-  const [held, setHeld] = useState(-1);
   const [direction, setDirection] = useState(1);
   const { index, matches, selection, query, pending, flip, jump } = timeline;
   const key = index.dayKey;
-  const ticks = useMemo(() => companionRailTicks(index.ticks, matches, selection), [index.ticks, matches, selection]);
+  const live = useMemo(() => companionRailTicks(index.ticks, matches, selection), [index.ticks, matches, selection]);
+  const active = useRef<Scrub | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [reading, setReading] = useState<Scrub | null>(null);
+  const held = reading?.dayKey === key ? reading : null;
+  const ticks = held?.ticks ?? live;
   const { pitch, height, strip } = railLayout(ticks.length, available);
+  const opacity = useSharedValue(1);
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const reset = useCallback(() => {
+    active.current = null;
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    opacity.set(1);
+  }, [opacity]);
+  const dismiss = useCallback(() => { reset(); setReading(null); }, [reset]);
+  useImperativeHandle(ref, () => dismiss, [dismiss]);
+  useLayoutEffect(() => {
+    dismiss();
+    return reset;
+  }, [key, query, dismiss, reset]);
   const theme = useUniwindTheme();
   const muted = theme["--color-foreground-muted"];
   const ink = theme["--color-foreground"];
@@ -97,52 +109,57 @@ export function RoomRail({ timeline, title, top, bottom, reveal, children }: {
   const companion = theme["--color-update-foreground"];
   const find = useRoomFindColors();
   const slide = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - reveal.value / 6) }));
-  const gap = useMemo(() => ({ nodes, offsets }), [nodes, offsets]);
+  const scale = useRef({ key, live, available, jump });
+  useLayoutEffect(() => { scale.current = { key, live, available, jump }; }, [key, live, available, jump]);
   const gestures = useMemo(() => {
-    let last = -1;
-    const choose = (y: number) => {
-      const slot = ticks[tickAt(y, ticks.length, pitch)];
-      if (key && slot) jump({ dayKey: key, ...slot.tick }, !!slot.match);
+    const begin = ({ y }: { y: number }) => {
+      reset();
+      const { key: dayKey, live: ticks, available } = scale.current;
+      const { pitch } = railLayout(ticks.length, available);
+      if (!dayKey || !ticks.length || !pitch) return dismiss();
+      active.current = { dayKey, ticks, pitch, slot: tickAt(y, ticks.length, pitch) };
+      setReading(active.current);
     };
-    const move = ({ y, absoluteY }: { y: number; absoluteY: number }) => {
-      const i = tickAt(y, ticks.length, pitch);
-      if (last === i) return;
-      last = i;
-      setHeld(i);
-      setOffsets(previewOffsets(frames.current, absoluteY - y + (i + 0.5) * pitch));
+    const move = ({ y }: { y: number }) => {
+      const scrub = active.current;
+      if (!scrub) return;
+      const slot = tickAt(y, scrub.ticks.length, scrub.pitch);
+      if (slot === scrub.slot) return;
+      active.current = { ...scrub, slot };
+      setReading(active.current);
+    };
+    const release = (event: { y: number }) => {
+      move(event);
+      const scrub = active.current;
+      if (!scrub) return;
+      active.current = null;
+      const { tick, match } = scrub.ticks[scrub.slot]!;
+      scale.current.jump({ dayKey: scrub.dayKey, entryId: tick.entryId, messageId: tick.messageId }, !!match);
+      timer.current = setTimeout(() => {
+        opacity.set(withTiming(0, { duration: INDEX_FADE_MS }));
+        timer.current = setTimeout(dismiss, INDEX_FADE_MS);
+      }, INDEX_LINGER_MS);
     };
     const scrub = Gesture.Pan().runOnJS(true).activeOffsetY([-5, 5]).failOffsetX([-5, 2])
-      .onStart(event => {
-        frames.current = Array.from(nodes, ([id, node]) => {
-          const { top, bottom } = node.getBoundingClientRect();
-          return { id, top, bottom };
-        });
-        move(event);
-      })
-      .onUpdate(move)
-      .onEnd((event, success) => { if (success) choose(event.y); })
-      .onFinalize(() => {
-        if (last === -1) return;
-        last = -1;
-        setHeld(-1);
-        setOffsets(new Map());
-      });
+      .onStart(begin).onUpdate(move)
+      .onEnd((event, success) => { if (success) release(event); else dismiss(); })
+      .onFinalize(() => { if (active.current) dismiss(); });
     const tap = Gesture.Tap().runOnJS(true).maxDeltaX(2).maxDeltaY(5)
-      .onEnd((event, success) => { if (success) choose(event.y); });
+      .onEnd((event, success) => { if (success) { begin(event); release(event); } });
     return Gesture.Race(scrub, tap);
-  }, [nodes, ticks, pitch, key, jump]);
+  }, [dismiss, opacity, reset]);
   const arrow = (delta: -1 | 1) => {
     const { adjacent, badge } = companionRailNeighbor(index.days, key!, delta);
     const Icon = delta < 0 ? IconChevronUp : IconChevronDown;
     const marked = !pending && query && badge;
     return <View style={{ flexDirection: "row", height: FLIP_HEIGHT }}>
       <Pressable accessibilityRole="button" accessibilityLabel={delta < 0 ? copy.previousDay : copy.nextDay}
-        disabled={!adjacent} onPress={() => { if (adjacent) { setDirection(delta); flip(adjacent.dayKey, false); } }}
+        disabled={!adjacent} onPress={() => { if (adjacent) { dismiss(); setDirection(delta); flip(adjacent.dayKey, false); } }}
         style={{ ...centered, flex: 1, opacity: adjacent ? 1 : 0.25 }}>
         <Icon size={14} color={ink} strokeWidth={1.5} />
       </Pressable>
       {marked ? <Pressable accessibilityRole="button" accessibilityLabel={`${companionDayLabel(marked.dayKey, language)} · ${marked.matchCount}`}
-        onPress={() => { setDirection(delta); flip(marked.dayKey, true); }} style={{ ...centered, width: 16 }}>
+        onPress={() => { dismiss(); setDirection(delta); flip(marked.dayKey, true); }} style={{ ...centered, width: 16 }}>
         <Text adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={{ overflow: "hidden", textAlign: "center", width: 16,
           backgroundColor: find.fill, color: find.ink, borderRadius: 8, lineHeight: 16, fontWeight: "600", fontSize: 10 }}>
           {marked.matchCount > 99 ? "99+" : marked.matchCount}
@@ -150,51 +167,52 @@ export function RoomRail({ timeline, title, top, bottom, reveal, children }: {
       </Pressable> : null}
     </View>;
   };
-  const peek = ticks[held]?.tick;
-  const event = peek?.event;
-  const role = event?.kind === "companion" ? companion : personal;
-  const RoleIcon = event?.kind === "companion" ? IconSparkles : IconUser;
+  const peek = held?.ticks[held.slot]?.tick;
   return (
-    <Gap value={gap}>
-      {children}
-      <Animated.View pointerEvents="box-none" onLayout={e => setAvailable(e.nativeEvent.layout.height)}
-        style={[{ position: "absolute", left: 0, right: 0, top, bottom, justifyContent: "center" }, slide]}>
-        {key && ticks.length && available >= 100 ? <View pointerEvents="box-none" style={{ height }}>
-          <View style={{ width: RAIL_WIDTH }}>
-            {arrow(-1)}
-            <Animated.View key={key} entering={(direction < 0 ? FadeInDown : FadeInUp).duration(155)}>
-              <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1} style={{ fontSize: 9, height: DAY_HEIGHT, lineHeight: DAY_HEIGHT,
-                textAlign: "center", color: muted, includeFontPadding: false }}>{companionDayLabel(key, language)}</Text>
-              <GestureDetector gesture={gestures}>
-                <View collapsable={false} style={{ height: strip }}>
-                  {ticks.map(({ tick, match, active, accent }, i) => {
-                    const landmark = !query && accent && tick.event;
-                    const dot = landmark && landmark.kind === "companion";
-                    const color = match ? find.selected : dot ? companion : landmark ? personal : muted;
-                    const selected = i === held || active;
-                    return <View key={tick.entryId} style={{ height: pitch, paddingLeft: 8, flexDirection: "row", alignItems: "center", gap: 2 }}>
-                      <View style={{ width: selected ? 18 : match || landmark ? dot ? 12 : 16 : 8, height: selected ? 2.8 : 1.8,
-                        borderRadius: 2, backgroundColor: color, opacity: match || landmark || selected ? 1 : 0.47 }} />
-                      {dot ? <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: color }} /> : null}
-                    </View>;
-                  })}
-                </View>
-              </GestureDetector>
-            </Animated.View>
-            {arrow(1)}
-          </View>
-          {peek ? <View pointerEvents="none" style={{ position: "absolute", left: ROOM_LEFT - 6, right: 14, alignItems: "flex-start",
-            top: FLIP_HEIGHT + DAY_HEIGHT + (held + 0.5) * pitch - PREVIEW_HEIGHT / 2 }}>
-            <GlassSurface chrome="none" style={{ maxWidth: "100%", height: PREVIEW_HEIGHT, borderRadius: PREVIEW_HEIGHT / 2,
-              paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 7 }}>
-              {event ? <><RoleIcon size={14} color={role} /><Text numberOfLines={1} style={{ color: role, fontSize: 12, maxWidth: "35%" }}>
-                {event.kind === "user" ? copy.myDay : title + copy.activitySuffix}</Text></> : null}
-              <Text className="tabular-nums" style={{ color: muted, fontSize: 12 }}>{time.format(Date.parse(event?.startedAt ?? peek.createdAt))}</Text>
-              <Text numberOfLines={1} style={{ color: ink, fontWeight: "600", fontSize: 14, flexShrink: 1 }}>{event?.title || peek.preview}</Text>
+    <Animated.View pointerEvents="box-none" onLayout={e => setAvailable(e.nativeEvent.layout.height)}
+      style={[{ position: "absolute", left: 0, right: 0, top, bottom, justifyContent: "center" }, slide]}>
+      {key && ticks.length && available >= 100 ? <View pointerEvents="box-none" style={{ height }}>
+        <View style={{ width: RAIL_WIDTH }}>
+          {arrow(-1)}
+          <Animated.View key={key} entering={(direction < 0 ? FadeInDown : FadeInUp).duration(155)}>
+            <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1} style={{ fontSize: 9, height: DAY_HEIGHT, lineHeight: DAY_HEIGHT,
+              textAlign: "center", color: muted, includeFontPadding: false }}>{companionDayLabel(key, language)}</Text>
+            <GestureDetector gesture={gestures}>
+              <View collapsable={false} style={{ height: strip }}>
+                {ticks.map(({ tick, match, active, accent }, i) => {
+                  const landmark = !query && accent && tick.event;
+                  const dot = landmark && landmark.kind === "companion";
+                  const selected = i === held?.slot;
+                  const color = selected ? personal : match ? find.selected : dot ? companion : landmark ? personal : muted;
+                  return <View key={tick.entryId} style={{ height: pitch, paddingLeft: 8, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                    <View style={{ width: selected ? 26 : active ? 18 : match || landmark ? dot ? 12 : 16 : 8, height: selected || active ? 2.8 : 1.8,
+                      borderRadius: 2, backgroundColor: color, opacity: match || landmark || selected ? 1 : 0.47 }} />
+                    {dot && !selected ? <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: color }} /> : null}
+                  </View>;
+                })}
+              </View>
+            </GestureDetector>
+          </Animated.View>
+          {arrow(1)}
+        </View>
+        {held && peek ? <Animated.View pointerEvents="none" style={[{ position: "absolute", left: RAIL_WIDTH + 6, right: 14,
+          alignItems: "flex-start", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - INDEX_HEIGHT / 2 }, fade]}>
+          <View style={{ maxWidth: "100%", borderRadius: INDEX_HEIGHT / 2, shadowColor: theme["--color-primary-shadow"],
+            shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 7, elevation: 4 }}>
+            <GlassSurface chrome="none" fallbackColor={theme["--color-glass-fallback"]}
+              style={{ height: INDEX_HEIGHT, borderRadius: INDEX_HEIGHT / 2, borderWidth: 0.5, borderColor: theme["--color-border"],
+                backgroundColor: theme["--color-glass-surface"], paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <Text className="tabular-nums" numberOfLines={1} style={{ color: personal, fontSize: 14, fontWeight: "600" }}>
+                {time.format(Date.parse(peek.createdAt))}
+              </Text>
+              <View style={{ width: 0.5, height: 15, backgroundColor: ink, opacity: 0.26 }} />
+              <Text numberOfLines={1} style={{ color: ink, fontWeight: "600", fontSize: 15, flexShrink: 1 }}>
+                {companionIndexLabel(peek, language)}
+              </Text>
             </GlassSurface>
-          </View> : null}
-        </View> : null}
-      </Animated.View>
-    </Gap>
+          </View>
+        </Animated.View> : null}
+      </View> : null}
+    </Animated.View>
   );
 }

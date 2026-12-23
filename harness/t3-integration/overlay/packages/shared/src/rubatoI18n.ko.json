@@ -1,6 +1,9 @@
 {
   "exact": {
     "Task progress": "진행 현황",
+    "In progress ({count})": "진행 중 {count}건",
+    "Started at {time}": "{time} 시작",
+    "Go to task": "이동",
     "Manage tasks": "작업 관리",
     "Connection lost": "연결 끊김",
     "Could not open this conversation.": "대화를 열 수 없습니다.",

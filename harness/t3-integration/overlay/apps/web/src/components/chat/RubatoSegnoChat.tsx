@@ -959,7 +959,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
     else if (!atEnd.current) setUnread((count) => count + arrived.filter((id) => sides.get(id) === "segno").length);
   }, [items, glideToEnd]);
   // Page keys move the room when no field has them: PageUp/PageDown, the arrows, Home and End.
-  const tasks = useMemo(() => roomTasks(panel, now), [panel, now]);
+  const tasks = useMemo(() => roomTasks(panel), [panel]);
   const progressHeight = tasks.length && environmentId ? PROGRESS_HEIGHT : 0;
   const bottomInset = props.bottomInset + progressHeight;
   useEffect(() => {
@@ -1222,7 +1222,6 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
       activeId={matchId ?? null}
       searching={find.findExpanded}
       language={locale ?? "en"}
-      name={companionChoice?.title}
       now={now}
       onWheel={forwardWheel}
       onJump={jumpToMark}

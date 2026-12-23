@@ -11,7 +11,7 @@ import IconSearch from "@tabler/icons-react-native/IconSearch";
 import IconPhone from "@tabler/icons-react-native/IconPhone";
 import * as Haptics from "expo-haptics";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeInDown,
@@ -50,10 +50,10 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppActive } from "../../lib/appState";
 import { startRoomPoll } from "./roomPoll";
 import { useRoomLaunches } from "./roomLaunches";
-import type { RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
+import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
-import { running, unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
+import { unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale } from "gt-react-native";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -85,11 +85,11 @@ import { CallCard } from "./CallCard";
 import { callActions, callApi, useCallView, type CallRecord } from "./callStore";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./companionsStore";
-import { RoomFind, RoomRail, RailRow, useRoomFindColors } from "./RoomTimeline";
+import { RoomFind, RoomRail, useRoomFindColors } from "./RoomTimeline";
 import { FIND_HEIGHT, matchingBubbles, matchPieces, messageIdOf } from "./roomTimelineModel";
 import { useRoomJump, useRoomTimeline } from "./useRoomTimeline";
 import { companionWelcome } from "@t3tools/shared/rubatoCompanionTimelineUi";
-import { copy, copyFor, phoneLocale } from "./copy";
+import { copy, copyFor, dateFormat, phoneLocale } from "./copy";
 import { EdgeFade } from "./EdgeFade";
 import { OnboardingChips } from "./OnboardingChips";
 import { reviewCopy, type ProposalDecision, type ProposalDraft } from "@t3tools/shared/rubatoProposal";
@@ -505,50 +505,48 @@ function RoomProgress({ tasks, environmentId, open, setOpen }: {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const theme = useUniwindTheme();
-  const current = tasks.find(running) ?? tasks[0];
+  const current = roomTaskHeadline(tasks);
   if (!current) return null;
-  const labels = {
-    running: label("In progress"), asked: label("Awaiting Input"), queued: label("Queued"), completed: label("Completed"),
-    stopped: label("Stopped"), failed: label("Failed"), lost: label("Disconnected"),
-  };
-  const failure = (task: RoomTask) => task.status === "failed" || task.status === "lost";
-  const summary = (task: RoomTask) => task.summary && failure(task)
-    ? `${labels[task.status]} · ${task.summary}` : task.summary || labels[task.status];
-  const mark = (task: RoomTask) => task.status === "running"
-    ? <ActivityIndicator size="small" color={theme["--color-primary"]} />
-    : <SymbolView name={failure(task) ? "exclamationmark.circle" : task.status === "stopped" ? "stop.fill" :
-        task.status === "queued" ? "clock" : task.status === "asked" ? "questionmark.bubble" : "checkmark.circle"}
-        tintColorClassName={failure(task) ? "text-danger" : task.status === "asked" ? "text-primary-text" : "text-foreground-muted"} size={17} />;
+  const accent = theme["--color-primary-text"];
+  const clock = dateFormat({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const close = () => setOpen(false);
   return <>
-    <Pressable accessibilityRole="button" onPress={() => { Keyboard.dismiss(); setOpen(true); }}
-      className="min-h-11 flex-row items-center gap-2 px-2">
-      {mark(current)}
-      <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
-        {current.summary ? summary(current) : [current.title, labels[current.status]].filter(Boolean).join(" · ")}
-      </Text>
-      <SymbolView name="chevron.up" size={13} tintColorClassName="text-foreground-muted" />
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => { Keyboard.dismiss(); setOpen(true); }}
+      className="min-h-11 flex-row items-center gap-2 px-1">
+      <Text className="flex-1 font-medium text-foreground" numberOfLines={1}>{current.title || label("Lead thread")}</Text>
+      <Text className="text-sm font-semibold text-primary-text" numberOfLines={1}>{roomTaskStatus(current, label, tasks.length)}</Text>
+      <SymbolView name="chevron.up" size={13} weight="semibold" tintColor={accent} />
     </Pressable>
-    {open ? <Modal transparent visible animationType="fade" onRequestClose={() => setOpen(false)}>
+    {open ? <Modal transparent visible animationType="fade" onRequestClose={close}>
       <View className="flex-1 justify-end" style={{ paddingHorizontal: Math.max(10, insets.left, insets.right), paddingBottom: Math.max(10, insets.bottom) }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
-        <GlassSurface chrome="none" style={{ maxHeight: height * 0.7, borderRadius: 26, paddingHorizontal: 20, paddingVertical: 10 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} style={StyleSheet.absoluteFill} onPress={close} />
+        <GlassSurface chrome="none" style={{ borderRadius: 28, borderWidth: 0.5, borderColor: theme["--color-border"],
+          backgroundColor: theme["--color-glass-surface"], paddingHorizontal: 20, paddingVertical: 12 }}>
           <View className="flex-row items-center justify-between">
-            <Text accessibilityRole="header" className="font-semibold text-foreground">{label("Task progress")}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} className="size-11 items-end justify-center" onPress={() => setOpen(false)}>
-              <SymbolView name="xmark" size={16} tintColorClassName="text-foreground-muted" />
+            <Text accessibilityRole="header" className="text-lg font-semibold text-foreground">{label("Task progress")}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={label("Close")} className="size-11 items-end justify-center" onPress={close}>
+              <SymbolView name="chevron.down" size={16} tintColor={theme["--color-foreground-muted"]} />
             </Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 4 * 48 }}>
-            {tasks.map((task) => (
-              <Pressable key={task.sessionId} disabled={opening} accessibilityRole="button"
-                onPress={() => void openLead(task.sessionId, () => setOpen(false))}
-                className="h-12 flex-row items-center gap-2">
-                <View className="w-6 items-center">{mark(task)}</View>
-                <Text className="shrink font-medium text-foreground" numberOfLines={1} style={{ maxWidth: "33%" }}>{task.title || label("Lead thread")}</Text>
-                <Text className={failure(task) ? "flex-1 text-sm text-danger" : "flex-1 text-sm text-foreground-muted"} numberOfLines={1}>{summary(task)}</Text>
-                {task.at ? <Text className="text-xs text-foreground-muted tabular-nums" numberOfLines={1}>{timeFormat.format(task.at)}</Text> : null}
-                <SymbolView name="chevron.right" size={12} tintColorClassName="text-foreground-muted" />
-              </Pressable>
+          <ScrollView style={{ maxHeight: height * 0.42 }}>
+            {tasks.map((task, index) => (
+              <View key={task.sessionId} className="flex-row items-center gap-3 py-3"
+                style={{ borderTopWidth: index ? 0.5 : 0, borderTopColor: theme["--color-border-subtle"] }}>
+                <View className="flex-1 gap-1">
+                  <Text className="font-medium text-foreground">{task.title || label("Lead thread")}</Text>
+                  <View className="flex-row items-center gap-2">
+                    {task.at !== null ? <>
+                      <Text className="text-sm text-foreground-muted tabular-nums">{label("Started at {time}").replace("{time}", clock.format(task.at))}</Text>
+                      <View style={{ width: 0.5, height: 12, backgroundColor: theme["--color-border"] }} />
+                    </> : null}
+                    <Text className="text-sm text-primary-text">{roomTaskStatus(task, label)}</Text>
+                  </View>
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${label("Go to task")} · ${task.title || label("Lead thread")}`}
+                  disabled={opening} onPress={() => void openLead(task.sessionId, close)} className="min-h-11 min-w-11 items-end justify-center">
+                  <Text className="font-semibold text-primary-text">{label("Go to task")}</Text>
+                </Pressable>
+              </View>
             ))}
           </ScrollView>
         </GlassSurface>
@@ -821,6 +819,7 @@ function RoomBody(props: {
   const visible = focused && active;
   const { tasks, cards, boundary, reading, chosen } = useRoomDelivery(props.environmentId, props.companionId, visible);
   const [progressOpen, setProgressOpen] = useState(false);
+  useEffect(() => { if (!tasks.length) setProgressOpen(false); }, [tasks.length]);
   const [presentKey, setPresentKey] = useState<string | null>(null);
   const selected = cards.find((card) => card.key === presentKey);
   const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
@@ -1063,6 +1062,7 @@ function RoomBody(props: {
     [reveal, revealWidth],
   );
   const headerHeight = headerBottom + props.topInset + (props.searchOpen ? FIND_HEIGHT : 0);
+  const dismissIndex = useRef<(() => void) | null>(null);
   const retryJump = useRoomJump(timeline, reversed, listRef, headerHeight, composerHeight);
   const scrollIndicatorInsets = useMemo(
     () => ({ top: composerHeight, bottom: headerHeight }),
@@ -1072,7 +1072,7 @@ function RoomBody(props: {
     ({ item }: { readonly item: RoomItem }) => {
       const spanPlace = spanForRow.get(item.id);
       return (
-        <RailRow id={item.id}>
+        <>
           {item.id === unread ? <Text className="mt-3 text-center text-xs font-medium text-primary-text">{label("Unread")}</Text> : null}
           <RoomRow
             onPresent={present}
@@ -1093,7 +1093,7 @@ function RoomBody(props: {
             spanSummary={spanPlace ? spanSummaries[spanPlace.index] : undefined}
             onOpenSpan={openSpan}
           />
-        </RailRow>
+        </>
       );
     },
     [label, unread, present, body, busyProposal, colors, dropped, media, onProposal, openSpan, props.companion, props.environmentId, reveal, spanForRow, spanSummaries, threadKey, title],
@@ -1103,7 +1103,6 @@ function RoomBody(props: {
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
           <RoomHits value={hits}>
-          <RoomRail timeline={timeline} title={title} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal}>
           <TableParentPanContext value={timeDrag}>
           {/* Inverted: the header component sits at the bottom, the footer at the top. */}
           <Animated.FlatList
@@ -1113,7 +1112,8 @@ function RoomBody(props: {
             itemLayoutAnimation={ROW_LAYOUT}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onScroll={onScroll}
-            onScrollBeginDrag={timeline.startScroll}
+            onTouchStart={() => dismissIndex.current?.()}
+            onScrollBeginDrag={() => { dismissIndex.current?.(); timeline.startScroll(); }}
             onViewableItemsChanged={timeline.onViewableItemsChanged}
             onScrollToIndexFailed={retryJump}
             scrollEventThrottle={32}
@@ -1164,7 +1164,7 @@ function RoomBody(props: {
             keyboardShouldPersistTaps="handled"
           />
           </TableParentPanContext>
-          </RoomRail>
+          <RoomRail ref={dismissIndex} timeline={timeline} top={headerHeight + 8} bottom={composerHeight + 8} reveal={reveal} />
           </RoomHits>
         </View>
       </GestureDetector>

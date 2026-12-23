@@ -147,22 +147,30 @@ export function useRoomJump(timeline: RoomTimeline, rows: readonly RoomItem[], l
   const { destination, query } = timeline;
   const index = useMemo(() => destination ? targetIndex(rows, destination.messageId, query) : -1,
     [rows, destination, query]);
-  const pending = useRef<(() => void) | null>(null);
+  type Failure = { index: number; averageItemLength: number };
+  const pending = useRef<((info: Failure) => void) | null>(null);
+  const landed = useRef<Destination | null>(null);
   useEffect(() => {
-    if (index < 0) return;
+    if (!destination || index < 0 || landed.current === destination) return;
     let timer: ReturnType<typeof setTimeout>;
     let tries = 0;
-    const scroll = () => list.current?.scrollToIndex({ index, viewPosition: 0.5,
-      viewOffset: (composer - header) / 2, animated: false });
-    pending.current = () => {
-      if (++tries <= 8) timer = setTimeout(scroll, 90);
+    const scroll = () => {
+      if (!list.current) return;
+      // FlatList reports an unmeasured row synchronously. Only move its window when
+      // another precise attempt is scheduled, never as a final fallback.
+      landed.current = destination;
+      list.current.scrollToIndex({ index, viewPosition: 0.5,
+        viewOffset: (composer - header) / 2, animated: false });
+    };
+    pending.current = info => {
+      if (info.index !== index || ++tries > 8) return;
+      landed.current = null;
+      clearTimeout(timer);
+      timer = setTimeout(scroll, 90);
+      list.current?.scrollToOffset({ offset: info.averageItemLength * index, animated: false });
     };
     timer = setTimeout(scroll, 30);
     return () => { clearTimeout(timer); pending.current = null; };
   }, [destination, index, header, composer, list]);
-  return useCallback((info: { index: number; averageItemLength: number }) => {
-    if (!pending.current) return;
-    list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-    pending.current();
-  }, [list]);
+  return useCallback((info: Failure) => pending.current?.(info), []);
 }
