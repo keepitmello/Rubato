@@ -1,5 +1,6 @@
 // What runs under the phone's thread list, as on the desktop's sidebar (status-board-edits.mjs):
-// a thread's agents folded to a count beside the title, and the leads companions started,
+// a thread's agents folded to their logos and count on the provider logo's line (or beside the title
+// when no separate metadata line carries the provider logo), and the leads companions started,
 // which the list leaves out, under their companion as cards, two lines or one
 // (Settings > Threads > List display; rubato-shell/workingAgents.tsx, workingAgentsModel.ts). The
 // folds and that choice are kept in the phone's preferences. The agents come from the Mac's /rubato/status-board and /rubato/board-threads.
@@ -61,9 +62,21 @@ export const mobileWorkingAgentsEdits = {
       '    <ThreadRowLines\n      content={rowItemContent}\n      layout={grouped ? PHONE_GROUP_ROW : rowLayout}\n      rubatoAgentsSummary={props.rubatoAgentsSummary}\n', 'replace'],
     ['  readonly belowTitle?: ReactNode;\n}) {\n',
       '  readonly belowTitle?: ReactNode;\n  readonly rubatoAgentsSummary?: ReactNode;\n}) {\n', 'replace'],
+    ['  const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;\n',
+      '  const rubatoSummaryLine = props.rubatoAgentsSummary\n'
+        + '    ? ((["bottom", "middle"] as const).find(\n'
+        + '        (line) => line !== titleLine && lines[line]?.some((token) => token.id === "agents"),\n'
+        + '      ) ?? null)\n'
+        + '    : null;\n'],
+    ['              {line === errorLine && props.error ? (\n',
+      '              {line === rubatoSummaryLine ? (\n'
+        + '                <View className={cn("min-w-0 flex-row items-center", tokens.some((token) => token.id === "spacer") ? "shrink" : "flex-1")}>\n'
+        + '                  {props.rubatoAgentsSummary}\n'
+        + '                </View>\n'
+        + '              ) : null}\n'],
     ['              {line === "top" && showsTopTrailing ? (\n',
-      `              {isTitleLine && props.rubatoAgentsSummary ? (
-                <View className="max-w-[32%] shrink justify-center" style={{ minHeight: metrics.titleLineHeight }}>
+      `              {rubatoSummaryLine === null && isTitleLine && props.rubatoAgentsSummary ? (
+                <View className="max-w-[45%] shrink justify-center" style={{ minHeight: metrics.titleLineHeight }}>
                   {props.rubatoAgentsSummary}
                 </View>
               ) : null}

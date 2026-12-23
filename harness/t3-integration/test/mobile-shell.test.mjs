@@ -73,13 +73,16 @@ test('the phone opens on companions, then threads and usage, with pull requests 
     await readFile(new URL(`../overlay/apps/mobile/modules/t3-native-controls/android/src/main/res/drawable/${icon}.xml`, import.meta.url));
 });
 
-test('phone rows reserve the title line for the title and a compact agent count; group elbows meet', {skip: !process.env.T3_SOURCE}, async () => {
+test('phone rows place agents summary on the provider logo line (falling back to the title line); group elbows meet', {skip: !process.env.T3_SOURCE}, async () => {
   const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
   const relative = 'apps/mobile/src/features/threads/thread-list-items.tsx';
   const text = mobileEdits[relative].reduce(
     (out, [anchor, addition, mode]) => mode === 'replace' ? out.replace(anchor, addition) : out.replace(anchor, addition + anchor),
     execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:${relative}`], {encoding: 'utf8', maxBuffer: 1 << 28}));
-  assert.match(text, /isTitleLine && props.rubatoAgentsSummary/);
+  assert.match(text, /const rubatoSummaryLine = props\.rubatoAgentsSummary/);
+  assert.match(text, /line !== titleLine && lines\[line\]\?\.some\(\(token\) => token\.id === "agents"\)/);
+  assert.match(text, /line === rubatoSummaryLine/);
+  assert.match(text, /rubatoSummaryLine === null && isTitleLine && props\.rubatoAgentsSummary/);
   assert.match(text, /layout=\{grouped \? PHONE_GROUP_ROW : rowLayout\}/);
   assert.match(text, /top: \["projectIcon", "title:truncate", "pullRequest", "agents", "time"\]/);
   assert.match(text, /grouped \? "min-h-\[54px\] justify-center" : "min-h-\[68px\] justify-center"/);
@@ -94,6 +97,8 @@ test('phone rows reserve the title line for the title and a compact agent count;
   const agents = await readFile(new URL('../overlay/apps/mobile/src/features/rubato-shell/workingAgents.tsx', import.meta.url), 'utf8');
   assert.match(agents, /usePhoneFold\(`companion-open:.*`, false\)/);
   assert.match(agents, /usePhoneFold\(`agents:.*`, false\)/);
+  assert.match(agents, /<AgentMarks agents=\{props\.agents\} max=\{props\.slim \? LEAD_MARKS_SHOWN : MARKS_SHOWN\} size=\{14\} \/>/);
+  assert.match(agents, /props\.open \? "chevron\.up" : "chevron\.down"/);
   for (const file of ['home/HomeScreen.tsx', 'threads/ThreadNavigationSidebar.tsx']) {
     const screen = mobileEdits[`apps/mobile/src/features/${file}`].map(([, addition]) => addition).join('\n');
     assert.match(screen, /workingFilter=\{workingFilter\}/);

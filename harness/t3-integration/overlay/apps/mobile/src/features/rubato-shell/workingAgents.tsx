@@ -1,6 +1,8 @@
 // Rubato: what runs under the phone's thread list, as on the desktop's sidebar (apps/web
 // RubatoThreadAgents.tsx, RubatoCompanionWork.tsx):
-// - in a thread's row that has agents at work, their count beside the title; a
+// - in a thread's row that has agents at work, their models' logos and who they are ("Team imgbox",
+//   "2 agents") on the row's bottom line left of the provider's logo (or beside the title when no
+//   separate metadata line carries the provider's logo); a
 //   tap unfolds a line per agent by team below the row (its logo, its name in its team, what it last
 //   said), and a line opens that agent;
 // - below the ordinary threads, the leads companions started, which the list leaves out, under their
@@ -58,6 +60,7 @@ const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en)
 const POLL_MS = 5_000;
 const MAX_FOLDS = 200;
 /** Logos a folded row shows before the rest becomes a count. */
+const MARKS_SHOWN = 4;
 const LEAD_MARKS_SHOWN = 3;
 const NO_AGENTS: readonly WorkingAgent[] = [];
 const NO_FOLDS: readonly string[] = [];
@@ -359,7 +362,7 @@ function AgentLines(props: {
   );
 }
 
-/** A compact count on the title line. The slim companion layout uses logos instead. */
+/** Who the agents are, in words, beside their logos ("Team imgbox · 2 agents"). */
 function AgentsSummary(props: {
   inspection: ReturnType<typeof useMemberInspection>;
   environmentId: string;
@@ -403,13 +406,15 @@ function AgentsSummary(props: {
       }
     >
       {/* Unfolded, the lines below show the logos, and this names the first group they fall in. */}
-      {props.slim ? <AgentMarks agents={props.agents} max={LEAD_MARKS_SHOWN} size={14} /> : (
+      {props.open && !props.slim ? null : (
+        <AgentMarks agents={props.agents} max={props.slim ? LEAD_MARKS_SHOWN : MARKS_SHOWN} size={14} />
+      )}
+      {props.slim ? null : (
         <Text numberOfLines={1} className="min-w-0 flex-shrink text-xs text-foreground-muted">
-          {props.open ? groups.slice(0, 1).map(groupLabel).join("") :
-            l(`에이전트 ${props.agents.length}개`, props.agents.length === 1 ? "1 agent" : `${props.agents.length} agents`)}
+          {(props.open ? groups.slice(0, 1) : groups).map(groupLabel).join(" · ")}
         </Text>
       )}
-      <SymbolView name={props.open ? "chevron.down" : "chevron.right"} size={10} tintColorClassName="text-foreground-muted" />
+      <SymbolView name={props.open ? "chevron.up" : "chevron.down"} size={10} tintColorClassName="text-foreground-muted" />
     </Pressable>
   );
 }
