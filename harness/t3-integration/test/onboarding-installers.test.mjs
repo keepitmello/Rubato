@@ -144,7 +144,7 @@ test('macOS: after approval CLI and doctor request a restart; resume stops, reop
     agySignedIn: () => false, getAuthStatus: () => ({ providers: [{ id: 'agy', state: 'connected' }] }),
     getBrowserStatus: () => ({ effectiveBackend: 'ego', installed: { ego: true } }),
     checkComputerUse: () => probeComputerUse(f.options), setupComputerUse: () => setupComputerUse(f.options),
-    getCompanionStatus: () => ({ settings: { enabled: true }, sessionId: 'room' }),
+    getCompanionStatus: () => ({ settings: { enabled: true }, sessionId: 'room', modelReady: true }),
     auxiliaryStatus: () => ({ done: true }), configureAuxiliary: () => ({ done: true }),
     smokeAuxiliary: () => ({ dream: { done: true }, title: { done: true } }),
   });

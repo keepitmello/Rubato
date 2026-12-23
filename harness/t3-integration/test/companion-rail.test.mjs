@@ -19,6 +19,7 @@ test('an off companion can be turned on with or without an existing conversation
 });
 
 test('a running companion opens only its own thread; missing connection or thread opens settings', () => {
+  assert.equal(companionRailAction({ id: 'segno', threadId: null, settings: { enabled: true } }, 'env').kind, 'wait');
   const item = { id: 'other', threadId: 'own-thread', settings: { enabled: true } };
   assert.deepEqual(companionRailAction(item, 'environment'),
     { kind: 'open', companionId: 'other', environmentId: 'environment', threadId: 'own-thread' });

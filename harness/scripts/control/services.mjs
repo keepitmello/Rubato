@@ -74,11 +74,14 @@ const onboarding = {
     setup: "Set up missing steps, including the selected browser (ego (lite) by default), and verify them. Ask once before starting: {phone:skip|android|ios}. Omit phone to resume a saved choice. When canPair, use phone pair privately.",
     "configure-models": "Check effective Dream, title and worker model choices without pinning defaults.",
     smoke: "Run live Dream and title checks on synthetic data.",
+    "install-git": "Install and verify Git.",
+    "probe-ffmpeg": "Check FFmpeg availability.",
+    "install-ffmpeg": "Install and verify FFmpeg.",
     "install-aside": "If Aside is selected, install and verify it and apply missing bundled browser instructions.",
     "setup-computer-use": "Install and start cua-driver, then verify daemon and permissions.",
     "install-ego": "Download and launch the ego (lite) installer, or just download it with {downloadOnly:true}.",
     "apply-browser-soul": "Apply bundled browser instructions with {target:auto|aside|ego}.",
-    "enable-segno": "Enable the default companion.",
+    "enable-segno": "Enable the default companion. Optional language and conversationLanguage: ko or en.",
   },
   async show(ctx, input = {}) {
     if (input.inspect === true) {

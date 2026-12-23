@@ -17,12 +17,12 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { cn } from "../../lib/utils";
 import { usePullRequestsSupported } from "../../state/environments";
-import { acceptCompanionStatus, rubatoCompanion, selectCompanion, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
+import { acceptCompanionStatus, rubatoCompanion, selectCompanion, waitForCompanionRoom, useRubatoCompanion, useReadyEnvironmentId } from "../../state/rubatoCompanion";
 import { selectExternalCompanion, useRubatoExternalCompanions } from "../../state/rubatoExternalCompanion";
 import { useRubatoOnboarding, useRubatoOnboardingDismissed } from "../../state/rubatoOnboarding";
 import { useDesktopFocusSync } from "../../state/rubatoPush";
@@ -200,6 +200,7 @@ function isProjectWindowShortcut(event: KeyboardEvent): boolean {
 export function RubatoProjectRail() {
   useStatsWarmup();
   const navigate = useNavigate();
+  const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { open, setOpen, isMobile } = useSidebar();
   // T3 scopes the list to any set of projects; the rail picks one, or all.
@@ -392,6 +393,15 @@ export function RubatoProjectRail() {
               if (action.kind === "enable") {
                 void rubatoCompanion.saveSettings(action.environmentId, { enabled: true })
                   .then(acceptCompanionStatus).catch(() => void navigate({ to: "/settings/companion" }));
+                return;
+              }
+              if (action.kind === "wait") {
+                const location = router.state.location;
+                void waitForCompanionRoom(action.environmentId, action.companionId).catch(() => null).then(threadId => {
+                  if (router.state.location !== location) return;
+                  if (threadId) void navigate({ to: "/$environmentId/$threadId", params: { environmentId: action.environmentId, threadId } });
+                  else void navigate({ to: "/settings/companion" });
+                });
                 return;
               }
               if (action.kind === "settings") {

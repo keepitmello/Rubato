@@ -27,7 +27,7 @@ function fixture(t, platform, overrides = {}) {
     installAside: () => { called.push('aside'); state.installed = true; return { done: true }; },
     checkComputerUse: () => ({ done: state.daemon && state.approved, running: state.daemon, permissionsGranted: state.approved }),
     setupComputerUse: () => { called.push('cua'); state.daemon = true; return { done: state.approved }; },
-    getCompanionStatus: () => ({ settings: { enabled: state.enabled }, sessionId: state.enabled ? 'room' : null, home: join(HOME, 'segno') }),
+    getCompanionStatus: () => ({ settings: { enabled: state.enabled }, modelReady: state.enabled, sessionId: state.enabled ? 'room' : null, home: join(HOME, 'segno') }),
     enableCompanion: () => { called.push('enable'); state.enabled = true; },
     auxiliaryStatus: () => ({ done: state.configured, model: state.model, ...(!state.configured && { error: 'missing-usable-model' }) }),
     configureAuxiliary: () => { called.push('configure'); state.configured = true; return { done: true }; },
@@ -248,7 +248,7 @@ for (const action of ['setup', 'enable-segno']) {
     let enabled = action === 'enable-segno';
     let writes = 0;
     const { service } = fixture(t, 'win32', {
-      getCompanionStatus: () => ({ settings: { enabled }, sessionId }),
+      getCompanionStatus: () => ({ settings: { enabled }, sessionId, modelReady: Boolean(sessionId) }),
       enableCompanion: () => { writes++; enabled = true; },
     });
     const pending = service.handle(action, { phone: 'skip' });
@@ -316,4 +316,35 @@ test('Git installation is explicit and the CLI returns an unverified launch as p
   assert.equal(requests, 1);
   assert.equal(code, 1);
   assert.deepEqual(JSON.parse(output), { platform: 'win32', done: false, nextAction: 'recheck' });
+});
+
+test('a settings-only write is not an opt-out; handoff reaches the first wake without personal paths', async t => {
+  const { writeSettings } = await import('../../companion/companion.mjs');
+  const { wakeSeedText } = await import('../../companion/control-tower.mjs');
+  const { service, env, called } = fixture(t, 'win32', {
+    installGit: () => ({ done: true }), probeFfmpeg: () => ({ done: true }), installFfmpeg: () => ({ done: true }),
+  });
+  writeSettings({ heartbeat: { enabled: false } }, { ...env, RUBATO_COMPANION_HOME: join(env.HOME, 'segno') });
+  await service.handle('language', { language: 'ko' });
+  const { handoff } = await service.handle('setup', { phone: 'skip' });
+  assert.ok(called.includes('enable'));
+  assert.deepEqual(handoff, { language: 'ko', conversationLanguage: 'ko', imported: { projects: 0, skills: 0 },
+    phone: 'skip', declined: ['phone'], pending: [], complete: true });
+  const seed = wakeSeedText({ mode: 'wake', env, now: Date.now(), defaultsDir: env.HOME });
+  assert.ok(seed.includes(JSON.stringify(handoff)));
+  assert.ok(!seed.includes(env.HOME));
+  for (const operation of ['install-git', 'probe-ffmpeg', 'install-ffmpeg']) {
+    const request = (url, init) => service.handle(url.split('/').at(-1), init?.body);
+    const result = await control({ action: 'change', domain: 'onboarding', operation }, { env, request });
+    assert.equal(result.result.done, true);
+  }
+});
+
+test('a stale session with no usable model stays pending even with a connected provider', async t => {
+  const { service } = fixture(t, 'darwin', { companionWaitMs: 0,
+    getCompanionStatus: () => ({ settings: { enabled: true }, sessionId: 'stale', modelReady: false }),
+  });
+  const result = await service.handle('enable-segno');
+  assert.equal(result.steps.segno.done, false);
+  assert.ok(result.handoff.pending.includes('segno'));
 });

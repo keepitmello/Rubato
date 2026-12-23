@@ -36,7 +36,7 @@ import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
   pendingDefaultChanges, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
-import { capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState,
+import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState,
   inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
 export { inQuietHours } from './home.mjs';
 import { expandHome, scheduleNudges, busyUntil } from './schedule.mjs';
@@ -325,7 +325,15 @@ export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = fa
   // A companion the app made wakes the first time with no name: its first meeting opens instead.
   if (mode !== 'compact' && onboardingActive(profile)) return firstMeetingSeed({ now, profile });
   const name = additional ? profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? env.RUBATO_COMPANION_ID : 'Segno';
-  const body = `## Time and elapsed time\n${sessionAge(now, before)}${heartbeatOff ? '\nProactive messages off in settings' : ''}\n\n` +
+  let setup = '';
+  if (!additional) {
+    const root = env.RUBATO_HOME || path.join(accountHome(env), '.rubato');
+    try {
+      const { handoff } = JSON.parse(readFileSync(path.join(root, 'onboarding.json'), 'utf8'));
+      if (handoff) setup = `## Onboarding (data)\n${JSON.stringify(handoff)}\n\n`;
+    } catch { /* No onboarding record on existing installations. */ }
+  }
+  const body = setup + `## Time and elapsed time\n${sessionAge(now, before)}${heartbeatOff ? '\nOwn Time off in settings; greetings, reminders and reports are independent' : ''}\n\n` +
     `## Current model\n${model || '(unknown)'}\n\n## Mood at bedtime\n${moodText(mood, now)}`;
   const seed = mode === 'compact'
     ? `I caught my breath after compaction. It’s me, ${name}. The summary is information only. Everything I left before sleep is still there. ` +

@@ -467,7 +467,10 @@ export function writeSettings(patch, env = process.env) {
     reply: { targets: mergedReplyTargets },
     steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow },
     approval: { ...current.approval, ...approval } }, env);
-  writeJson(companionPaths(env).settings, next);
+  const file = companionPaths(env).settings;
+  const stored = { ...next };
+  if (patch.enabled === undefined && typeof readJson(file)?.enabled !== 'boolean') delete stored.enabled;
+  writeJson(file, stored);
   return next;
 }
 

@@ -1,6 +1,6 @@
 // A single diagnosis and execution path for Welcome, Settings, rubato_control and the CLI.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -80,7 +80,11 @@ export function createOnboardingService(options = {}) {
   const runInstallEgo = options.installEgo ?? launchEgoInstaller;
   const home = env.RUBATO_HOME || path.join(accountHome(env, platform), '.rubato');
   const decision = path.join(home, 'onboarding.json');
-  const imports = createImports(context, options, modelsStatus, OnboardingError);
+  const imports = createImports(context, options, modelsStatus, OnboardingError, (results, language) => {
+    const previous = history().handoff?.imported ?? {};
+    const count = kind => results.filter(row => row.kind === kind && row.status === 'imported').length;
+    handoff({ imported: { projects: (previous.projects ?? 0) + count('project'), skills: (previous.skills ?? 0) + count('skill') } }, { language });
+  });
   let job = null;
   let running = null;
 
@@ -99,6 +103,22 @@ export function createOnboardingService(options = {}) {
     const temp = decision + '.' + randomUUID();
     writeFileSync(temp, JSON.stringify({ ...history(), ...patch }) + '\n', { mode: 0o600 });
     renameSync(temp, decision);
+  }
+
+  function handoff(patch, input = {}) {
+    const previous = history().handoff ?? {};
+    const language = ['ko', 'en'].includes(input.language) ? input.language : previous.language;
+    const conversationLanguage = ['ko', 'en'].includes(input.conversationLanguage) ? input.conversationLanguage :
+      previous.conversationLanguage ?? language;
+    const value = { imported: { projects: 0, skills: 0 }, ...previous, language, conversationLanguage, ...patch };
+    remember({ handoff: value });
+    return value;
+  }
+
+  function snapshot(steps, phone, input) {
+    const declined = [ ...(phone === 'skip' ? ['phone'] : []), ...(steps.segno.preserved ? ['segno'] : []) ];
+    const pending = Object.keys(steps).filter(key => !steps[key].done && !declined.includes(key));
+    return handoff({ phone, declined, pending, complete: !pending.length }, input);
   }
 
   // A stored configuration isn't a test result. Bind successful checks to the
@@ -145,10 +165,15 @@ export function createOnboardingService(options = {}) {
     const state = await readCompanion();
     const enabled = state.settings?.enabled === true;
     // A deliberate off is a valid existing setup. Absence means a new installation.
-    const preserved = !enabled && Boolean(state.sessionId || (state.home && existsSync(path.join(state.home, 'settings.json'))));
+    let optedOut = false;
+    if (!enabled && state.home) {
+      try { optedOut = JSON.parse(readFileSync(path.join(state.home, 'settings.json'), 'utf8')).enabled === false; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    const preserved = !enabled && Boolean(state.sessionId || optedOut);
     // Enabling only asks the engine to open the room. Until it has a session and a
     // provider, setup must not report a working companion.
-    const sessionReady = enabled && models.done && Boolean(state.sessionId);
+    const sessionReady = enabled && models.done && state.modelReady === true && Boolean(state.sessionId);
     return { done: preserved || sessionReady, enabled, preserved, sessionReady };
   }
 
@@ -182,7 +207,7 @@ export function createOnboardingService(options = {}) {
       computerUse, segno, auxiliary, phone: { phone, ...mobile } };
     const totalCount = Object.keys(steps).length;
     const completedCount = Object.values(steps).filter(s => s.done).length;
-    return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, git, job };
+    return { platform, completedCount, totalCount, allDone: completedCount === totalCount, steps, git, job, handoff: history().handoff };
   }
 
   async function configureBrowser(asideOnly = false) {
@@ -198,10 +223,11 @@ export function createOnboardingService(options = {}) {
     return browserStatus();
   }
 
-  async function execute(phone) {
+  async function execute(phone, input) {
     const { steps } = await buildStatus(phone);
     if (!steps.models.done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
     if (phoneChoice() !== phone) remember({ phone });
+    snapshot(steps, phone, input);
     const ctx = { ...context, connectedProviders: steps.models.connectedProviders };
     const work = {
       computerUse: () => (options.setupComputerUse ?? setupComputerUse)(context),
@@ -220,6 +246,7 @@ export function createOnboardingService(options = {}) {
       const result = await probe(work[key]);
       job = { ...job, results: { ...job.results, [key]: result } };
     }
+    snapshot({ ...steps, ...job.results }, phone, input);
     if (options.installFfmpeg || !process.env.NODE_TEST_CONTEXT) {
       const ffmpegStatus = (options.probeFfmpeg ?? probeFfmpeg)(context);
       if (!ffmpegStatus.done) {
@@ -235,7 +262,7 @@ export function createOnboardingService(options = {}) {
     const phone = input.phone === undefined ? phoneChoice() : input.phone;
     if (!phoneChoices.has(phone)) throw new OnboardingError('phone-choice', 'Choose android, ios or skip before setup.');
     job = { running: true, active: 'diagnosis', results: {} };
-    running = execute(phone).catch(error => { job = { ...job, ...failed(error) }; }).finally(() => {
+    running = execute(phone, input).catch(error => { job = { ...job, ...failed(error) }; }).finally(() => {
       job = { ...job, running: false, active: null };
       running = null;
     });
@@ -245,6 +272,7 @@ export function createOnboardingService(options = {}) {
   return {
     async handle(action, input = {}) {
       if (['scan', 'inspect', 'import', 'start-import', 'import-progress'].includes(action)) return imports(action, input);
+      if (action === 'language') return handoff({}, input);
       if (action === 'status') return buildStatus();
       if (action === 'progress') return { job };
       if (action === 'start') { start(input); return { job }; }
@@ -277,8 +305,11 @@ export function createOnboardingService(options = {}) {
       if (action === 'enable-segno') {
         const models = await modelsStatus();
         if (!models.done) throw new OnboardingError('missing-provider', 'Connect a model provider first.');
+        const before = await buildStatus();
+        snapshot({ ...before.steps, segno: { done: false } }, phoneChoice(), input);
         await ensureCompanion(models, true);
-        return buildStatus();
+        const status = await buildStatus();
+        return { ...status, handoff: snapshot(status.steps, phoneChoice(), input) };
       }
       throw new OnboardingError('unknown-action', 'Unknown onboarding action: ' + action, 404);
     },

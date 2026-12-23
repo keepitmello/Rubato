@@ -35,7 +35,7 @@ function inspect(items, offset, harnessDir) {
   return { harnessEngineeringPath: harnessEngineeringPath(harnessDir), untrusted: true, items: pages };
 }
 
-export function createImports(context, options, modelsStatus, OnboardingError) {
+export function createImports(context, options, modelsStatus, OnboardingError, onComplete) {
   if (context.platform === 'win32' && context.env.USERPROFILE) {
     context = { ...context, env: { ...context.env, HOME: context.env.USERPROFILE } };
   }
@@ -55,7 +55,7 @@ export function createImports(context, options, modelsStatus, OnboardingError) {
     }
   }
 
-  async function run(items, pending, language, sessionDrafts) {
+  async function run(items, pending, language, sessionDrafts, requestedLanguage) {
     const results = [];
     const record = ({ id, kind, name }, status, extra = {}) => {
       results.push({ id, kind, status, ...extra, name: clean(extra.name ?? name) });
@@ -106,6 +106,7 @@ export function createImports(context, options, modelsStatus, OnboardingError) {
     const count = status => results.filter(item => item.status === status).length;
     job = { running: false, total: items.length, completed: results.length, results,
       imported: count('imported'), skipped: count('skipped'), failed: count('failed') };
+    onComplete?.(results, requestedLanguage);
     return job;
   }
 
@@ -139,7 +140,7 @@ export function createImports(context, options, modelsStatus, OnboardingError) {
     }
     if (job?.running) throw new OnboardingError('busy', 'Import already running.', 409);
     job = { running: true, total: selected.length, completed: 0, phase: 'projects' };
-    const result = run(selected, pending, input.language === 'ko' ? 'ko' : 'en', sessionDrafts);
+    const result = run(selected, pending, input.language === 'ko' ? 'ko' : 'en', sessionDrafts, input.language);
     return { job: action === 'start-import' ? job : await result };
   };
 }

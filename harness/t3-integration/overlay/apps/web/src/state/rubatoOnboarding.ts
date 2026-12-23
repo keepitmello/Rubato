@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
+import { uiLanguage } from "../rubatoI18n";
 import { postRubato } from "./rubatoHttp";
 
 const ONBOARDING_ROUTE = "/rubato/onboarding";
@@ -186,6 +187,7 @@ function call<T = OnboardingStatus>(
 }
 
 export const rubatoOnboarding = {
+  language: (env: EnvironmentId, language: string) => call<unknown>(env, "language", { language }),
   scan: (env: EnvironmentId) => call<{ items: ImportItem[]; job: ImportJob | null }>(env, "scan"),
   startImport: (env: EnvironmentId, ids: string[], language: string) =>
     call<{ job: ImportJob }>(env, "start-import", { ids, language }),
@@ -203,7 +205,7 @@ export const rubatoOnboarding = {
     return inFlightStatus;
   },
   async start(env: EnvironmentId, phone: PhoneChoice) {
-    const { job } = await call<{ job: SetupJob }>(env, "start", { phone });
+    const { job } = await call<{ job: SetupJob }>(env, "start", { phone, language: uiLanguage() });
     if (cachedStatus) publish({ ...cachedStatus, job });
     return job;
   },
@@ -250,7 +252,7 @@ export const rubatoOnboarding = {
     return res;
   },
   async enableSegno(env: EnvironmentId | null): Promise<OnboardingStatus> {
-    const next = await call<OnboardingStatus>(env, "enable-segno");
+    const next = await call<OnboardingStatus>(env, "enable-segno", { language: uiLanguage() });
     publish(next);
     return next;
   },

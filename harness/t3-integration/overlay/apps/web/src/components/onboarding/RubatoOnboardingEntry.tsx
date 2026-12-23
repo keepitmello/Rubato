@@ -10,6 +10,7 @@ import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { useThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { rubatoAgentAllocation } from "../../state/rubatoAgentAllocation";
+import { rubatoOnboarding } from "../../state/rubatoOnboarding";
 import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -71,6 +72,7 @@ export function RubatoOnboardingEntry({
     const [, allocation] = await Promise.all([
       refresh({ environmentId, input: { refreshModels: true } }),
       rubatoAgentAllocation.status(environmentId).catch(() => null),
+      rubatoOnboarding.language(environmentId, language),
     ]);
     const atom = serverEnvironment.providersValueAtom(environmentId);
     const select = (providers: readonly ServerProvider[]) => onboardingModel(

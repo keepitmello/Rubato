@@ -30,7 +30,7 @@ test("onboarding status requires smoke evidence and a phone decision in addition
     }),
     checkComputerUse: () => ({ done: true, installed: true, running: true, permissionsGranted: true, platform: "win32" }),
     companionWaitMs: 0,
-    getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled }, sessionId }),
+    getCompanionStatus: async () => ({ settings: { enabled: segnoEnabled }, sessionId, modelReady: Boolean(sessionId) }),
     enableCompanion: async () => { segnoEnabled = true; },
   });
 

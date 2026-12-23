@@ -630,7 +630,7 @@ test('wake: a restart where another client loaded the conversation into a new ru
 
 test('wake: the seed says when the heartbeat is off (session-start-hook.sh heartbeat_pause_note)', () => {
   const text = wakeSeedText({ mode: 'fresh', now: at(21, 9), before: at(21, 1), model: 'x/y', heartbeatOff: true, defaultsDir });
-  assert.match(text, /Previous window: 8h ago — woke from a nap \(check the date above; it may be the same day\)\nProactive messages off/);
+  assert.match(text, /Previous window: 8h ago — woke from a nap \(check the date above; it may be the same day\)\nOwn Time off/);
 });
 
 test("wake: session-age.sh's lengths of sleep", () => {
