@@ -172,9 +172,8 @@ export function integrityIssues(files, memory = 'memory') {
 }
 
 // Keep the previous records when adding exceptions or search regression cases.
-function validAddition(file, before, after) {
+function validAddition(cases, before, after) {
   try {
-    const cases = file.endsWith('/search-golden.json');
     const list = text => cases ? JSON.parse(text).cases : JSON.parse(text);
     const old = before ? list(before) : [];
     const next = list(after);
@@ -186,7 +185,7 @@ function validAddition(file, before, after) {
 
 // A and B start from independent copies of the same base. Only a scheduled old
 // diary sweep and an append to that day's diary can overlap.
-export function collectGarden({ base, a, b, garden }) {
+export function collectGarden({ base, a, b, garden, extraRecord }) {
   const { layout, turns, scenes, result, rows, maintenance } = garden;
   const dreamed = new Map(base);
   const refused = [], guarded = [];
@@ -207,7 +206,7 @@ export function collectGarden({ base, a, b, garden }) {
     if (pages.has(name) && base.has(name)) raw.set(name, { origin: name });
   }
   for (const file of sweep) if (base.has(file) && !raw.has(file)) raw.set(file, { origin: file });
-  const sidecars = new Set([`${memory}meta-overrides.json`, `${memory}search-golden.json`]);
+  const sidecars = new Set([`${memory}meta-overrides.json`, layout.searchCases]);
   const audited = new Map();
   function accept(file, after, refs, voice) {
     const before = pageText(base, file);
@@ -227,7 +226,7 @@ export function collectGarden({ base, a, b, garden }) {
     if (area(file) && !descriptionOf(text.slice(0, 4096)) && !(removal && !descriptionOf(before))) reasons.push('Missing one-line description');
     if (!voice && area(file) && !base.has(file) && !/^## (Now|지금)\s*$/m.test(text)) reasons.push('Missing current section');
     if (entities(file) && field(frontmatter(before), 'tier') === 'reviewed') reasons.push('Reviewed entity');
-    if (sidecars.has(file) && !validAddition(file, before, text)) reasons.push('Invalid or destructive search index edit');
+    if (sidecars.has(file) && !validAddition(file === layout.searchCases, before, text)) reasons.push('Invalid or destructive search index edit');
     const original = before.replace(frontmatter(before), '');
     const oldQuotes = new Set();
     let speaker;
@@ -255,7 +254,7 @@ export function collectGarden({ base, a, b, garden }) {
   for (const file of changedPaths(base, a)) {
     if (garden.manual.includes(file) && a.has(file) && raw.get(file).text === pageText(a, file)) continue;
     const allowed = area(file) || entities(file) || file === layout.held || file === `${memory}to-ask.md` ||
-      file === weekly || sidecars.has(file) || (base.has(file) && sweep.has(file));
+      file === weekly || sidecars.has(file) || (base.has(file) && sweep.has(file)) || extraRecord(file);
     if (!allowed || !a.has(file) || file === layout.status || file === layout.resident) { refused.push(file); continue; }
     let after = a.get(file);
     if (sweep.has(file) && garden.manual.includes(file)) {

@@ -30,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import { canonicalDirectory } from './canonicals.mjs';
 import { accountHome, companionHomeFor, DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
-import { appDataDir, DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
+import { appDataDir, DEFAULT_COMPANION_ID, listCompanions, registryPath, usesGardener, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
 
 /** The session entry that marks a conversation as the companion (pi-server session-files create). */
@@ -1106,7 +1106,7 @@ export function composeCompanionPrompt({ defaultsDir, env = process.env, pinResi
   const pieces = readPieces({ defaultsDir, env, readFile })
     .map((piece) => ({ id: piece.id, text: renderProfile(piece.personalText ?? piece.defaultText, profile, env, piece.id) }));
   const memory = pieces.find(piece => piece.id === 'memory');
-  if (memory && usesProductTexts(env)) {
+  if (memory && (usesProductTexts(env) || usesGardener(env))) {
     memory.text = pinResident(() => [memory.text, canonicalDirectory(env)].filter(Boolean).join('\n\n'));
   }
   // While a companion the app made is still being met, its first-meeting text rides after who the user is.

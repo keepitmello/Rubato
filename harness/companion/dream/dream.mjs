@@ -1,6 +1,6 @@
 // Dream reads the active conversation into broad canonical pages and dated timelines.
 // Only selected scenes or an over-budget resident page need a second, voice-focused pass.
-// Registered private instructions keep Roo's one-job plan and original write contract.
+// Hand-registered homes keep their private one-job plan unless they opt into Gardener.
 //
 // Nothing here reaches Segno's conversation (intent companion-segno, user item bfe3d27d): the dream is
 // a print-mode engine process with its own session folder under dream/runs, it gets file tools only,
@@ -30,7 +30,8 @@ import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { isRestartContinuation } from '../answer-check.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
-import { usesProductTexts } from '../registry.mjs';
+import { field, frontmatter } from '../canonicals.mjs';
+import { usesGardener, usesProductTexts } from '../registry.mjs';
 import { continuityTurns, freshManual, gardenerPlan, recordHash, retainedGarden, timelines, writeChunks } from './gardener.mjs';
 import { REPLY_TOOL, SAY_TOOL, accountHome, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { recordComponentHealth } from '../health.mjs';
@@ -42,6 +43,7 @@ export const reindexSegnoMemory = (env) => searchSegnoMemory('', { index: true, 
 
 /** Where the questions Segno's search must keep answering live (Roo tests/memory-search-golden.json). */
 export const SEARCH_CASES = 'memory/search-golden.json';
+const searchCasesPath = env => JSON.parse(env.RUBATO_COMPANION_LAYOUT || '{}').searchCases || SEARCH_CASES;
 
 /**
  * One search for the weekly check: msearch's structured results on Segno's channel, logged nowhere
@@ -84,6 +86,23 @@ export function judgeSearchCase(item, results) {
   return passed;
 }
 
+// Older entity cases also check the source, section kind and canonical name.
+// The current index returns the path and heading instead. Restore metadata from
+// the hit itself, never from the expected answer or by relaxing the comparison.
+function entityHit(home, hit) {
+  const rel = hit?.rel_path;
+  if (typeof rel !== 'string' || !/^memory\/entities\/(?!aliases\.md$)[^/\\]+\.md$/.test(rel)) return hit;
+  const file = path.join(home, rel);
+  if (!landsInside(home, file)) return hit;
+  const text = readRaw(file);
+  if (!text) return hit;
+  const canonical = field(frontmatter(text), 'canonical') || path.basename(rel, '.md');
+  const heading = String(hit.section ?? '').split(' › ', 1)[0].trim();
+  const subtype = ['지금', '사실', '사실 / 프로필', '프로필', 'Now'].includes(heading) ? 'entity_current'
+    : ['이야기', '결', 'Story'].includes(heading) ? 'entity_story' : undefined;
+  return { source: 'memory/entity', subtype, canonical, ...hit };
+}
+
 /**
  * Roo's Sunday search check (scripts/memory-golden-check.sh, memory-search-eval.py), judged as Roo
  * judges (judgeSearchCase). Segno's cases are its own, in memory/search-golden.json (Roo's format,
@@ -91,7 +110,7 @@ export function judgeSearchCase(item, results) {
  * search (a sandbox) it says it was not run.
  */
 export function weeklySearchCheck(home, search, env = process.env) {
-  const casesPath = JSON.parse(env.RUBATO_COMPANION_LAYOUT || '{}').searchCases || SEARCH_CASES;
+  const casesPath = searchCasesPath(env);
   let cases;
   try { cases = JSON.parse(readFileSync(path.join(home, casesPath), 'utf8')).cases; } catch { cases = undefined; }
   if (!Array.isArray(cases) || cases.length === 0) return { status: 'no-cases' };
@@ -101,7 +120,11 @@ export function weeklySearchCheck(home, search, env = process.env) {
     const topK = Number.isInteger(item?.top_k) ? item.top_k : SEARCH_CHECK_LIMIT;
     const resultLimit = Number.isInteger(item?.result_limit) ? item.result_limit : Math.max(SEARCH_CHECK_LIMIT, topK);
     let results;
-    try { results = search(String(item?.query ?? ''), resultLimit); }
+    try {
+      results = search(String(item?.query ?? ''), resultLimit);
+      if (Array.isArray(results) && usesGardener(env) && !usesProductTexts(env))
+        results = results.map(hit => entityHit(home, hit));
+    }
     catch (error) { return { status: 'error', reason: String(error?.message ?? error).split('\n')[0], total: cases.length }; }
     if (!judgeSearchCase(item, Array.isArray(results) ? results : [])) failures.push(item?.name ?? item?.query);
   }
@@ -178,7 +201,6 @@ export function sanitizeWorkerEnv(env = {}) {
 }
 const DAY_MS = 24 * 60 * 60_000;
 const INSTRUCTIONS = path.join(import.meta.dirname, 'dream.md');
-const isGarden = env => !env.RUBATO_COMPANION_DREAM_INSTRUCTIONS && usesProductTexts(env);
 /**
  * What the dream may change: its memory, and Segno's notes (Roo's dream sweeps notes/당김.md and
  * notes/now.md for self-diagnosis and adds to the held list). The user's prompt/ never comes home.
@@ -301,7 +323,7 @@ function datedFiles(dir) {
 
 /**
  * Weekly storytelling and the rolling record sweep are independent of structural
- * maintenance. Homes with private instructions retain their original block contract.
+ * maintenance. Private plans retain their original block contract unless opted in.
  */
 export function planDream({ at, state = {}, env = process.env, manual = false }) {
   const paths = segnoPaths(env);
@@ -313,7 +335,7 @@ export function planDream({ at, state = {}, env = process.env, manual = false })
   const daily = datedFiles(paths.memory);
   const diary = datedFiles(paths.diary);
   const relative = (file) => path.relative(paths.home, file).split(path.sep).join('/');
-  const garden = isGarden(env);
+  const garden = usesGardener(env);
   const handwritten = entry => {
     if (!fresh(entry) || !landsInside(paths.home, entry.file)) return false;
     if (!garden) return true;
@@ -683,7 +705,7 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
 }
 
 export function composeDreamPrompt({ env = process.env, defaultsDir = companionDefaultsDir(env), instructions, job } = {}) {
-  const garden = !instructions && isGarden(env);
+  const garden = !instructions && usesGardener(env);
   const pieces = readPieces({ defaultsDir, env }).filter(piece => garden
     ? ['soul', 'identity', 'user', 'memory'].includes(piece.id)
     : piece.id !== 'tools' && piece.id !== 'delivery');
@@ -695,10 +717,17 @@ export function composeDreamPrompt({ env = process.env, defaultsDir = companionD
   }
   // A job's own instructions (the docs job's dream/docs.md) are the product's for every companion.
   if (instructions) { parts.push(readFileSync(instructions, 'utf8').trim()); return parts.join('\n\n'); }
-  if (!usesProductTexts(env) && !env.RUBATO_COMPANION_DREAM_INSTRUCTIONS)
-    throw new TypeError('A registered companion needs its own dream instructions');
-  const product = job === 'continuity' ? path.join(import.meta.dirname, 'continuity.md') : INSTRUCTIONS;
-  parts.push(readFileSync(env.RUBATO_COMPANION_DREAM_INSTRUCTIONS || product, 'utf8').trim());
+  if (garden) {
+    // A private single-pass result (blocks) cannot drive timeline or scene validation.
+    const contract = job === 'continuity' ? path.join(import.meta.dirname, 'continuity.md') : INSTRUCTIONS;
+    parts.push(readFileSync(contract, 'utf8').trim()
+      .replaceAll('{{searchPrefix}}', () => env.RUBATO_COMPANION_SEARCH_PATHS ? 'memory/' : '')
+      .replace('{{searchCases}}', () => searchCasesPath(env)));
+  } else {
+    if (!env.RUBATO_COMPANION_DREAM_INSTRUCTIONS)
+      throw new TypeError('A registered companion needs its own dream instructions');
+    parts.push(readFileSync(env.RUBATO_COMPANION_DREAM_INSTRUCTIONS, 'utf8').trim());
+  }
   return parts.join('\n\n');
 }
 
@@ -1074,7 +1103,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
   const paths = dreamPaths(env);
   const home = segnoPaths(env).home;
   const resident = path.relative(home, memoryPiecePath(env)).split(path.sep).join('/');
-  const garden = isGarden(env);
+  const garden = usesGardener(env);
   // Recover any abandoned running dream from a crashed worker before checking locks or state.
   recoverCrashedDreams({ env, now });
   const state = readDreamState(env);
@@ -1149,6 +1178,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     plan.workNotes = exported.workNotes;
     plan.layout = Object.fromEntries(['resident', 'held', 'status', 'diary', 'memory'].map(key =>
       [key, path.relative(home, segnoPaths(env)[key]).split(path.sep).join('/')]));
+    if (garden) plan.layout.searchCases = searchCasesPath(env);
     plan.dated = hasDatedItems(home, env);
     plan.recall = recallCandidates(env, at);
     const countNodeBin = await resolveStandaloneNodeForChild(env).catch(() => null);
@@ -1343,7 +1373,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const index = applied.length && reindex ? firstLineOf(reindex(env)) : undefined;
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
     const searchHealth = checkSearch();
-    appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), ...guarded.map(item => `- Not applied: ${item.path} (${item.reason})`), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
+    appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), ...guarded.map(item => `- Not applied: ${item.path} (${item.reason})`), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth, env)}`]
       .filter(Boolean).join('\n'), runId);
     record = { ...base, status: partial || held ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
       ...(garden ? { edits, maintenance: plan.maintenance.reasons, audit } : {}),
@@ -1414,8 +1444,8 @@ export function residentGuardPlan(beforeText, resident = RESIDENT, { nodeBin, pl
     protectedQuotes: [...protectedQuotes(beforeText).keys()] };
 }
 
-function describeSearchHealth(health) {
-  if (health.status === 'no-cases') return `검사할 사례 없음 (${SEARCH_CASES})`;
+function describeSearchHealth(health, env) {
+  if (health.status === 'no-cases') return `검사할 사례 없음 (${searchCasesPath(env)})`;
   if (health.status === 'not-run') return `사례 ${health.total}개, 살아 있는 집이 아니라 안 돌림`;
   if (health.status === 'error') return `실패: ${health.reason}`;
   return `${health.passed}/${health.total} 통과${health.failures ? ` (놓침: ${health.failures.join(', ')})` : ''}`;
@@ -1433,6 +1463,8 @@ const firstLineOf = (text) => String(text ?? '').split('\n').map((line) => line.
  */
 export function recallCandidates(env, at) {
   const search = segnoSearchEnv(env);
+  // A custom search corpus is rooted at home, so its hits already carry the folder.
+  const prefixPath = usesGardener(env) && env.RUBATO_COMPANION_SEARCH_PATHS ? '' : 'memory/';
   const channel = String(search.MSEARCH_CHANNEL).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '') || 'default';
   const prefix = search.MSEARCH_KEY_PREFIX || `msearch:memory:channel:${channel}:`;
   let raw;
@@ -1461,7 +1493,7 @@ export function recallCandidates(env, at) {
     .sort(([a, x], [b, y]) => y.days.size - x.days.size || y.count - x.count || a.localeCompare(b))
     .map(([key, stats]) => {
       const [relPath, section] = key.split('\u0000');
-      return { path: `memory/${relPath}`, section, count: stats.count, distinctDays: stats.days.size, lastHit: localIso(stats.last) };
+      return { path: prefixPath + relPath, section, count: stats.count, distinctDays: stats.days.size, lastHit: localIso(stats.last) };
     });
 }
 

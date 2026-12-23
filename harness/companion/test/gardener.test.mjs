@@ -10,11 +10,14 @@ import { NOTE_ENTRY, SOURCE } from '../../rubato-pi/src/context-notes/protocol.m
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 import { loadMetaOverrides, metaFlag } from '../../msearch/src/chunk.mjs';
 import { AREA_LIMIT, DIRECTORY_CHARS, canonicalDirectory, canonicalPages } from '../canonicals.mjs';
-import { renderProfile, writeState } from '../companion.mjs';
+import { COMPANION_ENTRY, PIECES, composeCompanionPrompt, renderProfile, writeState } from '../companion.mjs';
+import { companionEnv, usesGardener, usesProductTexts } from '../registry.mjs';
 import { greetingText, refreshLiveStatus } from '../control-tower.mjs';
 import { REPLY_TOOL, localDate, segnoSearchEnv } from '../home.mjs';
 import { openInbox } from '../inbox.mjs';
-import { CADENCE_HOURS, MEMORY_GUARD, TRANSCRIPT_BUDGET_CHARS, composeDreamPrompt, isoWeek, readDreamState, runCompanionDream } from '../dream/dream.mjs';
+import { CADENCE_HOURS, MEMORY_GUARD, TRANSCRIPT_BUDGET_CHARS, composeDreamPrompt, isoWeek, readDreamState,
+  reindexSegnoMemory, runCompanionDream, searchSegnoJson, weeklySearchCheck } from '../dream/dream.mjs';
+import { liveDreamSearch } from '../dream/service.mjs';
 import { AREA_BYTES, EDIT_LIMIT, REGROWTH_BYTES, freshManual, gardenerPlan, integrityIssues } from '../dream/gardener.mjs';
 
 const defaultsDir = path.resolve(import.meta.dirname, '../../prompts/companion');
@@ -82,7 +85,7 @@ function fixture(t, entries = journal) {
 async function windowHarness(t, env, acp) {
   const branch = [], opened = [];
   const sessionManager = {
-    getSessionId: () => 'segno', getBranch: () => branch, getEntries: () => branch,
+    getSessionId: () => env.RUBATO_COMPANION_ID ?? 'segno', getBranch: () => branch, getEntries: () => branch,
     appendCustomEntry: (customType, data) => branch.push({ type: 'custom', id: `e${branch.length}`, customType, data }),
   };
   const ctx = { sessionManager, model: { provider: 'anthropic', id: 'fixture', name: 'fixture' } };
@@ -94,7 +97,7 @@ async function windowHarness(t, env, acp) {
   await start();
   let current;
   const provider = acp && createCompanionAgyProvider({
-    companionId: 'segno', account: { model: 'gemini-4-neon-high' }, sessionManager,
+    companionId: env.RUBATO_COMPANION_ID ?? 'segno', account: { model: 'gemini-4-neon-high' }, sessionManager,
     createAssistantMessageEventStream: () => {
       const { promise, resolve } = Promise.withResolvers();
       return { result: promise, push() {}, end: resolve };
@@ -122,6 +125,181 @@ async function windowHarness(t, env, acp) {
       return current;
     } };
 }
+
+function registeredHome(t) {
+  const box = fixture(t);
+  const { env, home, file } = box;
+  rmSync(file(resident));
+  const layout = { resident: 'MEMORY.md', held: 'notes/챙길거.md', status: 'memory/현황.md',
+    searchCases: 'tests/memory-search-golden.json' };
+  const work = 'memory/work/project.md';
+  const inbox = 'inbox/pending-confirmations.md';
+  const writes = [layout.resident, inbox, layout.searchCases];
+  const profile = { id: 'existing', title: 'Existing', memoryAgent: 'existing', home, layout,
+    dreamInstructions: file('agents-src/maintainer.md'), skillDirs: [file('.claude/skills')],
+    historyPaths: writes, dreamWritePaths: writes, dreamReadPaths: [...writes, 'docs/'], promptFiles: {},
+    searchPaths: [layout.resident, 'memory/', 'notes/', 'docs/'] };
+  for (const { id, shared } of PIECES) {
+    if (shared) continue;
+    const target = file(id === 'memory' ? layout.resident : `${id}.md`);
+    profile.promptFiles[id] = target;
+    write(target, `own-${id}`);
+  }
+  write(profile.dreamInstructions, 'Legacy block instructions');
+  write(file(layout.resident), '## 잊으면 안 되는 말들\n- "약속"\n');
+  write(file(layout.status), 'live');
+  write(file(layout.held), '## 날짜 있는 거\n');
+  write(file(layout.searchCases), '{"cases":[{"query":"original"}]}');
+  write(file(work), '## 지금\n이전\n## 이야기\n시작\n');
+  write(file('docs/guide.md'), 'read only');
+  write(file('.gitignore'), 'dream/\n');
+  write(file('.claude/skills/personal/SKILL.md'), '---\nname: personal\ndescription: personal fixture\n---\n');
+  const registry = path.join(env.HOME, '.rubato', 'companions.json');
+  const configure = dreamMode => {
+    write(registry, JSON.stringify({ companions: [{ ...profile, dreamMode }] }));
+    return companionEnv(profile.id, { ...env, RUBATO_DEFAULT_COMPANION_HOME: path.join(env.HOME, 'builtin'),
+      RUBATO_COMPANIONS_FILE: registry });
+  };
+  Object.assign(env, configure('gardener'));
+  return { ...box, profile, layout, work, inbox, configure };
+}
+
+test('Gardener is an explicit job choice, not persona adoption, and does not follow a sibling', t => {
+  const { env, profile, configure, file } = registeredHome(t);
+  assert.equal(usesProductTexts(env), false);
+  assert.equal(usesGardener(env), true);
+  assert.equal(env.RUBATO_COMPANION_RECORDS_ONLY, '1');
+  assert.deepEqual(JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES), profile.promptFiles);
+  assert.deepEqual(JSON.parse(env.RUBATO_COMPANION_SKILL_DIRS), profile.skillDirs);
+  assert.deepEqual(JSON.parse(env.RUBATO_COMPANION_LAYOUT), profile.layout);
+  const builtin = companionEnv('segno', env);
+  assert.equal(usesGardener(builtin), true);
+  assert.equal(builtin.RUBATO_COMPANION_DREAM_MODE, undefined);
+  const legacy = configure(undefined);
+  assert.equal(usesGardener(legacy), false);
+  assert.match(composeDreamPrompt({ env: legacy, defaultsDir }), /Legacy block instructions/);
+  assert.doesNotMatch(composeCompanionPrompt({ env: legacy, defaultsDir }), /Canonical Directory/);
+  assert.throws(() => configure('garden'), /dreamMode/);
+  rmSync(file('soul.md'));
+  assert.throws(() => composeDreamPrompt({ env, defaultsDir }), /no private soul/);
+});
+
+test('only the account’s registered Gardener can refresh and check its own search channel', t => {
+  const { env, configure } = registeredHome(t);
+  const hooks = { reindex: reindexSegnoMemory, search: searchSegnoJson };
+  const builtin = { HOME: env.HOME };
+  assert.deepEqual(liveDreamSearch(builtin, env.HOME), hooks);
+  assert.deepEqual(liveDreamSearch(env, env.HOME), hooks);
+  assert.notEqual(segnoSearchEnv(env).MSEARCH_CHANNEL, segnoSearchEnv(builtin).MSEARCH_CHANNEL);
+  assert.deepEqual(liveDreamSearch(env), {});
+  assert.deepEqual(liveDreamSearch({ ...env, RUBATO_COMPANION_HOME: env.HOME }, env.HOME), {});
+  assert.deepEqual(liveDreamSearch({ ...env, RUBATO_COMPANIONS_FILE: path.join(env.HOME, 'copy.json') }, env.HOME), {});
+  assert.deepEqual(liveDreamSearch(configure(undefined), env.HOME), {});
+  assert.deepEqual(liveDreamSearch(env, env.HOME), {}); // stale worker after opt-out
+});
+
+test('the weekly check judges legacy entity metadata from actual hits, without dropping constraints', t => {
+  const { home, env, file, layout } = registeredHome(t);
+  const rel = 'memory/entities/person.md';
+  write(file(rel), '---\ncanonical: 한별\n---\n# 한별\n## 지금\n현재\n## 이야기\n과거\n');
+  const match = { rel_path: rel, source: 'memory/entity', subtype: 'entity_current', canonical: '한별' };
+  write(file(layout.searchCases), JSON.stringify({ cases: [{ query: '친구', expected_first: [match] }] }));
+  const check = hit => weeklySearchCheck(home, () => [{ rel_path: rel, ...hit }], env).status;
+  assert.equal(check({ section: '지금' }), 'passed');
+  assert.equal(check({ section: '이야기' }), 'failed');
+  assert.equal(check({ section: '지금', canonical: '다른 사람' }), 'failed');
+  assert.equal(check({ section: '지금', rel_path: 'memory/work/person.md' }), 'failed');
+});
+
+for (const acp of [false, true]) test(`${acp ? 'AGY ACP' : 'Native'}: a registered home pins its own work and grown areas`, async t => {
+  const { env, home, file, layout, work, inbox, run, calls } = registeredHome(t);
+  const session = await windowHarness(t, env, acp);
+  const initial = await session.turn(judgment);
+  assert.match(initial, /own-soul[\s\S]*own-companion[\s\S]*personal fixture[\s\S]*## Canonical Directory/);
+  assert.ok(initial.includes(work));
+  assert.doesNotMatch(initial, /Chief of Staff|세뇨|memory\/areas\//);
+  for (const id of [env.RUBATO_COMPANION_ID, 'segno']) {
+    const rows = [{ type: 'session', cwd: home, id }, { type: 'custom', customType: COMPANION_ENTRY, data: { id } }, ...journal];
+    write(path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'sessions', `${id}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n'));
+  }
+  const { MSEARCH_CHANNEL } = segnoSearchEnv(env);
+  write(path.join(env.MSEARCH_STATE_DIR, 'recall-log.jsonl'), [1, 2, 3].map(n => JSON.stringify({
+    ts: new Date(now - n * 86_400_000).toISOString(), caller: 'cli', hits: [{
+      key: `msearch:memory:channel:${MSEARCH_CHANNEL}:project`, rel_path: work, section: '지금',
+    }],
+  })).join('\n'));
+  const record = await run(({ plan, turns, put, get }) => {
+    const prompt = get('../system-prompt.md');
+    assert.match(prompt, /own-soul[\s\S]*own-identity[\s\S]*own-user[\s\S]*잊으면 안 되는 말들/);
+    assert.doesNotMatch(prompt, /Legacy block instructions|세뇨|Chief of Staff|memory\/search-golden/);
+    assert.deepEqual(plan.layout, { ...layout, diary: 'memory/diary', memory: 'memory' });
+    if (plan.job === 'continuity') {
+      assert.match(prompt, /# Dream: continuity/);
+      assert.deepEqual(turns.map(turn => turn.id), ['t1']);
+      put(layout.resident, get(layout.resident) + `- "${turns[0].text}"\n`);
+      return {};
+    }
+    assert.ok(prompt.includes(layout.searchCases));
+    assert.match(prompt, /"rel_path":"memory\/self.md"/);
+    assert.equal(plan.recall[0].path, work);
+    assert.deepEqual(turns.map(turn => turn.speaker), ['user', 'assistant']);
+    assert.equal(get('docs/guide.md'), 'read only');
+    assert.ok(plan.maintenance.pages.some(page => page.path === work));
+    put(work, `---\ndescription: 기존 작업\n---\n${get(work)}이어서\n`);
+    put(craft, `---\ndescription: 새 상담\n---\n## 지금\n${judgment}\n## 이야기\n시작\n`);
+    put(layout.held, '## 날짜 있는 거\n- 내일\n');
+    put(inbox, '확인할 것');
+    put(layout.searchCases, '{"cases":[{"query":"original"},{"query":"next"}]}');
+    return { sources: { [work]: [work], [craft]: ['t1'] }, timeline: [line], scenes: ['t1'] };
+  }, { sessionFiles: undefined });
+  assert.equal(record.status, 'done', JSON.stringify(record));
+  assert.deepEqual(calls, ['evidence', 'continuity']);
+  assert.match(read(file(daily)), /아이와/);
+  assert.match(read(file(work)), /## 이야기\n시작\n이어서/);
+  assert.match(read(file(layout.held)), /내일/);
+  assert.match(read(file(layout.searchCases)), /next/);
+  assert.equal(read(file(inbox)), '확인할 것');
+  assert.ok(!existsSync(file(resident)) && !existsSync(file('memory/search-golden.json')));
+  assert.equal(await session.turn('같은 창'), initial);
+  session.boundary(SOURCE);
+  const next = await session.turn('새 창');
+  assert.ok(next.includes(craft) && next.includes(work) && next.includes(judgment));
+});
+
+test('registered evidence cannot edit status, root resident, read-only docs or replace custom search cases', async t => {
+  const { file, run, calls, layout } = registeredHome(t);
+  const protectedPaths = [layout.status, layout.resident, 'docs/guide.md', 'memory/search-golden.json'];
+  const result = await run(({ put }) => {
+    for (const name of protectedPaths) put(name, 'changed');
+    put(layout.searchCases, '{"cases":[]}');
+    return { timeline: [line] };
+  });
+  assert.deepEqual(calls, ['evidence']);
+  assert.deepEqual(result.refused.sort(), protectedPaths.sort());
+  assert.equal(result.guarded[0].path, layout.searchCases);
+  assert.match(read(file(layout.searchCases)), /original/);
+  assert.equal(read(file(layout.status)), 'live');
+  assert.equal(read(file('docs/guide.md')), 'read only');
+  assert.match(read(file(layout.resident)), /약속/);
+});
+
+test('an oversized root resident does not stall the timeline or lose protected Korean quotes', async t => {
+  const { env, file, layout, run, calls } = registeredHome(t);
+  const original = read(file(layout.resident)).padEnd(MEMORY_GUARD.targetChars + 1, '가');
+  write(file(layout.resident), original);
+  const record = await run(({ plan, put }) => {
+    if (plan.job === 'evidence') return { timeline: [line] };
+    assert.ok(plan.memoryGuard.overTarget);
+    put(layout.resident, '## 잊으면 안 되는 말들\n');
+  });
+  assert.deepEqual(calls, ['evidence', 'continuity']);
+  assert.equal(record.status, 'partial');
+  assert.equal(record.guarded[0].path, layout.resident);
+  assert.match(record.guarded[0].reason, /protected quote/);
+  assert.equal(read(file(layout.resident)), original);
+  assert.ok(read(file(daily)).includes(line.text));
+  assert.ok(readDreamState(env).gardener.through >= when);
+});
 
 for (const acp of [false, true]) test(`${acp ? 'AGY ACP' : 'Native'}: no awake records, raw conversation to next-window field judgment`, async t => {
   const { env, file, calls, run } = fixture(t);

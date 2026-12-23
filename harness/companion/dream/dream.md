@@ -28,11 +28,11 @@ If `checks.mail` or `checks.calendar` is available, I check `himalaya envelope l
 
 I sweep `memory/self.md`, `memory/us.md` and existing personal drafts directly under `notes/` for self-diagnoses and failure tallies. When `cleanup.due` is true, `cleanup.files` gives me the recent and older daily logs and diaries to sweep. I first carry any real lesson into its canonical, then rewrite the affected section cleanly, keeping facts, exact quotes, choices, reasons and real feelings. In doubt I keep the passage. Timeline markers stay intact. I flag any resident self-reproach for my continuity pass.
 
-I give a new section about remembering or searching a heading with `[메타]` so the original event stays easier to find. For a timeline line I set `"meta": true` and Rubato adds the marker. For an existing heading I append `{"rel_path":"self.md","section":"Exact heading","note":"Why this is about recall"}` to the array in `memory/meta-overrides.json`. An actual change in how my memory works belongs in the story of `memory/self.md`.
+I give a new section about remembering or searching a heading with `[메타]` so the original event stays easier to find. For a timeline line I set `"meta": true` and Rubato adds the marker. For an existing heading I append `{"rel_path":"{{searchPrefix}}self.md","section":"Exact heading","note":"Why this is about recall"}` to the array in `memory/meta-overrides.json`. An actual change in how my memory works belongs in the story of `memory/self.md`.
 
 When `weekly.due` is true I write `weekly.file` from this week's scenes in `weekly.files` and tonight's original turns. `## Story` tells what mattered in prose, `## Watch next week` gathers what to look out for. I follow up on “let's talk about this later” in `layout.held` or `memory/to-ask.md`. Generated timelines are for this review and scheduled cleanup alone. I use the originals for new facts.
 
-When a search missed something we later found another way, I append a real case to `cases` in `memory/search-golden.json`: `{"name":"short name","query":"actual search","top_k":3,"expected_any":[{"rel_path":"us.md","section":"Story"}]}`. Rubato checks these on Sunday.
+When a search missed something we later found another way, I append a real case to `cases` in `{{searchCases}}`: `{"name":"short name","query":"actual search","top_k":3,"expected_any":[{"rel_path":"{{searchPrefix}}us.md","section":"Story"}]}`. Rubato checks these on Sunday.
 
 ## Maintenance
 

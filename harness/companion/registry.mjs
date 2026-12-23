@@ -36,11 +36,18 @@ export function validModelSelection(value) {
 /**
  * Whether this companion lives on Rubato's own texts: Segno, and every companion the app made
  * (registry `madeInApp`). Those read the product's work rules, tools, wake, recall, greetings and
- * dream; a hand-registered existing home reads only the texts it mapped and never borrows these.
+ * persona; a hand-registered existing home reads only the texts it mapped and never borrows these.
  */
 export function usesProductTexts(env = process.env) {
   return !env.RUBATO_COMPANION_ID || env.RUBATO_COMPANION_ID === DEFAULT_COMPANION_ID || env.RUBATO_COMPANION_MADE_IN_APP === '1';
 }
+
+// The two Gardener jobs share an execution contract, not a companion's identity.
+export function usesGardener(env = process.env) {
+  return env.RUBATO_COMPANION_DREAM_MODE === 'gardener' ||
+    (usesProductTexts(env) && !env.RUBATO_COMPANION_DREAM_INSTRUCTIONS);
+}
+
 function canonicalHome(home) {
   try { return realpathSync(home); }
   catch {
@@ -125,6 +132,8 @@ export function listCompanions(env = process.env) {
     }
     if (value.dreamInstructions !== undefined && (typeof value.dreamInstructions !== 'string' || !path.isAbsolute(value.dreamInstructions)))
       throw new TypeError('dreamInstructions must be absolute');
+    if (value.dreamMode !== undefined && value.dreamMode !== 'gardener')
+      throw new TypeError('dreamMode must be gardener or omitted');
     if (value.skillDirs !== undefined && (!Array.isArray(value.skillDirs) ||
       value.skillDirs.some(dir => typeof dir !== 'string' || !path.isAbsolute(dir)))) throw new TypeError('skillDirs must be absolute');
     if (value.extensions !== undefined && (!Array.isArray(value.extensions) ||
@@ -229,6 +238,7 @@ export function companionEnv(id = DEFAULT_COMPANION_ID, env = process.env) {
     RUBATO_COMPANION_HISTORY_PATHS: JSON.stringify(profile.historyPaths ?? []),
     RUBATO_COMPANION_DREAM_READ_PATHS: JSON.stringify(profile.dreamReadPaths ?? []),
     RUBATO_COMPANION_DREAM_WRITE_PATHS: JSON.stringify(profile.dreamWritePaths ?? []),
+    ...(profile.dreamMode ? { RUBATO_COMPANION_DREAM_MODE: profile.dreamMode } : {}),
     ...(profile.searchPaths ? { RUBATO_COMPANION_SEARCH_PATHS: JSON.stringify(profile.searchPaths) } : {}),
     ...(profile.searchExclude ? { RUBATO_COMPANION_SEARCH_EXCLUDE: JSON.stringify(profile.searchExclude) } : {}),
     ...(profile.dreamInstructions ? { RUBATO_COMPANION_DREAM_INSTRUCTIONS: profile.dreamInstructions } : {}),

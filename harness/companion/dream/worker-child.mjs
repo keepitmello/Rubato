@@ -50,10 +50,13 @@ function runBringHome(req) {
   const env = req.env ?? {};
   const base = existsSync(req.baseDir) ? snapshot(req.baseDir, env) : new Map();
   const dreamed = existsSync(req.workHome) ? snapshot(req.workHome, env) : new Map();
+  const writable = dreamWritable(env);
+  const promptFiles = new Set(Object.values(JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES || '{}'))
+    .map(file => path.relative(req.home, file).split(path.sep).join('/')));
   const garden = req.garden && collectGarden({
     base, a: dreamed, b: req.continuityHome ? snapshot(req.continuityHome, env) : base, garden: req.garden,
+    extraRecord: file => !/^(memory|notes|prompt)\//.test(file) && !promptFiles.has(file) && writable(file),
   });
-  const writable = dreamWritable(env);
   const resident = req.resident;
   const outcome = bringHome({
     home: req.home,

@@ -20,6 +20,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { readSettings, readState } from '../companion.mjs';
 import { accountHome, companionHomeFor } from '../home.mjs';
+import { listCompanions, registryPath, usesGardener } from '../registry.mjs';
 import { defaultDreamModels } from '../providers.mjs';
 import { queueOvernightTimeline } from '../timeline.mjs';
 import { companionDreamModels, dreamDue, readDreamState, recoverCrashedDreams, reindexSegnoMemory, runCompanionDream, searchSegnoJson } from './dream.mjs';
@@ -140,6 +141,19 @@ export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now,
   };
 }
 
+// An isolated home must not refresh the account's index. A registered Gardener
+// has its own channel (segnoSearchEnv); verify the account's registration, not
+// just a copied environment or a sandbox's replacement HOME and registry.
+export function liveDreamSearch(env, account = userInfo().homedir) {
+  const home = companionHomeFor(env);
+  const hooks = { reindex: reindexSegnoMemory, search: searchSegnoJson };
+  if (home === path.join(account, '.rubato', 'companion')) return hooks;
+  const owner = { HOME: account };
+  if (!usesGardener(env) || accountHome(env) !== account || path.resolve(registryPath(env)) !== registryPath(owner)) return {};
+  const registered = listCompanions(owner).find(profile => profile.id === env.RUBATO_COMPANION_ID);
+  return registered?.dreamMode === 'gardener' && registered.home === home ? hooks : {};
+}
+
 export async function start(ctx) {
   const env = ctx.env;
   const [{ childEnv }, { launchProductModel }] = await Promise.all([
@@ -169,20 +183,16 @@ export async function start(ctx) {
       child.once('exit', (code) => { clearTimeout(timer); resolve({ code }); });
     });
   }
-  // Segno's search index is one per Mac: only the person's own home re-indexes it.
-  // The account's own home folder, not $HOME: a sandbox that only moves HOME is still a sandbox
-  // (the same rule as home.mjs segnoSearchEnv).
-  const liveHome = path.join(userInfo().homedir, '.rubato', 'companion');
-  const ownHome = path.resolve(companionHomeFor(env)) === liveHome;
   const run = async () => {
     const models = await resolveModels(env, ctx.onError);
     let launchPromise;
     // Resolve stock Pi launch lazily so AGY-only ladders never fail when standalone Node is absent.
     const launch = () => (launchPromise ??= resolveLaunch(env));
     const runAgyChild = (opts) => runAgyAcpTurn({ ...opts, onSpawn: (child) => ctx.own?.(child) });
-    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, runAgyChild, ...(ownHome ? { reindex: reindexSegnoMemory } : {}) };
+    const { reindex, search } = liveDreamSearch(env);
+    const common = { env, launch, models, childEnv, launchModel: launchProductModel, spawnChild, spawnWorker: spawnChild, runAgyChild, reindex };
     return dreamNight({ env,
-      runMemory: () => runCompanionDream({ ...common, ...(ownHome ? { search: searchSegnoJson } : {}) }),
+      runMemory: () => runCompanionDream({ ...common, search }),
       runDocs: (settings) => runDocsDream({ ...common, settings }) });
   };
   const loop = startDreamLoop({ env, isBusy, run, onError: ctx.onError, log: ctx.log });
