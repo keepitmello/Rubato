@@ -207,7 +207,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         label: "Record",
         searchKeywords: ["daily", "diary", "note", "mood", "record", "write", "일기", "기록", "메모", "기분"],
         description:
-          "Write what lasts: kind 'daily' for the day's facts, decisions and what is still open; " +
+          "Add an optional personal entry. Dream builds the timeline from conversation. Use 'daily' for a manual addition; " +
           "'diary' for how the day felt, in your own voice, with a short scene as the heading; " +
           "'note' for your own working land, with a name; 'mood' for the one line of mood you fall asleep " +
           "with, which your next waking reads. Each entry is appended under a heading. This tool never " +

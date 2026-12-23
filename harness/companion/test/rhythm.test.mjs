@@ -961,15 +961,19 @@ test('prompt: direct answers still reach chat; routine lead wakes stay in the pr
   assert.match(productSkill('companion-sleep'), /Send one short `reply` up front.*wrap-up quietly/);
 });
 
-test('prompt: one canonical per work area, raw research in dated notes outside the dream walk', () => {
+test('prompt: broad areas with an explicit directory and optional diary, raw research outside the dream walk', () => {
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   assert.match(companion, /absolute path inside my home \(`notes\/<area>\/topic-MMDD\.md`\)/);
-  assert.match(productSkill('companion-rhythm'), /\| Work canonicals \| `memory\/work\/<area>\.md` \|/);
-  assert.match(productSkill('companion-records'), /`memory\/work\/<area>\.md`.*One file per work area.*`## Now` and `## Story`.*under 15 KB.*history down to `## Story`.*`notes\/<area>\/topic-MMDD\.md`.*`notes\/<area>\/archive\/`.*user decisions into `## Now` the same day/);
+  assert.match(productSkill('companion-rhythm'), /\| Canonicals \| Canonical Directory \|/);
+  const records = productSkill('companion-records');
+  assert.match(records, /memory\/areas\/<area>\.md.*memory\/work\/<area>\.md.*description:/);
+  assert.match(records, /## Now.*## Story/);
+  assert.match(records, /diary and mood are optional/);
+  assert.match(records, /notes\/<area>\/topic-MMDD\.md.*notes\/<area>\/archive\//);
   assert.match(readFileSync(path.join(defaultsDir, 'recall.pi.md'), 'utf8'), /`notes\/<area>\/`.*raw lead research.*only when needed/);
   const dream = readFileSync(path.resolve(defaultsDir, '..', '..', 'companion', 'dream', 'dream.md'), 'utf8');
-  assert.match(dream, /Never walk raw lead research.*`notes\/<area>\/`/);
-  assert.match(dream, /`memory\/work\/\*\.md`.*one file per area.*`## Now`.*under 15 KB.*history to `## Story`/);
+  assert.match(dream, /Raw research stays in `notes\/<area>\/`, outside my walk/);
+  assert.match(dream, /maintenance\.due.*combine pages.*split oversized pages.*prune/);
   assert.doesNotMatch(dream, /일 카드|work card/i);
 });
 

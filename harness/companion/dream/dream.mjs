@@ -1,16 +1,6 @@
-// Segno's dream: once a night, a separate model run re-reads what Segno wrote and said since the
-// last dream and places what lasts into its canonical memory, in its own voice. Roo's dream, ported
-// (~/.claude/roo-channel: agents-src/memory-maintainer.md, .claude/skills/dreaming/SKILL.md,
-// scripts/maintainer_preflight.py, launchd com.roo.cron.memory at 04:07).
-//
-//   <home>/memory/YYYY-MM-DD.md, diary/       raw: what Segno wrote while awake (home.mjs)
-//   <home>/memory/{user,self,us}.md, work/, entities/   canonical, `## 지금` / `## 이야기`
-//   <home>/memory/status.md                   status board (Roo memory/현황.md)
-//   <home>/memory/to-ask.md                   what to ask the user (Roo inbox/pending-confirmations.md)
-//   <home>/memory/weekly/YYYY-WNN.md          the Sunday look back
-//   <home>/memory/MEMORY.md                   the resident memory piece, read into Segno's prompt
-//   <home>/notes/held.md                      what the user handed over
-//   <home>/dream/                             this file's own state, lock, runs and log; not tracked
+// Dream reads the active conversation into broad canonical pages and dated timelines.
+// Only selected scenes or an over-budget resident page need a second, voice-focused pass.
+// Registered private instructions keep Roo's one-job plan and original write contract.
 //
 // Nothing here reaches Segno's conversation (intent companion-segno, user item bfe3d27d): the dream is
 // a print-mode engine process with its own session folder under dream/runs, it gets file tools only,
@@ -41,6 +31,7 @@ import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
 import { isRestartContinuation } from '../answer-check.mjs';
 import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { usesProductTexts } from '../registry.mjs';
+import { continuityTurns, freshManual, gardenerPlan, timelines, writeChunks } from './gardener.mjs';
 import { REPLY_TOOL, SAY_TOOL, accountHome, commitOwned, landsInside, ensureHomeRepo, localDate, searchSegnoMemory, segnoPaths, segnoSearchEnv } from '../home.mjs';
 import { recordComponentHealth } from '../health.mjs';
 import { resolveMsearchExec } from '../../msearch/msearch.mjs';
@@ -187,6 +178,7 @@ export function sanitizeWorkerEnv(env = {}) {
 }
 const DAY_MS = 24 * 60 * 60_000;
 const INSTRUCTIONS = path.join(import.meta.dirname, 'dream.md');
+const isGarden = env => !env.RUBATO_COMPANION_DREAM_INSTRUCTIONS && usesProductTexts(env);
 /**
  * What the dream may change: its memory, and Segno's notes (Roo's dream sweeps notes/당김.md and
  * notes/now.md for self-diagnosis and adds to the held list). The user's prompt/ never comes home.
@@ -308,23 +300,32 @@ function datedFiles(dir) {
 }
 
 /**
- * The dream's plan (Roo's maintainer-preflight): its clock, which parts are due, the raw records to
- * read and the range the mistake sweep covers. Raw records are the daily and diary files written to
- * since the last distill (a first dream reads the last week).
+ * Common clock and optional handwritten additions. Only homes with their own instructions
+ * use the old sweep and block cadence. A first dream reads back at most a week.
  */
 export function planDream({ at, state = {}, env = process.env, manual = false }) {
   const paths = segnoPaths(env);
   const blocks = state.blocks ?? {};
   const today = localDate(at);
-  const distill = blockDue(blocks.distill?.lastAt, CADENCE_HOURS.distill, at, manual);
-  const selfReview = blockDue(blocks.selfReview?.lastAt, CADENCE_HOURS.selfReview, at, manual);
-  const cleanup = blockDue(blocks.cleanup?.lastAt, CADENCE_HOURS.cleanup, at, manual);
   const since = Date.parse(blocks.distill?.lastAt ?? '');
   const firstDay = addDays(today, -FIRST_LOOKBACK_DAYS);
   const fresh = (entry) => (Number.isFinite(since) ? entry.mtimeMs > since : entry.date >= firstDay) && entry.date <= today;
   const daily = datedFiles(paths.memory);
   const diary = datedFiles(paths.diary);
-  const relative = (file) => path.relative(paths.home, file);
+  const relative = (file) => path.relative(paths.home, file).split(path.sep).join('/');
+  const garden = isGarden(env);
+  const handwritten = entry => fresh(entry) && landsInside(paths.home, entry.file) &&
+    (!garden || Boolean(freshManual(readRaw(entry.file)).trim()));
+  const common = {
+    runAt: localIso(at), runDate: today, runHm: hm(at), manual,
+    raw: { daily: daily.filter(handwritten).map(entry => relative(entry.file)), diary: diary.filter(fresh).map(entry => relative(entry.file)) },
+    transcript: null,
+    previous: { lastRunAt: state.lastRunAt ?? null, lastStatus: state.lastStatus ?? null, lastRunId: state.lastRunId ?? null },
+  };
+  if (garden) return { ...common, job: 'evidence', maintenance: gardenerPlan(env, state) };
+  const distill = blockDue(blocks.distill?.lastAt, CADENCE_HOURS.distill, at, manual);
+  const selfReview = blockDue(blocks.selfReview?.lastAt, CADENCE_HOURS.selfReview, at, manual);
+  const cleanup = blockDue(blocks.cleanup?.lastAt, CADENCE_HOURS.cleanup, at, manual);
   const days = [...new Set([...daily, ...diary].map((entry) => entry.date))].sort();
 
   // Roo's sweep: the days since the last sweep through yesterday, then a week further into the past.
@@ -336,13 +337,10 @@ export function planDream({ at, state = {}, env = process.env, manual = false })
   const backlog = days.filter((date) => date <= backlogTop && date >= addDays(backlogTop, -(BACKLOG_DAYS - 1)));
 
   return {
-    runAt: localIso(at), runDate: today, runHm: hm(at), manual,
+    ...common,
     sunday: new Date(at).getDay() === 0, isoWeek: isoWeek(at),
     blocks: { distill, selfReview, cleanup },
-    raw: { daily: daily.filter(fresh).map((entry) => relative(entry.file)), diary: diary.filter(fresh).map((entry) => relative(entry.file)) },
     cleanup: { cleanedThrough: cleanedThrough ?? null, cleanedBacklogThrough: blocks.cleanup?.cleanedBacklogThrough ?? null, newRange, backlog },
-    transcript: null,
-    previous: { lastRunAt: state.lastRunAt ?? null, lastStatus: state.lastStatus ?? null, lastRunId: state.lastRunId ?? null },
   };
 }
 
@@ -423,7 +421,7 @@ const isSaying = (name) => name === REPLY_TOOL || name === SAY_TOOL || name === 
  * What Segno said to the user through tool calls. In a turn Rubato's clock opened these calls are the
  * only place its words to the user exist, so the dream hears them as Segno's own words.
  */
-function sentOf(content, outcomes = new Map()) {
+function sentOf(content, outcomes = new Map(), deliveredOnly = false) {
   if (!Array.isArray(content)) return '';
   return content.filter((block) => block?.type === 'toolCall' && typeof block.name === 'string' && isSaying(block.name))
     .map((block) => {
@@ -436,6 +434,7 @@ function sentOf(content, outcomes = new Map()) {
       const to = typeof args.to === 'string' || typeof args.to === 'number' ? ` → ${args.name ?? args.to}` : '';
       // Only a call the tool answered without error reached the user; the rest are attempts.
       const outcome = outcomes.get(block.id);
+      if (deliveredOnly && (!outcome || outcome.isError)) return '';
       const mark = outcome === undefined ? ' 확인 안 됨' : outcome.isError ? ' 안 감' : '';
       return `[${block.name}${to}${mark}] ${said.join('\n')}`;
     }).filter(Boolean).join('\n\n');
@@ -537,31 +536,34 @@ function slimTranscriptEntry(entry) {
   return undefined;
 }
 
-export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDGET_CHARS } = {}) {
+export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDGET_CHARS, garden = false, untilMs = Infinity } = {}) {
   const items = [];
   for (const file of files) {
     // How each tool call ended (its toolResult), so a reply that failed is not heard as said.
+    let sequence = 0;
     const branch = activeBranch(file, entry => {
+      sequence++;
       const message = entry?.message;
       if (entry?.type === 'message' && message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
         return { toolCallId: message.toolCallId, isError: message.isError === true };
       }
       const at = typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry?.timestamp ?? '');
-      if (!Number.isFinite(at) || at <= sinceMs) return;
+      if (!Number.isFinite(at) || at <= sinceMs || at > untilMs) return;
       const slim = slimTranscriptEntry(entry);
-      if (slim) return { at, entry: slim };
+      if (slim) return { at, entry: slim, origin: `${path.basename(file)}#${entry.id ?? sequence}` };
     });
     const outcomes = new Map();
     for (const row of branch) if (row.toolCallId !== undefined) outcomes.set(row.toolCallId, row);
-    for (const { at, entry } of branch) {
+    for (const { at, entry, origin } of branch) {
       if (!entry) continue;
-      const item = describe(entry, outcomes);
-      if (item) items.push({ at, ...item });
+      const item = describe(entry, outcomes, garden);
+      if (item && (!garden || item.text)) items.push({ at, origin, ...item });
     }
   }
   items.sort((a, b) => a.at - b.at);
   const heading = '# 깨어 있던 대화\n';
   const typedRanges = [];
+  const turns = [];
   const parts = [];
   let used = 0;
   let messages = 0;
@@ -573,6 +575,8 @@ export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDG
     // The mark is a moment, so lines sharing the moment of the last one read go together even past
     // the budget: a cut between them would either lose the rest or read the same lines forever.
     if (parts.length && used + text.length > budgetChars && item.at !== coveredThrough) { truncated = true; break; }
+    if (garden) turns.push({ id: `t${turns.length + 1}`, origin: item.origin, date: day, time: hm(item.at),
+      at: item.at, speaker: item.speaker ?? 'other', who: item.who, text: item.text });
     // Preserve provenance before rendering. A quote alone can omit the turn's voice marker.
     if (item.user && !/\[voice\]|\u2063/i.test(item.text)) {
       const end = heading.length + used + text.length - 1;
@@ -583,17 +587,17 @@ export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDG
     if (!item.mark) messages += 1;
     coveredThrough = item.at;
   }
-  return { markdown: heading + parts.join(''), typedRanges, messages, coveredThrough, truncated };
+  return { markdown: heading + parts.join(''), typedRanges, messages, coveredThrough, truncated, ...(garden ? { turns } : {}) };
 }
 
-function describe(entry, outcomes) {
+function describe(entry, outcomes, garden) {
   if (entry?.type === 'message') {
     const role = entry.message?.role;
-    const text = role === 'assistant' ? [textOf(entry.message?.content), sentOf(entry.message?.content, outcomes)].filter(Boolean).join('\n\n')
+    const text = role === 'assistant' ? [!garden && textOf(entry.message?.content), sentOf(entry.message?.content, outcomes, garden)].filter(Boolean).join('\n\n')
       : textOf(entry.message?.content);
     if (!text) return undefined;
-    if (role === 'user') return entry.message.direct ? { who: '사용자', text } : { who: '사용자 (앱)', text, user: true };
-    if (role === 'assistant') return { who: '나', text };
+    if (role === 'user') return { who: entry.message.direct ? '사용자' : '사용자 (앱)', text, speaker: 'user', user: !entry.message.direct };
+    if (role === 'assistant') return { who: '나', text, speaker: 'assistant' };
     return undefined;
   }
   if (entry?.type !== 'custom_message' || entry.customType !== SESSION_MESSAGE) return undefined;
@@ -603,10 +607,12 @@ function describe(entry, outcomes) {
   if (details.kind === 'channel') {
     const from = details.from ?? {};
     const user = originOf(entry, { companion: true }) === 'messenger';
-    return { who: user ? `사용자 (${from.channel})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text, user: user && typeof details.text === 'string' };
+    return { who: user ? `사용자 (${from.channel})` : `${from.name ?? '다른 사람'} (${from.channel ?? '메신저'})`, text,
+      speaker: user ? 'user' : 'other', user: user && typeof details.text === 'string' };
   }
   if (!text) return undefined;
   const from = details.from?.title ?? details.from?.sessionId ?? '다른 대화';
+  if (garden) return undefined; // Other threads and system notices are not conversation turns.
   return { who: `${details.kind === 'notice' ? '알림' : '메시지'} · ${from}`, text: text.length > 1200 ? `${text.slice(0, 1200)} …` : text };
 }
 
@@ -656,8 +662,11 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
   return found.length;
 }
 
-export function composeDreamPrompt({ env = process.env, defaultsDir = companionDefaultsDir(env), instructions } = {}) {
-  const pieces = readPieces({ defaultsDir, env }).filter((piece) => piece.id !== 'tools' && piece.id !== 'delivery');
+export function composeDreamPrompt({ env = process.env, defaultsDir = companionDefaultsDir(env), instructions, job } = {}) {
+  const garden = !instructions && isGarden(env);
+  const pieces = readPieces({ defaultsDir, env }).filter(piece => garden
+    ? ['soul', 'identity', 'user', 'memory'].includes(piece.id)
+    : piece.id !== 'tools' && piece.id !== 'delivery');
   const profile = readProfile(env);
   const parts = pieces.map((piece) => renderProfile(piece.personalText ?? piece.defaultText, profile, env, piece.id)).filter((text) => text?.length > 0);
   if (!pieces.some((piece) => piece.id === 'memory')) {
@@ -668,7 +677,8 @@ export function composeDreamPrompt({ env = process.env, defaultsDir = companionD
   if (instructions) { parts.push(readFileSync(instructions, 'utf8').trim()); return parts.join('\n\n'); }
   if (!usesProductTexts(env) && !env.RUBATO_COMPANION_DREAM_INSTRUCTIONS)
     throw new TypeError('A registered companion needs its own dream instructions');
-  parts.push(readFileSync(env.RUBATO_COMPANION_DREAM_INSTRUCTIONS || INSTRUCTIONS, 'utf8').trim());
+  const product = job === 'continuity' ? path.join(import.meta.dirname, 'continuity.md') : INSTRUCTIONS;
+  parts.push(readFileSync(env.RUBATO_COMPANION_DREAM_INSTRUCTIONS || product, 'utf8').trim());
   return parts.join('\n\n');
 }
 
@@ -769,12 +779,15 @@ function mergeText(live, base, dream, scratch) {
  * A live file that cannot be written (locked with chflags uchg, or read-only) stays as it is and is
  * reported as guarded; it does not fail the run.
  */
-export function bringHome({ home, base, dreamed, scratch, guard = () => undefined, writable = WRITABLE }) {
+export function bringHome({ home, base, dreamed, scratch, guard = () => undefined, writable = WRITABLE, mergedInto = {} }) {
   const applied = [];
   const refused = [];
   const conflicts = [];
   const guarded = [];
-  for (const rel of [...new Set([...base.keys(), ...dreamed.keys()])].sort()) {
+  const files = [...new Set([...base.keys(), ...dreamed.keys()])].sort();
+  // Retire a page only after its successor has actually landed, including on a live conflict.
+  files.sort((a, b) => Number(dreamed.has(b)) - Number(dreamed.has(a)));
+  for (const rel of files) {
     const before = base.get(rel);
     const after = dreamed.get(rel);
     if (same(before, after)) continue;
@@ -782,6 +795,7 @@ export function bringHome({ home, base, dreamed, scratch, guard = () => undefine
     if (!writable(rel) || !landsInside(home, file)) { refused.push(rel); continue; }
     const live = existsSync(file) ? readFileSync(file) : undefined;
     if (same(live, after)) continue;
+    if (!after && mergedInto[rel] && !applied.includes(mergedInto[rel])) { conflicts.push(rel); continue; }
     let next = after;
     if (!same(live, before)) {
       next = live !== undefined && after !== undefined ? mergeText(live, before, after, scratch) : undefined;
@@ -1040,7 +1054,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
   const paths = dreamPaths(env);
   const home = segnoPaths(env).home;
   const resident = path.relative(home, memoryPiecePath(env)).split(path.sep).join('/');
-  const writable = dreamWritable(env);
+  const garden = isGarden(env);
   // Recover any abandoned running dream from a crashed worker before checking locks or state.
   recoverCrashedDreams({ env, now });
   const state = readDreamState(env);
@@ -1080,20 +1094,19 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     seedResidentMemory({ env, defaultsDir });
 
     const plan = planDream({ at, state, env, manual });
-    // The conversation is read every dream: since the last listening when that is due, else since
-    // the last distill, for Segno's own words (Roo's voice samples come from the raw talk each night).
+    // Never pull the transcript cursor past unread turns, even on a reduced-budget crash retry.
     const markOf = (block) => Date.parse(state.blocks?.[block]?.lastAt ?? '');
-    const since = markOf(plan.blocks.selfReview.due ? 'selfReview' : 'distill');
+    const since = garden ? state.gardener?.through ?? markOf('distill') : markOf(plan.blocks.selfReview.due ? 'selfReview' : 'distill');
     const defaultSince = Number.isFinite(since) ? since : at - FIRST_LOOKBACK_DAYS * DAY_MS;
     const lookbackHours = retryInfo?.lookbackHours ?? REDUCED_LOOKBACK_HOURS;
-    const sinceMs = retryInfo ? Math.max(defaultSince, at - lookbackHours * 3_600_000) : defaultSince;
+    const sinceMs = retryInfo && !garden ? Math.max(defaultSince, at - lookbackHours * 3_600_000) : defaultSince;
     const budgetChars = retryInfo ? Math.floor(TRANSCRIPT_BUDGET_CHARS / 2) : TRANSCRIPT_BUDGET_CHARS;
     const files = sessionFiles();
     const transcriptPath = path.join(runDir, 'transcript.md');
     const workNotesPath = path.join(runDir, 'work-notes.md');
     const exported = await runWorkerTask({
       mode: 'export',
-      req: { env, files, sinceMs, budgetChars, transcriptPath, workNotesPath },
+      req: { env, files, sinceMs, budgetChars, transcriptPath, workNotesPath, garden, untilMs: garden ? at : undefined },
       runDir,
       env,
       spawnWorker,
@@ -1104,7 +1117,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     const typedTurns = (transcript.typedRanges ?? []).map(([start, end]) => original.slice(start, end));
     if (transcript.messages > 0) {
       plan.transcript = transcriptPath;
-      plan.transcriptFor = plan.blocks.selfReview.due ? 'selfReview' : 'voice';
+      plan.transcriptFor = garden ? 'evidence' : plan.blocks.selfReview.due ? 'selfReview' : 'voice';
     }
 
     await markPhase('plan');
@@ -1120,19 +1133,15 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     plan.recall = recallCandidates(env, at);
     const countNodeBin = await resolveStandaloneNodeForChild(env).catch(() => null);
     plan.memoryGuard = residentGuardPlan(readRaw(memoryPiecePath(env)), resident, { nodeBin: countNodeBin });
-    // Roo dreams every night. Segno's skips a night only when there is nothing to do at all: no new
-    // record or talk, no Sunday, no sweep due, nothing dated that may have passed, no mail or calendar.
-    const nothingToDo = !manual && !plan.memoryGuard.overTarget && plan.raw.daily.length === 0 && plan.raw.diary.length === 0 && !plan.transcript && !plan.sunday
-      && !(plan.blocks.cleanup.due && (plan.cleanup.newRange.length > 0 || plan.cleanup.backlog.length > 0))
-      && !plan.dated && !plan.checks.mail && !plan.checks.calendar;
+    const legacySweep = !garden && (plan.sunday || (plan.blocks.cleanup.due &&
+      (plan.cleanup.newRange.length > 0 || plan.cleanup.backlog.length > 0)));
+    const evidenceDue = manual || plan.raw.daily.length || plan.raw.diary.length || plan.transcript || legacySweep ||
+      plan.maintenance?.due || plan.dated || plan.checks.mail || plan.checks.calendar;
+    const nothingToDo = !evidenceDue && !plan.memoryGuard.overTarget;
     if (nothingToDo) {
       record = { ...base, status: 'noop', reason: 'nothing to do tonight' };
       return record;
     }
-    const promptPath = path.join(runDir, 'system-prompt.md');
-    writeFileSync(promptPath, composeDreamPrompt({ env, defaultsDir }), { mode: 0o600 });
-    writeJson(path.join(runDir, 'plan.json'), plan);
-
     // The dream works on its own copy of the home, so nothing it does lands in the live home until
     // the run is over, and then only its own places do (bringHome). Heavy snapshot/copy runs in
     // a supervised child process so the 512MB resident worker thread stays thin.
@@ -1149,69 +1158,114 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
 
     await markPhase('child');
     const attempts = [];
-    let ok = false;
-    for (const [index, rung] of models.entries()) {
-      // bringHome diffs the entire workbench, not result.changed. Never inherit a failed
-      // attempt's edits, deletions, ledger or side outputs. Live edits still merge against base.
-      if (index > 0) {
-        await rm(workHome, { recursive: true, force: true });
-        await cp(baseDir, workHome, { recursive: true });
-        await rm(outDir, { recursive: true, force: true });
-        mkdirSync(outDir, { mode: 0o700 });
-        rmSync(checksFile, { force: true });
-      }
-      if (initialChecks) writeFileSync(checksFile, initialChecks, { mode: 0o600 });
-      const logPath = path.join(runDir, `child-${index + 1}.log`);
-      let exit;
-      if (isAgyModelId(rung.model)) {
-        exit = await (runAgyChild ?? runAgyAcpTurn)({
-          model: rung.model,
-          thinking: rung.thinking,
-          systemPrompt: readFileSync(promptPath, 'utf8'),
-          message: DREAM_MESSAGE,
-          cwd: workHome,
-          env: childEnv(env),
-          extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },
-          addDirs: [workHome, runDir, outDir],
-          tools: true,
-          logPath,
-          timeoutMs,
-          clientName: 'rubato-companion-dream',
-        });
-      } else {
-        let resolvedLaunch;
-        try {
-          resolvedLaunch = typeof launch === 'function' ? await launch() : launch;
-        } catch (error) {
-          attempts.push({ model: rung.model, ok: false, error: error instanceof Error ? error.message : String(error) });
-          continue;
+    let lastLog;
+    const turns = transcript.turns ?? [];
+    const manualFiles = [...plan.raw.daily, ...plan.raw.diary];
+    async function runJob(jobDir, jobPlan, rows, validate) {
+      const runDir = jobDir;
+      const workHome = path.join(runDir, 'home');
+      const outDir = path.join(runDir, 'out');
+      const checksFile = path.join(runDir, 'checks.json');
+      const promptPath = path.join(runDir, 'system-prompt.md');
+      const prompt = composeDreamPrompt({ env, defaultsDir, job: jobPlan.job });
+      const attempt = model => ({ model, ...(garden ? { job: jobPlan.job } : {}) });
+      mkdirSync(outDir, { recursive: true, mode: 0o700 });
+      for (const [index, rung] of models.entries()) {
+        // bringHome diffs the entire workbench, not result.changed. Never inherit a failed
+        // attempt's edits, deletions, ledger or side outputs. Live edits still merge against base.
+        if (index > 0) {
+          await rm(workHome, { recursive: true, force: true });
+          await cp(baseDir, workHome, { recursive: true });
+          await rm(outDir, { recursive: true, force: true });
+          mkdirSync(outDir, { mode: 0o700 });
+          rmSync(checksFile, { force: true });
         }
-        exit = await spawnChild({
-          command: resolvedLaunch.command,
-          args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, `session-${index + 1}`), rung, launchModel }),
-          cwd: workHome,
-          env: workEnv(childEnv(env), { ...resolvedLaunch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
-          logPath, timeoutMs,
-        });
+        if (jobPlan.checks && initialChecks) writeFileSync(checksFile, initialChecks, { mode: 0o600 });
+        if (garden) {
+          jobPlan.chunks = writeChunks(runDir, rows);
+          // Handwritten additions to a generated daily remain evidence in their own right.
+          for (const file of jobPlan.raw?.daily ?? []) {
+            const text = freshManual(readRaw(path.join(baseDir, file)));
+            writeFileSync(path.join(workHome, file), text, { mode: 0o600 });
+          }
+        }
+        writeFileSync(promptPath, prompt, { mode: 0o600 });
+        writeJson(path.join(runDir, 'plan.json'), jobPlan);
+        const logPath = path.join(runDir, `child-${index + 1}.log`);
+        lastLog = logPath;
+        let exit;
+        if (isAgyModelId(rung.model)) {
+          exit = await (runAgyChild ?? runAgyAcpTurn)({
+            model: rung.model,
+            thinking: rung.thinking,
+            systemPrompt: readFileSync(promptPath, 'utf8'),
+            message: DREAM_MESSAGE,
+            cwd: workHome,
+            env: childEnv(env),
+            extraEnv: { SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir },
+            addDirs: [workHome, runDir, outDir],
+            tools: true,
+            logPath,
+            timeoutMs,
+            clientName: 'rubato-companion-dream',
+          });
+        } else {
+          let resolvedLaunch;
+          try {
+            resolvedLaunch = typeof launch === 'function' ? await launch() : launch;
+          } catch (error) {
+            attempts.push({ ...attempt(rung.model), ok: false, error: error instanceof Error ? error.message : String(error) });
+            continue;
+          }
+          exit = await spawnChild({
+            command: resolvedLaunch.command,
+            args: childArgs(resolvedLaunch, { promptPath, sessionDir: path.join(runDir, `session-${index + 1}`), rung, launchModel }),
+            cwd: workHome,
+            env: workEnv(childEnv(env), { ...resolvedLaunch.env, SEGNO_HOME: workHome, COMPANION_HOME: workHome, DREAM_RUN_DIR: runDir, DREAM_OUT_DIR: outDir }),
+            logPath, timeoutMs,
+          });
+        }
+        const reported = readJson(path.join(outDir, 'result.json'));
+        let invalid;
+        if (exit.code === 0 && reported) {
+          try {
+            if (garden && reported.status !== 'done') throw new Error('Incomplete garden job');
+            validate?.(reported);
+            attempts.push({ ...attempt(rung.model), ok: true });
+            return reported;
+          } catch (error) { invalid = error.message; }
+        }
+        const errorText = exit.code === 0 && !reported
+          ? 'child exited 0 without writing out/result.json'
+          : (exit.error || lastLine(logPath, exit.code, reported));
+        attempts.push({ ...attempt(rung.model), ok: false, error: invalid || errorText });
+        rmSync(path.join(outDir, 'result.json'), { force: true });
       }
-      const reported = readJson(path.join(outDir, 'result.json'));
-      if (exit.code === 0 && reported) { attempts.push({ model: rung.model, ok: true }); ok = true; break; }
-      const errorText = exit.code === 0 && !reported
-        ? 'child exited 0 without writing out/result.json'
-        : (exit.error || lastLine(logPath, exit.code, reported));
-      attempts.push({ model: rung.model, ok: false, error: errorText });
-      rmSync(path.join(outDir, 'result.json'), { force: true });
     }
-    if (!ok) {
+    let rows = [], scenes = [], continuityHome;
+    const result = garden && !evidenceDue ? { status: 'done' } : await runJob(runDir, plan, turns, garden ? report => {
+      rows = timelines(turns, report, plan.layout);
+      scenes = continuityTurns(turns, report);
+      if (plan.maintenance.due && report.maintenance !== 'done') throw new Error('Missing maintenance report');
+    } : undefined);
+    let continuity;
+    if (garden && result && (scenes.length || plan.memoryGuard.overTarget)) {
+      const dir = path.join(runDir, 'continuity');
+      continuityHome = path.join(dir, 'home');
+      await cp(baseDir, continuityHome, { recursive: true });
+      continuity = await runJob(dir, { job: 'continuity', runAt: plan.runAt, runDate: plan.runDate,
+        layout: plan.layout, memoryGuard: plan.memoryGuard }, scenes);
+    }
+    if (!result || (continuityHome && !continuity)) {
       record = { ...base, status: 'failed', reason: models.length ? 'every model failed; see child-*.log' : 'No connected Dream model. Connect a provider or configure Dream models.', attempts };
       return record;
     }
 
     await markPhase('bring-home');
-    const result = readJson(path.join(outDir, 'result.json')) ?? {};
-    const { applied, refused, conflicts, guarded } = await runWorkerTask({
+    const { applied, refused, conflicts, guarded, audit, edits } = await runWorkerTask({
       mode: 'bring-home',
-      req: { env, home, baseDir, workHome, runDir, resident },
+      req: { env, home, baseDir, workHome, runDir, resident, continuityHome,
+        garden: garden ? { layout: plan.layout, turns, scenes, result, rows, maintenance: plan.maintenance, manual: manualFiles } : undefined },
       runDir,
       env,
       spawnWorker,
@@ -1219,7 +1273,8 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     });
     const message = oneLine(result.message) || `${plan.runDate} 꿈`;
     const commit = applied.length ? commitOwned(applied, `dream: ${message}`, { env }) : undefined;
-    const blocks = result.blocks && typeof result.blocks === 'object' ? result.blocks : {};
+    const blocks = garden ? { distill: 'done', continuity: continuity ? 'done' : 'skipped',
+      maintenance: plan.maintenance.due ? 'done' : 'skipped' } : result.blocks && typeof result.blocks === 'object' ? result.blocks : {};
     // An unchanged file never passes through the write guard. Don't report a
     // successful trim when the model left a legacy oversized file untouched.
     if (plan.memoryGuard.overTarget && !applied.includes(resident) && !guarded.some(item => item.path === resident)) {
@@ -1242,9 +1297,10 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       // Never substitute a local user inbox for the selected host.
       sharedError = String(error?.message ?? error);
     }
-    const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0 || Boolean(sharedError);
-    if (!held) advance(env, { at, plan, blocks, result, transcript: plan.transcriptFor === 'selfReview' ? transcript : undefined });
-    if (existsSync(checksFile) && ![...conflicts, ...refused, ...locked].includes(plan.layout.held)) {
+    const held = conflicts.length > 0 || refused.length > 0 || locked.length > 0 || Boolean(sharedError) ||
+      (garden && guarded.some(item => item.path !== resident));
+    if (!held) advance(env, { at, plan, blocks, result, edits, transcript: garden || plan.transcriptFor === 'selfReview' ? transcript : undefined });
+    if (existsSync(checksFile) && ![...conflicts, ...refused, ...guarded.map(item => item.path)].includes(plan.layout.held)) {
       writeFileSync(paths.checks, readFileSync(checksFile), { mode: 0o600 });
     }
 
@@ -1252,17 +1308,18 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
     // Roo's first step, done last here: what the dream wrote is searchable for Segno from now on.
     const index = applied.length && reindex ? firstLineOf(reindex(env)) : undefined;
     // Sunday: Roo's search check, recorded whether or not there was anything to check.
-    const searchHealth = plan.sunday ? weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env) : undefined;
+    const searchHealth = new Date(at).getDay() === 0 ? weeklySearchCheck(home, search && ((query, limit) => search(query, limit, env)), env) : undefined;
     if (searchHealth) writeJson(paths.state, { ...readDreamState(env), weeklySearch: { at: localIso(at), ...searchHealth } });
     appendLog(paths.log, plan.runDate, [readText(path.join(outDir, 'log.md')), ...guarded.map(item => `- Not applied: ${item.path} (${item.reason})`), searchHealth && `- 검색 점검: ${describeSearchHealth(searchHealth)}`]
       .filter(Boolean).join('\n'), runId);
     record = { ...base, status: partial || held ? 'partial' : 'done', model: attempts.at(-1).model, attempts, blocks, changed: applied,
+      ...(garden ? { edits, maintenance: plan.maintenance.reasons, audit } : {}),
       ...(sharedError ? { reason: sharedError } : {}),
       ...(refused.length ? { refused } : {}), ...(conflicts.length ? { conflicts } : {}), ...(guarded.length ? { guarded } : {}),
       ...(held ? { watermarks: 'held' } : {}), ...(index === undefined ? {} : { index }), ...(searchHealth ? { searchHealth } : {}),
       ...(terms ? { dictationTerms: terms } : {}),
       commit: commit ?? null,
-      marker: lastLine(path.join(runDir, `child-${attempts.length}.log`), 0) };
+      marker: lastLine(lastLog, 0) };
     return record;
   } catch (error) {
     record = { ...base, status: 'failed', phase: currentPhase, reason: String(error?.message ?? error) };
@@ -1275,6 +1332,7 @@ export async function runCompanionDream({ env = process.env, launch, spawnChild 
       // The copy of the home was the dream's workbench; what it wrote is home or reported by now, and
       // nothing reads it after the run. Left behind, it grew by a whole home every night.
       rmSync(path.join(runDir, 'home'), { recursive: true, force: true });
+      rmSync(path.join(runDir, 'continuity', 'home'), { recursive: true, force: true });
       rmSync(path.join(runDir, 'snapshot-base'), { recursive: true, force: true });
       writeJson(runFile, record);
       writeJson(paths.state, {
@@ -1426,10 +1484,15 @@ export function workEnv(env, extra, platform = process.platform) {
 }
 
 /** Moves each watermark the child covered. */
-function advance(env, { at, plan, blocks, result, transcript }) {
+function advance(env, { at, plan, blocks, result, transcript, edits }) {
   const state = readDreamState(env);
   const next = { ...(state.blocks ?? {}) };
   const runAt = localIso(at);
+  if (plan.maintenance) {
+    // Transcript pagination needs milliseconds. Keep the handwritten-file watermark independent.
+    state.gardener = { through: transcript.truncated ? transcript.coveredThrough : at,
+      edits: plan.maintenance.due ? 0 : plan.maintenance.edits + edits };
+  }
   if (blocks.distill === 'done') next.distill = { lastAt: runAt };
   if (blocks.selfReview === 'done') {
     const covered = transcript?.truncated && Number.isFinite(transcript.coveredThrough) ? localIso(transcript.coveredThrough) : runAt;

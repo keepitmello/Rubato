@@ -7,6 +7,7 @@ import { skillsSection, SKILL_DIRS } from "./skills-section.mjs";
 import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
+export { isCompanionWindowBoundary } from "./context-notes/protocol.mjs";
 import { settlementRow } from "../../companion/presentations.mjs";
 import { usesProductTexts } from "../../companion/registry.mjs";
 
@@ -231,12 +232,13 @@ export function loadRolePrompt(role, {
   env = process.env,
   readFile = readFileSync,
   materialize = materializeLocalFile,
+  pinResident,
 } = {}) {
   // The companion is composed from its pieces when the prompt is built, not by build.sh: the
   // person's versions live outside the repository (harness/companion). A custom prompt file
   // replaces the leads' prompt, not the companion's.
   if (role === COMPANION_ROLE) {
-    return composeCompanionPrompt({ defaultsDir: companionDefaultsDir(env), env, readFile: (path) => readFile(path, "utf8") });
+    return composeCompanionPrompt({ defaultsDir: companionDefaultsDir(env), env, pinResident, readFile: (path) => readFile(path, "utf8") });
   }
   const custom = customPromptPath(env);
   if (custom) {

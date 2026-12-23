@@ -77,6 +77,14 @@ export function isWindowCompaction(entry) {
   return entry?.type === "compaction" && entry.details?.source === SOURCE;
 }
 
+export const FRESH_COMPANION_WINDOW_SOURCE = "new-window";
+
+/** A fresh model switch, like new_context, starts a new window. In-place compaction does not. */
+export function isCompanionWindowBoundary(entry) {
+  return isWindowCompaction(entry) ||
+    (entry?.type === "compaction" && entry.details?.source === FRESH_COMPANION_WINDOW_SOURCE);
+}
+
 export function branchWindow(branch) {
   const init = branch.find((e) => e.type === "custom" && e.customType === INIT_ENTRY);
   let current = init ? validateWindow(init.data.window) : undefined;

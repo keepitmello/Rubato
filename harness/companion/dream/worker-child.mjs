@@ -3,6 +3,7 @@
 // buffers or a full copy of the companion home in memory.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { collectGarden } from './gardener.mjs';
 import {
   bringHome,
   dreamWritable,
@@ -15,7 +16,9 @@ import {
 } from './dream.mjs';
 
 function runExport(req) {
-  const transcript = exportTranscript(req.files ?? [], req.sinceMs, { budgetChars: req.budgetChars });
+  const transcript = exportTranscript(req.files ?? [], req.sinceMs, {
+    budgetChars: req.budgetChars, garden: req.garden, untilMs: req.untilMs,
+  });
   let wroteTranscript = false;
   if (transcript.messages > 0 && req.transcriptPath) {
     mkdirSync(path.dirname(req.transcriptPath), { recursive: true, mode: 0o700 });
@@ -26,6 +29,7 @@ function runExport(req) {
   return {
     transcript: {
       messages: transcript.messages,
+      turns: transcript.turns,
       typedRanges: transcript.typedRanges,
       coveredThrough: transcript.coveredThrough ?? null,
       truncated: Boolean(transcript.truncated),
@@ -46,16 +50,26 @@ function runBringHome(req) {
   const env = req.env ?? {};
   const base = existsSync(req.baseDir) ? snapshot(req.baseDir, env) : new Map();
   const dreamed = existsSync(req.workHome) ? snapshot(req.workHome, env) : new Map();
+  const garden = req.garden && collectGarden({
+    base, a: dreamed, b: req.continuityHome ? snapshot(req.continuityHome, env) : base, garden: req.garden,
+  });
   const writable = dreamWritable(env);
   const resident = req.resident;
   const outcome = bringHome({
     home: req.home,
     base,
-    dreamed,
+    dreamed: garden?.dreamed ?? dreamed,
+    mergedInto: req.garden?.result.mergedInto,
     scratch: req.runDir,
     writable,
     guard: (rel, live, next) => (rel === resident ? guardResidentMemory(live, next) : undefined),
   });
+  if (garden) {
+    outcome.refused.push(...garden.refused);
+    outcome.guarded.push(...garden.guarded);
+    outcome.audit = garden.audit;
+    outcome.edits = outcome.applied.filter(rel => garden.areas.includes(rel)).length;
+  }
   return outcome;
 }
 

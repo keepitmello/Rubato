@@ -37,7 +37,7 @@ import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
   pendingDefaultChanges, readDefaultUpdateNotes, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
-import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, readMood, readWakeWish, segnoPaths, wakeWishState,
+import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, landsInside, readMood, readWakeWish, segnoPaths, wakeWishState, writeFileAtomic,
   inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
 export { inQuietHours } from './home.mjs';
 import { expandHome, scheduleNudges, busyUntil } from './schedule.mjs';
@@ -378,7 +378,7 @@ function auxiliaryPrompt(env, key) {
 }
 export const SLEEP_CONTEXT_TOKENS = 400_000;
 export const SLEEP_TEXT = `Time to sleep. My context reached ${SLEEP_CONTEXT_TOKENS.toLocaleString('en-US')} tokens and the leads have finished. ` +
-  'Wrap up the daily log, status, diary and mood, work notes, commits, and any last words. ' +
+  'Keep whatever unfinished thread will help me pick up again. Diary and mood are optional. ' +
   'For ongoing work or pending results, use `compact_context` with the details in `keep`. ' +
   'Otherwise compact or open a fresh window. This turn is private.';
 
@@ -388,6 +388,33 @@ export function sleepText(defaultsDir, env = process.env) {
   if (personal !== undefined) return personal;
   if (!usesProductTexts(env)) return SLEEP_TEXT;
   return promptFile(defaultsDir, 'sleep.pi.md') || SLEEP_TEXT;
+}
+
+// Only this delimited projection belongs to the engine. Leave existing personal sections
+// and private layouts alone. A failed inbox read keeps the previous snapshot.
+export function refreshLiveStatus(panel, env) {
+  if (!usesProductTexts(env)) return;
+  const { home, status } = segnoPaths(env);
+  if (!landsInside(home, status)) return;
+  let before = '';
+  try { before = readFileSync(status, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const start = '<!-- rubato:live -->';
+  const end = '<!-- /rubato:live -->';
+  const i = before.indexOf(start);
+  const j = before.indexOf(end);
+  if ((i >= 0 || j >= 0) && (i < 0 || j < i)) return;
+  let box, items = [];
+  try {
+    if (inboxExists(env)) {
+      box = openInbox({ env });
+      items = box.list({ status: 'open', limit: 200 });
+    }
+  } finally { box?.close(); }
+  const label = text => String(text ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const block = [start, '## Active leads', ...panel.leads.map(l => `- ${label(l.sessionId)} [${l.state}] ${label(l.title || l.summary)}`),
+    '', '## Open inbox', ...items.map(item => `- ${label(item.id)} [${item.status}] ${label(item.title)}`), end].join('\n');
+  const after = i < 0 ? `${before}${before ? '\n\n' : ''}${block}\n` : before.slice(0, i) + block + before.slice(j + end.length);
+  if (after !== before) writeFileAtomic(status, after, env);
 }
 /**
  * The review wake for a default that moved: where the new default is and where the copy came from, so
@@ -695,10 +722,12 @@ export function startControlTower({ connect, notify, env = process.env, onError 
         attachedTo = sessionId;
         if (inactive()) { await release(); return; }
       }
+      const panel = composePanel({ following: followingStore(env).load(), finished: readFinished(env), rows });
+      try { refreshLiveStatus(panel, env); } catch (error) { onError(error); }
       await keepRhythm(client, sessionId, row && BUSY.has(row.status), rows);
       if (inactive()) { await release(); return; }
       // The space beside the companion's chat lists what it follows (the app reads panel.json).
-      writePanel(composePanel({ following: followingStore(env).load(), finished: readFinished(env), rows }), env);
+      writePanel(panel, env);
     } catch (error) {
       onError(error);
       await release();

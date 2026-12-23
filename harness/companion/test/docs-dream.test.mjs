@@ -263,9 +263,10 @@ test('the memory dream no longer fails its whole night on a locked file: the fil
   const locked = put(path.join(home, 'memory', 'work', 'money.md'), '# 돈 정본\n');
   execFileSync('chflags', ['uchg', locked]);
   const spawnChild = async ({ cwd, env: childEnv, logPath }) => {
-    writeFileSync(path.join(cwd, 'memory', 'work', 'money.md'), '# 돈 정본\n꿈이 고침\n');
-    writeFileSync(path.join(cwd, 'memory', 'user.md'), '## 지금\n- 하루\n');
-    writeFileSync(path.join(childEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify({ status: 'done', blocks: { distill: 'done' }, message: '하루' }));
+    writeFileSync(path.join(cwd, 'memory', 'work', 'money.md'), '---\ndescription: 돈\n---\n# 돈 정본\n꿈이 고침\n');
+    writeFileSync(path.join(cwd, 'memory', 'user.md'), '---\ndescription: 사람\n---\n## 지금\n- 하루\n');
+    const sources = { 'memory/work/money.md': ['memory/2026-10-20.md'], 'memory/user.md': ['memory/2026-10-20.md'] };
+    writeFileSync(path.join(childEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify({ status: 'done', sources, message: '하루' }));
     writeFileSync(logPath, 'MEMORY_DONE\n');
     return { code: 0 };
   };
@@ -287,9 +288,11 @@ test('immutable files are found by their flag, not by their name', { skip: !darw
   assert.deepEqual(immutableFiles(path.join(dir, 'f'), 'linux'), [], 'no such flag elsewhere');
 });
 
-test('a fresh workspace tends its empty work directory and reports on prompt copies with bundled skills', async t => {
+test('a workspace with a legacy work directory tends it and reports on prompt copies with bundled skills', async t => {
   const { env, home, dir } = sandbox(t);
   ensureSegnoHome(env);
+  assert.equal(existsSync(path.join(home, 'memory', 'work')), false);
+  mkdirSync(path.join(home, 'memory', 'work'));
   const prompt = put(path.join(home, 'prompt', 'soul.md'), 'Original');
   const tender = fakeTender({ work({ plan }) {
     const [work, report] = plan.roots;

@@ -27,6 +27,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { canonicalDirectory } from './canonicals.mjs';
 import { accountHome, companionHomeFor, DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
 import { appDataDir, DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
@@ -1099,10 +1100,15 @@ export const CODA_OPEN = '<!-- segno:coda -->';
 export const CODA_CLOSE = '<!-- /segno:coda -->';
 
 /** The companion's whole role prompt: each piece, the person's version first, in order; memory and coda marked. */
-export function composeCompanionPrompt({ defaultsDir, env = process.env, readFile = (file) => readFileSync(file, 'utf8') } = {}) {
+export function composeCompanionPrompt({ defaultsDir, env = process.env, pinResident = read => read(),
+  readFile = (file) => readFileSync(file, 'utf8') } = {}) {
   const profile = readProfile(env);
   const pieces = readPieces({ defaultsDir, env, readFile })
     .map((piece) => ({ id: piece.id, text: renderProfile(piece.personalText ?? piece.defaultText, profile, env, piece.id) }));
+  const memory = pieces.find(piece => piece.id === 'memory');
+  if (memory && usesProductTexts(env)) {
+    memory.text = pinResident(() => [memory.text, canonicalDirectory(env)].filter(Boolean).join('\n\n'));
+  }
   // While a companion the app made is still being met, its first-meeting text rides after who the user is.
   if (onboardingActive(profile)) {
     const at = pieces.findIndex((piece) => piece.id === 'user') + 1;

@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { AGY_GEMINI_MODEL, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { AGY_CONTEXT_WINDOW, agyEffectiveContextWindow } from '../../rubato-pi/src/context-budget.mjs';
-import { isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { isCompanionWindowBoundary as isAgyWindowBoundary } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { assertRequestWireBytes, usesAcpHistory } from '../../rubato-pi/src/context-notes/request-budget.mjs';
 import { CONTEXT_NOTES_TOOL_NAMES } from '../../rubato-pi/src/context-notes/tools.mjs';
 import { createSpeedIndexStore, resolveSpeedIndexAgentDir } from '../../rubato-pi/src/speed-index-store.mjs';
@@ -53,18 +53,8 @@ export function isAgyModel(model) {
     || usesAcpHistory(api);
 }
 /** Compaction marker written by `appendFreshCompanionWindow` on fresh-context model switches. */
-export const FRESH_COMPANION_WINDOW_SOURCE = 'new-window';
-
-/**
- * Matches compaction entries that start a brand-new context window (requiring a fresh AGY native
- * session): canonical `new_context` transitions (`rubato-history-notes-v1`) and fresh-context
- * companion model switches (`new-window`). Routine compaction and in-place `compact_context`
- * do not match and keep the existing AGY native session.
- */
-export function isAgyWindowBoundary(entry) {
-  return isWindowCompaction(entry) ||
-    (entry?.type === 'compaction' && entry.details?.source === FRESH_COMPANION_WINDOW_SOURCE);
-}
+export { FRESH_COMPANION_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
+export { isAgyWindowBoundary };
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
 const AUDIO_CLIPS = Symbol.for('rubato.agy.audioClips');

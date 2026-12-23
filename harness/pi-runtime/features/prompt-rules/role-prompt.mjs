@@ -3,6 +3,7 @@ export const ROLE_PROMPT_FACTORY_NAME = "rubato-role-prompt";
 export const SKILLS_LISTING_ENTRY_TYPE = "rubato.skills-listing";
 
 export const ROLE_PROMPT_ENTRY_TYPE = "rubato.role-prompt";
+const RESIDENT_ENTRY_TYPE = "rubato.companion-resident";
 
 // The assigned job is chosen at creation. Its instructions can change in the same role file.
 export const LEAD_ROLE_ENTRY_TYPE = "rubato.lead-role";
@@ -46,7 +47,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
     const promptHref = env.RUBATO_ROLE_PROMPT_MODULE;
     const roleHref = env.RUBATO_ROLE_CONTRACT_MODULE;
     if (!promptHref || !roleHref) return;
-    const [{ loadRolePrompt, promptForAgentStart, skillsListingOf, filterBrowserSkills, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast, refreshPromptSource }, { resolveRole }] = await Promise.all([
+    const [{ loadRolePrompt, isCompanionWindowBoundary, promptForAgentStart, skillsListingOf, filterBrowserSkills, loadOpeningTurn, loadConfirmedRules, loadUserAgents, formatUserAgentsBlock, codaLast, refreshPromptSource }, { resolveRole }] = await Promise.all([
       import(promptHref),
       import(roleHref),
     ]);
@@ -60,7 +61,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       const session = pinned.get(id);
       let held = session.get(type);
       // A rewind can also return to an earlier window. Consult that branch's pins.
-      if (repin.has(id) && type !== USER_RULES_ENTRY_TYPE && type !== USER_AGENTS_ENTRY_TYPE && type !== OPENING_TURN_ENTRY_TYPE) held = undefined;
+      if (repin.has(id) && type !== RESIDENT_ENTRY_TYPE && type !== USER_RULES_ENTRY_TYPE && type !== USER_AGENTS_ENTRY_TYPE && type !== OPENING_TURN_ENTRY_TYPE) held = undefined;
       else if (!held || held.boundary !== boundary) held = recordedData(ctx, type, role);
       if (held === undefined || held.boundary !== boundary) {
         held = { value: live(), boundary };
@@ -119,8 +120,12 @@ export function createRolePromptExtension({ env = process.env } = {}) {
       const hooks = { env, renderCoda: false };
       let input = base ?? current;
       if (id !== undefined) {
+        // The role can reload on an in-place compaction. The resident block (including the
+        // directory) lives as long as the actual window, including across a process restart.
+        const pinResident = read => pin(id, ctx, RESIDENT_ENTRY_TYPE, read,
+          ctx.sessionManager?.getBranch?.()?.findLast(isCompanionWindowBoundary)?.id ?? null);
         if (loadRolePrompt) hooks.loadRolePrompt = () => pin(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
-          () => [loadRolePrompt(role, { env }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
+          () => [loadRolePrompt(role, { env, pinResident }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
           boundary);
         hooks.pinSkills = (read) => pin(id, ctx, SKILLS_LISTING_ENTRY_TYPE, read, boundary);
         const context = input.match(PROJECT_CONTEXT)?.[0] ?? "";

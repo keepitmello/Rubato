@@ -15,9 +15,7 @@
 //     .gitignore, .git                   the home's history: memory/, notes/ and prompt/ only (Roo commit-owned.sh)
 //     .rubato/rubato.jsonc               memory.agent = "segno": this folder's own memory store
 //
-// The method is Roo's (~/.claude/roo-channel/docs/architecture/memory.md, skills daily-logging and
-// memory-map): conversation → daily/diary raw → canonical → resident. Only the method travels here;
-// the persona and Roo's infrastructure do not.
+// Dream works from the conversation itself. Dated timelines are a browsing surface.
 //
 // This file has no local imports on purpose. The same file is staged into the runtime build
 // (pi-runtime/features/companion-home) so the companion's tools can write these records, where
@@ -418,7 +416,7 @@ export function ensureSegnoHome(env = process.env) {
   const paths = segnoPaths(env);
   mkdirSync(paths.notes, { recursive: true, mode: 0o700 });
   mkdirSync(paths.diary, { recursive: true, mode: 0o700 });
-  mkdirSync(path.join(paths.memory, 'work'), { recursive: true, mode: 0o700 });
+  mkdirSync(paths.memory, { recursive: true, mode: 0o700 });
   let config = 'existing';
   if (!existsSync(paths.projectConfig)) {
     writeFileAtomic(paths.projectConfig, JSON.stringify({ memory: { agent: env.RUBATO_COMPANION_MEMORY_AGENT || SEGNO_MEMORY_AGENT,
@@ -619,7 +617,7 @@ function seedPools(env, now) {
     return /^\d{4}-\d{2}-\d{2}$/.test(day) && day < cutoff;
   });
   const canonical = ['user.md', 'self.md', 'us.md'].map((name) => path.join(memory, name))
-    .concat(listFiles(path.join(memory, 'work'), { recursive: true }), listFiles(path.join(memory, 'entities'), { recursive: true }))
+    .concat(...['areas', 'work', 'entities'].map(dir => listFiles(path.join(memory, dir), { recursive: true })))
     .filter((file) => existsSync(file));
   return { dated, canonical };
 }

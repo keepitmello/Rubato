@@ -46,6 +46,18 @@ const write = (env, rel, text, mtimeMs) => {
   return file;
 };
 
+// Private instructions keep the original single-job contract, including selfReview,
+// the historical notes sweep, and the option to edit resident memory in the same job.
+function privateHome(t) {
+  const env = sandbox(t);
+  env.RUBATO_COMPANION_DREAM_INSTRUCTIONS = write(env, 'private-dream.md', 'Follow the original nightly plan.');
+  return env;
+}
+const handWritten = (file, extras = {}) => ({
+  edits: { [file]: '---\ndescription: 하루\n---\n## 지금\n', ...extras },
+  result: { status: 'done', sources: { [file]: ['memory/2026-10-20.md'] } },
+});
+
 /** A Segno session file the way the engine writes it: header, a user turn, a tool call, a wake, a reply. */
 function segnoSession(env, { cwd = env.RUBATO_COMPANION_HOME, id = '01a154ba-0000-7000-8000-000000000001', name } = {}) {
   const file = path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'sessions', name ?? `2026-10-19T15-14-34-154Z_${id}.jsonl`);
@@ -119,8 +131,8 @@ test('the loop runs one dream a night and asks about Segno only when the clock s
   assert.equal(runs, 1, 'a companion turned off does not dream');
 });
 
-test('the plan reads the records written since the last distill and says which parts are due', (t) => {
-  const env = sandbox(t);
+test('a private plan reads the records since the last distill and keeps its original cadence', (t) => {
+  const env = privateHome(t);
   const lastDistill = at(20, 4, 7);
   write(env, 'memory/2026-10-18.md', '## 10:00\n옛날', at(18, 22));
   write(env, 'memory/2026-10-20.md', '## 21:00\n오늘', at(20, 21));
@@ -289,8 +301,8 @@ test('a registered dream keeps root-layout records in the existing repository an
   assert.doesNotMatch(prompt, /세뇨|Chief of Staff/);
 });
 
-test('a dream turns the night\'s daily and diary into canonical and resident memory, commits only those, and Segno\'s conversation gains nothing', async (t) => {
-  const env = sandbox(t);
+test('a private dream turns the night\'s daily and diary into canonical and resident memory, commits only those, and Segno\'s conversation gains nothing', async (t) => {
+  const env = privateHome(t);
   const home = env.RUBATO_COMPANION_HOME;
   write(env, 'memory/2026-10-20.md', '## 10:05\n사용자가 금요일 면접이 있대. "이번엔 붙고 싶다"', at(20, 10, 5));
   write(env, 'memory/diary/2026-10-20.md', '## 면접 얘기 들은 아침\n떨리는 목소리였어.', at(20, 23));
@@ -410,7 +422,7 @@ test('a fallback starts from the original snapshot and cannot publish failed edi
 });
 
 test('a child that touches the persona changes only its copy, and the night is read again; its notes sweep comes home', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   const home = env.RUBATO_COMPANION_HOME;
   write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
   write(env, 'prompt/soul.md', '# 내 영혼\n원래 문장');
@@ -441,11 +453,9 @@ test('a dream never writes through a link in memory/: a linked repository folder
   mkdirSync(path.join(home, 'memory', 'ref'), { recursive: true });
   symlinkSync(path.join(repo, 'companies'), path.join(home, 'memory', 'ref', 'companies'), 'dir');
   symlinkSync(path.join(repo, 'guide.md'), path.join(home, 'memory', 'ref', 'guide.md'));
-  const dreamer = fakeDreamer({
-    edits: { 'memory/self.md': '## 지금\n', 'memory/ref/companies/acme.md': '꿈이 쓴 줄', 'memory/ref/companies/new.md': '꿈이 쓴 새 파일',
-      'memory/ref/guide.md': '꿈이 쓴 줄' },
-    result: { status: 'done', blocks: { distill: 'done' }, changed: ['memory/self.md'], message: '나' },
-  });
+  const dreamer = fakeDreamer(handWritten('memory/self.md', {
+    'memory/ref/companies/acme.md': '꿈이 쓴 줄', 'memory/ref/companies/new.md': '꿈이 쓴 새 파일', 'memory/ref/guide.md': '꿈이 쓴 줄',
+  }));
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [] });
   assert.deepEqual(record.changed, ['memory/self.md']);
   assert.deepEqual(record.refused, ['memory/ref/companies/acme.md', 'memory/ref/companies/new.md', 'memory/ref/guide.md']);
@@ -463,10 +473,9 @@ test('a link that points nowhere yet is refused too: nothing is created where it
   mkdirSync(path.join(home, 'memory', 'ref'), { recursive: true });
   symlinkSync(outside, path.join(home, 'memory', 'ref', 'linked.md'));
   symlinkSync(path.join(env.HOME, 'repo', 'missing-dir'), path.join(home, 'memory', 'ref', 'gone'), 'dir');
-  const dreamer = fakeDreamer({
-    edits: { 'memory/ref/linked.md': '꿈이 쓴 줄', 'memory/ref/gone/new.md': '꿈이 쓴 새 파일', 'memory/self.md': '## 지금\n' },
-    result: { status: 'done', blocks: { distill: 'done' } },
-  });
+  const dreamer = fakeDreamer(handWritten('memory/self.md', {
+    'memory/ref/linked.md': '꿈이 쓴 줄', 'memory/ref/gone/new.md': '꿈이 쓴 새 파일',
+  }));
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [] });
   assert.deepEqual(record.refused, ['memory/ref/gone/new.md', 'memory/ref/linked.md']);
   assert.ok(!existsSync(outside), 'nothing is created outside the home through a dangling link');
@@ -476,7 +485,7 @@ test('a link that points nowhere yet is refused too: nothing is created where it
 });
 
 test('a part the dream skipped keeps its old mark while the parts it did move', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
   const dreamer = fakeDreamer({ edits: { 'memory/self.md': '## 지금\n' },
     result: { status: 'partial', blocks: { distill: 'done', selfReview: 'failed', cleanup: 'skipped' } } });
@@ -489,7 +498,7 @@ test('a part the dream skipped keeps its old mark while the parts it did move', 
 });
 
 test('what the user and Segno write while the dream runs stays: a persona saved in Settings, a daily line, a status edit', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   const home = env.RUBATO_COMPANION_HOME;
   write(env, 'memory/2026-10-20.md', '## 10:05\n첫 줄\n\n## 11:00\n둘째 줄\n\n## 12:00\n셋째 줄\n', at(20, 10, 5));
   write(env, 'memory/status.md', '# 현황\n- 하나\n');
@@ -547,8 +556,7 @@ test('the dream copies only text and leaves no copy of the home behind; screensh
   write(env, 'notes/work/screens/01.png', png);
   let seen;
   const dreamer = fakeDreamer({
-    edits: { 'memory/self.md': '## 지금\n' },
-    result: { status: 'done', blocks: { distill: 'done' }, changed: ['memory/self.md'], message: '나' },
+    ...handWritten('memory/self.md'),
     onRun: ({ home: workHome }) => { seen = { text: existsSync(path.join(workHome, 'notes/work/plan.md')), png: existsSync(path.join(workHome, 'notes/work/screens/01.png')) }; },
   });
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [] });
@@ -609,7 +617,7 @@ test('the resident guard preserves quotes across languages and counts Unicode co
 });
 
 test('a dream that would drop a protected quote leaves MEMORY.md as it was and brings the rest home; the night counts, as in Roo', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   const home = env.RUBATO_COMPANION_HOME;
   write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
   write(env, 'memory/MEMORY.md', '# 기억\n\n## 잊으면 안 되는 말들\n- "넌 내 편이잖아"\n');
@@ -630,7 +638,7 @@ test('a dream that would drop a protected quote leaves MEMORY.md as it was and b
 });
 
 test('a night without listening still hears the talk for Segno\'s own words, and the listening mark stays', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   const session = segnoSession(env);
   write(env, 'memory/2026-10-20.md', '## 10:05\n하루', at(20, 10, 5));
   const state = { blocks: { distill: { lastAt: new Date(at(20, 4, 7)).toISOString() }, selfReview: { lastAt: new Date(at(20, 4, 7)).toISOString() } } };
@@ -645,7 +653,7 @@ test('a night without listening still hears the talk for Segno\'s own words, and
   assert.equal(readDreamState(env).blocks.selfReview.lastAt, state.blocks.selfReview.lastAt);
 });
 
-test('a quiet night still dreams when mail or a calendar can be read, a dated item may have passed, or the sweep is due', async (t) => {
+test('mail, calendar or dated items can wake a quiet night; the old sweep runs only with private instructions', async (t) => {
   const quietState = (env) => {
     mkdirSync(dreamPaths(env).dir, { recursive: true });
     const recent = new Date(at(20, 4, 7)).toISOString();
@@ -678,7 +686,7 @@ test('a quiet night still dreams when mail or a calendar can be read, a dated it
   write(fresh, 'notes/held.md', '# Held\n\n## Dated\n- 10/20 Interview\n\n## Handed over\n');
   assert.equal((await run(fresh)).plan.dated, true);
 
-  const sweep = sandbox(t);
+  const sweep = privateHome(t);
   mkdirSync(dreamPaths(sweep).dir, { recursive: true });
   const recent = new Date(at(20, 4, 7)).toISOString();
   writeFileSync(dreamPaths(sweep).state, JSON.stringify({ blocks: { distill: { lastAt: recent }, selfReview: { lastAt: recent },
@@ -734,7 +742,7 @@ test('what came home is re-indexed for Segno\'s search, and the shared recall lo
   ].join('\n') + '\n');
   const indexed = [];
   let plan;
-  const dreamer = fakeDreamer({ onRun: (seen) => { plan = seen.plan; }, edits: { 'memory/us.md': '## 지금\n' }, result: { status: 'done', blocks: { distill: 'done' } } });
+  const dreamer = fakeDreamer({ onRun: (seen) => { plan = seen.plan; }, ...handWritten('memory/us.md') });
   const record = await runCompanionDream({ env, launch, spawnChild: dreamer.spawnChild, now: () => at(21, 4, 7), defaultsDir, sessionFiles: () => [],
     reindex: (environment) => { indexed.push(environment.RUBATO_COMPANION_HOME); return 'indexed 1 file'; } });
   assert.deepEqual(plan.recall.map(({ path: where, section, count, distinctDays }) => ({ where, section, count, distinctDays })),
@@ -856,7 +864,7 @@ test('a case that asks for more results than five gets them', (t) => {
 });
 
 test('a legacy 254-character baseline cannot lock out growth, even after shrinking; oversized memory is due on a quiet night', async (t) => {
-  const env = sandbox(t);
+  const env = privateHome(t);
   const home = env.RUBATO_COMPANION_HOME;
   const frame = '# 기억\n\n## 잊으면 안 되는 말들\n\n## 내가 나였던 말들\n';
   write(env, 'memory/MEMORY.md', frame);
@@ -1072,8 +1080,7 @@ test('dream writes pre-work running ledger across phases, runs heavy extraction/
   const seenPhases = [];
   const workerModes = [];
   const dreamer = fakeDreamer({
-    edits: { 'memory/MEMORY.md': '# 기억\n\n## 잊으면 안 되는 말들\n\n## 오늘\n- 새 기록\n' },
-    result: { status: 'done', blocks: { distill: 'done' }, changed: ['memory/MEMORY.md'] },
+    ...handWritten('memory/us.md'),
   });
   const { spawnWorkerChild } = await import('../dream/dream.mjs');
   const record = await runCompanionDream({
@@ -1182,7 +1189,7 @@ test('mid-phase dream crash marks run crashed, releases stale lock immediately, 
 
 test('truncated transcript advances selfReview.lastAt to coveredThrough, not runAt (H3)', async (t) => {
   const { TRANSCRIPT_BUDGET_CHARS, localIso } = await import('../dream/dream.mjs');
-  const env = sandbox(t);
+  const env = privateHome(t);
   const sessionFile = path.join(env.RUBATO_PI_CODING_AGENT_DIR, 'sessions', '2026-10-19T15-14-34-154Z_trunc.jsonl');
   const firstTs = at(20, 10, 0);
   const secondTs = at(20, 11, 0);
@@ -1291,10 +1298,9 @@ test('resolveModels keeps AGY models and runCompanionDream routes AGY rungs thro
     spawnChild: async () => { stockCalls += 1; return { code: 1 }; },
     runAgyChild: async (opts) => {
       agyCall = opts;
-      writeFileSync(path.join(opts.extraEnv.SEGNO_HOME, 'memory', 'MEMORY.md'), '# 기억\n\n## 잊으면 안 되는 말들\n\n## AGY\n- ACP로 실행됨\n');
-      writeFileSync(path.join(opts.extraEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify({
-        status: 'done', blocks: { distill: 'done' }, changed: ['memory/MEMORY.md'],
-      }));
+      const { edits, result } = handWritten('memory/self.md');
+      writeFileSync(path.join(opts.extraEnv.SEGNO_HOME, 'memory', 'self.md'), edits['memory/self.md']);
+      writeFileSync(path.join(opts.extraEnv.DREAM_OUT_DIR, 'result.json'), JSON.stringify(result));
       return { code: 0, stdout: 'done', stderr: '', error: null };
     },
     now: () => at(21, 4, 7),
