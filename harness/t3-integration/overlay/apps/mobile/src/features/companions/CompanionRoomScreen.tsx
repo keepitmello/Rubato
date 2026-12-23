@@ -92,9 +92,10 @@ import { companionWelcome } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { copy, copyFor, phoneLocale } from "./copy";
 import { EdgeFade } from "./EdgeFade";
 import { OnboardingChips } from "./OnboardingChips";
+import { reviewCopy, type ProposalDecision, type ProposalDraft } from "@t3tools/shared/rubatoProposal";
 import { ProposalCard, ProposalReview } from "./ProposalCard";
 import type { Proposal } from "./proposalModel";
-import { isClosedProposal, isStaleProposal, proposalActions, useProposals } from "./proposalsStore";
+import { isClosedProposal, isRevisedProposal, isStaleProposal, proposalActions, useProposals } from "./proposalsStore";
 import { takeRoomRequest, useRoomRequest } from "./roomRequests";
 import { SENT_FOREGROUND, sentBubbleColor } from "./roomColors";
 import {
@@ -280,7 +281,7 @@ const RoomRow = memo(function RoomRow(props: {
   readonly dropped: boolean;
   readonly reveal: SharedValue<number>;
   readonly busyProposal: string | null;
-  readonly onProposal: (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again") => void;
+  readonly onProposal: (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => void;
   readonly spanPlace?: RoomSpanPlace | undefined;
   readonly spanSummary?: RoomSpanSummary | null | undefined;
   readonly onOpenSpan: (place: RoomSpanPlace, summary: RoomSpanSummary | null) => void;
@@ -318,8 +319,8 @@ const RoomRow = memo(function RoomRow(props: {
           busy={props.busyProposal !== null}
           onApply={() => props.onProposal(item.proposal, "apply")}
           onMore={() => props.onProposal(item.proposal, "more")}
-          onDecline={() => props.onProposal(item.proposal, "decline")}
-          onAskAgain={() => props.onProposal(item.proposal, "again")}
+          name={props.companion?.title}
+          onDecline={(reason) => props.onProposal(item.proposal, "decline", reason)}
         />
         <RowTime at={item.at} />
       </Animated.View>
@@ -839,14 +840,18 @@ function RoomBody(props: {
     takeRoomRequest(props.environmentId, props.companionId, request.id);
     focusComposer(request.text);
   }, [request, props.environmentId, props.companionId, focusComposer]);
-  const proposalCopy = copyFor(useLocale());
+  const proposalLocale = useLocale();
+  const proposalCopy = copyFor(proposalLocale);
+  const drafts = useRef(new Map<string, ProposalDraft>());
+  const [initialDraft, setInitialDraft] = useState<ProposalDraft>();
   const [reviewId, setReviewId] = useState<string | null>(null);
   const review = proposals.find((proposal) => proposal.id === reviewId);
   const [busyProposal, setBusyProposal] = useState<string | null>(null);
   const onProposal = useCallback(
-    (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again") => {
+    (proposal: Proposal, action: "open" | "apply" | "more" | "decline" | "again" | ProposalDecision, reason?: string) => {
       if (action === "open") {
         Keyboard.dismiss();
+        setInitialDraft(drafts.current.get(proposal.id));
         setReviewId(proposal.id);
         return;
       }
@@ -860,22 +865,29 @@ function RoomBody(props: {
       }
       if (busyProposal !== null) return;
       setBusyProposal(proposal.id);
-      proposalActions[action](props.environmentId, props.companionId, proposal.id)
+      const args = [props.environmentId, props.companionId, proposal.id] as const;
+      const request = typeof action === "object" ? proposalActions.review(...args, action, proposal.kind === "piece" && Boolean(proposal.items))
+        : action === "decline" ? proposalActions.decline(...args, reason) : proposalActions.apply(...args);
+      request
         .then(
-          () => {
-            if (action !== "apply") return;
+          ({ proposal: next, feedbackFailed }) => {
+            drafts.current.delete(proposal.id);
+            if (feedbackFailed) Alert.alert(reviewCopy(proposalLocale).failed);
+            if (next?.status !== "stale") setReviewId(current => current === proposal.id ? null : current);
+            if (next?.status !== "applied") return;
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             if (proposal.kind === "avatar") forgetCompanionArt({ environmentId: props.environmentId, id: props.companionId });
           },
           (error: unknown) => {
             // The store refreshes a closed or stale proposal. Its footer now owns Ask again.
             if (isClosedProposal(error) || isStaleProposal(error)) return;
-            Alert.alert(action === "apply" ? proposalCopy.applyFailed : proposalCopy.saveFailed);
+            if (isRevisedProposal(error)) Alert.alert(reviewCopy(proposalLocale).changed);
+            else Alert.alert(action === "apply" ? proposalCopy.applyFailed : proposalCopy.saveFailed);
           },
         )
         .finally(() => setBusyProposal(null));
     },
-    [busyProposal, focusComposer, proposalCopy, props.environmentId, props.companionId],
+    [busyProposal, focusComposer, proposalCopy, proposalLocale, props.environmentId, props.companionId],
   );
   // What the person sent shows the moment they send it, as a thread shows its outbox: a message
   // waits there until the Mac takes it, and a steer into the companion's work until that work
@@ -1194,10 +1206,10 @@ function RoomBody(props: {
         placeholder={placeholder}
       />
       {modals}
-      {review?.kind === "piece" ? (
-        <ProposalReview key={review.id} proposal={review} body={body} busy={busyProposal !== null}
-          onClose={() => setReviewId(null)} onApply={() => onProposal(review, "apply")}
-          onMore={() => onProposal(review, "more")} onDecline={() => onProposal(review, "decline")}
+      {review?.kind === "piece" && review.status !== "superseded" ? (
+        <ProposalReview key={review.id} proposal={review} name={props.companion?.title} busy={busyProposal !== null}
+          initialDraft={initialDraft} onDraft={draft => drafts.current.set(review.id, draft)}
+          onClose={() => setReviewId(null)} onDecide={decision => onProposal(review, decision)}
           onAskAgain={() => onProposal(review, "again")} />
       ) : null}
       {selected ? <RoomPresentation key={selected.key} environmentId={props.environmentId} companionId={props.companionId}

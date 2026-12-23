@@ -4,6 +4,7 @@
 import { CheckIcon } from "lucide-react";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { reviewCopy, type ProposalDecision } from "@t3tools/shared/rubatoProposal";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
@@ -57,6 +58,7 @@ export function useCompanionProposals(
 
 export function RubatoProposalCard({
   proposal,
+  name,
   companionId,
   environmentId,
   threadId,
@@ -64,6 +66,7 @@ export function RubatoProposalCard({
   onRefresh,
 }: {
   proposal: CompanionProposal;
+  name?: string | undefined;
   companionId: string;
   environmentId: EnvironmentId | null | undefined;
   threadId: string | null | undefined;
@@ -72,33 +75,40 @@ export function RubatoProposalCard({
 }) {
   const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<"apply" | "decline" | "closed" | null>(null);
-  const decide = async (apply: boolean) => {
-    if (!environmentId || busy) return;
+  const [error, setError] = useState<"closed" | "changed" | "apply" | "save" | null>(null);
+  const [reason, setReason] = useState("");
+  const words = reviewCopy(language, name);
+  const disabled = !environmentId || error === "closed";
+  const failure = error === "closed" ? t("This proposal is closed.") : error === "changed" ? words.changed
+    : error === "apply" ? t("Could not apply the change") : error === "save" ? t("Could not save the change") : null;
+  if (proposal.status === "superseded") return null;
+  const decide = async (decision: ProposalDecision) => {
+    if (!environmentId || busy || disabled) return false;
     setBusy(true);
-    setFailure(null);
+    setError(null);
     try {
-      const action = apply ? rubatoCompanion.applyProposal : rubatoCompanion.declineProposal;
-      const { proposal: next } = await action(environmentId, companionId, proposal.id);
+      const args = [environmentId, companionId, proposal.id] as const;
+      const answer = proposal.items ? await rubatoCompanion.decideProposal(...args, decision)
+        : decision.applyIds.length ? await rubatoCompanion.applyProposal(...args)
+        : await rubatoCompanion.declineProposal(...args, decision.reasons[proposal.id]);
+      const next = answer.proposal;
       onUpdate(next);
-      if (!apply) return;
-      // An applied picture is the companion's picture now, everywhere.
-      if (next.kind === "avatar") {
-        const answer = await rubatoCompanion.avatar(environmentId, companionId).catch(() => null);
-        if (answer) acceptCompanionAvatar(companionId, answer.avatar, true);
-      } else if (next.kind === "icon") {
-        const answer = await rubatoCompanion.icon(environmentId, companionId).catch(() => null);
-        if (answer) acceptCompanionIcon(companionId, answer.icon);
+      if ("feedbackFailed" in answer && answer.feedbackFailed) toastManager.add({ type: "error", title: words.failed });
+      if (next.status === "applied" && next.kind === "avatar") {
+        const result = await rubatoCompanion.avatar(environmentId, companionId).catch(() => null);
+        if (result) acceptCompanionAvatar(companionId, result.avatar, true);
+      } else if (next.status === "applied" && next.kind === "icon") {
+        const result = await rubatoCompanion.icon(environmentId, companionId).catch(() => null);
+        if (result) acceptCompanionIcon(companionId, result.icon);
       }
+      return next.status !== "stale";
     } catch (cause) {
       if (isRubatoRequestError(cause) && cause.code === "stale") onUpdate({ ...proposal, status: "stale" });
-      else if (isRubatoRequestError(cause) && cause.code === "closed") {
-        setFailure("closed");
+      else if (isRubatoRequestError(cause) && (cause.code === "closed" || cause.code === "changed")) {
+        setError(cause.code);
         onRefresh();
-      } else {
-        if (proposal.kind === "piece") setFailure(apply ? "apply" : "decline");
-        else toastManager.add({ type: "error", title: uiText("Could not apply the change") });
-      }
+      } else setError(decision.applyIds.length ? "apply" : "save");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -110,44 +120,10 @@ export function RubatoProposalCard({
         .setPrompt(scopeThreadRef(environmentId, ThreadId.make(threadId)), companionDraft("again", language));
     focusRoomComposer();
   };
-  const actions = (returnToComposer: (focus: () => void) => void) => {
-    if (proposal.status === "stale") return (
-      <div data-rubato-proposal-actions="" data-rubato-proposal-stale="">
-        <span>{uiText("The text changed since this was written.")}</span>
-        <Button size="sm" variant="outline" onClick={() => returnToComposer(askAgain)}>{t("Ask again")}</Button>
-      </div>
-    );
-    if (proposal.status !== "open") return (
-      <div data-rubato-proposal-done="" role="status">
-        {proposal.status === "applied" && <CheckIcon aria-hidden="true" className="size-3.5" />}
-        <span>{uiText(proposal.status === "applied" ? "Applied" : "Not applied")}</span>
-      </div>
-    );
-    if (failure === "closed") return <div data-rubato-proposal-done="" role="status">{t("This proposal is closed.")}</div>;
-    const piece = proposal.kind === "piece";
-    const apply = <Button size={piece ? "sm" : "xs"} disabled={busy || !environmentId} onClick={() => void decide(true)}>{t("Apply")}</Button>;
-    return (
-      <div data-rubato-proposal-actions="" aria-busy={busy}>
-        {failure && (
-          <span className="w-full text-destructive" role="alert">
-            {t(failure === "apply" ? "Could not apply the change" : "Could not save the change")}
-          </span>
-        )}
-        {piece ? (
-          <Button size="sm" className="me-auto" variant="ghost" disabled={busy || !environmentId} onClick={() => void decide(false)}>
-            {t("Keep as is")}
-          </Button>
-        ) : apply}
-        <Button size={piece ? "sm" : "xs"} variant="outline" disabled={busy} onClick={() => returnToComposer(focusRoomComposer)}>
-          {uiText("Rewrite more")}
-        </Button>
-        {piece && apply}
-      </div>
-    );
-  };
   return (
     <div data-rubato-segno-row="" data-side="segno" data-rubato-proposal-row="">
-      {proposal.kind === "piece" ? <RubatoProposalReview proposal={proposal} actions={actions} /> : (
+      {proposal.kind === "piece" ? <RubatoProposalReview proposal={proposal} words={words} busy={busy}
+        disabled={disabled} failure={failure} decide={decide} askAgain={askAgain} /> : (
         <section data-rubato-proposal="" data-kind={proposal.kind} data-status={proposal.status} aria-label={uiText("Proposed change")}>
           <header data-rubato-proposal-label="" translate="no">{proposal.label}</header>
           {proposal.kind === "avatar" && proposal.image ? (
@@ -158,7 +134,20 @@ export function RubatoProposalCard({
               <img src={proposal.image.url} alt="" draggable={false} className="size-6 object-contain" />
             </div>
           ) : null}
-          {actions((focus) => focus())}
+          {proposal.status === "open" ? <>
+            <textarea data-rubato-proposal-reason="" rows={1} aria-label={`${t("Keep as is")} · ${words.reason}`}
+              placeholder={words.reason} disabled={busy || disabled} value={reason} onChange={event => setReason(event.target.value)} />
+            <div data-rubato-proposal-actions="" aria-busy={busy}>
+              {failure && <span className="w-full text-destructive" role="alert">{failure}</span>}
+              <Button size="xs" variant="ghost" disabled={busy || disabled} onClick={() => void decide({ applyIds: [],
+                declineIds: [proposal.id], reasons: reason.trim() ? { [proposal.id]: reason.trim() } : {} })}>{t("Keep as is")}</Button>
+              <Button size="xs" variant="outline" disabled={busy} onClick={() => focusRoomComposer()}>{uiText("Rewrite more")}</Button>
+              <Button size="xs" disabled={busy || disabled} onClick={() => void decide({ applyIds: [proposal.id], declineIds: [], reasons: {} })}>{t("Apply")}</Button>
+            </div>
+          </> : <div data-rubato-proposal-done="" role="status">
+            {proposal.status === "applied" ? <><CheckIcon aria-hidden className="size-3.5" />{uiText("Applied")}</> : t("Keep as is")}
+            {proposal.reason && <span translate="no"> · {proposal.reason}</span>}
+          </div>}
         </section>
       )}
     </div>

@@ -1,3 +1,4 @@
+import type { ProposalDecision, ProposalEdit } from "@t3tools/shared/rubatoProposal";
 // The companion (Segno): Settings › Companion, the rail's Segno button and the sidebar,
 // which leaves Segno's conversation out of the thread list. The files belong to the Rubato
 // checkout's harness/companion; the T3 server answers for them at /rubato/companion
@@ -99,6 +100,8 @@ export interface CompanionProposal {
   readonly status: "open" | "applied" | "declined" | "superseded" | "stale";
   /** The companion's own words for what it changes, in the person's language. */
   readonly label: string;
+  readonly items?: readonly ProposalEdit[];
+  readonly reason?: string;
   readonly piece?: CompanionPieceId;
   /** The changed excerpt before and after, not the whole piece. */
   readonly before?: string;
@@ -398,8 +401,10 @@ export const rubatoCompanion = {
   /** Saves one proposal; the only write. 409 `stale` when its text moved, `closed` when not open. */
   applyProposal: (env: EnvironmentId | null, companionId: string, proposalId: string) =>
     call<{ proposal: CompanionProposal }>(env, "apply-proposal", { companionId, proposalId }),
-  declineProposal: (env: EnvironmentId | null, companionId: string, proposalId: string) =>
-    call<{ proposal: CompanionProposal }>(env, "decline-proposal", { companionId, proposalId }),
+  declineProposal: (env: EnvironmentId | null, companionId: string, proposalId: string, reason?: string) =>
+    call<{ proposal: CompanionProposal; feedbackFailed?: boolean }>(env, "decline-proposal", { companionId, proposalId, reason, language: uiLanguage() }),
+  decideProposal: (env: EnvironmentId | null, companionId: string, proposalId: string, decision: ProposalDecision) =>
+    call<{ proposal: CompanionProposal; feedbackFailed?: boolean }>(env, "decide-proposal", { companionId, proposalId, ...decision, language: uiLanguage() }),
   /** "Who it is" and "what it knows about me", in the companion's own words. */
   summaries: (env: EnvironmentId | null, companionId: string) => call<CompanionSummaries>(env, "summaries", { companionId }),
   /** Segno's art for one expression of its space, as a data URL; `version` changes when the file is swapped. */

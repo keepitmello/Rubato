@@ -6,13 +6,14 @@
 //                 new-companion pieces (harness/prompts/companion/new), registered with madeInApp
 //   onboarding    profile.json facts set one by one in the conversation; finish settles the name
 //                 into the registry and leaves what waits in the resident memory
-//   proposals     appDataDir/proposals/<id>.json: an excerpt of one piece and its rewrite, or a picture;
+//   proposals     appDataDir/proposals/<id>.json: one review with individually selectable excerpts, or a picture;
 //                 nothing is written to a piece until applyProposal, and a declined one writes nothing
 //   picture       companion.mjs appDataDir: outside every home, so a companion's records stay untouched
 //
 // Everything here takes a companion's scoped environment (registry companionEnv), like companion.mjs.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, PICTURE_TYPES, PIECES, PIECE_LIMIT,
   companionPaths, iconSourcePicture, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
@@ -347,7 +348,17 @@ const KEEP_PROPOSALS = 50;
 const STATUSES = new Set(['open', 'applied', 'declined', 'superseded', 'stale']);
 
 const proposalFile = (env, id) => path.join(companionPaths(env).proposals, `${id}.json`);
-const occurrences = (text, part) => (part ? text.split(part).length - 1 : 0);
+// The engine can revise a card while the app server decides it. Serialize the entire
+// read/check/write, not just each atomic rename. A crashed process releases its lock.
+function editProposals(env, work) {
+  const dir = companionPaths(env).proposals;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(path.join(dir, 'lock.sqlite'));
+  try {
+    lock.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE;');
+    return work();
+  } finally { lock.close(); }
+}
 
 function readProposal(env, id) {
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new ManageError('invalid', 'proposalId is missing');
@@ -376,12 +387,12 @@ export function listProposals({ env = process.env } = {}) {
     rmSync(proposalFile(env, old.id), { force: true });
     if (old.image) rmSync(path.join(dir, old.image), { force: true });
   }
-  return all.slice(-KEEP_PROPOSALS);
+  return all.filter((item, index) => item.status === 'open' || index >= all.length - KEEP_PROPOSALS);
 }
 
 /** A proposal as the apps draw it: a picture as a data URL instead of its file name. */
 export function proposalView(proposal, { env = process.env } = {}) {
-  const { image, ...rest } = proposal;
+  const { image, reviewId, ...rest } = proposal;
   if (!image) return rest;
   try {
     const bytes = readFileSync(path.join(companionPaths(env).proposals, image));
@@ -397,19 +408,87 @@ function currentPieceText(id, { env, defaultsDir }) {
   return piece.personalText ?? piece.defaultText;
 }
 
-/**
- * The companion's rewrite of part of one of its own pieces, or a picture it drew for itself,
- * waiting for the person: `{ piece, label, before, after }` with `before` an excerpt found exactly
- * once in the piece now, or `{ image: <absolute file>, label }`. A newer proposal for the same piece
- * (or a newer picture) replaces an open one. Nothing else is written.
- */
-export function propose(request, { env = process.env, defaultsDir, now = Date.now } = {}) {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new ManageError('invalid', 'proposal needs { piece, label, before, after } or { image, label }');
-  const label = typeof request.label === 'string' ? request.label.trim() : '';
+function title(request) {
+  const label = typeof request?.label === 'string' ? request.label.trim() : '';
   if (!label || label.length > LABEL_LIMIT) throw new ManageError('invalid', `label is 1 to ${LABEL_LIMIT} characters, in the user's words`);
-  const id = randomUUID();
-  let proposal;
-  if (request.image !== undefined) {
+  return label;
+}
+
+function span(text, item) {
+  const start = text.indexOf(item.before);
+  if (start < 0) throw new ManageError('invalid', 'before is not in the piece as it is now: read it with show and copy the excerpt exactly');
+  if (text.indexOf(item.before, start + 1) !== -1) throw new ManageError('invalid', 'before appears more than once: take a longer excerpt so it is found exactly once');
+  return { start, end: start + item.before.length, item };
+}
+
+// Compute every offset before substituting anything. A replacement can itself contain
+// another item's original text, and one deletion can make room for another insertion.
+function rewrite(text, items) {
+  const spans = items.map(item => span(text, item)).sort((a, b) => a.start - b.start);
+  let end = 0;
+  let result = '';
+  for (const next of spans) {
+    if (next.start < end) throw new ManageError('invalid', 'Proposed excerpts overlap; combine them or use disjoint excerpts');
+    result += text.slice(end, next.start) + next.item.after;
+    end = next.end;
+  }
+  result += text.slice(end);
+  if (result.length > PIECE_LIMIT) throw new ManageError('invalid', `A piece holds at most ${PIECE_LIMIT} characters`);
+  return result;
+}
+
+function proposeText(request, { env, defaultsDir, now, reviewId }) {
+  const input = request.items === undefined ? [request] : request.items;
+  if (!Array.isArray(input) || !input.length) throw new ManageError('invalid', 'items needs at least one edit');
+  const incoming = input.map(item => {
+    const label = title(item);
+    const { piece, before, after } = item;
+    if (!PIECES.some(value => value.id === piece)) throw new ManageError('invalid', `piece is one of ${PIECES.map(value => value.id).join(', ')}`);
+    if (typeof before !== 'string' || !before.trim()) throw new ManageError('invalid', 'before is the exact excerpt of the piece being rewritten');
+    if (typeof after !== 'string' || before === after) throw new ManageError('invalid', 'after must be a different string');
+    return { id: randomUUID(), piece, label, before, after, status: 'open' };
+  });
+  const open = listProposals({ env }).filter(item => item.kind === 'piece' && item.status === 'open');
+  const active = reviewId && open.find(item => item.reviewId === reviewId);
+  const changed = new Map();
+  for (const [piece, edits] of Map.groupBy(incoming, item => item.piece)) {
+    const text = currentPieceText(piece, { env, defaultsDir });
+    const spans = edits.map(item => span(text, item));
+    changed.set(piece, { text, spans });
+  }
+  const keep = item => {
+    const current = changed.get(item.piece);
+    if (!current) return true;
+    let old;
+    try { old = span(current.text, item); }
+    catch (error) { if (error instanceof ManageError) return false; throw error; }
+    return !current.spans.some(next => next.start < old.end && old.start < next.end);
+  };
+  const items = [...(active?.items ?? []).filter(keep), ...incoming];
+  // Validate the entire revision before retiring any previous excerpt.
+  for (const [piece, { text }] of changed) rewrite(text, items.filter(item => item.piece === piece));
+  for (const previous of open) {
+    if (previous === active) continue;
+    const old = previous.items ?? [previous];
+    const retained = old.filter(keep);
+    if (old.length !== retained.length) saveProposal(env, retained.length
+      ? { ...previous, items: retained, label: retained[0].label }
+      : { ...previous, status: 'superseded', closedAt: now() });
+  }
+  // Unscoped legacy callers still get a flat single proposal. The runtime supplies
+  // a review ID per agent run, never from model arguments or a wall-clock window.
+  if (!reviewId && !request.items) return saveProposal(env, { ...items[0], kind: 'piece', createdAt: now() });
+  return saveProposal(env, { id: active?.id ?? randomUUID(), kind: 'piece', createdAt: active?.createdAt ?? now(),
+    status: 'open', label: items[0].label, reviewId, items });
+}
+
+export function propose(request, { env = process.env, defaultsDir, now = Date.now, reviewId } = {}) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new ManageError('invalid', 'proposal needs text edits or a picture');
+  return editProposals(env, () => {
+    if (request.image === undefined) return proposeText(request, { env, defaultsDir, now, reviewId });
+    if (request.items !== undefined || request.piece !== undefined) throw new ManageError('invalid', 'Propose a picture separately from text');
+    const label = title(request);
+    const id = randomUUID();
     if (typeof request.image !== 'string' || !path.isAbsolute(request.image)) throw new ManageError('invalid', 'image is the absolute path of the picture file');
     let bytes;
     try { bytes = readFileSync(request.image); } catch { throw new ManageError('invalid', 'The picture file cannot be read'); }
@@ -428,54 +507,65 @@ export function propose(request, { env = process.env, defaultsDir, now = Date.no
     const name = `${id}.${svg === undefined ? PICTURE_TYPES[mime] : 'svg'}`;
     mkdirSync(companionPaths(env).proposals, { recursive: true, mode: 0o700 });
     writeFileSync(path.join(companionPaths(env).proposals, name), svg ?? bytes, { mode: 0o600 });
-    proposal = { id, kind, createdAt: now(), status: 'open', label, image: name };
-  } else {
-    const { piece, before, after } = request;
-    if (typeof piece !== 'string' || !PIECES.some((item) => item.id === piece)) throw new ManageError('invalid', `piece is one of ${PIECES.map((item) => item.id).join(', ')}`);
-    if (typeof before !== 'string' || !before.trim()) throw new ManageError('invalid', 'before is the exact excerpt of the piece being rewritten');
-    if (typeof after !== 'string') throw new ManageError('invalid', 'after is the rewritten excerpt');
-    const text = currentPieceText(piece, { env, defaultsDir });
-    const found = occurrences(text, before);
-    if (found !== 1) throw new ManageError('invalid', found === 0
-      ? 'before is not in the piece as it is now: read it with show and copy the excerpt exactly'
-      : 'before appears more than once: take a longer excerpt so it is found exactly once');
-    if (text.length - before.length + after.length > PIECE_LIMIT) throw new ManageError('invalid', `A piece holds at most ${PIECE_LIMIT} characters`);
-    if (before === after) throw new ManageError('invalid', 'after is the same as before');
-    proposal = { id, kind: 'piece', createdAt: now(), status: 'open', label, piece, before, after };
-  }
-  for (const open of listProposals({ env }).filter((item) => item.status === 'open' && item.kind === proposal.kind
-    && (proposal.kind !== 'piece' || item.piece === proposal.piece)))
-    saveProposal(env, { ...open, status: 'superseded', closedAt: now() });
-  return saveProposal(env, proposal);
+    for (const open of listProposals({ env }).filter(item => item.status === 'open' && item.kind === kind))
+      saveProposal(env, { ...open, status: 'superseded', closedAt: now() });
+    return saveProposal(env, { id, kind, createdAt: now(), status: 'open', label, image: name });
+  });
 }
 
-/**
- * The person's apply: the one write a proposal leads to. A piece rewrite lands only while its excerpt
- * is still in the piece exactly once; otherwise the proposal goes stale and nothing is written.
- */
-export function applyProposal(id, { env = process.env, defaultsDir, now = Date.now } = {}) {
-  const proposal = readProposal(env, id);
-  if (proposal.status !== 'open') throw new ManageError('closed', `This proposal is ${proposal.status}`, 409);
-  if (proposal.kind === 'avatar' || proposal.kind === 'icon') {
-    const bytes = readFileSync(path.join(companionPaths(env).proposals, proposal.image));
-    if (proposal.image.endsWith('.svg')) storeIconSvg(bytes.toString('utf8'), env);
-    else storePicture(bytes, env, proposal.kind);
-  } else {
-    const text = currentPieceText(proposal.piece, { env, defaultsDir });
-    if (occurrences(text, proposal.before) !== 1) {
-      saveProposal(env, { ...proposal, status: 'stale', closedAt: now() });
-      throw new ManageError('stale', 'The piece changed since this was proposed; ask for it again', 409);
+function decline(item, reason) {
+  const note = typeof reason === 'string' ? reason.trim() : '';
+  return { ...item, status: 'declined', ...(note && { reason: note }) };
+}
+
+/** Each check belongs to the immutable ID of the exact excerpt the person saw. */
+export function decideProposal(id, decision, { env = process.env, defaultsDir, now = Date.now } = {}) {
+  return editProposals(env, () => {
+    const proposal = readProposal(env, id);
+    if (proposal.status !== 'open') throw new ManageError('closed', `This proposal is ${proposal.status}`, 409);
+    const { applyIds, declineIds, reasons, reason } = decision;
+    const all = proposal.items ?? [proposal];
+    if (!Array.isArray(applyIds) || !Array.isArray(declineIds)) throw new ManageError('invalid', 'Supply both applyIds and declineIds');
+    const ids = [...applyIds, ...declineIds];
+    const decided = new Set(ids);
+    if (ids.length !== decided.size || ids.length !== all.length || !all.every(item => decided.has(item.id)))
+      throw new ManageError('changed', 'This proposal changed. Review the updated items before deciding.', 409);
+    const apply = new Set(applyIds);
+    const closedAt = now();
+    if (proposal.kind !== 'piece') {
+      if (!apply.size) return saveProposal(env, { ...decline(proposal, reason ?? reasons?.[id]), closedAt });
+      const bytes = readFileSync(path.join(companionPaths(env).proposals, proposal.image));
+      if (proposal.image.endsWith('.svg')) storeIconSvg(bytes.toString('utf8'), env);
+      else storePicture(bytes, env, proposal.kind);
+      return saveProposal(env, { ...proposal, status: 'applied', closedAt });
     }
-    const at = text.indexOf(proposal.before);
-    writePiece(proposal.piece, text.slice(0, at) + proposal.after + text.slice(at + proposal.before.length), { defaultsDir, env });
-  }
-  return saveProposal(env, { ...proposal, status: 'applied', closedAt: now() });
+    const items = all.map(item => apply.has(item.id) ? { ...item }
+      : decline(item, reasons?.[item.id] ?? (all.length === 1 ? reason : undefined)));
+    for (const [piece, edits] of Map.groupBy(items.filter(item => apply.has(item.id)), item => item.piece)) {
+      let result;
+      try { result = rewrite(currentPieceText(piece, { env, defaultsDir }), edits); }
+      catch (error) {
+        if (!(error instanceof ManageError)) throw error;
+        for (const item of edits) item.status = 'stale';
+        continue;
+      }
+      writePiece(piece, result, { defaultsDir, env });
+      for (const item of edits) item.status = 'applied';
+    }
+    if (!proposal.items) return saveProposal(env, { ...items[0], closedAt });
+    const status = items.some(item => item.status === 'stale') ? 'stale' : apply.size ? 'applied' : 'declined';
+    return saveProposal(env, { ...proposal, items, status, closedAt });
+  });
 }
 
-/** The person passes on it: only the proposal's own record changes. */
-export function declineProposal(id, { env = process.env, now = Date.now } = {}) {
-  const proposal = readProposal(env, id);
-  if (proposal.status !== 'open') throw new ManageError('closed', `This proposal is ${proposal.status}`, 409);
-  return saveProposal(env, { ...proposal, status: 'declined', closedAt: now() });
+// Flat records use the proposal ID as the item ID. An old client cannot implicitly
+// approve newly added edits it has never seen.
+export function applyProposal(id, options) {
+  const result = decideProposal(id, { applyIds: [id], declineIds: [] }, options);
+  if (result.status === 'stale') throw new ManageError('stale', 'The piece changed since this was proposed; ask for it again', 409);
+  return result;
 }
 
+export function declineProposal(id, options = {}) {
+  return decideProposal(id, { applyIds: [], declineIds: [id], reason: options.reason }, options);
+}

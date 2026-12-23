@@ -100,12 +100,12 @@ describe("proposal cards in the room", () => {
     expect(tail.map((p) => p.id)).toEqual(["late"]);
   });
 
-  it("keeps superseded text history but not replaced pictures or cards from earlier days", () => {
+  it("hides superseded text and pictures and cards from earlier days", () => {
     const shown = shownProposals([
       card("old", 1), card("first", 50, "superseded"), card("done", 60, "applied"),
       { ...card("pic", 50, "superseded"), kind: "avatar" as const },
     ], 10);
-    expect(shown.map((p) => p.id)).toEqual(["first", "done"]);
+    expect(shown.map((p) => p.id)).toEqual(["done"]);
   });
 });
 

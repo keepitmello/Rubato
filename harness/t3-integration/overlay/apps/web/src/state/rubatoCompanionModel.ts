@@ -152,9 +152,9 @@ export interface ProposalLike {
   readonly status: "open" | "applied" | "declined" | "superseded" | "stale";
 }
 
-/** Text history stays readable; a superseded picture still leaves the stream. */
+/** Keep decisions, not obsolete revisions. */
 export function shownProposals<P extends ProposalLike>(proposals: ReadonlyArray<P>, from: number | null): P[] {
-  return proposals.filter((proposal) => (proposal.kind === "piece" || proposal.status !== "superseded") && (from === null || proposal.createdAt >= from));
+  return proposals.filter((proposal) => proposal.status !== "superseded" && (from === null || proposal.createdAt >= from));
 }
 
 /** Each card stands before the first bubble written after it; later ones close the room. */

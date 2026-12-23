@@ -108,12 +108,14 @@ function queueTelegram(env, intent) {
 }
 
 export const companions = {
-  description: 'Companion lifecycle, model, rhythm, Telegram, voice replies and call bridge. Show optionally takes companionId.',
+  description: 'Companion lifecycle, model, rhythm, Telegram, voice replies and call bridge. Show optionally takes companionId and proposals:true for its review cards.',
   operations: {
     create: 'Create and enable a companion with optional modelSelection:{instanceId,model}.',
     delete: 'Remove companionId and its app-created home. The built-in companion cannot be deleted.',
     model: 'Switch the running companionId to modelSelection:{instanceId,model,options?}; freshContext?:boolean.',
     settings: 'Set companionId, patch matching settings in show (enabled, heartbeat.quietHours, greetings.morningTime/nightTime (HH:MM), dream, call.effort, etc.).',
+    propose: 'Create a persona review for companionId, items:[{piece,label,before,after}]. Reuse reviewId to revise an open card.',
+    'decide-proposal': 'Only for the user’s explicit choice, never the companion itself. Supply companionId, proposalId, applyIds and declineIds covering the shown revision, optional reasons keyed by declined ID. Flat cards use proposalId as their sole item ID.',
     preferences: 'Set companionId, text for proactive outreach preferences.',
     capabilities: 'Set companionId, patch:{telegram?:boolean,call?:{enabled,port,host?,token?,...}}. Use distinct loopback ports; null clears token.',
     'telegram-settings': 'Set companionId, patch:{enabled?,approvalRequired?,outbound?,voice?:{voiceId?,model?,temperature?}}. Voice also applies to calls.',
@@ -125,7 +127,12 @@ export const companions = {
     'telegram-decide': 'Set companionId, waiting id, decision approve or reject, optional edited text for approval.',
     'voice-key': 'Set the Fish Audio key for companionId with key via $env/$file or null to clear.',
   },
-  async show(ctx, { companionId } = {}) {
+  async show(ctx, { companionId, proposals } = {}) {
+    if (proposals === true) {
+      if (!companionId || typeof companionId !== 'string') throw new Error('companionId is required.');
+      const result = await post(ctx, 'proposals', { companionId });
+      return { values: result.proposals.filter(card => card.status !== 'superseded').map(({ image, ...card }) => card) };
+    }
     const env = workspace(ctx);
     const profiles = listCompanions(env);
     const { companions: rows } = await post(ctx, 'companions');
@@ -157,6 +164,13 @@ export const companions = {
     const env = workspace(ctx);
     const own = companionEnv(companionId, env);
     switch (operation) {
+      case 'propose': return post(ctx, operation, { companionId, items: input.items, reviewId: input.reviewId });
+      case 'decide-proposal': {
+        const { proposalId, applyIds, declineIds, reasons, language } = input;
+        const { proposal: { image, ...proposal }, feedbackFailed } = await post(ctx, operation,
+          { companionId, proposalId, applyIds, declineIds, reasons, language });
+        return { proposal, ...(feedbackFailed && { feedbackFailed }) };
+      }
       case 'delete': {
         const { removedHome } = await post(ctx, 'delete', { companionId });
         return { companionId, removedHome };

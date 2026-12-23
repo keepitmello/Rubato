@@ -1,7 +1,5 @@
-// The changes a companion proposed in its room (proposalModel.ts), from the Mac's /rubato/companion
-// route: `proposals` lists them, `apply-proposal` writes one (the only way a proposal reaches the
-// companion's files), `decline-proposal` closes it and writes nothing. The room asks again every few
-// seconds while it is open, the way it asks for its calls.
+// A review sends the exact item IDs seen by the user. Older flat proposals keep their original routes.
+import type { ProposalDecision } from "@t3tools/shared/rubatoProposal";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { phoneLocale } from "./copy";
@@ -33,18 +31,22 @@ function merge(key: string, proposal: Proposal) {
 }
 
 async function load(environmentId: EnvironmentId, companionId: string, signal?: AbortSignal) {
+  const key = roomKey(environmentId, companionId);
+  const before = byRoom.get(key);
   const roomOpen = signal && companionId === "segno";
   const answer = await postRubato<{ waking?: boolean }>(environmentId, ROUTE, "proposals",
     { companionId, ...(roomOpen && { roomOpen: true, language: phoneLocale().startsWith("ko") ? "ko" : "en" }) }, signal ? { signal } : {});
-  if (!signal?.aborted) put(roomKey(environmentId, companionId), decodeProposals(answer));
+  if (!signal?.aborted && byRoom.get(key) === before) put(key, decodeProposals(answer));
   return answer?.waking === true;
 }
 
 /** The Mac would not apply it: the text changed since the companion proposed this. */
 export const isStaleProposal = (error: unknown) => isRubatoRequestError(error) && error.code === "stale";
 
-async function decide(environmentId: EnvironmentId, companionId: string, proposalId: string, action: "apply-proposal" | "decline-proposal") {
-  const answer = await postRubato<{ proposal?: unknown }>(environmentId, ROUTE, action, { companionId, proposalId }).catch(
+async function decide(environmentId: EnvironmentId, companionId: string, proposalId: string, action: "apply-proposal" | "decline-proposal" | "decide-proposal",
+  details: ProposalDecision | { reason?: string } = {}) {
+  const answer = await postRubato<{ proposal?: unknown; feedbackFailed?: boolean }>(environmentId, ROUTE, action,
+    { companionId, proposalId, language: phoneLocale().startsWith("ko") ? "ko" : "en", ...details }).catch(
     async (error: unknown) => {
       // Stale or already closed (on the desktop, say): the card shows what the Mac now holds.
       if (isRubatoRequestError(error) && error.status === 409) await load(environmentId, companionId).catch(() => undefined);
@@ -53,17 +55,22 @@ async function decide(environmentId: EnvironmentId, companionId: string, proposa
   );
   const proposal = decodeProposal(answer.proposal);
   if (proposal) merge(roomKey(environmentId, companionId), proposal);
-  return proposal;
+  return { proposal, feedbackFailed: answer.feedbackFailed };
 }
 
-/** Decided elsewhere first: nothing to tell the person, the card already moved on. */
+export const isRevisedProposal = (error: unknown) => isRubatoRequestError(error) && error.code === "changed";
 export const isClosedProposal = (error: unknown) => isRubatoRequestError(error) && error.code === "closed";
 
 export const proposalActions = {
   apply: (environmentId: EnvironmentId, companionId: string, proposalId: string) =>
     decide(environmentId, companionId, proposalId, "apply-proposal"),
-  decline: (environmentId: EnvironmentId, companionId: string, proposalId: string) =>
-    decide(environmentId, companionId, proposalId, "decline-proposal"),
+  decline: (environmentId: EnvironmentId, companionId: string, proposalId: string, reason = "") =>
+    decide(environmentId, companionId, proposalId, "decline-proposal", { reason }),
+  review: (environmentId: EnvironmentId, companionId: string, proposalId: string, decision: ProposalDecision, bundle: boolean) => {
+    if (bundle) return decide(environmentId, companionId, proposalId, "decide-proposal", decision);
+    return decision.applyIds.length ? decide(environmentId, companionId, proposalId, "apply-proposal")
+      : decide(environmentId, companionId, proposalId, "decline-proposal", { reason: decision.reasons[proposalId] ?? "" });
+  },
 };
 
 /** A companion's proposals while its room is open; a Mac without the action leaves the list empty. */

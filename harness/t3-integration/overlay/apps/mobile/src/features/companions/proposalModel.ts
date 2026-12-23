@@ -1,7 +1,5 @@
-// The Mac sends the original and proposed passages; both room viewers compare them in rubatoProposal.
-
-/** stale: the passage is no longer in the text as it was, so the Mac will not apply it. */
-export type ProposalStatus = "open" | "applied" | "declined" | "superseded" | "stale";
+import type { ProposalEdit, ProposalStatus } from "@t3tools/shared/rubatoProposal";
+export type { ProposalStatus } from "@t3tools/shared/rubatoProposal";
 
 export type Proposal =
   | {
@@ -11,9 +9,11 @@ export type Proposal =
       readonly status: ProposalStatus;
       /** Where it is, in the person's language (e.g. "세뇨는 이런 애야 › 말투"). */
       readonly label: string;
-      readonly piece: string | null;
-      readonly before: string;
-      readonly after: string;
+      readonly piece?: string | null;
+      readonly before?: string;
+      readonly after?: string;
+      readonly items?: readonly ProposalEdit[];
+      readonly reason?: string;
     }
   | {
       readonly kind: "avatar" | "icon";
@@ -23,6 +23,7 @@ export type Proposal =
       readonly label: string;
       /** The drawn picture, as a URL the phone can show (a data URL from the Mac). */
       readonly image: string;
+      readonly reason?: string;
     };
 
 const STATUSES: readonly ProposalStatus[] = ["open", "applied", "declined", "superseded", "stale"];
@@ -40,9 +41,20 @@ export function decodeProposal(value: unknown): Proposal | null {
   const status = item.status === undefined ? "open" : STATUSES.includes(item.status as ProposalStatus) ? (item.status as ProposalStatus) : null;
   if (status === null) return null;
   const label = typeof item.label === "string" ? item.label : "";
+  const note = typeof item.reason === "string" ? { reason: item.reason } : {};
   if (item.kind === "avatar" || item.kind === "icon") {
     const url = (item.image as { url?: unknown } | null | undefined)?.url;
-    return typeof url === "string" && url ? { kind: item.kind, id: item.id, createdAt, status, label, image: url } : null;
+    return typeof url === "string" && url ? { kind: item.kind, id: item.id, createdAt, status, label, image: url, ...note } : null;
+  }
+  if (item.kind === "piece" && item.items !== undefined) {
+    // Reject an incomplete revision rather than silently omitting choices from the decision.
+    const items = item.items;
+    if (!Array.isArray(items) || !items.length || !items.every(edit => edit && typeof edit.id === "string" && edit.id &&
+      typeof edit.piece === "string" && typeof edit.label === "string" && typeof edit.before === "string" &&
+      typeof edit.after === "string" && (edit.reason === undefined || typeof edit.reason === "string") &&
+      (status === "open" ? edit.status === "open" : status === "superseded" || ["applied", "declined", "stale"].includes(edit.status))) ||
+      new Set(items.map(edit => edit.id)).size !== items.length) return null;
+    return { kind: "piece", id: item.id, createdAt, status, label, items };
   }
   if (typeof item.before !== "string" || typeof item.after !== "string") return null;
   return {
@@ -54,6 +66,7 @@ export function decodeProposal(value: unknown): Proposal | null {
     piece: typeof item.piece === "string" ? item.piece : null,
     before: item.before,
     after: item.after,
+    ...note,
   };
 }
 

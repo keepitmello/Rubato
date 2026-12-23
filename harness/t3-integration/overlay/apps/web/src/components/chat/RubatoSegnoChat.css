@@ -917,7 +917,11 @@
 }
 [data-rubato-proposal-row] > [data-rubato-present-card] {
   margin: 0;
-  width: min(22rem, 100%);
+  width: min(370px, 100%);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 15px 16px;
 }
 section[data-rubato-proposal] {
   width: min(85%, 34rem);
@@ -934,116 +938,91 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   font-size: 0.72rem;
   color: var(--muted-foreground);
 }
-[data-rubato-proposal-tabs] {
-  display: flex;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--muted);
-  font-size: 12px;
+[data-rubato-proposal-modal] {
+  width: min(570px, 94vw);
+  height: fit-content;
+  max-height: 92dvh;
+  border-radius: 14px;
+  background: var(--background);
+  font-size: 13px;
+  line-height: 1.44;
 }
-[data-rubato-proposal-tabs] button {
-  flex: 1 0 auto;
-  padding: 4px 12px;
-  border-radius: 5px;
-  cursor: pointer;
-}
-[data-rubato-proposal-tabs] button[aria-pressed="true"] {
-  background: var(--card);
-  box-shadow: 0 0 0 0.5px var(--rb-hairline-strong);
-  font-weight: 600;
-}
-[data-rubato-proposal-diff], [data-rubato-proposal-preview] {
-  flex: 1;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 20px;
-  font-size: 14px;
-  line-height: 1.65;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-[data-rubato-proposal-diff] > * + *, [data-rubato-proposal-preview] > * + *,
-[data-rubato-proposal-context] > [data-rubato-proposal-markdown] {
-  margin-top: 14px;
-}
-[data-rubato-proposal-preview] > div {
-  max-width: 62ch;
-  margin-inline: auto;
-  padding-inline: 12px;
-}
-[data-rubato-proposal-preview] > [data-changed] {
-  box-shadow: inset 2px 0 color-mix(in oklab, var(--success) 65%, var(--card));
-}
-[data-rubato-proposal-context] > button {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-block: 4px;
-  width: 100%;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-[data-rubato-proposal-context] > button::after {
-  content: "";
-  margin-inline-start: 8px;
-  flex: 1;
-  border-top: 0.5px solid var(--rb-hairline);
-}
-[data-rubato-proposal-context] > button:hover { color: var(--foreground); }
-[data-rubato-proposal-change] {
+[data-rubato-proposal-modal] > header {
   display: grid;
-  gap: 10px;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 9px 20px;
+  min-height: 52px;
+  flex: none;
 }
-[data-rubato-proposal-change="modified"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-[data-rubato-proposal-removed] { --proposal-tint: var(--destructive); }
-[data-rubato-proposal-added] { --proposal-tint: var(--success); }
-[data-rubato-proposal-change] > section {
-  min-width: 0;
-  padding: 14px 16px 16px;
-  border-radius: var(--rb-radius-card);
-  background: color-mix(in oklab, var(--proposal-tint) 7%, var(--card));
+[data-rubato-proposal-modal] > header > :first-child { justify-self: start; }
+[data-rubato-proposal-modal] > footer { padding: 13px 20px; flex: none; }
+[data-rubato-proposal-diff] {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 15px 24px 17px;
 }
-[data-rubato-proposal-change] > section > h3 {
-  width: fit-content;
-  margin-bottom: 10px;
-  padding: 1px 6px;
-  border-radius: var(--rb-radius-tag);
-  font-size: 12px;
-  font-weight: 600;
-  background: color-mix(in oklab, var(--proposal-tint) 15%, var(--card));
-  color: color-mix(in oklab, var(--proposal-tint) 35%, var(--foreground));
+[data-rubato-proposal-diff] > section + section { margin-top: 18px; }
+[data-rubato-proposal-item] {
+  margin-inline-start: 26px;
+  padding: 9px 0 11px;
 }
-[data-rubato-proposal-markdown] :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; font-size: 1.1em; }
-[data-rubato-proposal-markdown] h1 { font-size: 1.45em; }
-[data-rubato-proposal-markdown] h2 { font-size: 1.28em; }
-[data-rubato-proposal-markdown] :is(ul, ol) { padding-inline-start: 1.45em; }
-[data-rubato-proposal-markdown] ul { list-style: disc; }
-[data-rubato-proposal-markdown] ol { list-style: decimal; }
-[data-rubato-proposal-markdown] li + li { margin-top: 0.3em; }
-[data-rubato-proposal-markdown] blockquote {
-  padding-inline-start: 12px;
-  box-shadow: inset 2px 0 var(--rb-hairline-strong);
-  color: var(--muted-foreground);
+[data-rubato-proposal-item] + [data-rubato-proposal-item] { border-top: 0.5px solid var(--rb-hairline); }
+[data-rubato-proposal-item] > label {
+  display: flex;
+  align-items: start;
+  margin-inline-start: -26px;
+  gap: 9px;
 }
-[data-rubato-proposal-markdown] p { white-space: pre-line; }
-[data-rubato-proposal-markdown] :is(code, pre) {
+[data-rubato-proposal-item] > label:has(:enabled) { cursor: pointer; }
+[data-rubato-proposal-item] input {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.35px color-mix(in oklab, var(--muted-foreground) 66%, transparent);
+  cursor: inherit;
+}
+[data-rubato-proposal-item] input:checked { background: var(--primary); box-shadow: none; }
+[data-rubato-proposal-item] input:checked::after {
+  content: "";
+  width: 10px;
+  height: 5.5px;
+  border: solid var(--primary-foreground);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+[data-rubato-proposal-change] { display: grid; gap: 3px; margin-top: 6px; }
+[data-rubato-proposal-change] > p { display: flex; align-items: baseline; gap: 8px; white-space: pre-wrap; }
+[data-rubato-proposal-removed], [data-rubato-proposal-item][data-checked="false"] [data-rubato-proposal-added] { color: var(--muted-foreground); }
+[data-rubato-proposal-item][data-checked="false"] [data-rubato-proposal-removed] { color: var(--foreground); }
+[data-rubato-proposal-change] ins, [data-rubato-proposal-item][data-checked="false"] del { text-decoration: none; }
+[data-rubato-proposal-item][data-checked="true"] :is(ins, [data-rubato-proposal-added] > :first-child) {
+  color: var(--primary);
+  font-weight: 510;
+}
+[data-rubato-proposal-reason] {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--rb-radius-control);
   background: var(--muted);
-  padding: 0.12em 0.3em;
-  border-radius: 4px;
-  font-size: 0.92em;
+  color: var(--foreground);
+  font-size: 13px;
+  min-height: 40px;
+  max-height: 100px;
+  resize: none;
+  field-sizing: content;
 }
-[data-rubato-proposal-markdown] pre { padding: 12px; white-space: pre-wrap; }
-[data-rubato-proposal-markdown] pre code { padding: 0; font-size: inherit; }
-[data-rubato-proposal-markdown] table { width: 100%; table-layout: fixed; }
-[data-rubato-proposal-markdown] :is(td, th) { padding: 4px; border: 0.5px solid var(--rb-hairline); }
-[data-rubato-proposal-markdown] hr { border-top: 0.5px solid var(--rb-hairline-strong); }
-@media (max-width: 680px) {
-  [data-rubato-proposal-modal] > header { flex-wrap: wrap; padding: 10px 14px; gap: 8px; }
-  [data-rubato-proposal-tabs] { order: 1; width: 100%; }
-  [data-rubato-proposal-change="modified"] { grid-template-columns: minmax(0, 1fr); }
-  [data-rubato-proposal-diff], [data-rubato-proposal-preview] { padding: 14px; }
+[data-rubato-proposal-reason]::placeholder { color: var(--muted-foreground); }
+[data-rubato-proposal-item] input:focus-visible, [data-rubato-proposal-reason]:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 [data-rubato-proposal-image] {
   display: block;
@@ -1061,10 +1040,6 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   gap: 0.4rem;
   margin-top: 0.6rem;
 }
-[data-rubato-proposal-stale] > span {
-  font-size: 0.78rem;
-  color: var(--muted-foreground);
-}
 [data-rubato-proposal-done] {
   display: flex;
   align-items: center;
@@ -1078,8 +1053,7 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   justify-content: flex-end;
   margin: 0;
 }
-[data-rubato-proposal-stale] > span { margin-inline-end: auto; }
-[data-rubato-proposal-modal] [data-rubato-proposal-done] { margin: 0; min-height: 30px; }
+[data-rubato-proposal-modal] [data-rubato-proposal-done] { display: block; white-space: pre-wrap; }
 
 /* ---- A new companion's onboarding chips, at the top of its room ---- */
 [data-rubato-companion-onboarding] {

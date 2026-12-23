@@ -29,7 +29,7 @@ import { originAt, userOrigin } from './origin.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceFile = path.resolve(here, '..', 't3-integration', 'src', 'companion', 'service.mjs');
 
-export const SETTINGS_ACTIONS = Object.freeze(['show', 'settlement', 'change', 'propose', 'summary', 'onboarding', 'icon']);
+export const SETTINGS_ACTIONS = Object.freeze(['show', 'settlement', 'change', 'propose', 'proposals', 'summary', 'onboarding', 'icon']);
 const PAIRING = new Set(['pair', 'unpair']);
 
 export class SettingsRefused extends Error {
@@ -223,9 +223,9 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
 }
 
 /**
- * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'summary' | 'onboarding' | 'settlement' | 'icon',
+ * The tool's one entry. `request` = { action: 'show' | 'change' | 'propose' | 'proposals' | 'summary' | 'onboarding' | 'settlement' | 'icon',
  * piece?: id (show one piece's text), change?: { companion?, telegram?, pairing?, personaReview? },
- * proposal?: { piece, label, before, after } | { image, label }, summary?: { who?, me? },
+ * proposal?: { items: Array<{ piece, label, before, after }> } | { image, label }, summary?: { who?, me? },
  * onboarding?: { set?, defer?, finish? }, settlement?: object, icon?: { strip, accent, source } }.
  * `sessionId` is the calling conversation, which must be the companion's. `retitle` renames the
  * conversation when the first meeting gives the companion its name (session link).
@@ -234,7 +234,7 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
  * person's apply is the authority for a proposal. The first meeting's facts shape the prompt, so
  * like a setting they come only from a turn the user opened.
  */
-export async function companionSettings({ sessionId, sessionsDir, request = {}, env = process.env, service, origin, retitle,
+export async function companionSettings({ sessionId, sessionsDir, reviewId, request = {}, env = process.env, service, origin, retitle,
   telegram = env.RUBATO_COMPANION_TELEGRAM === '1' || TELEGRAM_ENABLED, defaultsDir, lineIcon = { prepareLineIcon, traceLineIcon } } = {}) {
   const companionId = readState(env).sessionId;
   if (!sessionId || sessionId !== companionId) throw new SettingsRefused('not-companion', "Only a companion's own conversation has settings to change");
@@ -265,10 +265,16 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
     try { return work(); }
     catch (error) { if (error instanceof ManageError) throw new SettingsRefused(error.code === 'invalid' ? 'invalid' : error.code, error.message); throw error; }
   };
+  if (action === 'proposals') {
+    const { proposals } = await settings.handle('proposals', {});
+    return { proposals: proposals.filter(card => card.status !== 'superseded').map(({ image, ...card }) => card) };
+  }
   if (action === 'propose') {
-    const proposal = manage(() => propose(request.proposal, { env, defaultsDir: dir }));
-    return { proposal: { id: proposal.id, kind: proposal.kind, label: proposal.label, status: proposal.status },
-      shown: 'The user sees it as a card in your room with Apply. Nothing is saved until they press it; another proposal for the same piece replaces this one.' };
+    const proposal = manage(() => propose(request.proposal, { env, defaultsDir: dir, reviewId: reviewId ?? sessionId }));
+    const { id, kind, label, status, items } = proposal;
+    return { proposal: { id, kind, label, status, ...(items && { items: items.map(({ id, piece, label }) => ({ id, piece, label })) }) },
+      shown: items ? 'One review card. Only the edits the user selects and confirms will be applied.'
+        : 'One picture card. Only the user can apply it.' };
   }
   // The sidebar line icon (line-icon/), in two calls around the image model, which only the tool can
   // reach (it runs on the session's ChatGPT login): first what to draw from, then the drawn strip to

@@ -650,6 +650,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
       <RubatoProposalCard
         key={`proposal:${proposal.id}`}
         proposal={proposal}
+        name={companionChoice?.title}
         companionId={companionId}
         environmentId={environmentId}
         threadId={threadId}

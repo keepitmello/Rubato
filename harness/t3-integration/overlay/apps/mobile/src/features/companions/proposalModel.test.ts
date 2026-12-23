@@ -35,3 +35,11 @@ describe("the Mac's proposals", () => {
     ]);
   });
 });
+
+it("decodes a whole mixed review or none, never dropping individual choices", () => {
+  const a = { id: "a", piece: "soul", status: "applied", label: "A", before: "a", after: "b" };
+  const b = { ...a, id: "b", status: "declined", reason: "keep" };
+  const card = { id: "p", kind: "piece", label: "P", createdAt: 10, status: "applied", items: [a, b] };
+  expect(decodeProposals({ proposals: [card, { ...card, items: [a, a] }, { ...card, items: [a, null] },
+    { ...card, status: "open" }, { ...card, items: [] }] })).toEqual([card]);
+});

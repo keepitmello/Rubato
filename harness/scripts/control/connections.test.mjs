@@ -249,3 +249,21 @@ test('first partial call patch keeps built-in loopback endpoint and enablement',
   const { call } = await companions.change(ctx, 'capabilities', { companionId, patch: { call: { userLabel: 'test' } } });
   assert.deepEqual(call, { ...before, userLabel: 'test' });
 });
+
+test('a user-opened lead can carry an explicit review to the app route, but a wake or the companion cannot self-approve', async t => {
+  const { control } = await import('./index.mjs');
+  const ctx = fixture(t);
+  const companionId = DEFAULT_COMPANION_ID;
+  const user = { type: 'message', message: { role: 'user' } };
+  const wake = { type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'wake' } };
+  const opts = { ...ctx, env: { ...ctx.env, RUBATO_PI_ROLE: 'lead' }, sessionId: 'lead', getBranch: () => [user] };
+  const items = [{ label: 'end', piece: 'coda', before: "I am on the user's side.", after: 'Stay close.' }];
+  const { result: { proposal } } = await control({ action: 'change', domain: 'companions', operation: 'propose', input: { companionId, items } }, opts);
+  const { values } = await control({ action: 'show', domain: 'companions', input: { companionId, proposals: true } }, opts);
+  assert.deepEqual(values, [proposal]);
+  const params = { action: 'change', domain: 'companions', operation: 'decide-proposal',
+    input: { companionId, proposalId: proposal.id, applyIds: [proposal.items[0].id], declineIds: [] } };
+  await assert.rejects(control(params, { ...opts, getBranch: () => [user, wake] }), /user-opened/);
+  await assert.rejects(control(params, { ...opts, env: { ...ctx.env, RUBATO_PI_ROLE: 'companion' } }), /cannot decide/);
+  assert.equal((await control(params, opts)).result.proposal.items[0].status, 'applied');
+});

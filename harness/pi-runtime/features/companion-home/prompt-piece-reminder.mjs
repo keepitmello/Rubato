@@ -61,7 +61,7 @@ function namesPiece(event, cwd, pieces) {
   if (event?.toolName === "apply_patch" && typeof event.input?.input === "string")
     return [...event.input.input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].some((match) => resolve(match[1]));
   if (event?.toolName === "companion_settings")
-    return event.input?.action === "propose" && typeof event.input?.proposal?.piece === "string";
+    return event.input?.action === "propose" && (typeof event.input?.proposal?.piece === "string" || Array.isArray(event.input?.proposal?.items));
   return false;
 }
 

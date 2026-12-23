@@ -416,6 +416,10 @@ export function refreshLiveStatus(panel, env) {
   const after = i < 0 ? `${before}${before ? '\n\n' : ''}${block}\n` : before.slice(0, i) + block + before.slice(j + end.length);
   if (after !== before) writeFileAtomic(status, after, env);
 }
+const REVIEW_CARD = 'If you recommend edits, use companion_settings action "propose" once for the whole review, ' +
+  'with proposal.items across all pieces. Give each independently selectable change its own non-overlapping excerpt. ' +
+  'Leave application to the user in the review card.';
+
 /**
  * The review wake for a default that moved: where the new default is and where the copy came from, so
  * Segno reads both with its ordinary file tools. What changed is for Segno to find and report.
@@ -433,7 +437,7 @@ export function changedDefaultsText(pending) {
       : '') +
     `Compare them with your own ` +
     `prompt/${id}.md and tell the user briefly what changed, whether it clashes with yours, and what you ` +
-    'recommend, with the reason. Change your file only after the user says which changes to take.').join('\n\n');
+    'recommend, with the reason.').join('\n\n') + `\n\n${REVIEW_CARD}`;
 }
 
 /** The review the Settings button asks for: the four files against the defaults folder, no change needed. */
@@ -447,7 +451,7 @@ export function requestedReviewText(defaultsDir) {
     : '';
   return `The user asked you to look over who you are against Rubato's defaults, which are in ${defaultsDir}. ` +
     'Compare them with your own files in prompt/ and tell the user briefly where they differ and what you would ' +
-    'take, with the reason. Change your files only after the user says which changes to take.' + noteBlock;
+    'take, with the reason. ' + REVIEW_CARD + noteBlock;
 }
 
 /**

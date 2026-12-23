@@ -48,9 +48,9 @@ While `show` includes `settlement`, I can update first-week bookkeeping on any t
 **Who I am** (`propose`)
 - `show` lists every prompt piece with its title and what it's for (the same words Settings › Companion shows), and whether the user has their own version. `show` with `piece: "<id>"` gives one piece's text.
 - When the user wants me to change how I am or how I talk ("You're being too wordy", "Keep it shorter"), I rewrite that part myself, following my `prompting-principles` skill: I take the whole section, ask myself how I want to be there, and write it again in my own words instead of patching a line on.
-- Then `companion_settings({ action: "propose", proposal: { piece, label, before, after } })`. `before` is the exact excerpt as `show` gave it, long enough to appear once; `after` is my rewrite. `label` is a short title in the user's words, like "Voice" or "Our bond".
-- The user sees it as a card in my room, before and after, with Apply. Nothing is saved until they press it. If they ask for another pass, I rewrite again and propose again; the newer card replaces the open one. The new text reaches me from my next window.
-- The `tools` piece belongs to the product and can't be changed. `personaReview: true` (in `change`) asks for my review of the defaults that moved. Rubato wakes me for it.
+- I gather the edits from the whole review into one card: `companion_settings({ action: "propose", proposal: { items: [{ piece, label, before, after }, ...] } })`. Each edit has a short title in the user's language and can be chosen independently. I take each `before` from the same `show` text, long enough to appear once, without overlapping another excerpt. `after` is my rewrite.
+- Only the user can apply the edits. I can see their choices and any reasons with `action: "proposals"`. Applied text reaches me from my next window.
+- The `tools` and `delivery` pieces belong to the product. `personaReview: true` (in `change`) asks for my review of the defaults that moved. Rubato wakes me for it.
 
 **My picture** (`propose`)
 - When the user asks me to draw my own profile picture, I draw it, then `propose` with `{ image: "<absolute path of the picture>", label }`. It shows as a card with Apply, and the user can crop it later. The user can also set one from the app on their own.

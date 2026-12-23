@@ -1,3 +1,4 @@
+import { propose } from '../../companion/manage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -11,11 +12,11 @@ import { DEFAULT_SETTINGS, PIECES, defaultPiecePath, readPersonaReviewRequest, s
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
 
 /** `telegram` is the product switch (companion/messenger/store.mjs TELEGRAM_ENABLED); these tests keep the Telegram code covered. */
-async function setup(t, { telegram = true } = {}) {
+async function setup(t, { telegram = true, withEngine } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'rubato-companion-service-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const env = { HOME: dir, RUBATO_COMPANION_HOME: path.join(dir, 'home') };
-  const service = createCompanionService({ env, defaultsDir, telegram });
+  const service = createCompanionService({ env, defaultsDir, telegram, withEngine });
   const post = async (action, body = {}) => {
     const response = await handleCompanionRequest(service, new Request(`http://local/rubato/companion/${action}`,
       { method: 'POST', body: JSON.stringify(body) }));
@@ -549,4 +550,51 @@ test('dismiss-working-leads and restore-working-leads round-trip through thread-
 
   const bad = await post('dismiss-working-leads', { sessionIds: [] });
   assert.equal(bad.status, 400);
+});
+
+test('HTTP confirms exactly the displayed revision and sends one user follow-up for actually declined notes only', async t => {
+  const calls = [];
+  const { env, post } = await setup(t, { withEngine: (_env, run) => run({
+    list: async () => [{ companion: true, sessionId: 'S' }],
+    attach: async id => calls.push(id), command: async command => calls.push(command),
+  }) });
+  writeState({ sessionId: 'S' }, env);
+  const edit = (piece, before) => ({ piece, before, label: before, after: 'new' });
+  const { pieces } = (await post('pieces')).body;
+  const items = ['soul', 'coda'].map(id => edit(id, pieces.find(piece => piece.id === id).defaultText.slice(0, 48)));
+  items[1].label = 'end';
+  const first = (await post('propose', { reviewId: 'one', items: items.slice(0, 1) })).body.proposal;
+  const second = (await post('propose', { reviewId: 'one', items: items.slice(1) })).body.proposal;
+  assert.equal(second.id, first.id);
+  const [a, b] = second.items.map(item => item.id);
+  const decision = { proposalId: second.id, applyIds: [a], declineIds: [b], reasons: { [a]: 'hidden', [b]: '  이대로 좋아  ' }, language: 'ko' };
+  assert.equal((await post('decide-proposal', { ...decision, declineIds: [] })).status, 409);
+  assert.deepEqual(calls, []);
+  const result = await post('decide-proposal', decision);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.proposal.items.map(item => [item.status, item.reason]), [['applied', undefined], ['declined', '이대로 좋아']]);
+  assert.equal((await post('decide-proposal', decision)).status, 409);
+  assert.deepEqual(calls, ['S', { type: 'prompt', message: `이 부분은 그대로 둘게.\n• coda · ${items[1].label}: 이대로 좋아`, streamingBehavior: 'followUp' }]);
+  const legacy = propose(items[1], { env, defaultsDir });
+  const declined = await post('decline-proposal', { proposalId: legacy.id, reason: '  keep it ' });
+  assert.equal(declined.body.proposal.reason, 'keep it');
+  assert.match(calls.at(-1).message, /keep it$/);
+});
+
+test('empty or re-checked feedback never opens a connection; a failed delivery cannot undo a choice', async t => {
+  let wakes = 0;
+  const { env, post } = await setup(t, { withEngine: () => { wakes++; throw new Error('offline'); } });
+  writeState({ sessionId: 'S' }, env);
+  const item = { piece: 'coda', label: 'end', before: "I am on the user's side.", after: 'new' };
+  for (const reason of [undefined, '  \n', ' keep ']) {
+    const card = propose(item, { env, defaultsDir });
+    const answer = await post('decline-proposal', { proposalId: card.id, reason });
+    assert.equal(answer.body.proposal.status, 'declined');
+    assert.equal(answer.body.feedbackFailed, reason?.trim() ? true : undefined);
+    assert.equal(wakes, reason?.trim() ? 1 : 0);
+  }
+  const card = propose({ items: [item] }, { env, defaultsDir });
+  const id = card.items[0].id;
+  assert.equal((await post('decide-proposal', { proposalId: card.id, applyIds: [id], declineIds: [], reasons: { [id]: 'forgotten' } })).status, 200);
+  assert.equal(wakes, 1);
 });

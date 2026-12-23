@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const fake = vi.hoisted(() => ({
   apply: vi.fn(),
+  decide: vi.fn(),
   decline: vi.fn(),
   setPrompt: vi.fn(),
   focus: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("../../state/rubatoCompanion", () => ({
   acceptCompanionAvatar: fake.accept,
   rubatoCompanion: {
     applyProposal: fake.apply,
+    decideProposal: fake.decide,
     declineProposal: fake.decline,
     proposals: async () => ({ proposals: [] }),
     avatar: async () => ({ avatar: { url: "data:image/png;base64,NEW", version: 2 } }),
@@ -67,35 +69,73 @@ async function openReview(host: HTMLElement) {
   return document.querySelector<HTMLElement>("[data-rubato-proposal-modal]")!;
 }
 
-it("keeps both passages off the timeline and applies from separate panes", async () => {
+const edit = (id: string, piece: string) => ({ id, piece, status: "open" as const, label: `edit ${id}`, before: `old ${id}`, after: `new ${id}` });
+const bundle = { ...proposal, items: [edit("a", "identity"), edit("b", "soul"), edit("c", "identity")] };
+function input(area: HTMLTextAreaElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, value);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps exact passages off the timeline and applies a legacy flat card", async () => {
   const onUpdate = vi.fn();
   fake.apply.mockResolvedValue({ proposal: { ...proposal, status: "applied" } });
   const host = mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
-  expect(host.textContent).toContain(proposal.label);
-  expect(host.textContent).toContain("Modified 1");
+  expect(host.textContent).toContain("Soul 1");
   expect(host.textContent).not.toContain(proposal.before);
-  expect(host.textContent).not.toContain(proposal.after);
   const dialog = await openReview(host);
   expect(dialog.querySelector("[data-rubato-proposal-removed]")?.textContent).toContain(proposal.before);
   expect(dialog.querySelector("[data-rubato-proposal-added]")?.textContent).toContain(proposal.after);
-  expect(dialog.querySelector("del, ins")).toBeNull();
-  await act(async () => buttonNamed(dialog, "Apply").click());
+  expect(dialog.querySelector("del")?.closest('[translate="no"]')).not.toBeNull();
+  await act(async () => buttonNamed(dialog, "Apply 1").click());
   expect(fake.apply).toHaveBeenCalledWith("env", "segno", "p1");
   expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "applied" }));
 });
 
-it("Rewrite more only puts the caret in the composer; nothing is sent or saved", async () => {
-  const host = mount(
-    <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={vi.fn()} onRefresh={vi.fn()} />,
-  );
+it("renders one grouped review, resumes a draft, and sends only unchecked notes", async () => {
+  const onUpdate = vi.fn();
+  fake.decide.mockResolvedValue({ proposal: { ...bundle, status: "applied" } });
+  const host = mount(<RubatoProposalCard proposal={bundle} name="루" companionId="roo" environmentId={"env" as never}
+    threadId="room" onUpdate={onUpdate} onRefresh={vi.fn()} />);
+  expect(host.textContent).toContain("Identity 2 · Soul 1");
+  let dialog = await openReview(host);
+  expect([...dialog.querySelectorAll("h3")].map(node => node.textContent)).toEqual(["Identity", "Soul"]);
+  act(() => buttonNamed(dialog, "Deselect all").click());
+  expect(dialog.querySelectorAll("textarea")).toHaveLength(3);
+  input(dialog.querySelector("textarea")!, "  keep this  ");
+  input(dialog.querySelectorAll("textarea")[1]!, "unsent");
+  act(() => buttonNamed(dialog, "Select all").click());
+  act(() => dialog.querySelector<HTMLInputElement>("input")!.click());
+  expect(dialog.textContent).toContain("Keep 1 unchanged");
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+  expect(fake.decide).not.toHaveBeenCalled();
+  dialog = await openReview(host);
+  expect(dialog.querySelector("textarea")?.value).toBe("  keep this  ");
+  expect(dialog.querySelector("textarea")?.placeholder).toContain("루");
+  expect(dialog.querySelectorAll("input:checked")).toHaveLength(2);
+  await act(async () => buttonNamed(dialog, "Apply 2").click());
+  expect(fake.decide).toHaveBeenCalledWith("env", "roo", "p1", { applyIds: ["b", "c"], declineIds: ["a"], reasons: { a: "keep this" } });
+  expect(onUpdate).toHaveBeenCalledOnce();
+});
+
+it("requires reopening if polling replaces a checked edit during review", async () => {
+  let revise: () => void;
+  function Room() {
+    const [card, setCard] = useState(bundle);
+    revise = () => setCard({ ...bundle, items: [edit("new", "soul")] });
+    return <RubatoProposalCard proposal={card} companionId="roo" environmentId={"env" as never}
+      threadId="room" onUpdate={vi.fn()} onRefresh={vi.fn()} />;
+  }
+  const host = mount(<Room />);
   const dialog = await openReview(host);
-  await act(async () => buttonNamed(dialog, "Rewrite more").click());
-  expect(document.querySelector("[data-rubato-proposal-modal]")).toBeNull();
-  expect(fake.focus).toHaveBeenCalled();
-  expect(fake.apply).not.toHaveBeenCalled();
-  expect(fake.setPrompt).not.toHaveBeenCalled();
+  act(() => revise());
+  expect(buttonNamed(dialog, "Apply 1").disabled).toBe(true);
+  expect(dialog.textContent).toContain("Reopen to review");
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+  expect(buttonNamed(await openReview(host), "Apply 1").disabled).toBe(false);
 });
 
 it("a stale answer turns the card into a gentle ask-again that drafts the request", async () => {
@@ -105,40 +145,38 @@ it("a stale answer turns the card into a gentle ask-again that drafts the reques
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
   const dialog = await openReview(host);
-  await act(async () => buttonNamed(dialog, "Apply").click());
+  await act(async () => buttonNamed(dialog, "Apply 1").click());
   expect(onUpdate).toHaveBeenCalledWith({ ...proposal, status: "stale" });
   dispose?.();
   const stale = mount(
     <RubatoProposalCard proposal={{ ...proposal, status: "stale" }} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
   const staleDialog = await openReview(stale);
-  expect(buttonNamed(staleDialog, "Apply")).toBeUndefined();
+  expect(buttonNamed(staleDialog, "Apply 1")).toBeUndefined();
   await act(async () => buttonNamed(staleDialog, "Ask again").click());
   expect(fake.setPrompt).toHaveBeenCalledTimes(1);
   expect(fake.focus).toHaveBeenCalled();
 });
 
-it.each(["applied", "declined", "superseded"] as const)("opens %s history, folds context and previews rendered Markdown", async (status) => {
-  const same = "## Voice\n\nKeep **this**.\n\n";
-  const host = mount(
-    <RubatoProposalCard proposal={{ ...proposal, status, before: same + "old", after: same + "> *New* `rule`\n\n- list" }}
-      companionId="segno" environmentId={null} threadId="t1" onUpdate={vi.fn()} onRefresh={vi.fn()} />,
-  );
+it("shows results and the saved reason without writable controls", async () => {
+  const items = bundle.items.map((item, index) => index ? { ...item, status: "applied" as const } : { ...item, status: "declined" as const, reason: "keep this" });
+  const host = mount(<RubatoProposalCard proposal={{ ...proposal, items, status: "applied" }} companionId="roo" environmentId={null}
+    threadId="room" onUpdate={vi.fn()} onRefresh={vi.fn()} />);
+  expect(host.textContent).toContain("2 applied · 1 kept");
   const dialog = await openReview(host);
-  expect(buttonNamed(dialog, "Apply")).toBeUndefined();
-  expect(dialog.textContent).not.toContain("Voice");
-  await act(async () => buttonNamed(dialog, "Show 2 unchanged paragraphs").click());
-  expect(dialog.querySelector("[data-rubato-proposal-context] strong")?.textContent).toBe("this");
-  await act(async () => buttonNamed(dialog, "Hide unchanged paragraphs").click());
-  expect(dialog.textContent).not.toContain("Voice");
-  await act(async () => buttonNamed(dialog, "Full preview").click());
-  const preview = dialog.querySelector("[data-rubato-proposal-preview]")!;
-  expect(preview.querySelector("h2")?.textContent).toBe("Voice");
-  expect(preview.querySelector("blockquote em")?.textContent).toBe("New");
-  expect(preview.querySelector("code")?.textContent).toBe("rule");
-  expect(preview.querySelector("li")?.textContent).toBe("list");
-  expect(preview.querySelectorAll("[data-changed]")).toHaveLength(2);
-  expect(preview.textContent).not.toContain("old");
+  expect(dialog.querySelectorAll("input:enabled, textarea")).toHaveLength(0);
+  expect(dialog.textContent).toContain("keep this");
+});
+
+it.each(["avatar", "icon"] as const)("allows keeping a proposed %s with an optional reason", async kind => {
+  const picture = { ...proposal, kind, image: { url: "data:image/png;base64,AA==" } };
+  fake.decline.mockResolvedValue({ proposal: { ...picture, status: "declined" } });
+  const host = mount(<RubatoProposalCard proposal={picture} companionId="segno" environmentId={"env" as never}
+    threadId="room" onUpdate={vi.fn()} onRefresh={vi.fn()} />);
+  input(host.querySelector("textarea")!, "  not now  ");
+  await act(async () => buttonNamed(host, "Keep as is").click());
+  expect(fake.decline).toHaveBeenCalledWith("env", "segno", "p1", "not now");
+  expect(fake.apply).not.toHaveBeenCalled();
 });
 
 it("Keep as is declines, without applying the proposal", async () => {
@@ -147,8 +185,9 @@ it("Keep as is declines, without applying the proposal", async () => {
   const dialog = await openReview(mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   ));
+  act(() => buttonNamed(dialog, "Deselect all").click());
   await act(async () => buttonNamed(dialog, "Keep as is").click());
-  expect(fake.decline).toHaveBeenCalledWith("env", "segno", "p1");
+  expect(fake.decline).toHaveBeenCalledWith("env", "segno", "p1", undefined);
   expect(fake.apply).not.toHaveBeenCalled();
   expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "declined" }));
 });
@@ -160,13 +199,13 @@ it("allows retry on a transport error, but never writes again after a closed res
   const dialog = await openReview(mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={vi.fn()} onRefresh={refresh} />,
   ));
-  await act(async () => buttonNamed(dialog, "Apply").click());
+  await act(async () => buttonNamed(dialog, "Apply 1").click());
   expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Could not apply the change");
-  expect(buttonNamed(dialog, "Apply").disabled).toBe(false);
-  await act(async () => buttonNamed(dialog, "Apply").click());
+  expect(buttonNamed(dialog, "Apply 1").disabled).toBe(false);
+  await act(async () => buttonNamed(dialog, "Apply 1").click());
   expect(refresh).toHaveBeenCalledOnce();
   expect(dialog.textContent).toContain("This proposal is closed.");
-  expect(buttonNamed(dialog, "Apply")).toBeUndefined();
+  expect(buttonNamed(dialog, "Apply 1").disabled).toBe(true);
   expect(buttonNamed(dialog, "Keep as is")).toBeUndefined();
 });
 

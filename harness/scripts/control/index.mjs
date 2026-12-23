@@ -37,8 +37,12 @@ export async function control({ action, domain, operation, input = {} }, options
     if (action !== "change" || typeof operation !== "string" || !Object.hasOwn(owner.operations, operation)) {
       throw new Error(`Use show ${domain} for supported operations.`);
     }
-    if (ctx.env.RUBATO_PI_ROLE === 'companion' && (['companions', 'external-companions', 'push', 'calls'].includes(domain) ||
-        (domain === 'onboarding' && ['setup', 'enable-segno'].includes(operation)))) {
+    const deciding = domain === 'companions' && operation === 'decide-proposal';
+    const companion = ctx.env.RUBATO_PI_ROLE === 'companion';
+    if (deciding && companion) throw new Error('A companion cannot decide its own proposals. Leave the review to the user.');
+    if ((deciding && (ctx.sessionId || options.getBranch || ctx.env.RUBATO_PI_ROLE)) ||
+        (companion && (['companions', 'external-companions', 'push', 'calls'].includes(domain) ||
+        (domain === 'onboarding' && ['setup', 'enable-segno'].includes(operation))))) {
       const { stepOrigin, freshOrigin, userOrigin } = await import('../../companion/origin.mjs');
       const state = freshOrigin();
       for (const entry of options.getBranch?.() ?? []) stepOrigin(state, entry);

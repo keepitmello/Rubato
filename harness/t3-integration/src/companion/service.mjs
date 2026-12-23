@@ -49,6 +49,15 @@ async function withEngine(env, work) {
   try { await client.connect(); return await work(client); } finally { await client.close().catch(() => {}); }
 }
 
+// Only saved outcomes may generate a user message. In particular, never forward
+// a draft note that was hidden when its checkbox was selected again.
+function keptMessage(proposal, language) {
+  const rows = (proposal.items ?? [proposal]).filter(item => item.status === 'declined' && item.reason?.trim());
+  if (!rows.length) return null;
+  const title = language === 'ko' ? '이 부분은 그대로 둘게.' : 'I’m keeping these as they are:';
+  return [title, ...rows.map(item => `• ${item.piece ?? item.kind} · ${item.label.replace(/\s+/g, ' ')}: ${item.reason.trim()}`)].join('\n');
+}
+
 export class CompanionRequestError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -488,10 +497,38 @@ export function createCompanionService(options = {}) {
         return { ...((woke?.pending === 'fresh' || woke?.at !== undefined) && { waking: true }),
           proposals: manage.listProposals({ env }).map((item) => manage.proposalView(item, { env })) };
       }
+      case 'propose': {
+        // Text only: don't expose the engine's local picture file reader over HTTP.
+        const reviewId = typeof input.reviewId === 'string' && input.reviewId ? `http:${input.reviewId}` : undefined;
+        const card = await managed(() => manage.propose({ items: input.items }, { env, defaultsDir, reviewId }));
+        return { proposal: manage.proposalView(card, { env }) };
+      }
       case 'apply-proposal':
-        return { proposal: manage.proposalView(await managed(() => manage.applyProposal(input.proposalId, { env, defaultsDir })), { env }) };
       case 'decline-proposal':
-        return { proposal: manage.proposalView(await managed(() => manage.declineProposal(input.proposalId, { env })), { env }) };
+      case 'decide-proposal': {
+        const { proposalId, reason } = input;
+        const result = await managed(() => action === 'decide-proposal'
+          ? manage.decideProposal(proposalId, input, { env, defaultsDir })
+          : action === 'decline-proposal' ? manage.declineProposal(proposalId, { env, reason })
+          : manage.applyProposal(proposalId, { env, defaultsDir }));
+        const proposal = manage.proposalView(result, { env });
+        const message = keptMessage(result, input.language);
+        if (!message) return { proposal };
+        try {
+          const { sessionId } = companion.readState(env);
+          if (!sessionId) return { proposal, feedbackFailed: true };
+          await (options.withEngine ?? withEngine)(env, async client => {
+            const rooms = companionConversations(await client.list(), env.RUBATO_COMPANION_ID || 'segno');
+            if (!rooms.includes(sessionId)) throw new Error('No current companion room');
+            await client.attach(sessionId);
+            await client.command({ type: 'prompt', message, streamingBehavior: 'followUp' });
+          });
+          return { proposal };
+        } catch {
+          // The decision is already durable. Do not invite a second application.
+          return { proposal, feedbackFailed: true };
+        }
+      }
       // The two readable cards the companion keeps: who it is, and what it knows about the person.
       case 'summaries':
         return manage.cardsView(companion.readProfile(env));

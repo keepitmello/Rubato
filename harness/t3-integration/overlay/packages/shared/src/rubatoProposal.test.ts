@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { compareProposal, proposalMarkup } from "./rubatoProposal.ts";
+import { chooseAll, chooseEdit, compareProposal, inlineProposal, proposalMarkup, reviewCopy, reviewDecision, reviewGroups, reviewItems } from "./rubatoProposal.ts";
 
 describe("proposal review", () => {
   it("aligns Markdown blocks and folds consecutive matches, including repeated paragraphs", () => {
@@ -38,5 +38,31 @@ describe("proposal review", () => {
     const result = compareProposal(document("a").join("\n\n"), document("b").join("\n\n"));
     expect(result.counts.modified).toBe(800);
     expect(result.preview.map(({ block }) => block.source)).toEqual(document("b"));
+  });
+});
+
+describe("persona bundle", () => {
+  const one = { id: "a", label: "voice", status: "open", piece: "soul", before: "a🐺 a", after: "a🐶 a" } as const;
+  const items = [one, { ...one, id: "b", piece: "identity" }, { ...one, id: "c" }];
+  it("adapts flat cards and groups scattered edits in stable order", () => {
+    expect(reviewItems(one)).toEqual([one]);
+    expect(reviewGroups(items)).toEqual([{ piece: "Soul", edits: [one, items[2]] }, { piece: "Identity", edits: [items[1]] }]);
+    expect(reviewCopy("ko").summary({ ...one, items })).toBe("Soul 2건 · Identity 1건");
+    expect(inlineProposal(one)).toEqual({ prefix: "a", suffix: " a", removed: "🐺", added: "🐶" });
+    expect(inlineProposal({ before: "## x\n", after: "" }).removed).toBe("## x\n");
+  });
+  it("keeps drafts locally but drops removed, blank and re-checked notes from the wire", () => {
+    const words = reviewCopy("ko", "루");
+    const initial = chooseEdit(chooseEdit({}, "old", false, "removed"), "a", false, "  이대로  ");
+    const none = chooseAll(initial, items, false);
+    expect(words.selection(reviewDecision(items, none))).toBe("모두 원문 유지");
+    expect(words.confirm(0)).toBe("그대로 두기");
+    const some = chooseEdit(chooseEdit(none, "b", true, "ignored"), "c", false, "  ");
+    expect(reviewDecision(items, some)).toEqual({ applyIds: ["b"], declineIds: ["a", "c"], reasons: { a: "이대로" } });
+    const all = reviewDecision(items, chooseAll(some, items, true));
+    expect(all.reasons).toEqual({});
+    expect(words.selection(all)).toBe("3건 모두 선택됨");
+    expect(words.reason).toBe("루에게 남길 이유 (선택)");
+    expect(reviewCopy("ko").reason).toBe("이유 남기기 (선택)");
   });
 });

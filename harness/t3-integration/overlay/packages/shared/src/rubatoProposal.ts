@@ -108,3 +108,105 @@ export function compareProposal(before: string, after: string) {
 }
 
 export type ProposalComparison = ReturnType<typeof compareProposal>;
+
+export type ProposalStatus = "open" | "applied" | "declined" | "stale" | "superseded";
+export interface ProposalEdit {
+  readonly id: string;
+  readonly status: ProposalStatus;
+  readonly piece: string | null;
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+  readonly reason?: string;
+}
+export type ProposalDraft = Readonly<Record<string, { checked: boolean; reason: string }>>;
+export interface ProposalDecision {
+  applyIds: string[];
+  declineIds: string[];
+  reasons: Record<string, string>;
+}
+
+type Review = Pick<ProposalEdit, "id" | "status" | "label"> & Partial<ProposalEdit> & { readonly items?: readonly ProposalEdit[] };
+
+// Old flat records use the card ID as their sole item ID, including on the wire.
+export function reviewItems(card: Review): readonly ProposalEdit[] {
+  return card.items ?? [{ ...card, piece: card.piece ?? null, before: card.before ?? "", after: card.after ?? "" }];
+}
+
+export function reviewGroups(items: readonly ProposalEdit[]) {
+  const groups = new Map<string, ProposalEdit[]>();
+  for (const item of items) {
+    const piece = item.piece || "prompt";
+    const name = piece.charAt(0).toUpperCase() + piece.slice(1);
+    const group = groups.get(name) ?? [];
+    group.push(item);
+    groups.set(name, group);
+  }
+  return Array.from(groups, ([piece, edits]) => ({ piece, edits }));
+}
+
+export function chooseEdit(draft: ProposalDraft, id: string, checked: boolean, reason = draft[id]?.reason ?? ""): ProposalDraft {
+  return { ...draft, [id]: { checked, reason } };
+}
+
+export function chooseAll(draft: ProposalDraft, items: readonly ProposalEdit[], checked: boolean): ProposalDraft {
+  return Object.fromEntries(items.map(({ id }) => [id, { checked, reason: draft[id]?.reason ?? "" }]));
+}
+
+export function reviewDecision(items: readonly ProposalEdit[], draft: ProposalDraft): ProposalDecision {
+  const result: ProposalDecision = { applyIds: [], declineIds: [], reasons: {} };
+  for (const { id } of items) {
+    const choice = draft[id];
+    if (choice?.checked !== false) result.applyIds.push(id);
+    else {
+      result.declineIds.push(id);
+      if (choice.reason.trim()) result.reasons[id] = choice.reason.trim();
+    }
+  }
+  return result;
+}
+
+// Keep the exact excerpts visible, including Markdown punctuation and whitespace.
+// Split by code point so the highlight never tears a surrogate pair in half.
+export function inlineProposal({ before, after }: Pick<ProposalEdit, "before" | "after">) {
+  const a = Array.from(before);
+  const b = Array.from(after);
+  let start = 0;
+  let end = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  while (end < Math.min(a.length, b.length) - start && a.at(-end - 1) === b.at(-end - 1)) end++;
+  return { prefix: a.slice(0, start).join(""), suffix: a.slice(a.length - end).join(""),
+    removed: a.slice(start, a.length - end).join(""), added: b.slice(start, b.length - end).join("") };
+}
+
+/** Shared room copy: the same selection, consequences and result on both devices. */
+export function reviewCopy(locale: string, name?: string) {
+  const ko = locale.toLowerCase().startsWith("ko");
+  return {
+    card: ko ? "페르소나 수정 제안" : "Proposed persona changes",
+    review: ko ? "검토" : "Review", result: ko ? "결과" : "Results",
+    title: ko ? "페르소나 수정" : "Edit persona", done: ko ? "검토 결과" : "Review results",
+    select: ko ? "전체 선택" : "Select all", clear: ko ? "전체 해제" : "Deselect all",
+    reason: name?.trim() ? (ko ? `${name}에게 남길 이유 (선택)` : `Reason for ${name} (optional)`)
+      : (ko ? "이유 남기기 (선택)" : "Leave a reason (optional)"),
+    failed: ko ? "결정은 저장했지만 이유를 전달하지 못했어." : "Decision saved, but the reason could not be sent.",
+    reopen: ko ? "제안이 바뀌었어. 닫았다 다시 열어 줘." : "The proposal changed. Reopen to review it.",
+    changed: ko ? "제안이 바뀌었어. 다시 확인해 줘." : "The proposal changed. Review it again.",
+    kept: ko ? "원문 유지" : "Kept original", applied: ko ? "적용됨" : "Applied",
+    summary(card: Review) {
+      const items = reviewItems(card);
+      if (card.status === "open") return reviewGroups(items).map(({ piece, edits }) =>
+        ko ? `${piece} ${edits.length}건` : `${piece} ${edits.length}`).join(" · ");
+      const count = (status: ProposalStatus) => items.filter(item => item.status === status).length;
+      const applied = count("applied"), kept = count("declined"), stale = count("stale");
+      return [applied && (ko ? `${applied}건 적용` : `${applied} applied`), kept && (ko ? `${kept}건 유지` : `${kept} kept`),
+        stale && (ko ? `${stale}건 원문 변경됨` : `${stale} outdated`)].filter(Boolean).join(" · ");
+    },
+    selection({ applyIds, declineIds }: ProposalDecision) {
+      const n = applyIds.length, kept = declineIds.length;
+      return !n ? (ko ? "모두 원문 유지" : "Keep all originals") : !kept ? (ko ? `${n}건 모두 선택됨` : `All ${n} selected`)
+        : ko ? `${kept}건은 원문 유지` : `Keep ${kept} unchanged`;
+    },
+    confirm(n: number) { return n ? (ko ? `${n}건 적용` : `Apply ${n}`) : ko ? "그대로 두기" : "Keep as is"; },
+  };
+}

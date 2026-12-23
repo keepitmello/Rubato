@@ -26,9 +26,10 @@ like Segno. The app's own records about every companion (picture, profile and ca
 in `companion-app/<id>` beside the registry, outside every home, so a registered existing home's
 records stay as they are.
 
-A companion changes who it is by proposing (`companion_settings` action `propose`): an exact excerpt
-of one piece and its rewrite, shown to the user as a before/after card. Only the user's apply writes
-the piece; a declined or superseded proposal writes nothing.
+A companion sends one review card across pieces with `companion_settings` action `propose`
+([format](skills/companion-settings/SKILL.md)). The user chooses edits independently. Selected
+excerpts in each piece apply together against one snapshot. If a piece no longer matches, the
+others still apply. Only notes on declined edits reach the companion.
 
 Its sidebar icon is a 24×24 SVG line drawing of the top of its head, made from its picture
 (`line-icon/`): the image model redraws the third icon of `anchor-strip.png` in the Lucide stroke of

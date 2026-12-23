@@ -57,6 +57,7 @@ test('apply_patch on a piece and a python write to a piece each carry the remind
   // The same files by the file tools, and the other tools' routes.
   assert.equal(await run.call('edit', { path: path.join(root, 'prompt/user.md') }), PIECE_REMINDER);
   assert.equal(await run.call('write', { path: 'prompt/lead-roles/new-role.md' }), PIECE_REMINDER);
+  assert.equal(await run.call('companion_settings', { action: 'propose', proposal: { items: [{ piece: 'identity' }] } }), PIECE_REMINDER);
   assert.equal(await run.call('companion_settings', { action: 'propose', proposal: { piece: 'soul', label: '말투', before: 'a', after: 'b' } }), PIECE_REMINDER);
   // Not pieces.
   assert.equal(await run.call('apply_patch', { input: patch('memory/2026-11-27.md') }), undefined);
