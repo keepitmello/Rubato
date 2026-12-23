@@ -143,7 +143,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
       ...(telegram ? ["voice", "telegram", "pair"] : []),
       "설정", "하트비트", "인사", "일정", "고치기", "프사", "첫 만남", ...(telegram ? ["목소리"] : [])],
     description:
-      "Read or change your own settings, the ones in Settings › Companion: heartbeat, greetings, schedule sources" +
+      "Read or change your own settings, the ones in Settings › Companion: heartbeat (quietHours also covers greetings and document reports), greetings (morningTime/nightTime HH:MM local), schedule sources" +
       (telegram ? ", Telegram (on/off, approval hold, voice, pairing)" : "") + ", and propose changes to who you are. Open the companion-settings skill first: " +
       "it says what each one does. action \"show\" gives the current values, your two profile cards and your first meeting if it is still on " +
       "(or one prompt piece's text with piece=<id>); action \"change\" applies a settings patch, checked by the same rules as the Settings page. " +

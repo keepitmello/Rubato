@@ -278,20 +278,23 @@ export function isConversationInput(entry) {
 // Both runtimes keep the original session-link envelope on the branch. Inspect that
 // envelope, not the model's projection (or a user quoting a clock line).
 function ownTimeTurn(branch) {
-  let own = false;
+  let own = false, wakeId;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     const details = entry.type === 'custom_message' && entry.customType === 'rubato-session-message' && entry.details;
     if (isConversationInput(entry)) {
-      return own ? { userAt: entry.message?.timestamp ?? Date.parse(entry.timestamp) } : undefined;
+      return own ? { wakeId, userAt: entry.message?.timestamp ?? Date.parse(entry.timestamp) } : undefined;
     }
     if (!own && details) {
+      if (details.kind === 'wake' && (details.what === 'greeting' ||
+        (details.what === 'heartbeat' && /^DOCS_REPORT(?: |$)/.test(details.text)))) return { quietOnly: true };
       if (details.kind !== 'wake' || details.what !== 'heartbeat' ||
         !/^HEARTBEAT tick=\d+ now="[^"]+" action=own_time(?:\n|$)/.test(details.text)) return;
       own = true;
+      wakeId = entry.id;
     }
   }
-  return own ? {} : undefined;
+  return own ? { wakeId } : undefined;
 }
 
 const topicOf = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 160);
@@ -309,10 +312,15 @@ function sameTopic(a, b) {
 
 /** A claim spans async media delivery. Failed sends release it without spending the day's budget. */
 const delivering = new Set();
-export async function deliverReply({ branch = [], text, env = process.env, busyUntil, now = Date.now }, send) {
+export async function deliverReply({ branch = [], card = false, text, env = process.env, busyUntil, now = Date.now }, send) {
   const turn = ownTimeTurn(branch);
   if (!turn) return send();
   const { home, proactiveHistory } = segnoPaths(env);
+  if (turn.quietOnly) {
+    const { heartbeat = {} } = JSON.parse(homeText(path.join(home, 'settings.json'), env) || '{}');
+    if (inQuietHours(now(), { ...DEFAULT_QUIET_HOURS, ...heartbeat.quietHours })) throw new Error('Quiet hours: delivery paused.');
+    return send();
+  }
   if (delivering.has(home)) throw new Error('An Own Time reply is already on its way.');
   delivering.add(home);
   try {
@@ -322,14 +330,18 @@ export async function deliverReply({ branch = [], text, env = process.env, busyU
     const lastUser = Math.max(Number.isFinite(turn.userAt) ? turn.userAt : 0, companionActivityAt(env) ?? 0);
     const rows = recentProactive(at, env);
     const topic = topicOf(text);
-    const pause = proactivePause(rows, at, lastUser, heartbeat.dailyCap ?? DEFAULT_PROACTIVE_CAP);
+    const last = rows.at(-1);
+    const paired = card && turn.wakeId && last?.intro === turn.wakeId;
+    const pause = !paired && proactivePause(rows, at, lastUser, heartbeat.dailyCap ?? DEFAULT_PROACTIVE_CAP);
     if (heartbeat.enabled === false || pause || at < until || capabilityActive('call', { now: at, env }) ||
         inQuietHours(at, { ...DEFAULT_QUIET_HOURS, ...heartbeat.quietHours }))
       throw new Error('Own Time delivery paused. Keep the idea for the morning in notes/for-morning.md.');
-    if (topic && rows.some(row => sameTopic(row.topic, topic)))
+    if (!paired && topic && rows.some(row => sameTopic(row.topic, topic)))
       throw new Error('This topic already reached the user in the past 14 days.');
     const result = await send();
-    writeFileAtomic(proactiveHistory, JSON.stringify([...rows, { at, topic }]) + '\n', env);
+    if (paired) delete last.intro;
+    else rows.push({ at, topic, ...(!card && turn.wakeId && { intro: turn.wakeId }) });
+    writeFileAtomic(proactiveHistory, JSON.stringify(rows) + '\n', env);
     return result;
   } finally {
     delivering.delete(home);

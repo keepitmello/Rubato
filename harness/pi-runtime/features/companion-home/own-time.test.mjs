@@ -63,3 +63,23 @@ test("Pi and ACP share the original turn envelope and gate only unsolicited Own 
   await reply.execute("user", { text: "answer" });
   assert.equal(recentProactive(Date.now(), env).length, 1);
 });
+
+test('an Own Time intro allows one card only on its own wake, without spending another slot', async t => {
+  const { deliverReply } = await import('./home.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'own-pair-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, RUBATO_COMPANION_HOME: dir };
+  writeSettings({ heartbeat: { dailyCap: 1, quietHours: { enabled: false } } }, env);
+  const clock = heartbeatText({ tick: 1, at: Date.now(), action: 'own_time' });
+  const send = (id, card) => deliverReply({ branch: [wakeEntry(id, 'heartbeat', clock)], card,
+    text: 'intro', env, busyUntil: async () => 0 }, () => true);
+  await send('one', false);
+  await assert.rejects(send('two', true), /paused/);
+  await send('one', true);
+  await assert.rejects(send('one', true), /paused/);
+  assert.equal(recentProactive(Date.now(), env).length, 1);
+  writeSettings({ heartbeat: { quietHours: { enabled: true, start: '00:00', end: '23:59' } } }, env);
+  for (const wake of [wakeEntry('g', 'greeting', 'hi'), wakeEntry('d', 'heartbeat', 'DOCS_REPORT path')]) {
+    await assert.rejects(deliverReply({ env, branch: [wake], now: () => new Date(2026, 1, 1, 13).getTime() }, () => true), /Quiet hours/);
+  }
+});

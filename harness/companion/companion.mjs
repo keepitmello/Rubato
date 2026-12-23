@@ -186,7 +186,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     quietDuringWish: true,
     reflectNote: '',
   }),
-  greetings: Object.freeze({ enabled: true, morning: true, night: true }),
+  greetings: Object.freeze({ enabled: true, morning: true, night: true, morningTime: '09:07', nightTime: '00:07' }),
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
   call: Object.freeze({ effort: 'medium' }),
@@ -309,7 +309,9 @@ export function normalizeSettings(value, env = process.env) {
       reflectNote: typeof heartbeat.reflectNote === 'string' ? heartbeat.reflectNote.trim().slice(0, REFLECT_NOTE_LIMIT) : DEFAULT_SETTINGS.heartbeat.reflectNote,
     },
     greetings: Object.fromEntries(Object.entries(DEFAULT_SETTINGS.greetings).map(([key, fallback]) =>
-      [key, typeof greetings[key] === 'boolean' ? greetings[key] : fallback])),
+      [key, typeof fallback === 'string'
+        ? (typeof greetings[key] === 'string' && QUIET_HOUR_RE.test(greetings[key]) ? greetings[key] : fallback)
+        : typeof greetings[key] === 'boolean' ? greetings[key] : fallback])),
     schedule: { sources },
     location: { source: typeof location.source === 'string' && location.source.trim().length <= LOCATION_SOURCE_LIMIT
       ? location.source.trim() : DEFAULT_SETTINGS.location.source },
@@ -359,6 +361,11 @@ export function writeSettings(patch, env = process.env) {
   if (greetings !== undefined) {
     if (!greetings || typeof greetings !== 'object') throw new TypeError('greetings must be an object');
     for (const key of Object.keys(DEFAULT_SETTINGS.greetings)) {
+      if (key.endsWith('Time')) {
+        if (greetings[key] !== undefined && (typeof greetings[key] !== 'string' || !QUIET_HOUR_RE.test(greetings[key])))
+          throw new TypeError(`greetings.${key} must be HH:MM`);
+        continue;
+      }
       if (greetings[key] !== undefined && typeof greetings[key] !== 'boolean') throw new TypeError(`greetings.${key} must be true or false`);
     }
   }

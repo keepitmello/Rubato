@@ -179,25 +179,18 @@ export function greetingText(slot, defaultsDir, env = process.env) {
   catch { return slot === 'night' ? '밤 안부 시간이야. 오늘 일기를 먼저 쓰고, 그 온도로 사용자한테 톡을 보내.' : '아침 안부 시간이야. 둘러보고, 사용자한테 아침 톡을 보내.'; }
 }
 
-/** Which greeting the scheduled wake owes at `at`, if any: inside its first hour, not yet sent today. */
-function scheduledGreeting(at, greeted) {
+/** A local-day window follows its configured start. Catch-up never spills into the next date. */
+function greetingDue(at, greeted, greetings, catchUp) {
   const date = new Date(at);
   const minutes = date.getHours() * 60 + date.getMinutes();
   for (const [slot, rule] of Object.entries(GREETINGS)) {
-    const from = rule.hour * 60 + rule.minute;
-    if (minutes >= from && minutes < rule.catchUpFrom * 60 && greeted?.[slot] !== localDate(at)) return slot;
+    if (!greetings[slot] || greeted?.[slot] === localDate(at)) continue;
+    const [hour, minute] = greetings[`${slot}Time`].split(':').map(Number);
+    const start = hour * 60 + minute;
+    const boundary = (hour + 1) * 60;
+    const end = boundary + (rule.until - rule.catchUpFrom) * 60;
+    if (catchUp ? minutes >= boundary && minutes < end : minutes >= start && minutes < boundary) return slot;
   }
-  return undefined;
-}
-
-/** Which greeting an idle poll at `at` should catch up, if any (night first, as in Roo). */
-function missedGreeting(at, greeted) {
-  const hour = new Date(at).getHours();
-  for (const slot of ['night', 'morning']) {
-    const rule = GREETINGS[slot];
-    if (hour >= rule.catchUpFrom && hour < rule.until && greeted?.[slot] !== localDate(at)) return slot;
-  }
-  return undefined;
 }
 
 // ── waking up ─────────────────────────────────────────────────────────────────────────────
@@ -746,15 +739,16 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       if (current?.setAt === wish.setAt && current.wishAt === wish.wishAt && current.reason === wish.reason) clearWakeWish(env);
       return;
     }
-    const docs = docsReportLine(env, state.docsReportSeen);
+    const quiet = inQuietHours(at, heartbeat.quietHours);
+    const docs = !quiet && docsReportLine(env, state.docsReportSeen);
     if (docs) {
       await notify(sessionId, docs.line, 'heartbeat');
       saveState({ docsReportSeen: docs.runId });
       return;
     }
     const { greeted } = state;
-    const scheduled = greetings.enabled && scheduledGreeting(at, greeted);
-    const slot = scheduled || (greetings.enabled && missedGreeting(at, greeted));
+    const scheduled = !quiet && greetings.enabled && greetingDue(at, greeted, greetings, false);
+    const slot = scheduled || (!quiet && greetings.enabled && greetingDue(at, greeted, greetings, true));
     if (slot && greetings[slot] && (scheduled || at - (await lastUserAt(at) ?? 0) >= RECENT_USER_MS)) {
       const note = slot === 'morning' && morningNote(env);
       const text = greetingText(slot, defaultsDir, env);
@@ -769,7 +763,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       nextScheduleAt = at + SCHEDULE_CHECK_MS;
       if (lines.length) return;
     }
-    if (heartbeat.enabled && !(wish && heartbeat.quietDuringWish) && !inQuietHours(at, heartbeat.quietHours))
+    if (heartbeat.enabled && !(wish && heartbeat.quietDuringWish) && !quiet)
       await ownTime(sessionId, at, settings, state.heartbeat);
   }
 

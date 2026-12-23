@@ -112,7 +112,7 @@ export const companions = {
     create: 'Create and enable a companion with optional modelSelection:{instanceId,model}.',
     delete: 'Remove companionId and its app-created home. The built-in companion cannot be deleted.',
     model: 'Switch the running companionId to modelSelection:{instanceId,model,options?}; freshContext?:boolean.',
-    settings: 'Set companionId, patch matching settings in show (enabled, heartbeat, greetings, dream, call.effort, etc.).',
+    settings: 'Set companionId, patch matching settings in show (enabled, heartbeat.quietHours, greetings.morningTime/nightTime (HH:MM), dream, call.effort, etc.).',
     preferences: 'Set companionId, text for proactive outreach preferences.',
     capabilities: 'Set companionId, patch:{telegram?:boolean,call?:{enabled,port,host?,token?,...}}. Use distinct loopback ports; null clears token.',
     'telegram-settings': 'Set companionId, patch:{enabled?,approvalRequired?,outbound?,voice?:{voiceId?,model?,temperature?}}. Voice also applies to calls.',

@@ -419,7 +419,7 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         },
         async execute(_id, params, _signal, _onUpdate, ctx) {
           const session = ctx.sessionManager;
-          return deliverReply({ branch: session.getBranch(), text: params.takeaway, env, busyUntil }, () => {
+          return deliverReply({ branch: session.getBranch(), card: true, text: params.takeaway, env, busyUntil }, () => {
             const presentation = savePresentation(params, session.getSessionId(), env);
             return { content: [text(`Card delivered: ${presentation.title}`)], details: { presentation } };
           });

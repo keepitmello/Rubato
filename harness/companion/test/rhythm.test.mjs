@@ -299,7 +299,7 @@ test('greetings: the windows are Roo\'s — 00:07 / 01–04 and 09:07 / 10–14'
 
 // ── wake wish exceptions (heartbeat-tick.sh wake_wish_decision; user item 0b210d57) ──
 
-test('wake wish and docs: each wakes once even in quiet hours with Own Time off', async (t) => {
+test('quiet hours hold document reports but deliver explicit alarms', async (t) => {
   const env = sandbox(t);
   const engine = engineFor(env);
   const k = await towerFor(t, env, engine, at(21, 2), { heartbeat: { enabled: false, quietHours: { enabled: true } }, greetings: { enabled: false } });
@@ -308,12 +308,15 @@ test('wake wish and docs: each wakes once even in quiet hours with Own Time off'
   writeFileSync(report, 'A report');
   writeJson(dreamPaths(env).state, { docsReport: { report, runId: 'run-id' } });
   await k.poke(at(21, 2, 1));
-  assert.match(k.notices[0].text, /^DOCS_REPORT /);
-  assert.equal(readState(env).docsReportSeen, 'run-id');
+  assert.equal(k.notices.length, 0);
+  assert.equal(readState(env).docsReportSeen, undefined);
   assert.ok(readWakeWish(env));
   await k.poke(at(21, 2, 11));
   await k.poke(at(21, 2, 12));
-  assert.match(k.notices[1].text, /reason=wake_wish/);
+  assert.match(k.notices[0].text, /reason=wake_wish/);
+  await k.poke(at(21, 9));
+  assert.match(k.notices[1].text, /^DOCS_REPORT /);
+  assert.equal(readState(env).docsReportSeen, 'run-id');
   assert.equal(readWakeWish(env), undefined);
   assert.equal(k.notices.length, 2);
 });
@@ -1110,4 +1113,21 @@ test('a calendar event, quiet hours or a failed media delivery never spend a pro
   assert.equal(recentProactive(at(20, 15), env).length, 0);
   await send(16, () => true);
   assert.equal(recentProactive(at(20, 16), env).length, 1);
+});
+
+test('custom greeting times respect quiet hours, then deliver once even with Own Time off', async t => {
+  const env = sandbox(t);
+  assert.throws(() => writeSettings({ greetings: { nightTime: '24:01' } }, env), /HH:MM/);
+  const k = await towerFor(t, env, engineFor(env), at(21, 6), {
+    heartbeat: { enabled: false, quietHours: { enabled: true, start: '23:00', end: '07:45' } },
+    greetings: { morningTime: '07:30', nightTime: '21:15' },
+  });
+  await k.poke(at(21, 7, 30));
+  assert.equal(k.of('greeting').length, 0);
+  await k.poke(at(21, 7, 45));
+  await k.poke(at(21, 9, 7));
+  await k.poke(at(21, 21, 14));
+  assert.equal(k.of('greeting').length, 1);
+  await k.poke(at(21, 21, 15));
+  assert.equal(k.of('greeting').length, 2);
 });
