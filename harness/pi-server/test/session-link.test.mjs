@@ -1255,6 +1255,25 @@ test("a window cannot rename the companion's conversation; any other conversatio
   assert.equal(env.row(segno.id).title, 'Segno');
 });
 
+test('a user-approved profile rename updates both the protected companion session and its app thread', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-rename-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const profile = { HOME: home, RUBATO_DEFAULT_COMPANION_HOME: home, RUBATO_COMPANION_HOME: home };
+  const env = await setup(t, { profile });
+  const room = await env.make('Segno', { companion: true, titleLocked: true });
+  const { writeState } = await import('../../companion/companion.mjs');
+  writeState({ sessionId: room.id }, profile);
+  const client = await env.client();
+  await client.attach(room.id);
+  await client.command({ type: 'prompt', message: 'use the name River' });
+  await until(() => env.row(room.id)?.status === 'idle');
+  await env.api.companionSettings({ sessionId: room.id, action: 'onboarding', onboarding: { set: { name: 'River' } } });
+  await until(() => env.row(room.id)?.title === 'River', 'the session takes the name');
+  const [request] = await env.host.threadRequests.pending();
+  assert.equal(request.title, 'River');
+  assert.equal(request.action, 'rename');
+});
+
 test('a question asked mid-turn reads running in the directory, and the host names it as pending until it is answered', async (t) => {
   const env = await setup(t);
   const lead = await env.make('Lead');

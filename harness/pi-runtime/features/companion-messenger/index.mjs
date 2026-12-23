@@ -179,7 +179,7 @@ function registerSettingsTool(pi, sessionLink, telegram) {
         },
         onboarding: {
           type: "object",
-          description: "With onboarding: { set?: { name?, callsUser?, work?, relationship?, look?, speech?, closeness? }, defer?: [keys], finish?: true }.",
+          description: "Rename the built-in companion with onboarding: { set: { name } }. First meeting: { set?: { name?, callsUser?, work?, relationship?, look?, speech?, closeness? }, defer?: [keys], finish?: true }.",
         },
       },
     },

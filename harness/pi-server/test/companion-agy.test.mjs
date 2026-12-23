@@ -626,6 +626,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const agent = args[args.indexOf('--agent') + 1];
     const text = await readFile(path.join(scoped, 'config/agents', `${agent}.md`), 'utf8');
     assert.match(text, /\ninheritMcp: true\n/);
+    assert.match(text, /tool_search.*call_tool.*name.*arguments/);
     assert.match(text, ordinary ? /\ntools:\n  - read_file\ncommandExecutionPolicy:/ : /\ntools: \[\]\n/);
     assert.match(text, new RegExp(`\\nmcpServers:\\n  - name: ${server}\\n`));
     assert.doesNotMatch(text, /\nmcpServers: \[/, 'AGY silently skips agents with a string list instead of server objects');

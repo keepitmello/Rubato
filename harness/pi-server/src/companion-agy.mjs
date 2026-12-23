@@ -379,8 +379,8 @@ export async function prepareAgyAppDataSlot({
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // Keep the old identity byte-for-byte for existing ACP checkpoints.
-const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
-const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
+const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true, deferredHeader: 1 };
+const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true, deferredHeader: 1 };
 const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 const COMPANION_READ_TOOLS = Object.freeze(COMPANION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 const WIN_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
@@ -931,6 +931,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
     isSession
       ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
       : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
+        `Discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`). ` +
         `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
     '', systemPrompt, '',
   ].join('\n');

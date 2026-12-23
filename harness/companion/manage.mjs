@@ -142,6 +142,13 @@ export function changeOnboarding(change, { env = process.env, defaultsDir, now =
   const unknown = Object.keys(change).filter((key) => !['set', 'defer', 'finish'].includes(key));
   if (unknown.length) throw new ManageError('invalid', `Not part of the first meeting: ${unknown.join(', ')}`);
   const profile = readProfile(env);
+  if (!profile.onboarding && (env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID) === DEFAULT_COMPANION_ID &&
+      Object.keys(change).length === 1 && change.set && Object.keys(change.set).length === 1 && typeof change.set.name === 'string') {
+    const name = change.set.name.trim();
+    if (!name || name.length > 120 || /[\x00-\x1f]/.test(name)) throw new ManageError('invalid', 'A name is one line of 1 to 120 characters');
+    const next = writeProfile({ ...profile, facts: { ...profile.facts, name } }, env);
+    return { profile: next, onboarding: null, title: name, finished: false };
+  }
   if (!profile.onboarding) throw new ManageError('invalid', 'Only a companion made in the app has a first meeting');
   const facts = { ...profile.facts };
   let deferred = [...profile.deferred];

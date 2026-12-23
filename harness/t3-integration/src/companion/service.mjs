@@ -143,7 +143,7 @@ export function createCompanionService(options = {}) {
 
   const status = (companion) => ({
     id: env.RUBATO_COMPANION_ID || 'segno',
-    title: env.RUBATO_COMPANION_TITLE || companion.COMPANION_TITLE,
+    title: companion.readProfile?.(env)?.facts?.name || env.RUBATO_COMPANION_TITLE || companion.COMPANION_TITLE,
     settings: companion.readSettings(env),
     sessionId: companion.readState(env).sessionId ?? null,
     home: companion.companionPaths(env).home,

@@ -1401,7 +1401,11 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const { companionSettings } = await import('../../companion/settings.mjs');
       // The first meeting named the companion: its conversation and thread take the name too.
       const retitle = async (title) => {
-        await control(sessionId, (client) => client.command({ type: 'set_session_name', name: title }));
+        // An attached window may not rename a companion. Only this user-authorized
+        // profile change reaches the worker that owns the conversation.
+        const worker = need().host.getSessionWorker(sessionId);
+        if (!worker) throw fail('unavailable', 'The companion room is no longer running.');
+        await worker.request({ type: 'set_session_name', name: title });
         await need().host.threadRequests.add({ sessionId, action: 'rename', title });
       };
       try { return await companionSettings({ sessionId, sessionsDir, request: { action, piece, change, proposal, summary, onboarding, icon },

@@ -241,3 +241,11 @@ test('self switch stays queued until the tower is idle, is scoped to the right r
     assert.deepEqual(seen.pop(), { threadId: 'room', modelSelection, freshContext: false });
   }
 });
+
+test('first partial call patch keeps built-in loopback endpoint and enablement', async t => {
+  const ctx = fixture(t);
+  const companionId = DEFAULT_COMPANION_ID;
+  const before = (await companions.show(ctx, { companionId })).values[0].call;
+  const { call } = await companions.change(ctx, 'capabilities', { companionId, patch: { call: { userLabel: 'test' } } });
+  assert.deepEqual(call, { ...before, userLabel: 'test' });
+});

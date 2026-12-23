@@ -24,33 +24,34 @@ export async function engineLaunchAgentLoaded({ env = process.env } = {}) {
 }
 
 /**
- * Makes sure the scheduler runs on this Mac: the settings page's "Start scheduler", the installer
+ * Makes sure the profile scheduler runs on macOS or Windows: the settings page's "Start scheduler", the installer
  * and `rubato schedule install` all come here. Registers the engine with launchd (removing the old
  * scheduler job), makes sure the engine runs, and waits for its scheduler's heartbeat.
  * `env.RUBATO_LAUNCHCTL_BIN` substitutes launchctl (tests); without it a HOME that is not the
  * account's is refused, because launchd jobs belong to the account.
  * @returns {Promise<{ running: true, pid: number, installed: boolean }>}
  */
-export async function startScheduler({ env = process.env, timeoutMs = 45_000, platform = process.platform } = {}) {
-  if (platform !== 'darwin') {
+export async function startScheduler({ env = process.env, timeoutMs = 45_000, platform = process.platform, ensureEngine = ensureProfileEngine } = {}) {
+  if (platform !== 'darwin' && platform !== 'win32') {
     throw new ScheduleError('unsupported-platform', 'The scheduler runs inside the Rubato engine, which launchd keeps on macOS; this computer is not a Mac.');
   }
   const store = createScheduleStore({ env });
   const home = env.HOME || homedir();
-  if (!env.RUBATO_LAUNCHCTL_BIN && !env.RUBATO_ENGINE_LAUNCHD_LABEL && !isAccountHome(home)) {
+  if (platform === 'darwin' && !env.RUBATO_LAUNCHCTL_BIN && !env.RUBATO_ENGINE_LAUNCHD_LABEL && !isAccountHome(home)) {
     throw startFailed('Not starting the scheduler: this HOME is not the account home, and launchd jobs belong to the account.');
   }
   const nodePath = resolveNodeBinary(env);
   if (!nodePath) throw startFailed('Could not find Node.js 24 or newer to run the Rubato engine.');
   const agentDir = path.resolve(resolveLaunchAgentDir(env));
-  let registered;
-  try { registered = await ensureEngineLaunchAgent({ env, agentDir, nodePath }); }
+  let registered = { bootstrapped: false };
+  try { if (platform === 'darwin') registered = await ensureEngineLaunchAgent({ env, agentDir, nodePath }); }
   catch (error) {
     throw startFailed('Could not register the Rubato engine with launchd.', String(error?.stderr || error?.message || error).trim().slice(0, 500));
   }
   const before = store.schedulerStatus();
   if (before.running) return { running: true, pid: before.pid, installed: registered.bootstrapped };
-  try { await ensureProfileEngine({ descriptorPath: path.join(agentDir, 'server', 'connection.json'), env, nodeBin: nodePath }); }
+  try { await ensureEngine({ descriptorPath: path.join(agentDir, 'server', 'connection.json'), env, nodeBin: nodePath, timeoutMs,
+    ...(platform === 'win32' && { launchd: { manages: () => false } }) }); }
   catch (error) {
     throw startFailed('The Rubato engine did not start.', String(error?.message ?? error).trim().slice(-500));
   }

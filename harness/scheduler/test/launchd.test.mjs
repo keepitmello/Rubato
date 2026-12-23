@@ -56,3 +56,20 @@ test('a failing launchctl is reported, not waited out', async () => {
     assert.ok(Date.now() - started < 5000);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
+
+test('Windows recovers the profile engine and waits for scheduler readiness without launchd', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'win-schedule-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, USERPROFILE: home, RUBATO_SCHEDULE_HOME: home, RUBATO_NODE: process.execPath };
+  const store = createScheduleStore({ env });
+  let starts = 0;
+  const ensureEngine = async options => {
+    starts++;
+    assert.equal(options.launchd.manages(), false);
+    assert.equal(options.nodeBin, process.execPath);
+    writeFileSync(store.files.scheduler, JSON.stringify({ pid: process.pid }));
+  };
+  for (let i = 0; i < 2; i++) assert.deepEqual(await startScheduler({ platform: 'win32', env, ensureEngine, timeoutMs: 500 }),
+    { running: true, installed: false, pid: process.pid });
+  assert.equal(starts, 1);
+});

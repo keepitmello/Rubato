@@ -306,7 +306,7 @@ test('only the user sets Own Time, individual greetings and one plain-language p
   const heartbeat = { enabled: true, everyMinutes: 120, jitterMinutes: 5, dailyCap: 2,
     quietHours: { enabled: true, start: '22:15', end: '07:00' } };
   const preferences = '산책할 때는 새로 찾은 음악 얘기가 반가워.';
-  const request = { action: 'change', change: { companion: { heartbeat, greetings: { night: false, morning: true } },
+  const request = { action: 'change', change: { companion: { heartbeat, greetings: { night: false, morning: true, morningTime: '08:35' } },
     proactivePreferences: preferences } };
   for (const entries of [[], [wakeEntry('w', 'heartbeat', 'own time')], [noticeEntry('n', 'text')]]) {
     box.transcript(entries);
@@ -316,7 +316,7 @@ test('only the user sets Own Time, individual greetings and one plain-language p
   box.transcript([appEntry('u', '이렇게 해 줘')]);
   const { settings } = await box.call(request);
   assert.deepEqual(settings.companion.heartbeat, { ...DEFAULT_SETTINGS.heartbeat, ...heartbeat });
-  assert.deepEqual(settings.companion.greetings, { enabled: true, night: false, morning: true });
+  assert.deepEqual(settings.companion.greetings, { ...DEFAULT_SETTINGS.greetings, ...request.change.companion.greetings });
   assert.equal(readFileSync(file, 'utf8').trim(), preferences);
   assert.equal((await box.call({ action: 'show' })).settings.proactivePreferences, preferences);
   assert.ok(!readFileSync(path.join(box.env.RUBATO_COMPANION_HOME, 'settings.json'), 'utf8').includes(preferences));

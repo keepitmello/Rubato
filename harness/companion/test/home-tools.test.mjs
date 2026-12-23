@@ -149,7 +149,7 @@ test('reply records what Segno said, and sent_messages preserves historical tran
   assert.equal(tools.has(SAY_TOOL), false, 'no voice is set, so Segno does not see say');
   const reply = tools.get(REPLY_TOOL);
   assert.equal(reply.parameters.required, undefined, 'files alone are a reply too');
-  assert.deepEqual(Object.keys(reply.parameters.properties).sort(), ['files', 'text', 'to'], 'no messenger: files and optional destination, no voice');
+  assert.deepEqual(Object.keys(reply.parameters.properties).sort(), ['files', 'text', 'to', 'urgency'], 'no messenger: files and optional destination, no voice');
   assert.doesNotMatch(reply.description, /telegram/i);
   const answer = await reply.execute('c1', { text: '좋은 아침! 오늘 마감 하나 있어.' });
   assert.deepEqual(Object.keys(answer.details).sort(), ['at', 'text', 'toUser', 'via']);

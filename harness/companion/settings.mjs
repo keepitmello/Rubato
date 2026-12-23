@@ -285,7 +285,7 @@ export async function companionSettings({ sessionId, sessionsDir, request = {}, 
   if (action === 'onboarding') {
     if (!byUser) throw new SettingsRefused('not-the-user', 'The first meeting is settled with the user: this turn was not opened by their message');
     const result = manage(() => changeOnboarding(request.onboarding, { env, defaultsDir: dir }));
-    if (result.title && typeof retitle === 'function') await retitle(result.title).catch(() => {});
+    if (result.title && typeof retitle === 'function') await retitle(result.title);
     return { onboarding: result.onboarding, facts: result.profile.facts, deferred: result.profile.deferred,
       ...(result.finished ? { finished: true, next: 'Say a short word with reply, then open a fresh window with new_context: from the next window you live under your name.' } : {}) };
   }

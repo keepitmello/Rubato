@@ -68,11 +68,23 @@ export function registryPath(env = process.env) {
   return env.RUBATO_COMPANIONS_FILE || path.join(accountHome(env), '.rubato', 'companions.json');
 }
 
+export function appDataDir(env = process.env, id = env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID) {
+  return path.join(path.dirname(registryPath(env)), 'companion-app', id);
+}
+
 export function listCompanions(env = process.env) {
   // `aliases`: other names people call it by, so a lead's session_list finds its conversation by them.
   const builtin = { id: DEFAULT_COMPANION_ID, title: 'Segno', aliases: ['세뇨'],
     home: path.resolve(env.RUBATO_DEFAULT_COMPANION_HOME || env.RUBATO_COMPANION_HOME || path.join(accountHome(env), '.rubato', 'companion')),
     memoryAgent: 'segno', telegram: false, call: { enabled: true, host: '127.0.0.1', port: 18760 } };
+  try {
+    const file = path.join(appDataDir(env, DEFAULT_COMPANION_ID), 'profile.json');
+    const name = JSON.parse(readFileSync(file, 'utf8'))?.facts?.name;
+    if (typeof name === 'string' && name.trim() && name.length <= 120) {
+      if (name !== builtin.title) builtin.aliases.push(builtin.title);
+      builtin.title = name.trim();
+    }
+  } catch { /* An installation without a profile keeps the product name. */ }
   let data;
   try { data = JSON.parse(readFileSync(registryPath(env), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return [builtin]; throw error; }

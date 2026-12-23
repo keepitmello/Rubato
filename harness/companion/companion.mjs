@@ -29,7 +29,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { accountHome, companionHomeFor, DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
-import { DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
+import { appDataDir, DEFAULT_COMPANION_ID, listCompanions, registryPath, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
 
 /** The session entry that marks a conversation as the companion (pi-server session-files create). */
@@ -663,9 +663,7 @@ export function stageArtFile(env = process.env, state = 'idle') {
  * proposed (proposals/). Beside the registry, one folder per companion id, outside every home, so
  * giving a companion a face or a card never touches its records.
  */
-export function appDataDir(env = process.env) {
-  return path.join(path.dirname(registryPath(env)), 'companion-app', env.RUBATO_COMPANION_ID || DEFAULT_COMPANION_ID);
-}
+export { appDataDir };
 export const pictureDir = (env = process.env) => appDataDir(env);
 export const PICTURE_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' });
 
@@ -1045,7 +1043,7 @@ export const CODA_CLOSE = '<!-- /segno:coda -->';
 export function composeCompanionPrompt({ defaultsDir, env = process.env, readFile = (file) => readFileSync(file, 'utf8') } = {}) {
   const profile = readProfile(env);
   const pieces = readPieces({ defaultsDir, env, readFile })
-    .map((piece) => ({ id: piece.id, text: renderProfile(piece.personalText ?? piece.defaultText, profile, env) }));
+    .map((piece) => ({ id: piece.id, text: renderProfile(piece.personalText ?? piece.defaultText, profile, env, piece.id) }));
   // While a companion the app made is still being met, its first-meeting text rides after who the user is.
   if (onboardingActive(profile)) {
     const at = pieces.findIndex((piece) => piece.id === 'user') + 1;
@@ -1138,9 +1136,15 @@ export const onboardingActive = (profile) => Boolean(profile?.onboarding && !pro
 
 /**
  * Fills the new-companion pieces' slots from the profile. Only a companion the app made has slots:
- * Segno's and a registered home's texts are returned exactly as written.
+ * A built-in rename changes display identity at render time, never personal files or memory.
  */
-export function renderProfile(text, profile, env = process.env) {
+export function renderProfile(text, profile, env = process.env, piece) {
+  if ((!env.RUBATO_COMPANION_ID || env.RUBATO_COMPANION_ID === DEFAULT_COMPANION_ID) && profile.facts.name &&
+      ['preamble', 'identity', 'soul'].includes(piece) && profile.facts.name !== COMPANION_TITLE) {
+    return text.replace(/^Segno is the sign in a score.*$/m, '')
+      .replace(/^- Name: Segno, from the segno sign.*$/m, '- Name: Segno')
+      .replace(/\bSegno\b/g, () => profile.facts.name);
+  }
   if (env.RUBATO_COMPANION_MADE_IN_APP !== '1' || typeof text !== 'string') return text;
   return text.replace(/\{\{(\w+)\}\}/g, (whole, key) => (ONBOARDING_ITEMS.includes(key) ? profile.facts[key] ?? UNSET : whole));
 }

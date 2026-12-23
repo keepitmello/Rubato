@@ -73,7 +73,8 @@ function capabilities(env, id, patch) {
     if (!entry) throw new Error('Unknown companion.');
     if (patch.telegram !== undefined) entry.telegram = patch.telegram;
     if (patch.call) {
-      entry.call = { ...entry.call, ...patch.call };
+      const current = entry.call ?? listCompanions(env).find(profile => profile.id === id)?.call;
+      entry.call = { ...current, ...patch.call };
       if (entry.call.token === null) delete entry.call.token;
     }
     writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });

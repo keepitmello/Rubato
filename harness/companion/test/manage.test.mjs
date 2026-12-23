@@ -254,3 +254,26 @@ test('deleteCompanion removes app-made home, preserves hand-registered external 
 
   assert.throws(() => deleteCompanion({ id: 'segno', env }), (err) => err.code === 'forbidden');
 });
+
+test('a built-in rename follows the user-opened turn into live title, registry, wake and rendered identity', async t => {
+  const { env } = machine(t);
+  const own = companionEnv('segno', env);
+  const service = createCompanionService({ env: own, defaultsDir, telegram: false });
+  writeState({ sessionId: 'segno-room' }, own);
+  const titles = [];
+  const rename = kind => companionSettings({ sessionId: 'segno-room', env: own, service, defaultsDir, origin: { kind },
+    request: { action: 'onboarding', onboarding: { set: { name: '소리' } } }, retitle: async title => titles.push(title) });
+  await assert.rejects(rename('wake'), { code: 'not-the-user' });
+  assert.equal(listCompanions(env)[0].title, 'Segno');
+  await rename('app');
+  assert.deepEqual(titles, ['소리']);
+  assert.equal(listCompanions(env)[0].title, '소리');
+  assert.equal((await service.handle('status')).title, '소리');
+  assert.equal(companionEnv('segno', env).RUBATO_COMPANION_TITLE, '소리');
+  assert.match(wakeSeedText({ mode: 'wake', now: Date.now(), env: own, defaultsDir }), /It’s me, 소리/);
+  const prompt = composeCompanionPrompt({ env: own, defaultsDir });
+  assert.match(prompt, /Name: 소리/);
+  assert.doesNotMatch(prompt, /Name: Segno|Welcome, Segno/);
+  assert.equal(existsSync(personalPiecePath(own, 'identity')), false);
+  assert.equal(listCompanions(env)[1].title, 'Roo');
+});

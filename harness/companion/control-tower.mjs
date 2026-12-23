@@ -317,7 +317,7 @@ export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = fa
   const profile = readProfile(env);
   // A companion the app made wakes the first time with no name: its first meeting opens instead.
   if (mode !== 'compact' && onboardingActive(profile)) return firstMeetingSeed({ now, profile });
-  const name = additional ? profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? env.RUBATO_COMPANION_ID : 'Segno';
+  const name = profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? (additional ? env.RUBATO_COMPANION_ID : COMPANION_TITLE);
   let setup = '';
   if (!additional) {
     const root = env.RUBATO_HOME || path.join(accountHome(env), '.rubato');
@@ -643,7 +643,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     if (inactive()) return null;
     const { home } = companionPaths(env);
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    const created = await active.create({ cwd: home, title: env.RUBATO_COMPANION_TITLE || COMPANION_TITLE,
+    const created = await active.create({ cwd: home, title: readProfile(env).facts.name || env.RUBATO_COMPANION_TITLE || COMPANION_TITLE,
       titleLocked: true, companion: true, ...(env.RUBATO_COMPANION_ID ? { companionId: env.RUBATO_COMPANION_ID } : {}) });
     if (!created?.sessionId) throw new Error('The engine did not return the companion conversation it created');
     if (inactive()) return null;
