@@ -490,6 +490,21 @@ export function uiText(value: string): string {
   return active ? active.text(value) : value;
 }
 
+// In the review, e.g. “After” names a document pane, not the date filter in the general catalog.
+const proposalKorean: Record<string, string> = {
+  Changes: "바뀐 곳만", "Full preview": "전체 미리보기", Before: "변경 전", After: "변경 후",
+  Added: "추가", Removed: "삭제", Modified: "수정", "No changes": "변경 없음", "No text": "내용 없음",
+  "Show 1 unchanged paragraph": "변동 없는 문단 1개 보기", "Show {count} unchanged paragraphs": "변동 없는 문단 {count}개 보기",
+  "Hide unchanged paragraphs": "변동 없는 문단 접기", "Text changed": "원문 변경됨",
+  "Keep as is": "그대로 두기", "Ask again": "다시 요청하기", Apply: "적용하기",
+  "Could not save the change": "변경 사항을 저장하지 못했습니다", "This proposal is closed.": "이미 처리된 제안입니다.",
+  Opening: "머리말", Identity: "자기소개", "Work rules": "작업 원칙", Delivery: "메시지 전달", Closing: "맺음말",
+};
+
+export function proposalText(value: string): string {
+  return uiLanguage() === "ko" ? (proposalKorean[value] ?? uiText(value)) : uiText(value);
+}
+
 // T3 renders English straight from its source text, so the upstream product name there never
 // passes the catalog branding (packages/shared rubatoWording.ts `brandRubatoText`). In English the
 // page pass does only that swap; in Korean it backs the dictionary for text it has no entry for.

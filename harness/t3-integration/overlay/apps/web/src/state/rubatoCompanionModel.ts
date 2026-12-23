@@ -1,99 +1,9 @@
-// What the companion pages draw, worked out without React (intent companion-manage): the word diff
-// of a proposal card, the round crop of a new picture, the one line under a companion in the list,
+// What the companion pages draw, worked out without React (intent companion-manage):
+// the round crop of a new picture, the one line under a companion in the list,
 // the onboarding chips, where proposal cards stand among the room's bubbles, and the drafts that
 // open a companion's room. The words here are English source text the interface translates
 // (rubatoI18n); the drafts go into the composer as the person's own words, so they come in the
 // interface's language already.
-
-export interface WordDiffPart {
-  readonly kind: "same" | "removed" | "added";
-  readonly text: string;
-}
-
-/** Words and the spaces between them, each its own token, so a diff keeps the spacing as written. */
-const tokens = (text: string): string[] => text.match(/\s+|[^\s]+/gu) ?? [];
-
-/** Past this many token pairs the diff gives up on matching and shows the whole excerpt replaced. */
-const DIFF_CELLS_MAX = 4_000_000;
-
-/**
- * Before → after as words: the shared words stay plain, a run of changed words shows what went and
- * then what came. A space between two changes joins them, so "한두 줄, 길어도 서너 줄" reads as one
- * struck run instead of word, space, word.
- */
-export function wordDiff(before: string, after: string): WordDiffPart[] {
-  const a = tokens(before);
-  const b = tokens(after);
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const A = a.slice(start, endA);
-  const B = b.slice(start, endB);
-  const raw: WordDiffPart[] = a.slice(0, start).map((text) => ({ kind: "same", text }));
-  if (A.length * B.length > DIFF_CELLS_MAX) {
-    raw.push(...A.map((text) => ({ kind: "removed" as const, text })), ...B.map((text) => ({ kind: "added" as const, text })));
-  } else {
-    const width = B.length + 1;
-    const table = new Uint32Array((A.length + 1) * width);
-    const at = (i: number, j: number) => table[i * width + j] ?? 0;
-    for (let i = A.length - 1; i >= 0; i -= 1)
-      for (let j = B.length - 1; j >= 0; j -= 1)
-        table[i * width + j] = A[i] === B[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
-    let i = 0;
-    let j = 0;
-    while (i < A.length && j < B.length) {
-      if (A[i] === B[j]) {
-        raw.push({ kind: "same", text: A[i]! });
-        i += 1;
-        j += 1;
-      } else if (at(i + 1, j) >= at(i, j + 1)) raw.push({ kind: "removed", text: A[i++]! });
-      else raw.push({ kind: "added", text: B[j++]! });
-    }
-    while (i < A.length) raw.push({ kind: "removed", text: A[i++]! });
-    while (j < B.length) raw.push({ kind: "added", text: B[j++]! });
-  }
-  raw.push(...a.slice(endA).map((text) => ({ kind: "same" as const, text })));
-  // A lone space between two changed runs belongs to both sides of the change.
-  const joined: WordDiffPart[] = [];
-  for (const [index, part] of raw.entries()) {
-    const previous = raw[index - 1];
-    const next = raw[index + 1];
-    if (part.kind === "same" && /^\s+$/u.test(part.text) && previous && next && previous.kind !== "same" && next.kind !== "same") {
-      joined.push({ kind: "removed", text: part.text }, { kind: "added", text: part.text });
-    } else joined.push(part);
-  }
-  // Each changed run: everything removed, then everything added; neighbours of one kind merge.
-  const out: WordDiffPart[] = [];
-  const push = (kind: WordDiffPart["kind"], text: string) => {
-    if (text === "") return;
-    const last = out.at(-1);
-    if (last && last.kind === kind) out[out.length - 1] = { kind, text: last.text + text };
-    else out.push({ kind, text });
-  };
-  let removed = "";
-  let added = "";
-  const flush = () => {
-    push("removed", removed);
-    push("added", added);
-    removed = "";
-    added = "";
-  };
-  for (const part of joined) {
-    if (part.kind === "removed") removed += part.text;
-    else if (part.kind === "added") added += part.text;
-    else {
-      flush();
-      push("same", part.text);
-    }
-  }
-  flush();
-  return out;
-}
 
 // ── The picture ───────────────────────────────────────────────────────────────────────────────
 
@@ -236,15 +146,15 @@ export function onboardingChips(onboarding: CompanionOnboardingInput | null | un
 // ── Proposals in the room ─────────────────────────────────────────────────────────────────────
 
 export interface ProposalLike {
+  readonly kind: "piece" | "avatar" | "icon";
   readonly id: string;
   readonly createdAt: number;
   readonly status: "open" | "applied" | "declined" | "superseded" | "stale";
 }
 
-/** A replaced proposal leaves the room (the one that replaced it says the same, newer), and so do
- * proposals older than the room's first drawn message. */
+/** Text history stays readable; a superseded picture still leaves the stream. */
 export function shownProposals<P extends ProposalLike>(proposals: ReadonlyArray<P>, from: number | null): P[] {
-  return proposals.filter((proposal) => proposal.status !== "superseded" && (from === null || proposal.createdAt >= from));
+  return proposals.filter((proposal) => (proposal.kind === "piece" || proposal.status !== "superseded") && (from === null || proposal.createdAt >= from));
 }
 
 /** Each card stands before the first bubble written after it; later ones close the room. */

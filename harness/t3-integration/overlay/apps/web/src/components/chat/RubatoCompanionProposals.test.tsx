@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const fake = vi.hoisted(() => ({
   apply: vi.fn(),
+  decline: vi.fn(),
   setPrompt: vi.fn(),
   focus: vi.fn(),
   accept: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("../../state/rubatoCompanion", () => ({
   acceptCompanionAvatar: fake.accept,
   rubatoCompanion: {
     applyProposal: fake.apply,
+    declineProposal: fake.decline,
     proposals: async () => ({ proposals: [] }),
     avatar: async () => ({ avatar: { url: "data:image/png;base64,NEW", version: 2 } }),
   },
@@ -60,16 +62,26 @@ const proposal: CompanionProposal = {
 const buttonNamed = (host: HTMLElement, text: string) =>
   [...host.querySelectorAll("button")].find((button) => button.textContent?.trim() === text)!;
 
-it("shows the change as struck and added words, and Apply saves it through apply-proposal", async () => {
+async function openReview(host: HTMLElement) {
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-rubato-proposal]")!.click());
+  return document.querySelector<HTMLElement>("[data-rubato-proposal-modal]")!;
+}
+
+it("keeps both passages off the timeline and applies from separate panes", async () => {
   const onUpdate = vi.fn();
   fake.apply.mockResolvedValue({ proposal: { ...proposal, status: "applied" } });
   const host = mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
-  expect([...host.querySelectorAll("del")].map((node) => node.textContent)).toEqual(["한두", "서너"]);
-  expect([...host.querySelectorAll("ins")].map((node) => node.textContent)).toEqual(["한", "두"]);
-  expect(host.textContent).toContain("세뇨는 이런 애야 › 말투");
-  await act(async () => buttonNamed(host, "Apply").click());
+  expect(host.textContent).toContain(proposal.label);
+  expect(host.textContent).toContain("Modified 1");
+  expect(host.textContent).not.toContain(proposal.before);
+  expect(host.textContent).not.toContain(proposal.after);
+  const dialog = await openReview(host);
+  expect(dialog.querySelector("[data-rubato-proposal-removed]")?.textContent).toContain(proposal.before);
+  expect(dialog.querySelector("[data-rubato-proposal-added]")?.textContent).toContain(proposal.after);
+  expect(dialog.querySelector("del, ins")).toBeNull();
+  await act(async () => buttonNamed(dialog, "Apply").click());
   expect(fake.apply).toHaveBeenCalledWith("env", "segno", "p1");
   expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "applied" }));
 });
@@ -78,7 +90,9 @@ it("Rewrite more only puts the caret in the composer; nothing is sent or saved",
   const host = mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={vi.fn()} onRefresh={vi.fn()} />,
   );
-  await act(async () => buttonNamed(host, "Rewrite more").click());
+  const dialog = await openReview(host);
+  await act(async () => buttonNamed(dialog, "Rewrite more").click());
+  expect(document.querySelector("[data-rubato-proposal-modal]")).toBeNull();
   expect(fake.focus).toHaveBeenCalled();
   expect(fake.apply).not.toHaveBeenCalled();
   expect(fake.setPrompt).not.toHaveBeenCalled();
@@ -90,16 +104,70 @@ it("a stale answer turns the card into a gentle ask-again that drafts the reques
   const host = mount(
     <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
-  await act(async () => buttonNamed(host, "Apply").click());
+  const dialog = await openReview(host);
+  await act(async () => buttonNamed(dialog, "Apply").click());
   expect(onUpdate).toHaveBeenCalledWith({ ...proposal, status: "stale" });
   dispose?.();
   const stale = mount(
     <RubatoProposalCard proposal={{ ...proposal, status: "stale" }} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
   );
-  expect(buttonNamed(stale, "Apply")).toBeUndefined();
-  await act(async () => buttonNamed(stale, "Ask again").click());
+  const staleDialog = await openReview(stale);
+  expect(buttonNamed(staleDialog, "Apply")).toBeUndefined();
+  await act(async () => buttonNamed(staleDialog, "Ask again").click());
   expect(fake.setPrompt).toHaveBeenCalledTimes(1);
   expect(fake.focus).toHaveBeenCalled();
+});
+
+it.each(["applied", "declined", "superseded"] as const)("opens %s history, folds context and previews rendered Markdown", async (status) => {
+  const same = "## Voice\n\nKeep **this**.\n\n";
+  const host = mount(
+    <RubatoProposalCard proposal={{ ...proposal, status, before: same + "old", after: same + "> *New* `rule`\n\n- list" }}
+      companionId="segno" environmentId={null} threadId="t1" onUpdate={vi.fn()} onRefresh={vi.fn()} />,
+  );
+  const dialog = await openReview(host);
+  expect(buttonNamed(dialog, "Apply")).toBeUndefined();
+  expect(dialog.textContent).not.toContain("Voice");
+  await act(async () => buttonNamed(dialog, "Show 2 unchanged paragraphs").click());
+  expect(dialog.querySelector("[data-rubato-proposal-context] strong")?.textContent).toBe("this");
+  await act(async () => buttonNamed(dialog, "Hide unchanged paragraphs").click());
+  expect(dialog.textContent).not.toContain("Voice");
+  await act(async () => buttonNamed(dialog, "Full preview").click());
+  const preview = dialog.querySelector("[data-rubato-proposal-preview]")!;
+  expect(preview.querySelector("h2")?.textContent).toBe("Voice");
+  expect(preview.querySelector("blockquote em")?.textContent).toBe("New");
+  expect(preview.querySelector("code")?.textContent).toBe("rule");
+  expect(preview.querySelector("li")?.textContent).toBe("list");
+  expect(preview.querySelectorAll("[data-changed]")).toHaveLength(2);
+  expect(preview.textContent).not.toContain("old");
+});
+
+it("Keep as is declines, without applying the proposal", async () => {
+  const onUpdate = vi.fn();
+  fake.decline.mockResolvedValue({ proposal: { ...proposal, status: "declined" } });
+  const dialog = await openReview(mount(
+    <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={onUpdate} onRefresh={vi.fn()} />,
+  ));
+  await act(async () => buttonNamed(dialog, "Keep as is").click());
+  expect(fake.decline).toHaveBeenCalledWith("env", "segno", "p1");
+  expect(fake.apply).not.toHaveBeenCalled();
+  expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "declined" }));
+});
+
+it("allows retry on a transport error, but never writes again after a closed response", async () => {
+  const refresh = vi.fn();
+  fake.apply.mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new RubatoRequestError({ code: "closed", message: "Already decided." }));
+  const dialog = await openReview(mount(
+    <RubatoProposalCard proposal={proposal} companionId="segno" environmentId={"env" as never} threadId="t1" onUpdate={vi.fn()} onRefresh={refresh} />,
+  ));
+  await act(async () => buttonNamed(dialog, "Apply").click());
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Could not apply the change");
+  expect(buttonNamed(dialog, "Apply").disabled).toBe(false);
+  await act(async () => buttonNamed(dialog, "Apply").click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(dialog.textContent).toContain("This proposal is closed.");
+  expect(buttonNamed(dialog, "Apply")).toBeUndefined();
+  expect(buttonNamed(dialog, "Keep as is")).toBeUndefined();
 });
 
 it("an avatar proposal shows the picture, and Apply makes it the app-set picture everywhere", async () => {

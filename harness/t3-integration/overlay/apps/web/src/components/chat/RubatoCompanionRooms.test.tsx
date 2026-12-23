@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => fake.navigate,
+  useRouter: () => ({ state: { location: fake.pathname } }),
   useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) => select({ pathname: fake.pathname }),
 }));
 vi.mock("../../state/rubatoCompanion", async () => {

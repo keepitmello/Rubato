@@ -49,8 +49,10 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount());
+  // Let the same-tick room handoff expire before mounting a different test's sidebar.
+  await new Promise((resolve) => setTimeout(resolve, 0));
   host.remove();
   vi.unstubAllGlobals();
 });

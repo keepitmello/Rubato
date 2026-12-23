@@ -40,6 +40,7 @@ export const mobileCompanionOverlays = [
   `${companions}/roomRequests.ts`,
   `${companions}/OnboardingChips.tsx`,
   `${companions}/ProposalCard.tsx`,
+  `${companions}/ProposalCard.test.tsx`,
   `${companions}/CompanionProfileScreen.tsx`,
   `${companions}/RoomPicturesScreen.tsx`,
   `${companions}/AvatarCropScreen.tsx`,

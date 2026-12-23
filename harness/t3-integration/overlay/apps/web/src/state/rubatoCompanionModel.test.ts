@@ -16,55 +16,8 @@ import {
   proposalPlacement,
   shownProposals,
   sinceLine,
-  wordDiff,
   zoomCrop,
 } from "./rubatoCompanionModel";
-
-const side = (parts: ReturnType<typeof wordDiff>, kind: "removed" | "added") =>
-  parts.filter((part) => part.kind === "same" || part.kind === kind).map((part) => part.text).join("");
-
-describe("wordDiff", () => {
-  it("strikes the words that went and marks the words that came, keeping the rest plain", () => {
-    const before = "내 말은 한국어 반말이고 짧아. 보통 한두 줄, 길어도 서너 줄. 대답은 \"웅\"이고";
-    const after = "내 말은 한국어 반말이고 짧아. 보통 한 줄, 길어도 두 줄. 대답은 \"웅\"이고";
-    const parts = wordDiff(before, after);
-    expect(parts).toEqual([
-      { kind: "same", text: "내 말은 한국어 반말이고 짧아. 보통 " },
-      { kind: "removed", text: "한두" },
-      { kind: "added", text: "한" },
-      { kind: "same", text: " 줄, 길어도 " },
-      { kind: "removed", text: "서너" },
-      { kind: "added", text: "두" },
-      { kind: "same", text: " 줄. 대답은 \"웅\"이고" },
-    ]);
-    expect(side(parts, "removed")).toBe(before);
-    expect(side(parts, "added")).toBe(after);
-  });
-
-  it("joins a run of changed words over the spaces between them", () => {
-    const parts = wordDiff("keep one two three end", "keep four five end");
-    expect(parts).toEqual([
-      { kind: "same", text: "keep " },
-      { kind: "removed", text: "one two three" },
-      { kind: "added", text: "four five" },
-      { kind: "same", text: " end" },
-    ]);
-  });
-
-  it("reads back to both texts for additions, removals and line breaks", () => {
-    for (const [before, after] of [
-      ["", "brand new"],
-      ["all gone", ""],
-      ["a\nb c\n\nd", "a\nb x c\n\nd e"],
-      ["same", "same"],
-    ] as const) {
-      const parts = wordDiff(before, after);
-      expect(side(parts, "removed")).toBe(before);
-      expect(side(parts, "added")).toBe(after);
-    }
-    expect(wordDiff("same", "same")).toEqual([{ kind: "same", text: "same" }]);
-  });
-});
 
 describe("the round crop", () => {
   it("starts on the largest square: centered, or at the top of a standing figure", () => {
@@ -138,7 +91,7 @@ describe("onboarding chips", () => {
 });
 
 describe("proposal cards in the room", () => {
-  const card = (id: string, createdAt: number, status: "open" | "superseded" | "applied" = "open") => ({ id, createdAt, status });
+  const card = (id: string, createdAt: number, status: "open" | "superseded" | "applied" = "open") => ({ id, createdAt, status, kind: "piece" as const });
   it("stands each card before the first bubble after it, the rest at the end", () => {
     const bubbles = [{ id: "a", at: 10 }, { id: "b", at: 20 }];
     const { before, tail } = proposalPlacement(bubbles, [card("late", 25), card("p2", 15), card("p1", 5), card("p3", 12)]);
@@ -147,9 +100,12 @@ describe("proposal cards in the room", () => {
     expect(tail.map((p) => p.id)).toEqual(["late"]);
   });
 
-  it("leaves replaced cards and cards from before the drawn days out", () => {
-    const shown = shownProposals([card("old", 1), card("gone", 50, "superseded"), card("done", 60, "applied")], 10);
-    expect(shown.map((p) => p.id)).toEqual(["done"]);
+  it("keeps superseded text history but not replaced pictures or cards from earlier days", () => {
+    const shown = shownProposals([
+      card("old", 1), card("first", 50, "superseded"), card("done", 60, "applied"),
+      { ...card("pic", 50, "superseded"), kind: "avatar" as const },
+    ], 10);
+    expect(shown.map((p) => p.id)).toEqual(["first", "done"]);
   });
 });
 

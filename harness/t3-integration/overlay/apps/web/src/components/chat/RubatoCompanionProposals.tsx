@@ -1,18 +1,14 @@
-// What a companion proposes in its room (intent companion-manage, "change by talking"): a card with
-// the changed excerpt as a word diff (or the new picture), its own words for the change, Apply and
-// "Rewrite more". Nothing is saved before Apply; "Rewrite more" is an ordinary message, so it only puts the caret in
-// the composer, and the companion's next proposal for the same text replaces this one. A card whose
-// text moved under it (409 stale) asks for the change again instead of failing.
-//
+// Text proposals open for review. Pictures and icons keep their inline preview.
 // While a new companion is still getting to know the person, chips at the top of its room show which
 // topics are settled, which are open and which were left for later.
 import { CheckIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
-import { uiLanguage } from "../../rubatoI18n";
+import { RubatoProposalReview } from "./RubatoProposalReview";
+import { subscribeUiLanguage, uiLanguage, uiText, proposalText as t } from "../../rubatoI18n";
 import {
   acceptCompanionAvatar,
   acceptCompanionIcon,
@@ -20,7 +16,7 @@ import {
   type CompanionOnboarding,
   type CompanionProposal,
 } from "../../state/rubatoCompanion";
-import { companionDraft, onboardingChips, wordDiff } from "../../state/rubatoCompanionModel";
+import { companionDraft, onboardingChips } from "../../state/rubatoCompanionModel";
 import { isRubatoRequestError } from "../../state/rubatoHttp";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -52,29 +48,11 @@ export function useCompanionProposals(
     });
   }, [visible, environmentId, companionId, poke, revision]);
   const update = useCallback((next: CompanionProposal) => {
+    // Restart the poll so an older in-flight response cannot re-open a decided card.
+    bump((v) => v + 1);
     setProposals((current) => current.map((item) => (item.id === next.id ? next : item)));
   }, []);
   return { proposals, refresh, update, waking };
-}
-
-function Diff({ before, after }: { before: string; after: string }) {
-  return (
-    <p data-rubato-proposal-diff="" translate="no" className="whitespace-pre-wrap break-words">
-      {wordDiff(before, after).map((part, index) =>
-        part.kind === "same" ? (
-          <span key={index}>{part.text}</span>
-        ) : part.kind === "removed" ? (
-          <del key={index} data-rubato-proposal-removed="">
-            {part.text}
-          </del>
-        ) : (
-          <ins key={index} data-rubato-proposal-added="">
-            {part.text}
-          </ins>
-        ),
-      )}
-    </p>
-  );
 }
 
 export function RubatoProposalCard({
@@ -92,13 +70,18 @@ export function RubatoProposalCard({
   onUpdate: (next: CompanionProposal) => void;
   onRefresh: () => void;
 }) {
+  const language = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const [busy, setBusy] = useState(false);
-  const apply = async () => {
+  const [failure, setFailure] = useState<"apply" | "decline" | "closed" | null>(null);
+  const decide = async (apply: boolean) => {
     if (!environmentId || busy) return;
     setBusy(true);
+    setFailure(null);
     try {
-      const { proposal: next } = await rubatoCompanion.applyProposal(environmentId, companionId, proposal.id);
+      const action = apply ? rubatoCompanion.applyProposal : rubatoCompanion.declineProposal;
+      const { proposal: next } = await action(environmentId, companionId, proposal.id);
       onUpdate(next);
+      if (!apply) return;
       // An applied picture is the companion's picture now, everywhere.
       if (next.kind === "avatar") {
         const answer = await rubatoCompanion.avatar(environmentId, companionId).catch(() => null);
@@ -109,69 +92,75 @@ export function RubatoProposalCard({
       }
     } catch (cause) {
       if (isRubatoRequestError(cause) && cause.code === "stale") onUpdate({ ...proposal, status: "stale" });
-      else if (isRubatoRequestError(cause) && cause.code === "closed") onRefresh();
-      else
-        toastManager.add({
-          type: "error",
-          title: "Could not apply the change",
-          description: cause instanceof Error ? cause.message : String(cause),
-        });
+      else if (isRubatoRequestError(cause) && cause.code === "closed") {
+        setFailure("closed");
+        onRefresh();
+      } else {
+        if (proposal.kind === "piece") setFailure(apply ? "apply" : "decline");
+        else toastManager.add({ type: "error", title: uiText("Could not apply the change") });
+      }
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
   const askAgain = () => {
     if (environmentId && threadId)
       useComposerDraftStore
         .getState()
-        .setPrompt(scopeThreadRef(environmentId, ThreadId.make(threadId)), companionDraft("again", uiLanguage() === "ko" ? "ko" : "en"));
+        .setPrompt(scopeThreadRef(environmentId, ThreadId.make(threadId)), companionDraft("again", language));
     focusRoomComposer();
+  };
+  const actions = (returnToComposer: (focus: () => void) => void) => {
+    if (proposal.status === "stale") return (
+      <div data-rubato-proposal-actions="" data-rubato-proposal-stale="">
+        <span>{uiText("The text changed since this was written.")}</span>
+        <Button size="sm" variant="outline" onClick={() => returnToComposer(askAgain)}>{t("Ask again")}</Button>
+      </div>
+    );
+    if (proposal.status !== "open") return (
+      <div data-rubato-proposal-done="" role="status">
+        {proposal.status === "applied" && <CheckIcon aria-hidden="true" className="size-3.5" />}
+        <span>{uiText(proposal.status === "applied" ? "Applied" : "Not applied")}</span>
+      </div>
+    );
+    if (failure === "closed") return <div data-rubato-proposal-done="" role="status">{t("This proposal is closed.")}</div>;
+    const piece = proposal.kind === "piece";
+    const apply = <Button size={piece ? "sm" : "xs"} disabled={busy || !environmentId} onClick={() => void decide(true)}>{t("Apply")}</Button>;
+    return (
+      <div data-rubato-proposal-actions="" aria-busy={busy}>
+        {failure && (
+          <span className="w-full text-destructive" role="alert">
+            {t(failure === "apply" ? "Could not apply the change" : "Could not save the change")}
+          </span>
+        )}
+        {piece ? (
+          <Button size="sm" className="me-auto" variant="ghost" disabled={busy || !environmentId} onClick={() => void decide(false)}>
+            {t("Keep as is")}
+          </Button>
+        ) : apply}
+        <Button size={piece ? "sm" : "xs"} variant="outline" disabled={busy} onClick={() => returnToComposer(focusRoomComposer)}>
+          {uiText("Rewrite more")}
+        </Button>
+        {piece && apply}
+      </div>
+    );
   };
   return (
     <div data-rubato-segno-row="" data-side="segno" data-rubato-proposal-row="">
-      <section data-rubato-proposal="" data-kind={proposal.kind} data-status={proposal.status} aria-label="Proposed change">
-        <header data-rubato-proposal-label="" translate="no">
-          {proposal.label}
-        </header>
-        {proposal.kind === "avatar" && proposal.image ? (
-          <img data-rubato-proposal-image="" src={proposal.image.url} alt="" draggable={false} />
-        ) : null}
-        {proposal.kind === "icon" && proposal.image ? (
-          <div className="grid size-9 place-items-center rounded-md bg-muted" aria-label="Sidebar icon preview">
-            <img src={proposal.image.url} alt="" draggable={false} className="size-6 object-contain" />
-          </div>
-        ) : null}
-        {proposal.kind === "piece" && proposal.before !== undefined && proposal.after !== undefined ? (
-          <Diff before={proposal.before} after={proposal.after} />
-        ) : null}
-        {proposal.status === "open" ? (
-          <div data-rubato-proposal-actions="">
-            <Button size="xs" disabled={busy || !environmentId} onClick={() => void apply()}>
-              Apply
-            </Button>
-            <Button size="xs" variant="outline" disabled={busy} onClick={focusRoomComposer}>
-              Rewrite more
-            </Button>
-          </div>
-        ) : proposal.status === "stale" ? (
-          <div data-rubato-proposal-actions="" data-rubato-proposal-stale="">
-            <span>The text changed since this was written.</span>
-            <Button size="xs" variant="outline" onClick={askAgain}>
-              Ask again
-            </Button>
-          </div>
-        ) : (
-          <div data-rubato-proposal-done="">
-            {proposal.status === "applied" ? (
-              <>
-                <CheckIcon aria-hidden="true" className="size-3.5" />
-                <span>Applied</span>
-              </>
-            ) : (
-              <span>Not applied</span>
-            )}
-          </div>
-        )}
-      </section>
+      {proposal.kind === "piece" ? <RubatoProposalReview proposal={proposal} actions={actions} /> : (
+        <section data-rubato-proposal="" data-kind={proposal.kind} data-status={proposal.status} aria-label={uiText("Proposed change")}>
+          <header data-rubato-proposal-label="" translate="no">{proposal.label}</header>
+          {proposal.kind === "avatar" && proposal.image ? (
+            <img data-rubato-proposal-image="" src={proposal.image.url} alt="" draggable={false} />
+          ) : null}
+          {proposal.kind === "icon" && proposal.image ? (
+            <div className="grid size-9 place-items-center rounded-md bg-muted" aria-label={t("Sidebar icon preview")}>
+              <img src={proposal.image.url} alt="" draggable={false} className="size-6 object-contain" />
+            </div>
+          ) : null}
+          {actions((focus) => focus())}
+        </section>
+      )}
     </div>
   );
 }

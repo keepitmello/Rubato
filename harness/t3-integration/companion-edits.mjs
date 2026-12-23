@@ -44,6 +44,7 @@ export const companionOverlays = [
   'apps/web/src/components/chat/RubatoCompanionModelSwitchDialog.test.tsx',
   // Proposal cards and onboarding chips in the room.
   'apps/web/src/components/chat/RubatoCompanionProposals.tsx',
+  'apps/web/src/components/chat/RubatoProposalReview.tsx',
   'apps/web/src/components/chat/RubatoCompanionProposals.test.tsx',
   'apps/web/src/components/settings/RubatoCompanionSettings.test.tsx',
   'apps/web/src/components/sidebar/RubatoSegnoIcon.tsx',
@@ -80,6 +81,8 @@ export const companionOverlays = [
   // One reply, several bubbles: where the room and the phone break a reply (shared with mobile/companion-edits.mjs).
   'packages/shared/src/rubatoReplyBubbles.ts',
   'packages/shared/src/rubatoRoomPoll.ts',
+  'packages/shared/src/rubatoProposal.ts',
+  'packages/shared/src/rubatoProposal.test.ts',
   'packages/shared/src/rubatoRoomDelivery.ts',
   'packages/shared/src/rubatoRoomDelivery.test.ts',
   'packages/shared/src/rubatoReplyBubbles.test.ts',
@@ -100,7 +103,7 @@ export const companionEdits = {
   ],
   'packages/shared/package.json': [
     ['    "./delimitedPreview": {\n',
-      '    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
+      '    "./rubatoProposal": "./src/rubatoProposal.ts",\n    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
     ['    "./delimitedPreview": {\n',
       '    "./rubatoCompanionTimeline": "./src/rubatoCompanionTimeline.ts",\n    "./rubatoCompanionTimelineUi": "./src/rubatoCompanionTimelineUi.ts",\n'],
     ['    "./delimitedPreview": {\n',

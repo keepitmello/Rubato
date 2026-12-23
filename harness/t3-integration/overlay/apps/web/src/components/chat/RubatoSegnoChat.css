@@ -912,39 +912,138 @@
 }
 
 /* ---- What the companion proposes (RubatoCompanionProposals.tsx) ---- */
-/* A card in Segno's column, as wide as a long bubble: its own words for the change, the excerpt with
-   what goes struck and what comes marked, then Apply and More. */
 [data-rubato-segno-row][data-rubato-proposal-row] {
   margin-top: 0.7rem;
 }
-[data-rubato-proposal] {
+[data-rubato-proposal-row] > [data-rubato-present-card] {
+  margin: 0;
+  width: min(22rem, 100%);
+}
+section[data-rubato-proposal] {
   width: min(85%, 34rem);
   padding: 0.65rem 0.8rem 0.7rem;
-  border: 1px solid var(--border);
+  border: 0.5px solid var(--rb-hairline-strong);
   border-radius: 0.9rem;
   background: var(--card);
   color: var(--card-foreground);
   font-size: 0.875rem;
   line-height: 1.55;
 }
-[data-rubato-proposal-label] {
+section[data-rubato-proposal] > [data-rubato-proposal-label] {
   margin-bottom: 0.35rem;
   font-size: 0.72rem;
   color: var(--muted-foreground);
 }
-[data-rubato-proposal-removed] {
-  padding: 0 0.15rem;
-  border-radius: 0.2rem;
-  background: color-mix(in oklab, var(--destructive) 16%, transparent);
-  color: color-mix(in oklab, var(--destructive) 85%, var(--foreground));
-  text-decoration: line-through;
+[data-rubato-proposal-tabs] {
+  display: flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--muted);
+  font-size: 12px;
 }
-[data-rubato-proposal-added] {
-  padding: 0 0.15rem;
-  border-radius: 0.2rem;
-  background: color-mix(in oklab, var(--success, #3fb68b) 18%, transparent);
-  color: color-mix(in oklab, var(--success, #3fb68b) 70%, var(--foreground));
-  text-decoration: none;
+[data-rubato-proposal-tabs] button {
+  flex: 1 0 auto;
+  padding: 4px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+[data-rubato-proposal-tabs] button[aria-pressed="true"] {
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--rb-hairline-strong);
+  font-weight: 600;
+}
+[data-rubato-proposal-diff], [data-rubato-proposal-preview] {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+  font-size: 14px;
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+[data-rubato-proposal-diff] > * + *, [data-rubato-proposal-preview] > * + *,
+[data-rubato-proposal-context] > [data-rubato-proposal-markdown] {
+  margin-top: 14px;
+}
+[data-rubato-proposal-preview] > div {
+  max-width: 62ch;
+  margin-inline: auto;
+  padding-inline: 12px;
+}
+[data-rubato-proposal-preview] > [data-changed] {
+  box-shadow: inset 2px 0 color-mix(in oklab, var(--success) 65%, var(--card));
+}
+[data-rubato-proposal-context] > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 4px;
+  width: 100%;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+[data-rubato-proposal-context] > button::after {
+  content: "";
+  margin-inline-start: 8px;
+  flex: 1;
+  border-top: 0.5px solid var(--rb-hairline);
+}
+[data-rubato-proposal-context] > button:hover { color: var(--foreground); }
+[data-rubato-proposal-change] {
+  display: grid;
+  gap: 10px;
+}
+[data-rubato-proposal-change="modified"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-rubato-proposal-removed] { --proposal-tint: var(--destructive); }
+[data-rubato-proposal-added] { --proposal-tint: var(--success); }
+[data-rubato-proposal-change] > section {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border-radius: var(--rb-radius-card);
+  background: color-mix(in oklab, var(--proposal-tint) 7%, var(--card));
+}
+[data-rubato-proposal-change] > section > h3 {
+  width: fit-content;
+  margin-bottom: 10px;
+  padding: 1px 6px;
+  border-radius: var(--rb-radius-tag);
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--proposal-tint) 15%, var(--card));
+  color: color-mix(in oklab, var(--proposal-tint) 35%, var(--foreground));
+}
+[data-rubato-proposal-markdown] :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; font-size: 1.1em; }
+[data-rubato-proposal-markdown] h1 { font-size: 1.45em; }
+[data-rubato-proposal-markdown] h2 { font-size: 1.28em; }
+[data-rubato-proposal-markdown] :is(ul, ol) { padding-inline-start: 1.45em; }
+[data-rubato-proposal-markdown] ul { list-style: disc; }
+[data-rubato-proposal-markdown] ol { list-style: decimal; }
+[data-rubato-proposal-markdown] li + li { margin-top: 0.3em; }
+[data-rubato-proposal-markdown] blockquote {
+  padding-inline-start: 12px;
+  box-shadow: inset 2px 0 var(--rb-hairline-strong);
+  color: var(--muted-foreground);
+}
+[data-rubato-proposal-markdown] p { white-space: pre-line; }
+[data-rubato-proposal-markdown] :is(code, pre) {
+  background: var(--muted);
+  padding: 0.12em 0.3em;
+  border-radius: 4px;
+  font-size: 0.92em;
+}
+[data-rubato-proposal-markdown] pre { padding: 12px; white-space: pre-wrap; }
+[data-rubato-proposal-markdown] pre code { padding: 0; font-size: inherit; }
+[data-rubato-proposal-markdown] table { width: 100%; table-layout: fixed; }
+[data-rubato-proposal-markdown] :is(td, th) { padding: 4px; border: 0.5px solid var(--rb-hairline); }
+[data-rubato-proposal-markdown] hr { border-top: 0.5px solid var(--rb-hairline-strong); }
+@media (max-width: 680px) {
+  [data-rubato-proposal-modal] > header { flex-wrap: wrap; padding: 10px 14px; gap: 8px; }
+  [data-rubato-proposal-tabs] { order: 1; width: 100%; }
+  [data-rubato-proposal-change="modified"] { grid-template-columns: minmax(0, 1fr); }
+  [data-rubato-proposal-diff], [data-rubato-proposal-preview] { padding: 14px; }
 }
 [data-rubato-proposal-image] {
   display: block;
@@ -953,7 +1052,7 @@
   border-radius: 9999px;
   object-fit: cover;
   object-position: top;
-  border: 1px solid var(--border);
+  border: 0.5px solid var(--rb-hairline-strong);
 }
 [data-rubato-proposal-actions] {
   display: flex;
@@ -974,10 +1073,13 @@
   font-size: 0.75rem;
   color: var(--muted-foreground);
 }
-[data-rubato-proposal][data-status="declined"],
-[data-rubato-proposal][data-status="applied"] {
-  opacity: 0.8;
+[data-rubato-proposal-modal] [data-rubato-proposal-actions] {
+  width: 100%;
+  justify-content: flex-end;
+  margin: 0;
 }
+[data-rubato-proposal-stale] > span { margin-inline-end: auto; }
+[data-rubato-proposal-modal] [data-rubato-proposal-done] { margin: 0; min-height: 30px; }
 
 /* ---- A new companion's onboarding chips, at the top of its room ---- */
 [data-rubato-companion-onboarding] {

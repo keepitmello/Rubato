@@ -181,8 +181,7 @@ function messageEntry(message: RoomMessageInput) {
 }
 
 /**
- * Bubbles, call cards, change cards and time lines, oldest first. A change the companion replaced
- * with a newer one (superseded) leaves the room: the newer card stands for it.
+ * Bubbles, call cards, change cards and time lines, oldest first. Keep superseded text for review.
  */
 export function roomItems(
   messages: ReadonlyArray<RoomMessageInput>,
@@ -209,7 +208,7 @@ export function roomItems(
     ...presents.map((present) => ({ kind: "present" as const, at: present.createdAt, present })),
     ...launches.map((launch) => ({ kind: "launch" as const, at: launch.at, launch })),
     ...proposals
-      .filter((proposal) => proposal.status !== "superseded")
+      .filter((proposal) => proposal.kind === "piece" || proposal.status !== "superseded")
       .map((proposal) => ({ kind: "proposal" as const, at: proposal.createdAt, proposal })),
   ].sort((a, b) => a.at - b.at || (a.kind === b.kind ? 0 : a.kind === "message" ? -1 : b.kind === "message" ? 1 : 0));
 

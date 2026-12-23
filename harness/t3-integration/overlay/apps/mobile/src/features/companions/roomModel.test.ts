@@ -248,14 +248,14 @@ describe("change cards in the room", () => {
   const proposal = (id: string, minutes: number, status: "open" | "applied" | "declined" | "superseded" = "open") => ({
     kind: "piece" as const, id, createdAt: Date.parse(at(minutes)), status, label: "말투", piece: "soul", before: "a", after: "b",
   });
-  it("puts a card where it was proposed, and leaves out one a newer card replaced", () => {
+  it("puts a card where it was proposed, including replaced text for review", () => {
     const items = roomItems(
       [message("a", "user", "더 짧게 해줘", 0), message("b", "assistant", "이렇게 고치면 어때?", 1), message("c", "assistant", "적용하면 바뀌어", 2)],
       [],
       Date.now(),
       [proposal("old", 1, "superseded"), proposal("new", 1)],
     );
-    expect(items.filter((item) => item.kind !== "separator").map((item) => item.id)).toEqual(["a", "b", "proposal:new", "c"]);
+    expect(items.filter((item) => item.kind !== "separator").map((item) => item.id)).toEqual(["a", "b", "proposal:old", "proposal:new", "c"]);
     const after = items.find((item) => item.id === "c");
     expect(after).toMatchObject({ kind: "bubble", groupStart: true });
   });

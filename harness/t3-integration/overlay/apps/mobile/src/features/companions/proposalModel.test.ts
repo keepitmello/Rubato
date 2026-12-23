@@ -1,38 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactDiff, decodeProposals, wordDiff } from "./proposalModel";
-
-describe("a change card's diff", () => {
-  it("marks only the words that changed, keeping the spacing as written", () => {
-    const before = "내 말은 한국어 반말이고 짧아. 보통 한두 줄, 길어도 서너 줄.";
-    const after = "내 말은 한국어 반말이고 짧아. 보통 한 줄, 길어도 두 줄.";
-    const diff = wordDiff(before, after);
-    expect(diff).toEqual([
-      { kind: "same", text: "내 말은 한국어 반말이고 짧아. 보통 " },
-      { kind: "del", text: "한두" },
-      { kind: "ins", text: "한" },
-      { kind: "same", text: " 줄, 길어도 " },
-      { kind: "del", text: "서너" },
-      { kind: "ins", text: "두" },
-      { kind: "same", text: " 줄." },
-    ]);
-    expect(diff.filter((part) => part.kind !== "ins").map((part) => part.text).join("")).toBe(before);
-    expect(diff.filter((part) => part.kind !== "del").map((part) => part.text).join("")).toBe(after);
-  });
-
-  it("shows added and removed passages whole", () => {
-    expect(wordDiff("", "새 줄")).toEqual([{ kind: "ins", text: "새 줄" }]);
-    expect(wordDiff("지울 줄", "")).toEqual([{ kind: "del", text: "지울 줄" }]);
-    expect(wordDiff("같아", "같아")).toEqual([{ kind: "same", text: "같아" }]);
-  });
-
-  it("shortens long unchanged runs around the change", () => {
-    const long = "가".repeat(200);
-    const compact = compactDiff(wordDiff(`${long} 끝`, `${long} 시작`), 10);
-    expect(compact[0]).toEqual({ kind: "same", text: `…${"가".repeat(9)} ` });
-    expect(compact.slice(1)).toEqual([{ kind: "del", text: "끝" }, { kind: "ins", text: "시작" }]);
-  });
-});
+import { decodeProposals } from "./proposalModel";
 
 describe("the Mac's proposals", () => {
   it("reads piece and picture proposals and drops what is not one", () => {
