@@ -61,9 +61,9 @@ describe("dictionary lookup", () => {
     const lookup = createUiTranslator(korean);
     expect(lookup.lookup("Memory · 1 improvement proposal")).toBe("메모리 · 개선 제안 1건");
     expect(lookup.lookup("Memory · 2 improvement proposals")).toBe("메모리 · 개선 제안 2건");
-    expect(lookup.lookup("Reject proposal")).toBe("거절");
+    expect(lookup.lookup("Reject proposal")).toBe("거절하기");
     expect(lookup.lookup("Reject")).toBe("그만두기");
-    expect(lookup.lookup("7 saved automatically")).toBe("자동 저장 7번");
+    expect(lookup.lookup("7 saved automatically")).toBe("자동 저장 7건");
   });
 
   it("finds exact entries, fills templates and translates values that are interface text", () => {

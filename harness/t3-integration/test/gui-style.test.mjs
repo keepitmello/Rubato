@@ -137,9 +137,9 @@ test('private pages stay a browse list; only Memory edits automatic upkeep, in b
   const { exact } = JSON.parse(await readFile(path.join(here, '../overlay/packages/shared/src/rubatoI18n.ko.json'), 'utf8'));
   assert.equal(exact['Automatic upkeep'], '자동 정리');
   assert.equal(exact['Choose models'], '모델 선택하기');
-  assert.equal(exact[dashboard.match(/const improvementLabel = "([^"]+)"/)[1]], '일하는 방법 개선 제안 받기');
+  assert.equal(exact[dashboard.match(/const improvementLabel = "([^"]+)"/)[1]], '개선 제안 받기');
   assert.equal(exact.Reject, '그만두기');
-  assert.equal(exact['Reject proposal'], '거절');
+  assert.equal(exact['Reject proposal'], '거절하기');
   assert.equal(exact['Always apply'], '항상 적용');
   for (const label of ['What each companion remembers separately', 'Share selection', 'Also tell all agents',
     'Replace with link', 'Forget page', 'Shared with all agents', 'Open automatic upkeep',
