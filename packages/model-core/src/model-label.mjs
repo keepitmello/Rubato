@@ -41,6 +41,7 @@ const EXACT_LABELS = Object.freeze({
   "deepseek-v4.1-flash": "v4.1 Flash",
   "deepseek-v4.1-flash-ultrafast": "v4.1 Flash Ultrafast",
   "deepseek-v4.1-flash-eco": "v4.1 Flash Eco",
+  "deepseek-v4.1-flash-santa": "v4.1 Flash Santa",
   "glm-5.3-uncensored": "GLM 5.3 Uncensored",
   "glm-5.3-flash-uncensored": "GLM 5.3 Flash Uncensored",
 });

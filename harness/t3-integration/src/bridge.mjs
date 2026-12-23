@@ -148,6 +148,25 @@ export const CATALOGUE_STALE_MS = 3000;
  * waits behind; a key added or removed asks again at once (`fresh`).
  */
 export const CATALOGUE_REUSE_MS = 5 * 60_000;
+/** Fast stat fingerprint of user model/config files so CLI and rubato.jsonc edits bypass the reuse cache. */
+export function catalogueConfigStamp(env = process.env) {
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  const agentDir = resolveAgentDir(env);
+  const files = [
+    path.join(home, '.rubato', 'rubato.jsonc'),
+    path.join(home, '.rubato', 'rubato.json'),
+    path.join(agentDir, 'models.json'),
+    path.join(agentDir, 'settings.json'),
+  ];
+  return files.map((file) => {
+    try {
+      const info = statSync(file);
+      return `${info.mtimeMs}:${info.size}`;
+    } catch {
+      return '-';
+    }
+  }).join('|');
+}
 const STALE = Symbol('stale');
 t3BridgeLog('t3-bridge loaded');
 // A restart reopens the app only when the code recorded here has changed (code-fingerprint.mjs).
@@ -380,14 +399,15 @@ export class RubatoPiBridge {
     appendSessionMessage = async () => {}, projectedThread = async () => null, shows = userStartedSession,
     rewindConversation = async () => { throw new Error("T3's revert is not bound yet"); }, sessionStateDir = null,
     backfillMs = BACKFILL_MS, findEngine = ensureDescriptor, catalogueStaleMs = CATALOGUE_STALE_MS, push = null,
-    runTextPrint = null, titleModels = loadTitleModels, titleLanguage = loadLanguage }) {
+    runTextPrint = null, titleModels = loadTitleModels, titleLanguage = loadLanguage,
+    catalogueStampOf = () => catalogueConfigStamp() }) {
     // appendSessionMessage(threadId, item) writes a session message into the T3
     // thread; the T3 server binds it (RubatoPiInventory.ts), like projectedMessages.
     // rewindConversation(threadId, { afterTurn, turns }) asks T3 to revert `turns` turns
     // before the turn `afterTurn` and that turn too (/rewind); T3's revert then comes
     // back through rollbackThread like a rewind from a button.
     Object.assign(this, { descriptorPath, instanceId, emit, onError, projectedMessages, appendSessionMessage, projectedThread, shows,
-      rewindConversation, sessionStateDir, findEngine, catalogueStaleMs, runTextPrint, titleModels, titleLanguage });
+      rewindConversation, sessionStateDir, findEngine, catalogueStaleMs, runTextPrint, titleModels, titleLanguage, catalogueStampOf });
     // Phone notifications (push/service.mjs): told which threads are companions' rooms and what a
     // companion said in one, and asked whether a thread's run is one a companion opened.
     // createBridge, the server's, sets it; a bridge built bare pushes nothing.
@@ -968,9 +988,11 @@ export class RubatoPiBridge {
    */
   async catalogue(cwd, { fresh = false } = {}) {
     if (fresh) this.catalogues.clear();
+    const stamp = this.catalogueStampOf();
     let entry = this.catalogues.get(cwd);
+    const changed = Boolean(entry) && entry.stamp !== stamp;
     const expired = Boolean(entry) && Date.now() - entry.at >= CATALOGUE_REUSE_MS;
-    if (!entry || expired) {
+    if (!entry || expired || changed) {
       const reachable = Boolean(this.inventoryClient?.client.connected);
       const fetched = (async () => {
         const raw = await this.viaInventory((client) => client.catalogue(cwd));
@@ -991,8 +1013,9 @@ export class RubatoPiBridge {
       // An old list is renewed behind the answer: until the new one comes, whoever asks gets the
       // last list at once instead of waiting the seconds a runtime takes to start (2026-11-02:
       // 6.5-10s each).
-      const renewal = expired && this.lastCatalogues.has(cwd);
-      entry = { at: Date.now(), value: fetched, reachable, renewal };
+      // When config files changed (CLI add/remove or rubato.jsonc edit), wait for the fresh list.
+      const renewal = expired && !changed && this.lastCatalogues.has(cwd);
+      entry = { at: Date.now(), value: fetched, reachable, renewal, stamp };
       if (renewal) fetched.then(() => { entry.renewal = false; }, () => {});
       this.catalogues.set(cwd, entry);
     }

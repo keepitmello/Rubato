@@ -1459,7 +1459,7 @@ function ProviderModelsSection({
       <SettingsGroup>
         {models.map((model: ServerProviderModel) => {
           const modelId = modelIdFromSlug(providerId, model.slug);
-          const customEntry = customById.get(modelId);
+          const customEntry = model.isCustom ? customById.get(modelId) : undefined;
           const isHidden = hidden.has(model.slug);
           const baseLabel = customEntry ? (baseLabelById.get(customEntry.baseId) ?? customEntry.baseId) : null;
           const showInlineId = !customEntry && modelId !== model.name;

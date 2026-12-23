@@ -8,6 +8,7 @@ import {
   DEFAULT_OPENGATEWAY_PROVIDER,
   DISABLED_BUILTIN_EXTENSIONS,
   OPENGATEWAY_FLASH_ECO_MODEL_ID,
+  OPENGATEWAY_FLASH_SANTA_MODEL_ID,
   OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID,
   OPENGATEWAY_PROVIDER_ID,
   openGatewayProviderLooksCurrent,
@@ -436,9 +437,16 @@ test("옛 safety buffer 만 있는 설정은 현재가 아니다", () => {
 
 // OpenGateway: 피커 카탈로그와 models.json 템플릿이 같은 모델 id 를 가리켜야 피커에 행이 뜬다.
 test("opengateway 템플릿의 모델 id 는 피커 카탈로그가 소유한 id 와 같다", () => {
-  const ids = [OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID, OPENGATEWAY_FLASH_ECO_MODEL_ID];
+  const ids = [OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID, OPENGATEWAY_FLASH_ECO_MODEL_ID, OPENGATEWAY_FLASH_SANTA_MODEL_ID];
   assert.deepEqual([...PRODUCT_MODEL_ORDER[OPENGATEWAY_PROVIDER_ID]], ids);
   assert.deepEqual(DEFAULT_OPENGATEWAY_PROVIDER.models.map((model) => model.id), ids);
+  const santa = DEFAULT_OPENGATEWAY_PROVIDER.models.find((model) => model.id === OPENGATEWAY_FLASH_SANTA_MODEL_ID);
+  assert.equal(santa.name, "v4.1 Flash Santa");
+  assert.deepEqual([...santa.input], ["text"]);
+  assert.equal(santa.contextWindow, 1_000_000);
+  assert.equal(santa.maxTokens, 131_072);
+  assert.equal(santa.reasoning, true);
+  assert.equal("cost" in santa, false);
 });
 
 test("ultrafast 만 있는 옛 models.json 은 현재가 아니고, 다음 기동에 eco 행이 더해진다", () => {
@@ -463,11 +471,16 @@ test("ultrafast 만 있는 옛 models.json 은 현재가 아니고, 다음 기�
     writeFile: () => {},
   });
   const models = next.providers[OPENGATEWAY_PROVIDER_ID].models;
-  assert.deepEqual(models.map((model) => model.id), [OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID, OPENGATEWAY_FLASH_ECO_MODEL_ID]);
+  assert.deepEqual(models.map((model) => model.id), [OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID, OPENGATEWAY_FLASH_ECO_MODEL_ID, OPENGATEWAY_FLASH_SANTA_MODEL_ID]);
   const eco = models[1];
   assert.equal(eco.name, "v4.1 Flash Eco");
   assert.deepEqual(eco.input, ["text", "image"]);
   assert.deepEqual(eco.compat, models[0].compat);
+  const santa = models[2];
+  assert.equal(santa.name, "v4.1 Flash Santa");
+  assert.deepEqual(santa.input, ["text"]);
+  assert.equal(santa.maxTokens, 131_072);
+  assert.deepEqual(santa.compat, models[0].compat);
   assert.equal(modelsLookCurrent(next), true);
 });
 
@@ -503,6 +516,7 @@ test("opengateway 키와 사용자가 추가한 행은 템플릿이 덮지 않�
           models: [
             { id: "z-ai/glm-5.3-ultrafast", name: "mine" },
             { id: OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID, input: ["text"] },
+            { id: OPENGATEWAY_FLASH_SANTA_MODEL_ID, input: ["text", "image"], maxTokens: 384_000 },
           ],
         },
       },
@@ -515,9 +529,12 @@ test("opengateway 키와 사용자가 추가한 행은 템플릿이 덮지 않�
   assert.deepEqual(provider.models.map((model) => model.id), [
     "z-ai/glm-5.3-ultrafast",
     OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID,
+    OPENGATEWAY_FLASH_SANTA_MODEL_ID,
     OPENGATEWAY_FLASH_ECO_MODEL_ID,
   ]);
   assert.deepEqual(provider.models[1].input, ["text", "image"]);
+  assert.deepEqual(provider.models[2].input, ["text"]);
+  assert.equal(provider.models[2].maxTokens, 131_072);
   assert.equal(openGatewayProviderLooksCurrent(next.providers), true);
 });
 
@@ -598,4 +615,175 @@ test("nanogpt 두 행 중 하나라도 빠지면 models.json 은 현재가 아�
   assert.equal(nanoGptProviderLooksCurrent({ [NANOGPT_PROVIDER_ID]: { ...DEFAULT_NANOGPT_PROVIDER, models: [base] } }), false);
   assert.equal(nanoGptProviderLooksCurrent({ [NANOGPT_PROVIDER_ID]: { ...DEFAULT_NANOGPT_PROVIDER, models: [flash] } }), false);
   assert.equal(nanoGptProviderLooksCurrent({ [NANOGPT_PROVIDER_ID]: DEFAULT_NANOGPT_PROVIDER }), true);
+});
+
+test("ensureModelsConfig and sessionDefaultsLookCurrent materialize rubato.jsonc customModels for opengateway and nanogpt", () => {
+  const customModels = {
+    [OPENGATEWAY_PROVIDER_ID]: [
+      { id: "deepseek/deepseek-v4.1-flash-custom", baseId: OPENGATEWAY_FLASH_SANTA_MODEL_ID, name: "Custom Santa" },
+      { id: OPENGATEWAY_FLASH_ECO_MODEL_ID, baseId: OPENGATEWAY_FLASH_ECO_MODEL_ID, name: "Shadowed Eco" },
+    ],
+    [NANOGPT_PROVIDER_ID]: [
+      { id: "z-ai/glm-5.4-preview", baseId: NANOGPT_GLM_UNCENSORED_MODEL_ID, name: "GLM 5.4 Preview" },
+    ],
+  };
+  const files = new Map();
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", {
+    exists: (p) => files.has(p),
+    readFile: (p) => files.get(p),
+    customModels,
+  }), false);
+
+  const next = ensureModelsConfig("/tmp/agent", {
+    exists: (p) => files.has(p),
+    readFile: (p) => files.get(p),
+    writeFile: (p, text) => { files.set(p, text); },
+    customModels,
+  });
+  const ogModels = next.providers[OPENGATEWAY_PROVIDER_ID].models;
+  const customSanta = ogModels.find((m) => m.id === "deepseek/deepseek-v4.1-flash-custom");
+  const eco = ogModels.find((m) => m.id === OPENGATEWAY_FLASH_ECO_MODEL_ID);
+  assert.ok(customSanta, "custom opengateway model must be materialized even when models.json was missing");
+  assert.equal(customSanta.name, "Custom Santa");
+  assert.deepEqual(customSanta.input, ["text"]);
+  assert.equal(customSanta.maxTokens, 131_072);
+  assert.equal(customSanta.customModel, true);
+  assert.equal(eco.name, "v4.1 Flash Eco");
+
+  const ngCustom = next.providers[NANOGPT_PROVIDER_ID].models.find((m) => m.id === "z-ai/glm-5.4-preview");
+  assert.ok(ngCustom, "custom nanogpt model must be materialized");
+  assert.equal(ngCustom.name, "GLM 5.4 Preview");
+  assert.equal(ngCustom.customModel, true);
+
+  // Now verify ensureSessionDefaults considers it stale if custom entry is missing, and current after sync.
+  files.set("/tmp/agent/settings.json", JSON.stringify({
+    defaultProvider: "anthropic",
+    defaultModel: "claude-opus-5-6",
+    tips: false,
+    hideThinkingBlock: true,
+    disabledBuiltinExtensions: [...DISABLED_BUILTIN_EXTENSIONS],
+    retry: { maxRetries: 5, modelFallback: false },
+    promptCache: { cacheAwareTimeouts: true, safetyBufferSeconds: PROMPT_CACHE_SAFETY_BUFFER_SECONDS },
+  }));
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", {
+    exists: (p) => files.has(p),
+    readFile: (p) => files.get(p),
+    customModels,
+  }), true);
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", {
+    exists: (p) => files.has(p),
+    readFile: (p) => files.get(p),
+    customModels: {
+      ...customModels,
+      [OPENGATEWAY_PROVIDER_ID]: [
+        ...customModels[OPENGATEWAY_PROVIDER_ID],
+        { id: "deepseek/another-custom", baseId: OPENGATEWAY_FLASH_ECO_MODEL_ID },
+      ],
+    },
+  }), false);
+});
+
+test("ensureModelsConfig reconciles changed baseId/name and removed custom rows while preserving hand-authored rows", () => {
+  const files = new Map();
+  const initialCustom = {
+    [OPENGATEWAY_PROVIDER_ID]: [
+      { id: "deepseek/deepseek-v4.1-flash-custom", baseId: OPENGATEWAY_FLASH_SANTA_MODEL_ID, name: "Custom Santa" },
+      { id: "deepseek/removed-later", baseId: OPENGATEWAY_FLASH_ECO_MODEL_ID, name: "Temp" },
+    ],
+  };
+  files.set("/tmp/agent/models.json", JSON.stringify({
+    providers: {
+      [OPENGATEWAY_PROVIDER_ID]: {
+        apiKey: "local-keep",
+        models: [
+          ...DEFAULT_OPENGATEWAY_PROVIDER.models,
+          { id: "manual/keep-me", name: "Hand Authored", input: ["text"], contextWindow: 64_000, maxTokens: 4_096 },
+        ],
+      },
+    },
+  }));
+  files.set("/tmp/agent/settings.json", JSON.stringify({
+    defaultProvider: "anthropic",
+    defaultModel: "claude-opus-5-6",
+    tips: false,
+    hideThinkingBlock: true,
+    disabledBuiltinExtensions: [...DISABLED_BUILTIN_EXTENSIONS],
+    retry: { maxRetries: 5, modelFallback: false },
+    promptCache: { cacheAwareTimeouts: true, safetyBufferSeconds: PROMPT_CACHE_SAFETY_BUFFER_SECONDS },
+  }));
+  const io = (customModels) => ({
+    exists: (p) => files.has(p),
+    readFile: (p) => files.get(p),
+    writeFile: (p, text) => { files.set(p, text); },
+    customModels,
+  });
+
+  let next = ensureModelsConfig("/tmp/agent", io(initialCustom));
+  let ogModels = next.providers[OPENGATEWAY_PROVIDER_ID].models;
+  assert.equal(ogModels.find((m) => m.id === "deepseek/deepseek-v4.1-flash-custom").maxTokens, 131_072);
+  assert.deepEqual(ogModels.find((m) => m.id === "deepseek/deepseek-v4.1-flash-custom").input, ["text"]);
+  assert.ok(ogModels.some((m) => m.id === "deepseek/removed-later"));
+  assert.ok(ogModels.some((m) => m.id === "manual/keep-me"));
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io(initialCustom)), true);
+
+  // Change baseId (santa -> eco) + name, and remove the second custom entry.
+  const updatedCustom = {
+    [OPENGATEWAY_PROVIDER_ID]: [
+      { id: "deepseek/deepseek-v4.1-flash-custom", baseId: OPENGATEWAY_FLASH_ECO_MODEL_ID, name: "Custom Eco" },
+    ],
+  };
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io(updatedCustom)), false);
+  next = ensureModelsConfig("/tmp/agent", io(updatedCustom));
+  ogModels = next.providers[OPENGATEWAY_PROVIDER_ID].models;
+  const updatedRow = ogModels.find((m) => m.id === "deepseek/deepseek-v4.1-flash-custom");
+  assert.equal(updatedRow.name, "Custom Eco");
+  assert.equal(updatedRow.maxTokens, 384_000);
+  assert.deepEqual(updatedRow.input, ["text", "image"]);
+  assert.equal(ogModels.some((m) => m.id === "deepseek/removed-later"), false);
+  assert.ok(ogModels.some((m) => m.id === "manual/keep-me"));
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io(updatedCustom)), true);
+
+  // Removing all custom entries drops the remaining customModel row and keeps manual/keep-me.
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io({})), false);
+  next = ensureModelsConfig("/tmp/agent", io({}));
+  ogModels = next.providers[OPENGATEWAY_PROVIDER_ID].models;
+  assert.equal(ogModels.some((m) => m.id === "deepseek/deepseek-v4.1-flash-custom"), false);
+  assert.ok(ogModels.some((m) => m.id === "manual/keep-me"));
+  assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io({})), true);
+});
+
+test("ensureModelsConfig and ensureSessionDefaults bail out without overwriting malformed models.json", () => {
+  const badCases = [
+    "{not json",
+    "[]",
+    JSON.stringify({ providers: [] }),
+    JSON.stringify({ providers: { [OPENGATEWAY_PROVIDER_ID]: "bad" } }),
+    JSON.stringify({ providers: { [OPENGATEWAY_PROVIDER_ID]: { models: {} } } }),
+  ];
+  for (const raw of badCases) {
+    const writes = [];
+    const files = new Map([
+      ["/tmp/agent/models.json", raw],
+      ["/tmp/agent/settings.json", JSON.stringify({
+        defaultProvider: "anthropic",
+        defaultModel: "claude-opus-5-6",
+        tips: false,
+        hideThinkingBlock: true,
+        disabledBuiltinExtensions: [...DISABLED_BUILTIN_EXTENSIONS],
+        retry: { maxRetries: 5, modelFallback: false },
+        promptCache: { cacheAwareTimeouts: true, safetyBufferSeconds: PROMPT_CACHE_SAFETY_BUFFER_SECONDS },
+      })],
+    ]);
+    const io = {
+      exists: (p) => files.has(p),
+      readFile: (p) => files.get(p),
+      writeFile: (p, text) => { writes.push([p, text]); files.set(p, text); },
+      customModels: {},
+    };
+    assert.equal(sessionDefaultsLookCurrent("/tmp/agent", io), true, `should bail cleanly for ${raw}`);
+    assert.equal(ensureModelsConfig("/tmp/agent", io), null, `ensureModelsConfig must not overwrite ${raw}`);
+    ensureSessionDefaults("/tmp/agent", io);
+    assert.deepEqual(writes, [], `no writes allowed for ${raw}`);
+    assert.equal(files.get("/tmp/agent/models.json"), raw);
+  }
 });

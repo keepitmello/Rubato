@@ -259,7 +259,7 @@ export interface PiBridge {
    */
   importedMessages(id: string, messages: ReadonlyArray<unknown>, threadId: string, options?: {companion?: boolean}): ReadonlyArray<PiImportedMessage>;
   /** `fresh` drops every cached catalogue first: an explicit refresh must see a key added a moment ago. */
-  catalogue(cwd: string, options?: {fresh?: boolean}): Promise<{models: ReadonlyArray<{provider:string; id:string; name:string; reasoning?:boolean; capabilities?:{optionDescriptors?:ReadonlyArray<unknown>}|null}>; model:{provider:string;id:string}|null; slashCommands?: ReadonlyArray<{name:string; description?:string; input?:{hint:string}}>; skills?: ReadonlyArray<{name:string; description?:string; path:string; scope?:string; enabled:boolean; displayName?:string; shortDescription?:string}>}>;
+  catalogue(cwd: string, options?: {fresh?: boolean}): Promise<{models: ReadonlyArray<{provider:string; id:string; name:string; customModel?:boolean; reasoning?:boolean; capabilities?:{optionDescriptors?:ReadonlyArray<unknown>}|null}>; model:{provider:string;id:string}|null; slashCommands?: ReadonlyArray<{name:string; description?:string; input?:{hint:string}}>; skills?: ReadonlyArray<{name:string; description?:string; path:string; scope?:string; enabled:boolean; displayName?:string; shortDescription?:string}>}>;
   startSession(input: unknown): Promise<unknown>;
   sendTurn(input: unknown): Promise<unknown>;
   compact(threadId: string, customInstructions?: string): Promise<void>;
@@ -495,7 +495,7 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
       status:!enabled ? "disabled" : probe.catalogue ? "ready" : "error",
       message:probe.failure ? probe.failure.message : "Rubato profile policy; only Full access is supported. Existing extension questions still require a reply.",
       models:probe.catalogue?.models.map((model) => ({slug:`${model.provider}/${model.id}`, name:model.name,
-        subProvider:model.provider, isCustom:false, capabilities:model.capabilities ?? null,
+        subProvider:model.provider, isCustom:model.customModel === true, capabilities:model.capabilities ?? null,
         isDefault:probe.catalogue?.model?.provider===model.provider && probe.catalogue?.model?.id===model.id })) ?? [],
       slashCommands:probe.catalogue?.slashCommands ?? [],
       skills:probe.catalogue?.skills ?? [],

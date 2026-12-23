@@ -41,6 +41,10 @@ const repoRoot = path.resolve(here, "..", "..", "..", "..");
 const jsonc = createRequire(path.join(repoRoot, "packages", "rubato-config-core", "package.json"))("jsonc-parser");
 
 const MODELS_JSON_SYNC_PROVIDERS = new Set([OPENGATEWAY_PROVIDER_ID, NANOGPT_PROVIDER_ID]);
+const DEFAULT_MODELS_JSON_PROVIDERS = Object.freeze({
+  [OPENGATEWAY_PROVIDER_ID]: DEFAULT_OPENGATEWAY_PROVIDER,
+  [NANOGPT_PROVIDER_ID]: DEFAULT_NANOGPT_PROVIDER,
+});
 const BUILTIN_MODELS_JSON_IDS = Object.freeze({
   [OPENGATEWAY_PROVIDER_ID]: new Set(DEFAULT_OPENGATEWAY_PROVIDER.models.map((m) => m.id)),
   [NANOGPT_PROVIDER_ID]: new Set(DEFAULT_NANOGPT_PROVIDER.models.map((m) => m.id)),
@@ -117,30 +121,66 @@ function parseJsoncObject(raw, label) {
   return parsed;
 }
 
+function isPlainObject(value) {
+  return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
 function prepareModelsJsonMutation(agentDir, providerId, action, entry) {
   if (!MODELS_JSON_SYNC_PROVIDERS.has(providerId) || !agentDir) return null;
   const modelsPath = path.join(agentDir, "models.json");
-  if (!existsSync(modelsPath)) return null;
+  const exists = existsSync(modelsPath);
+  if (!exists && action !== "add") return null;
 
   let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(modelsPath, "utf8"));
-  } catch {
-    throw new CustomModelRequestError("models.json is malformed and cannot be safely updated.", 400, "invalid-models-json");
+  if (exists) {
+    try {
+      parsed = JSON.parse(readFileSync(modelsPath, "utf8"));
+    } catch {
+      throw new CustomModelRequestError("models.json is malformed and cannot be safely updated.", 400, "invalid-models-json");
+    }
+    if (!isPlainObject(parsed)) {
+      throw new CustomModelRequestError("models.json is malformed and cannot be safely updated.", 400, "invalid-models-json");
+    }
+  } else {
+    parsed = {};
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new CustomModelRequestError("models.json is malformed and cannot be safely updated.", 400, "invalid-models-json");
+  if (parsed.providers !== undefined && !isPlainObject(parsed.providers)) {
+    throw new CustomModelRequestError("models.json providers must be an object.", 400, "invalid-models-json");
+  }
+  if (isPlainObject(parsed.providers) && Object.hasOwn(parsed.providers, providerId)) {
+    const existingProvider = parsed.providers[providerId];
+    if (existingProvider !== undefined && !isPlainObject(existingProvider)) {
+      throw new CustomModelRequestError(`models.json provider '${providerId}' must be an object.`, 400, "invalid-models-json");
+    }
+    if (isPlainObject(existingProvider) && existingProvider.models !== undefined && !Array.isArray(existingProvider.models)) {
+      throw new CustomModelRequestError(`models.json provider '${providerId}'.models must be an array.`, 400, "invalid-models-json");
+    }
+  }
+  const defaultTemplate = DEFAULT_MODELS_JSON_PROVIDERS[providerId];
+  if (action === "add") {
+    if (parsed.providers === undefined) {
+      parsed.providers = {};
+    }
+    if (!Object.hasOwn(parsed.providers, providerId) || parsed.providers[providerId] === undefined) {
+      parsed.providers[providerId] = structuredClone(defaultTemplate);
+    } else if (parsed.providers[providerId].models === undefined) {
+      parsed.providers[providerId] = { ...structuredClone(defaultTemplate), ...parsed.providers[providerId], models: structuredClone(defaultTemplate.models) };
+    }
   }
   const providers = parsed.providers;
-  if (!providers || typeof providers !== "object" || !Object.hasOwn(providers, providerId)) return null;
+  if (!isPlainObject(providers) || !Object.hasOwn(providers, providerId)) return null;
   const provider = providers[providerId];
-  if (!provider || typeof provider !== "object" || !Array.isArray(provider.models)) return null;
+  if (!isPlainObject(provider) || !Array.isArray(provider.models)) return null;
 
   if (action === "add") {
     if (provider.models.some((m) => m?.id === entry.id)) {
       throw new CustomModelRequestError(`Model '${entry.id}' already exists in models.json.`, 409, "duplicate-model");
     }
-    const template = provider.models.find((m) => m?.id === entry.baseId) ?? provider.models[0];
+    const template =
+      provider.models.find((m) => m?.id === entry.baseId) ??
+      defaultTemplate?.models.find((m) => m?.id === entry.baseId) ??
+      provider.models[0] ??
+      defaultTemplate?.models[0];
     if (!template) return null;
     provider.models = [...provider.models, cloneModelRow(template, entry)];
     return { modelsPath, content: `${JSON.stringify(parsed, null, 2)}\n` };
@@ -149,7 +189,7 @@ function prepareModelsJsonMutation(agentDir, providerId, action, entry) {
   if (action === "remove") {
     const builtinIds = BUILTIN_MODELS_JSON_IDS[providerId];
     if (builtinIds?.has(entry.id)) return null;
-    const nextModels = provider.models.filter((m) => m?.id !== entry.id);
+    const nextModels = provider.models.filter((m) => !(m?.id === entry.id && m?.customModel === true));
     if (nextModels.length === provider.models.length) return null;
     provider.models = nextModels;
     return { modelsPath, content: `${JSON.stringify(parsed, null, 2)}\n` };

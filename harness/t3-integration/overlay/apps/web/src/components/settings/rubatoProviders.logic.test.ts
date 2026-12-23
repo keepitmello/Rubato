@@ -180,5 +180,22 @@ describe("rubatoProviders.logic", () => {
     expect(pendingCustomModelEntries("openai-codex", live, custom)).toEqual([
       { id: "gpt-6.4-sol", baseId: "gpt-6.2-sol", name: "Sol 6.4" },
     ]);
+
+    // When the server marks a previously-custom model as official (isCustom: false),
+    // it becomes eligible as a clone base candidate and is not surfaced as pending.
+    const promotedLive = [
+      { slug: "opengateway/deepseek/deepseek-v4.1-flash-eco", name: "v4.1 Flash Eco", isCustom: false },
+      { slug: "opengateway/deepseek/deepseek-v4.1-flash-santa", name: "v4.1 Flash Santa", isCustom: false },
+      { slug: "opengateway/deepseek/deepseek-v4.1-flash-custom", name: "Flash Custom", isCustom: true },
+    ];
+    const promotedCustom = [
+      { id: "deepseek/deepseek-v4.1-flash-santa", baseId: "deepseek/deepseek-v4.1-flash-eco", name: "My Santa" },
+      { id: "deepseek/deepseek-v4.1-flash-custom", baseId: "deepseek/deepseek-v4.1-flash-eco", name: "Flash Custom" },
+    ];
+    expect(baseModelCandidates("opengateway", promotedLive, promotedCustom)).toEqual([
+      { id: "deepseek/deepseek-v4.1-flash-eco", name: "v4.1 Flash Eco" },
+      { id: "deepseek/deepseek-v4.1-flash-santa", name: "v4.1 Flash Santa" },
+    ]);
+    expect(pendingCustomModelEntries("opengateway", promotedLive, promotedCustom)).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, w
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdits, modify, parse as parseJsonc } from "jsonc-parser";
+import { isProductCatalogSlug } from "./product-model-catalog.mjs";
 
 // 프로바이더 끄기. 인증은 그대로 두고, 그 프로바이더의 모델을 "지금 쓸 수 있는 모델"
 // 에서만 뺀다. CLI 피커, 앱 피커, 메인 세션의 Agent·팀 모델 목록이 모두 그 목록을
@@ -13,6 +14,104 @@ import { applyEdits, modify, parse as parseJsonc } from "jsonc-parser";
 export const DISABLED_PROVIDERS_PATH = Object.freeze(["providers", "disabled"]);
 export const LOAD_BALANCING_PATH = Object.freeze(["providers", "loadBalancing"]);
 export const MESSAGE_THREADS_PATH = Object.freeze(["providers", "messageThreads"]);
+const UNSUPPORTED_CUSTOM_MODEL_PROVIDERS = new Set(["agy", "b-ai"]);
+const FORBIDDEN_CUSTOM_MODEL_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const CUSTOM_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,198}$/;
+const CUSTOM_MODEL_LANE_SUFFIX = /-(?:sub|sub2)$/;
+
+function isValidCustomId(value) {
+  return (
+    typeof value === "string" &&
+    CUSTOM_MODEL_ID_PATTERN.test(value) &&
+    !value.endsWith("/") &&
+    !value.includes("//") &&
+    !value.includes("..") &&
+    !CUSTOM_MODEL_LANE_SUFFIX.test(value)
+  );
+}
+
+function customModelsLookup(raw) {
+  const result = new Map();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
+  for (const [provider, entries] of Object.entries(raw)) {
+    if (FORBIDDEN_CUSTOM_MODEL_KEYS.has(provider) || UNSUPPORTED_CUSTOM_MODEL_PROVIDERS.has(provider)) continue;
+    if (!Array.isArray(entries)) continue;
+    const byId = new Map();
+    for (const entry of entries) {
+      const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+      const baseId = typeof entry?.baseId === "string" ? entry.baseId.trim() : "";
+      if (!isValidCustomId(id) || !isValidCustomId(baseId) || byId.has(id)) continue;
+      const rawName = typeof entry?.name === "string" ? entry.name.trim() : "";
+      byId.set(id, rawName ? { id, name: rawName.slice(0, 120) } : { id });
+    }
+    if (byId.size > 0) result.set(provider, byId);
+  }
+  return result;
+}
+
+export function readConfiguredCustomModels({ home = process.env.HOME || homedir(), readFile = readFileSync } = {}) {
+  try {
+    const config = parseJsonc(readFile(providerConfigPath(home), "utf8"), [], { allowTrailingComma: true });
+    return customModelsLookup(config?.providers?.customModels);
+  } catch {
+    return new Map();
+  }
+}
+
+let customModelsCached;
+
+export function currentConfiguredCustomModels(home = process.env.HOME || homedir()) {
+  const file = providerConfigPath(home);
+  let stamp = "missing";
+  try {
+    const stat = statSync(file);
+    stamp = `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    // Missing config means no custom models.
+  }
+  if (customModelsCached?.file === file && customModelsCached.stamp === stamp) return customModelsCached.value;
+  const value = stamp === "missing" ? new Map() : readConfiguredCustomModels({ home });
+  customModelsCached = { file, stamp, value };
+  return value;
+}
+
+/**
+ * Re-tag `models.json`-backed rows that stock Pi's `modelFromJson` strips `customModel` from.
+ * Official catalog rows always win (any stale `customModel` flag is removed).
+ */
+export function withConfiguredCustomModels(models, customModels = currentConfiguredCustomModels()) {
+  if (!Array.isArray(models) || models.length === 0) return models;
+  let changed = false;
+  const next = models.map((model) => {
+    if (!model || typeof model.provider !== "string" || typeof model.id !== "string") return model;
+    const slug = `${model.provider}/${model.id}`;
+    if (isProductCatalogSlug(slug)) {
+      if (model.customModel !== true) return model;
+      changed = true;
+      const { customModel: _dropped, ...rest } = model;
+      return rest;
+    }
+    if (model.customModel === true) return model;
+    const byId = customModels.get(model.provider);
+    const entry = byId?.get(model.id);
+    if (!entry) return model;
+    changed = true;
+    return {
+      ...model,
+      customModel: true,
+      ...(entry.name ? { name: entry.name } : {}),
+    };
+  });
+  return changed ? next : models;
+}
+
+export function applyAvailableModelPolicy(
+  models,
+  disabled = currentDisabledProviders(),
+  customModels = currentConfiguredCustomModels(),
+) {
+  return withConfiguredCustomModels(withoutDisabledProviders(models, disabled), customModels);
+}
 
 /** Opt-in: absent settings preserve explicit base/sub account selection. */
 export function readAccountLoadBalancing({ home = process.env.HOME || homedir() } = {}) {

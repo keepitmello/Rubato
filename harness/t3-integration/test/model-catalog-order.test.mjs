@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CODEX_ULTRAFAST_MODEL_IDS, CURSOR_GROK_BASE_ID } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { homedir } from 'node:os';
+import {
+  CODEX_ULTRAFAST_MODEL_IDS,
+  CURSOR_GROK_BASE_ID,
+  availableProductModelIds,
+} from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { deriveCustomModels } from '../../rubato-pi/src/custom-models.mjs';
+import { applyAvailableModelPolicy } from '../../pi-runtime/features/providers/provider-switch.mjs';
 import {
   MODEL_ORDER,
   applySelectionOptions,
@@ -243,4 +252,101 @@ test('T3 catalogue lists a custom model registered on top of a catalog row', () 
   const picked = catalogForPicker([base, ...custom]);
   assert.deepEqual(picked.map((item) => item.id), [base.id, 'claude-custom-9']);
   assert.equal(picked[1].name, 'Custom 9');
+});
+
+test('opengateway and nanogpt custom models survive stock Pi modelFromJson stripping and yield to upstream', async () => {
+  const ogEco = MODEL_ORDER.opengateway[1];
+  const ngBase = MODEL_ORDER.nanogpt[0];
+  const customModels = {
+    opengateway: [
+      { id: 'deepseek/deepseek-v4.1-flash-custom', baseId: ogEco, name: 'Flash Custom' },
+      { id: ogEco, baseId: ogEco, name: 'Stale Custom Eco' },
+    ],
+    nanogpt: [
+      { id: 'z-ai/glm-5.4-preview', baseId: ngBase, name: 'GLM 5.4 Preview' },
+    ],
+  };
+  const piCoreDir = path.join(homedir(), '.rubato-pi', 'pi', 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core');
+  let composed = [
+    { provider: 'opengateway', id: ogEco, name: 'v4.1 Flash Eco', reasoning: true, customModel: true },
+    { provider: 'opengateway', id: 'deepseek/deepseek-v4.1-flash-custom', name: 'Flash Custom', reasoning: true },
+    { provider: 'nanogpt', id: 'z-ai/glm-5.4-preview', name: 'GLM 5.4 Preview', reasoning: true },
+    { provider: 'opengateway', id: 'unlisted/extra', name: 'Extra', reasoning: true },
+  ];
+  let dir;
+  try {
+    if (existsSync(path.join(piCoreDir, 'model-config.js')) && existsSync(path.join(piCoreDir, 'provider-composer.js'))) {
+      const { ModelConfig } = await import(path.join(piCoreDir, 'model-config.js'));
+      const { composeModelProvider } = await import(path.join(piCoreDir, 'provider-composer.js'));
+      dir = mkdtempSync(path.join(tmpdir(), 'og-custom-e2e-'));
+      const modelsPath = path.join(dir, 'models.json');
+      writeFileSync(modelsPath, JSON.stringify({
+        providers: {
+          opengateway: {
+            name: 'OpenGateway',
+            baseUrl: 'https://apis.opengateway.ai/v1',
+            api: 'openai-completions',
+            apiKey: '$OPENGATEWAY_API_KEY',
+            authHeader: true,
+            models: [
+              { id: ogEco, name: 'Stale Custom Eco', customModel: true, reasoning: true, input: ['text', 'image'], contextWindow: 1_000_000, maxTokens: 384_000 },
+              { id: 'deepseek/deepseek-v4.1-flash-custom', name: 'Flash Custom', customModel: true, reasoning: true, input: ['text', 'image'], contextWindow: 1_000_000, maxTokens: 384_000 },
+              { id: 'unlisted/extra', name: 'Extra', reasoning: true, input: ['text'], contextWindow: 128_000, maxTokens: 16_384 },
+            ],
+          },
+          nanogpt: {
+            name: 'NanoGPT',
+            baseUrl: 'https://api.nano-gpt.com/api/v1',
+            api: 'openai-completions',
+            apiKey: '$NANOGPT_API_KEY',
+            authHeader: true,
+            models: [
+              { id: ngBase, name: 'GLM 5.3 Uncensored', reasoning: true, input: ['text'], contextWindow: 1_048_576, maxTokens: 131_072 },
+              { id: 'z-ai/glm-5.4-preview', name: 'GLM 5.4 Preview', customModel: true, reasoning: true, input: ['text'], contextWindow: 1_048_576, maxTokens: 131_072 },
+            ],
+          },
+        },
+      }));
+      const cfg = await ModelConfig.load(modelsPath);
+      composed = [
+        ...composeModelProvider('opengateway', undefined, cfg, undefined).getModels(),
+        ...composeModelProvider('nanogpt', undefined, cfg, undefined).getModels(),
+      ];
+      assert.equal(composed.find((m) => m.id === 'deepseek/deepseek-v4.1-flash-custom').customModel, undefined);
+    }
+
+    const picked = catalogForPicker(composed, null, { customModels });
+    assert.deepEqual(
+      picked.map((item) => `${item.provider}/${item.id}`),
+      [
+        `opengateway/${ogEco}`,
+        'opengateway/deepseek/deepseek-v4.1-flash-custom',
+        ...(composed.some((m) => m.provider === 'nanogpt' && m.id === ngBase) ? [`nanogpt/${ngBase}`] : []),
+        'nanogpt/z-ai/glm-5.4-preview',
+      ],
+    );
+    const ecoRow = picked.find((item) => item.id === ogEco);
+    const ogCustom = picked.find((item) => item.id === 'deepseek/deepseek-v4.1-flash-custom');
+    const ngCustom = picked.find((item) => item.id === 'z-ai/glm-5.4-preview');
+    assert.equal(ecoRow.customModel, undefined);
+    assert.equal(ecoRow.name, 'v4.1 Flash Eco');
+    assert.equal(ogCustom.customModel, true);
+    assert.equal(ogCustom.name, 'Flash Custom');
+    assert.equal(ngCustom.customModel, true);
+    assert.equal(ngCustom.name, 'GLM 5.4 Preview');
+
+    const customLookup = new Map(Object.entries(customModels).map(([p, list]) => [p, new Map(list.map((e) => [e.id, e]))]));
+    const engineAvailable = applyAvailableModelPolicy(composed, new Set(), customLookup);
+    assert.deepEqual(
+      availableProductModelIds(engineAvailable),
+      [
+        `opengateway/${ogEco}`,
+        ...(composed.some((m) => m.provider === 'nanogpt' && m.id === ngBase) ? [`nanogpt/${ngBase}`] : []),
+        'opengateway/deepseek/deepseek-v4.1-flash-custom',
+        'nanogpt/z-ai/glm-5.4-preview',
+      ],
+    );
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 });

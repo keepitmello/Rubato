@@ -344,3 +344,31 @@ export function createBridge() {
   assert.strictEqual(snapshot.status, "ready");
   assert.strictEqual(snapshot.models.some((m) => m.slug === "stub/recovered-model"), true);
 }).pipe(Effect.scoped, Effect.provide(layer)));
+
+it.effect("maps customModel onto ServerProviderModel.isCustom", () => Effect.gen(function* () {
+  const folder = mkdtempSync(join(tmpdir(), "rubato-driver-custom-"));
+  const bridgeModule = join(folder, "bridge.mjs");
+  writeFileSync(bridgeModule, `
+const builtin = { provider: "opengateway", id: "deepseek/deepseek-v4.1-flash-eco", name: "v4.1 Flash Eco", reasoning: true, contextWindow: 1000000 };
+const custom = { provider: "opengateway", id: "deepseek/deepseek-v4.1-flash-custom", name: "Custom Flash", customModel: true, reasoning: true, contextWindow: 1000000 };
+export function createBridge() {
+  return {
+    claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
+    async catalogue() { return { models: [builtin, custom], model: builtin, slashCommands: [], skills: [] }; },
+    async close() {},
+  };
+}
+`);
+  const instance = yield* RubatoPiDriver.create({
+    instanceId: ProviderInstanceId.make("rubato-custom-test"),
+    displayName: "Rubato",
+    enabled: true,
+    environment: [],
+    config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder },
+  });
+  const snapshot = yield* instance.snapshot.getSnapshot;
+  const builtinRow = snapshot.models.find((m) => m.slug === "opengateway/deepseek/deepseek-v4.1-flash-eco");
+  const customRow = snapshot.models.find((m) => m.slug === "opengateway/deepseek/deepseek-v4.1-flash-custom");
+  assert.strictEqual(builtinRow?.isCustom, false);
+  assert.strictEqual(customRow?.isCustom, true);
+}).pipe(Effect.scoped, Effect.provide(layer)));

@@ -228,6 +228,40 @@ export function deriveCustomModels(nativeModels, entries) {
 }
 
 /**
+ * Re-tag rows that match `providers.customModels` (for `models.json`-backed providers whose
+ * `customModel` flag is stripped by stock Pi's `modelFromJson`). Upstream catalog rows always
+ * win: if an ID is in the official catalog, any stale `customModel` flag is cleared so the
+ * official label/identity prevails.
+ */
+export function tagCustomModelRows(models, customMap, { isCatalogSlug = () => false } = {}) {
+  if (!Array.isArray(models) || models.length === 0) return models;
+  const normalized = normalizeCustomModelsMap(customMap);
+  let changed = false;
+  const next = models.map((model) => {
+    if (!model || typeof model.provider !== "string" || typeof model.id !== "string") return model;
+    const slug = `${model.provider}/${model.id}`;
+    if (isCatalogSlug(slug)) {
+      if (model.customModel !== true) return model;
+      changed = true;
+      const { customModel: _dropped, ...rest } = model;
+      return rest;
+    }
+    if (model.customModel === true) return model;
+    const entries = Object.hasOwn(normalized, model.provider) ? normalized[model.provider] : null;
+    if (!entries) return model;
+    const entry = entries.find((item) => item.id === model.id);
+    if (!entry) return model;
+    changed = true;
+    return {
+      ...model,
+      customModel: true,
+      ...(entry.name ? { name: entry.name } : {}),
+    };
+  });
+  return changed ? next : models;
+}
+
+/**
  * Layer user-defined custom models onto a direct provider without mutating its
  * upstream catalog or losing picker visibility through allowlist filters.
  */

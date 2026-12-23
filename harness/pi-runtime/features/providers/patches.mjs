@@ -213,7 +213,7 @@ function patchModelRuntimePool(sourceText) {
   let next = replaceOnce(
     sourceText,
     'import { RuntimeCredentials } from "./runtime-credentials.js";\n',
-    'import { RuntimeCredentials } from "./runtime-credentials.js";\nimport { streamWithCredentialPool } from "../rubato-features/providers/auth-pool/runtime-pool.mjs";\nimport { withoutDisabledProviders } from "../rubato-features/providers/provider-switch.mjs";\n',
+    'import { RuntimeCredentials } from "./runtime-credentials.js";\nimport { streamWithCredentialPool } from "../rubato-features/providers/auth-pool/runtime-pool.mjs";\nimport { applyAvailableModelPolicy } from "../rubato-features/providers/provider-switch.mjs";\n',
     "runtime-pool-import",
   );
   // A provider the user switched off (provider-switch.mjs) leaves the available list that
@@ -228,7 +228,7 @@ function patchModelRuntimePool(sourceText) {
     `                const available = await this.models.getAvailable(providerId, options);
                 if (errorSeq === this.availabilityErrorSeq)
                     this.availabilityError = undefined;
-                return withoutDisabledProviders(available);`,
+                return applyAvailableModelPolicy(available);`,
     "provider-switch-available",
   );
   next = replaceOnce(
@@ -240,10 +240,10 @@ function patchModelRuntimePool(sourceText) {
         return this.snapshot.available;
     }`,
     `        await this.queueAvailabilityRefresh(options?.signal);
-        return withoutDisabledProviders(this.snapshot.available);
+        return applyAvailableModelPolicy(this.snapshot.available);
     }
     getAvailableSnapshot() {
-        return withoutDisabledProviders(this.snapshot.available);
+        return applyAvailableModelPolicy(this.snapshot.available);
     }`,
     "provider-switch-snapshot",
   );
@@ -672,6 +672,8 @@ export const patches = Object.freeze([
 export const files = Object.freeze([
   ownedFile("dist/rubato-features/providers/extension.mjs", source("./extension.mjs")),
   ownedFile("dist/rubato-features/providers/provider-switch.mjs", source("./provider-switch.mjs")),
+  ownedFile("dist/rubato-features/providers/product-model-catalog.mjs", source("../../../../packages/model-core/src/product-model-catalog.mjs")),
+  ownedFile("dist/rubato-features/providers/model-label.mjs", source("../../../../packages/model-core/src/model-label.mjs")),
   ownedFile("dist/rubato-features/providers/src/engine-paths.mjs", source("./engine-paths.mjs")),
   ownedFile("dist/rubato-features/providers/cursor-lazy.mjs", source("./cursor-lazy.mjs")),
   ownedFile("dist/rubato-features/providers/auth-pool/slots.mjs", source("./auth-pool/slots.mjs")),
@@ -695,6 +697,8 @@ export const files = Object.freeze([
   ownedFile("dist/rubato-features/providers/auth-pool/quota-usage.mjs", source("./auth-pool/quota-usage.mjs")),
   codingAgentFile("dist/rubato-features/providers/auth-pool/runtime-pool.mjs", source("./auth-pool/coding-agent-runtime-pool.mjs")),
   codingAgentFile("dist/rubato-features/providers/provider-switch.mjs", source("./provider-switch.mjs")),
+  codingAgentFile("dist/rubato-features/providers/product-model-catalog.mjs", source("../../../../packages/model-core/src/product-model-catalog.mjs")),
+  codingAgentFile("dist/rubato-features/providers/model-label.mjs", source("../../../../packages/model-core/src/model-label.mjs")),
   ownedFile(
     "dist/rubato-features/providers/cursor-event-stream.mjs",
     source("./vendor/pi-ai/utils/event-stream.js"),

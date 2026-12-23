@@ -10,7 +10,7 @@ import { RpcWorker } from '../../pi-server/src/rpc-worker.mjs';
 import { SessionClient } from '../../pi-server/src/client.mjs';
 import { RubatoPiBridge, THREAD_REQUEST_PASSES } from '../src/bridge.mjs';
 import { outlineEntry } from '../../pi-server/src/session-worker.mjs';
-import { CATALOGUE_REUSE_MS, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
+import { CATALOGUE_REUSE_MS, catalogueConfigStamp, companionCut, companionEntry, handleAutoCompactRequest, handleCacheWarmingRequest, rewindPlan, stepRewindPlan, textGenerationCandidates, userStartedSession } from '../src/bridge.mjs';
 import { errorDetail, EventProjection, sessionMessageId, windowFromModels } from '../src/events.mjs';
 import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS } from '../../rubato-pi/src/context-budget.mjs';
 import {t3Modules} from './t3-source.mjs';
@@ -1935,6 +1935,42 @@ test('catalogue reuses a recent list until a fresh request drops every cached fo
   // fresh 는 다른 폴더의 재사용 목록도 버린다. 작업 폴더 피커도 새 키의 모델을 본다.
   await bridge.catalogue(other);
   assert.equal(fetches, 4);
+});
+
+test('catalogue invalidates cached entries immediately when rubato.jsonc or models.json changes without fresh:true', async (t) => {
+  const { root, bridge } = await setup(t);
+  const home = path.join(root, 'home');
+  const agentDir = path.join(home, '.rubato-pi', 'agent');
+  await mkdir(path.join(home, '.rubato'), { recursive: true });
+  await mkdir(agentDir, { recursive: true });
+  const env = { HOME: home, PI_CODING_AGENT_DIR: agentDir };
+  bridge.catalogueStampOf = () => catalogueConfigStamp(env);
+
+  let fetches = 0;
+  const original = bridge.viaInventory.bind(bridge);
+  bridge.viaInventory = (run) => {
+    fetches += 1;
+    const id = `fetch-${fetches}`;
+    return original(async () => ({ models: [], model: { provider: 'stub', id }, commands: [] }));
+  };
+
+  const first = await bridge.catalogue(root);
+  assert.equal(first.model?.id, 'fetch-1');
+  const second = await bridge.catalogue(root);
+  assert.equal(second.model?.id, 'fetch-1');
+  assert.equal(fetches, 1);
+
+  // Editing rubato.jsonc invalidates cache and returns the fresh list synchronously.
+  await writeFile(path.join(home, '.rubato', 'rubato.jsonc'), '{"providers":{"customModels":{}}}\n');
+  const third = await bridge.catalogue(root);
+  assert.equal(third.model?.id, 'fetch-2');
+  assert.equal(fetches, 2);
+
+  // Editing models.json also invalidates cache without fresh:true.
+  await writeFile(path.join(agentDir, 'models.json'), '{"providers":{}}\n');
+  const fourth = await bridge.catalogue(root);
+  assert.equal(fourth.model?.id, 'fetch-3');
+  assert.equal(fetches, 3);
 });
 
 test('the companion room names a person\'s message to the engine by its messenger id, or by its words after the app sent it', () => {

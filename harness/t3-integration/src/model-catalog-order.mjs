@@ -1,10 +1,12 @@
 import { supportedThinkingLevels } from "../../pi-runtime/features/thinking-levels/thinking-levels.mjs";
+import { currentCustomModels, tagCustomModelRows } from "../../rubato-pi/src/custom-models.mjs";
 import {
   CODEX_ULTRAFAST_MODEL_IDS,
   PRODUCT_MODEL_ORDER,
   PRODUCT_PROVIDER_ORDER,
   admitProductCatalogItems,
   catalogSlugs,
+  isProductCatalogSlug,
   productCatalogBaseId,
   productCatalogLabel,
   sortProductCatalogItems,
@@ -44,8 +46,11 @@ const SERVICE_TIER_APIS = new Set([
 // Fable 은 5.2 만 Fast 를 받는다 (공식 가격표 Fast mode 절, 2026-11-10).
 const ANTHROPIC_FAST_MODEL_ID = /^claude-(?:opus-(?:5-5|5|4-8)|fable-5-2)(?:-\d{8})?$/;
 
-export function isPickerModel(item, current = null) {
-  return admitProductCatalogItems([item], {
+export function isPickerModel(item, current = null, options = {}) {
+  const [tagged] = tagCustomModelRows([item], options.customModels ?? currentCustomModels(), {
+    isCatalogSlug: isProductCatalogSlug,
+  });
+  return admitProductCatalogItems([tagged], {
     keep: () => current != null && current.provider === item.provider && current.id === item.id,
   }).length > 0;
 }
@@ -180,8 +185,11 @@ export function serviceTierPrompts(engine, tier, lastFast) {
   return fast === false ? [] : ["/fast off"];
 }
 
-export function catalogForPicker(models, current = null) {
-  const visible = admitProductCatalogItems(models, {
+export function catalogForPicker(models, current = null, options = {}) {
+  const tagged = tagCustomModelRows(models, options.customModels ?? currentCustomModels(), {
+    isCatalogSlug: isProductCatalogSlug,
+  });
+  const visible = admitProductCatalogItems(tagged, {
     keep: (item) => current != null && current.provider === item.provider && current.id === item.id,
   });
   return sortProductCatalogItems(visible).map((item) => ({

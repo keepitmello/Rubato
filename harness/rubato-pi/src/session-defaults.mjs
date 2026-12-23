@@ -1,4 +1,5 @@
 import { existsSync as existsSyncFs, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_MODEL_ID, DEFAULT_PROVIDER } from "./defaults.mjs";
 import {
@@ -9,6 +10,7 @@ import {
   foreignProviderIds,
 } from "./provider-ids.mjs";
 import { BAI_BASE_URL, BAI_FLASH_MODEL_ID, BAI_PROVIDER_ID, isBaiAllowedModelId } from "./bai-route.mjs";
+import { cloneModelRow, currentCustomModels, readCustomModels } from "./custom-models.mjs";
 
 export { BAI_FLASH_MODEL_ID, BAI_PROVIDER_ID, OPENGATEWAY_PROVIDER_ID };
 
@@ -68,11 +70,18 @@ export const OPENGATEWAY_BASE_URL = "https://apis.opengateway.ai/v1";
 export const OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID = "deepseek/deepseek-v4.1-flash-ultrafast";
 /** Ultrafast 와 같은 모델을 더 느리고 훨씬 싸게 판다. 배치·밤샘 에이전트용이다. */
 export const OPENGATEWAY_FLASH_ECO_MODEL_ID = "deepseek/deepseek-v4.1-flash-eco";
+/** 텍스트 전용·출력 131k. 실측(`GET /v1/models`)으로 image 미지원이라 capabilities 를 따로 둔다. */
+export const OPENGATEWAY_FLASH_SANTA_MODEL_ID = "deepseek/deepseek-v4.1-flash-santa";
+
+const OPENGATEWAY_FLASH_SANTA_CAPABILITIES = Object.freeze({
+  ...DEEPSEEK_FLASH_CAPABILITIES,
+  maxTokens: 131_072,
+  input: Object.freeze(["text"]),
+});
 
 /**
  * Pi custom provider. 키는 `rubato auth` 가 auth.json 에 두고, 환경변수는 대체 경로다.
- * 두 행은 같은 모델이라 능력 한 벌을 나눠 쓰고 속도와 값만 다르다. 값은 게이트웨이가
- * 일정에 따라 할인율을 바꾸므로 `cost` 를 박지 않는다 — `GET /v1/models` 의 pricing 이 정본이다.
+ * 값은 게이트웨이가 일정에 따라 할인율을 바꾸므로 `cost` 를 박지 않는다 — `GET /v1/models` 의 pricing 이 정본이다.
  */
 export const DEFAULT_OPENGATEWAY_PROVIDER = Object.freeze({
   name: "OpenGateway",
@@ -90,6 +99,11 @@ export const DEFAULT_OPENGATEWAY_PROVIDER = Object.freeze({
       id: OPENGATEWAY_FLASH_ECO_MODEL_ID,
       name: "v4.1 Flash Eco",
       ...DEEPSEEK_FLASH_CAPABILITIES,
+    }),
+    Object.freeze({
+      id: OPENGATEWAY_FLASH_SANTA_MODEL_ID,
+      name: "v4.1 Flash Santa",
+      ...OPENGATEWAY_FLASH_SANTA_CAPABILITIES,
     }),
   ]),
 });
@@ -156,7 +170,10 @@ function ensureOpenGatewayProvider(providers) {
   for (const template of DEFAULT_OPENGATEWAY_PROVIDER.models) {
     const index = models.findIndex((model) => model?.id === template.id);
     if (index === -1) models.push(structuredClone(template));
-    else models[index] = { ...models[index], ...structuredClone(template) };
+    else {
+      const { customModel: _dropped, ...rest } = models[index];
+      models[index] = { ...rest, ...structuredClone(template) };
+    }
   }
   next[OPENGATEWAY_PROVIDER_ID] = { ...structuredClone(DEFAULT_OPENGATEWAY_PROVIDER), ...existing, models };
   return next;
@@ -233,7 +250,10 @@ function ensureNanoGptProvider(providers) {
   for (const template of DEFAULT_NANOGPT_PROVIDER.models) {
     const index = models.findIndex((model) => model?.id === template.id);
     if (index === -1) models.push(structuredClone(template));
-    else models[index] = { ...models[index], ...structuredClone(template) };
+    else {
+      const { customModel: _dropped, ...rest } = models[index];
+      models[index] = { ...rest, ...structuredClone(template) };
+    }
   }
   next[NANOGPT_PROVIDER_ID] = { ...structuredClone(DEFAULT_NANOGPT_PROVIDER), ...existing, models };
   return next;
@@ -336,24 +356,161 @@ export function modelsLookCurrent(current) {
   );
 }
 
+const MODELS_JSON_CUSTOM_PROVIDERS = Object.freeze([
+  Object.freeze([OPENGATEWAY_PROVIDER_ID, DEFAULT_OPENGATEWAY_PROVIDER]),
+  Object.freeze([NANOGPT_PROVIDER_ID, DEFAULT_NANOGPT_PROVIDER]),
+]);
+
+function resolveCustomModelsOption(options = {}) {
+  if (options.customModels && typeof options.customModels === "object") return options.customModels;
+  if (options.home) return readCustomModels({ home: options.home });
+  return currentCustomModels(options.env?.HOME || homedir());
+}
+
+function expectedCustomModelRow(models, defaultTemplate, entry) {
+  const template =
+    defaultTemplate.models.find((m) => m?.id === entry.baseId) ??
+    models.find((m) => m?.id === entry.baseId && m?.customModel !== true) ??
+    models.find((m) => m?.customModel !== true) ??
+    defaultTemplate.models[0];
+  return template ? cloneModelRow(template, entry) : null;
+}
+
+function customRowsMatch(row, expected) {
+  return (
+    row?.customModel === true &&
+    rowMatchesTemplate(row, expected)
+  );
+}
+
+function syncProviderCustomModels(providers, providerId, defaultTemplate, entries) {
+  const provider = isPlainObject(providers[providerId]) ? providers[providerId] : null;
+  if (!provider) return providers;
+  const models = Array.isArray(provider.models) ? [...provider.models] : [];
+  const builtinIds = new Set(defaultTemplate.models.map((m) => m.id));
+  const desiredById = new Map();
+  if (Array.isArray(entries)) {
+    for (const entry of entries) {
+      if (!entry?.id || builtinIds.has(entry.id) || desiredById.has(entry.id)) continue;
+      desiredById.set(entry.id, entry);
+    }
+  }
+
+  let changed = false;
+  const nextModels = [];
+  for (const row of models) {
+    if (row?.customModel === true) {
+      if (builtinIds.has(row.id) || !desiredById.has(row.id)) {
+        changed = true;
+        continue;
+      }
+      const expected = expectedCustomModelRow(models, defaultTemplate, desiredById.get(row.id));
+      if (expected && !customRowsMatch(row, expected)) {
+        nextModels.push(expected);
+        changed = true;
+        continue;
+      }
+    }
+    nextModels.push(row);
+  }
+
+  for (const [id, entry] of desiredById) {
+    if (nextModels.some((m) => m?.id === id)) continue;
+    const expected = expectedCustomModelRow(nextModels, defaultTemplate, entry);
+    if (!expected) continue;
+    nextModels.push(expected);
+    changed = true;
+  }
+  if (!changed) return providers;
+  return { ...providers, [providerId]: { ...provider, models: nextModels } };
+}
+
+function customModelsLookCurrent(providers, customModels) {
+  const custom = customModels && typeof customModels === "object" ? customModels : {};
+  for (const [providerId, defaultTemplate] of MODELS_JSON_CUSTOM_PROVIDERS) {
+    const entries = Object.hasOwn(custom, providerId) ? custom[providerId] : null;
+    const models = Array.isArray(providers?.[providerId]?.models) ? providers[providerId].models : null;
+    const builtinIds = new Set(defaultTemplate.models.map((m) => m.id));
+    const desiredById = new Map();
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (!entry?.id || builtinIds.has(entry.id) || desiredById.has(entry.id)) continue;
+        desiredById.set(entry.id, entry);
+      }
+    }
+    if (models === null) {
+      if (desiredById.size > 0) return false;
+      continue;
+    }
+    for (const row of models) {
+      if (row?.customModel === true) {
+        if (builtinIds.has(row.id) || !desiredById.has(row.id)) return false;
+        const expected = expectedCustomModelRow(models, defaultTemplate, desiredById.get(row.id));
+        if (expected && !customRowsMatch(row, expected)) return false;
+      }
+    }
+    for (const id of desiredById.keys()) {
+      if (!models.some((m) => m?.id === id)) return false;
+    }
+  }
+  return true;
+}
+
+const MANAGED_MODELS_JSON_PROVIDERS = Object.freeze([BAI_PROVIDER_ID, OPENGATEWAY_PROVIDER_ID, NANOGPT_PROVIDER_ID]);
+
+function readModelsState(path, { exists, readFile }) {
+  if (!exists(path)) return { ok: true, data: {}, existed: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFile(path, "utf8"));
+  } catch {
+    return { ok: false, reason: "invalid-json" };
+  }
+  if (!isPlainObject(parsed)) return { ok: false, reason: "invalid-root" };
+  if (parsed.providers !== undefined && !isPlainObject(parsed.providers)) {
+    return { ok: false, reason: "invalid-providers" };
+  }
+  if (isPlainObject(parsed.providers)) {
+    for (const providerId of MANAGED_MODELS_JSON_PROVIDERS) {
+      if (!Object.hasOwn(parsed.providers, providerId)) continue;
+      const entry = parsed.providers[providerId];
+      if (entry !== undefined && !isPlainObject(entry)) return { ok: false, reason: `invalid-provider:${providerId}` };
+      if (isPlainObject(entry) && entry.models !== undefined && !Array.isArray(entry.models)) {
+        return { ok: false, reason: `invalid-models:${providerId}` };
+      }
+    }
+  }
+  return { ok: true, data: parsed, existed: true };
+}
+
 export function sessionDefaultsLookCurrent(
   agentDir,
-  { exists = existsSyncFs, readFile = readFileSync } = {},
+  { exists = existsSyncFs, readFile = readFileSync, customModels, home, env } = {},
 ) {
+  const settingsOk = settingsLookCurrent(readJson(settingsPath(agentDir), { exists, readFile }));
+  const modelsState = readModelsState(modelsPath(agentDir), { exists, readFile });
+  if (!modelsState.ok) return settingsOk;
+  const custom = resolveCustomModelsOption({ customModels, home, env });
   return (
-    settingsLookCurrent(readJson(settingsPath(agentDir), { exists, readFile })) &&
-    modelsLookCurrent(readJson(modelsPath(agentDir), { exists, readFile }))
+    settingsOk &&
+    modelsLookCurrent(modelsState.data) &&
+    customModelsLookCurrent(modelsState.data.providers, custom)
   );
 }
 
 export function ensureSessionDefaults(
   agentDir,
-  { exists = existsSyncFs, readFile = readFileSync, writeFile = writeFileSync } = {},
+  { exists = existsSyncFs, readFile = readFileSync, writeFile = writeFileSync, customModels, home, env } = {},
 ) {
   const path = settingsPath(agentDir);
   const current = readJson(path, { exists, readFile });
-  const models = readJson(modelsPath(agentDir), { exists, readFile });
-  if (settingsLookCurrent(current) && modelsLookCurrent(models)) {
+  const modelsState = readModelsState(modelsPath(agentDir), { exists, readFile });
+  const custom = resolveCustomModelsOption({ customModels, home, env });
+  const modelsCurrent = !modelsState.ok || (
+    modelsLookCurrent(modelsState.data) &&
+    customModelsLookCurrent(modelsState.data.providers, custom)
+  );
+  if (settingsLookCurrent(current) && modelsCurrent) {
     return current;
   }
   const disabled = new Set([
@@ -385,7 +542,7 @@ export function ensureSessionDefaults(
     disabledBuiltinExtensions: [...disabled],
   };
   writeFile(path, `${JSON.stringify(next, null, 2)}\n`);
-  ensureModelsConfig(agentDir, { exists, readFile, writeFile });
+  ensureModelsConfig(agentDir, { exists, readFile, writeFile, customModels: custom, home, env });
   return next;
 }
 
@@ -405,13 +562,20 @@ export function mergeDisabledProviders(current, required, ours = []) {
 
 export function ensureModelsConfig(
   agentDir,
-  { exists = existsSyncFs, readFile = readFileSync, writeFile = writeFileSync } = {},
+  { exists = existsSyncFs, readFile = readFileSync, writeFile = writeFileSync, customModels, home, env } = {},
 ) {
   const path = modelsPath(agentDir);
-  const current = exists(path) ? JSON.parse(readFile(path, "utf8")) : {};
-  const providers = ensureNanoGptProvider(
+  const modelsState = readModelsState(path, { exists, readFile });
+  if (!modelsState.ok) return null;
+  const current = modelsState.data;
+  let providers = ensureNanoGptProvider(
     ensureOpenGatewayProvider(ensureBaiProvider(isPlainObject(current.providers) ? current.providers : {})),
   );
+  const custom = resolveCustomModelsOption({ customModels, home, env });
+  for (const [providerId, defaultTemplate] of MODELS_JSON_CUSTOM_PROVIDERS) {
+    const entries = Object.hasOwn(custom, providerId) ? custom[providerId] : null;
+    providers = syncProviderCustomModels(providers, providerId, defaultTemplate, entries);
+  }
   const next = {
     ...current,
     providers,

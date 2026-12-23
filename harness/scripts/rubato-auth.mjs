@@ -38,6 +38,7 @@ import {
 import { CredentialSlotRepository } from "../pi-runtime/features/providers/auth-pool/state-store.mjs";
 import { readDisabledProviders, setProviderDisabled, readAccountLoadBalancing, setAccountLoadBalancing } from "../pi-runtime/features/providers/provider-switch.mjs";
 import { readObservedUsage, usageObservedPath } from "../pi-runtime/features/providers/auth-pool/usage-observed.mjs";
+import { createCustomModelStore } from "../t3-integration/src/auth/custom-models.mjs";
 import { collectUsage, formatUsageOneLine, formatUsageText, leadPoolStates } from "./rubato-usage.mjs";
 import { SEAT_IDS, formatRules, formatSeatPicks, readAllocation, writeCachedQuota } from "../pi-runtime/features/session-link/agent-allocation.mjs";
 import { GEMINI_KEYCHAIN_SOURCE, GEMINI_PROVIDER_ID, deleteGeminiKeychainSecret, readGeminiKeychainSecret } from "../rubato-pi/src/gemini-keychain.mjs";
@@ -395,7 +396,10 @@ export function printUsage(stdout = process.stdout) {
   stdout.write("       rubato auth usage                      quota left per account, and Codex reset passes\n");
   stdout.write("       rubato auth disable|enable <provider>   hide or show its models; the login stays\n");
   stdout.write("       rubato auth balance anthropic on|off   automatic quota-aware account allocation\n");
-  stdout.write("       add --json to status, usage, login, set-key, set-setup-token, check, pin, unpin, remove, disable, enable, balance for the GUI contract\n");
+  stdout.write("       rubato auth custom-models [provider]   list user-registered custom models\n");
+  stdout.write("       rubato auth add-custom-model <provider> <baseId> <id> [--name <label>]\n");
+  stdout.write("       rubato auth remove-custom-model <provider> <id>\n");
+  stdout.write("       add --json to status, usage, login, set-key, set-setup-token, check, pin, unpin, remove, disable, enable, balance, custom-models, add-custom-model, remove-custom-model for the GUI contract\n");
   stdout.write(`providers: ${PROVIDERS.map((provider) => provider.id).join(", ")}\n`);
   stdout.write("Anthropic: oauth or token (sk-ant-oat setup-token). Token stays in ~/.claude, not auth.json.\n");
 }
@@ -677,7 +681,7 @@ function apiKeyNotes(providerId) {
   if (providerId === "kiro") return ["키 대신 이 스크립트를 써도 됩니다: harness/scripts/kiro-setup.sh"];
   if (providerId === "opencode") return ["Keychain 서비스 opencode.ai 에 넣어 두어도 됩니다."];
   if (providerId === "b-ai") return ["B.AI 키입니다. 모델은 DeepSeek V4.1 Flash."];
-  if (providerId === "opengateway") return ["opengateway.ai 대시보드(API Keys → Create Key)에서 만든 키입니다. 모델은 DeepSeek V4.1 Flash Ultrafast 와 Eco."];
+  if (providerId === "opengateway") return ["opengateway.ai 대시보드(API Keys → Create Key)에서 만든 키입니다. 모델은 DeepSeek V4.1 Flash Ultrafast, Eco, Santa."];
   if (providerId === VERTEX_PROVIDER_ID) return ["서비스 계정 JSON(키 파일 경로도 됩니다)이나 Vertex express API 키입니다. macOS Keychain 서비스 vertex 에 저장합니다. 모델은 Gemini 4 Argon."];
   if (providerId === GEMINI_PROVIDER_ID) return ["Google AI Studio 에서 만든 Gemini API 키입니다. Keychain 서비스 gemini 에 넣어 두어도 됩니다. 모델은 Gemini 4 Hydrogen."];
   if (providerId === "nanogpt") return ["nano-gpt.com/api 에서 만든 키입니다. 모델은 GLM 5.3 Uncensored 와 GLM 5.3 Flash Uncensored."];
@@ -847,9 +851,75 @@ export async function runSetSetupTokenDirect(args, ctx) {
   return { ok: true, provider: "anthropic", method: "setup-token", path: savedPath };
 }
 
+function customModelStoreOf(ctx) {
+  return ctx.customModels ?? createCustomModelStore({ env: ctx.env ?? process.env, home: homeOf(ctx) });
+}
+
+function parseCustomModelAddArgs(rest) {
+  const positional = [];
+  let name;
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg === "--name") {
+      if (i + 1 >= rest.length) return { error: "--name requires a value" };
+      name = rest[++i];
+      continue;
+    }
+    if (typeof arg === "string" && arg.startsWith("--name=")) {
+      name = arg.slice("--name=".length);
+      continue;
+    }
+    positional.push(arg);
+  }
+  const [provider, baseId, id, ...extraName] = positional;
+  if (!provider || !baseId || !id) return { error: "usage" };
+  if (name === undefined && extraName.length > 0) name = extraName.join(" ");
+  return { provider, baseId, id, ...(name !== undefined ? { name } : {}) };
+}
+
+function formatCustomModels(map, providerFilter) {
+  const entries = providerFilter
+    ? (Object.hasOwn(map, providerFilter) ? [[providerFilter, map[providerFilter]]] : [])
+    : Object.entries(map);
+  if (entries.length === 0) return "(no custom models)\n";
+  const lines = [];
+  for (const [provider, list] of entries) {
+    lines.push(`${provider}`);
+    for (const item of list) {
+      const label = item.name ? ` (${item.name})` : "";
+      lines.push(`  ${item.id}${label}  <- ${item.baseId}`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 export async function handleAuthArgs(argv, ctx) {
   const [cmd, ...rest] = argv;
   try {
+    if (cmd === "custom-models") {
+      const providerFilter = rest[0] ? (resolveLoginProvider(rest[0])?.id ?? rest[0]) : undefined;
+      const { providers } = customModelStoreOf(ctx).list();
+      (ctx.stdout ?? process.stdout).write(formatCustomModels(providers, providerFilter));
+      return "ok";
+    }
+    if (cmd === "add-custom-model") {
+      const parsed = parseCustomModelAddArgs(rest);
+      if (parsed.error === "usage") return "usage";
+      if (parsed.error) { writeError(ctx, parsed.error); return "error"; }
+      const id = await resolveProviderArg(parsed.provider, ctx);
+      if (!id) return "usage";
+      const result = customModelStoreOf(ctx).add({ ...parsed, provider: id });
+      const added = result.providers[id]?.find((entry) => entry.id === parsed.id);
+      (ctx.stdout ?? process.stdout).write(`Added custom model ${id}/${parsed.id}${added?.name ? ` (${added.name})` : ""} from ${parsed.baseId}.\n`);
+      return "ok";
+    }
+    if (cmd === "remove-custom-model") {
+      const id = await resolveProviderArg(rest[0], ctx);
+      if (!id || rest[1] === undefined) return "usage";
+      customModelStoreOf(ctx).remove({ provider: id, id: rest[1] });
+      (ctx.stdout ?? process.stdout).write(`Removed custom model ${id}/${rest[1]}.\n`);
+      return "ok";
+    }
     if (cmd === "login" || cmd === "add") return runLoginCommand(rest, ctx);
     if (cmd === "set-key") {
       const id = await resolveProviderArg(rest[0], ctx);
@@ -1176,7 +1246,7 @@ export async function handleJsonArgs(argv, ctx) {
     return code === "usage" ? "usage" : "error";
   };
   const [cmd, ...rest] = argv;
-  const commands = new Set(["status", "list", "usage", "login", "add", "set-key", "set-setup-token", "check", "pin", "unpin", "remove", "disable", "enable", "balance"]);
+  const commands = new Set(["status", "list", "usage", "login", "add", "set-key", "set-setup-token", "check", "pin", "unpin", "remove", "disable", "enable", "balance", "custom-models", "add-custom-model", "remove-custom-model"]);
   if (cmd !== undefined && !commands.has(cmd)) return fail("usage", `Unknown command: ${cmd}`);
   try {
     if (cmd === "status" || cmd === "list" || cmd === undefined) {
@@ -1189,6 +1259,32 @@ export async function handleJsonArgs(argv, ctx) {
     }
     if (cmd === "set-setup-token") {
       reply(await runSetSetupTokenDirect(rest, ctx));
+      return "ok";
+    }
+    if (cmd === "custom-models") {
+      const { providers } = customModelStoreOf(ctx).list();
+      if (rest[0]) {
+        const filter = resolveLoginProvider(rest[0])?.id ?? rest[0];
+        reply({ providers: Object.hasOwn(providers, filter) ? { [filter]: providers[filter] } : {} });
+      } else {
+        reply({ providers });
+      }
+      return "ok";
+    }
+    if (cmd === "add-custom-model") {
+      const parsed = parseCustomModelAddArgs(rest);
+      if (parsed.error === "usage") return fail("usage", "add-custom-model needs <provider> <baseId> <id> [--name <label>]");
+      if (parsed.error) return fail("usage", parsed.error);
+      const resolvedProvider = resolveLoginProvider(parsed.provider);
+      if (!resolvedProvider?.id) return fail("usage", `Unknown provider: ${parsed.provider}`);
+      reply(customModelStoreOf(ctx).add({ ...parsed, provider: resolvedProvider.id }));
+      return "ok";
+    }
+    if (cmd === "remove-custom-model") {
+      const resolvedProvider = resolveLoginProvider(rest[0]);
+      if (!resolvedProvider?.id) return fail("usage", `Unknown provider: ${rest[0] ?? ""}`);
+      if (rest[1] === undefined) return fail("usage", "remove-custom-model needs <provider> <id>");
+      reply(customModelStoreOf(ctx).remove({ provider: resolvedProvider.id, id: rest[1] }));
       return "ok";
     }
     const resolved = resolveLoginProvider(rest[0]);

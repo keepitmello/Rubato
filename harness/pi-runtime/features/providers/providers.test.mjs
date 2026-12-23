@@ -240,6 +240,8 @@ test("feature stages one stock-bound closure and its default factory builds the 
       && [
         "dist/rubato-features/providers/auth-pool/runtime-pool.mjs",
         "dist/rubato-features/providers/provider-switch.mjs",
+        "dist/rubato-features/providers/product-model-catalog.mjs",
+        "dist/rubato-features/providers/model-label.mjs",
       ].includes(entry.path))
   ));
   assert.ok(providersFeature.files.every((entry) => !entry.sourcePath.includes("/rubato/node_modules/")));

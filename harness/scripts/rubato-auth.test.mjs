@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -674,4 +674,65 @@ test("auth usage follows the global quota toggle, not a legacy seat's spreadQuot
   assert.match(formatAllocationNow(usage, env), /Lead main → anthropic\/claude-opus-5-5 \(high\) > agy\/main\/gemini-4-neon \(medium\)/);
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), considerQuota: true }));
   assert.match(formatAllocationNow(usage, env), /Lead main → agy\/main\/gemini-4-neon \(medium\) > anthropic\/claude-opus-5-5 \(high\)/);
+});
+
+test("custom-models, add-custom-model, and remove-custom-model work in text and --json modes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-auth-custom-cli-"));
+  const agentDir = join(root, ".rubato-pi", "agent");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+    providers: {
+      opengateway: {
+        name: "OpenGateway",
+        baseUrl: "https://apis.opengateway.ai/v1",
+        api: "openai-completions",
+        apiKey: "$OPENGATEWAY_API_KEY",
+        authHeader: true,
+        models: [{ id: "deepseek/deepseek-v4.1-flash-eco", name: "v4.1 Flash Eco", input: ["text", "image"] }],
+      },
+    },
+  }));
+  const makeIo = () => {
+    let out = "";
+    let err = "";
+    return {
+      env: { HOME: root, PI_CODING_AGENT_DIR: agentDir },
+      home: root,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+      text: () => out,
+      errText: () => err,
+    };
+  };
+  try {
+    const addJson = makeIo();
+    assert.equal(await handleJsonArgs([
+      "add-custom-model", "opengateway", "deepseek/deepseek-v4.1-flash-eco", "deepseek/deepseek-v4.1-flash-custom", "--name", "My Custom",
+    ], addJson), "ok");
+    const added = JSON.parse(addJson.text());
+    assert.deepEqual(added.providers.opengateway, [
+      { id: "deepseek/deepseek-v4.1-flash-custom", baseId: "deepseek/deepseek-v4.1-flash-eco", name: "My Custom" },
+    ]);
+
+    const listText = makeIo();
+    assert.equal(await handleAuthArgs(["custom-models", "opengateway"], listText), "ok");
+    assert.match(listText.text(), /deepseek\/deepseek-v4\.1-flash-custom \(My Custom\)/);
+
+    const listJson = makeIo();
+    assert.equal(await handleJsonArgs(["custom-models"], listJson), "ok");
+    assert.equal(JSON.parse(listJson.text()).providers.opengateway.length, 1);
+
+    const badProvider = makeIo();
+    assert.equal(await handleJsonArgs(["add-custom-model", "agy", "gemini-4-neon", "gemini-9"], badProvider), "usage");
+
+    const removeText = makeIo();
+    assert.equal(await handleAuthArgs(["remove-custom-model", "opengateway", "deepseek/deepseek-v4.1-flash-custom"], removeText), "ok");
+    assert.match(removeText.text(), /Removed custom model opengateway\/deepseek\/deepseek-v4\.1-flash-custom/);
+
+    const emptyJson = makeIo();
+    assert.equal(await handleJsonArgs(["custom-models"], emptyJson), "ok");
+    assert.deepEqual(JSON.parse(emptyJson.text()), { providers: {} });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

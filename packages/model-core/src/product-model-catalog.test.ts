@@ -20,7 +20,7 @@ import {
 // 테스트가 먼저 깨지고, 고치는 일은 값을 다시 베끼는 일이 된다.
 const XAI_GROK = PRODUCT_MODEL_ORDER.xai[0]
 const BAI_FLASH = PRODUCT_MODEL_ORDER["b-ai"][0]
-const [OPENGATEWAY_FLASH, OPENGATEWAY_FLASH_ECO] = PRODUCT_MODEL_ORDER.opengateway
+const [OPENGATEWAY_FLASH, OPENGATEWAY_FLASH_ECO, OPENGATEWAY_FLASH_SANTA] = PRODUCT_MODEL_ORDER.opengateway
 const [FABLE, OPUS, SONNET] = PRODUCT_MODEL_ORDER.anthropic
 const [SOL] = PRODUCT_MODEL_ORDER["openai-codex"]
 const pick = (item: { provider: string; id: string }) => `${item.provider}/${item.id}`
@@ -126,9 +126,16 @@ describe("product model catalog", () => {
     expect(isProductCatalogSlug(`opengateway/${OPENGATEWAY_FLASH}`)).toBe(true)
     expect(productCatalogLabel({ provider: "opengateway", id: OPENGATEWAY_FLASH })).toBe("v4.1 Flash Ultrafast")
     expect(productCatalogLabel({ provider: "opengateway", id: OPENGATEWAY_FLASH_ECO })).toBe("v4.1 Flash Eco")
-    expect(admitProductCatalogItems([{ provider: "opengateway", id: OPENGATEWAY_FLASH }, { provider: "opengateway", id: OPENGATEWAY_FLASH_ECO }, { provider: "opengateway", id: "z-ai/glm-5.3" }]).map(pick)).toEqual([
+    expect(productCatalogLabel({ provider: "opengateway", id: OPENGATEWAY_FLASH_SANTA })).toBe("v4.1 Flash Santa")
+    expect(admitProductCatalogItems([
+      { provider: "opengateway", id: OPENGATEWAY_FLASH },
+      { provider: "opengateway", id: OPENGATEWAY_FLASH_ECO },
+      { provider: "opengateway", id: OPENGATEWAY_FLASH_SANTA },
+      { provider: "opengateway", id: "z-ai/glm-5.3" },
+    ]).map(pick)).toEqual([
       `opengateway/${OPENGATEWAY_FLASH}`,
       `opengateway/${OPENGATEWAY_FLASH_ECO}`,
+      `opengateway/${OPENGATEWAY_FLASH_SANTA}`,
     ])
     // NanoGPT 는 GLM 5.3 Uncensored 와 Flash Uncensored 두 행만 피커에 들인다.
     const [NANOGPT_GLM, NANOGPT_GLM_FLASH] = PRODUCT_MODEL_ORDER.nanogpt
@@ -266,10 +273,11 @@ describe("product model catalog", () => {
   test("admits rows the user registered as custom models and still drops unmarked extras", () => {
     const custom = { provider: "anthropic", id: "claude-custom-9", name: "Custom 9", customModel: true }
     const extra = { provider: "anthropic", id: "claude-unlisted-9", name: "Unlisted 9" }
-    const catalogRow = { provider: "anthropic", id: OPUS, customModel: true }
+    const catalogRow = { provider: "anthropic", id: OPUS, name: "Stale Custom Name", customModel: true }
     expect(availableProductModelIds([custom, extra, catalogRow])).toEqual([`anthropic/${OPUS}`, "anthropic/claude-custom-9"])
     expect(admitProductCatalogItems([custom, extra])).toEqual([custom])
     expect(admitProductCatalogItems([{ provider: "anthropic", id: custom.id, model: custom }])).toHaveLength(1)
     expect(productCatalogLabel(custom)).toBe("Custom 9")
+    expect(productCatalogLabel(catalogRow)).toBe("Opus 5.6")
   })
 })

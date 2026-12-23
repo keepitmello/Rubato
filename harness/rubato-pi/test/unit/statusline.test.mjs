@@ -39,6 +39,7 @@ import { CURSOR_GROK_ID } from "../../src/cursor-grok-fast.mjs";
 import {
   BAI_FLASH_MODEL_ID,
   OPENGATEWAY_FLASH_ECO_MODEL_ID,
+  OPENGATEWAY_FLASH_SANTA_MODEL_ID,
   OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID,
 } from "../../src/session-defaults.mjs";
 import { installStatusline, extensionStatusLine, canSetFooter, hookExtensionRunnerFooter, ctxFromHostSession, paintStatusLines, registerFooterHost, footerHost, fallbackStatusLines, RUBATO_FOOTER_HOST } from "../../src/extensions/statusline.mjs";
@@ -109,6 +110,8 @@ test("shortens Claude-style model ids the way the statusline does", () => {
   assert.equal(shortModelLabel(`opengateway/${OPENGATEWAY_FLASH_ULTRAFAST_MODEL_ID}:high`), "v4.1 Flash Ultrafast");
   assert.equal(shortModelLabel(`opengateway/${OPENGATEWAY_FLASH_ECO_MODEL_ID}`), "v4.1 Flash Eco");
   assert.equal(shortModelLabel(`opengateway/${OPENGATEWAY_FLASH_ECO_MODEL_ID}:high`), "v4.1 Flash Eco");
+  assert.equal(shortModelLabel(`opengateway/${OPENGATEWAY_FLASH_SANTA_MODEL_ID}`), "v4.1 Flash Santa");
+  assert.equal(shortModelLabel(`opengateway/${OPENGATEWAY_FLASH_SANTA_MODEL_ID}:high`), "v4.1 Flash Santa");
   assert.equal(shortModelLabel("unknown-model:high"), "unknown-model");
 });
 

@@ -68,6 +68,9 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       sessionIndexPath: path.join(serverDir, 'session-index.json'),
       threadRequestsPath: path.join(serverDir, 'thread-requests.json'),
       serverId: previous?.serverId ?? randomUUID(), idleMs, onError, log, sessionLink: hosted?.sessionLink,
+      onBeforeCatalogueProbe: () => {
+        if (hosted && !sessionDefaultsLookCurrent(agentDir)) ensureSessionDefaults(agentDir);
+      },
       onStopCompanionServices: async (companionId) => (residents ? await residents.removeCompanion(companionId) : []),
       workerFactory: workerFactory ?? (hosted ? ((metadata, creation) => new SessionWorker(metadata, workerOptions(metadata, creation))) : ((metadata) => new RpcWorker(metadata, {
         env: { RUBATO_PI_CODING_AGENT_DIR: agentDir },

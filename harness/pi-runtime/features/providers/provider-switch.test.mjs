@@ -9,11 +9,15 @@ import {
   readDisabledProviders,
   setProviderDisabled,
   withoutDisabledProviders,
+  applyAvailableModelPolicy,
+  currentConfiguredCustomModels,
+  withConfiguredCustomModels,
   readAccountLoadBalancing,
   setAccountLoadBalancing,
   readMessageThreadsSetting,
   currentMessageThreadsEnabled,
 } from "./provider-switch.mjs";
+import { PRODUCT_MODEL_ORDER } from "../model-picker/product-model-catalog.mjs";
 
 function home(text) {
   const dir = mkdtempSync(join(tmpdir(), "rb-provider-switch-"));
@@ -113,5 +117,56 @@ test("Anthropic message threads stay on unless providers.messageThreads is false
     assert.equal(currentMessageThreadsEnabled(off), true);
   } finally {
     for (const dir of [missing, broken, off]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("withConfiguredCustomModels re-tags models.json rows and lets upstream catalog rows win", () => {
+  const ogEco = PRODUCT_MODEL_ORDER.opengateway[1];
+  const ngBase = PRODUCT_MODEL_ORDER.nanogpt[0];
+  const dir = home(JSON.stringify({
+    providers: {
+      disabled: ["cursor"],
+      customModels: {
+        opengateway: [
+          { id: "deepseek/deepseek-v4.1-flash-custom", baseId: ogEco, name: "Custom Flash" },
+          { id: ogEco, baseId: ogEco, name: "Old Custom Eco" },
+        ],
+        nanogpt: [
+          { id: "z-ai/glm-5.4-preview", baseId: ngBase, name: "GLM 5.4 Preview" },
+        ],
+        agy: [
+          { id: "gemini-9", baseId: "gemini-4-neon", name: "Unsupported" },
+        ],
+      },
+    },
+  }));
+  try {
+    const custom = currentConfiguredCustomModels(dir);
+    const raw = [
+      { provider: "cursor", id: "composer-2.5", name: "Composer" },
+      { provider: "opengateway", id: ogEco, name: "Old Custom Eco", customModel: true },
+      { provider: "opengateway", id: "deepseek/deepseek-v4.1-flash-custom", name: "deepseek/deepseek-v4.1-flash-custom" },
+      { provider: "nanogpt", id: "z-ai/glm-5.4-preview", name: "z-ai/glm-5.4-preview" },
+      { provider: "opengateway", id: "unregistered/extra", name: "Extra" },
+      { provider: "agy", id: "gemini-9", name: "Gemini 9" },
+    ];
+    const result = applyAvailableModelPolicy(raw, currentDisabledProviders(dir), custom);
+    assert.deepEqual(result.map((m) => `${m.provider}/${m.id}`), [
+      `opengateway/${ogEco}`,
+      "opengateway/deepseek/deepseek-v4.1-flash-custom",
+      "nanogpt/z-ai/glm-5.4-preview",
+      "opengateway/unregistered/extra",
+      "agy/gemini-9",
+    ]);
+    assert.equal(result[0].customModel, undefined);
+    assert.equal(result[1].customModel, true);
+    assert.equal(result[1].name, "Custom Flash");
+    assert.equal(result[2].customModel, true);
+    assert.equal(result[2].name, "GLM 5.4 Preview");
+    assert.equal(result[3].customModel, undefined);
+    assert.equal(result[4].customModel, undefined);
+    assert.equal(withConfiguredCustomModels([], custom).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

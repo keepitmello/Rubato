@@ -176,15 +176,17 @@ export interface BaseModelCandidate {
 /** Pick official, non-account-lane models from this provider as base templates for cloning. */
 export function baseModelCandidates(
   providerId: string,
-  models: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+  models: ReadonlyArray<{ readonly slug: string; readonly name: string; readonly isCustom?: boolean }>,
   customEntries: ReadonlyArray<CustomModelEntry>,
 ): ReadonlyArray<BaseModelCandidate> {
   const customIds = new Set(customEntries.map((entry) => entry.id));
+  const hasAuthoritativeFlag = models.some((model) => typeof model.isCustom === "boolean");
   const seen = new Set<string>();
   const out: BaseModelCandidate[] = [];
   for (const model of models) {
     const id = modelIdFromSlug(providerId, model.slug);
-    if (!id || seen.has(id) || ACCOUNT_LANE_SUFFIX.test(id) || customIds.has(id)) continue;
+    const isCustom = hasAuthoritativeFlag ? model.isCustom === true : customIds.has(id);
+    if (!id || seen.has(id) || ACCOUNT_LANE_SUFFIX.test(id) || isCustom) continue;
     seen.add(id);
     out.push({ id, name: model.name });
   }

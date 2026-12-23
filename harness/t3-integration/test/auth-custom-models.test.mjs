@@ -156,4 +156,114 @@ describe("auth custom models store & service", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("bootstraps missing models.json or missing provider entry for opengateway and nanogpt on add", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rubato-auth-bootstrap-"));
+    const home = path.join(root, "home");
+    const agentDir = path.join(home, ".rubato-pi", "agent");
+    const modelsJsonPath = path.join(agentDir, "models.json");
+    try {
+      const store = createCustomModelStore({ home, agentDir, env: { HOME: home } });
+      store.add({
+        provider: "opengateway",
+        id: "deepseek/deepseek-v4.1-flash-custom",
+        baseId: "deepseek/deepseek-v4.1-flash-eco",
+        name: "Custom Flash",
+      });
+      let parsed = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
+      assert.equal(parsed.providers.opengateway.baseUrl, "https://apis.opengateway.ai/v1");
+      const ogCustom = parsed.providers.opengateway.models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-custom");
+      assert.ok(ogCustom);
+      assert.equal(ogCustom.name, "Custom Flash");
+      assert.equal(ogCustom.customModel, true);
+
+      // Adding NanoGPT when models.json exists without a nanogpt provider bootstraps nanogpt cleanly.
+      store.add({
+        provider: "nanogpt",
+        id: "z-ai/glm-5.4-preview",
+        baseId: "z-ai/glm-5.3-uncensored",
+        name: "GLM 5.4 Preview",
+      });
+      parsed = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
+      assert.equal(parsed.providers.nanogpt.baseUrl, "https://api.nano-gpt.com/api/v1");
+      const ngCustom = parsed.providers.nanogpt.models.find((m) => m.id === "z-ai/glm-5.4-preview");
+      assert.ok(ngCustom);
+      assert.equal(ngCustom.name, "GLM 5.4 Preview");
+      assert.equal(ngCustom.customModel, true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects wrong-shape models.json structures with 400 invalid-models-json without overwriting data", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rubato-auth-badshape-"));
+    const home = path.join(root, "home");
+    const agentDir = path.join(home, ".rubato-pi", "agent");
+    const modelsJsonPath = path.join(agentDir, "models.json");
+    try {
+      mkdirSync(agentDir, { recursive: true });
+      const cases = [
+        JSON.stringify({ providers: [] }),
+        JSON.stringify({ providers: "bad" }),
+        JSON.stringify({ providers: { opengateway: "not-an-object" } }),
+        JSON.stringify({ providers: { opengateway: { models: {} } } }),
+        JSON.stringify({ providers: { opengateway: { models: { existing: true } } } }),
+      ];
+      const store = createCustomModelStore({ home, agentDir, env: { HOME: home } });
+      for (const raw of cases) {
+        writeFileSync(modelsJsonPath, raw, "utf8");
+        assert.throws(
+          () => store.add({
+            provider: "opengateway",
+            id: "deepseek/deepseek-v4.1-flash-custom",
+            baseId: "deepseek/deepseek-v4.1-flash-eco",
+          }),
+          (err) => err instanceof CustomModelRequestError && err.status === 400 && err.code === "invalid-models-json",
+          `expected 400 invalid-models-json for ${raw}`,
+        );
+        assert.equal(readFileSync(modelsJsonPath, "utf8"), raw, `models.json must remain untouched for ${raw}`);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("remove preserves hand-authored non-customModel rows sharing the same id", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rubato-auth-remove-manual-"));
+    const home = path.join(root, "home");
+    const agentDir = path.join(home, ".rubato-pi", "agent");
+    const modelsJsonPath = path.join(agentDir, "models.json");
+    try {
+      mkdirSync(path.join(home, ".rubato"), { recursive: true });
+      mkdirSync(agentDir, { recursive: true });
+      writeFileSync(path.join(home, ".rubato", "rubato.jsonc"), JSON.stringify({
+        providers: {
+          customModels: {
+            opengateway: [
+              { id: "manual/shared-id", baseId: "deepseek/deepseek-v4.1-flash-eco", name: "Tracked" },
+            ],
+          },
+        },
+      }), "utf8");
+      writeFileSync(modelsJsonPath, JSON.stringify({
+        providers: {
+          opengateway: {
+            name: "OpenGateway",
+            baseUrl: "https://apis.opengateway.ai/v1",
+            models: [
+              { id: "deepseek/deepseek-v4.1-flash-eco", name: "v4.1 Flash Eco" },
+              { id: "manual/shared-id", name: "Hand Authored", contextWindow: 65536, maxTokens: 8192 },
+            ],
+          },
+        },
+      }, null, 2), "utf8");
+      const store = createCustomModelStore({ home, agentDir, env: { HOME: home } });
+      store.remove({ provider: "opengateway", id: "manual/shared-id" });
+      const after = JSON.parse(readFileSync(modelsJsonPath, "utf8")).providers.opengateway.models;
+      assert.equal(after.some((m) => m.id === "manual/shared-id" && m.name === "Hand Authored"), true);
+      assert.deepEqual(store.list().providers, {});
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -439,7 +439,7 @@ export const CATALOGUE_REFRESH_MS = 60_000;
 export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyIdleMs,
   workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {},
   inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now,
-  onStopCompanionServices = async () => [] } = {}) {
+  onStopCompanionServices = async () => [], onBeforeCatalogueProbe = async () => {} } = {}) {
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
   const resolvedAgyIdleMs = agyIdleMs !== undefined ? agyIdleMs : (idleMs === null ? null : resolveAgyIdleTimeoutMs());
   if (resolvedAgyIdleMs !== null && (!Number.isFinite(resolvedAgyIdleMs) || resolvedAgyIdleMs < 0)) throw new TypeError('Invalid agyIdleMs');
@@ -506,7 +506,8 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
       if (now() - cached.at >= CATALOGUE_REFRESH_MS && !stopped) probe(cwd, stamp).catch(onError);
       return cached.value;
     }
-    return probe(cwd, stamp);
+    await onBeforeCatalogueProbe(cwd);
+    return probe(cwd, await stampOf(cwd));
   };
   const probe = (cwd, stamp) => {
     const key = `${cwd}\0${stamp}`;
