@@ -205,6 +205,38 @@ function value(input, ...keys) {
   return keys.map((key) => input[key]).find((candidate) => typeof candidate === "string");
 }
 
+function packagedBundleRoot(env) {
+  if (env.RUBATO_BUNDLE_DIR?.trim()) return env.RUBATO_BUNDLE_DIR;
+  if (!env.RUBATO_PI_ENGINE_DIR?.trim()) return;
+  for (let dir = path.resolve(env.RUBATO_PI_ENGINE_DIR); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, "bundle.json"))) return dir;
+    if (dir === path.dirname(dir)) return;
+  }
+}
+
+// This is a runtime invariant, independent of the user's workspace permission preset.
+export function blocksPackagedEdit({ toolName, input }, cwd, env) {
+  const name = toolName.toLowerCase().replace(/^functions\./, "").replaceAll("_", "");
+  if (!["edit", "write", "editfile", "writefile", "applypatch", "multiedit"].includes(name)) return false;
+  const bundle = packagedBundleRoot(env);
+  if (!bundle) return false;
+  const api = /^[a-z]:[\\/]|^\\\\/i.test(bundle) ? path.win32 : path;
+  const root = api.resolve(bundle);
+  const within = (base, file) => {
+    const rel = api.relative(base, file);
+    return !api.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${api.sep}`);
+  };
+  const paths = name === "applypatch"
+    ? extractPatchedPaths(typeof input === "string" ? input : value(input, "input", "patchText", "patch") ?? "")
+    : [input, ...Array.isArray(input?.edits) ? input.edits : []].flatMap((edit) => [edit?.path, edit?.file_path, edit?.filePath]);
+  return paths.some((file) => {
+    if (typeof file !== "string") return false;
+    const expanded = expandHome(file.replace(/^@/, "").replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " "));
+    const target = api.resolve(cwd, expanded);
+    return within(root, target) || (api === path && within(normalizePath(root), normalizePath(target)));
+  });
+}
+
 export function parsePermissionRequests(toolName, input, cwd) {
   const fallback = (permission) => [{ permission, patterns: ["*"], always: ["*"] }];
   if (toolName === "monitor" && value(input, "path")) {

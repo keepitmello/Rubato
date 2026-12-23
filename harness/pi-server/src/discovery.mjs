@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, open, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, open, realpath, stat } from 'node:fs/promises';
 import { connect } from 'node:net';
 import path from 'node:path';
 import { readDescriptor } from './descriptor.mjs';
@@ -33,6 +33,31 @@ export function socketAlive(socketPath) {
 async function liveDescriptor(file) {
   try { const descriptor = await readDescriptor(file); return await socketAlive(descriptor.socketPath) ? descriptor : undefined; }
   catch (error) { if (error.code === 'ENOENT' || error instanceof SyntaxError) return; throw error; }
+}
+
+async function readLogTail(file, offset = 0) {
+  try {
+    const handle = await open(file, 'r');
+    try {
+      const { size } = await handle.stat();
+      const start = Math.max(offset, size - 64 * 1024);
+      if (start >= size) return '';
+      const buffer = Buffer.alloc(size - start);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      return buffer.toString('utf8', 0, bytesRead).trim();
+    } finally { await handle.close(); }
+  } catch { return ''; }
+}
+
+// The app can exhaust its retries before catalogue even asks for the engine.
+// Never quote the descriptor (or an error superseded by a successful start).
+async function lastStartupFailure(file) {
+  const lines = (await readLogTail(file)).split(/\r?\n/);
+  for (const line of lines.reverse()) {
+    if (/^\s*\{\s*"version"\s*:\s*1\s*,\s*"serverId"\s*:/.test(line)) break;
+    if (/^rubato-pi-server:/.test(line)) return line.slice(0, 800);
+  }
+  return '';
 }
 
 /** Shared CLI/GUI bootstrap. Concurrent presentations contend on one profile
@@ -70,7 +95,7 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
       const deadline = Date.now() + timeoutMs;
       // A failure quotes only what this start wrote, not older lines from earlier starts.
       const logStart = await stat(logFile).then((info) => info.size, () => 0);
-      const newLog = async () => { try { return (await readFile(logFile)).subarray(logStart).toString('utf8').slice(-800).trim(); } catch { return ''; } };
+      const newLog = async () => (await readLogTail(logFile, logStart)).slice(-800);
       // The packaged desktop app starts, supervises and stops its own engine (desktop
       // RubatoEngineLifecycle.ts); a second engine started here would fight it for the profile.
       if (appOwned) {
@@ -79,7 +104,7 @@ export async function ensureProfileEngine({ descriptorPath, nodeBin = process.ex
           const ready = await liveDescriptor(descriptorPath);
           if (ready && matchesExpectedAppRoot(ready)) return ready;
         }
-        const tail = await newLog();
+        const tail = await newLog() || await lastStartupFailure(logFile);
         throw new Error(`The Rubato app's engine did not come up${tail ? `\n${tail}` : ''}`);
       }
       if (launchd.manages({ agentDir, env }) && await launchd.kickstart({ env })) {

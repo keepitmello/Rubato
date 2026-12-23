@@ -10,6 +10,8 @@ import {
   BUNDLE_DIR_ENV,
   BundleArchiveError,
   extractTar,
+  FILE_INDEX,
+  verifyUnpackedStageIntegrity,
   isReadyBundleDir,
   planArchivedBundle,
   prepareArchivedBundle,
@@ -415,5 +417,92 @@ describe("prepareArchivedBundle", () => {
     expect(await prepareArchivedBundle({ env: g.env, resourcesPath: g.resources, createUi: () => closing.ui })).toEqual({ status: "closed" });
     expect(closing.calls).toContain("fail:corrupt");
     expect(g.env[BUNDLE_DIR_ENV]).toBeUndefined();
+  });
+});
+
+const worker = "engine/pi/rubato-features/media-tools/src/research/cua-worker-run.mjs";
+function sealedEntries(): Entry[] {
+  const digest = (data: string) => NodeCrypto.createHash("sha256").update(data).digest("hex");
+  const files = ["dist/main.js", "dist/main.d.ts", "dist/core/agent-session-services.js", "dist/core/agent-session-services.d.ts"]
+    .map((hook) => ({ path: `node_modules/@earendil-works/pi-coding-agent/${hook}`, patches: [`runtime-factories/${hook}`], after: digest("hook") }));
+  const receipt = {
+    files, packageSha256: digest("{}"), lockSha256: digest("{}"), binShims: [],
+    addedFiles: [{ path: worker.slice("engine/pi/".length), sha256: digest("good") }, { path: "native.node", sha256: digest("unsigned") }],
+  };
+  return [
+    { name: "bundle.json", data: "{}" }, { name: "engine/pi/rubato-pi-stage.json", data: JSON.stringify(receipt) },
+    { name: "engine/pi/package.json", data: "{}" }, { name: "engine/pi/package-lock.json", data: "{}" },
+    ...files.map(({ path }) => ({ name: `engine/pi/${path}`, data: "hook" })),
+    { name: worker, data: "good" }, { name: "engine/pi/native.node", data: "signed" },
+  ];
+}
+
+describe("sealed runtime recovery", () => {
+  it("streams large files from the archive when a same-size legacy donor disagrees", async () => {
+    const name = "engine/pi/big.bin";
+    const f = fixture([{ name: "bundle.json", data: "{}" }, { name, data: BIG }]);
+    const plan = f.unpackPlan();
+    const donor = NodePath.join(f.base, "aaaaaaaaaaaa");
+    const meta = { size: BIG.length, sha256: NodeCrypto.createHash("sha256").update(BIG).digest("hex") };
+    NodeFS.mkdirSync(NodePath.join(donor, "engine/pi"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(donor, name), Buffer.alloc(BIG.length));
+    NodeFS.writeFileSync(NodePath.join(donor, READY_MARKER), "{}");
+    NodeFS.writeFileSync(NodePath.join(donor, FILE_INDEX), JSON.stringify({ schema: 1, files: { [name]: meta } }));
+    await unpackArchivedBundle({ ...plan, manifest: { ...plan.manifest, largeFiles: { [name]: meta } } });
+    expect(NodeFS.readFileSync(NodePath.join(f.target, name)).equals(BIG)).toBe(true);
+    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8")).hardlinked).toBe(0);
+  });
+
+  it.each(["legacy", "matching timestamps"])('does not propagate corruption from a %s donor', async (mode) => {
+    const f = fixture(sealedEntries());
+    const plan = f.unpackPlan();
+    await unpackArchivedBundle(plan);
+    const donor = NodePath.join(f.base, "aaaaaaaaaaaa");
+    NodeFS.renameSync(f.target, donor);
+    const file = NodePath.join(donor, worker);
+    const indexPath = NodePath.join(donor, FILE_INDEX);
+    const index = JSON.parse(NodeFS.readFileSync(indexPath, "utf8"));
+    NodeFS.writeFileSync(file, "oops");
+    if (mode === "legacy") {
+      for (const meta of Object.values(index.files) as Array<Record<string, unknown>>) {
+        delete meta.mtimeMs;
+        delete meta.ctimeMs;
+      }
+    } else {
+      // Simulate a filesystem reporting unchanged timestamps despite a same-size overwrite.
+      const { mtimeMs, ctimeMs } = NodeFS.statSync(file);
+      Object.assign(index.files[worker], { mtimeMs, ctimeMs });
+    }
+    NodeFS.writeFileSync(indexPath, JSON.stringify(index));
+    let passes = 0;
+    await unpackArchivedBundle(plan, { onProgress: ({ phase }) => { if (phase === "finishing") passes++; } });
+    expect(passes).toBe(mode === "legacy" ? 1 : 2);
+    expect(NodeFS.readFileSync(NodePath.join(f.target, worker), "utf8")).toBe("good");
+    expect(NodeFS.readFileSync(file, "utf8")).toBe("oops");
+    const marker = JSON.parse(NodeFS.readFileSync(NodePath.join(f.target, READY_MARKER), "utf8"));
+    expect(marker.hardlinked).toBe(mode === "legacy" ? sealedEntries().length - 1 : 0);
+    await verifyUnpackedStageIntegrity(f.target);
+  });
+
+  it.each([worker, "engine/pi/package-lock.json", "engine/pi/native.node", "engine/pi/rubato-pi-stage.json"])("repairs %s on launch", async (name) => {
+    const f = fixture(sealedEntries());
+    await unpackArchivedBundle(f.unpackPlan());
+    const target = NodePath.join(f.target, name);
+    if (name === worker || name.endsWith(".node")) NodeFS.writeFileSync(target, name === worker ? "oops" : "");
+    else NodeFS.unlinkSync(target);
+    const log: string[] = [];
+    const result = await prepareArchivedBundle({ env: f.env, resourcesPath: f.resources, log: (line) => log.push(line),
+      createUi: () => ({ progress: () => {}, done: () => log.push("done"), fail: async () => "close" }) });
+    expect(result).toEqual({ status: "ready", bundleDir: f.target, unpacked: true });
+    expect(log[0]).toContain(NodePath.basename(name));
+    expect(log).toContain("done");
+    await verifyUnpackedStageIntegrity(f.target);
+    expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("never publishes fresh bytes that disagree with their receipt", async () => {
+    const f = fixture(sealedEntries().map((entry) => entry.name === worker ? { ...entry, data: "oops" } : entry));
+    await expect(unpackArchivedBundle(f.unpackPlan())).rejects.toMatchObject({ kind: "corrupt", message: expect.stringContaining("hash mismatch") });
+    expect(NodeFS.existsSync(f.target)).toBe(false);
   });
 });

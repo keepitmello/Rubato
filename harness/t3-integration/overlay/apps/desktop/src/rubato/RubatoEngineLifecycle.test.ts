@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalConsole:off -- A plain vitest file for a plain Electron-side helper.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
+import { runtimeBaseDir, shortHash } from "./RubatoBundleUnpack.ts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -44,14 +47,35 @@ const waitFor = async (check: () => boolean, ms = 5_000) => {
   return check();
 };
 
-function fixture(mode: "normal" | "crash" | "stubborn" = "normal", calls: unknown = []) {
+function fixture(mode: "normal" | "crash" | "stubborn" = "normal", calls: unknown = [], archived = false) {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rb-lifecycle-"));
   roots.push(root);
-  const bundleDir = NodePath.join(root, "Resources", "rubato");
+  let bundleDir = NodePath.join(root, "Resources", "rubato");
   NodeFS.mkdirSync(bundleDir, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(bundleDir, "bundle.json"), JSON.stringify({ version: "0.1.1", commit: "abc" }));
+  if (archived) {
+    const archive = NodeZlib.zstdCompressSync(NodeChildProcess.execFileSync("tar", ["-cf", "-", "-C", bundleDir, "bundle.json"]));
+    const sha256 = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+    const resources = NodePath.dirname(bundleDir);
+    NodeFS.writeFileSync(NodePath.join(resources, "rubato-bundle.tar.zst"), archive);
+    NodeFS.writeFileSync(NodePath.join(resources, "rubato-bundle.json"), JSON.stringify({
+      schema: 1, version: "0.1.1", commit: "abc", archive: "rubato-bundle.tar.zst", sha256,
+    }));
+    const base = runtimeBaseDir({ LOCALAPPDATA: root });
+    NodeFS.mkdirSync(base, { recursive: true });
+    const target = NodePath.join(base, shortHash(sha256));
+    NodeFS.renameSync(bundleDir, target);
+    bundleDir = target;
+    NodeFS.writeFileSync(NodePath.join(target, "broken"), "bad");
+  }
   const cli = NodePath.join(root, "fake-cli.mjs");
-  NodeFS.writeFileSync(cli, FAKE_ENGINE);
+  NodeFS.writeFileSync(cli, archived ? `
+    import { existsSync } from "node:fs";
+    if (existsSync(process.env.RUBATO_BUNDLE_DIR + "/broken") || process.env.FAKE_MODE === "crash") {
+      console.error("rubato-pi-server: Candidate stage payload hash mismatch: worker.mjs");
+      process.exit(1);
+    }
+    ${FAKE_ENGINE}` : FAKE_ENGINE);
   const files = { pids: NodePath.join(root, "pids.json"), messages: NodePath.join(root, "messages.jsonl") };
   const paths: RubatoRuntimePaths = {
     mode: "packaged", bundleDir, manifest: { version: "0.1.1", commit: "abc" }, stateDir: NodePath.join(root, "home", ".rubato-pi"),
@@ -66,6 +90,7 @@ function fixture(mode: "normal" | "crash" | "stubborn" = "normal", calls: unknow
   };
   const spawned: string[][] = [];
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, FAKE_MODE: mode, FAKE_PIDS: files.pids, FAKE_MESSAGES: files.messages };
+  if (archived) Object.assign(env, { LOCALAPPDATA: root, RUBATO_BUNDLE_DIR: bundleDir });
   const deps: EngineLifecycleDeps = {
     env, platform: process.platform, execPath: process.execPath, resourcesPath: NodePath.join(root, "Resources"),
     spawn: ((command: string, args: readonly string[], options: object) => { spawned.push([command, ...args]); return NodeChildProcess.spawn(command, args, options); }) as EngineLifecycleDeps["spawn"],
@@ -276,4 +301,47 @@ describe("a Windows build's runtime archive", () => {
     expect(isPackagedRubatoAt({}, root)).toBe(false);
     expect(isPackagedRubatoAt({}, undefined)).toBe(false);
   });
+});
+
+it.each(["normal", "crash"] as const)("repairs a stage failure just once when the replacement runs in %s mode", async (mode) => {
+  const f = fixture(mode, [], true);
+  const log: string[] = [];
+  const lifecycle = createEngineLifecycle({ ...f.deps, log: (line) => log.push(line) });
+  try {
+    await lifecycle.start();
+    if (mode === "normal") {
+      expect(await waitFor(() => f.pids() !== null)).toBe(true);
+      expect(lifecycle.state()).toMatchObject({ failures: 0, status: "running" });
+      expect(f.spawned).toHaveLength(2);
+    } else {
+      expect(await waitFor(() => lifecycle.state().status === "failed")).toBe(true);
+      expect(f.spawned).toHaveLength(f.deps.backoff.maxFailures + 2);
+    }
+    expect(log.filter((line) => line.includes("self-heal re-extracting"))).toHaveLength(1);
+    expect(NodeFS.readFileSync(NodePath.join(f.paths.agentDir, "logs", "pi-server.log"), "utf8")).toContain("self-heal re-extracting");
+  } finally { await lifecycle.stop(); }
+});
+
+it("does not interpret a previous boot's error as a new stage failure", async () => {
+  const f = fixture("normal", [], true);
+  const logDir = NodePath.join(f.paths.agentDir, "logs");
+  NodeFS.mkdirSync(logDir, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(logDir, "pi-server.log"), "rubato-pi-server: Candidate stage payload hash mismatch: old.mjs\n");
+  NodeFS.writeFileSync(f.paths.piServerCli, "process.exit(1);");
+  const lifecycle = createEngineLifecycle({ ...f.deps, backoff: { ...f.deps.backoff, maxFailures: 0 } });
+  await lifecycle.start();
+  expect(await waitFor(() => lifecycle.state().status === "failed")).toBe(true);
+  expect(f.spawned).toHaveLength(1);
+  expect(NodeFS.existsSync(NodePath.join(f.paths.bundleDir!, "broken"))).toBe(true);
+});
+
+it("keeps the existing directory and stops if the repair archive is corrupt", async () => {
+  const f = fixture("normal", [], true);
+  NodeFS.writeFileSync(NodePath.join(f.deps.resourcesPath!, "rubato-bundle.tar.zst"), "broken");
+  const lifecycle = createEngineLifecycle(f.deps);
+  await lifecycle.start();
+  expect(await waitFor(() => lifecycle.state().status === "failed")).toBe(true);
+  expect(f.spawned).toHaveLength(1);
+  expect(NodeFS.existsSync(NodePath.join(f.paths.bundleDir!, "broken"))).toBe(true);
+  expect(NodeFS.readFileSync(NodePath.join(f.paths.agentDir, "logs", "pi-server.log"), "utf8")).toContain("self-heal failed");
 });

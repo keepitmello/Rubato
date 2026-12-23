@@ -3,7 +3,7 @@
 // `resources/rubato-bundle.json`) so NSIS installs ~110 files instead of ~28,000. On the first
 // launch of that build the app unpacks it once into `%LOCALAPPDATA%\Rubato\rt\<12-char hash>`,
 // a short path well under Windows' 260-character limit, and points RUBATO_BUNDLE_DIR there; every
-// later launch finds the ready folder and starts at once.
+// later launch checks its sealed stage before starting.
 //
 // The unpack never leaves a half runtime behind: it extracts into `.staging-<hash>-<pid>`, checks
 // the archive's SHA-256 and `bundle.json`, writes `.rubato-bundle-ready.json`, and only then renames
@@ -31,6 +31,8 @@ export const STALE_LOCK_MS = 10 * 60_000;
 
 export interface FileDigestMeta {
   readonly size: number;
+  readonly mtimeMs?: number;
+  readonly ctimeMs?: number;
   readonly sha256: string;
 }
 
@@ -321,6 +323,75 @@ const inside = (root: string, target: string): boolean => {
   return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
 };
 
+// Keep in step with validate-stage.mjs. Electron cannot load a validator from the
+// runtime it is still extracting. Signing changes native binary hashes after staging.
+const STAGE_RECEIPT = "engine/pi/rubato-pi-stage.json";
+export async function verifyUnpackedStageIntegrity(bundleDir: string): Promise<void> {
+  const root = NodePath.join(bundleDir, "engine", "pi");
+  let text: string;
+  try { text = await NodeFSP.readFile(NodePath.join(bundleDir, STAGE_RECEIPT), "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // Minimal bundles have no stage. A receipt that was unpacked and then lost is corruption.
+    if (!NodeFS.existsSync(NodePath.join(bundleDir, FILE_INDEX))) return;
+    const index = JSON.parse(await NodeFSP.readFile(NodePath.join(bundleDir, FILE_INDEX), "utf8"));
+    if (!index.files?.[STAGE_RECEIPT]) return;
+    throw new Error(`Candidate stage is missing ${STAGE_RECEIPT}`);
+  }
+  type Payload = { path: string; sha256: string };
+  const receipt = JSON.parse(text) as {
+    packageSha256: string; lockSha256: string;
+    files: Array<{ path: string; after: string; patches: string[] }>;
+    addedFiles: Payload[]; binShims: Payload[];
+  };
+  if (!Array.isArray(receipt?.files) || !Array.isArray(receipt.addedFiles) || !Array.isArray(receipt.binShims)) {
+    throw new Error("Candidate stage is missing its payload records");
+  }
+  for (const hook of ["dist/main.js", "dist/main.d.ts", "dist/core/agent-session-services.js", "dist/core/agent-session-services.d.ts"]) {
+    const file = receipt.files.find((entry) => entry?.path === `node_modules/@earendil-works/pi-coding-agent/${hook}`);
+    if (!file?.patches?.includes(`runtime-factories/${hook}`)) throw new Error(`Candidate stage is missing required factory hook: ${hook}`);
+  }
+  const canonical = await NodeFSP.realpath(root);
+  const packaged = NodeFS.existsSync(NodePath.join(canonical, "..", "..", BUNDLE_MANIFEST));
+  const seen = new Set<string>();
+  for (const entry of [
+    { path: "package.json", sha256: receipt.packageSha256 },
+    { path: "package-lock.json", sha256: receipt.lockSha256 },
+    ...receipt.files.map((file) => ({ path: file?.path, sha256: file?.after })),
+    ...receipt.addedFiles, ...receipt.binShims,
+  ]) {
+    const path = entry?.path;
+    if (typeof path !== "string" || !path || NodePath.isAbsolute(path) || path.split(/[\\/]/).includes("..") ||
+        seen.has(path) || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
+      throw new Error(`Invalid candidate stage payload record: ${String(path)}`);
+    }
+    seen.add(path);
+    const resolved = await NodeFSP.realpath(NodePath.join(canonical, path));
+    const stat = await NodeFSP.stat(resolved);
+    if (!inside(canonical, resolved) || !stat.isFile()) throw new Error(`Candidate stage payload escaped runtime: ${path}`);
+    if (packaged && /\.(?:node|dylib|dll|exe)$/i.test(path) && stat.size > 0) continue;
+    if (NodeCrypto.createHash("sha256").update(await NodeFSP.readFile(resolved)).digest("hex") !== entry.sha256) {
+      throw new Error(`Candidate stage payload hash mismatch: ${path}`);
+    }
+  }
+}
+
+// mtime alone can be restored by copy tools. Also require the filesystem change
+// timestamp, or check the actual bytes (including all pre-upgrade indexes).
+async function linkVerifiedDonor(source: string, at: string, meta: FileDigestMeta): Promise<boolean> {
+  try {
+    const st = await NodeFSP.lstat(source);
+    if (!st.isFile() || st.size !== meta.size) return false;
+    if (meta.mtimeMs !== st.mtimeMs || meta.ctimeMs !== st.ctimeMs) {
+      const hash = NodeCrypto.createHash("sha256");
+      for await (const chunk of NodeFS.createReadStream(source)) hash.update(chunk);
+      if (hash.digest("hex") !== meta.sha256) return false;
+    }
+    await NodeFSP.link(source, at);
+    return true;
+  } catch { return false; } // Missing, locked or cross-volume: write the archive bytes.
+}
+
 export interface ExtractStats { files: number; directories: number; links: number; bytes: number; hardlinked?: number }
 
 export interface DonorRuntime {
@@ -354,6 +425,11 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
   const donor = options.donor ?? null;
   const largeFileDigests = options.largeFileDigests;
   const onFileDigest = options.onFileDigest;
+  const record = async (relative: string, at: string, size: number, sha256: string) => {
+    if (!onFileDigest) return;
+    const { mtimeMs, ctimeMs } = await NodeFSP.stat(at);
+    onFileDigest(relative, { size, sha256, mtimeMs, ctimeMs });
+  };
   const stats: ExtractStats = { files: 0, directories: 0, links: 0, bytes: 0, hardlinked: 0 };
   const made = new Set<string>([root]);
   const pending = new Set<Promise<void>>();
@@ -497,62 +573,34 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
         await pipeData(size, (piece) => { pieces.push(Buffer.from(piece)); });
         const data = pieces.length === 1 ? pieces[0]! : Buffer.concat(pieces, size);
         const digest = (donor || onFileDigest) ? NodeCrypto.createHash("sha256").update(data).digest("hex") : null;
-        if (digest && onFileDigest) onFileDigest(relative, { size, sha256: digest });
         const donorMeta = digest ? donor?.files[relative] : undefined;
         const donorPath = donor && donorMeta && donorMeta.size === size && donorMeta.sha256 === digest
           ? NodePath.join(donor.dir, ...relative.split("/"))
           : null;
         await drainTo(concurrency - 1);
         track((async () => {
-          if (donorPath) {
-            try {
-              await NodeFSP.link(donorPath, at);
-              stats.hardlinked = (stats.hardlinked ?? 0) + 1;
-              entryFinished("file", size);
-              return;
-            } catch {
-              // Donor vanished, cross-volume, or locked: fall back to writing fresh bytes.
-            }
+          if (donorPath && donorMeta && await linkVerifiedDonor(donorPath, at, donorMeta)) {
+            stats.hardlinked = (stats.hardlinked ?? 0) + 1;
+          } else {
+            await NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode });
           }
-          await NodeFSP.writeFile(at, data, fileMode === undefined ? undefined : { mode: fileMode });
+          if (digest) await record(relative, at, size, digest);
           entryFinished("file", size);
         })());
       } else {
         const expectedLarge = largeFileDigests?.[relative];
         const donorMeta = donor?.files[relative];
-        let canHardlinkLarge = false;
-        let donorPath: string | null = null;
-        if (
-          donor &&
-          expectedLarge &&
-          donorMeta &&
-          expectedLarge.size === size &&
-          donorMeta.size === size &&
-          expectedLarge.sha256 === donorMeta.sha256
-        ) {
-          const candidate = NodePath.join(donor.dir, ...relative.split("/"));
-          try {
-            const st = await NodeFSP.stat(candidate);
-            if (st.isFile() && st.size === size) {
-              canHardlinkLarge = true;
-              donorPath = candidate;
-            }
-          } catch { /* donor file absent */ }
-        }
-        if (canHardlinkLarge && donorPath) {
+        if (donor && expectedLarge && donorMeta && expectedLarge.size === size && donorMeta.size === size &&
+            expectedLarge.sha256 === donorMeta.sha256 &&
+            await linkVerifiedDonor(NodePath.join(donor.dir, relative), at, donorMeta)) {
           const fileHash = NodeCrypto.createHash("sha256");
           await pipeData(size, (piece) => { fileHash.update(piece); });
           const actualDigest = fileHash.digest("hex");
-          if (actualDigest !== expectedLarge!.sha256) {
+          if (actualDigest !== expectedLarge.sha256) {
             throw new BundleArchiveError("corrupt", `large file SHA-256 mismatch for ${relative}`);
           }
-          try {
-            await NodeFSP.link(donorPath, at);
-            stats.hardlinked = (stats.hardlinked ?? 0) + 1;
-          } catch {
-            await NodeFSP.copyFile(donorPath, at);
-          }
-          onFileDigest?.(relative, { size, sha256: actualDigest });
+          stats.hardlinked = (stats.hardlinked ?? 0) + 1;
+          await record(relative, at, size, actualDigest);
           entryFinished("file", size);
         } else {
           const fileHash = onFileDigest ? NodeCrypto.createHash("sha256") : null;
@@ -563,7 +611,7 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
               for (let offset = 0; offset < piece.length;) offset += (await handle.write(piece, offset)).bytesWritten;
             });
           } finally { await handle.close(); }
-          if (fileHash && onFileDigest) onFileDigest(relative, { size, sha256: fileHash.digest("hex") });
+          if (fileHash) await record(relative, at, size, fileHash.digest("hex"));
           entryFinished("file", size);
         }
       }
@@ -678,7 +726,12 @@ async function removeOwnStaleStaging(baseDir: string, hash: string, keep: string
  */
 export async function unpackArchivedBundle(
   plan: Extract<ArchivedBundlePlan, { kind: "unpack" }>,
-  options: { readonly onProgress?: (progress: UnpackProgress) => void; readonly deps?: Partial<UnpackDeps> } = {},
+  options: {
+    readonly onProgress?: (progress: UnpackProgress) => void;
+    readonly deps?: Partial<UnpackDeps>;
+    readonly skipDonor?: boolean;
+    readonly forceFresh?: boolean;
+  } = {},
 ): Promise<string> {
   const deps: UnpackDeps = { ...defaultUnpackDeps(), ...options.deps };
   const { manifest, baseDir, bundleDir, archivePath } = plan;
@@ -690,7 +743,7 @@ export async function unpackArchivedBundle(
   // Take the lock, or wait for whoever holds it.
   let announcedWait = false;
   for (;;) {
-    if (isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
+    if (!options.forceFresh && isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
     if (await tryTakeLock(lock, deps)) break;
     const held = await readLock(lock);
     if (held && lockIsStale(held, deps)) {
@@ -703,14 +756,9 @@ export async function unpackArchivedBundle(
   }
 
   const staging = NodePath.join(baseDir, `${stagingPrefix(hash)}${deps.pid}`);
-  try {
-    if (isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
-    // Whatever an interrupted run left: staging folders of this hash, and a target without its marker.
-    await removeOwnStaleStaging(baseDir, hash, "");
-    if (NodeFS.existsSync(bundleDir)) {
-      const trash = NodePath.join(baseDir, `.trash-${hash}-${deps.pid}-${deps.now()}`);
-      await renameWithRetry(bundleDir, trash).then(() => removeTree(trash).catch(() => {}), () => removeTree(bundleDir));
-    }
+  async function extractAndVerify(donor: DonorRuntime | null): Promise<{
+    stats: ExtractStats; fileDigests: Record<string, FileDigestMeta>;
+  }> {
     await NodeFSP.mkdir(staging, { recursive: true });
 
     const archiveSize = (await NodeFSP.stat(archivePath)).size;
@@ -728,7 +776,6 @@ export async function unpackArchivedBundle(
     const decompress = NodeZlib.createZstdDecompress();
     const decompressed = input.pipe(decompress);
     input.once("error", (error) => decompress.destroy(error));
-    const donor = await findDonorRuntime(baseDir, bundleDir);
     const fileDigests: Record<string, FileDigestMeta> = {};
     let stats: ExtractStats;
     try {
@@ -760,14 +807,32 @@ export async function unpackArchivedBundle(
     if (!NodeFS.existsSync(NodePath.join(staging, BUNDLE_MANIFEST))) {
       throw new BundleArchiveError("corrupt", "archive has no bundle.json at its root");
     }
+    try { await verifyUnpackedStageIntegrity(staging); }
+    catch (error) {
+      if (!donor) throw new BundleArchiveError("corrupt", String(error), { cause: error });
+      await removeTree(staging);
+      return extractAndVerify(null);
+    }
+    return { stats, fileDigests };
+  }
+
+  try {
+    if (!options.forceFresh && isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
+    // Leave the current runtime available until its verified replacement can be published.
+    await removeOwnStaleStaging(baseDir, hash, "");
+    const donor = options.skipDonor || options.forceFresh ? null : await findDonorRuntime(baseDir, bundleDir);
+    const { stats, fileDigests } = await extractAndVerify(donor);
     await NodeFSP.writeFile(NodePath.join(staging, FILE_INDEX), `${JSON.stringify({ schema: 1, files: fileDigests })}\n`);
     await NodeFSP.writeFile(NodePath.join(staging, READY_MARKER), `${JSON.stringify({
       schema: 1, sha256: manifest.sha256, version: manifest.version, commit: manifest.commit,
       files: stats.files, bytes: stats.bytes, hardlinked: stats.hardlinked ?? 0, unpackedAt: new Date(deps.now()).toISOString(),
     }, null, 2)}\n`);
+    const trash = NodeFS.existsSync(bundleDir) ? NodePath.join(baseDir, `.trash-${hash}-${deps.pid}-${deps.now()}`) : null;
+    if (trash) await renameWithRetry(bundleDir, trash);
     try { await renameWithRetry(staging, bundleDir); } catch (error) {
       if (!isReadyBundleDir(bundleDir, manifest.sha256)) throw error;
     }
+    if (trash) await removeTree(trash).catch(() => {});
     return bundleDir;
   } catch (error) {
     if (error instanceof BundleArchiveError) throw error;
@@ -810,6 +875,7 @@ export async function prepareArchivedBundle(options: {
   const log = options.log ?? (() => {});
   const unpack = options.unpack ?? unpackArchivedBundle;
   let ui: UnpackUi | null = null;
+  let repair = false;
   for (;;) {
     let plan: ArchivedBundlePlan;
     try { plan = planArchivedBundle(options); } catch (error) {
@@ -823,14 +889,22 @@ export async function prepareArchivedBundle(options: {
     }
     if (plan.kind === "none") { ui?.done(); return { status: "none" }; }
     if (plan.kind === "ready") {
-      options.env[BUNDLE_DIR_ENV] = plan.bundleDir;
-      ui?.done();
-      return { status: "ready", bundleDir: plan.bundleDir, unpacked: false };
+      try {
+        await verifyUnpackedStageIntegrity(plan.bundleDir);
+        options.env[BUNDLE_DIR_ENV] = plan.bundleDir;
+        ui?.done();
+        return { status: "ready", bundleDir: plan.bundleDir, unpacked: false };
+      } catch (error) {
+        log(`rubato bundle: repairing ${plan.bundleDir}: ${String(error)}`);
+        repair = true;
+        plan = { ...plan, kind: "unpack", baseDir: NodePath.dirname(plan.bundleDir),
+          archivePath: NodePath.join(options.resourcesPath!, plan.manifest.archive) };
+      }
     }
     ui ??= options.createUi?.(plan.manifest) ?? null;
     const started = Date.now();
     try {
-      const bundleDir = await unpack(plan, { onProgress: (progress) => ui?.progress(progress) });
+      const bundleDir = await unpack(plan, { forceFresh: repair, skipDonor: repair, onProgress: (progress) => ui?.progress(progress) });
       log(`rubato bundle: unpacked ${plan.manifest.version} into ${bundleDir} in ${Date.now() - started} ms`);
       options.env[BUNDLE_DIR_ENV] = bundleDir;
       ui?.done();

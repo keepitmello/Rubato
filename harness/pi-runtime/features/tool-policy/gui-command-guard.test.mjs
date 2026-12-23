@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -108,4 +110,43 @@ test("gui-command-guard is packaged in toolPolicyFeature and registered in all 3
   const bootstrapSrc = readFileSync(bootstrapPath, "utf8");
   const matches = bootstrapSrc.match(/name:\s*"rubato-gui-command-guard"/g) ?? [];
   assert.equal(matches.length, 3, "must be registered in bridge, main, and child extension factory lists");
+});
+
+function guardFor(env, cwd) {
+  let handler;
+  createGuiCommandGuardExtension({ env })({ on: (_, fn) => { handler = fn; } });
+  return (toolName, input) => handler({ toolName, input }, { cwd });
+}
+
+test("packaged edit guard covers Windows casing, traversal, aliases, multi-file patches and move destinations", () => {
+  const guard = guardFor({ RUBATO_BUNDLE_DIR: "C:\\App\\Rubato\\rt\\abc" }, "C:\\App\\workspace");
+  const file = "../RUBATO/rt/abc/engine/../worker.mjs";
+  for (const [tool, input] of [
+    ["edit", { path: file }], ["write", { path: "c:/app/rubato/rt/ABC/new" }], ["write_file", { file_path: file }],
+    ["MultiEdit", { edits: [{ path: "allowed" }, { filePath: file }] }], ["multi_edit", { path: file }],
+    ["apply_patch", { input: `*** Begin Patch\n*** Add File: ok\n+x\n*** Delete File: ${file}\n*** End Patch` }],
+    ["functions.apply_patch", `*** Begin Patch\n*** Update File: ok\n*** Move to: ${file}\n*** End Patch`],
+  ]) {
+    const result = guard(tool, input);
+    assert.equal(result?.block, true, tool);
+    assert.match(result.reason, /read-only.*integrity/);
+  }
+  assert.equal(guard("read", { path: file }), undefined);
+  assert.equal(guard("write", { path: "notes" }), undefined);
+  assert.equal(guard("Edit", { path: "C:/App/Rubato/rt/abcdef/file" }), undefined);
+});
+
+test("engine path protects only a packaged ancestor, including new files under directory links", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "rb-edit-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const bundle = join(cwd, "bundle");
+  const engine = join(bundle, "engine", "pi");
+  mkdirSync(engine, { recursive: true });
+  const guard = guardFor({ RUBATO_PI_ENGINE_DIR: engine }, cwd);
+  assert.equal(guard("write", { path: join(engine, "worker") }), undefined);
+  writeFileSync(join(bundle, "bundle.json"), "{}");
+  symlinkSync(engine, join(cwd, "alias"), "junction");
+  assert.equal(guard("write", { path: "alias/new" })?.block, true);
+  assert.equal(guard("edit", { path: "bundle/bundle.json" })?.block, true);
+  assert.equal(guard("edit", { path: "workspace/worker" }), undefined);
 });

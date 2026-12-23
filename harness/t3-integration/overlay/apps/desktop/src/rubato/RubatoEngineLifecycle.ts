@@ -15,7 +15,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { ARCHIVE_MANIFEST, planArchivedBundle } from "./RubatoBundleUnpack.ts";
+import { ARCHIVE_MANIFEST, planArchivedBundle, unpackArchivedBundle } from "./RubatoBundleUnpack.ts";
 
 /** What runtime-paths.mjs answers for a bundle (only the parts used here). */
 export interface RubatoRuntimePaths {
@@ -164,12 +164,28 @@ export function engineLaunch(deps: EngineLifecycleDeps) {
   return { command: node, flags, env };
 }
 
+function stageFailureSince(file: string, offset: number): string | undefined {
+  try {
+    const fd = NodeFS.openSync(file, "r");
+    try {
+      const end = NodeFS.fstatSync(fd).size;
+      const start = Math.max(offset, end - 64 * 1024);
+      if (end <= start) return;
+      const tail = Buffer.alloc(end - start);
+      const count = NodeFS.readSync(fd, tail, 0, tail.length, start);
+      return tail.toString("utf8", 0, count).match(/(?:Candidate stage (?:payload hash mismatch|is missing|payload escaped runtime)|Invalid candidate stage payload record)[^\r\n]*/)?.[0];
+    } finally { NodeFS.closeSync(fd); }
+  } catch { return; }
+}
+
 export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycle {
   let preparing: Promise<RubatoRuntimePaths | null> | undefined;
   let child: NodeChildProcess.ChildProcess | null = null;
   let exited: Promise<void> = Promise.resolve();
   let status: EngineStatus = "idle";
   let failures = 0;
+  let repairAttempted = false;
+  let repairing = false;
   let lastExit: EngineState["lastExit"] = null;
   let wanted = false;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -196,10 +212,13 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
     const logDir = NodePath.join(resolved.agentDir, "logs");
     NodeFS.mkdirSync(resolved.stateDir, { recursive: true, mode: 0o700 });
     NodeFS.mkdirSync(logDir, { recursive: true, mode: 0o700 });
-    const sink = NodeFS.openSync(NodePath.join(logDir, "pi-server.log"), "a", 0o600);
+    const logFile = NodePath.join(logDir, "pi-server.log");
+    const sink = NodeFS.openSync(logFile, "a", 0o600);
+    let logStart: number;
     const startedAt = Date.now();
     let spawned: NodeChildProcess.ChildProcess;
     try {
+      logStart = NodeFS.fstatSync(sink).size;
       const { command, flags, env } = engineLaunch(deps);
       spawned = deps.spawn(command, [...flags, resolved.piServerCli, "--supervised"], {
         cwd: resolved.stateDir,
@@ -226,7 +245,42 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
         }
         resolve();
         if (!wanted) { status = "stopped"; return; }
-        failures = Date.now() - startedAt >= deps.backoff.stableMs ? 1 : failures + 1;
+        const quick = Date.now() - startedAt < deps.backoff.stableMs;
+        if (quick && !repairAttempted && deps.resourcesPath && resolved.bundleDir) {
+          const reason = stageFailureSince(logFile, logStart);
+          if (reason) {
+            const resourcesPath = deps.resourcesPath;
+            // prepare() pins the bundle. Recompute the archive target independently:
+            // never replace a custom RUBATO_BUNDLE_DIR with the app's archive.
+            const env = { ...deps.env, [BUNDLE_DIR_ENV]: undefined };
+            try {
+              const plan = planArchivedBundle({ env, resourcesPath });
+              if (plan.kind !== "none" && !NodePath.relative(plan.bundleDir, resolved.bundleDir)) {
+                repairAttempted = repairing = true;
+                status = "starting";
+                const report = (message: string) => {
+                  const line = `rubato engine: self-heal ${message}`;
+                  deps.log(line);
+                  try { NodeFS.appendFileSync(logFile, `${line}\n`); } catch { /* console still available */ }
+                };
+                report(`re-extracting ${plan.bundleDir}: ${reason}`);
+                void unpackArchivedBundle({ ...plan, kind: "unpack", baseDir: NodePath.dirname(plan.bundleDir),
+                  archivePath: NodePath.join(resourcesPath, plan.manifest.archive) }, { forceFresh: true, skipDonor: true })
+                  .then(() => {
+                    repairing = false;
+                    failures = 0;
+                    if (wanted && !child) spawnEngine(resolved);
+                  }).catch((error) => {
+                    repairing = false;
+                    status = wanted ? "failed" : "stopped";
+                    report(`failed: ${String(error)}`);
+                  });
+                return;
+              }
+            } catch (error) { deps.log(`rubato engine: cannot plan repair: ${String(error)}`); }
+          }
+        }
+        failures = quick ? failures + 1 : 1;
         if (failures > deps.backoff.maxFailures) {
           status = "failed";
           deps.log(`rubato engine: ended ${failures} times in a row (last code ${code}, signal ${signal}); not starting it again`);
@@ -250,7 +304,7 @@ export function createEngineLifecycle(deps: EngineLifecycleDeps): EngineLifecycl
     if (!resolved) return state();
     wanted = true;
     if (status === "failed") failures = 0;
-    if (!child && !restartTimer) { status = "starting"; spawnEngine(resolved); }
+    if (!child && !restartTimer && !repairing) { status = "starting"; spawnEngine(resolved); }
     return state();
   };
 

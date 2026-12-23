@@ -1,3 +1,4 @@
+import { blocksPackagedEdit } from "./permission.mjs";
 import { inactiveBrowserCommand } from "../media-tools/src/research/browser-agent-config.mjs";
 
 // Structural guard blocking blind GUI input synthesis commands (osascript UI scripting,
@@ -454,9 +455,13 @@ function formatBlockReason(hit) {
   return `Blocked blind GUI input command '${hit.command}' (${hit.detail}). Direct GUI clicking/key-injection shell commands outside cua-driver are structurally disabled. Use the computer_use tool (cua-driver) for GUI control; screencapture and non-UI osascript remain allowed.`;
 }
 
-export function createGuiCommandGuardExtension() {
+export function createGuiCommandGuardExtension({ env = process.env } = {}) {
   return function guiCommandGuardExtension(pi) {
-    pi.on("tool_call", (event) => {
+    pi.on("tool_call", (event, ctx) => {
+      // This hook runs in bridge, main and child sessions. Children do not load the permission extension.
+      if (blocksPackagedEdit(event, ctx?.cwd ?? process.cwd(), env)) {
+        return { block: true, reason: "The packaged Rubato runtime is read-only. Editing it breaks runtime integrity. Edit a source checkout instead." };
+      }
       if (event.toolName === "bash") {
         const hit = detectBlockedGuiCommand(event.input?.command);
         if (hit) return { block: true, reason: formatBlockReason(hit) };
