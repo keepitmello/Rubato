@@ -1192,11 +1192,12 @@ test('rev 2: synthetic context-notes nudges/reminders never displace real user m
     realUser('actual new request', 200),
     nudgeMsg,
   ]);
-  assert.equal(bootWithNudge.length, 3);
-  assert.match(bootWithNudge[0].text, /first turn/);
-  assert.match(bootWithNudge[0].text, /first reply/);
-  assert.doesNotMatch(bootWithNudge[0].text, /actual new request/, 'current real user message must not be demoted into quoted history');
-  assert.deepEqual(bootWithNudge.slice(1), [
+  assert.equal(bootWithNudge.length, 4);
+  assert.deepEqual(bootWithNudge[0], bootstrap.content[0]);
+  assert.match(bootWithNudge[1].text, /first turn/);
+  assert.match(bootWithNudge[1].text, /first reply/);
+  assert.doesNotMatch(bootWithNudge[1].text, /actual new request|rubato_context_window_v1/, 'neither the carrier nor the live request is quoted history');
+  assert.deepEqual(bootWithNudge.slice(2), [
     { type: 'text', text: 'actual new request' },
     { type: 'text', text: NUDGE_TEXT },
   ]);
@@ -1210,8 +1211,9 @@ test('rev 2: synthetic context-notes nudges/reminders never displace real user m
     byteReminderMsg,
     windowReminderMsg,
   ]);
-  assert.doesNotMatch(bootStackedReminders[0].text, /actual request before limit/);
-  assert.deepEqual(bootStackedReminders.slice(1), [
+  assert.deepEqual(bootStackedReminders[0], bootstrap.content[0]);
+  assert.doesNotMatch(bootStackedReminders[1].text, /actual request before limit/);
+  assert.deepEqual(bootStackedReminders.slice(2), [
     { type: 'text', text: 'actual request before limit' },
     { type: 'text', text: BYTE_NUDGE_TEXT },
     { type: 'text', text: REMINDER_TEXT },
@@ -1225,9 +1227,10 @@ test('rev 2: synthetic context-notes nudges/reminders never displace real user m
     { role: 'toolResult', toolCallId: 't1', toolName: 'read', content: [{ type: 'text', text: 'file body' }] },
     nudgeMsg,
   ]);
-  assert.match(bootAfterToolNudge[0].text, /file body/);
-  assert.match(bootAfterToolNudge[1].text, /Continue from the latest tool results/);
-  assert.deepEqual(bootAfterToolNudge[2], { type: 'text', text: NUDGE_TEXT });
+  assert.deepEqual(bootAfterToolNudge[0], bootstrap.content[0]);
+  assert.match(bootAfterToolNudge[1].text, /file body/);
+  assert.match(bootAfterToolNudge[2].text, /Continue from the latest tool results/);
+  assert.deepEqual(bootAfterToolNudge[3], { type: 'text', text: NUDGE_TEXT });
 
   // 5. End-to-end provider regression (reproduces live session 01a248e2-1169-730c-9073-c567e41c9bfe)
   const sessionManager = makeSessionManager('nudge-e2e');

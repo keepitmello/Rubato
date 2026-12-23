@@ -107,11 +107,13 @@ export function isContextNotesReminderMessage(message) {
 function isContextNotesBootstrapMessage(message) {
   if (message?.role !== 'user') return false;
   const text = singleTextContent(message.content);
-  if (text === null || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX) || !text.endsWith(CONTEXT_NOTES_BOOTSTRAP_END)) {
-    return false;
-  }
+  if (text === null || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX)) return false;
+  const end = text.indexOf(CONTEXT_NOTES_BOOTSTRAP_END);
+  if (end < 0) return false;
+  const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
+  if (rest && !(rest.startsWith('\n<rubato_restoration_v1>\n') && rest.endsWith('\n</rubato_restoration_v1>'))) return false;
   try {
-    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, -CONTEXT_NOTES_BOOTSTRAP_END.length));
+    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, end));
     return typeof parsed?.windowId === 'string' && typeof parsed?.firstWindowId === 'string';
   } catch {
     return false;
@@ -1364,11 +1366,15 @@ export function transcriptPrompt(messages, newUserSelection) {
     if (!blocks.length) throw new Error('No new companion input for Antigravity');
     return blocks;
   }
-  const turns = messages.filter(message => message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult');
+  // Native ACP history is empty after a boundary. Keep the immutable carrier
+  // out of both the lossy history budget and the live user-message offsets.
+  const carrier = messages.find(isContextNotesBootstrapMessage);
+  const turns = messages.filter(message => message !== carrier &&
+    (message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult'));
   const lastRealUser = turns.findLastIndex(isRealUserMessage);
   const current = lastRealUser >= 0 ? lastRealUser : turns.findLastIndex(message => message.role === 'user');
   const lastNonUser = turns.findLastIndex(message => message.role === 'assistant' || message.role === 'toolResult');
-  const blocks = [];
+  const blocks = carrier ? toAcpContentBlocks(carrier.content) : [];
   // Step-rewind Continue (or resume right after tool results) has assistant/toolResult turns after
   // the last real user message: keep ALL turns through that assistant/toolResult in history so
   // completed tool steps are never dropped, while still delivering any trailing nudge/reminder.
@@ -1384,7 +1390,7 @@ export function transcriptPrompt(messages, newUserSelection) {
     historySource = turns.slice(0, current);
     currentMessages = turns.slice(current);
   } else {
-    historySource = [];
+    historySource = carrier ? turns : [];
     currentMessages = [];
   }
   const history = historySource.map(serializeHistoryTurn).filter(Boolean);
@@ -1402,10 +1408,10 @@ export function transcriptPrompt(messages, newUserSelection) {
   }
   if (continuingAfterTools) {
     blocks.push({ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' });
-    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
-  } else {
-    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
+  } else if (carrier && !currentMessages.length) {
+    blocks.push({ type: 'text', text: 'Continue the unfinished work in this window from the restored conversation.' });
   }
+  blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
   if (!blocks.length) throw new Error('No current message for Antigravity');
   return blocks;
 }

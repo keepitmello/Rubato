@@ -15,6 +15,7 @@ const ownedFile = (path, sourcePath) => Object.freeze({
 const contextNoteSources = Object.freeze([
   "checkpoint.mjs",
   "config.mjs",
+  "continuity.mjs",
   "controller.mjs",
   "engine-gate.mjs",
   "history-source.mjs",
@@ -45,6 +46,7 @@ export const files = Object.freeze([
       ? `./src/context-notes/${path}`
       : `../../../rubato-pi/src/context-notes/${path}`),
   )),
+  ownedFile("dist/rubato-features/context-notes/src/role-contract.mjs", source("../../../rubato-pi/src/role-contract.mjs")),
   // Per-model context lines, shared byte-for-byte with the server-compaction wire.
   ownedFile(
     "dist/rubato-features/context-notes/src/context-notes/context-budget.mjs",

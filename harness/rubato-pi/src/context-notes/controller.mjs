@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { dirname } from "node:path";
+import { resolveRole } from "../role-contract.mjs";
 import { BYTE_NUDGE_TEXT, NUDGE_TEXT, findNudges, findReminder, reminderAnchor, reminderIndex, reminderMessage } from "./reminder.mjs";
 import { assertCheckpointFresh, CheckpointRefreshRequired } from "./checkpoint.mjs";
+import { checkpointGap, originOf } from "./continuity.mjs";
 import { readAuthoritativeBranch } from "./history-source.mjs";
 import { flushSessionJournal } from "./journal.mjs";
 import { contextNotesConfig, contextStrategy, windowBudget } from "./config.mjs";
@@ -20,24 +22,20 @@ import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_E
  */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for("rubato.contextNotes.inFlightUsage");
 
-const NOTES_TOOLS_TEXT = `Write notes for yourself after this conversation is gone. Keep ${CHECKPOINT_NOTE} short, start it
-after the first unit of work, and rewrite it whenever it stops being true: the user's goal,
-their standing requirements and corrections, decisions in force, what was tried and failed
-and why, state and next steps, each with its window_id/item_id. Only ${CHECKPOINT_NOTE} saved after the
-latest user message counts as a checkpoint; other note files are reference material. Update
-when the user adds or corrects something. history_list_windows, history_list_items,
-history_search_contents and history_read_item recover the original record.`;
+const NOTES_TOOLS_TEXT = `Start ${CHECKPOINT_NOTE} after the first unit of work. Keep it short and current in your own words:
+the overall goal, active corrections and what counts as done (mark achieved goals complete);
+progress, decisions, what was tried and failed and why, and how the current task serves that goal;
+the next action and when you last checked external state that needs rechecking.
+Include original item IDs. Only ${CHECKPOINT_NOTE} saved after the latest user message counts as a
+checkpoint; other notes are references.`;
 
-const NEW_WINDOW_TEXT = `The new window contains stable instructions, window IDs and a small list of note paths.
-A note is an index, not the full record: when continuing work in a new window, read
-${CHECKPOINT_NOTE} first and inspect the relevant original messages from the previous window
-(recent user instructions, active constraints, and referenced items) with
-history_list_items / history_read_item so nuance, scope, and permissions come from the
-original record rather than a summary alone. Notes and history here are scoped to this
-session and its current branch. A new window continues the same session: filesystem
-state, jobs and pending user inputs remain. Work carries across windows through notes
-and history only. Surface a storage, checkpoint or transition failure and keep the old
-window.`;
+const NEW_WINDOW_TEXT = `A new window continues the same session, files, jobs and pending inputs.
+Compare the historical exchanges with the saved working state: distinguish current requirements
+and completion criteria from past goals, and the current subtask from the outcome.
+This is not the full record. Recover missing details or permissions from this branch with
+history_list_items (origin=instructions), history_search_contents and history_read_item.
+Read missing notes with notes_read_file. Recheck live state before relying on it to act or report.
+Surface a storage, checkpoint or transition failure and keep the old window.`;
 
 // Guidance text is part of every session's cached prefix: it must be stable between requests of
 // one build. Changing it in a release costs one cache miss per resumed session, not per request.
@@ -199,6 +197,12 @@ export class ContextNotesController {
     if (this.requireEngine) assertEngineParts();
     this.sessionId = ctx.sessionManager.getSessionId();
     this.store = options.store ?? new ContextNotesStore(databasePath(options.agentDir ?? ctx.agentDir, this.sessionId), this.config);
+    const role = resolveRole({ env: options.env });
+    this.store.receiver = { companion: role === "companion", child: ["agent", "owner", "verifier"].includes(role) };
+    // A fresh companion model switch changes the packet, not the notes
+    // window ID. The incremental and full paths must recognize the same cuts.
+    this.isRestorationBoundary = entry => isWindowCompaction(entry) ||
+      (this.store.receiver.companion && entry.type === "compaction" && entry.details?.source === "new-window");
     this.ctx = baseContext(ctx);
     this.pending = null;
     this.checkpointRequested = false;
@@ -282,7 +286,7 @@ export class ContextNotesController {
     if (incremental) {
       for (let i = prev.length; i < branch.length; i += 1) {
         const entry = branch[i];
-        if ((entry.type === "compaction" && entry.details?.source === SOURCE)
+        if (this.isRestorationBoundary(entry)
             || entry.customType === REMINDER_ENTRY
             || entry.customType === NUDGE_ENTRY) {
           incremental = false;
@@ -330,6 +334,7 @@ export class ContextNotesController {
       }
       this.indexedActiveWindow = activeWindow;
       const boundary = branch.findLast((entry) => entry.type === "compaction" && entry.details?.source === SOURCE);
+      this.restorationIndex = branch.findLastIndex(this.isRestorationBoundary);
       // Admission estimates use the engine's current context, not the full
       // historical branch (which may contain earlier legacy compactions).
       const built = ctx.sessionManager.buildSessionContext?.();
@@ -517,12 +522,19 @@ export class ContextNotesController {
       const index = reminderIndex(event.messages, entry);
       anchored.set(index, [...(anchored.get(index) ?? []), entry]);
     }
+    const carrier = this.restorationIndex >= 0
+      ? `${this.bootstrap}\n${this.store.restorationAt(this.restorationIndex)}` : this.bootstrap;
+    const isCarrier = (message) => {
+      if (message.role !== "user") return false;
+      const text = messageText(message);
+      return text === this.bootstrap || text === carrier;
+    };
     const occurrences = new Map();
     // References and images are properties of the original message, never selected
     // again according to how much newer history happens to fit.
     const refs = event.messages.map((message) => {
       if (message.role !== "user" && message.role !== "toolResult") return undefined;
-      if (messageText(message) === this.bootstrap) return undefined;
+      if (isCarrier(message)) return undefined;
       const id = message.__piSessionContextEntryId;
       let ref = id ? this.referenceById.get(id) : undefined;
       if (!ref) {
@@ -537,8 +549,7 @@ export class ContextNotesController {
     const annotated = event.messages.map((message, index) => {
       const ref = refs[index];
       if (!ref) return message; // Never manufacture a reference we cannot read.
-      // Every message carries one, so the current window's id (the bootstrap names it, and
-      // history_read_item defaults to it) is left out.
+      // Item IDs resolve on the active branch without a window ID.
       const marker = ref.windowId === this.window.windowId
         ? `[history: item_id=${JSON.stringify(ref.itemId)}]`
         : `[history: ${refText(ref)}]`;
@@ -547,8 +558,10 @@ export class ContextNotesController {
     });
     const messages = annotated.flatMap((message, index) =>
       [message, ...(anchored.get(index) ?? []).map(reminderMessage)]);
-    const hasBootstrap = messages.some((m) => messageText(m) === this.bootstrap);
-    if (!hasBootstrap) messages.unshift({ role: "user", timestamp: 0, content: [{ type: "text", text: this.bootstrap }] });
+    const index = messages.findIndex(isCarrier);
+    const content = [{ type: "text", text: carrier }];
+    if (index < 0) messages.unshift({ role: "user", timestamp: 0, content });
+    else if (this.restorationIndex >= 0) messages[index] = { ...messages[index], content };
     // Include annotations, bootstrap, reminder and tool schemas in the fallback
     // estimate. Dry-run preparations are not billable provider requests.
     this.admit(messages);
@@ -637,6 +650,9 @@ export class ContextNotesController {
    */
   carryOverHint(old, requestBytes = 1500) {
     const entry = this.store.branch.findLast((e) => e.type === "message" && e.message?.role === "user");
+    // Verified inputs are already in the packet; preserve a legacy unclassified
+    // excerpt only when it would otherwise be absent.
+    if (entry && originOf(entry, this.store.receiver) !== "unknown") return this.store.hint({ previousWindowId: old.windowId });
     const text = entry ? messageText(entry.message) : "";
     let excerpt = "";
     for (const char of text) {
@@ -644,7 +660,7 @@ export class ContextNotesController {
       excerpt += char;
     }
     const carried = excerpt
-      ? `The window filled before a note covered the latest user request. It was, verbatim${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: history_list_items role=user window_id=${old.windowId} recent_first=true.`
+      ? `Unverified legacy input${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: history_list_items role=user window_id=${old.windowId} recent_first=true.`
       : "The window filled before a note covered the latest work.";
     const notes = this.store.hint({ maxBytes: 4000 - Buffer.byteLength(carried) - 1 });
     return `${carried}\n${notes}`;
@@ -895,9 +911,14 @@ export class ContextNotesController {
       : effectiveTriggerReason
         ? `${checkpointTriggerNotice(effectiveTriggerReason, this.checkpointSaveOnly)}\n`
         : "";
-    const body = this.checkpointSaveOnly
-      ? `지금은 체크포인트 저장 전용 턴이에요. 다른 작업을 진행하지 말고 현재 작업의 목표·결정·진행·실패 이유·다음 단계와 원문 항목 위치를 ${CHECKPOINT_NOTE}에 저장해 주세요. 지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요. 다른 모델로 요약하지 마세요.`
-      : `지금은 체크포인트 전용 턴이에요. 다른 작업을 진행하지 말고 현재 작업의 목표·결정·진행·실패 이유·다음 단계와 원문 항목 위치를 ${CHECKPOINT_NOTE}에 저장한 뒤 new_context를 호출해 주세요. 다른 모델로 요약하지 마세요.`;
+    const body = (this.checkpointSaveOnly ? "지금은 체크포인트 저장 전용 턴이에요." : "지금은 체크포인트 전용 턴이에요.") +
+      ` 다른 작업을 진행하지 말고 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 자유롭게 남겨 주세요.\n` +
+      "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
+      "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
+      "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각이에요." +
+      checkpointGap(this.store.branch, this.store.receiver) +
+      (this.checkpointSaveOnly ? "\n지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요." : "\n저장한 뒤 new_context를 호출해 주세요.") +
+      " 다른 모델로 요약하지 마세요.";
     this.pi.sendMessage({ customType: "rubato-context-checkpoint-request", display: true,
       details: {
         windowId: this.window.windowId,

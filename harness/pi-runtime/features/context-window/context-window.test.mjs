@@ -444,7 +444,8 @@ async function checkImmediateWindow(t, companion) {
     noThemes: true,
     noContextFiles: true,
     extensionFactories: [
-      { name: "context-notes", factory: createContextNotesExtension({ agentDir, enabled: true }) },
+      { name: "context-notes", factory: createContextNotesExtension({ agentDir, enabled: true,
+        env: { RUBATO_PI_ROLE: companion ? "companion" : "lead" } }) },
       ...(companion ? [{ name: "recent-user-words", factory: installRecentUserWords }] : []),
       { name: "context-window-probe", factory: probeExtension },
     ],
@@ -516,7 +517,7 @@ async function checkImmediateWindow(t, companion) {
 
   const original = "소스에서 섞이지 않으면 그대로 둬.\n지금은 화면부터 봐 줘.";
   await result.session.prompt(companion ? `${original}\n\n<t3_context version="1">\nsynthetic attachment path\n</t3_context>` : original,
-    companion ? { source: "rpc", rubatoAppText: original } : undefined);
+    companion ? { source: "rpc", rubatoAppText: original } : { source: "rpc", rubatoOrigin: "person" });
   assert.equal(contexts.length, 3, JSON.stringify({ errors, notices, messages: result.session.messages }));
 
   const preCut = contexts[1].messages;
@@ -527,22 +528,18 @@ async function checkImmediateWindow(t, companion) {
 
   // The very next provider call runs before any control tower wake could go out.
   const nextWindow = contexts[2].messages.filter((message) => message.role !== "system");
-  assert.equal(nextWindow.length, companion ? 2 : 1, JSON.stringify(nextWindow));
+  assert.equal(nextWindow.length, 1, JSON.stringify(nextWindow));
   assert.equal(nextWindow[0].role, "user");
   assert.match(textOf(nextWindow[0]), /^<rubato_context_window_v1>/);
-  assert.doesNotMatch(textOf(nextWindow[0]), /소스에서 섞이지 않으면/);
-  assert.doesNotMatch(JSON.stringify(nextWindow), /atomic context window/);
+  const restored = textOf(nextWindow[0]);
+  assert.equal(restored.split("소스에서 섞이지 않으면").length, 2);
+  assert.ok(restored.includes(JSON.stringify(original)));
+  assert.match(restored, /atomic context window/);
   assert.doesNotMatch(JSON.stringify(nextWindow), /The conversation history before this point was compacted/);
 
   const entries = result.session.sessionManager.getEntries();
   assert.ok(!entries.some((entry) => entry.customType === "rubato-companion.recent-user-words"));
-  if (companion) {
-    const originalEntry = entries.find((entry) => entry.message?.rubatoAppText === original);
-    const quote = textOf(nextWindow[1]);
-    assert.match(quote, /사용자가 앱에 직접 쓴 말/);
-    assert.deepEqual(JSON.parse(quote.split("\n").at(-1)), { at: new Date(originalEntry.message.timestamp).toISOString(), text: original });
-    assert.doesNotMatch(JSON.stringify(nextWindow), /t3_context|synthetic attachment path/);
-  }
+  assert.doesNotMatch(JSON.stringify(nextWindow), /t3_context|synthetic attachment path/);
   const compactions = entries.filter((entry) => entry.type === "compaction" &&
     entry.details?.source === "rubato-history-notes-v1");
   assert.equal(compactions.length, 1);
@@ -731,7 +728,7 @@ export default function contextWindowProvider(pi) {
       appendFileSync(capturePath, JSON.stringify(context) + "\\n");
       const value = call === 0
         ? message([{ type: "toolCall", id: "rpc-write", name: "notes_write_file",
-          arguments: { path: "now.md", text: "rpc-note-body-must-not-leak" } }], "toolUse")
+          arguments: { path: "now.md", text: "rpc-checkpoint-body" } }], "toolUse")
         : call === 1
           ? message([{ type: "toolCall", id: "rpc-window", name: "new_context", arguments: {} }], "toolUse")
           : message([{ type: "text", text: "rpc continued in new window" }]);
@@ -813,7 +810,9 @@ export default function contextWindowProbe(pi) {
   const windowMessages = contexts[2].messages.filter((message) => message.role !== "system");
   assert.equal(windowMessages.length, 1, JSON.stringify(contexts[2]));
   assert.match(textOf(windowMessages[0]), /^<rubato_context_window_v1>/);
-  assert.doesNotMatch(JSON.stringify(contexts[2]), /rpc original message|rpc-note-body-must-not-leak|Original app input/);
+  assert.doesNotMatch(JSON.stringify(contexts[2]), /rpc original message|Original app input/);
+  assert.match(textOf(windowMessages[0]), /rpc-checkpoint-body/);
+  assert.doesNotMatch(JSON.stringify(contexts[2].messages.filter(m => m.role === "system")), /rpc-checkpoint-body/);
   assert.ok(channel.frames.some((frame) => frame.type === "compaction_end" && frame.reason === "extension" && frame.aborted === false));
 
   const entriesBefore = await channel.request("entries-before", "get_entries");

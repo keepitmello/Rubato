@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { mkdirSync, lstatSync, chmodSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { INSTRUCTIONS, ORIGINS, originOf, restoration } from "./continuity.mjs";
 import { CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, SOURCE, branchWindow, codepointSlice, isWindowCompaction,
   messageText, notePath, notePrefix, validateWindow } from "./protocol.mjs";
 
@@ -163,6 +164,7 @@ export class ContextNotesStore {
           raw TEXT NOT NULL, created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS items_window ON items(window_id, ordinal);
+        CREATE TABLE IF NOT EXISTS restoration_packets (boundary TEXT PRIMARY KEY, text TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS legacy_eval_range AS SELECT max(rowid) AS last_row FROM items;
         CREATE TABLE IF NOT EXISTS legacy_eval_journals (id TEXT PRIMARY KEY, digest TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notes (
@@ -172,7 +174,8 @@ export class ContextNotesStore {
         CREATE TABLE IF NOT EXISTS diagnostics (
           ordinal INTEGER PRIMARY KEY, created_at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL
         );
-        CREATE TEMP TABLE active_items (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL);
+        CREATE TEMP TABLE active_items (id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, origin TEXT NOT NULL);
+        CREATE INDEX active_origin ON active_items(origin, ordinal);
         PRAGMA user_version=1;
       `);
       // Freeze the migration boundary once. New databases keep the original single-index lookup.
@@ -188,6 +191,22 @@ export class ContextNotesStore {
   initialWindowFromArchive() {
     const row = this.db.prepare("SELECT * FROM windows WHERE number=0 ORDER BY rowid LIMIT 1").get();
     return row ? { firstWindowId: row.first_id, previousWindowId: row.previous_id, windowId: row.id, number: 0 } : undefined;
+  }
+
+  // The first provider projection fixes the selection, including the trigger
+  // lane if already known. Never recompute a sent prefix from newer notes.
+  restorationAt(at) {
+    const id = this.branch[at].id;
+    if (this.packet?.id === id) return this.packet.text;
+    const read = this.db.prepare("SELECT text FROM restoration_packets WHERE boundary=?");
+    let text = read.get(id)?.text;
+    if (text === undefined) {
+      this.db.prepare("INSERT OR IGNORE INTO restoration_packets VALUES (?, ?)").run(id,
+        restoration(this.branch, at, this.receiver));
+      text = read.get(id).text;
+    }
+    this.packet = { id, text };
+    return text;
   }
 
   transaction(fn) {
@@ -228,7 +247,8 @@ export class ContextNotesStore {
     const getItem = this.legacyEvalEnd
       ? this.db.prepare("SELECT i.raw, i.rowid, j.digest FROM items i LEFT JOIN legacy_eval_journals j ON j.id=i.id WHERE i.id=?")
       : this.db.prepare("SELECT raw FROM items WHERE id=?");
-    const putActive = this.db.prepare("INSERT INTO active_items VALUES (?, ?)");
+    const putActive = this.db.prepare("INSERT INTO active_items VALUES (?, ?, ?)");
+    let parent = grown ? this.parent : undefined;
     const putNote = this.db.prepare("INSERT OR IGNORE INTO notes VALUES (?, ?, ?, ?, ?, ?, ?)");
     const getNote = this.db.prepare("SELECT * FROM notes WHERE id=?");
     const archivedNow = [];
@@ -261,8 +281,12 @@ export class ContextNotesStore {
         if (entry.type === "message") message = entry.message;
         else if (entry.type === "custom_message") message = { role: "user", content: entry.content };
         if (!message) continue;
+        if (entry.customType === "rubato-session-message" && entry.details?.kind === "create") {
+          parent ??= entry.details.from?.sessionId;
+        }
+        const origin = originOf(entry, { ...this.receiver, parent });
         if (this.archivedEntries.has(entry)) {
-          putActive.run(entry.id, ordinal);
+          putActive.run(entry.id, ordinal, origin);
           addedIds.push(entry.id);
           continue;
         }
@@ -280,7 +304,7 @@ export class ContextNotesStore {
           putItem.run(entry.id, window.windowId, ordinal, role, entry.type,
             message.toolName ?? null, messageText(message), raw, String(entry.timestamp ?? ""));
         }
-        putActive.run(entry.id, ordinal);
+        putActive.run(entry.id, ordinal, origin);
         addedIds.push(entry.id);
         archivedNow.push(entry);
       }
@@ -293,6 +317,7 @@ export class ContextNotesStore {
     this.activeIds = activeIds;
     this.syncedWindow = window;
     this.syncedInit = init;
+    this.parent = parent;
     return current;
   }
 
@@ -414,7 +439,7 @@ export class ContextNotesStore {
 
   hint({ maxBytes = 4000, maxFiles = 5, previousWindowId = null } = {}) {
     const historyLine = previousWindowId
-      ? `Previous window ${previousWindowId} holds the original record: after reading ${CHECKPOINT_NOTE}, inspect recent user/assistant messages and referenced item_ids with history_list_items / history_read_item before continuing.`
+      ? `Previous window ${previousWindowId}. Compare the chronological evidence with ${CHECKPOINT_NOTE}. Recover gaps across windows with history_list_items (origin=instructions) / history_read_item.`
       : "";
     const lines = ["Recent notes (read with notes_read_file; paths are virtual):"];
     for (const note of [...this.noteVersions.values()].sort((a, b) => b.ordinal - a.ordinal).slice(0, maxFiles)) {
@@ -460,6 +485,12 @@ export class ContextNotesStore {
     const where = []; const values = [];
     if (params.window_id != null) { where.push("i.window_id=?"); values.push(params.window_id); }
     if (params.role != null) { where.push("i.role=?"); values.push(params.role); }
+    if (params.origin != null) {
+      const origins = params.origin === "instructions" ? INSTRUCTIONS : [params.origin];
+      if (!origins.every((origin) => ORIGINS.includes(origin))) throw new Error("알 수 없는 기록 출처예요.");
+      where.push(`a.origin IN (${origins.map(() => "?").join(",")})`);
+      values.push(...origins);
+    }
     if (params.tool_name != null) { where.push("i.tool_name=?"); values.push(params.tool_name); }
     if (params.tool_namespace != null) {
       where.push("i.role='tool' AND substr(i.tool_name, 1, length(?)+1)=? || '.'");
@@ -475,28 +506,36 @@ export class ContextNotesStore {
       if (typeof params.query !== "string" || !params.query || params.query.length > 2000) throw new Error("검색어는 1~2000자여야 해요.");
       where.push("instr(i.content, ?) > 0"); values.push(params.query);
     }
-    const rows = this.db.prepare(`SELECT i.*, a.ordinal AS active_ordinal FROM items i JOIN active_items a ON a.id=i.id
+    const rows = this.db.prepare(`SELECT i.*, a.ordinal AS active_ordinal, a.origin FROM items i JOIN active_items a ON a.id=i.id
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY a.ordinal ${recent ? "DESC" : "ASC"} LIMIT ?`).all(...values, limit + 1);
     const items = rows.map((row) => {
       const matchAt = search ? Array.from(row.content.slice(0, row.content.indexOf(params.query))).length : 0;
       const start = Math.max(0, matchAt - 80);
-      return { window_id: row.window_id, item_id: row.id, role: row.role, tool_name: row.tool_name,
+      return { window_id: row.window_id, item_id: row.id, role: row.role, tool_name: row.tool_name, origin: row.origin,
         ordinal: row.active_ordinal, truncated_content: codepointSlice(row.content, start, chars),
         preview_offset_chars: start, total_chars: Array.from(row.content).length };
     });
     return resultPage(items, limit);
   }
 
+  activeItem(itemId, windowId) {
+    const row = this.db.prepare("SELECT i.*, a.origin FROM items i JOIN active_items a ON a.id=i.id WHERE i.id=?").get(itemId);
+    if (!row) throw new Error("현재 대화 가지에 해당 기록이 없어요.");
+    if (windowId != null && row.window_id !== windowId) {
+      throw new Error(`이 항목은 window_id=${row.window_id}에 있어요. 이 값을 쓰거나 window_id를 빼고 다시 읽어 주세요.`);
+    }
+    return row;
+  }
+
   readItem({ item_id, window_id, agent_name, offset_chars = 0, limit_chars = 20_000, view = "text" } = {}) {
     ownAgent(agent_name);
     if (!["text", "raw"].includes(view)) throw new Error("읽기 형식이 올바르지 않아요.");
-    const row = this.db.prepare("SELECT i.* FROM items i JOIN active_items a ON a.id=i.id WHERE i.id=? AND i.window_id=?").get(item_id, window_id);
-    if (!row) throw new Error("현재 대화 가지에 해당 기록이 없어요.");
+    const row = this.activeItem(item_id, window_id);
     const offset = safeInteger(offset_chars, 0, 0, Number.MAX_SAFE_INTEGER, "offset_chars");
     const limit = safeInteger(limit_chars, 20_000, 1, 20_000, "limit_chars");
     const text = view === "raw" ? row.raw : row.content;
     const total = Array.from(text).length;
-    return { item_id, window_id, role: row.role, tool_name: row.tool_name, view,
+    return { item_id, window_id: row.window_id, role: row.role, origin: row.origin, tool_name: row.tool_name, view,
       content: codepointSlice(text, offset, limit), offset_chars: offset, total_chars: total,
       truncated: offset + limit < total, next_offset_chars: offset + limit < total ? offset + limit : null };
   }
@@ -504,8 +543,7 @@ export class ContextNotesStore {
   readImage({ item_id, window_id, agent_name, image_index = 0 } = {}) {
     ownAgent(agent_name);
     const index = safeInteger(image_index, 0, 0, 1000, "image_index");
-    const row = this.db.prepare("SELECT i.raw FROM items i JOIN active_items a ON a.id=i.id WHERE i.id=? AND i.window_id=?").get(item_id, window_id);
-    if (!row) throw new Error("현재 대화 가지에 해당 기록이 없어요.");
+    const row = this.activeItem(item_id, window_id);
     const entry = JSON.parse(row.raw);
     const images = (entry.message?.content ?? entry.content ?? []);
     const selected = Array.isArray(images) ? images.filter((part) => part?.type === "image")[index] : undefined;

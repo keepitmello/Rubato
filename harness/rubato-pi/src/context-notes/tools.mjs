@@ -1,4 +1,5 @@
 import { historyNotesEnabled } from "./config.mjs";
+import { ORIGINS } from "./continuity.mjs";
 import { SUMMARY_SESSION_TOOL_ERROR } from "./mode-policy.mjs";
 
 export const CONTEXT_NOTES_TOOL_NAMES = Object.freeze([
@@ -34,21 +35,22 @@ export function createContextNotesTools(getController, T, notesActive = historyN
   const flag = () => optional(T.Boolean());
   const agent = () => optional(str());
   const historyFilters = () => ({ agent_name: agent(), window_id: optional(str()),
+    origin: optional(T.Union(["instructions", ...ORIGINS].map((v) => T.Literal(v)))),
     role: optional(T.Union(["user", "assistant", "tool", "system", "developer"].map((v) => T.Literal(v)))),
     tool_name: optional(str()), tool_namespace: optional(str()), recent_first: flag(),
     limit: int(), after_item_id: optional(str()), max_chars_per_item: int(2000) });
   const definitions = [
     ["history_list_windows", "과거 문맥 창 목록", "List prior context windows and item counts in this session's current branch.",
       { agent_name: agent(), limit: int(), recent_first: flag(), after_window_id: optional(str()) }, (c, p) => c.store.listWindows(p)],
-    ["history_list_items", "과거 기록 목록", "List history by window, role or tool. Follow next_after_item_id to page. IDs must be copied unchanged.",
+    ["history_list_items", "과거 기록 목록", "List branch history. origin=instructions selects human, messenger user and delegated inputs; role=user alone includes runtime notices. Follow next_after_item_id to page.",
       historyFilters(), (c, p) => c.store.listItems(p)],
-    ["history_search_contents", "과거 기록 검색", "Case-sensitive literal substring search over original history. Read a result with history_read_item.",
+    ["history_search_contents", "과거 기록 검색", "Case-sensitive literal search of branch history. origin=instructions selects human, messenger user and delegated inputs. Read a result with history_read_item.",
       { ...historyFilters(), query: T.String({ minLength: 1, maxLength: 2000 }) }, (c, p) => c.store.listItems(p, true)],
-    ["history_read_item", "과거 기록 읽기", "Read a bounded Unicode-character range of a history item; window_id defaults to the current window. view=raw reads the original persisted entry JSON, including multimodal data. Text view uses image placeholders. include_image=true attaches one original image selected by zero-based image_index (up to 4,000,000 base64 characters).",
+    ["history_read_item", "과거 기록 읽기", "Read an item_id across the current branch. Optional window_id checks its location. Offsets count Unicode characters. view=raw reads persisted JSON; text uses image placeholders. include_image=true attaches one image by zero-based image_index (up to 4,000,000 base64 characters).",
       { agent_name: agent(), window_id: optional(str()), item_id: str(),
         offset_chars: optional(T.Integer({ minimum: 0 })), limit_chars: int(20000),
         view: optional(T.Union([T.Literal("text"), T.Literal("raw")])), include_image: flag(), image_index: optional(T.Integer({ minimum: 0 })) },
-      (c, p) => c.store.readItem({ ...p, window_id: p.window_id ?? c.window.windowId })],
+      (c, p) => c.store.readItem(p)],
     ["notes_list_files_by_prefix", "작업 노트 목록", "List virtual note paths in the current session and branch. These are not filesystem paths.",
       { prefix: optional(str()), max_results: int(), after_path: optional(str()),
         file_order_by: optional(T.Union(["name", "created_at", "updated_at"].map((v) => T.Literal(v)))),
@@ -91,7 +93,7 @@ export function createContextNotesTools(getController, T, notesActive = historyN
         const value = await action(controller, params, ctx, id, signal);
         const text = JSON.stringify(value);
         const image = name === "history_read_item" && params.include_image
-          ? controller.store.readImage({ ...params, window_id: params.window_id ?? controller.window.windowId }) : undefined;
+          ? controller.store.readImage(params) : undefined;
         controller.record("tool_completed", { name, window_id: controller.window.windowId, duration_ms: Date.now() - started, output_chars: text.length, output_utf8_bytes: Buffer.byteLength(text),
           image_base64_chars: image?.data.length ?? 0 });
         return { content: [{ type: "text", text }, ...(image ? [image] : [])], details: { contextNotes: true } };

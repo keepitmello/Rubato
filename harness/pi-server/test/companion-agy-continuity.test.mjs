@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REQUEST_BYTE_REFUSAL, REQUEST_WIRE_BYTE_LIMIT } from '../../rubato-pi/src/context-notes/request-budget.mjs';
-import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, DRAINED_RESUME_PROMPT, HYDROGEN } from '../src/companion-agy.mjs';
+import { COMPANION_AGY_SESSION_ENTRY, COMPANION_MODEL_ENTRY, createCompanionAgyProvider, DRAINED_RESUME_PROMPT, HYDROGEN, transcriptPrompt } from '../src/companion-agy.mjs';
+import { ContextNotesController } from '../../rubato-pi/src/context-notes/controller.mjs';
+import { fakeSession } from '../../rubato-pi/test/helpers/context-notes-fake.mjs';
 
 // Mirrors the session manager's branch/checkpoint ownership without a model call.
 function manager() {
@@ -100,6 +102,36 @@ function fixture(t, options = {}) {
 }
 
 for (const ordinary of [true, false]) {
+  test(`ACP ordinary=${ordinary}: restored evidence is a separate first block, never history or a live input`, async t => {
+    const f = fixture(t, { provider: { ordinary } });
+    const pi = fakeSession(t);
+    const c = new ContextNotesController(pi.pi, pi.ctx, { requireEngine: false,
+      env: { RUBATO_PI_ROLE: ordinary ? 'lead' : 'companion' } });
+    t.after(() => c.close());
+    pi.addMessage('user', 'comprehension, not layout', { rubatoOrigin: 'person', rubatoAppText: null });
+    c.writeNote({ path: 'now.md', text: 'rendering checked' }, pi.ctx);
+    await c.manual(pi.ctx);
+    const trigger = ordinary ? 'Cold user return' : 'Companion wake';
+    if (ordinary) pi.addMessage('user', trigger, { rubatoOrigin: 'person' });
+    else pi.append({ type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'wake' }, content: trigger });
+    const [carrier] = c.prepareContext({ messages: pi.build().messages }, pi.ctx).messages;
+    const [restored, continuation] = transcriptPrompt([carrier]);
+    assert.match(restored.text, /^<rubato_context_window_v1>/);
+    assert.match(restored.text, /comprehension, not layout/);
+    assert.match(restored.text, /rendering checked/);
+    assert.doesNotMatch(restored.text, /Cold user return|Companion wake/);
+    assert.match(continuation.text, /Continue/);
+    assert.throws(() => transcriptPrompt([carrier], 1), /No new companion input/);
+    if (ordinary) f.sessionManager.user(trigger); else f.sessionManager.wake(trigger);
+    const messages = [carrier, { role: 'assistant', content: 'noise'.repeat(40_000) }, ...f.messages()];
+    assert.equal((await f.stream(messages)).stopReason, 'stop');
+    assert.deepEqual(f.prompts[0], [restored, { type: 'text', text: trigger }]);
+    assert.doesNotMatch(f.opened[0].systemPrompt, /rendering checked/);
+    f.sessionManager.user('Next input');
+    assert.equal((await f.stream([carrier, ...f.messages()])).stopReason, 'stop');
+    assert.deepEqual(f.prompts[1], [{ type: 'text', text: 'Next input' }]);
+  });
+
   test(`ACP ordinary=${ordinary}: only the outgoing prompt must fit, not the retained video`, async t => {
     const f = fixture(t, { provider: { ordinary } });
     const reply = await f.turn('Inspect the clip');

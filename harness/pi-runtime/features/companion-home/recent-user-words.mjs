@@ -73,6 +73,16 @@ export function installRecentUserWords(pi) {
     const cut = branch.findLastIndex(isBoundary);
     if (cut < 0) return;
     const boundary = branch[cut];
+    if (boundary.details?.source === "rubato-history-notes-v1") return;
+    // A model switch also happens in summary mode. Check what the earlier
+    // notes hook actually projected for this session, not the process mode.
+    const freshSwitch = boundary.details?.source === "new-window";
+    if (freshSwitch && messages.some(message => {
+      if (message.role !== "user") return false;
+      const text = typeof message.content === "string" ? message.content : message.content?.[0]?.text;
+      return text?.startsWith("<rubato_context_window_v1>\n") &&
+        text.includes("\n</rubato_context_window_v1>\n<rubato_restoration_v1>\n");
+    })) return;
     let after = messages.findLastIndex(isNativeCompaction);
     if (boundary.type === "compaction") {
       // Pi emits compactionSummary for local compaction; history-notes replaces
@@ -82,7 +92,8 @@ export function installRecentUserWords(pi) {
         (message.role === "user" && message.content?.[0]?.text === boundary.summary));
       after = Math.max(after, carrier);
     }
-    if (after < 0) return;
+    // A fresh model switch has an empty summary, which Pi can elide.
+    if (after < 0 && !freshSwitch) return;
     // Keep an assistant's calls and their results contiguous.
     while (messages[after + 1]?.role === "toolResult") after++;
     const text = recentUserWords(branch, cut);

@@ -22,6 +22,7 @@ delete process.env.RUBATO_CONTEXT_MODE;
 delete process.env.RUBATO_CONTEXT_MODE_ORIGIN;
 
 const dependencies = await loadPiFeatures([
+  "input-lifecycle",
   "reload",
   "session-catalog",
 ]);
@@ -292,7 +293,8 @@ for (const { api, returnMinutes, roll, companion = false } of [
       }
       return complete(reply);
     };
-    await session.prompt("old user request");
+    const fromPerson = { source: "rpc", rubatoOrigin: "person" };
+    await session.prompt("old user request", fromPerson);
     t.mock.timers.tick(25 * minute);
     await session.waitForIdle();
     const branch = () => session.sessionManager.getBranch();
@@ -303,21 +305,26 @@ for (const { api, returnMinutes, roll, companion = false } of [
     assert.ok(!branch().some((entry) => entry.type === "compaction"));
     assert.equal(calls.length, 3);
     order.length = 0;
-    await session.prompt("returning user message");
+    await session.prompt("returning user message", fromPerson);
     assert.deepEqual(errors, []);
     assert.deepEqual(order, roll ? ["compaction_end", "provider"] : ["provider"], JSON.stringify(notices));
     const request = calls.at(-1);
     const wire = JSON.stringify(request);
     assert.equal(wire.match(/returning user message/g)?.length, 1);
-    assert.equal(wire.includes("old user request"), !roll);
-    assert.equal(wire.includes("old assistant reply"), !roll);
+    assert.equal(wire.match(/old user request/g)?.length, 1);
+    assert.equal(wire.match(/old assistant reply/g)?.length, 1);
+    assert.equal(wire.includes("<rubato_restoration_v1>"), roll);
     assert.equal(notices.some(({ message }) => /캐시.*새 문맥 창/.test(message)), roll);
     if (roll) {
       const boundary = branch().findLast((entry) => entry.type === "compaction");
       assert.equal(boundary.details.source, "rubato-history-notes-v1");
       assert.equal(boundary.details.reason, "cache-expired");
       assert.equal(request.length, 2);
-      assert.equal(request[0].content[0].text, boundary.summary);
+      const packet = request[0].content[0].text;
+      assert.ok(packet.startsWith(`${boundary.summary}\n<rubato_restoration_v1>`));
+      assert.match(packet, /State before the cache expires/);
+      assert.match(packet, /Preceding context for the incoming turn/);
+      assert.doesNotMatch(packet, /returning user message|save-note/);
       assert.equal(request[1].role, "user");
       assert.equal(request[1].content[0].text, "returning user message");
       assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.message?.role === "user"));
