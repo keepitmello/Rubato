@@ -107,11 +107,13 @@ export function isContextNotesReminderMessage(message) {
 function isContextNotesBootstrapMessage(message) {
   if (message?.role !== 'user') return false;
   const text = singleTextContent(message.content);
-  if (text === null || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX) || !text.endsWith(CONTEXT_NOTES_BOOTSTRAP_END)) {
-    return false;
-  }
+  if (text === null || !text.startsWith(CONTEXT_NOTES_BOOTSTRAP_PREFIX)) return false;
+  const end = text.indexOf(CONTEXT_NOTES_BOOTSTRAP_END);
+  if (end < 0) return false;
+  const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
+  if (rest && !(rest.startsWith('\n<rubato_restoration_v1>\n') && rest.endsWith('\n</rubato_restoration_v1>'))) return false;
   try {
-    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, -CONTEXT_NOTES_BOOTSTRAP_END.length));
+    const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, end));
     return typeof parsed?.windowId === 'string' && typeof parsed?.firstWindowId === 'string';
   } catch {
     return false;
@@ -379,8 +381,8 @@ export async function prepareAgyAppDataSlot({
 }
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // Keep the old identity byte-for-byte for existing ACP checkpoints.
-const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true, deferredHeader: 1 };
-const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true, deferredHeader: 1 };
+const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
+const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
 const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 const COMPANION_READ_TOOLS = Object.freeze(COMPANION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 const WIN_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
@@ -913,7 +915,21 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   const isSession = Boolean(scheduled || ordinary);
   const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
   nativeRead = Boolean(nativeRead);
-  const name = `rubato-companion-${digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, isSession, mcpName, systemPrompt])}`;
+  const description = isSession ? 'Rubato lead' : 'Rubato companion';
+  const nativeReadNote = nativeRead
+    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
+    : '';
+  const preamble = isSession
+    ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
+    : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
+      `Discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`). ` +
+      `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`;
+  // Hash the full generated header template and body so Rubato updates that change
+  // wrapper instructions or frontmatter write a new content-addressed agent file
+  // instead of colliding with pre-update files on disk.
+  const headerTemplate = agentHeader('__RUBATO_AGENT_NAME__', description, false, { mcpServers: [mcpName], nativeRead });
+  const body = [preamble, '', systemPrompt, ''].join('\n');
+  const name = `rubato-companion-${digest([headerTemplate, body])}`;
   // Both room types inherit only their scoped MCP, never account-wide rubato-tools.
   // Custom /system-prompt & role prompts stay isolated here, never
   // polluting ~/.gemini/config/agents/.
@@ -923,17 +939,8 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await writeFile(path.join(geminiDir, 'config', 'mcp_config.json'), '{"mcpServers":{}}\n', { mode: 0o600 });
   const { relSlot } = await prepareAgyAppDataSlot({ account, geminiDir, slotId, sessionId });
-  const nativeReadNote = nativeRead
-    ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
-    : '';
   const agentText = [
-    agentHeader(name, isSession ? 'Rubato lead' : 'Rubato companion', false, { mcpServers: [mcpName], nativeRead }), '',
-    isSession
-      ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
-      : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
-        `Discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`). ` +
-        `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`,
-    '', systemPrompt, '',
+    agentHeader(name, description, false, { mcpServers: [mcpName], nativeRead }), '', body,
   ].join('\n');
   // Content-addressed agents survive reconnects. Never overwrite a person's file,
   // or delete an agent another live room with the same prompt is still using.
@@ -1360,11 +1367,15 @@ export function transcriptPrompt(messages, newUserSelection) {
     if (!blocks.length) throw new Error('No new companion input for Antigravity');
     return blocks;
   }
-  const turns = messages.filter(message => message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult');
+  // Native ACP history is empty after a boundary. Keep the immutable carrier
+  // out of both the lossy history budget and the live user-message offsets.
+  const carrier = messages.find(isContextNotesBootstrapMessage);
+  const turns = messages.filter(message => message !== carrier &&
+    (message.role === 'user' || message.role === 'assistant' || message.role === 'toolResult'));
   const lastRealUser = turns.findLastIndex(isRealUserMessage);
   const current = lastRealUser >= 0 ? lastRealUser : turns.findLastIndex(message => message.role === 'user');
   const lastNonUser = turns.findLastIndex(message => message.role === 'assistant' || message.role === 'toolResult');
-  const blocks = [];
+  const blocks = carrier ? toAcpContentBlocks(carrier.content) : [];
   // Step-rewind Continue (or resume right after tool results) has assistant/toolResult turns after
   // the last real user message: keep ALL turns through that assistant/toolResult in history so
   // completed tool steps are never dropped, while still delivering any trailing nudge/reminder.
@@ -1380,7 +1391,7 @@ export function transcriptPrompt(messages, newUserSelection) {
     historySource = turns.slice(0, current);
     currentMessages = turns.slice(current);
   } else {
-    historySource = [];
+    historySource = carrier ? turns : [];
     currentMessages = [];
   }
   const history = historySource.map(serializeHistoryTurn).filter(Boolean);
@@ -1398,10 +1409,10 @@ export function transcriptPrompt(messages, newUserSelection) {
   }
   if (continuingAfterTools) {
     blocks.push({ type: 'text', text: 'Continue from the latest tool results and conversation state above without repeating already completed actions.' });
-    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
-  } else {
-    blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
+  } else if (carrier && !currentMessages.length) {
+    blocks.push({ type: 'text', text: 'Continue the unfinished work in this window from the restored conversation.' });
   }
+  blocks.push(...currentMessages.flatMap(message => toAcpContentBlocks(message.content)));
   if (!blocks.length) throw new Error('No current message for Antigravity');
   return blocks;
 }

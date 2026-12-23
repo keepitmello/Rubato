@@ -825,8 +825,6 @@ export class RubatoRpcConnection {
     }
     if (!this.sessionId) await this.openThreadSession();
     const { id: _id, rubatoAppText, rubatoAppMessageId, rubatoOrigin, ...command } = record;
-    if (this.companion && command.type === 'prompt' && typeof rubatoAppText === 'string')
-      command.rubatoAppText = rubatoAppText;
     // The app's id rides along, so the room's rewind finds this prompt by id, not by its words.
     if (this.companion && command.type === 'prompt' && typeof rubatoAppMessageId === 'string')
       command.rubatoAppMessageId = rubatoAppMessageId;
@@ -860,6 +858,9 @@ export class RubatoRpcConnection {
       } else if (typeof rubatoAppText === 'string') {
         // Typed by the person in the app: stored as theirs, so later readers need not guess by words.
         command.rubatoOrigin = 'person';
+        // Restore the original, not provider-expanded attachments or skills.
+        // The input lifecycle stores only a boolean when the text is unchanged.
+        command.rubatoAppText = rubatoAppText;
       }
       if (this.bridge.engineRunShows?.delete(this.threadId) && command.message === ENGINE_RUN_TEXT && !command.images?.length) {
         // The engine's run, not a message for Pi. One that ended before the turn opened goes into the

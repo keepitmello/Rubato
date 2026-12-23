@@ -60,6 +60,21 @@ function project(branch, messages) {
   return onContext({ messages }, { sessionManager: { getBranch: () => branch } })?.messages ?? messages;
 }
 
+test("fresh companion model switch falls back only without an active notes restoration carrier", () => {
+  const boundary = { ...cut(""), details: { source: "new-window", window: 1 } };
+  const branch = [user("original", true), boundary];
+  const summary = { role: "compactionSummary", summary: "" };
+  const wake = { role: "custom", content: "wake" };
+  const carrier = { role: "user", content: [{ type: "text", text:
+    '<rubato_context_window_v1>\n{}\n</rubato_context_window_v1>\n<rubato_restoration_v1>\noriginal\n</rubato_restoration_v1>' }] };
+  const fallback = project(branch, [summary, wake]);
+  assert.equal(fallback.length, 3);
+  assert.equal(rows(fallback[1].content[0].text)[0].text, "original");
+  assert.equal(fallback[2], wake);
+  assert.deepEqual(project(branch, [carrier, summary, wake]), [carrier, summary, wake]);
+  assert.equal(project(branch, [wake])[0].customType, "rubato-companion.recent-user-words");
+});
+
 test("local compaction projects the words after the summary and ahead of the wake", () => {
   const boundary = cut("local summary");
   const summary = { role: "compactionSummary", summary: boundary.summary };

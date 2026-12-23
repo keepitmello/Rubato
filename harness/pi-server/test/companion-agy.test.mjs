@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1430,5 +1431,58 @@ test('toAcpMediaBlock and steerToolImages map video to resource blob, audio to a
     resource: { uri: 'rubato://media/doc-1.pdf', mimeType: 'application/pdf', blob: 'JVBERg==' },
   });
   assert.equal(pdfResult.content[1].text, '[The PDF from this result is attached in the next message.]');
+});
+
+test('openCompanionAgy content-addresses the full agent file so pre-update legacy files never collide', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'rb-agy-agent-hash-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const profile = path.join(dir, 'profile');
+  const folder = path.join(profile, 'companion-gemini', 'config', 'agents');
+  await mkdir(folder, { recursive: true });
+  const systemPrompt = 'persona prompt unchanged across update';
+  const mcpName = 'rubato_companion';
+  const legacyConfig = { nativeTools: ['read_file'], scopedMcp: true };
+  const legacyHash = createHash('sha256')
+    .update(JSON.stringify([legacyConfig, false, mcpName, systemPrompt]))
+    .digest('hex');
+  const legacyFile = path.join(folder, `rubato-companion-${legacyHash}.md`);
+  await writeFile(legacyFile, 'legacy pre-update companion agent text\n', { mode: 0o600 });
+
+  let spawnedAgent;
+  const stop = new Error('stop after agent file check');
+  await assert.rejects(
+    openCompanionAgy({
+      account: { home: dir, profile, command: '/official/agy', model: HYDROGEN },
+      cwd: dir,
+      nativeRead: true,
+      systemPrompt,
+      mcp: { name: mcpName },
+      spawnProcess(_cmd, args) {
+        spawnedAgent = args[args.indexOf('--agent') + 1];
+        throw stop;
+      },
+    }),
+    error => error === stop,
+  );
+  assert.ok(spawnedAgent, 'should create a new content-addressed agent and reach spawn');
+  assert.notEqual(spawnedAgent, `rubato-companion-${legacyHash}`);
+  const currentFile = path.join(folder, `${spawnedAgent}.md`);
+  const currentText = await readFile(currentFile, 'utf8');
+  assert.match(currentText, /Use `reply` for chat and `present` for detailed visual cards\./);
+  assert.equal(await readFile(legacyFile, 'utf8'), 'legacy pre-update companion agent text\n');
+
+  // Tampering with the current content-addressed file still fails closed.
+  await writeFile(currentFile, `${currentText}\ntampered\n`, { mode: 0o600 });
+  await assert.rejects(
+    openCompanionAgy({
+      account: { home: dir, profile, command: '/official/agy', model: HYDROGEN },
+      cwd: dir,
+      nativeRead: true,
+      systemPrompt,
+      mcp: { name: mcpName },
+      spawnProcess() { throw new Error('should not spawn on tampered file'); },
+    }),
+    /The companion AGY agent file has changed/,
+  );
 });
 

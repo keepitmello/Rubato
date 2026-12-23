@@ -71,7 +71,7 @@ test('all custom messages stay hidden from upstream T3 while session messages st
   await conn.close();
 });
 
-test('the app original rides the companion prompt separately from provider text', async () => {
+test('ordinary and companion prompts retain the app original separately from provider text', async () => {
   for (const companion of [true, false]) {
     const client = fakeClient();
     const { conn } = connection(client);
@@ -80,7 +80,7 @@ test('the app original rides the companion prompt separately from provider text'
     const prompt = { type: 'prompt', message: 'edited for the provider', streamingBehavior: 'steer' };
     const original = ' 앞뒤 공백도 그대로.\n두 줄째. ';
     await conn.command({ ...prompt, rubatoAppText: original });
-    assert.deepEqual(client.commands.at(-1), { ...prompt, rubatoOrigin: 'person', ...(companion ? { rubatoAppText: original } : {}) });
+    assert.deepEqual(client.commands.at(-1), { ...prompt, rubatoOrigin: 'person', rubatoAppText: original });
     await conn.close();
   }
 });
