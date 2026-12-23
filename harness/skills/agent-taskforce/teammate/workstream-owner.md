@@ -22,8 +22,8 @@ implementation authority. The same owner continues across phases.
 
 After compaction, reread canonical sources, relevant shared state and your handoff.
 Canonical sources are the authority; a summary is a lossy record. Handle the latest user/lead instruction
-before rebuilding status. Preserve the intent reference and the revision your
-evidence actually covers.
+before rebuilding status. In the work artifact, tie each check result to the
+deliverable and intent revision it actually covers.
 
 ## Execution and technical integration
 
@@ -35,9 +35,9 @@ writer where surfaces converge.
 
 Resolve technical issues with the affected owners and verifier. Bring
 changes to accepted scope, public commitments or user preferences to the lead with
-evidence, viable options and a recommendation. The runs, retries, subagents and
-checks your outcome needs are your call inside the approved team; decide, proceed
-and list them in your result. Also notify the lead when a conclusion already
+evidence, viable options and a recommendation. The runs, retries and checks
+your outcome needs are your call inside the approved team; record them
+in the work artifact. Also notify the lead when a conclusion already
 communicated to the user must be corrected.
 
 When a verifier refutes a method, keep correction and the recheck request with the
@@ -59,9 +59,9 @@ Quote a saving only from measurements.
 Subagents may reason, investigate and propose solutions inside their scope. Keep the
 coupled outcome and accountability here. Pass every binding boundary and the same
 intent reference; use Skill(dispatching) and Skill(model-guide). Related support
-continues through `AgentSend`. Subagents spend the user's quota, and the user reads
-afterwards what was spent: your result lists every subagent you ran, with its model
-and what it did.
+continues through `AgentSend`. To account for the user's quota, record each subagent's
+model and contribution in the work artifact. Track every item it left open there:
+resolved, still open with a reason, or handed on and to whom.
 
 Evaluate what advice changed.
 If another session is repeatedly directing the entire outcome, raise the actual
@@ -102,6 +102,5 @@ Commit only when the approved delivery contract requires it. If it names a branc
 commit, deliver that commit before reporting done; otherwise return the authorized
 artifact/evidence without inventing external delivery permission.
 
-End with a compact fact card (Skill(dispatched)): changed or established facts and mechanism, artifact state, decisive checks, intent/criterion revision, remaining uncertainty, peer dependencies, any required decision, and paths to detail artifacts for bulky logs or inventories. Preserve honest no-finding and conflict returns.
-Carry every open item your subagents returned into this result: resolved, left open
-with its reason, or handed on. A subagent's open item does not disappear in your summary.
+In the Brief exchange handoff, surface unresolved risks and dependencies from
+subagents as your own and link the record.

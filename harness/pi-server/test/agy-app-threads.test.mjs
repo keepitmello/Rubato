@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createAppThreadStore } from '../src/app-threads.mjs';
-import { createSessionLink } from '../src/session-link.mjs';
+import { createSessionLink, LIMITS } from '../src/session-link.mjs';
+import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { createThreadRequests } from '../src/thread-requests.mjs';
 
 function makeFixtureDb(dbPath, workspaceDir) {
@@ -126,6 +128,55 @@ function makeFixtureDb(dbPath, workspaceDir) {
   );
   db.close();
 }
+
+test('ACP app progress selects the reply from merged content, without making tool work a bare ack', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rubato-agy-progress-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = path.join(root, 'state.sqlite');
+  makeFixtureDb(dbPath, root);
+  const threads = createAppThreadStore({ dbPath });
+  const db = new DatabaseSync(dbPath);
+  t.after(() => db.close());
+  const progress = () => threads.progress('thread-agy-1', {
+    following: true, charsDefault: LIMITS.charsDefault, textCharsLimit: LIMITS.textChars,
+  });
+  const setMessage = db.prepare('UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE message_id = ?');
+  const otherText = 'Checking… '.repeat(LIMITS.charsDefault);
+  const tool = { type: 'toolCall', name: 'edit' };
+  const prefix = 'x'.repeat(LIMITS.charsDefault);
+  const answer = `${prefix}\nRisks: quota.\nDetails: evidence/report.md`;
+  const runStatus = db.prepare("UPDATE orchestration_v2_projection_runs SET status = ? WHERE run_id = 'run-agy-1'");
+  const project = (text) => setMessage.run(JSON.stringify({ text: otherText + text, content: [
+    { type: 'text', text: otherText }, tool, { type: 'text', text },
+  ] }), 'msg-2');
+  project(answer);
+  const complete = await progress();
+  assert.deepEqual(complete.final, { entryId: 'msg-2', text: `${prefix}…`, fullText: answer });
+  assert.deepEqual(complete.repeatOf, { steps: ['msg-2'], text: answer });
+  assert.ok(complete.latestAssistant.text.startsWith('Checking…'));
+
+  // The inline tool block counts even when a separate tool projection is unavailable.
+  db.exec('DELETE FROM orchestration_v2_projection_turn_items');
+  setMessage.run(JSON.stringify({ text: 'Work', context: {
+    records: [{ kind: 'rubato-session', payload: { kind: 'create', messageId: 'handoff' } }],
+  } }), 'msg-1');
+  project(LEAD_ACK);
+  assert.equal((await progress()).handoffAck, false);
+  assert.equal((await progress()).final.text, LEAD_ACK);
+  setMessage.run(JSON.stringify({ text: LEAD_ACK }), 'msg-2');
+  assert.equal((await progress()).handoffAck, true);
+
+  project('');
+  for (const [status, stopReason] of [['interrupted', 'aborted'], ['failed', 'error']]) {
+    runStatus.run(status);
+    const partial = await progress();
+    assert.equal(partial.final.stopReason, stopReason);
+    assert.equal(partial.final.fullText, otherText);
+    assert.equal(partial.repeatOf, undefined);
+  }
+  runStatus.run('running');
+  assert.equal((await progress()).final, undefined);
+});
 
 test('AGY ACP threads interoperate across session_list, session_read, session_search, session_send, session_wait, and companion controls', async (t) => {
   const root = mkdtempSync('/tmp/rubato-agy-threads-');

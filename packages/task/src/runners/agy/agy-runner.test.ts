@@ -6,6 +6,7 @@ import path from "node:path"
 
 import { TeamModeConfigSchema } from "@rubato/team-core/config"
 import { sendMessage } from "@rubato/team-core/team-mailbox"
+import { buildCompletionDetails } from "../../completion/notification"
 import { createTaskManager } from "../../manager"
 import { modelPlanner, settings } from "../../manager/__fixtures__/manager-fakes"
 import { createTaskRecordStore } from "../../store"
@@ -26,7 +27,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; compact?: boolean } = {}) {
+function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -97,7 +98,14 @@ rl.on("line", (line) => {
         update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", status: "completed", rawOutput: "ok" },
       },
     });
-    send({
+    if (${!!options.textAroundTool}) {
+      for (const update of [
+        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking again..." } },
+        { sessionUpdate: "tool_call", toolCallId: "tc-2", title: "read_file", kind: "read" },
+        { sessionUpdate: "tool_call_update", toolCallId: "tc-2", status: "completed", rawOutput: "ok" },
+      ]) send({ method: "session/update", params: { sessionId: "sess-1", update } });
+    }
+    if (!${!!options.noPostToolText}) send({
       jsonrpc: "2.0",
       method: "session/update",
       params: {
@@ -255,25 +263,40 @@ function makeSpec(cwd: string, overrides: Partial<ManagedStartSpec> = {}): Manag
   }
 }
 
-test("AGY streams only unflushed text across a tool call but retains the full outcome", async () => {
+test("AGY streams tool narration but keeps only the final reply in the outcome", async () => {
   const fake = makeFakeAgy({ textAroundTool: true })
   const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
   const handle = await runner.start(makeSpec(fake.cwd))
   try {
     const events: unknown[] = []
     handle.subscribe((event) => events.push(event))
-    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "Checking...Done!" })
-    expect(handle.lastAssistantText()).toBe("Checking...Done!")
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: "Done!" })
+    expect(handle.lastAssistantText()).toBe("Done!")
     const message = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] })
     expect(events).toMatchObject([
       { type: "message_update", message: message("Checking...") },
       { type: "message_end", message: message("Checking...") },
       { type: "tool_execution_start" },
       { type: "tool_execution_end" },
+      { type: "message_update", message: message("Checking again...") },
+      { type: "message_end", message: message("Checking again...") },
+      { type: "tool_execution_start" },
+      { type: "tool_execution_end" },
       { type: "message_update", message: message("Done!") },
       { type: "message_end", message: message("Done!") },
       { type: "agent_end" },
     ])
+  } finally { await handle.dispose() }
+})
+
+test("AGY uses the whole turn when there is no reply after the last tool call", async () => {
+  const fake = makeFakeAgy({ textAroundTool: true, noPostToolText: true })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    const fallback = "Checking...Checking again..."
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: fallback })
+    expect(handle.lastAssistantText()).toBe(fallback)
   } finally { await handle.dispose() }
 })
 
@@ -1179,7 +1202,7 @@ describe("createAgyManagedRunner", () => {
   })
 
   test("TaskManager adopts self-woken AGY turns and updates run_epoch + final_response", async () => {
-    const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })
+    const fake = makeFakeAgy({ mcpReadyDelayMs: 0, textAroundTool: true })
     const geminiConfigDir = path.join(fake.home, ".gemini", "config")
     mkdirSync(geminiConfigDir, { recursive: true })
     writeFileSync(
@@ -1221,8 +1244,12 @@ describe("createAgyManagedRunner", () => {
       if (rec?.status === "completed") break
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
-    expect(manager.get(started.task_id)?.status).toBe("completed")
-    expect(manager.get(started.task_id)?.notification.run_epoch).toBe(0)
+    const first = manager.get(started.task_id)
+    if (first?.status !== "completed") throw new Error(`Expected a completed first turn, got ${first?.status}`)
+    expect(first.notification.run_epoch).toBe(0)
+    const report = buildCompletionDetails(first, { stateDir }).final_response_file
+    if (!report) throw new Error("Expected a completion report")
+    expect(readFileSync(report, "utf8")).toBe("Done!")
 
     const envInfo = fake.readEnv()
     const wakeRes = await fetch(envInfo.CHILD_WAKE_URL, {

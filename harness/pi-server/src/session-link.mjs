@@ -10,9 +10,9 @@ import { withReadAwareness } from '../../companion/wake-presence.mjs';
 import { TOOL_SEATS, WORKER_TIERS, formatRules, formatSeatPicks, readAllocation, resolveSeatCandidates } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
 import { leadPoolStates } from '../../scripts/rubato-usage.mjs';
 import { DEFAULT_COMPANION_ID, companionAliases, companionEnv, companionProfile, formatCompanionTarget, resolveCompanionProfile } from '../../companion/registry.mjs';
-import { createAppThreadStore } from './app-threads.mjs';
+import { createAppThreadStore, finalTextOf, textOf } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
-import { createFollower } from './companion-follow.mjs';
+import { createFollower, writeFollowReport } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
 import { scheduledAgy } from './scheduled-agy.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
@@ -71,8 +71,6 @@ const requireText = (text) => {
   return text;
 };
 const clip = (text, max) => text.length > max ? text.slice(0, max) + '…' : text;
-const textOf = (content) => typeof content === 'string' ? content
-  : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text ?? '').join('\n') : '';
 const timeOf = (entry) => typeof entry.message?.timestamp === 'number' ? entry.message.timestamp
   : Number.isFinite(Date.parse(entry.timestamp)) ? Date.parse(entry.timestamp) : null;
 const isAssistant = (entry) => entry?.type === 'message' && entry.message?.role === 'assistant';
@@ -168,17 +166,22 @@ function progressOf(branch, following) {
   const input = before[boundary];
   const failedTool = final?.message.stopReason === 'error' && steps.findLast((e) => e.message?.role === 'toolResult' && e.message.isError)?.message;
   const error = final?.message.errorMessage || (failedTool && `No cause was recorded. Earlier tool error: ${failedTool.toolName}: ${textOf(failedTool.content)}`);
-  const finalText = final ? textOf(final.message.content) : '';
+  const finalContent = final?.message.content;
+  const finalText = finalTextOf(finalContent);
+  const inlineTool = Array.isArray(finalContent) && finalContent.some((part) => part?.type === 'toolCall');
   return {
     ...(following && final?.message.stopReason === 'stop' ? {
       // Only tool steps on this branch since the last input/end can vouch for a send in this turn.
-      ...(finalText.length && finalText.length <= LIMITS.textChars ? { repeatOf: { text: finalText, steps: steps.filter(isAssistant).map((e) => e.id) } } : {}),
+      ...(finalText.length && finalText.length <= LIMITS.textChars ? { repeatOf: { text: finalText, steps: [
+        ...steps.filter(isAssistant).map((e) => e.id), ...(inlineTool ? [final.id] : []),
+      ] } } : {}),
       // A lead can reuse the acknowledgment its companion taught it on a peer's handoff.
       // Fold just the bare reply to an agent handoff, not a user reply or a turn that did work.
-      handoffAck: finalText === LEAD_ACK && isSessionMessage(input) && ['message', 'create'].includes(input.details?.kind) &&
+      handoffAck: finalText === LEAD_ACK && !inlineTool && isSessionMessage(input) && ['message', 'create'].includes(input.details?.kind) &&
         !steps.some((e) => e.type === 'message' && e.message?.role !== 'system'),
     } : {}),
     final: final ? { entryId: final.id, text: clip(finalText, LIMITS.charsDefault),
+      ...(following && finalText.length > LIMITS.charsDefault ? { fullText: finalText } : {}),
       ...(following && final.message.stopReason === 'error' && typeof error === 'string' && error.trim()
         ? { error: clip(error.trim(), LIMITS.charsDefault) } : {}),
       ...(final.message.stopReason === 'aborted' || final.message.stopReason === 'error' ? { stopReason: final.message.stopReason } : {}) } : undefined,
@@ -849,6 +852,14 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         const goal = await goalOf(id);
         return { ...current, title: described.title, cwd: described.cwd, ...(handoff ? { handoff } : {}), ...(goal ? { goal } : {}) };
       },
+      ...(!external ? { saveReport: async (companionId, targetId, final) => {
+        if (fromCompanion(targetId)) return;
+        // App-backed conversations have no Pi transcript; store their report beside
+        // the receiving transcript so it still belongs to a conversation's artifacts.
+        const file = await locate(targetId).catch(() => locate(companionId));
+        const dir = `${file.replace(/\.jsonl$/, '')}-artifacts`;
+        return writeFollowReport(path.join(dir, 'follow-reports'), targetId, final);
+      } } : {}),
       notify: async (companionId, targetId, text, completed, event) => {
         if (external) return need().host.threadRequests.add(externalNotice(companionId, targetId, text, event));
         const lead = completed && !fromCompanion(targetId);

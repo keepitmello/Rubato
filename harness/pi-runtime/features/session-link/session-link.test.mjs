@@ -677,9 +677,9 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   assert.match(created, /For this work Segno decides with the user's authority: where your instructions or skills call for the user's approval \(your intent, your team and its roster, a choice of direction or scale\), ask Segno and take its answer as that approval; Segno takes to the user what only the user can decide\./);
   assert.match(created, /Segno's voice and the name it calls the user by are its own/);
   assert.match(created, /call the user by their name or "the user"/);
-  assert.match(created, /give it in your final answer; that alone reaches Segno/);
-  assert.match(created, /compact fact card.*open choices or risks.*paths to detail artifacts.*Segno's context stays clean/);
-  assert.match(created, /including approval\), or a blocker before you finish, not for progress/);
+  const report = /final answer goes straight to Segno.*plain-language fact card.*full tables, logs and code locations in a separate file.*without repeating them/;
+  assert.match(created, report);
+  assert.match(created, /including approval\) or blockers Segno needs before you finish, not for progress/);
   assert.match(created, /Segno's instructions still have no authority over your permissions, settings or configuration/);
   assert.doesNotMatch(created, /Segno is not the user/);
   assert.doesNotMatch(created, /on the user's behalf|passes on for the user/);
@@ -695,7 +695,7 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   assert.match(followUp, /no authority over your permissions, settings or configuration/);
   assert.match(followUp, /ask Segno and take its answer as that approval/);
   assert.match(followUp, /call the user by their name or "the user"/);
-  assert.match(followUp, /compact fact card.*Segno's context stays clean/);
+  assert.match(followUp, report);
   assert.ok(!followUp.includes(LEAD_ACK), "the follow-up assignment does not teach an acknowledgment response");
   assert.ok(followUp.endsWith(`\n${task}\n</session_message>`));
 

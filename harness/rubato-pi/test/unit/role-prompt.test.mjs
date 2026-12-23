@@ -22,13 +22,14 @@ const allRoles = ["lead", "owner", "verifier", "agent"];
 test("roles share only the intended source fragments and preserve voice", () => {
   const voice = source("voice.md").trim();
   const cases = [
-    ["lead", ["base.pi.md", "brief-exchange.pi.md", "core-lead.pi.md", "delivery.pi.md"]],
-    ["owner", ["base.pi.md", "brief-exchange.pi.md", "core-teammate.pi.md", "delivery.pi.md"]],
-    ["verifier", ["base.pi.md", "brief-exchange.pi.md", "core-teammate.pi.md", "delivery.pi.md"]],
+    ["lead", ["base.pi.md", "brief-exchange.pi.md", "core-lead.pi.md"]],
+    ["owner", ["base.pi.md", "brief-exchange.pi.md", "core-teammate.pi.md"]],
+    ["verifier", ["base.pi.md", "brief-exchange.pi.md", "core-teammate.pi.md"]],
     ["agent", ["base.pi.md", "brief-exchange.pi.md", "core-agent.pi.md"]],
   ];
   for (const [role, fragments] of cases) {
     for (const fragment of fragments) assert.ok(built(role).includes(source(fragment).trim()));
+    assert.equal(built(role).includes(source("delivery.pi.md").trim()), role === "lead");
     assert.ok(built(role).startsWith(source("preamble.pi.md").trim()), "the preamble is the first thing read");
     const roleCore = fragments.find((fragment) => fragment.startsWith("core-"));
     assert.ok(
@@ -37,8 +38,6 @@ test("roles share only the intended source fragments and preserve voice", () => 
     );
     assert.ok(built(role).trim().endsWith(`${source("calm.pi.md").trim()}\n\n${voice}`), "calm sits right before voice");
   }
-  // How to hand over information reaches the roles that answer a person; an agent answers its lead.
-  assert.ok(!built("agent").includes(source("delivery.pi.md").trim()));
   assert.equal(promptNameForRole("owner"), promptNameForRole("verifier"));
   assert.equal(built("owner"), built("verifier"));
   assert.notEqual(composed("owner"), composed("verifier"));

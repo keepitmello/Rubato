@@ -1043,12 +1043,19 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const call = assistant('', { stopReason: 'toolUse', tools: ['session_send'] });
   const request = '배포를 승인할까?';
   const prefix = 'x'.repeat(LIMITS.charsDefault);
+  const merged = (reply, stopReason = 'stop') => {
+    const entry = assistant('Working… '.repeat(LIMITS.charsDefault), { tools: ['read'], stopReason });
+    if (reply !== undefined) entry.message.content.push({ type: 'text', text: reply });
+    return entry;
+  };
+  const preview = (text) => `Finished its turn.\n\nIts answer:\n${text}`;
+  const detail = `${prefix}${'x'.repeat(LIMITS.textChars)}\nRisks: quota.\nDetails: evidence/report.md`;
   const quota = assistant('', { stopReason: 'error' });
   quota.message.errorMessage = '429: provider quota exceeded';
   const tool = toolResult('permission denied');
   tool.message.isError = true;
   const records = {}, expected = new Map(), finished = [];
-  for (const [entries, notice, exact] of [
+  for (const [entries, notice, exact, report] of [
     [[handoff, assistant(LEAD_ACK)], null],
     [[peer, assistant(LEAD_ACK)], null],
     [[{ ...peer, details: { ...peer.details, kind: 'create' } }, assistant(LEAD_ACK)], null],
@@ -1060,29 +1067,62 @@ test("the follower folds bare handoff acks and identifies only the current turn'
     [[peer, assistant(LEAD_ACK, { stopReason: 'aborted' })], 'Was stopped before finishing.'],
     [[peer, assistant(LEAD_ACK, { stopReason: 'error' })], 'Ended with an error.'],
     [[handoff, call, assistant(request)], request, request],
+    [[handoff, merged(LEAD_ACK)], preview(LEAD_ACK), LEAD_ACK],
+    [[handoff, merged(request)], preview(request), request],
+    [[handoff, merged(undefined, 'aborted')], 'Was stopped before finishing.\n\nIts last words:\nWorking…'],
     [[handoff, call, assistant('first'), user('again?'), assistant(request)], request],
     [[handoff, call, assistant(prefix + request)], prefix + '…', prefix + request],
+    [[handoff, merged(prefix)], preview(prefix), prefix, null],
+    [[handoff, merged(detail)], preview(prefix + '…'), undefined, detail],
     [[handoff, call, quota], quota.message.errorMessage],
     [[handoff, call, tool, assistant('', { stopReason: 'error' })], 'Earlier tool error: read: permission denied'],
   ]) {
     const lead = await writeSession(env.sessionsDir, env.root, entries);
     await env.listed(lead.id);
     records[lead.id] = { companionId: companion.id, base: { final: null, ui: [] } };
-    if (notice) expected.set(lead.id, { notice, repeatOf: exact ? { steps: [lead.entries[1].id], text: exact } : undefined });
+    if (notice) expected.set(lead.id, { notice, report, file: lead.file,
+      repeatOf: exact ? { steps: [lead.entries[1].id], text: exact } : undefined });
   }
+  // An app-backed source has no local JSONL. The same overflow lands beside the companion's transcript.
+  const appId = 'agy-app-lead';
+  const appReportFile = path.join(companion.file.replace(/\.jsonl$/, '-artifacts'), 'follow-reports');
+  records[appId] = { companionId: companion.id, base: { final: null, ui: [] } };
+  const appThreads = {
+    describe: async id => id === appId ? { sessionId: id, title: 'AGY App Lead', cwd: env.root, status: 'idle' } : null,
+    progress: async id => id === appId ? { status: 'idle', final: { entryId: 'app-final', text: `${prefix}…`, fullText: detail } } : null,
+  };
   // Restore the follower, so nothing in the sender's memory can stand in for delivery.
   const follower = createSessionLink({ followPollMs: 20 });
   follower.bind({ host: env.host, sessionsDir: env.sessionsDir, socketPath: env.socketPath, serverId: env.service.serverId,
+    appThreads,
     followStore: { load: () => records, save() {}, finished: (entry) => finished.push(entry) } });
   t.after(() => follower.close());
   await until(() => finished.length === Object.keys(records).length);
   const notices = (await env.deliveries(companion.id)).filter((item) => item.data.kind === 'notice');
-  assert.equal(notices.length, expected.size);
-  for (const [id, { notice, repeatOf }] of expected) {
+  assert.equal(notices.length, expected.size + 1);
+  for (const [id, { notice, repeatOf, report, file }] of expected) {
     const data = notices.find((n) => n.data.from.sessionId === id)?.data;
     assert.ok(data?.text.includes(notice), notice);
     assert.deepEqual(data.repeatOf, repeatOf);
+    const body = data.text.split('\n\nChat read state (')[0];
+    const dir = path.join(file.replace(/\.jsonl$/, '-artifacts'), 'follow-reports');
+    if (report) {
+      const files = await readdir(dir);
+      assert.equal(files.length, 1);
+      const reportFile = path.join(dir, files[0]);
+      assert.equal(body, `${notice}\n\nFull answer: ${reportFile}`);
+      assert.equal(await readFile(reportFile, 'utf8'), report);
+    } else if (report === null) {
+      assert.equal(body, notice);
+      await assert.rejects(readdir(dir), { code: 'ENOENT' });
+    }
   }
+  const appFiles = await readdir(appReportFile);
+  assert.equal(appFiles.length, 1);
+  const appReport = path.join(appReportFile, appFiles[0]);
+  const appBody = notices.find((n) => n.data.from.sessionId === appId).data.text.split('\n\nChat read state (')[0];
+  assert.equal(appBody, `${preview(prefix + '…')}\n\nFull answer: ${appReport}`);
+  assert.equal(await readFile(appReport, 'utf8'), detail);
 });
 
 test("two companions that each sent the other a message hear each answer once and do not wake each other with every later end", async (t) => {

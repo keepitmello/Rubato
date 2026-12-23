@@ -65,7 +65,7 @@ test('the agy lead names the Rubato route for browser, delegation and computer u
   for (const name of ['`browser_agent`', '`Agent`', '`cua-computer-use`', '`t3-code`', '`tool_search`', '`call_mcp_tool`', '`![](path)`']) {
     assert.ok(here.includes(name), `the agy paragraph names ${name}`);
   }
-  for (const skill of ['dispatching', 'model-guide', 'agent-taskforce', 'visual-delivery', 'cua-computer-use', 'rubato-onboarding', 'harness-engineering']) {
+  for (const skill of ['dispatching', 'dispatched', 'return', 'model-guide', 'agent-taskforce', 'visual-delivery', 'cua-computer-use', 'rubato-onboarding', 'harness-engineering']) {
     assert.ok(AGY_SKILLS.includes(skill), `${skill} is linked into agy`);
   }
 });
@@ -510,6 +510,13 @@ test('installLeadAgent also installs non-lead rubato-teammate and rubato-agent f
   assert.equal(await installLeadAgent(home), 'written');
   const teammate = readFileSync(path.join(home, '.gemini', 'config', 'agents', 'rubato-teammate.md'), 'utf8');
   const worker = readFileSync(path.join(home, '.gemini', 'config', 'agents', 'rubato-agent.md'), 'utf8');
+  const fragment = (name) => readFileSync(new URL(`../../prompts/${name}`, import.meta.url), 'utf8').trim();
+  for (const prompt of [teammate, worker]) {
+    assert.ok(prompt.includes(fragment('brief-exchange.pi.md')));
+    assert.ok(prompt.trimEnd().endsWith(fragment('voice.md')));
+    assert.ok(!prompt.includes(fragment('delivery.pi.md')));
+    for (const skill of ['dispatched', 'return']) assert.ok(prompt.includes(`- ${skill} (\``));
+  }
   assert.ok(teammate.includes('name: rubato-teammate'));
   assert.ok(teammate.includes('team_send'));
   assert.ok(teammate.includes('team_task_create'));

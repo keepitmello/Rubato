@@ -12,6 +12,16 @@ const ABORTED_RUNS = new Set(['interrupted', 'cancelled']);
 const LIVE_SESSIONS = new Set(['ready', 'running', 'starting']);
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
+export const textOf = (content) => typeof content === 'string' ? content
+  : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => part.text ?? '').join('\n') : '';
+
+/** ACP can put progress, tools and the reply in one assistant message. */
+export function finalTextOf(content, fallback = textOf(content)) {
+  const lastTool = Array.isArray(content) ? content.findLastIndex((part) => part?.type === 'toolCall') : -1;
+  const reply = lastTool >= 0 ? textOf(content.slice(lastTool + 1)) : '';
+  return reply.trim() ? reply : fallback;
+}
+
 const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 const ms = (value) => {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
@@ -386,7 +396,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
 
     for (const row of messageRows) {
       const p = parseJson(row.payload_json) ?? {};
-      const rawText = typeof p.text === 'string' ? p.text : '';
+      const rawText = typeof p.text === 'string' ? p.text : textOf(p.content);
       const at = ms(row.created_at) ?? ms(row.updated_at);
       const run = row.run_id ? runsById.get(row.run_id) : undefined;
 
@@ -459,6 +469,8 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           at: ms(row.updated_at) ?? at,
           toolCalls: attachToolsHere ? runTools : [],
           isFinal,
+          ...(isFinal && Array.isArray(p.content) && p.content.some((part) => part?.type === 'toolCall')
+            ? { finalText: finalTextOf(p.content, rawText), hasInlineTool: true } : {}),
           ...(stopReason ? { stopReason } : {}),
           ...(errorText ? { error: errorText } : {}),
         });
@@ -728,6 +740,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
         const summary = buildThreadSummary(db, row);
         const { timeline } = buildThreadTimeline(db, row.thread_id);
         const finalEntry = timeline.findLast((item) => item.role === 'assistant' && item.isFinal);
+        const finalText = finalEntry?.finalText ?? finalEntry?.text ?? '';
         const latest = timeline.findLast((item) => item.role === 'assistant' && !item.syntheticTerminal && item.text);
         const latestToolEntry = timeline.findLast((item) => item.role === 'tool' || (item.role === 'assistant' && item.toolCalls.length > 0));
         const latestTool = latestToolEntry?.role === 'tool'
@@ -744,13 +757,16 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           const boundary = before.findLastIndex((e) => e.isFinal || e.role === 'user' || e.role === 'session-message');
           const steps = before.slice(boundary + 1);
           const input = before[boundary];
-          if (finalEntry.text.length && finalEntry.text.length <= textCharsLimit) {
-            repeatOf = { text: finalEntry.text, steps: steps.filter((e) => e.role === 'assistant').map((e) => e.entryId) };
+          if (finalText.length && finalText.length <= textCharsLimit) {
+            repeatOf = { text: finalText, steps: [
+              ...steps.filter((e) => e.role === 'assistant').map((e) => e.entryId),
+              ...(finalEntry.hasInlineTool ? [finalEntry.entryId] : []),
+            ] };
           }
-          handoffAck = finalEntry.text === LEAD_ACK
+          handoffAck = finalText === LEAD_ACK
             && input?.role === 'session-message'
             && ['message', 'create'].includes(input.sessionMessageKind)
-            && steps.length === 0;
+            && steps.length === 0 && !finalEntry.hasInlineTool && !finalEntry.toolCalls.length;
         }
 
         return {
@@ -761,7 +777,8 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           ...(following ? { handoffAck } : {}),
           final: finalEntry ? {
             entryId: finalEntry.entryId,
-            text: clip(finalEntry.text, charsDefault),
+            text: clip(finalText, charsDefault),
+            ...(following && finalText.length > charsDefault ? { fullText: finalText } : {}),
             ...(following && finalEntry.stopReason === 'error' && finalEntry.error
               ? { error: clip(finalEntry.error, charsDefault) } : {}),
             ...(finalEntry.stopReason === 'aborted' || finalEntry.stopReason === 'error'

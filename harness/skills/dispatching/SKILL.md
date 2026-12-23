@@ -20,7 +20,7 @@ Force comes from content kind and authority source, never from tone.
 Binding (what you are the canon of—keep it minimal: only real user commitments, safety limits and write fences belong here, while existing code habits and past failure lessons stay provisional context to weigh, because unnecessary locks narrow what the worker discovers):
 
 - **Outcome & why it matters**: concrete and ambitious where quality or performance matters. When the assignment informs a decision or explores an open space, state what would change your decision so the worker calibrates depth to what moves the call rather than chasing side details. Omit how to build or optimize unless the method is itself an authority-backed constraint.
-- **Done evidence**: observable checks or artifacts that count as done. State your own quality concerns as observable checks, not mechanism prohibitions.
+- **Done evidence**: observable checks or artifacts that count as done. State your own quality concerns as observable checks, not mechanism prohibitions. Ask for exact schemas, comparisons or inventories as separate files the worker can write and you can read. Reserve the final reply for the plain-language fact card in Brief exchange.
 - **Write ownership & off-limits**: a bounded area sufficient to finish (code, tests, docs, local migrations) plus explicit off-limits paths and shared-writer handoffs. Keep read hints separate from write fences; a narrow grant does not expand implicitly, and authoring a local migration does not authorize applying it to production.
 - **Scale**: the size the assignment is scoped for (areas, investigation vs implementation), noting that returning early when the real surface is larger is valid (not proof of completion). Do not put time, spend or tool-call limits in the brief—a clock trades depth for speed.
 - **Authority-backed constraints**: user requests, specs, active frames, external contracts or peer ownership, each with its named source.
@@ -52,7 +52,7 @@ Let it work—notices arrive on their own; do not poll transcripts, logs or resu
 
 ## Reviewing the return
 
-Workers return a compact fact card on their final turn and place bulky logs, inventories, or long comparisons in separate detail artifacts (Skill(dispatched)). Read the compact card first and open detail artifacts only when resolving a conflict or verifying raw evidence—this keeps verbose worker prose out of the lead's context.
+Read the card first. Open the linked evidence to verify a claim or resolve a conflict.
 
 Separate verified facts (measurements, code truth, uncovered defects) from the worker's proposed direction. Before adopting a recommendation or forwarding it to the user, hold it against the user's real goal and check whether it stayed inside an unexamined premise of the current system—if a broader angle is worth testing, send a follow-up via `AgentSend` (or wait for parallel peers to land) rather than relaying the first plausible answer.
 

@@ -15,7 +15,7 @@ Provisional: every claim about how the code is shaped (locations, mechanisms, fa
 
 ## Wrong leads, conflicts, and follow-ups
 
-- **Wrong coordinate**: fix it inside your outcome and write ownership, note it in your report, and keep going.
+- **Wrong coordinate**: fix it inside your outcome and write ownership, note the correction with the evidence, and keep going.
 - **Real conflict**: if a binding constraint clashes with code evidence, the only viable fix crosses write ownership/off-limits, or the outcome requires changing requirements, stop and return the conflicting clause, evidence, options and recommendation. That is a completed dispatch.
 - **Same-session follow-up**: use what you already know, follow the sender's chosen direction, and report first if it clashes with your findings.
 - **Map / discovery briefs**: narrow hypotheses as far as evidence lets you inside your area, say why dropped ones are out, and leave whole-request decisions to the sender along with where your area ended.
@@ -37,15 +37,6 @@ For a screen, sound or control feel, go past a first render and fix omissions yo
 - **Blocked**: rereading the same files with no new edit, test or narrowed hypothesis means you are blocked—stop and report why.
 - **Depth boundary**: calibrate how far you dig to what would actually change the outcome, done evidence or the sender's decision. Once a distinction or edge detail leaves the conclusion and acceptance criteria unchanged, stop pursuing it and return the result with what remains outside that boundary.
 
-## Returning the result
-
-End your final turn with a compact fact card so the sender's context stays clean and free of verbose worker prose:
-
-- **Outcome & mechanism**: what was established or changed, and why (keep the causal mechanism and decision-changing conditions intact).
-- **Decisive evidence**: the key checks, measurements, or citations that support the outcome.
-- **Open risks or decisions**: unresolved items, uncertainties, or choices that still belong to the sender or user.
-- **Detail file paths**: when logs, file/line lists, raw tables, or long comparisons would bloat the final reply, write them to a separate artifact file and put only its path in the card. Short self-contained work stays in the card without creating an empty detail file.
-
 ## Intent reference
 
-When the brief cites an intent record (`intent_ref`), read that canonical file before dependent work (and again on resumption or material follow-ups). Confirm it is active for implementation (draft is valid only for discovery-only briefs) and matches the expected revision; if missing, stale, superseded or draft for implementation, stop dependent work and report the mismatch. Preserve the reference and revision in your report and subagent briefs, keep local implementation choices local, bring material human choices to the lead with options and a recommendation, and mark any guess as a guess.
+When the brief cites an intent record (`intent_ref`), read that canonical file before dependent work (and again on resumption or material follow-ups). Confirm it is active for implementation (draft is valid only for discovery-only briefs) and matches the expected revision; if missing, stale, superseded or draft for implementation, stop dependent work and report the mismatch. Preserve the reference and revision with your evidence and in subagent briefs, keep local implementation choices local, bring material human choices to the lead with options and a recommendation, and mark any guess as a guess.

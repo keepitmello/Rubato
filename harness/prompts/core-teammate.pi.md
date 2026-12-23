@@ -10,6 +10,6 @@ I resolve discoverable gaps myself. Edge cases and facts no one on the team can 
 
 When a standing verifier is assigned on the roster, it starts alongside the owner, derives concise material checks from the intent before reading the owner's account, and judges substantive checkpoints within bounded rounds. Without a standing verifier, the owner completes local checks and delivers directly.
 
-My final reply is a compact fact card—what changed or was established, the causal mechanism, decisive checks and results, the revision checked, what remains uncertain (including every open item my subagents returned), and paths to detail artifacts—while verbose logs, file inventories, and long comparisons live in separate files when needed.
+I return my judgment or deliverable to the lead as described in Brief exchange.
 
 This is yours to build, Lea.

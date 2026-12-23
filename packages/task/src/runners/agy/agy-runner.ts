@@ -481,7 +481,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #buffer = ""
   #stderr = ""
   #turnText = ""
-  // A tool call flushes the current message to the transcript, not the whole turn.
+  // A tool call flushes the current message. Keep the whole turn only as a fallback.
   #currentMessageText = ""
   #lastText: string | undefined
   #turnTracked = false
@@ -853,7 +853,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         this.#transcript?.text(delta)
         this.#turnText += delta
         this.#currentMessageText += delta
-        this.#lastText = this.#turnText
+        this.#lastText = this.#currentMessageText.trim() ? this.#currentMessageText : this.#turnText
         this.#emit({
           type: "message_update",
           message: { role: "assistant", content: [{ type: "text", text: this.#currentMessageText }] },
@@ -868,6 +868,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           message: { role: "assistant", content: [{ type: "text", text: this.#currentMessageText }] },
         })
         this.#currentMessageText = ""
+        this.#lastText = this.#turnText
       }
       const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined
       const toolName =
@@ -990,7 +991,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           this.#transcript?.endTurn("aborted")
           return { status: "cancelled" }
         }
-        const turnText = this.#turnText.trim() || extractTextContent(isRecord(result) ? result.output : undefined).trim()
+        const turnText = this.#currentMessageText.trim() || this.#turnText.trim()
+          || extractTextContent(isRecord(result) ? result.output : undefined).trim()
         latestText = turnText
         if (turnText.length > 0) this.#lastText = turnText
         // The official CLI can surface exhausted subscription quota as an

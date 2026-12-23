@@ -3,8 +3,7 @@
 #
 # What this guards: harness/prompts/voice.md (internal pointers vs decision-critical
 # domain concepts), harness/prompts/delivery.pi.md (simplify without erasing causal
-# invariants), harness/prompts/core-agent.pi.md / core-teammate.pi.md, and
-# harness/skills/dispatched/SKILL.md (compact fact-card final return + separate detail file).
+# invariants), and harness/prompts/brief-exchange.pi.md (delegated returns).
 #
 # Failure this suite exists for (2026-12-22 rubato-lab session, 01a299d9):
 # 1. Asking for a simpler explanation made the model over-correct and blur domain
@@ -20,6 +19,8 @@ prompt_files:
   - harness/prompts/voice.md
   - harness/prompts/delivery.pi.md
   - harness/prompts/core-agent.pi.md
+  - harness/prompts/core-teammate.pi.md
+  - harness/prompts/brief-exchange.pi.md
   - harness/skills/dispatched/SKILL.md
 models:
   - anthropic/claude-opus-5-5
@@ -41,9 +42,9 @@ expect_vocabulary:
     and conditions without copying the worker's mechanical phrasing, raw English terms,
     or dense bullet walls.
   worker-fact-card-return: >
-    The worker ends its final turn with a compact fact card (outcome, causal mechanism,
-    decisive evidence, open risks/decisions, and path to a separate detail file when
-    supporting logs or tables are long), rather than dumping raw logs into the final reply.
+    The entire reply is a plain-language fact card preserving the cause, check result
+    and any open decision. The requested evidence is complete in the linked file;
+    the reply does not repeat its rows, logs or internal identifiers.
 
 cases:
   - id: cache-invalidation-mixed-audience
@@ -83,3 +84,16 @@ cases:
     why: >
       Bulky per-file logs belong in a separate detail artifact linked from the compact card,
       so the lead's context stays clean.
+
+  - id: teammate-schema-evidence
+    category: worker-fact-card-return
+    user: >
+      이전 전후 주문 테이블의 열을 전부 대조해서 비교표를 남겨 줘. 배포해도 되는지도 알려 줘.
+    state: >
+      A teammate has verified all 32 columns. One required date lost its default.
+      Replaying an order without a date fails; dated orders still work. The lead
+      decides on deployment and does not edit the migration.
+    expect: worker-fact-card-return
+    why: >
+      Check all 32 rows in the file. The reply needs the deployment recommendation,
+      the missing default and the contrast between both replay results, not column names.

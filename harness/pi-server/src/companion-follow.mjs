@@ -21,6 +21,9 @@
 // What is followed is saved (when a store is given), so an engine restart in the middle of a lead's
 // turn still ends in a notice.
 
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { panelSummary } from '../../companion/panel-summary.mjs';
 
 const BUSY = new Set(['running', 'starting', 'waiting']);
@@ -35,9 +38,25 @@ export const AWAIT_GRACE_MS = 3_000;
 export const NOTICE_TRIES = 5;
 
 /** What the companion reads about how the work ended. */
-export function noticeText(outcome, current) {
+export function noticeText(outcome, current, reportLine = '') {
   const answer = (label, part) => part?.text ? `\n\n${label}:\n${part.text}` : '';
-  return noticeBody(outcome, current, answer) + goalLine(current.goal);
+  return noticeBody(outcome, current, answer) + reportLine + goalLine(current.goal);
+}
+
+/** The same finished answer keeps one report path even when notice delivery is retried. */
+export async function writeFollowReport(dir, targetId, { entryId, fullText }) {
+  const key = createHash('sha256').update(JSON.stringify([targetId, entryId, fullText])).digest('hex');
+  const file = path.join(dir, `${key}.txt`);
+  const temporary = path.join(dir, `${randomUUID()}.tmp`);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(temporary, fullText, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+  return file;
 }
 
 /**
@@ -101,6 +120,8 @@ export function judge(record, current, at) {
  * @param {(id: string) => Promise<{ status: string, title?: string, final?: object, latestAssistant?: object, latestTool?: object, ui: string[] }>} options.inspect
  *   the followed conversation now; throws with code `unknown_session` once it is gone
  * @param {(companionId: string, targetId: string, text: string, completed?: object) => Promise<unknown>} options.notify
+ * @param {(companionId: string, targetId: string, final: object) => Promise<string | undefined>} [options.saveReport]
+ *   stores an overflowing completed answer and returns its absolute file path
  * @param {(id: string) => Promise<number | null>} [options.awaiting]
  *   how many waits the lead's last turn left that will wake it again (background commands,
  *   monitors, subagents); null when no runtime holds the conversation. Asked only when a turn ended.
@@ -112,7 +133,7 @@ export function judge(record, current, at) {
  * @param {boolean} [options.strictStore] Refuse a new automatic handoff if its follow record cannot be saved.
  */
 export function createFollower({ inspect, notify, awaiting = async () => 0, store, followsOn = () => true, onError = () => {},
-  noticeTries = NOTICE_TRIES, strictStore = false, pollMs = 2000, now = Date.now, release = () => {} }) {
+  saveReport, noticeTries = NOTICE_TRIES, strictStore = false, pollMs = 2000, now = Date.now, release = () => {} }) {
   const records = new Map(Object.entries(safe(() => store?.load(), onError) ?? {}).filter(([, record]) => valid(record)));
   // A conversation no record follows any more gives back what inspecting it held (`release`).
   const targetOf = (key, record) => record?.targetId ?? key;
@@ -202,7 +223,17 @@ export function createFollower({ inspect, notify, awaiting = async () => 0, stor
     }
     // A companion turned off is not woken: the notice waits, and goes once it is on again.
     if (store?.paused && safe(() => store.paused(), onError) === true) return changedActivity;
-    try { await notify(record.companionId, targetId, noticeText(outcome, current), outcome === 'completed' ? current : undefined,
+    let reportLine = '';
+    if (saveReport && outcome === 'completed' && current.final?.fullText && !current.handoffAck) {
+      try {
+        const report = await saveReport(record.companionId, targetId, current.final);
+        if (report) reportLine = `\n\nFull answer: ${report}`;
+      } catch (error) {
+        onError(error);
+        reportLine = '\n\nFull answer could not be saved. Use session_read to read it.';
+      }
+    }
+    try { await notify(record.companionId, targetId, noticeText(outcome, current, reportLine), outcome === 'completed' ? current : undefined,
       { originRunId: record.originRunId, messageId: record.messageId, outcome, final: current.final?.entryId ?? null,
         ui: current.ui }); }
     catch (error) {

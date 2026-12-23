@@ -53,18 +53,13 @@ fresh() {
 # 말투가 마지막인 것은 의도다. 앞의 영어 산문에 눌리지 않아야 하기 때문이다.
 # 평온함 문구는 답에 가장 가까운 자리에 두고 싶지만 그 자리는 말투 몫이라 바로 앞에 둔다.
 #
-# 말투 조각은 한 벌이다. 말하는 방식 자체는 역할을 타지 않기 때문이고, 역할마다
-# 달라지는 보고 계약은 core-*.pi.md 가 이미 갖고 있다. 둘로 나눠 두면 같은 문장
-# 규칙을 두 곳에서 고쳐야 해서 한쪽만 낙후된다.
-#
-# 브리프를 주고받는 계약은 brief-exchange 한 곳에 두고 세 파일이 모두 싣는다.
+# 말투와 브리프를 주고받는 계약은 세 역할이 공유한다.
 # 역할 조각에는 그 역할에만 해당하는 문장만 둔다.
 # owner 와 verifier 는 같은 teammate 파일을 쓴다. 검증도 하나의 워크스트림이고,
 # verifier 는 산출물이 판단인 owner 이기 때문이다. 순수 task Agent 는 agent 파일을 쓴다.
-# 정보를 건네는 방식(delivery)은 사람에게 답하는 리드와 팀원만 싣는다. 순수 task Agent 의
-# 결과는 사람이 아니라 리드가 읽는다. 컴패니언은 실행할 때 companion/delivery.pi.md 를 읽는다.
+# 사람에게 답하는 방식(delivery)은 리드만 싣는다. 컴패니언은 실행할 때 companion/delivery.pi.md 를 읽는다.
 for role in lead teammate agent; do
-  delivery=(); [ "$role" = agent ] || delivery=(delivery.pi.md)
+  delivery=(); [ "$role" = lead ] && delivery=(delivery.pi.md)
   parts=(preamble.pi.md "core-$role.pi.md" base.pi.md brief-exchange.pi.md ${delivery[@]+"${delivery[@]}"} calm.pi.md voice.md)
   if ! fresh "$OUT/$role.pi.md" "${parts[@]}"; then
     emit "$role.pi.md" "${parts[@]}"

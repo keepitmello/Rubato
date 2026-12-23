@@ -37,6 +37,7 @@ export const AGY_SKILLS = Object.freeze([
   'clarity',
   'harness-engineering',
   'deep-dive',
+  'dispatched',
   'dispatching',
   'find-skills',
   'frontend-ux-router',
@@ -51,6 +52,7 @@ export const AGY_SKILLS = Object.freeze([
   'outpost',
   'product-framing',
   'product-reframing',
+  'return',
   'rubato-onboarding',
   'supabase-postgres-best-practices',
   'vercel-react-best-practices',
@@ -185,7 +187,7 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
 export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'core-lead.pi.md', 'base.pi.md',
   'brief-exchange.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
 export const TEAMMATE_PIECES = Object.freeze(['preamble.pi.md', 'core-teammate.pi.md', 'base.pi.md',
-  'brief-exchange.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
+  'brief-exchange.pi.md', 'calm.pi.md', 'voice.md']);
 export const WORKER_PIECES = Object.freeze(['preamble.pi.md', 'core-agent.pi.md', 'base.pi.md',
   'brief-exchange.pi.md', 'calm.pi.md', 'voice.md']);
 
