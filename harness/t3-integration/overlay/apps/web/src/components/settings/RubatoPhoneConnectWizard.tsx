@@ -2,7 +2,6 @@
 //   1. Install Rubato.apk via direct QR (works on any network)
 //   2. Set up Tailscale on this computer and on the phone (required for away-from-home access)
 //   3. Create and scan a Tailscale HTTPS pairing QR once step 2 turns green (with 5-min expiry check)
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -30,6 +29,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { m as resolveMessage } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
+import { uiText } from "../../rubatoI18n";
 import { authEnvironment } from "../../state/auth";
 import {
   desktopNetworkAccessStateAtom,
@@ -133,8 +133,9 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
         setSetup(res);
         setStatusError(null);
       } catch (error) {
+        console.error("[RubatoPhoneConnectWizard] refresh status failed", error);
         if (!silent) {
-          setStatusError(error instanceof Error ? error.message : String(error));
+          setStatusError(uiText("Could not load phone setup status. Try again in a moment."));
         }
       } finally {
         inFlightRef.current = false;
@@ -219,10 +220,11 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
       }
       window.setTimeout(() => void refreshStatus(true), 2_000);
     } catch (error) {
+      console.error("[RubatoPhoneConnectWizard] Tailscale action failed", kind, error);
       toastManager.add({
         type: "error",
-        title: kind === "install" ? "Could not start Tailscale installer" : "Could not open Tailscale",
-        description: error instanceof Error ? error.message : String(error),
+        title: uiText(kind === "install" ? "Could not start Tailscale installer" : "Could not open Tailscale"),
+        description: uiText("Check that Tailscale is available and try again."),
       });
     } finally {
       setBusyAction(null);
@@ -258,14 +260,11 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
       });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : "Could not create a pairing QR code.";
+      console.error("[RubatoPhoneConnectWizard] create pairing QR failed", error);
       toastManager.add({
         type: "error",
-        title: "Could not create pairing QR",
-        description: message,
+        title: uiText("Could not create pairing QR"),
+        description: uiText("Could not create a pairing QR code."),
       });
     }
     setBusyAction(null);
@@ -710,7 +709,7 @@ export function RubatoPhoneConnectWizard({ pairOnly }: { readonly pairOnly?: "io
               <div className="min-w-0">
                 <p className="text-[13px] font-medium text-foreground">
                   {tailscaleReady
-                    ? "Tailscale remote tunnel is ready"
+                    ? "Tailscale remote access is ready"
                     : "Set up Tailscale for remote access"}
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">

@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { expect, it } from "vite-plus/test";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListItems, buildThreadListRowItems, threadListRowsAreEqual } from "../threads/threadList";
@@ -63,7 +64,9 @@ it("search reaches saved threads while project filters still limit membership", 
 
 it("uses the active app language for captions missing from the pinned GT catalog", () => {
   const ko = watchLaterCopy("ko-KR");
-  expect([ko("Watch Later"), ko("Later"), ko("Projects shown"), ko("Unsettle"), ko("Unsave")])
-    .toEqual(["나중에 보기", "나중에", "표시할 프로젝트", "정리 취소", "꺼내기"]);
+  for (const key of ["Watch Later", "Later", "Projects shown", "Unsettle"] as const) {
+    expect(ko(key)).toBe(dictionary.exact[key]);
+  }
+  expect(ko("Unsave")).toMatch(/[가-힣]/);
   expect(watchLaterCopy("en")("Watch Later")).toBe("Watch Later");
 });

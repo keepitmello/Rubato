@@ -16,6 +16,7 @@ import {
   type AccountNameSettingsSlice,
 } from "@t3tools/shared/rubatoAccountPrefs";
 import type { LimitAccount, LimitPool } from "@t3tools/shared/usageLimits";
+import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, TextInput, View } from "react-native";
 
@@ -110,6 +111,7 @@ export function MobileUsageWeightPicker({
   readonly environmentId: EnvironmentId | null;
   readonly onChange: (account: LimitAccount, weight: number) => void;
 }) {
+  const ko = useLocale().startsWith("ko");
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const isPreset = (USAGE_WEIGHT_PRESETS as readonly number[]).includes(weight);
   const [draft, setDraft] = useState(isPreset ? "" : String(weight));
@@ -135,7 +137,7 @@ export function MobileUsageWeightPicker({
       style={{ borderRadius: Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios }}
     >
       <View className="flex-row items-center justify-between">
-        <Text className="text-sm font-t3-medium text-foreground">Capacity</Text>
+        <Text className="text-sm font-t3-medium text-foreground">{ko ? "할당량" : "Capacity"}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground-muted">
           {formatUsageWeight(weight)}
         </Text>
@@ -174,7 +176,7 @@ export function MobileUsageWeightPicker({
           onBlur={commitDraft}
           onSubmitEditing={commitDraft}
           placeholder="x"
-          accessibilityLabel="Custom capacity multiplier"
+          accessibilityLabel={ko ? "할당량 배율" : "Custom capacity multiplier"}
           className="min-h-10 w-16 rounded-xl border-[0.5px] border-border-subtle px-2 text-center text-sm tabular-nums text-foreground"
         />
       </View>

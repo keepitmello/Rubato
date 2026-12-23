@@ -53,7 +53,7 @@ export async function repairRegistration(lockPath: string, confirm: () => Promis
   const db = new DatabaseSync(lockPath);
   try {
     try { db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE"); }
-    catch { throw new Error("Wait for desktop control to finish before repairing registration."); }
+    catch { throw new Error("Stop desktop control before repairing it."); }
     if (!await diagnosed()) return false;
     await repair();
     return true;

@@ -94,7 +94,8 @@ export function AvatarCropScreen(_props: StaticScreenProps<CompanionAvatarCropPa
       close();
     } catch (error) {
       setSaving(false);
-      Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error));
+      console.warn("[AvatarCropScreen] setCompanionAvatar failed:", error);
+      Alert.alert(copy.pictureFailed, copy.retryHint);
     }
   };
 

@@ -28,9 +28,8 @@ describe("RubatoCompanionModelSwitchDialog", () => {
     const pending = confirmCompanionModelSwitch();
     const markup = renderToStaticMarkup(<RubatoCompanionModelSwitchHost />);
     expect(markup).toContain('data-companion-model-switch-dialog="open"');
-    expect(markup).toContain("Open in fresh context");
-    expect(markup).toContain("Continue conversation");
-    expect(markup).toContain("prompt cache");
+    expect(markup).toContain('data-model-switch-action="fresh"');
+    expect(markup).toContain('data-model-switch-action="continue"');
 
     settleCompanionModelSwitch("fresh");
     await expect(pending).resolves.toBe("fresh");

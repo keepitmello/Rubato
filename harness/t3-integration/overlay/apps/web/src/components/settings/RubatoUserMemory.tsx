@@ -180,9 +180,9 @@ function MemoryForEnvironment({ environmentId, highlight, companion, checkingOve
       return true;
     } catch (cause) {
       // The words stay where they were typed; nothing was sent.
-      const message = cause instanceof Error ? cause.message : String(cause);
-      if (fromComposer) setSendError(message);
-      else toastManager.add({ type: "error", title: "Could not send the request", description: message });
+      console.error("Could not send the request", cause);
+      if (fromComposer) setSendError("Could not send your request. Try again.");
+      else toastManager.add({ type: "error", title: "Could not send the request", description: "Check your connection and try again." });
       return false;
     } finally {
       setSending(false);
@@ -258,9 +258,10 @@ function MemoryForEnvironment({ environmentId, highlight, companion, checkingOve
   const recordForget = async (ask: UserMemoryAsk) => {
     try {
       await rubatoMemory.userReforget(environmentId, ask.id);
-      toastManager.add({ type: "success", title: "Noted as forgotten" });
+      toastManager.add({ type: "success", title: "Marked as forgotten" });
     } catch (cause) {
-      toastManager.add({ type: "error", title: "Could not note it as forgotten", description: cause instanceof Error ? cause.message : String(cause) });
+      console.error("Could not mark as forgotten", cause);
+      toastManager.add({ type: "error", title: "Could not mark as forgotten", description: "Check your connection and try again." });
     }
     await load();
   };
@@ -469,7 +470,7 @@ function CompanionLine({
       <span className="flex flex-wrap gap-0.5" data-row-hover-action={overlap || mode !== "idle" ? undefined : ""}>
         <Button size="xs" variant={overlap ? "default" : "ghost"} disabled={busy || sending || shared} onClick={() => setMode(mode === "share" ? "idle" : "share")}>
           <ArrowRightIcon className="size-3" />
-          Also tell all agents
+          Share with all agents
         </Button>
         <Button
           size="xs"
@@ -483,7 +484,7 @@ function CompanionLine({
           {`Ask ${companion.title} to change`}
         </Button>
         {overlap ? (
-          <Button size="xs" variant="ghost" onClick={() => companion.onKeep(overlap)}>
+          <Button size="xs" variant="ghost" data-overlap-keep="" onClick={() => companion.onKeep(overlap)}>
             Keep both
           </Button>
         ) : null}
@@ -582,7 +583,7 @@ function ForgottenRow({ ask, onRecord }: { ask: UserMemoryAsk; onRecord: () => v
       actions={
         needsForgetRecorded(ask) ? (
           <Button size="xs" variant="outline" onClick={onRecord}>
-            Note it as forgotten
+            Mark as forgotten
           </Button>
         ) : undefined
       }
@@ -631,8 +632,8 @@ function DreamState({ view }: { view: UserMemoryView }) {
     );
   if (!view.updatedAt && view.dream.waiting === 0) return null;
   return (
-    <span className="flex flex-wrap gap-x-2">
-      {view.updatedAt ? <span>{`Updated ${ago(view.updatedAt)}`}</span> : null}
+    <span className="flex flex-wrap gap-x-2" data-memory-status="">
+      {view.updatedAt ? <span data-memory-updated="">{`Updated ${ago(view.updatedAt)}`}</span> : null}
       {view.dream.waiting > 0 ? <span>New notes will be added automatically</span> : null}
     </span>
   );
@@ -697,15 +698,16 @@ function Composer({
           ref={textareaRef}
           unstyled
           className="min-w-0 flex-1 text-[13px]"
-          aria-label={uiText("Correct a memory or tell me something new")}
+          data-memory-composer=""
+          aria-label={uiText("Add or update a memory…")}
           value={text}
           rows={1}
           readOnly={sending}
           onChange={(event) => onText(event.currentTarget.value)}
           onKeyDown={onKeyDown}
-          placeholder={uiText(focus ? "What should it say instead? Or ask why it remembers this." : "Correct a memory or tell me something new")}
+          placeholder={uiText(focus ? "What should it say instead? Or ask why it remembers this." : "Add or update a memory…")}
         />
-        <Button type="submit" size="xs" className="mb-0.5" aria-label={uiText("Send")} title={uiText("⌘/Ctrl Enter to send")} disabled={busy || text.trim() === ""}>
+        <Button type="submit" size="xs" className="mb-0.5" data-memory-send="" aria-label={uiText("Send")} title={uiText("⌘/Ctrl Enter to send")} disabled={busy || text.trim() === ""}>
           {sending ? <Spinner className="size-3.5" /> : <SendIcon className="size-3.5" />}
         </Button>
       </div>
@@ -713,7 +715,7 @@ function Composer({
       {error ? (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive-foreground">
           <AlertCircleIcon className="size-3.5 shrink-0" />
-          Not sent: {error}
+          {error}
         </p>
       ) : null}
     </form>
@@ -791,7 +793,7 @@ function AskCard({ ask, busy, compact = false, onRetry, onEdit, onRecord }: { as
             ))}
             {needsForgetRecorded(ask) && onRecord ? (
               <Button size="xs" variant="outline" onClick={onRecord}>
-                Note it as forgotten
+                Mark as forgotten
               </Button>
             ) : null}
             {result.changes.length > 0 ? (
@@ -928,9 +930,9 @@ function RememberedItem({
         <Muted><span translate="no">{rule.description}</span></Muted>
       ) : null}
       {rule?.state === "changed" ? (
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
+        <div data-rule-state="changed" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
           <span>Changed since you chose it. Paused for review.</span>
-          <Button size="xs" variant="ghost" disabled={savingRule !== null} onClick={() => onRule(false)}>Leave out</Button>
+          <Button size="xs" variant="ghost" data-rule-leave-out="" disabled={savingRule !== null} onClick={() => onRule(false)}>Leave out</Button>
         </div>
       ) : null}
       {ruleError ? <p role="alert" className="text-xs text-destructive-foreground">Could not save. Check the current wording and try again.</p> : null}
@@ -1070,14 +1072,15 @@ export function PersonalitySection({ environmentId }: { environmentId: Environme
       setDraft(content);
       toastManager.add({ type: "success", title: result.commit ? "Personality saved" : "No changes to save" });
     } catch (cause) {
-      toastManager.add({ type: "error", title: "Could not save", description: cause instanceof Error ? cause.message : String(cause) });
+      console.error("Could not save personality", cause);
+      toastManager.add({ type: "error", title: "Could not save", description: "Check your connection and try again." });
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <FoldedSettingsSection id="memory-self" title={<span className="block max-w-[min(55vw,24rem)] text-[13px]">Write your own default tone and personality for agents</span>}>
+    <FoldedSettingsSection id="memory-self" title={<span className="block max-w-[min(55vw,24rem)] text-[13px]">Default agent tone and style</span>}>
       <SettingsRow
         title="Personality"
         description="Rubato uses your exact words. Start a new conversation to see the change right away."
@@ -1096,6 +1099,7 @@ export function PersonalitySection({ environmentId }: { environmentId: Environme
         {draft !== null ? (
           <div className="space-y-2 pt-2 pb-3">
             <Textarea
+              data-personality-editor=""
               aria-label={uiText("Personality")}
               value={draft}
               onChange={(event) => setDraft(event.currentTarget.value)}
@@ -1107,7 +1111,7 @@ export function PersonalitySection({ environmentId }: { environmentId: Environme
               <Button size="xs" variant="ghost" disabled={!dirty || saving} onClick={() => setDraft(saved)}>
                 Revert
               </Button>
-              <Button size="xs" disabled={!dirty || saving} onClick={() => void save()}>
+              <Button size="xs" data-personality-save="" disabled={!dirty || saving} onClick={() => void save()}>
                 {saving ? <Spinner className="size-3" /> : null}
                 Save
               </Button>

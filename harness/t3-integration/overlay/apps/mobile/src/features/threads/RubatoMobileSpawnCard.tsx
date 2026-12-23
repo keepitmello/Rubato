@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Haptics from "expo-haptics";
-import { useMessages } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { View } from "react-native";
 
@@ -93,7 +93,7 @@ function SpawnElapsed(props: {
 }
 
 function teamSummaryText(spawn: Extract<RubatoMobileSpawnCardModel, { kind: "team" }>): string {
-  const parts: string[] = [l("팀", "Taskforce")];
+  const parts: string[] = [l("팀", "Team")];
   if (spawn.workingMemberCount > 0) {
     parts.push(
       phoneLocale().startsWith("ko")
@@ -115,6 +115,7 @@ export function RubatoMobileSpawnCard(props: {
   readonly threadId: ThreadId;
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
+  const locale = useLocale();
   const navigation = useNavigation();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const shell = useThreadShell(ref);
@@ -142,7 +143,10 @@ export function RubatoMobileSpawnCard(props: {
     environmentId: props.environmentId,
     threadId: props.threadId,
   });
-  const spawn = useMemo(() => resolveRubatoMobileSpawn(sessionState, item), [sessionState, item]);
+  const spawn = useMemo(
+    () => resolveRubatoMobileSpawn(sessionState, item, locale),
+    [sessionState, item, locale],
+  );
   if (!spawn) return null;
 
   const canOpen =

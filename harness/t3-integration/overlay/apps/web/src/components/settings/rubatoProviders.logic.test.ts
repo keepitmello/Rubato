@@ -99,24 +99,21 @@ describe("rubatoProviders.logic", () => {
       classifyAgyInstallPhase({
         phase: "failed",
         installedVersion: null,
-        message: "Could not download Antigravity from Google.",
+        message: "ENOENT: /tmp/raw-internal-stderr",
       }),
     ).toEqual({
       kind: "failed",
-      message: "Could not download Antigravity from Google.",
+      message: "Automatic installation failed. Try again or use an existing app path.",
       canRetry: true,
     });
-    expect(
-      classifyAgyInstallPhase({
-        phase: "cancelled",
-        installedVersion: null,
-        message: null,
-      }),
-    ).toEqual({
-      kind: "failed",
-      message: "Installation was cancelled. Try again or specify an existing binary path.",
-      canRetry: true,
+    const cancelled = classifyAgyInstallPhase({
+      phase: "cancelled",
+      installedVersion: null,
+      message: "SIGTERM raw-internal-cancel",
     });
+    expect(cancelled).toMatchObject({ kind: "failed", canRetry: true });
+    expect(cancelled.kind === "failed" && cancelled.message.length > 0).toBe(true);
+    expect(cancelled.kind === "failed" && cancelled.message).not.toContain("SIGTERM");
     expect(classifyAgyInstallPhase({ phase: "succeeded", installedVersion: "1.5.31", message: null })).toEqual({
       kind: "installed",
       version: "1.5.31",
@@ -127,20 +124,21 @@ describe("rubatoProviders.logic", () => {
     });
   });
 
-  it("extracts readable diagnostics from command failures and falls back cleanly", () => {
-    expect(formatCommandFailure({ _tag: "Failure", cause: { detail: "Antivirus locked agy.exe" } }, "fallback")).toBe(
-      "Antivirus locked agy.exe",
-    );
-    expect(formatCommandFailure(new Error("Connection refused"), "fallback")).toBe("Connection refused");
+  it("keeps raw command failures off the UI and returns the safe fallback", () => {
+    expect(
+      formatCommandFailure({ _tag: "Failure", cause: { detail: "Antivirus locked agy.exe" } }, "fallback"),
+    ).toBe("fallback");
+    expect(formatCommandFailure(new Error("Connection refused"), "fallback")).toBe("fallback");
     expect(formatCommandFailure({ _tag: "Failure" }, "fallback")).toBe("fallback");
   });
 
   it("warns about shared tools when removing a Claude setup-token account", () => {
     const msg = accountRemoveConfirmMessage("Claude", { name: "setup-token", source: "setup-token" });
-    expect(msg).toContain("setup-token");
-    expect(msg).toContain("Other tools");
+    expect(msg).toContain("Claude");
     const regular = accountRemoveConfirmMessage("Grok", { name: "default", source: "login" });
+    expect(regular).toContain("Grok");
     expect(regular).toContain("default");
+    expect(msg).not.toBe(accountRemoveConfirmMessage("Claude", { name: "setup-token", source: "login" }));
   });
 
   it("hides duplicate [tag] badge when the account title already includes it", () => {

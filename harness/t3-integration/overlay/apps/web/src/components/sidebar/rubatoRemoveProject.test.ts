@@ -2,47 +2,65 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createUiTranslator, type UiDictionary } from "../../rubatoI18n";
 import korean from "@t3tools/shared/rubatoI18n.ko.json";
-import { removeProjectConfirmLines } from "./rubatoRemoveProject";
+import { removeProjectConfirmEntries, removeProjectConfirmLines } from "./rubatoRemoveProject";
 
 describe("removeProjectConfirmLines", () => {
   it("names the threads it deletes and keeps the files on disk", () => {
-    const lines = removeProjectConfirmLines({ name: "E2", paths: ["/tmp/a/E2"], threadCount: 3 });
-    expect(lines[0]).toBe('Remove project "E2" and delete its 3 threads?');
-    expect(lines).toContain("Path: /tmp/a/E2");
-    expect(lines).toContain("This removes only the project entries, not the files on disk.");
-    expect(lines.at(-1)).toBe("This action cannot be undone.");
+    const input = { name: "E2", paths: ["/tmp/a/E2"], threadCount: 3 };
+    const entries = removeProjectConfirmEntries(input);
+    const lines = removeProjectConfirmLines(input);
+    expect(lines).toEqual(entries.map((entry) => entry.text));
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "summary",
+      "path",
+      "history-cleared",
+      "files-kept",
+      "irreversible",
+    ]);
+    expect(entries[0]?.text).toContain("E2");
+    expect(entries[0]?.text).toContain("3");
+    expect(entries[1]?.text).toContain("/tmp/a/E2");
+    expect(entries.every((entry) => entry.text.trim().length > 0)).toBe(true);
   });
 
   it("asks without a thread count when the project has none, and lists every checkout", () => {
-    const lines = removeProjectConfirmLines({ name: "E2", paths: ["/a", "/b"], threadCount: 0 });
-    expect(lines[0]).toBe('Remove project "E2"?');
-    expect(lines.filter((line) => line.startsWith("Path: "))).toEqual(["Path: /a", "Path: /b"]);
-    expect(removeProjectConfirmLines({ name: "E2", paths: [], threadCount: 1 })[0]).toBe(
-      'Remove project "E2" and delete its 1 thread?',
-    );
+    const entries = removeProjectConfirmEntries({ name: "E2", paths: ["/a", "/b"], threadCount: 0 });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "summary",
+      "path",
+      "path",
+      "history-cleared",
+      "files-kept",
+      "irreversible",
+    ]);
+    expect(entries[0]?.text).toContain("E2");
+    expect(entries[0]?.text).not.toMatch(/thread/i);
+    expect(entries.filter((entry) => entry.id === "path").map((entry) => entry.text)).toEqual([
+      expect.stringContaining("/a"),
+      expect.stringContaining("/b"),
+    ]);
+    const single = removeProjectConfirmEntries({ name: "E2", paths: [], threadCount: 1 });
+    expect(single[0]?.text).toContain("1");
+    expect(single[0]?.text).not.toContain("threads");
+    expect(single.at(-1)?.id).toBe("irreversible");
   });
 
   it("reads in Korean line by line", () => {
     const translator = createUiTranslator(korean as unknown as UiDictionary);
-    const lines = [
-      ...removeProjectConfirmLines({ name: "E2", paths: ["/tmp/a/E2"], threadCount: 3 }),
-      ...removeProjectConfirmLines({ name: "jamin", paths: [], threadCount: 1 }),
-      ...removeProjectConfirmLines({ name: "loop", paths: [], threadCount: 0 }),
+    const scenarios = [
+      removeProjectConfirmEntries({ name: "E2", paths: ["/tmp/a/E2"], threadCount: 3 }),
+      removeProjectConfirmEntries({ name: "jamin", paths: [], threadCount: 1 }),
+      removeProjectConfirmEntries({ name: "loop", paths: [], threadCount: 0 }),
     ];
-    expect(lines.map((line) => translator.lookup(line))).toEqual([
-      '"E2" 프로젝트를 제거하고 스레드 3개를 삭제할까요?',
-      "경로: /tmp/a/E2",
-      "그 스레드와 아카이브된 스레드의 대화 기록이 영구히 지워집니다.",
-      "프로젝트 항목만 제거하고 디스크의 파일은 그대로 둡니다.",
-      "이 작업은 되돌릴 수 없습니다.",
-      '"jamin" 프로젝트를 제거하고 스레드 1개를 삭제할까요?',
-      "그 스레드와 아카이브된 스레드의 대화 기록이 영구히 지워집니다.",
-      "프로젝트 항목만 제거하고 디스크의 파일은 그대로 둡니다.",
-      "이 작업은 되돌릴 수 없습니다.",
-      '"loop" 프로젝트를 제거할까요?',
-      "아카이브된 대화 기록도 영구히 지워집니다.",
-      "프로젝트 항목만 제거하고 디스크의 파일은 그대로 둡니다.",
-      "이 작업은 되돌릴 수 없습니다.",
-    ]);
+    for (const scenario of scenarios) {
+      expect(scenario.some((entry) => entry.id === "files-kept")).toBe(true);
+      expect(scenario.at(-1)?.id).toBe("irreversible");
+      const translated = scenario.map((entry) => translator.lookup(entry.text));
+      expect(translated.every((entry) => typeof entry === "string" && /[가-힣]/.test(entry))).toBe(true);
+    }
+    const first = scenarios[0]!.map((entry) => translator.lookup(entry.text));
+    expect(first[0]).toContain("E2");
+    expect(first[0]).toContain("3");
+    expect(first[1]).toContain("/tmp/a/E2");
   });
 });

@@ -448,7 +448,7 @@ export function RubatoSpawnRow({
           {spawn.kind === "team" ? (
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
               {teamState ? <StatusDot state={teamState} /> : null}
-              <span>Taskforce</span>
+              <span>Team</span>
               {teamCountsParts(spawn.members, true).map((part) => (
                 <Fragment key={part}>
                   <span aria-hidden>·</span>

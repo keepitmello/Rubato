@@ -183,16 +183,16 @@ export function inlineProposal({ before, after }: Pick<ProposalEdit, "before" | 
 export function reviewCopy(locale: string, name?: string) {
   const ko = locale.toLowerCase().startsWith("ko");
   return {
-    card: ko ? "페르소나 수정 제안" : "Proposed persona changes",
+    card: ko ? "컴패니언 프로필 수정 제안" : "Proposed companion profile changes",
     review: ko ? "검토" : "Review", result: ko ? "결과" : "Results",
-    title: ko ? "페르소나 수정" : "Edit persona", done: ko ? "검토 결과" : "Review results",
-    select: ko ? "전체 선택" : "Select all", clear: ko ? "전체 해제" : "Deselect all",
+    title: ko ? "컴패니언 프로필 수정" : "Edit companion profile", done: ko ? "검토 결과" : "Review results",
+    select: ko ? "전체 선택하기" : "Select all", clear: ko ? "전체 해제하기" : "Deselect all",
     reason: name?.trim() ? (ko ? `${name}에게 남길 이유 (선택)` : `Reason for ${name} (optional)`)
       : (ko ? "이유 남기기 (선택)" : "Leave a reason (optional)"),
-    failed: ko ? "결정은 저장했지만 이유를 전달하지 못했어." : "Decision saved, but the reason could not be sent.",
-    reopen: ko ? "제안이 바뀌었어. 닫았다 다시 열어 줘." : "The proposal changed. Reopen to review it.",
-    changed: ko ? "제안이 바뀌었어. 다시 확인해 줘." : "The proposal changed. Review it again.",
-    kept: ko ? "원문 유지" : "Kept original", applied: ko ? "적용됨" : "Applied",
+    failed: ko ? "결정은 저장했지만 이유를 전달할 수 없습니다." : "Decision saved, but the reason could not be sent.",
+    reopen: ko ? "제안이 바뀌었습니다. 닫았다가 다시 여세요." : "The proposal changed. Reopen to review it.",
+    changed: ko ? "제안이 바뀌었습니다. 다시 확인하세요." : "The proposal changed. Review it again.",
+    kept: ko ? "유지됨" : "Kept as is", applied: ko ? "적용됨" : "Applied",
     summary(card: Review) {
       const items = reviewItems(card);
       if (card.status === "open") return reviewGroups(items).map(({ piece, edits }) =>
@@ -204,9 +204,9 @@ export function reviewCopy(locale: string, name?: string) {
     },
     selection({ applyIds, declineIds }: ProposalDecision) {
       const n = applyIds.length, kept = declineIds.length;
-      return !n ? (ko ? "모두 원문 유지" : "Keep all originals") : !kept ? (ko ? `${n}건 모두 선택됨` : `All ${n} selected`)
-        : ko ? `${kept}건은 원문 유지` : `Keep ${kept} unchanged`;
+      return !n ? (ko ? "모두 유지" : "Keep all") : !kept ? (ko ? `${n}건 모두 선택됨` : `All ${n} selected`)
+        : ko ? `${kept}건 유지` : `Keep ${kept} unchanged`;
     },
-    confirm(n: number) { return n ? (ko ? `${n}건 적용` : `Apply ${n}`) : ko ? "그대로 두기" : "Keep as is"; },
+    confirm(n: number) { return n ? (ko ? `${n}건 적용하기` : `Apply ${n}`) : ko ? "현재대로 유지하기" : "Keep current"; },
   };
 }

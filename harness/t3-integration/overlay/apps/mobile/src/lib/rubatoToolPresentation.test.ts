@@ -82,7 +82,8 @@ describe("rubatoToolPresentation (mobile)", () => {
       },
     });
     expect(rubatoMobileTurnItemIconName(item)).toBe("image");
-    expect(formatRubatoMobileDynamicToolLabel(item)).toBe("이미지 생성 · 고양이 아이콘");
+    expect(formatRubatoMobileDynamicToolLabel(item, undefined, "en")).toBe("Generate image · 고양이 아이콘");
+    expect(formatRubatoMobileDynamicToolLabel(item, undefined, "ko")).toBe("이미지 생성 · 고양이 아이콘");
   });
 
   it("picks the most frequent icon for collapsed work groups with action-weight tie-breaking", () => {
@@ -117,12 +118,50 @@ describe("rubatoToolPresentation (mobile)", () => {
     expect(
       formatRubatoMobileDynamicToolLabel(
         makeDynamicTool({
+          toolName: "eval",
+          title: "eval",
+          input: {},
+        }),
+        undefined,
+        "en",
+      ),
+    ).toBe("Run code");
+
+    expect(
+      formatRubatoMobileDynamicToolLabel(
+        makeDynamicTool({
+          toolName: "eval",
+          title: "eval",
+          input: { language: "py" },
+        }),
+        undefined,
+        "ko",
+      ),
+    ).toBe("Python 셀 실행");
+
+    expect(
+      formatRubatoMobileDynamicToolLabel(
+        makeDynamicTool({
           toolName: "memory_search",
           title: "mobile tool icons에 대한 Search memory",
           input: { query: "mobile tool icons" },
         }),
+        undefined,
+        "en",
       ),
-    ).toBe("기억 검색 · mobile tool icons");
+    ).toBe("Search memory · mobile tool icons");
+
+    const koResolve = (() => "읽기 x") as never;
+    expect(
+      formatRubatoMobileDynamicToolLabel(
+        makeDynamicTool({
+          toolName: "memory_search",
+          title: "mobile tool icons에 대한 Search memory",
+          input: { query: "mobile tool icons" },
+        }),
+        koResolve,
+      ),
+    ).toBe("메모리 검색 · mobile tool icons");
   });
 
   it("formats compact tool durations and splits two-tone label hierarchy", () => {
@@ -150,12 +189,16 @@ describe("rubatoToolPresentation (mobile)", () => {
       primary: "rubatoToolPresentation.ts",
       secondary: "src/lib",
     });
-    expect(splitMobileToolLabelHierarchy("기억 검색 · mobile icons")).toEqual({
-      verb: "기억 검색",
+    expect(splitMobileToolLabelHierarchy("메모리 검색 · mobile icons")).toEqual({
+      verb: "메모리 검색",
       primary: "mobile icons",
     });
     expect(splitMobileToolLabelHierarchy("mobile icons에 대한 Search memory")).toEqual({
-      verb: "기억 검색",
+      verb: "메모리 검색",
+      primary: "mobile icons",
+    });
+    expect(splitMobileToolLabelHierarchy("mobile icons에 대한 Search memory", "en")).toEqual({
+      verb: "Search memory",
       primary: "mobile icons",
     });
   });

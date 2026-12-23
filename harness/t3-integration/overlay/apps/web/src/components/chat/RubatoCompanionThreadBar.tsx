@@ -18,9 +18,9 @@ export function RubatoCompanionThreadBar(props: {
   const { companions } = useRubatoCompanion();
   const info = useCompanionWorkThreadInfo(props.environmentId, props.threadId);
   const [busy, setBusy] = useState(false);
-  const promoteLabel = useUiText("Promote to ordinary threads");
+  const promoteLabel = useUiText("Move to main list");
   const moveLabel = useUiText("Move to companion");
-  const inOrdinaryLabel = useUiText("In ordinary threads");
+  const inOrdinaryLabel = useUiText("In main list");
   const openedSuffix = useUiText("opened this thread");
 
   if (isCompanionThread(props.threadId) || !info.isCompanionWork || !info.sessionId) {

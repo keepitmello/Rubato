@@ -25,12 +25,14 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type MouseEvent,
   type PointerEvent,
   type WheelEvent,
 } from "react";
 import { cn } from "~/lib/utils";
+import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 import {
   closeBrowserMirrorOverlay,
   postBrowserMirror,
@@ -76,6 +78,7 @@ export function RubatoBrowserMirrorOverlay({
   environmentId,
   enabled,
 }: RubatoBrowserMirrorOverlayProps) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   useBrowserMirrorAutoOpen(environmentId, enabled);
   const overlay = useBrowserMirrorOverlayState();
 
@@ -181,10 +184,14 @@ export function RubatoBrowserMirrorOverlay({
           "input",
           { action, backend: backendRef.current, ...payload },
         );
-        if (!res.ok && res.error) setToast({ text: res.error });
+        if (!res.ok) {
+          console.error("[RubatoBrowserMirrorPanel] input failed", action, res.error);
+          setToast({ text: uiText("Could not send browser input. Try again.") });
+        }
         await refreshStatusAndFrame(undefined, true);
       } catch (error) {
-        setToast({ text: error instanceof Error ? error.message : String(error) });
+        console.error("[RubatoBrowserMirrorPanel] input error", action, error);
+        setToast({ text: uiText("Could not send browser input. Try again.") });
       } finally {
         setBusyAction(null);
       }
@@ -285,16 +292,24 @@ export function RubatoBrowserMirrorOverlay({
           {},
         );
         if (res.ok && res.path) {
-          setToast({ text: `녹화 저장됨`, copyPath: res.path });
-        } else if (res.error) {
-          setToast({ text: res.error });
+          setToast({ text: uiText("Recording saved"), copyPath: res.path });
+        } else if (!res.ok) {
+          console.error("[RubatoBrowserMirrorPanel] record-stop failed", res.error);
+          setToast({ text: uiText("Could not stop recording. Try again.") });
         }
       } else {
         await postBrowserMirror(environmentId, "record-start", { backend: backendRef.current });
       }
       await refreshStatusAndFrame(undefined, false);
     } catch (error) {
-      setToast({ text: error instanceof Error ? error.message : String(error) });
+      console.error("[RubatoBrowserMirrorPanel] record toggle error", error);
+      setToast({
+        text: uiText(
+          isRecording
+            ? "Could not stop recording. Try again."
+            : "Could not start recording. Try again.",
+        ),
+      });
     } finally {
       setBusyAction(null);
     }
@@ -341,6 +356,7 @@ export function RubatoBrowserMirrorOverlay({
       <div className="fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-lg border border-border/70 bg-background/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-md">
         <button
           type="button"
+          data-mirror-action="restore"
           onClick={toggleBrowserMirrorMinimized}
           className="flex items-center gap-2 text-foreground hover:opacity-90"
         >
@@ -355,8 +371,9 @@ export function RubatoBrowserMirrorOverlay({
         <button
           type="button"
           onClick={closeBrowserMirrorOverlay}
+          data-mirror-action="close"
           className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          title="닫기"
+          title={uiText("Close")}
         >
           <X className="size-3" />
         </button>
@@ -386,7 +403,7 @@ export function RubatoBrowserMirrorOverlay({
             <img
               ref={imgRef}
               src={dataUrl}
-              alt={frame?.title || "Browser Agent live view"}
+              alt={frame?.title || uiText("Browser Agent live view")}
               onClick={(e) => void handleImageClick(e)}
               onWheel={handleImageWheel}
               draggable={false}
@@ -406,7 +423,7 @@ export function RubatoBrowserMirrorOverlay({
         ) : (
           <div className="flex flex-col items-center gap-1.5 px-4 text-center text-[11px] text-white/55">
             <Globe className="size-5 opacity-40" />
-            <span>{frame?.error || `${backend === "ego" ? "Ego" : "Aside"} 화면 대기 중`}</span>
+            <span>{frame?.error || uiText(`Waiting for ${backend === "ego" ? "Ego" : "Aside"} view`)}</span>
           </div>
         )}
 
@@ -425,12 +442,13 @@ export function RubatoBrowserMirrorOverlay({
           >
             <div className="flex min-w-0 items-center gap-1.5 text-[11px]">
               <span className="truncate font-medium text-white/90">
-                {hostLabel || "브라우저 워커"}
+                {hostLabel || uiText("Browser worker")}
               </span>
               <button
                 type="button"
                 onClick={handleToggleBackend}
-                title="클릭해서 Aside / Ego 전환"
+                data-mirror-action="switch-backend"
+                title={uiText("Switch between Aside and Ego")}
                 className="shrink-0 text-white/45 transition-colors hover:text-white/85"
               >
                 · {backend === "aside" ? "Aside" : "Ego"}
@@ -441,7 +459,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={() => setInteractive((v) => !v)}
-                title={interactive ? "직접 조작 켜짐 (클릭·스크롤)" : "보기 전용"}
+                data-mirror-action="interactive"
+                title={interactive ? uiText("Direct control on (click & scroll)") : uiText("View only")}
                 className={cn(
                   "rounded px-1.5 py-1 text-[10.5px] transition-colors",
                   interactive
@@ -454,7 +473,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={() => setShowControls((v) => !v)}
-                title="URL 이동 · 키보드 입력"
+                data-mirror-action="controls"
+                title={uiText("Go to URL or type")}
                 className={cn(
                   "rounded p-1 transition-colors",
                   showControls
@@ -468,7 +488,8 @@ export function RubatoBrowserMirrorOverlay({
                 type="button"
                 disabled={busyAction === "record"}
                 onClick={() => void handleToggleRecord()}
-                title={isRecording ? "녹화 중지 및 MP4 저장" : "녹화 시작"}
+                data-mirror-action="record"
+                title={isRecording ? uiText("Stop recording and save MP4") : uiText("Start recording")}
                 className={cn(
                   "inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-colors",
                   isRecording
@@ -488,7 +509,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={() => void sendInput("reload")}
-                title="새로고침"
+                data-mirror-action="reload"
+                title={uiText("Reload")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <RefreshCw className={cn("size-3", busyAction === "reload" && "animate-spin")} />
@@ -496,7 +518,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={handleToggleExpand}
-                title={isExpanded ? "PiP 크기로 줄이기" : "크게 보기"}
+                data-mirror-action="expand"
+                title={isExpanded ? uiText("Shrink to PiP") : uiText("Expand")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
               >
                 {isExpanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
@@ -504,7 +527,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={toggleBrowserMirrorMinimized}
-                title="최소화"
+                data-mirror-action="minimize"
+                title={uiText("Minimize")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <Minus className="size-3" />
@@ -512,7 +536,8 @@ export function RubatoBrowserMirrorOverlay({
               <button
                 type="button"
                 onClick={closeBrowserMirrorOverlay}
-                title="닫기"
+                data-mirror-action="close"
+                title={uiText("Close")}
                 className="rounded p-1 text-white/65 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <X className="size-3" />
@@ -529,7 +554,7 @@ export function RubatoBrowserMirrorOverlay({
                 type="text"
                 value={typeInput}
                 onChange={(e) => setTypeInput(e.target.value)}
-                placeholder="URL(https://...) 또는 입력할 텍스트..."
+                placeholder={uiText("Enter URL (https://...) or text to type…")}
                 className="min-w-0 flex-1 rounded border border-white/15 bg-black/50 px-2 py-0.5 text-[11px] text-white outline-none placeholder:text-white/40 focus:border-white/40"
               />
               <button
@@ -554,7 +579,7 @@ export function RubatoBrowserMirrorOverlay({
         {/* Hover-only bottom status strip showing the latest worker step */}
         {(latestStep || isRunning) && !toast ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-between gap-2 bg-gradient-to-t from-black/80 to-transparent px-3 pt-4 pb-2 text-[11px] text-white/85 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-            <span className="truncate">{latestStep || "브라우저 작업 진행 중"}</span>
+            <span className="truncate">{latestStep || uiText("Browser task in progress")}</span>
             {runElapsedMs > 0 ? (
               <span className="shrink-0 tabular-nums text-white/55">{formatDuration(runElapsedMs)}</span>
             ) : null}
@@ -580,7 +605,7 @@ export function RubatoBrowserMirrorOverlay({
                   className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] hover:bg-white/25"
                 >
                   {copiedPath ? <Check className="size-2.5 text-emerald-400" /> : <Copy className="size-2.5" />}
-                  <span>{copiedPath ? "복사됨" : "복사"}</span>
+                  <span>{copiedPath ? uiText("Copied") : uiText("Copy")}</span>
                 </button>
               ) : null}
               <button
@@ -597,7 +622,8 @@ export function RubatoBrowserMirrorOverlay({
         {/* Bottom-right corner resize grip */}
         <div
           onPointerDown={(event) => beginDrag(event, true)}
-          title="드래그해서 크기 조절"
+          data-mirror-action="resize"
+          title={uiText("Drag to resize")}
           className="absolute right-0 bottom-0 z-20 size-4 cursor-nwse-resize touch-none opacity-0 transition-opacity group-hover:opacity-100"
         >
           <svg

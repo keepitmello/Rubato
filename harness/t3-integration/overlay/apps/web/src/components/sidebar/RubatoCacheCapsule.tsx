@@ -78,15 +78,15 @@ export function CacheCapsuleGlyph(props: { cached: CachedThread; now: number }) 
 
 /** The hover text: how long the cache stays warm first, then what the warmer does. */
 export function cacheTooltipLines(cached: CachedThread, now: number): [string, string] {
-  const cache = `Cache warm · ${formatRemaining(cached.expiresAt - now)} left`;
+  const cache = `Session warm · ${formatRemaining(cached.expiresAt - now)} left`;
   const warmer =
     cached.warmer === "on" && cached.until != null
-      ? `Warmer on until ${formatClock(cached.until)}`
+      ? `Keep warm until ${formatClock(cached.until)}`
       : cached.warmer === "ended" && cached.until != null
-        ? `Warmer ended ${formatClock(cached.until)}`
+        ? `Keep-warm ended ${formatClock(cached.until)}`
         : cached.warmer === "off"
-          ? "Warmer off"
-          : "Warmer not running";
+          ? "Keep warm off"
+          : "Keep warm not running";
   return [cache, warmer];
 }
 
@@ -122,11 +122,11 @@ export function RubatoCacheTooltip(props: { environmentId: EnvironmentId; thread
  */
 export function cacheHoverLine(cached: CachedThread, now: number): string {
   return cached.warmer === "on" && cached.until != null
-    ? `Warming until ${formatClock(cached.until)}`
-    : `Cache warm · ${formatRemaining(cached.expiresAt - now)} left`;
+    ? `Keep warm until ${formatClock(cached.until)}`
+    : `Session warm · ${formatRemaining(cached.expiresAt - now)} left`;
 }
 
-export const CACHE_EXPIRED_LINE = "Cache expired";
+export const CACHE_EXPIRED_LINE = "Idle (expired)";
 
 /**
  * The cache row in the new sidebar's thread hover card, laid out like its other rows. A

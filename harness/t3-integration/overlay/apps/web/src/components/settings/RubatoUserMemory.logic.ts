@@ -142,7 +142,7 @@ export function threadAsks(
 
 const PROBLEM_TEXT: Record<NonNullable<UserMemoryAsk["result"]>["problems"] extends ReadonlyArray<infer P> | undefined ? P : never, string> = {
   "reply-lost": "Saved, but Rubato stopped before it could reply. This is what changed.",
-  "summary-stale": "Saved. Its summary line catches up on the next dream; until then the list shows the saved wording.",
+  "summary-stale": "Saved. The summary updates on the next automatic run.",
   "changes-unread": "Saved, but what changed could not be read back. The list shows your memory as it is now.",
   "forget-unrecorded": "Removed, but Rubato could not note it as forgotten, so an old conversation might bring it back.",
 };

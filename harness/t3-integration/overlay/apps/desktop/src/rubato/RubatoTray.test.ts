@@ -89,8 +89,12 @@ describe("closing the window keeps Rubato running", () => {
     attachRubatoResidency(new FakeWindow(), f.electron, { platform: "darwin", iconPath: "/icon.png", checkForUpdates: () => {} });
     expect(f.trays).toHaveLength(1);
     const menu = f.trays[0]!.menu;
-    expect(menu?.filter((entry) => entry.label).map((entry) => entry.label)).toEqual(["Open Rubato", "Check for Updates…", "Quit Rubato"]);
-    item(menu, "Check for Updates…")!.click!();
+    expect(menu?.filter((entry) => entry.label).map((entry) => entry.label)).toEqual([
+      RUBATO_TRAY_LABELS.en.open,
+      RUBATO_TRAY_LABELS.en.checkForUpdates,
+      RUBATO_TRAY_LABELS.en.quit,
+    ]);
+    item(menu, RUBATO_TRAY_LABELS.en.checkForUpdates)!.click!();
     expect(checks).toBe(1);
   });
 
@@ -102,13 +106,13 @@ describe("closing the window keeps Rubato running", () => {
     attachRubatoResidency(second, f.electron, { platform: "darwin", iconPath: "/i", checkForUpdates: () => {} });
     second.close();
     expect(second.hidden).toBe(true);
-    item(f.trays[0]!.menu, "Open Rubato")!.click!();
+    item(f.trays[0]!.menu, RUBATO_TRAY_LABELS.en.open)!.click!();
     expect(second.hidden).toBe(false);
     expect(first.shown).toBe(0);
     let activated = 0;
     f.app.on("activate", () => { activated++; });
     second.destroyed = true;
-    item(f.trays[0]!.menu, "Open Rubato")!.click!();
+    item(f.trays[0]!.menu, RUBATO_TRAY_LABELS.en.open)!.click!();
     expect(activated).toBe(1);
   });
 
@@ -117,7 +121,7 @@ describe("closing the window keeps Rubato running", () => {
     const window = new FakeWindow();
     attachRubatoResidency(window, f.electron, { platform: "win32", iconPath: "/i", checkForUpdates: () => {} });
     expect(window.close()).toBe(false);
-    item(f.trays[0]!.menu, "Quit Rubato")!.click!();
+    item(f.trays[0]!.menu, RUBATO_TRAY_LABELS.en.quit)!.click!();
     expect(f.app.quits).toBe(1);
     expect(window.close()).toBe(true);
   });
@@ -149,7 +153,7 @@ describe("closing the window keeps Rubato running", () => {
   it("uses the menu bar template image on macOS and the app icon on Windows, from the bundle", () => {
     expect(rubatoTrayIconPath("darwin", "/B")).toBe("/B/harness/t3-integration/assets/tray/rubatoTrayTemplate.png");
     expect(rubatoTrayIconPath("win32", "/B")).toMatch(/Rubato\.ico$/);
-    expect(RUBATO_TRAY_LABELS.ko.quit).toBe("Rubato 종료");
+    expect(RUBATO_TRAY_LABELS.ko.quit).toMatch(/[가-힣]/);
   });
 
   it("Check for Updates runs whatever updater the app set", () => {

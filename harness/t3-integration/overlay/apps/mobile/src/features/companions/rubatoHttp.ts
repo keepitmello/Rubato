@@ -6,12 +6,14 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { rubatoEnvironmentAuthorization } from "@t3tools/client-runtime/state/rubatoEnvironmentHttp";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
 import * as Effect from "effect/Effect";
 import type { HttpMethod } from "effect/http";
 import * as Option from "effect/Option";
 import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
+import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
@@ -24,8 +26,14 @@ export class RubatoRequestError extends Schema.TaggedError<RubatoRequestError>()
 
 export const isRubatoRequestError = Schema.is(RubatoRequestError);
 
+const isActiveKorean = () => /[\uac00-\ud7a3]/u.test(formatReadToolLabel("x", 0, m));
+
 const notConnected = () =>
-  new RubatoRequestError({ code: "unavailable", message: "This Mac is not connected.", status: 0 });
+  new RubatoRequestError({
+    code: "unavailable",
+    message: isActiveKorean() ? "이 Mac에 연결되어 있지 않습니다." : "This Mac is not connected.",
+    status: 0,
+  });
 
 /**
  * The headers that authorize `method url` on this connection, with the DPoP token they carry (null for a
@@ -177,10 +185,17 @@ export async function postRubato<T>(
     });
   } catch (cause) {
     if (isRubatoRequestError(cause)) throw cause;
+    const ko = isActiveKorean();
     throw new RubatoRequestError({
       code: "network",
       message:
-        cause instanceof Error && cause.name === "AbortError" ? "The Mac did not answer." : "Could not reach the Mac.",
+        cause instanceof Error && cause.name === "AbortError"
+          ? ko
+            ? "Mac에서 응답이 없습니다."
+            : "The Mac did not answer."
+          : ko
+            ? "Mac에 연결할 수 없습니다."
+            : "Could not reach the Mac.",
       status: 0,
     });
   } finally {
@@ -193,12 +208,15 @@ export async function postRubato<T>(
   if (!response.ok) {
     const error = value?.error;
     const code = typeof error === "object" && error?.code ? error.code : `http-${response.status}`;
+    const ko = isActiveKorean();
     const message =
       typeof error === "object" && error?.message
         ? error.message
         : typeof error === "string"
           ? error
-          : `The Mac answered HTTP ${response.status}.`;
+          : ko
+            ? `Mac에서 오류가 발생했습니다 (HTTP ${response.status}).`
+            : `The Mac returned an error (HTTP ${response.status}).`;
     throw new RubatoRequestError({ code, message, status: response.status });
   }
   return value as T;

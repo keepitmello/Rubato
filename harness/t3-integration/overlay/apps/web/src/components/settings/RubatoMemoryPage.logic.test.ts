@@ -173,10 +173,12 @@ describe("questions", () => {
 describe("relativeTime", () => {
   it("follows the interface language each time, so a switch to Korean is not stuck in English", () => {
     const now = Date.parse("2026-11-09T12:00:00Z");
-    expect(relativeTime("2026-11-09T00:00:00Z", "en", now)).toBe("12 hours ago");
-    expect(relativeTime("2026-11-09T00:00:00Z", "ko", now)).toBe("12시간 전");
-    expect(relativeTime("2026-11-07T12:00:00Z", "ko", now)).toBe("그저께");
-    expect(relativeTime("2026-11-09T12:00:00Z", "en", now)).toBe("now");
+    const enFmt = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+    const koFmt = new Intl.RelativeTimeFormat("ko", { numeric: "auto" });
+    expect(relativeTime("2026-11-09T00:00:00Z", "en", now)).toBe(enFmt.format(-12, "hour"));
+    expect(relativeTime("2026-11-09T00:00:00Z", "ko", now)).toBe(koFmt.format(-12, "hour"));
+    expect(relativeTime("2026-11-07T12:00:00Z", "ko", now)).toBe(koFmt.format(-2, "day"));
+    expect(relativeTime("2026-11-09T12:00:00Z", "en", now)).toBe(enFmt.format(0, "second"));
     expect(relativeTime(null, "ko", now)).toBe("");
   });
 });

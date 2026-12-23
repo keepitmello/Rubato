@@ -36,7 +36,8 @@ export function RubatoTitleModelsSection() {
       setLadder(await rubatoMemory.titleModels(environmentId));
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      console.error("Could not read title models", cause);
+      setError("Check your connection and try again.");
     }
   }, [environmentId]);
   useEffect(() => {
@@ -55,10 +56,11 @@ export function RubatoTitleModelsSection() {
       if (!models) await load();
     } catch (cause) {
       setLadder(previous);
+      console.error("Could not save title models", cause);
       toastManager.add({
         type: "error",
         title: "Could not save the title models",
-        description: cause instanceof Error ? cause.message : String(cause),
+        description: "Check your connection and try again.",
       });
     }
   };
@@ -70,10 +72,11 @@ export function RubatoTitleModelsSection() {
       await rubatoMemory.config(environmentId, { language: value === AUTO_LANGUAGE ? null : value });
     } catch (cause) {
       setLadder(previous);
+      console.error("Could not save title language", cause);
       toastManager.add({
         type: "error",
         title: "Could not save the language",
-        description: cause instanceof Error ? cause.message : String(cause),
+        description: "Check your connection and try again.",
       });
     }
   };
@@ -119,7 +122,7 @@ export function RubatoTitleModelsSection() {
         <>
           <SettingsRow
             title="Language"
-            description="Session titles and summaries are written in this language. Auto follows the language of each session."
+            description="Conversation titles and summaries use this language. Auto follows each conversation."
             control={
               <Select value={language} onValueChange={(value) => void saveLanguage(String(value ?? AUTO_LANGUAGE))}>
                 <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Title language">
@@ -140,7 +143,7 @@ export function RubatoTitleModelsSection() {
           onChange={(next) => void save(next)}
           title="Models"
           subject="titles"
-          description="Session titles and the Stats page's longest-think summary use the first model that answers. The next one is the fallback."
+          description="Used for conversation titles and Stats highlights. Falls back to the next model if unavailable."
         />
         </>
       )}

@@ -21,11 +21,11 @@ const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en)
 const effortLabel = (level: string, fallback: string) => {
   switch (level) {
     case "minimal": return l("최소", "Minimal");
-    case "low": return l("낮음", "Low");
-    case "medium": return l("중간", "Medium");
-    case "high": return l("높음", "High");
-    case "xhigh": return l("매우 높음", "Extra High");
-    case "max": return l("최대", "Max");
+    case "low": return "Low";
+    case "medium": return "Medium";
+    case "high": return "High";
+    case "xhigh": return "Extra High";
+    case "max": return "Max";
     default: return fallback;
   }
 };
@@ -39,7 +39,7 @@ function agyModel(slug: string): ServerProviderModel {
     isCustom: false,
     capabilities: createModelCapabilities({
       optionDescriptors: [{
-        type: "select", id: "reasoningEffort", role: "reasoning", label: l("추론 강도", "Reasoning"),
+        type: "select", id: "reasoningEffort", role: "reasoning", label: "Reasoning",
         options: agyChildEffortLevels(slug).map((id) => ({ id, label: effortLabel(id, id), isDefault: id === "high" })),
       }],
     }),
@@ -89,10 +89,10 @@ export function AgentModelSheet(props: {
   const descriptor = current && reasoning(current);
   const levels = descriptor ? selectableProviderOptionChoices(descriptor) : [];
   return (
-    <Sheet title={l("모델과 추론 강도", "Model and reasoning")} onClose={props.onClose} dismissDisabled={busy}>
+    <Sheet title={l("모델과 Reasoning", "Model and reasoning")} onClose={props.onClose} dismissDisabled={busy}>
       <ScreenScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-5 px-4 pt-2 pb-8">
         {levels.length ? (
-          <ListSection title={l("추론 강도", "Reasoning")}>
+          <ListSection title="Reasoning">
             {levels.map((level, index) => (
               <ListChoiceRow
                 key={level.id}

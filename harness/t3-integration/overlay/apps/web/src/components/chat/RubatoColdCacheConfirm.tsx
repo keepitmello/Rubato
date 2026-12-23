@@ -55,11 +55,11 @@ export function formatColdCacheDescription(
     const tokens = formatContextWindowTokens(usedTokens, locale);
     const percent = formatPercentage(contextWindow?.usedPercentage ?? null);
     if (percent !== null) {
-      return `This session has ${tokens} of context (${percent}%) and its prompt cache is cold. Send anyway?`;
+      return `Sending now reloads ${tokens} (${percent}%) of this conversation and uses more quota. Send anyway?`;
     }
-    return `This session has ${tokens} of context and its prompt cache is cold. Send anyway?`;
+    return `Sending now reloads ${tokens} of this conversation and uses more quota. Send anyway?`;
   }
-  return "This session's prompt cache is cold. Send anyway?";
+  return "Sending now reloads this conversation and uses more quota. Send anyway?";
 }
 
 export function settleRubatoColdCacheConfirm(confirmed: boolean): void {
@@ -123,12 +123,12 @@ export function RubatoColdCacheConfirmHost(props: { readonly threadKey: string |
     >
       <AlertDialogPopup>
         <AlertDialogHeader>
-          <AlertDialogTitle>Prompt cache is cold</AlertDialogTitle>
+          <AlertDialogTitle>Session expired from cache</AlertDialogTitle>
           <AlertDialogDescription>{pending?.description ?? ""}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-          <Button variant="default" onClick={() => settleRubatoColdCacheConfirm(true)}>
+          <Button variant="default" data-cold-cache-action="send" onClick={() => settleRubatoColdCacheConfirm(true)}>
             Send
           </Button>
         </AlertDialogFooter>

@@ -121,26 +121,26 @@ export function formatColdCachePrompt(
   if (korean) {
     const message =
       tokens !== null && percent !== null
-        ? `컨텍스트가 ${tokens}(${percent}%)인데 캐시가 식어 있습니다. 보낼까요?`
+        ? `현재 컨텍스트는 ${tokens}(${percent}%)입니다. 지금 보내면 대화를 다시 불러와 사용량이 더 늘 수 있습니다. 보낼까요?`
         : tokens !== null
-          ? `컨텍스트가 ${tokens}인데 캐시가 식어 있습니다. 보낼까요?`
-          : "이 세션의 캐시가 식어 있습니다. 보낼까요?";
+          ? `현재 컨텍스트는 ${tokens}입니다. 지금 보내면 대화를 다시 불러와 사용량이 더 늘 수 있습니다. 보낼까요?`
+          : "지금 보내면 대화를 다시 불러와 사용량이 더 늘 수 있습니다. 보낼까요?";
     return {
-      title: "캐시가 식어 있습니다",
+      title: "세션 캐시가 만료되었습니다",
       message,
-      cancelText: "취소",
+      cancelText: "취소하기",
       confirmText: "보내기",
     };
   }
 
   const message =
     tokens !== null && percent !== null
-      ? `This session has ${tokens} of context (${percent}%) and its prompt cache is cold. Send anyway?`
+      ? `This session has ${tokens} of context (${percent}%). Sending now reloads this conversation and uses more quota. Send anyway?`
       : tokens !== null
-        ? `This session has ${tokens} of context and its prompt cache is cold. Send anyway?`
-        : "This session's prompt cache is cold. Send anyway?";
+        ? `This session has ${tokens} of context. Sending now reloads this conversation and uses more quota. Send anyway?`
+        : "Sending now reloads this conversation and uses more quota. Send anyway?";
   return {
-    title: "Prompt cache is cold",
+    title: "Session expired from cache",
     message,
     cancelText: "Cancel",
     confirmText: "Send",

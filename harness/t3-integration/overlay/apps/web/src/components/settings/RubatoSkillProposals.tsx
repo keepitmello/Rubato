@@ -95,15 +95,16 @@ function DiffPreview({ lines }: { lines: readonly SkillProposalDiffLine[] }) {
   );
 }
 
-function Disclosure({ label, children, open, onOpenChange }: {
+function Disclosure({ label, children, open, onOpenChange, kind }: {
   label: string;
   children: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  kind?: string;
 }) {
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+      <CollapsibleTrigger data-proposal-disclosure={kind} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
         <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />{label}
       </CollapsibleTrigger>
       <CollapsiblePanel className="min-w-0 space-y-3 pt-2">
@@ -246,6 +247,7 @@ function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onCo
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <Button size="sm" variant={preview ? "outline" : "default"}
+          data-proposal-action={primary}
           disabled={!!busy || p.conflict || (preview === "reject" && primary === "approve")}
           aria-expanded={primary === "dispatch" ? preview === "dispatch" : undefined}
           onClick={(event) => {
@@ -255,18 +257,18 @@ function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onCo
             setPreview(preview === "dispatch" ? null : "dispatch");
           }}>
           {busy === primary && <Spinner className="size-3.5" />}
-          {uiText(running ? "View progress" : structural ? "Assign to an agent" : "Apply skill")}
+          {uiText(running ? "View progress" : structural ? "Assign agent" : "Apply")}
         </Button>
         <div className="flex flex-wrap items-center gap-1">
           {structural ? (
-            <Button size="sm" variant="ghost" disabled={!!busy || !!preview} onClick={() => void run("fixed")}>{uiText("Already fixed")}</Button>
+            <Button size="sm" variant="ghost" data-proposal-action="fixed" disabled={!!busy || !!preview} onClick={() => void run("fixed")}>{uiText("Dismiss as fixed")}</Button>
           ) : (
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={onLater}>{uiText("Later")}</Button>
+            <Button size="sm" variant="ghost" data-proposal-action="later" disabled={!!busy} onClick={onLater}>{uiText("Later")}</Button>
           )}
           {!running && sender.ready && (
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void run("discuss")}>{uiText("Discuss with Segno")}</Button>
+            <Button size="sm" variant="ghost" data-proposal-action="discuss" disabled={!!busy} onClick={() => void run("discuss")}>{uiText("Discuss with Segno")}</Button>
           )}
-          <Button size="sm" variant="ghost" disabled={!!busy} aria-expanded={preview === "reject"} onClick={(event) => {
+          <Button size="sm" variant="ghost" data-proposal-action="reject" disabled={!!busy} aria-expanded={preview === "reject"} onClick={(event) => {
             opener.current = event.currentTarget;
             setError("");
             setPreview(preview === "reject" ? null : "reject");
@@ -299,10 +301,10 @@ function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onCo
               placeholder={uiText("Reason for rejecting (optional)")} aria-label={uiText("Reason for rejecting (optional)")}
               onChange={(event) => setReason(event.target.value)} />
           )}
-          <Button autoFocus={preview === "dispatch"} type="submit" size="sm" disabled={!!busy || (preview === "dispatch" && !previewReady)}>
-            {uiText(preview === "dispatch" ? "Start as shown" : "Confirm rejection")}
+          <Button autoFocus={preview === "dispatch"} type="submit" size="sm" data-proposal-confirm={preview} disabled={!!busy || (preview === "dispatch" && !previewReady)}>
+            {uiText(preview === "dispatch" ? "Start" : "Reject")}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={!!busy} onClick={cancel}>{uiText("Cancel decision")}</Button>
+          <Button type="button" size="sm" variant="ghost" data-proposal-cancel="" disabled={!!busy} onClick={cancel}>{uiText("Cancel")}</Button>
         </form>
       )}
       {error && <p role="alert" className="text-xs text-destructive-foreground">{uiText(error)}</p>}
@@ -346,7 +348,7 @@ function SkillProposalCard({ environmentId, proposal, originName, onLater, onNav
     }
   };
   return (
-    <article className="min-w-0 space-y-3 py-4 text-[13px] leading-5 [overflow-wrap:anywhere] text-foreground">
+    <article data-proposal-id={p.id} data-proposal-state={p.state} data-proposal-kind={p.kind} data-proposal-operation={p.operation} className="min-w-0 space-y-3 py-4 text-[13px] leading-5 [overflow-wrap:anywhere] text-foreground">
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <RubatoStatusTag>{uiText(structural ? "Something to fix" : p.operation === "update" ? "Improve a skill" : "New skill")}</RubatoStatusTag>
@@ -370,12 +372,12 @@ function SkillProposalCard({ environmentId, proposal, originName, onLater, onNav
         <ProposalActions key={p.state} proposal={conflict ? { ...p, conflict } : p} environmentId={environmentId}
           onLater={onLater} onNavigate={onNavigate} onConflict={() => void refreshConflict()} />
       ) : (
-        <p className="text-xs font-medium text-muted-foreground">
+        <p data-proposal-outcome={p.state === "rejected" ? "rejected" : p.decision?.kind === "fixed" ? "fixed" : structural ? "reviewed" : "applied"} className="text-xs font-medium text-muted-foreground">
           {uiText(p.state === "rejected" ? "Proposal rejected" : p.decision?.kind === "fixed" ? "Marked as fixed" : structural ? "Reviewed" : "Skill applied")}
         </p>
       )}
       {p.decision?.agySync === "failed" && <p role="status" className="text-warning-foreground">{uiText(syncFailed)}</p>}
-      <Disclosure open={expanded} onOpenChange={setExpanded} label={uiText(structural ? "View details" : "Proposed changes")}>
+      <Disclosure kind="details" open={expanded} onOpenChange={setExpanded} label={uiText(structural ? "View details" : "Proposed changes")}>
         {refreshing ? <Spinner className="size-4" /> : failed ? (
           <div role="alert">{uiText("Couldn’t load the latest changes.")} <Button size="sm" variant="ghost" onClick={() => void refreshConflict()}>{uiText("Try again")}</Button></div>
         ) : <ProposalDetails proposal={p} />}
@@ -415,7 +417,7 @@ function ProposalList({ environmentId, rows, close }: {
           return (
             <div className="flex min-w-0 items-center gap-2 py-3 text-[13px]" key={key}>
               <span translate="no" className="min-w-0 flex-1 truncate">{p.brief?.action || p.title}</span>
-              <Button size="sm" variant="ghost" onClick={() => setLater((items) => items.filter((item) => item !== key))}>{uiText("Review now")}</Button>
+              <Button size="sm" variant="ghost" data-proposal-action="review" onClick={() => setLater((items) => items.filter((item) => item !== key))}>{uiText("Review now")}</Button>
             </div>
           );
         }
@@ -449,7 +451,7 @@ export function SkillProposalsSection({ environmentId }: { environmentId: Enviro
       <div className="min-w-0 px-4">
         <ProposalList environmentId={environmentId} rows={pending} />
         {history.length > 0 && (
-          <Disclosure open={historyOpen} onOpenChange={setHistoryOpen} label={uiText("Recent decisions")}>
+          <Disclosure kind="history" open={historyOpen} onOpenChange={setHistoryOpen} label={uiText("Recent decisions")}>
             <ProposalList environmentId={environmentId} rows={history} />
           </Disclosure>
         )}
@@ -484,8 +486,8 @@ function ProposalNotice({ environmentId }: { environmentId: EnvironmentId }) {
           <div className="font-semibold">{uiText("Improvement proposals")} <span className="tabular-nums">{fresh.length}</span></div>
           <p translate="no" className="line-clamp-2 [overflow-wrap:anywhere]">{first.brief?.action || first.title}</p>
           <div className="flex items-center gap-3 pt-2">
-            <Button size="sm" onClick={() => { dismiss(); setOpen(true); }}>{uiText("Review now")}</Button>
-            <Button size="sm" variant="ghost" onClick={dismiss}>{uiText("Later")}</Button>
+            <Button size="sm" data-proposal-action="review" onClick={() => { dismiss(); setOpen(true); }}>{uiText("Review now")}</Button>
+            <Button size="sm" variant="ghost" data-proposal-action="later" onClick={dismiss}>{uiText("Later")}</Button>
           </div>
         </div>
       )}

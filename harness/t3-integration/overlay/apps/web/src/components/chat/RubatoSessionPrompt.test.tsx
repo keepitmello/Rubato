@@ -129,7 +129,7 @@ describe("the chip above the input", () => {
     chooseRubatoSessionPromptFromSlash(ENV, "draft-clear", `slash:prompt:${HELENA.id}`);
     await settle();
     expect(chip()?.textContent).toContain("헬레나");
-    const clear = container.querySelector<HTMLButtonElement>('[aria-label="Rubato 기본 프롬프트로 되돌리기"]');
+    const clear = container.querySelector<HTMLButtonElement>('[data-session-prompt-action="reset"]');
     await act(async () => clear!.click());
     await settle();
     expect(sessionPromptChoice("draft-clear")).toEqual({ kind: "default" });
@@ -152,8 +152,8 @@ describe("the model picker's bottom row", () => {
     await renderFooter(null);
     expect(row()).toBeNull();
     await renderFooter("draft-row");
-    expect(row()?.textContent).toContain("시스템 프롬프트");
-    expect(row()?.textContent).toContain("Rubato 기본");
+    expect(row()).not.toBeNull();
+    expect(row()?.querySelector("[data-session-prompt-trigger]")).not.toBeNull();
   });
 });
 

@@ -135,17 +135,17 @@ export function RubatoProposalCard({
             </div>
           ) : null}
           {proposal.status === "open" ? <>
-            <textarea data-rubato-proposal-reason="" rows={1} aria-label={`${t("Keep as is")} · ${words.reason}`}
+            <textarea data-rubato-proposal-reason="" rows={1} aria-label={`${t("Keep current")} · ${words.reason}`}
               placeholder={words.reason} disabled={busy || disabled} value={reason} onChange={event => setReason(event.target.value)} />
             <div data-rubato-proposal-actions="" aria-busy={busy}>
               {failure && <span className="w-full text-destructive" role="alert">{failure}</span>}
-              <Button size="xs" variant="ghost" disabled={busy || disabled} onClick={() => void decide({ applyIds: [],
-                declineIds: [proposal.id], reasons: reason.trim() ? { [proposal.id]: reason.trim() } : {} })}>{t("Keep as is")}</Button>
-              <Button size="xs" variant="outline" disabled={busy} onClick={() => focusRoomComposer()}>{uiText("Rewrite more")}</Button>
-              <Button size="xs" disabled={busy || disabled} onClick={() => void decide({ applyIds: [proposal.id], declineIds: [], reasons: {} })}>{t("Apply")}</Button>
+              <Button size="xs" variant="ghost" data-proposal-action="keep" disabled={busy || disabled} onClick={() => void decide({ applyIds: [],
+                declineIds: [proposal.id], reasons: reason.trim() ? { [proposal.id]: reason.trim() } : {} })}>{t("Keep current")}</Button>
+              <Button size="xs" variant="outline" data-proposal-action="refine" disabled={busy} onClick={() => focusRoomComposer()}>{uiText("Ask for changes")}</Button>
+              <Button size="xs" data-proposal-action="apply" disabled={busy || disabled} onClick={() => void decide({ applyIds: [proposal.id], declineIds: [], reasons: {} })}>{t("Apply")}</Button>
             </div>
           </> : <div data-rubato-proposal-done="" role="status">
-            {proposal.status === "applied" ? <><CheckIcon aria-hidden className="size-3.5" />{uiText("Applied")}</> : t("Keep as is")}
+            {proposal.status === "applied" ? <><CheckIcon aria-hidden className="size-3.5" />{uiText("Applied")}</> : t("Kept as is")}
             {proposal.reason && <span translate="no"> · {proposal.reason}</span>}
           </div>}
         </section>

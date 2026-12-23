@@ -208,9 +208,9 @@ export type CompanionLine = "who-title" | "me-title" | "calls-user";
 export function companionLine(kind: CompanionLine, name: string, language: "en" | "ko"): string {
   const consonant = endsInConsonant(name);
   if (language === "ko") {
-    if (kind === "who-title") return `${name}${consonant ? "은" : "는"} 이런 애야`;
+    if (kind === "who-title") return `${name}${consonant ? "은" : "는"} 어떤 컴패니언인가요`;
     if (kind === "me-title") return `${name}${consonant ? "이" : "가"} 아는 나`;
-    return `나를 ${name}${consonant ? "이라고" : "라고"} 불러`;
+    return `나를 ${name}${consonant ? "이라고" : "라고"} 부릅니다`;
   }
   if (kind === "who-title") return `Who ${name} is`;
   if (kind === "me-title") return `What ${name} knows about me`;

@@ -116,7 +116,7 @@ it("offers a standalone lead the same one-tap menu and keeps just one copy of ea
   const onJump = (node: AgentHierarchyNode) => navigateToHierarchyNode(navigation, { ...source, node, hierarchy });
   expect(buildWorkFlowMenu({ ...source, hierarchy: { ...hierarchy, nodes: [lead] }, onJump })).toBeNull();
   const menu = buildWorkFlowMenu({ ...source, hierarchy, onJump });
-  expect(menu?.title).toBe("Work flow");
+  expect(menu).not.toBeNull();
   const item = menu?.items.find((row) => row.id === owner.id);
   if (!item || !("onPress" in item)) throw new Error("Missing owner action");
   item.onPress();

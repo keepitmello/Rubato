@@ -56,10 +56,11 @@ import { SettingsRow } from "./settingsLayout";
 type EnvironmentId = ReturnType<typeof usePrimaryEnvironmentId>;
 
 function reportError(title: string, error: unknown) {
+  console.error(title, error);
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : String(error),
+    description: "Check your connection and try again.",
   });
 }
 
@@ -425,7 +426,7 @@ export function FileViewer({
             value={message}
             onChange={(event) => setMessage(event.currentTarget.value)}
             placeholder="What you changed (optional, kept in the history)"
-            aria-label="Commit message"
+            aria-label="Change note"
           />
           <Button size="xs" variant="ghost" disabled={saving} onClick={stopEditing}>
             Cancel
@@ -484,8 +485,8 @@ export function FileViewer({
 
 const REASONING_LEVELS: readonly DreamReasoning[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const REASONING_LABELS: Record<DreamReasoning, string> = {
-  off: "Off", minimal: "Minimal reasoning", low: "Low reasoning", medium: "Medium reasoning",
-  high: "High reasoning", xhigh: "Extra high reasoning", max: "Maximum reasoning",
+  off: "Off", minimal: "Minimal", low: "Low", medium: "Medium",
+  high: "High", xhigh: "Extra High", max: "Max",
 };
 const DEFAULT_REASONING = "__default__";
 

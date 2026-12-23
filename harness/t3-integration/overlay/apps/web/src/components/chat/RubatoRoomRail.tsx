@@ -117,7 +117,7 @@ export function RubatoRoomRail(props: RailProps) {
     const hit = badge && matches.find((match) => match.dayKey === badge.dayKey);
     return (
       <div className="rb-room-flip" onPointerEnter={reset}>
-        <button type="button" disabled={!adjacent} aria-label={text}
+        <button type="button" data-room-flip={direction === -1 ? "prev" : "next"} disabled={!adjacent} aria-label={text}
           onClick={() => adjacent && props.onFlip(adjacent.dayKey)}>
           <Icon size={20} strokeWidth={1.8} />
         </button>

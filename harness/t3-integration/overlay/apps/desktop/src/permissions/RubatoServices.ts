@@ -149,7 +149,7 @@ export async function startService(harness: string | null, id: RubatoServiceId):
   const spec = RUBATO_SERVICES.find((candidate) => candidate.id === id);
   if (!spec) throw new Error("Unknown service");
   if (id === "remote-hub" && (await exists(path.join(remoteState(), "hub-service.json")))) {
-    if (!harness) throw new Error("The Rubato checkout is unknown");
+    if (!harness) throw new Error("Rubato folder not found.");
     // Asks the profile engine for a fresh hub, and starts the engine when it is down.
     await loginShell(
       `. ${quoted(path.join(harness, "scripts", "find-node.sh"))} && node="$(rubato_find_node)" && ` +
@@ -160,7 +160,7 @@ export async function startService(harness: string | null, id: RubatoServiceId):
   }
   const plist = path.join(agents(), `${spec.label}.plist`);
   if (id === "engine") {
-    if (!harness) throw new Error("The Rubato checkout is unknown");
+    if (!harness) throw new Error("Rubato folder not found.");
     // Registers the job when it is missing and starts it; a running engine is left alone, since
     // restarting it would end the turns that run in it (its restart is Settings › Update's).
     await loginShell(

@@ -39,8 +39,8 @@ export interface RubatoWelcomeAgent {
   readonly provider: ProviderStatus | null;
 }
 
-// The first run says what people know the tool as; Settings > Providers keeps the shorter names.
-const WELCOME_NAME: Record<string, string> = { anthropic: "Claude Code" };
+// Keep provider names aligned with Settings > Providers.
+const WELCOME_NAME: Record<string, string> = {};
 const ICON_SLUG: Record<string, string> = { [ANTIGRAVITY_ACP_NAV_ID]: "google-antigravity/_" };
 
 function agentOf(id: string, label: string, state: RubatoAgentRowState, provider: ProviderStatus | null): RubatoWelcomeAgent {
@@ -70,6 +70,7 @@ export function useRubatoWelcomeAgents(environmentId: EnvironmentId) {
       setStatusError(null);
       return true;
     } catch (error) {
+      console.error("Could not check sign-in status", error);
       setStatusError(error instanceof Error ? error.message : String(error));
       return false;
     }
@@ -168,8 +169,10 @@ export function RubatoWelcomeAgents({
     return () => { active = false; };
   }, [agents.connected, environmentId]);
 
-  const fail = (title: string, error: unknown) =>
-    toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
+  const fail = (title: string, error: unknown) => {
+    console.error(title, error);
+    toastManager.add({ type: "error", title, description: "Check your connection and try again." });
+  };
 
   const start = async (agent: RubatoWelcomeAgent, method: LoginMethod) => {
     try {
@@ -207,7 +210,7 @@ export function RubatoWelcomeAgents({
       setTools((previous) => ({ ...previous, [agent.id]: tool }));
       if (checkOnly) {
         if (tool.state === "unknown") {
-          toastManager.add({ type: "error", title: msg("Could not check for updates", "업데이트를 확인하지 못했어") });
+          toastManager.add({ type: "error", title: msg("Could not check for updates", "업데이트를 확인할 수 없습니다") });
         }
       } else if (!signIn) {
         toastManager.add({ type: "success", title: `${agent.name} ${tool.installedVersion}` });
@@ -217,8 +220,8 @@ export function RubatoWelcomeAgents({
         await start(agent, "oauth");
       }
     } catch (error) {
-      fail(checkOnly ? msg("Could not check for updates", "업데이트를 확인하지 못했어")
-        : msg(`Could not install ${agent.name}`, `${agent.name} 설치 실패`), error);
+      fail(checkOnly ? msg("Could not check for updates", "업데이트를 확인할 수 없습니다")
+        : msg(`Could not install ${agent.name}`, `${agent.name} 설치를 완료할 수 없습니다`), error);
     } finally {
       setBusy(null);
     }
@@ -283,9 +286,9 @@ export function RubatoWelcomeAgents({
     const detail = compact ? undefined : offer === "update"
       ? `${tool?.installedVersion} → ${tool?.latestVersion}`
       : DETAIL[agent.state];
-    const installLabel = offer === "check" ? msg("Check for updates", "업데이트 확인")
-      : offer === "update" ? (signIn ? msg("Update and sign in", "업데이트 후 로그인") : msg("Update", "업데이트"))
-      : signIn ? msg("Install and sign in", "설치 후 로그인") : msg("Install", "설치");
+    const installLabel = offer === "check" ? msg("Check for updates", "업데이트 확인하기")
+      : offer === "update" ? (signIn ? msg("Update and sign in", "업데이트 후 로그인하기") : msg("Update", "업데이트하기"))
+      : signIn ? msg("Install and sign in", "설치 후 로그인하기") : msg("Install", "설치하기");
     return (
       <div key={agent.id}>
         <div className={compact ? "flex min-h-9 items-center gap-3" : "flex min-h-10 items-center gap-3 py-1"}>
@@ -337,10 +340,10 @@ export function RubatoWelcomeAgents({
       {firstRun ? (
         <header className="mb-5 space-y-2" translate="no">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            {msg("Welcome to Rubato", "Rubato에 오신 걸 환영해요")}
+            {msg("Welcome to Rubato", "Rubato에 오신 것을 환영합니다")}
           </h1>
           {showEntry ? null : <p className="text-[13px] text-muted-foreground">
-            {msg("Connect one account to start a guided conversation.", "계정을 하나 연결하면 설정을 도와드릴 대화가 열려요.")}
+            {msg("Connect one account to start a guided conversation.", "계정을 하나 연결하면 설정을 도와주는 대화가 열립니다.")}
           </p>}
         </header>
       ) : null}
@@ -356,9 +359,9 @@ export function RubatoWelcomeAgents({
             <span>{ready.map(agent => agent.name).join(", ")} · {msg("Connected", "연결됨")}</span>
             <div className="flex items-center gap-2">
               <Button size="xs" variant="ghost" aria-expanded={showProviders} onClick={() => setShowProviders(!showProviders)}>
-                {msg("Other providers", "다른 계정 연결")}
+                {msg("More providers", "다른 프로바이더 연결하기")}
               </Button>
-              <Button size="xs" variant="ghost" onClick={onSkip}>{msg("Set up later", "나중에 설정")}</Button>
+              <Button size="xs" variant="ghost" onClick={onSkip}>{msg("Set up later", "나중에 설정하기")}</Button>
             </div>
           </div>
         </div>
@@ -378,7 +381,7 @@ export function RubatoWelcomeAgents({
       ) : null}
       {agents.statusError ? (
         <div className="mb-2 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
-          <span>Could not reach Rubato auth service: {agents.statusError}</span>
+          <span>Could not check sign-in status. Try again.</span>
           <Button size="xs" variant="outline" onClick={() => void agents.reload()}>
             Retry
           </Button>
@@ -415,7 +418,7 @@ export function RubatoWelcomeAgents({
       ) : null}
       {firstRun && !showEntry ? (
         <Button className="mt-4 self-end" size="sm" variant="ghost" onClick={onSkip} disabled={!!job || agyOpen || !!busy}>
-          {msg("Set up later", "나중에 설정")}
+          {msg("Set up later", "나중에 설정하기")}
         </Button>
       ) : null}
       </> : null}

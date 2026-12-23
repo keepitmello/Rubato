@@ -1,3 +1,5 @@
+import { useLocale } from "gt-react-native";
+
 import { AppText as Text } from "../../components/ui/AppText";
 import { splitMobileToolLabelHierarchy } from "../../lib/rubatoToolPresentation";
 
@@ -15,7 +17,8 @@ export function RubatoMobileToolLabel({
   if (tone !== "default") {
     return <>{text}</>;
   }
-  const parts = splitMobileToolLabelHierarchy(text);
+  const locale = useLocale();
+  const parts = splitMobileToolLabelHierarchy(text, locale);
   if (parts.verb === undefined && parts.secondary === undefined) {
     return <Text className="text-foreground/85">{parts.primary}</Text>;
   }

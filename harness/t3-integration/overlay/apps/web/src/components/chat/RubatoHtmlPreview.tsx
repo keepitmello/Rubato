@@ -1,7 +1,7 @@
-import { useGT } from "gt-react";
 import { Maximize2Icon, XIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 
 /**
  * Matches ```html preview [title="..."]``` and ```html-preview [title="..."]```.
@@ -71,7 +71,7 @@ export function RubatoHtmlPreview(props: {
   readonly isStreaming: boolean;
 }) {
   const { code, title, isStreaming } = props;
-  const gt = useGT();
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const channelId = useId();
   const [expanded, setExpanded] = useState(false);
   const [height, setHeight] = useState(320);
@@ -101,9 +101,9 @@ export function RubatoHtmlPreview(props: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expanded]);
 
-  const label = title?.trim() || gt`HTML 미리보기`;
-  const expandLabel = gt`크게 보기`;
-  const closeLabel = gt`닫기`;
+  const label = title?.trim() || uiText("HTML preview");
+  const expandLabel = uiText("Expand");
+  const closeLabel = uiText("Close");
 
   return (
     <>
@@ -115,6 +115,7 @@ export function RubatoHtmlPreview(props: {
           {!isStreaming ? (
             <button
               type="button"
+              data-html-preview-action="expand"
               aria-label={expandLabel}
               title={expandLabel}
               onClick={() => setExpanded(true)}
@@ -160,6 +161,7 @@ export function RubatoHtmlPreview(props: {
                   <span className="min-w-0 truncate font-semibold text-foreground">{label}</span>
                   <button
                     type="button"
+                    data-html-preview-action="close"
                     aria-label={closeLabel}
                     onClick={() => setExpanded(false)}
                     className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"

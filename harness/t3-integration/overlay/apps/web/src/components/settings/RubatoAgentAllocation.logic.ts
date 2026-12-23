@@ -26,10 +26,10 @@ export const POOL_SEAT_IDS = ["leadMain", "leadLight", "workerMain", "workerLigh
 export const SEAT_FULL_NAME: Readonly<Record<SeatId, string>> = {
   leadMain: "Primary models",
   leadLight: "Light models",
-  owner: "Team owner",
-  verifier: "Team verifier",
-  subagentMain: "Subagent main",
-  subagentLight: "Subagent light",
+  owner: "Team lead",
+  verifier: "Reviewer",
+  subagentMain: "Worker (main)",
+  subagentLight: "Worker (light)",
   workerMain: "Research",
   workerLight: "Browser & Computer Use",
 };

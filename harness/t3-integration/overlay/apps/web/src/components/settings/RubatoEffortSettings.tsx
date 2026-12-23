@@ -60,13 +60,14 @@ export function useEffortSettings(environmentId: EnvironmentId, onSaved: () => v
           setSettings(saved);
           onSaved();
         })
-        .catch((error: unknown) =>
+        .catch((error: unknown) => {
+          console.error("Could not change thinking effort", error);
           toastManager.add({
             type: "error",
             title: "Could not change thinking effort",
-            description: error instanceof Error ? error.message : String(error),
-          }),
-        )
+            description: "Check your connection and try again.",
+          });
+        })
         .finally(() => setSaving(false));
     },
     [environmentId, onSaved],
@@ -95,11 +96,11 @@ export function EffortDefaultRow({
   const current = effort.settings?.defaultLevel ?? null;
   return (
     <SettingsRow
-      title="New conversations think at"
+      title="Default thinking level"
       description={description}
       control={
         <ToggleGroup
-          aria-label="New conversations think at"
+          aria-label="Default thinking level"
           variant="segmented"
           className="max-w-full overflow-x-auto"
           disabled={effort.settings === null || effort.saving}

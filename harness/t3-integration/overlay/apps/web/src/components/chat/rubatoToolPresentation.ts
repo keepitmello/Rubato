@@ -2,6 +2,7 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
 import { DateTime } from "effect";
 import type { MessageResolver } from "../../i18n/messages";
+import { uiLanguage } from "../../rubatoI18n";
 import type { TimelineWorkEntry } from "./timelineRowContext";
 import type { WorkEntryIconName } from "./TimelineToolActivityIcon";
 
@@ -431,116 +432,134 @@ export function formatRubatoDynamicToolLabel(
 
   if (name === "apply_patch") {
     const paths = patchPathsFromInput(input);
-    if (paths.length === 1) return `${paths[0]} 변경됨`;
-    if (paths.length > 1) return `${paths.length}개 파일 변경됨`;
-    return firstLine(input?.toolSummary) ?? "apply_patch";
+    const ko = uiLanguage() === "ko";
+    if (paths.length === 1) return ko ? `${paths[0]} 변경됨` : `Edited ${paths[0]}`;
+    if (paths.length > 1) return ko ? `${paths.length}개 파일 변경됨` : `Edited ${paths.length} files`;
+    return firstLine(input?.toolSummary) ?? (ko ? "파일 편집" : "Edit files");
   }
 
   if (name === "eval") {
     const summary = firstLine(input?.summary) ?? firstLine(input?.toolSummary);
     if (summary) return summary;
     const lang = firstLine(input?.language)?.toLowerCase();
-    if (lang === "py" || lang === "python") return "Python 셀 실행";
-    if (lang === "js" || lang === "javascript") return "JS 셀 실행";
-    return "eval";
+    const ko = uiLanguage() === "ko";
+    if (lang === "py" || lang === "python") return ko ? "Python 셀 실행" : "Run Python";
+    if (lang === "js" || lang === "javascript") return ko ? "JS 셀 실행" : "Run JS";
+    return ko ? "코드 실행" : "Run code";
   }
 
   if (name === "memory_search") {
     const query = firstLine(input?.query);
-    return query ? `기억 검색 · ${query}` : (firstLine(input?.toolSummary) ?? "기억 검색");
+    const verb = uiLanguage() === "ko" ? "메모리 검색" : "Search memory";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "tool_search") {
     const query = firstLine(input?.query);
-    return query ? `도구 찾기 · ${query}` : (firstLine(input?.toolSummary) ?? "도구 찾기");
+    const verb = uiLanguage() === "ko" ? "도구 찾기" : "Find tools";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "monitor") {
     const desc = firstLine(input?.description);
     if (desc) return desc;
     const target = firstLine(input?.command) ?? firstLine(input?.path);
-    return target ? `감시 · ${target}` : (firstLine(input?.toolSummary) ?? "감시");
+    const verb = uiLanguage() === "ko" ? "감시" : "Watch";
+    return target ? `${verb} · ${target}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "todo") {
     const op = firstLine(input?.op);
     const task = firstLine(input?.task);
-    if (op === "start" && task) return `할 일 시작 · ${task}`;
-    if (op === "done" && task) return `할 일 완료 · ${task}`;
-    if (op === "drop" && task) return `할 일 제외 · ${task}`;
-    if (op === "view") return "할 일 확인";
-    return firstLine(input?.toolSummary) ?? "할 일 업데이트";
+    const ko = uiLanguage() === "ko";
+    if (op === "start" && task) return `${ko ? "할 일 시작" : "Start task"} · ${task}`;
+    if (op === "done" && task) return `${ko ? "할 일 완료" : "Finish task"} · ${task}`;
+    if (op === "drop" && task) return `${ko ? "할 일 제외" : "Drop task"} · ${task}`;
+    if (op === "view") return ko ? "할 일 확인" : "View tasks";
+    return firstLine(input?.toolSummary) ?? (ko ? "할 일 업데이트" : "Update tasks");
   }
 
   if (name === "bash_output") {
     const id = firstLine(input?.bash_id);
     const filter = firstLine(input?.filter);
+    const ko = uiLanguage() === "ko";
+    const verb = ko ? "터미널 출력" : "Terminal output";
     return filter
-      ? `터미널 출력 · ${filter}`
+      ? `${verb} · ${filter}`
       : id
-        ? `터미널 출력 · ${id}`
-        : "터미널 출력 확인";
+        ? `${verb} · ${id}`
+        : (ko ? "터미널 출력 확인" : "Check terminal output");
   }
   if (name === "bash_input") {
     const text = firstLine(input?.input);
-    return text ? `터미널 입력 · ${text}` : "터미널 입력";
+    const verb = uiLanguage() === "ko" ? "터미널 입력" : "Terminal input";
+    return text ? `${verb} · ${text}` : verb;
   }
-  if (name === "bash_resize") return "터미널 크기 조정";
+  if (name === "bash_resize") return uiLanguage() === "ko" ? "터미널 크기 조정" : "Resize terminal";
   if (name === "kill_bash") {
     const id = firstLine(input?.bash_id);
-    return id ? `터미널 종료 · ${id}` : "터미널 종료";
+    const verb = uiLanguage() === "ko" ? "터미널 종료" : "Stop terminal";
+    return id ? `${verb} · ${id}` : verb;
   }
 
   if (name === "browser_agent") {
     const task = firstLine(input?.prompt) ?? firstLine(input?.task) ?? firstLine(input?.goal) ?? firstLine(input?.url);
-    return task ? `브라우저 · ${task}` : (firstLine(input?.toolSummary) ?? "브라우저 작업");
+    const ko = uiLanguage() === "ko";
+    return task ? `${ko ? "브라우저" : "Browser"} · ${task}` : (firstLine(input?.toolSummary) ?? (ko ? "브라우저 작업" : "Browser task"));
   }
 
   if (name === "computer_use") {
     const task = firstLine(input?.prompt) ?? firstLine(input?.task) ?? firstLine(input?.goal);
-    return task ? `컴퓨터 제어 · ${task}` : (firstLine(input?.toolSummary) ?? "컴퓨터 제어");
+    const verb = uiLanguage() === "ko" ? "컴퓨터 제어" : "Desktop control";
+    return task ? `${verb} · ${task}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "deep_research") {
     const query = firstLine(input?.query) ?? firstLine(input?.topic) ?? firstLine(input?.question);
-    return query ? `딥 리서치 · ${query}` : (firstLine(input?.toolSummary) ?? "딥 리서치");
+    const verb = uiLanguage() === "ko" ? "딥 리서치" : "Deep research";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "session_search") {
     const query = firstLine(input?.query);
-    return query ? `대화 검색 · ${query}` : "대화 검색";
+    const verb = uiLanguage() === "ko" ? "대화 검색" : "Search conversations";
+    return query ? `${verb} · ${query}` : verb;
   }
-  if (name === "session_list") return "대화 목록 확인";
-  if (name === "session_read") return firstLine(input?.toolSummary) ?? "대화 읽기";
+  if (name === "session_list") return uiLanguage() === "ko" ? "대화 목록 확인" : "List conversations";
+  if (name === "session_read") return firstLine(input?.toolSummary) ?? (uiLanguage() === "ko" ? "대화 읽기" : "Read conversation");
   if (name === "session_send") {
     const msg = firstLine(input?.message) ?? firstLine(input?.text);
-    return msg ? `대화 메시지 · ${msg}` : "대화 메시지 보내기";
+    const ko = uiLanguage() === "ko";
+    return msg ? `${ko ? "대화 메시지" : "Send message"} · ${msg}` : (ko ? "대화 메시지 보내기" : "Send message");
   }
-  if (name === "session_wait") return firstLine(input?.toolSummary) ?? "대화 응답 대기";
-  if (name === "session_create") return firstLine(input?.title) ?? "새 대화 열기";
-  if (name === "session_fork") return firstLine(input?.title) ?? "대화 분기";
+  if (name === "session_wait") return firstLine(input?.toolSummary) ?? (uiLanguage() === "ko" ? "대화 응답 대기" : "Wait for reply");
+  if (name === "session_create") return firstLine(input?.title) ?? (uiLanguage() === "ko" ? "새 대화 열기" : "Start conversation");
+  if (name === "session_fork") return firstLine(input?.title) ?? (uiLanguage() === "ko" ? "대화 fork" : "Fork conversation");
 
   if (name === "Agent" || name === "team_create") {
     return firstLine(input?.summary) ?? firstLine(input?.toolSummary) ?? name;
   }
   if (name === "AgentSend") {
     const msg = firstLine(input?.message);
-    return msg ? `에이전트 지시 · ${msg}` : "에이전트 지시";
+    const verb = uiLanguage() === "ko" ? "에이전트 지시" : "Message agent";
+    return msg ? `${verb} · ${msg}` : verb;
   }
-  if (name === "AgentCancel") return "에이전트 중단";
-  if (name === "AgentPause") return "에이전트 일시정지";
-  if (name === "AgentPeek") return "에이전트 상태 확인";
+  if (name === "AgentCancel") return uiLanguage() === "ko" ? "에이전트 중단" : "Stop agent";
+  if (name === "AgentPause") return uiLanguage() === "ko" ? "에이전트 일시정지" : "Pause agent";
+  if (name === "AgentPeek") return uiLanguage() === "ko" ? "에이전트 상태 확인" : "Check agent status";
   if (name.startsWith("team_")) {
     return firstLine(input?.summary) ?? firstLine(input?.toolSummary) ?? name.replace(/_/gu, " ");
   }
 
   if (name === "image_create") {
     const prompt = firstLine(input?.prompt);
-    return prompt ? `이미지 생성 · ${prompt}` : "이미지 생성";
+    const verb = uiLanguage() === "ko" ? "이미지 생성" : "Generate image";
+    return prompt ? `${verb} · ${prompt}` : verb;
   }
   if (name === "image_edit") {
     const prompt = firstLine(input?.prompt);
-    return prompt ? `이미지 편집 · ${prompt}` : "이미지 편집";
+    const verb = uiLanguage() === "ko" ? "이미지 편집" : "Edit image";
+    return prompt ? `${verb} · ${prompt}` : verb;
   }
 
   const fallback =
@@ -626,11 +645,11 @@ export function splitToolLabelHierarchy(label: string): ToolLabelHierarchy {
 
   const legacyKo = LEGACY_MEMORY_SEARCH_KO.exec(trimmed);
   if (legacyKo?.[1]) {
-    return { verb: "기억 검색", primary: legacyKo[1].trim() };
+    return { verb: uiLanguage() === "ko" ? "메모리 검색" : "Search memory", primary: legacyKo[1].trim() };
   }
   const legacyEn = LEGACY_MEMORY_SEARCH_EN.exec(trimmed);
   if (legacyEn?.[1]) {
-    return { verb: "기억 검색", primary: legacyEn[1].trim() };
+    return { verb: uiLanguage() === "ko" ? "메모리 검색" : "Search memory", primary: legacyEn[1].trim() };
   }
 
   const fileMatch = FILE_VERB_PREFIX.exec(trimmed);
@@ -658,7 +677,7 @@ export function splitToolLabelHierarchy(label: string): ToolLabelHierarchy {
   return { primary: trimmed };
 }
 
-const COMPANION_TOOL_VERBS: Readonly<Record<string, string>> = {
+const COMPANION_TOOL_VERBS_KO: Readonly<Record<string, string>> = {
   read: "읽기",
   apply_patch: "편집",
   edit: "편집",
@@ -669,7 +688,7 @@ const COMPANION_TOOL_VERBS: Readonly<Record<string, string>> = {
   bash_input: "터미널 입력",
   bash_resize: "터미널 크기",
   kill_bash: "터미널 종료",
-  memory_search: "기억 검색",
+  memory_search: "메모리 검색",
   tool_search: "도구 찾기",
   grep: "검색",
   glob: "파일 찾기",
@@ -689,7 +708,7 @@ const COMPANION_TOOL_VERBS: Readonly<Record<string, string>> = {
   session_send: "대화 메시지",
   session_create: "새 대화",
   session_wait: "응답 대기",
-  session_fork: "대화 분기",
+  session_fork: "대화 fork",
   image_create: "이미지 생성",
   image_edit: "이미지 편집",
   Agent: "에이전트",
@@ -699,11 +718,53 @@ const COMPANION_TOOL_VERBS: Readonly<Record<string, string>> = {
   AgentPeek: "에이전트 확인",
 };
 
+const COMPANION_TOOL_VERBS_EN: Readonly<Record<string, string>> = {
+  read: "Read",
+  apply_patch: "Edit",
+  edit: "Edit",
+  write: "Write",
+  bash: "Terminal",
+  powershell: "Terminal",
+  bash_output: "Terminal output",
+  bash_input: "Terminal input",
+  bash_resize: "Resize terminal",
+  kill_bash: "Stop terminal",
+  memory_search: "Search memory",
+  tool_search: "Find tools",
+  grep: "Search",
+  glob: "Find files",
+  find: "Find files",
+  rg: "Search",
+  ls: "List files",
+  monitor: "Watch",
+  todo: "Tasks",
+  browser_agent: "Browser",
+  computer_use: "Desktop control",
+  deep_research: "Deep research",
+  webfetch: "Read web",
+  web_search: "Web search",
+  session_search: "Search conversations",
+  session_list: "List conversations",
+  session_read: "Read conversation",
+  session_send: "Send message",
+  session_create: "New conversation",
+  session_wait: "Wait for reply",
+  session_fork: "Fork conversation",
+  image_create: "Generate image",
+  image_edit: "Edit image",
+  Agent: "Agent",
+  AgentSend: "Message agent",
+  AgentCancel: "Stop agent",
+  AgentPause: "Pause agent",
+  AgentPeek: "Check agent",
+};
+
 /** Formats a companion inner tool row into the same two-tone hierarchy as normal threads. */
 export function formatCompanionToolDisplay(
   toolName: string,
   summary: string | undefined,
 ): ToolLabelHierarchy {
+  const ko = uiLanguage() === "ko";
   const resolved = resolveRubatoToolName(toolName);
   const canonical =
     resolved?.name ??
@@ -715,10 +776,10 @@ export function formatCompanionToolDisplay(
   if (canonical === "eval") {
     return trimmedSummary.length > 0
       ? splitToolLabelHierarchy(trimmedSummary)
-      : { primary: "코드 실행" };
+      : { primary: ko ? "코드 실행" : "Run code" };
   }
 
-  const verb = COMPANION_TOOL_VERBS[canonical];
+  const verb = (ko ? COMPANION_TOOL_VERBS_KO : COMPANION_TOOL_VERBS_EN)[canonical];
   if (trimmedSummary.length > 0) {
     if (canonical === "read" || canonical === "edit" || canonical === "write" || canonical === "apply_patch") {
       const split = splitPathPrimarySecondary(trimmedSummary);

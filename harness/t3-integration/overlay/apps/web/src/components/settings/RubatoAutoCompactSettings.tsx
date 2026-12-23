@@ -90,7 +90,7 @@ export function RubatoAutoCompactSettingsRows() {
       />
       <SettingsRow
         {...searchableSetting("rubato-auto-compact-threshold")}
-        description="Used for summary mode and models without a built-in rollover line."
+        description="Used when summarizing or when a model has no built-in limit."
         control={
           <div className="flex items-center gap-1 rounded-md bg-muted/50 px-1 py-0.5">
             <Button
@@ -119,13 +119,13 @@ export function RubatoAutoCompactSettingsRows() {
       />
       <SettingsRow
         {...searchableSetting("rubato-auto-compact-pre-expiry")}
-        description="At this size, save notes before the cache expires. Summary mode compacts immediately instead."
+        description="Above this size, Rubato saves notes before the conversation goes idle."
         control={
           <div className="flex items-center gap-1 rounded-md bg-muted/50 px-1 py-0.5">
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label="Decrease pre-expiry minimum context"
+              aria-label="Decrease minimum size"
               disabled={disabled || settings.preExpiryMinTokens <= MIN_TOKENS}
               onClick={() =>
                 save({ preExpiryMinTokens: Math.max(MIN_TOKENS, settings.preExpiryMinTokens - TOKENS_STEP) })
@@ -139,7 +139,7 @@ export function RubatoAutoCompactSettingsRows() {
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label="Increase pre-expiry minimum context"
+              aria-label="Increase minimum size"
               disabled={disabled || settings.preExpiryMinTokens >= MAX_TOKENS}
               onClick={() =>
                 save({ preExpiryMinTokens: Math.min(MAX_TOKENS, settings.preExpiryMinTokens + TOKENS_STEP) })

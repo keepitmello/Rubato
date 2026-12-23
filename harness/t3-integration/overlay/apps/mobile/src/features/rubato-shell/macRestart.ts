@@ -73,9 +73,28 @@ export function describeMacRestart(
 }
 
 /** What a running update is doing, from the computer's updater; null when it did not say. */
-export function macUpdaterLine(updater: MacUpdaterState | null | undefined): string | null {
+export function macUpdaterLine(updater: MacUpdaterState | null | undefined, locale?: string): string | null {
   if (!updater) return null;
+  const ko = typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
   const version = updater.downloadedVersion ?? updater.availableVersion ?? null;
+  if (ko) {
+    const named = version ? `Rubato ${version}` : "새 버전";
+    switch (updater.phase) {
+      case "checking":
+        return "새 버전을 확인하는 중…";
+      case "available":
+      case "downloading":
+        return updater.downloadPercent != null
+          ? `${named} 다운로드 중 (${Math.round(updater.downloadPercent)}%)…`
+          : `${named} 다운로드 중…`;
+      case "downloaded":
+        return `${named} 다운로드가 끝났습니다. 진행 중인 작업이 끝나길 기다리는 중…`;
+      case "installing":
+        return `${named} 설치 중입니다. 끝나면 Rubato가 다시 열립니다…`;
+      default:
+        return null;
+    }
+  }
   const named = version ? `Rubato ${version}` : "the new release";
   switch (updater.phase) {
     case "checking":
@@ -98,13 +117,41 @@ export function macRestartLine(
   view: MacRestartView,
   kind: MacJobKind = "restart",
   updater?: MacUpdaterState | null,
+  locale?: string,
 ): string | null {
   const update = kind === "update";
+  const ko = typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
+  if (ko) {
+    switch (view.phase) {
+      case "idle":
+        return null;
+      case "building":
+        return update ? (macUpdaterLine(updater, locale) ?? "업데이트를 준비하는 중…") : "Rubato 재시작을 준비하는 중…";
+      case "reconnecting":
+        return update
+          ? "Rubato를 업데이트하고 다시 여는 중입니다. 준비되면 자동으로 다시 연결됩니다…"
+          : "Rubato를 재시작하는 중입니다. 준비되면 자동으로 다시 연결됩니다…";
+      case "draining":
+        return view.now
+          ? "지금 재시작하는 중…"
+          : "진행 중인 작업이 끝나면 재시작합니다.";
+      case "succeeded":
+        return update ? "Rubato를 업데이트했습니다." : "Rubato를 재시작했습니다.";
+      case "unconfirmed":
+        return update
+          ? "업데이트 완료를 확인할 수 없습니다. 컴퓨터에서 Rubato가 열려 있는지 확인하세요."
+          : "재시작 완료를 확인할 수 없습니다. 컴퓨터에서 Rubato가 열려 있는지 확인하세요.";
+      case "failed":
+        return update
+          ? `업데이트할 수 없습니다${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}`
+          : `재시작할 수 없습니다${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}`;
+    }
+  }
   switch (view.phase) {
     case "idle":
       return null;
     case "building":
-      return update ? (macUpdaterLine(updater) ?? "Getting the update ready…") : "Getting Rubato ready to restart…";
+      return update ? (macUpdaterLine(updater, locale) ?? "Getting the update ready…") : "Getting Rubato ready to restart…";
     case "reconnecting":
       return update
         ? "Rubato is installing the update and reopening. This phone reconnects when it is back…"
@@ -120,6 +167,6 @@ export function macRestartLine(
         ? "This phone could not confirm the update. Check whether Rubato is open on that computer."
         : "This phone could not confirm the restart. Check whether Rubato is open on that computer.";
     case "failed":
-      return `The ${update ? "update" : "restart"} failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}${view.log ? ` The log on that computer is at ${view.log}.` : ""}`;
+      return `The ${update ? "update" : "restart"} failed${view.message ? `: ${view.message.replace(/\.?$/, ".")}` : "."}`;
   }
 }

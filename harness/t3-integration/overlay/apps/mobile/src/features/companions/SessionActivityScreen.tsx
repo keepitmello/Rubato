@@ -124,8 +124,8 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
   const until = draftHours != null ? now + draftHours * HOUR_MS : cache?.warming?.until;
   const autoCompact = autoCompactOverride ?? Boolean(cache?.autoCompact?.enabled);
   const autoCompactDescription = l(
-    "임계점에 가까워지면 문맥을 정리해요. 노트 모드에서는 캐시가 만료된 뒤 돌아오면 저장한 작업을 새 창에서 이어가요.",
-    "Compacts near the threshold. In notes mode, saved work opens in a new window if you return after the cache expires.",
+    "컨텍스트가 차면 자동으로 요약하고, 만료 후 돌아오면 저장된 노트로 이어서 엽니다.",
+    "Auto-summarizes when context fills up, and reopens with saved notes after idle expiry.",
   );
 
   const cacheStatusText = cold
@@ -135,7 +135,7 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
           `따뜻함 · ${formatRemaining(cache.expiresAt - now)} 남음 (${formatClock(cache.expiresAt)} 만료)`,
           `Warm · ${formatRemaining(cache.expiresAt - now)} left (expires ${formatClock(cache.expiresAt)})`,
         )
-      : l("수명 정보 없음", "Lifetime not published");
+      : l("만료 정보 없음", "Expiry unknown");
 
   const endNote = globalWarmingOff
     ? l("설정에서 꺼짐", "Off in settings")
@@ -151,7 +151,10 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
     setSavingWarming(true);
     void setMobileSessionCacheWarming(environmentId as EnvironmentId, sessionId, { enabled })
       .then((updated) => setCache(updated))
-      .catch((cause: unknown) => setCacheError(cause instanceof Error ? cause.message : String(cause)))
+      .catch((cause: unknown) => {
+        console.warn("[SessionActivityScreen] cache warming update failed:", cause);
+        setCacheError(l("캐시 설정을 저장할 수 없습니다. 다시 시도하세요.", "Could not save cache settings. Try again."));
+      })
       .finally(() => setSavingWarming(false));
   };
 
@@ -171,7 +174,8 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
         })
         .catch((cause: unknown) => {
           setDraftHours(null);
-          setCacheError(cause instanceof Error ? cause.message : String(cause));
+          console.warn("[SessionActivityScreen] cache warming duration failed:", cause);
+          setCacheError(l("캐시 설정을 저장할 수 없습니다. 다시 시도하세요.", "Could not save cache settings. Try again."));
         });
     }, 500);
   };
@@ -188,7 +192,8 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
       })
       .catch((cause: unknown) => {
         setAutoCompactOverride(!next);
-        setCacheError(cause instanceof Error ? cause.message : String(cause));
+        console.warn("[SessionActivityScreen] auto-summarize update failed:", cause);
+        setCacheError(l("자동 요약 설정을 저장할 수 없습니다. 다시 시도하세요.", "Could not save auto-summarize setting. Try again."));
       })
       .finally(() => setSavingAutoCompact(false));
   };
@@ -202,7 +207,7 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
       {visibility.showCacheSection ? (
         <>
           <View className="flex-row items-center justify-between gap-2">
-            <Text className="font-medium text-foreground">{l("프롬프트 캐시", "Prompt Cache")}</Text>
+            <Text className="font-medium text-foreground">{l("세션 캐시", "Session cache")}</Text>
             <Text className={cold ? "font-medium text-danger-foreground text-xs" : "text-foreground-muted text-xs"}>
               {cacheStatusText}
             </Text>
@@ -279,7 +284,7 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
       {visibility.showAutoCompact ? (
         <View className="flex-row items-center justify-between gap-3">
           <View className="flex-1">
-            <Text className="font-medium text-foreground">{l("자동 압축", "Auto-compact")}</Text>
+            <Text className="font-medium text-foreground">{l("자동 요약", "Auto-summarize")}</Text>
             <Text className="text-foreground-muted text-xs">
               {autoCompactDescription}
             </Text>
@@ -392,8 +397,8 @@ function AgentWorkList({ rows, context, controls, loading, failed }: {
     >
       {context}
       {failed || !rows.length ? <Text className="py-3 text-foreground-muted">
-        {failed ? l("세션 활동을 불러오지 못했어.", "Could not load session activity.")
-          : loading ? l("불러오는 중…", "Loading…") : l("이 대화에서 실행한 에이전트가 없어.", "No agents in this conversation.")}
+        {failed ? l("세션 활동을 불러올 수 없습니다.", "Could not load session activity.")
+          : loading ? l("불러오는 중…", "Loading…") : l("이 대화에서 실행한 에이전트가 없습니다.", "No agents in this conversation.")}
       </Text> : null}
       {groups.map(({ title, agents }) => agents.length ? <View key={title} className="mb-4">
         <Text accessibilityRole="header" className="mb-1 text-sm font-semibold text-foreground-muted">{title}</Text>

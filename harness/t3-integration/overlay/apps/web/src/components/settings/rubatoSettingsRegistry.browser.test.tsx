@@ -102,7 +102,7 @@ describe("Rubato settings registry in the live settings sidebar", () => {
     await expect.element(themeOption).toBeVisible();
 
     await search.fill("scheduled tasks");
-    await expect.element(page.getByRole("option", { name: /Scheduled Tasks/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /scheduled tasks/i })).toBeVisible();
     expect(resultIds()).toContain("rubato-scheduled-tasks");
     expect(resultIds()).not.toContain("scheduled-tasks");
 

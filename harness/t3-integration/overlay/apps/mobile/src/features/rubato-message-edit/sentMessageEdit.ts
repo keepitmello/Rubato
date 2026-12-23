@@ -14,12 +14,14 @@ import {
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
+import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
 import { videoMimeType } from "@t3tools/shared/video";
 import type { ChatAttachment, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
+import { m } from "../../i18n/messages";
 import { retainComposerAttachmentFileForPreview } from "../../lib/composerAttachmentPreviewRetention";
 import {
   isFileBackedComposerAttachment,
@@ -63,6 +65,7 @@ export const sentMessageEditsAtom = Atom.make<Readonly<Record<string, SentMessag
 
 const restoreControllers = new Map<string, AbortController>();
 const previousAttachmentHolds = new Map<string, ReadonlyArray<() => void>>();
+const isActiveKorean = () => /[\uac00-\ud7a3]/u.test(formatReadToolLabel("x", 0, m));
 
 function abortAttachmentRestore(threadKey: string) {
   const controller = restoreControllers.get(threadKey);
@@ -153,7 +156,9 @@ export function beginSentMessageEdit(
         if (restored.failedCount > 0) {
           setThreadComposerError(
             threadKey,
-            "Could not load this message's attachments. You can still edit and send, or attach them again.",
+            isActiveKorean()
+              ? "이 메시지의 첨부 파일을 불러올 수 없습니다. 그대로 수정해 보내거나 다시 첨부하세요."
+              : "Could not load this message's attachments. You can still edit and send, or attach them again.",
           );
         }
       })
@@ -204,7 +209,13 @@ function untilGone(environmentId: EnvironmentId, threadId: ThreadId, messageId: 
     };
     const timer = setTimeout(() => {
       stop();
-      reject(new SentMessageEditError({ message: "The Mac did not finish rewinding." }));
+      reject(
+        new SentMessageEditError({
+          message: isActiveKorean()
+            ? "Mac에서 대화를 rewind할 수 없습니다."
+            : "The Mac did not finish rewinding.",
+        }),
+      );
     }, timeoutMs);
     const unsubscribe = appAtomRegistry.subscribe(atom, () => {
       if (messageStillThere(environmentId, threadId, messageId)) return;
@@ -223,7 +234,9 @@ export async function rewindBeforeSend(input: RewindBeforeSendInput): Promise<vo
   const edit = getSentMessageEdit(input.threadKey);
   if (!edit) return;
   if (input.busy) throw new SentMessageEditError({
-      message: "It is still working. Send the edit again once it has finished, or stop it first.",
+      message: isActiveKorean()
+        ? "작업이 진행 중입니다. 끝난 뒤 다시 보내거나 먼저 중지하세요."
+        : "It is still working. Send the edit again once it has finished, or stop it first.",
     });
   if (messageStillThere(input.environmentId, input.threadId, edit.messageId)) {
     if (edit.companion) {
@@ -250,7 +263,12 @@ export async function rewindBeforeSend(input: RewindBeforeSendInput): Promise<vo
         },
         { label: "edit sent message", reportFailure: false, reportDefect: true },
       );
-      if (result._tag === "Failure") throw new SentMessageEditError({ message: "The Mac did not rewind the conversation." });
+      if (result._tag === "Failure")
+        throw new SentMessageEditError({
+          message: isActiveKorean()
+            ? "대화를 rewind할 수 없습니다."
+            : "The Mac did not rewind the conversation.",
+        });
     }
     await untilGone(input.environmentId, input.threadId, edit.messageId);
   }

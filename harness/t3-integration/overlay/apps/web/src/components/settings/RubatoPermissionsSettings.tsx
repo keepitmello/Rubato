@@ -22,7 +22,7 @@ import { searchableSetting } from "./settingsSearch";
 const PERMISSIONS: Record<RubatoPermissionId, { title: string; description: string }> = {
   screen: {
     title: "Screen Recording",
-    description: "Lets session commands such as screencapture capture the screen.",
+    description: "Allows agents to take screenshots.",
   },
   accessibility: {
     title: "Accessibility",
@@ -179,12 +179,12 @@ export function RubatoPermissionsSettings() {
       >
         <SettingsRow
           title="Agent permissions"
-          description="Commands a session runs (screencapture, osascript) use the Rubato app's permissions. Allowing them here applies to every session. Computer use in other apps goes through Cua Driver below, which has its own permissions."
+          description="Allows agents to take screenshots and automate desktop actions across every conversation. Controlling other apps uses Cua Driver below, which has its own permissions."
           status={
             state?.signing === "stable"
-              ? "This app has a stable signature, so permissions survive rubato update and restart."
+              ? "Permissions stay granted across updates."
               : state?.signing === "adhoc"
-                ? "This app has an ad-hoc signature, so every rebuild resets permissions. Run rubato update once in a terminal to switch to a stable signature."
+                ? "Each update resets permissions. Run `rubato update` once in Terminal to fix this."
                 : undefined
           }
         />
@@ -349,12 +349,12 @@ function CuaDriverSection({
             <SettingsRow
               title={msg("Cua Driver health", "Cua Driver 상태")}
               description={cua.diagnostics.duplicate ? msg("macOS may start another copy. Repair removes duplicate launch registrations, not files.", "macOS가 다른 사본을 실행할 수 있습니다. 복구하면 중복된 실행 등록만 정리하고 파일은 그대로 둡니다.")
-                : cua.diagnostics.incompatible ? msg("Update Cua Driver to a compatible version.", "호환되는 버전으로 Cua Driver를 업데이트해 주세요.")
-                : cua.diagnostics.inactive ? msg("Check the active desktop session.", "사용 중인 데스크톱 세션을 확인해 주세요.")
-                : cua.diagnostics.bundleMismatch ? msg("Check the running app's registration.", "실행 중인 앱의 등록 상태를 확인해 주세요.")
+                : cua.diagnostics.incompatible ? msg("Update Cua Driver to a compatible version.", "호환되는 버전으로 Cua Driver를 업데이트하세요.")
+                : cua.diagnostics.inactive ? msg("Check the active desktop session.", "사용 중인 데스크톱 세션을 확인하세요.")
+                : cua.diagnostics.bundleMismatch ? msg("Check the running app's registration.", "실행 중인 앱의 등록 상태를 확인하세요.")
                 : cua.diagnostics.captureVerified ? msg("Screen capture verified.", "화면 캡처를 확인했습니다.")
-                : msg("Direct capture was not verified. Accessibility control can still work.", "직접 캡처는 확인하지 못했습니다. 손쉬운 사용으로 제어할 수는 있습니다.")}
-              control={cua.diagnostics.duplicate ? button("cua-repair", msg("Repair…", "복구…"), msg("Checking…", "확인 중…")) : null}
+                : msg("Direct capture was not verified. Accessibility control can still work.", "직접 캡처를 확인할 수 없습니다. 손쉬운 사용으로 제어할 수는 있습니다.")}
+              control={cua.diagnostics.duplicate ? button("cua-repair", msg("Repair…", "복구하기…"), msg("Checking…", "확인 중…")) : null}
             />
           ) : null}
           {isMac ? (
@@ -374,8 +374,8 @@ function CuaDriverSection({
       ) : null}
       <SettingsRow
         title={msg("Anonymous diagnostics", "익명 진단 정보")}
-        description={exportError ? msg("Could not export diagnostics. Check the connection.", "진단 정보를 저장하지 못했습니다. 연결을 확인해 주세요.") : msg("Save permission status and rounded usage only. No screen contents, paths or prompts.", "권한 상태와 반올림한 사용량만 저장합니다. 화면 내용, 경로, 프롬프트는 제외합니다.")}
-        control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>{msg("Save JSON", "JSON 저장")}</Button>}
+        description={exportError ? msg("Could not export diagnostics. Check the connection.", "진단 정보를 저장할 수 없습니다. 연결을 확인하세요.") : msg("Save permission status and rounded usage only. No screen contents, paths or prompts.", "권한 상태와 반올림한 사용량만 저장합니다. 화면 내용, 경로, 프롬프트는 제외합니다.")}
+        control={<Button size="sm" variant="outline" disabled={!environmentId} onClick={() => void exportDiagnostics()}>{msg("Save JSON", "JSON 저장하기")}</Button>}
       />
       <SettingsRow
         title="Task models & reasoning effort"
@@ -393,16 +393,16 @@ function CuaDriverSection({
 
 const SERVICES: Record<RubatoServiceId, { title: string; description: string }> = {
   engine: {
-    title: "Rubato engine",
+    title: "Background service",
     description:
-      "Runs your conversations, Segno and the tasks in Settings › Scheduled Tasks, even while this window is closed.",
+      "Runs your conversations, companions, and scheduled tasks even while this window is closed.",
   },
   "remote-hub": {
     title: "Remote access",
     description: "Lets the phone app and other machines reach this Mac's sessions.",
   },
   "aside-cursor": {
-    title: "Aside proxy",
+    title: "Aside connection",
     description: "Serves Aside's models to Rubato sessions.",
   },
   "speed-data": {
@@ -455,7 +455,7 @@ function ServicesSection({
     >
       <SettingsRow
         title="Services Rubato keeps running"
-        description="They start when you log in and come back if they stop. Starting one here runs the same setup as ./install.sh --apply, and may install what it needs."
+        description="Starts automatically at login and restarts if stopped."
       />
       {services.map((service) => {
         const copy = SERVICES[service.id];

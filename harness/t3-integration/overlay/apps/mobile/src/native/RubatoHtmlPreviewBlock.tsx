@@ -91,7 +91,7 @@ export function RubatoHtmlPreviewBlock(props: {
                   { color: textStyle.mutedColor, fontFamily: textStyle.fontFamily },
                 ]}
               >
-                {ko ? "HTML 시안 불러오는 중…" : "Loading HTML preview…"}
+                {ko ? "HTML 미리보기 불러오는 중…" : "Loading HTML preview…"}
               </Text>
             </View>
           ) : (
@@ -115,7 +115,7 @@ export function RubatoHtmlPreviewBlock(props: {
                 onPress={() => setExpanded(true)}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel={ko ? "크게 보기" : "Full screen"}
+                accessibilityLabel={ko ? "전체 화면으로 열기" : "Full screen"}
                 style={[styles.expandBadge, { borderColor, backgroundColor: surfaceBg }]}
               >
                 <Text style={[styles.expandGlyph, { color: textStyle.mutedColor }]}>⤢</Text>

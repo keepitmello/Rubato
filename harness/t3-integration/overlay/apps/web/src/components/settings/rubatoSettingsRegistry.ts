@@ -336,7 +336,7 @@ export const RUBATO_SETTINGS_SEARCH_ITEMS = [
       },
       {
         id: "rubato-scheduled-tasks",
-        title: "Scheduled Tasks",
+        title: "Scheduled tasks",
         to: "/settings/scheduled",
         searchTerms: [
           "scheduled tasks automation cron recurring daily weekly every hours run later timer 예약 작업 자동화 매일",

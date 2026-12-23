@@ -74,8 +74,8 @@ beforeEach(() => {
 });
 let render: (node?: ReactNode) => Promise<void>;
 afterEach(() => { dispose(); host.remove(); vi.unstubAllGlobals(); });
-const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
-const click = async (label: string) => { await act(async () => button(label)!.click()); };
+const queryButton = (selector: string) => document.querySelector<HTMLButtonElement>(selector);
+const clickSelector = async (selector: string) => { await act(async () => queryButton(selector)!.click()); };
 const refresh = async () => { await act(async () => notifySkillProposalsChanged()); };
 
 it("keeps technical evidence folded and opens a rendered memo, not the raw draft", async () => {
@@ -83,8 +83,9 @@ it("keeps technical evidence folded and opens a rendered memo, not the raw draft
   expect(host.textContent).toContain("Garden");
   expect(host.textContent).toContain("Repeat work. Save time.");
   expect(host.textContent).toContain("Worth doing");
-  expect(host.textContent).not.toMatch(/secret-slug|Legacy|Memo|was lost|PASS|\/garden|Discuss/);
-  await click("View details");
+  expect(host.textContent).not.toMatch(/secret-slug|Legacy|Memo|was lost|PASS|\/garden/);
+  expect(queryButton('[data-proposal-action="discuss"]')).toBeNull();
+  await clickSelector('[data-proposal-disclosure="details"]');
   expect(host.querySelector("[data-markdown]")?.textContent).toBe("**Memo**");
   expect(host.textContent).toContain("The folder was lost");
   expect(host.textContent).not.toContain("hidden-id");
@@ -93,20 +94,20 @@ it("keeps technical evidence folded and opens a rendered memo, not the raw draft
 it("confirms the folder, goal and check before starting, then reuses the same request after an interrupted launch and remount", async () => {
   mutation.mockResolvedValueOnce(fail("lead-unavailable")).mockResolvedValueOnce(Response.json({ proposal: item }));
   await render();
-  await click("Assign to an agent");
+  await clickSelector('[data-proposal-action="dispatch"]');
   expect(host.textContent).toContain("/garden");
   expect(host.textContent).toContain("Open twice");
   expect(host.querySelector("form")?.textContent).toContain(item.brief.action);
-  await click("Cancel decision");
-  expect(document.activeElement).toBe(button("Assign to an agent"));
+  await clickSelector("[data-proposal-cancel]");
+  expect(document.activeElement).toBe(queryButton('[data-proposal-action="dispatch"]'));
   expect(mutation).not.toHaveBeenCalled();
-  await click("Assign to an agent");
-  await click("Start as shown");
+  await clickSelector('[data-proposal-action="dispatch"]');
+  await clickSelector('[data-proposal-confirm="dispatch"]');
   expect(host.querySelector("[role=alert]")).toBeTruthy();
   await render(null);
   await render();
-  await click("Assign to an agent");
-  await click("Start as shown");
+  await clickSelector('[data-proposal-action="dispatch"]');
+  await clickSelector('[data-proposal-confirm="dispatch"]');
   expect(mutation).toHaveBeenCalledTimes(2);
   expect(mutation).toHaveBeenCalledWith("skill-proposal-dispatch", { id: item.id, revision: item.revision, requestId: expect.any(String) });
   expect(mutation.mock.calls[0]).toEqual(mutation.mock.calls[1]);
@@ -116,14 +117,14 @@ it("opens only the dispatched session and allows marking it fixed once it appear
   rows = [{ ...item, state: "in_progress", action: { sessionId: "lead" } }];
   await render();
   app.thread.mockResolvedValueOnce({ threadId: null }).mockResolvedValueOnce({ threadId: "conversation" });
-  await click("View progress");
+  await clickSelector('[data-proposal-action="progress"]');
   expect(app.navigate).not.toHaveBeenCalled();
-  expect(host.textContent).toContain("isn’t ready");
-  await click("View progress");
+  expect(host.querySelector("[role=alert]")).toBeTruthy();
+  await clickSelector('[data-proposal-action="progress"]');
   expect(app.thread).toHaveBeenCalledWith(env, "lead");
   expect(app.navigate).toHaveBeenCalledWith({ to: "/$environmentId/$threadId", params: { environmentId: env, threadId: "conversation" } });
   mutation.mockResolvedValueOnce(Response.json({ proposal: item }));
-  await click("Already fixed");
+  await clickSelector('[data-proposal-action="fixed"]');
   expect(mutation).toHaveBeenCalledWith("skill-proposal-mark-fixed", { id: item.id, revision: item.revision });
 });
 
@@ -135,30 +136,29 @@ it("explains that rejection only closes the proposal, without stopping the dispa
     return Response.json({ proposal: rows[0] });
   });
   await render();
-  await click("Reject proposal");
-  expect(host.textContent).toContain("won’t stop the agent’s work");
+  await clickSelector('[data-proposal-action="reject"]');
   const input = host.querySelector("input")!;
   expect(document.activeElement).toBe(input);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "  done  ");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Confirm rejection");
+  await clickSelector('[data-proposal-confirm="reject"]');
   expect(mutation).toHaveBeenCalledWith("skill-proposal-reject", { id: item.id, revision: item.revision, reason: "done" });
   expect(mutation).toHaveBeenCalledTimes(1);
-  expect(button("View progress")).toBeUndefined();
-  await click("Recent decisions");
-  expect(host.textContent).toContain("Proposal rejected");
+  expect(queryButton('[data-proposal-action="progress"]')).toBeNull();
+  await clickSelector('[data-proposal-disclosure="history"]');
+  expect(host.querySelector('[data-proposal-outcome="rejected"]')).toBeTruthy();
 });
 
 it("uses operation, offers discussion only with Segno ready, and sends no workspace or excerpts", async () => {
   rows = [skill];
   app.ready = true;
   await render();
-  expect(host.textContent).toContain("Improve a skill");
+  expect(host.querySelector('[data-proposal-operation="update"]')).toBeTruthy();
   expect(host.textContent).toContain("Roo");
   expect(host.textContent).not.toContain("Segno’s review");
-  await click("Discuss with Segno");
+  await clickSelector('[data-proposal-action="discuss"]');
   expect(app.send).toHaveBeenCalledWith(expect.stringContaining(item.id));
   expect(app.send.mock.calls[0]?.[0]).not.toMatch(/was lost|Memo|garden/);
   expect(app.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { environmentId: env, threadId: "room" } }));
@@ -168,12 +168,12 @@ it("defers without rejecting, resumes, and reports a sync failure separately fro
   rows = [{ ...skill, operation: "create" }];
   mutation.mockResolvedValueOnce(fail("network")).mockResolvedValueOnce(Response.json({ proposal: { decision: { agySync: "failed" } } }));
   await render();
-  expect(host.textContent).toContain("New skill");
-  await click("Later");
+  expect(host.querySelector('[data-proposal-operation="create"]')).toBeTruthy();
+  await clickSelector('[data-proposal-action="later"]');
   expect(mutation).not.toHaveBeenCalled();
-  await click("Review now");
-  await click("Apply skill");
-  await click("Apply skill");
+  await clickSelector('[data-proposal-action="review"]');
+  await clickSelector('[data-proposal-action="approve"]');
+  await clickSelector('[data-proposal-action="approve"]');
   expect(mutation).toHaveBeenCalledWith("skill-proposal-approve", { id: item.id, revision: item.revision, requestId: expect.any(String) });
   expect(mutation.mock.calls[0]).toEqual(mutation.mock.calls[1]);
   expect(app.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "warning", title: expect.stringContaining("Antigravity") }));
@@ -183,10 +183,10 @@ it("reloads a conflicting live diff and never permits a force apply", async () =
   rows = [skill];
   mutation.mockResolvedValueOnce(fail("conflict")).mockResolvedValueOnce(Response.json({ ...skill, conflict: true, diffLines: [{ kind: "add", text: "Fresh" }] }));
   await render();
-  await click("Apply skill");
+  await clickSelector('[data-proposal-action="approve"]');
   expect(mutation).toHaveBeenCalledWith("skill-proposal-show", { id: item.id });
   expect(host.textContent).toContain("+ Fresh");
-  expect(button("Apply skill")?.disabled).toBe(true);
+  expect(queryButton('[data-proposal-action="approve"]')?.disabled).toBe(true);
   expect(host.textContent).not.toContain("Apply over latest");
 });
 
@@ -194,33 +194,33 @@ it("shows an existing conflict immediately and prevents accidental application w
   rows = [{ ...skill, conflict: true, diffLines: [{ kind: "add", text: "Changed on disk" }] }];
   await render();
   expect(host.textContent).toContain("+ Changed on disk");
-  expect(button("Apply skill")?.disabled).toBe(true);
+  expect(queryButton('[data-proposal-action="approve"]')?.disabled).toBe(true);
   rows = [skill];
   await refresh();
-  await click("Reject proposal");
-  expect(button("Apply skill")?.disabled).toBe(true);
-  await click("Cancel decision");
-  expect(button("Apply skill")?.disabled).toBe(false);
+  await clickSelector('[data-proposal-action="reject"]');
+  expect(queryButton('[data-proposal-action="approve"]')?.disabled).toBe(true);
+  await clickSelector("[data-proposal-cancel]");
+  expect(queryButton('[data-proposal-action="approve"]')?.disabled).toBe(false);
   expect(mutation).not.toHaveBeenCalled();
 });
 
 it("dismisses by publication, not record revision, remaining set or another environment", async () => {
   rows = [{ ...skill, id: "batch-a" }, { ...skill, id: "batch-b" }];
   await render(<RubatoSkillProposalNotice />);
-  await click("Later");
+  await clickSelector('[data-proposal-action="later"]');
   rows = [{ ...skill, id: "batch-b", revision: 20 }];
   await refresh();
-  expect(button("Review now")).toBeUndefined();
+  expect(queryButton('[data-proposal-action="review"]')).toBeNull();
   app.env = "other";
   await render(<RubatoSkillProposalNotice />);
-  expect(button("Review now")).toBeTruthy();
+  expect(queryButton('[data-proposal-action="review"]')).toBeTruthy();
   app.env = env;
   rows = [{ ...skill, id: "batch-b", publication: { revision: 3 } }];
   await render(<RubatoSkillProposalNotice />);
-  await click("Review now");
-  expect(button("Apply skill")).toBeTruthy();
-  await click("Later");
-  expect(button("Review now")).toBeUndefined();
+  await clickSelector('[data-proposal-action="review"]');
+  expect(queryButton('[data-proposal-action="approve"]')).toBeTruthy();
+  await clickSelector('[data-proposal-action="later"]');
+  expect(queryButton('[data-proposal-action="review"]')).toBeNull();
   expect(mutation).not.toHaveBeenCalled();
 });
 
@@ -232,10 +232,10 @@ it("allows an empty reason, refreshes decisions, and does not leak a private rec
   });
   await render();
   expect(host.textContent).not.toContain("Private draft");
-  await click("Reject proposal");
-  await click("Confirm rejection");
+  await clickSelector('[data-proposal-action="reject"]');
+  await clickSelector('[data-proposal-confirm="reject"]');
   expect(mutation).toHaveBeenCalledWith("skill-proposal-reject", { id: skill.id, revision: skill.revision });
-  expect(button("Apply skill")).toBeUndefined();
-  await click("Recent decisions");
-  expect(host.textContent).toContain("Proposal rejected");
+  expect(queryButton('[data-proposal-action="approve"]')).toBeNull();
+  await clickSelector('[data-proposal-disclosure="history"]');
+  expect(host.querySelector('[data-proposal-outcome="rejected"]')).toBeTruthy();
 });

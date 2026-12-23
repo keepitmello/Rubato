@@ -54,7 +54,7 @@ const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly 
   other: { label: "Note" },
 };
 
-const WRITER_LABEL = { dream: "Dream", session: "Session", you: "You" } as const;
+const WRITER_LABEL = { dream: "Automatic", session: "Session", you: "You" } as const;
 
 /** Where a store is used, as line parts: the words translate, the folders stay as they are. */
 function where(store: MemoryStoreSummary, home: string | null): Array<string | { readonly keep: string; readonly lead: string }> {
@@ -86,7 +86,7 @@ export function ProjectsView({
   return (
     <MemorySection
       title="Projects"
-      aside={<span>{`${listed.length} places`}</span>}
+      aside={<span>{listed.length === 1 ? "1 project" : `${listed.length} projects`}</span>}
       footer="Each project keeps its own memory; only that project's lead reads it."
     >
       {listed.length === 0 ? <Quiet>A project's memory appears the first time an agent saves something in it.</Quiet> : null}
@@ -98,14 +98,14 @@ export function ProjectsView({
                 <span translate="no">{entry.store}</span>
               </RowTitle>
               <Muted className="truncate text-[13px] leading-[18px]">
-                <Dots parts={[`${entry.files} questions`, ...where(entry, home), entry.enabled ? null : "Dream off"]} />
+                <Dots parts={[entry.files === 1 ? "1 note" : `${entry.files} notes`, ...where(entry, home), entry.enabled ? null : "Auto-upkeep off"]} />
               </Muted>
             </ListRow>
           ))}
         </MemoryList>
       ) : null}
       {empty.length > 0 ? (
-        <MemoryFold title="Empty stores" count={empty.length}>
+        <MemoryFold title="Empty project memory" count={empty.length}>
           <MemoryList>
             {empty.map((entry) => (
               <ListRow key={entry.store} trailing="Nothing saved yet">
@@ -185,15 +185,15 @@ function StoreDetail({
   const runNow = async () => {
     try {
       await rubatoMemory.dream(environmentId, store.store);
-      toastManager.add({ type: "info", title: `Dream started for ${store.store}`, description: "This can take several minutes." });
+      toastManager.add({ type: "info", title: `Upkeep started for ${store.store}`, description: "This can take several minutes." });
       await data.reloadStores();
     } catch (cause) {
-      reportError("Could not start the dream", cause);
+      reportError("Could not start upkeep", cause);
     }
   };
   const removeStore = async () => {
     const ok = await confirmAction(
-      `Delete the memory of "${store.store}"? It is archived to ~/.rubato/backups first. If an agent saves memory in this project again, a new empty one is created.`,
+      `Delete memory for "${store.store}"? A backup is saved first. New notes will start fresh.`,
       true,
     );
     if (!ok) return;
@@ -212,14 +212,14 @@ function StoreDetail({
       <BackLink label="Projects" onClick={() => onTarget(null)} />
       <DetailHero
         title={<span translate="no">{store.store}</span>}
-        line={<Dots parts={[`${store.files} questions`, ...where(store, home), store.lastChangeAt ? `Updated ${ago(store.lastChangeAt)}` : null]} />}
-        note="One file is one question's current answer. They show as questions here, not folders."
+        line={<Dots parts={[store.files === 1 ? "1 note" : `${store.files} notes`, ...where(store, home), store.lastChangeAt ? `Updated ${ago(store.lastChangeAt)}` : null]} />}
+        note="Each entry holds the current answer for one topic."
         actions={
           <DetailActions
             actions={[
               { label: "Ask in chat", icon: MessageSquareIcon, onClick: () => void ask() },
               {
-                label: store.running ? "Dreaming" : "Dream now",
+                label: store.running ? "Running" : "Run now",
                 icon: PlayIcon,
                 busy: store.running !== null,
                 disabled: store.running !== null,
@@ -233,7 +233,7 @@ function StoreDetail({
       <div className="space-y-3">
         <div className="px-4">
           <RubatoFilterBar<QuestionFilter>
-            ariaLabel="Show questions"
+            ariaLabel="Filter notes"
             options={[
               { value: "all", label: `All ${files?.length ?? ""}`.trim() },
               { value: "decision", label: `Decisions ${counts.decision}` },
@@ -253,8 +253,8 @@ function StoreDetail({
         {files ? (
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:gap-0">
             <div className="min-w-0 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-9rem)] lg:overflow-y-auto lg:pe-3">
-              {shown.length === 0 ? <Quiet>No question matches.</Quiet> : null}
-              <MemoryList label={`${shown.length} questions`}>
+              {shown.length === 0 ? <Quiet>No matching notes.</Quiet> : null}
+              <MemoryList label={shown.length === 1 ? "1 note" : `${shown.length} notes`}>
                 {shown.map((entry) => {
                   const kind = KIND_TAG[entry.kind ?? "other"];
                   return (
@@ -298,9 +298,9 @@ function StoreDetail({
       </div>
 
       <MemoryCard title="This memory">
-        <MemoryRow actions={<Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(enabled)} />}>
-          <span>Daily dream</span>
-          <Muted>Once a day it reads the new sessions and tidies this memory.</Muted>
+        <MemoryRow actions={<Switch aria-label={`Daily upkeep for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(enabled)} />}>
+          <span>Daily upkeep</span>
+          <Muted>Runs daily on new chats to organize this memory.</Muted>
         </MemoryRow>
         {!store.shared && <MemoryRow
           actions={
@@ -338,7 +338,7 @@ function QuestionDetail({
   const [editing, setEditing] = useState(false);
   const [editable, setEditable] = useState<boolean | null>(null);
   const remove = async () => {
-    const ok = await confirmAction(`Delete ${entry.path} from ${store.store}? The deletion is committed, so the history keeps the old version.`, true);
+    const ok = await confirmAction(`Delete "${entry.path}" from ${store.store}? You can restore it from history.`, true);
     if (!ok) return;
     try {
       await rubatoMemory.deleteFile(data.environmentId, store.store, entry.path, entry.revision);
@@ -422,7 +422,7 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
     <section className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3 px-4">
         <h3 className="text-[13px] font-semibold text-foreground">How this answer changed</h3>
-        {commits ? <span className="text-xs text-muted-foreground tabular-nums">{`${commits.length} changes`}</span> : null}
+        {commits ? <span className="text-xs text-muted-foreground tabular-nums">{commits.length === 1 ? "1 change" : `${commits.length} changes`}</span> : null}
       </div>
       {error ? <Quiet error>{error}</Quiet> : null}
       {commits === null && !error ? <Loading /> : null}
@@ -433,7 +433,7 @@ function FileHistory({ data, store, path }: { data: MemoryPageData; store: strin
               key={commit.sha}
               data-commit={commit.sha}
               icon={commit.adopted ? DownloadIcon : CHANGE_ICON[commit.change]}
-              verb={commit.adopted ? "Took in an edit a session made outside the memory tools" : CHANGE_VERB[commit.change]}
+              verb={commit.adopted ? "Imported a direct file edit" : CHANGE_VERB[commit.change]}
               target={commit.adopted ? undefined : commit.text ? <span translate="no">{commit.text}</span> : <span className="text-muted-foreground">Saved without a reason</span>}
               second={<Dots parts={[WRITER_LABEL[commit.writer], commit.from ? { lead: "from", keep: commit.from } : null]} />}
               trailing={ago(commit.at)}

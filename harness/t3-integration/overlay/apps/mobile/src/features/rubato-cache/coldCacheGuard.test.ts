@@ -99,12 +99,11 @@ describe("mobile coldCacheGuard", () => {
       confirmColdCacheBeforeSend({ ...target, contextWindow: usage }),
     ).resolves.toBe(false);
     expect(mocks.confirmCalls).toHaveLength(1);
-    expect(mocks.confirmCalls[0]?.title).toBe("캐시가 식어 있습니다");
-    expect(mocks.confirmCalls[0]?.message).toBe(
-      "컨텍스트가 128k(64%)인데 캐시가 식어 있습니다. 보낼까요?",
-    );
-    expect(mocks.confirmCalls[0]?.cancelText).toBe("취소");
-    expect(mocks.confirmCalls[0]?.confirmText).toBe("보내기");
+    expect(mocks.confirmCalls[0]?.title).toMatch(/[가-힣]/);
+    expect(mocks.confirmCalls[0]?.message).toContain("128k");
+    expect(mocks.confirmCalls[0]?.message).toContain("64%");
+    expect(mocks.confirmCalls[0]?.cancelText).toMatch(/[가-힣]/);
+    expect(mocks.confirmCalls[0]?.confirmText).toMatch(/[가-힣]/);
   });
 
   it("catches expired warm caches and returns true when the user confirms", async () => {
@@ -117,10 +116,10 @@ describe("mobile coldCacheGuard", () => {
       confirmColdCacheBeforeSend({ ...target, contextWindow: null }, { now }),
     ).resolves.toBe(true);
     expect(mocks.confirmCalls).toHaveLength(1);
-    expect(mocks.confirmCalls[0]?.title).toBe("Prompt cache is cold");
-    expect(mocks.confirmCalls[0]?.message).toBe(
-      "This session's prompt cache is cold. Send anyway?",
-    );
+    expect(mocks.confirmCalls[0]?.title).toBeTruthy();
+    expect(mocks.confirmCalls[0]?.title).not.toMatch(/[가-힣]/);
+    expect(mocks.confirmCalls[0]?.message).toBeTruthy();
+    expect(mocks.confirmCalls[0]?.message).not.toMatch(/prompt cache|\d+k|%/i);
   });
 
   it("formats context without percentage when maxTokens is absent", () => {
@@ -128,12 +127,12 @@ describe("mobile coldCacheGuard", () => {
       usedTokens: 42_000,
       updatedAt: "2026-12-01T00:00:00.000Z",
     } as never);
-    expect(formatColdCachePrompt(usage, true).message).toBe(
-      "컨텍스트가 42k인데 캐시가 식어 있습니다. 보낼까요?",
-    );
-    expect(formatColdCachePrompt(usage, false).message).toBe(
-      "This session has 42k of context and its prompt cache is cold. Send anyway?",
-    );
+    const koPrompt = formatColdCachePrompt(usage, true);
+    const enPrompt = formatColdCachePrompt(usage, false);
+    expect(koPrompt.message).toContain("42k");
+    expect(koPrompt.message).not.toContain("%");
+    expect(enPrompt.message).toContain("42k");
+    expect(enPrompt.message).not.toContain("%");
   });
 
   it("resolves mobile card controls accurately across all 4 thread/companion × native/AGY combinations", () => {

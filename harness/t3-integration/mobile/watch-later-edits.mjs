@@ -18,7 +18,7 @@ export const mobileWatchLaterEdits = {
           list when they need you. While this is on, active threads are ordered by time and cannot
           be moved.
         </T>
-`, `        {ko ? "응답이 필요한 스레드를 위로 올려요. 끄면 직접 순서를 바꿀 수 있어요."
+`, `        {ko ? "응답이 필요한 스레드를 위로 올립니다. 자동 정렬을 끄면 직접 순서를 바꿀 수 있습니다."
           : "Bring threads that need you to the top. Turn off to reorder active threads manually."}
 `, 'replace'],
   ],

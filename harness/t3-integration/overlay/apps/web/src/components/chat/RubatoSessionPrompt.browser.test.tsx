@@ -34,25 +34,26 @@ afterEach(() => {
 describe("the model picker's bottom row", () => {
   it("lists Rubato's own and the registered files that still exist, and chooses one", async () => {
     await using screen = await render(<RubatoSessionPromptFooter environmentId={ENV} draftKey="draft-menu" instanceId="rubato" />);
-    await expect.element(screen.getByText("Rubato 기본")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: /시스템 프롬프트/ }));
+    const trigger = screen.container.querySelector("[data-session-prompt-trigger]")!;
+    expect(trigger).not.toBeNull();
+    await userEvent.click(trigger);
 
-    await expect.element(page.getByRole("menuitemradio", { name: /Rubato 기본/ })).toBeVisible();
+    expect(document.querySelector('[data-session-prompt-option="default"]')).not.toBeNull();
     await expect.element(page.getByRole("menuitemradio", { name: /비망록-v1.3/ })).toBeVisible();
     expect(page.getByRole("menuitemradio", { name: /사라진 것/ }).elements()).toHaveLength(0);
-    await expect.element(page.getByRole("menuitem", { name: /관리/ })).toBeVisible();
+    expect(document.querySelector('[data-session-prompt-action="manage"]')).not.toBeNull();
     // A browser page cannot say where a picked file lives, so it offers no registering.
-    expect(page.getByRole("menuitem", { name: /파일에서 등록/ }).elements()).toHaveLength(0);
+    expect(document.querySelector('[data-session-prompt-action="register-file"]')).toBeNull();
 
     await userEvent.click(page.getByRole("menuitemradio", { name: /헬레나/ }));
-    await expect.element(screen.getByRole("button", { name: "시스템 프롬프트: 헬레나" })).toBeVisible();
+    expect(trigger.textContent).toContain("헬레나");
     expect(sessionPromptChoice("draft-menu")).toMatchObject({ kind: "file", id: HELENA.id });
   });
 
   it("offers registering a file in the desktop app", async () => {
     vi.stubGlobal("desktopBridge", { getPathForFile: () => "/Users/me/new.md" });
     await using screen = await render(<RubatoSessionPromptFooter environmentId={ENV} draftKey="draft-desktop" instanceId="rubato" />);
-    await userEvent.click(screen.getByRole("button", { name: /시스템 프롬프트/ }));
-    await expect.element(page.getByRole("menuitem", { name: /파일에서 등록/ })).toBeVisible();
+    await userEvent.click(screen.container.querySelector("[data-session-prompt-trigger]")!);
+    expect(document.querySelector('[data-session-prompt-action="register-file"]')).not.toBeNull();
   });
 });

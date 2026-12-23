@@ -483,13 +483,13 @@ export function spanDuration(ms: number, locale: string | undefined): string {
  * (user ffaeed47).
  */
 export const WAKE_LABELS: Readonly<Record<string, string>> = {
-  heartbeat: "Heartbeat",
+  heartbeat: "Check-in",
   greeting: "Greeting",
   // A fresh session, one after compaction, or the same one after the engine restarted.
   wake: "Started again",
   recall: "Recalling",
   sleep: "Going to sleep",
-  inbox: "Work room",
+  inbox: "Tasks",
   "persona-review": "Persona review",
   schedule: "Scheduled task",
   call: "Voice call",

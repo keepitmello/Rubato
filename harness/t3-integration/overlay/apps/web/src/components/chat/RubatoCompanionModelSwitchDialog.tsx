@@ -95,19 +95,19 @@ export function RubatoCompanionModelSwitchHost() {
         <AlertDialogHeader>
           <AlertDialogTitle>Switch companion model</AlertDialogTitle>
           <AlertDialogDescription>
-            Start a fresh context window or continue the current conversation? Existing messages stay visible in the app.
+            Start fresh or continue this conversation? Past messages stay visible.
           </AlertDialogDescription>
           <p className="text-amber-600 text-xs dark:text-amber-400">
-            Continuing the conversation may miss the prompt cache and consume significantly more usage.
+            Continuing may use significantly more quota.
           </p>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-          <Button variant="outline" onClick={() => settleCompanionModelSwitch("continue")}>
+          <Button variant="outline" data-model-switch-action="continue" onClick={() => settleCompanionModelSwitch("continue")}>
             Continue conversation
           </Button>
-          <Button variant="default" onClick={() => settleCompanionModelSwitch("fresh")}>
-            Open in fresh context
+          <Button variant="default" data-model-switch-action="fresh" onClick={() => settleCompanionModelSwitch("fresh")}>
+            Start fresh
           </Button>
         </AlertDialogFooter>
       </AlertDialogPopup>

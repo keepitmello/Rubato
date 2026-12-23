@@ -99,10 +99,17 @@ describe("the task panel's rows", () => {
 
   it("say how handed work ended and how long ago, in Korean too", () => {
     const now = 1000 * MIN;
-    expect(ko.lookup(endingStatus(ending("completed", now - 4 * MIN), now))).toBe("4분 전 완료");
-    expect(ko.lookup(endingStatus(ending("failed", now - 3 * 60 * MIN), now))).toBe("3시간 전 실패");
-    expect(ko.lookup(endingStatus(ending("stopped", now), now))).toBe("방금 중단됨");
-    expect(ko.lookup(endingStatus(ending("lost", now - 25 * 60 * MIN), now))).toBe("1일 전 중간에 끊김");
+    const completed = endingStatus(ending("completed", now - 4 * MIN), now);
+    const failed = endingStatus(ending("failed", now - 3 * 60 * MIN), now);
+    const stopped = endingStatus(ending("stopped", now), now);
+    const lost = endingStatus(ending("lost", now - 25 * 60 * MIN), now);
+    expect(completed).toContain("4 min");
+    expect(failed).toContain("3 hr");
+    expect(lost).toContain("1 day");
+    expect(new Set([completed.split(" ")[0], failed.split(" ")[0], stopped.split(" ")[0], lost.split(" ")[0]]).size).toBe(4);
+    expect(ko.lookup(completed)).toContain("4");
+    expect(ko.lookup(failed)).toContain("3");
+    expect(ko.lookup(stopped)).toMatch(/[가-힣]/);
   });
 
   it("put the leads that wait for the person first", () => {

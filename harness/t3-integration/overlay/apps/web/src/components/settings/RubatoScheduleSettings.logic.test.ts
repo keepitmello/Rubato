@@ -234,7 +234,7 @@ describe("message tasks", () => {
     expect(formFromTask(task, now)).toMatchObject({ destination: "companion", conversation: "", cwd: "" });
     expect(formFromTask({ ...task, sendTo: "01a154ba-8c2a" }, now)).toMatchObject({ destination: "conversation", conversation: "01a154ba-8c2a" });
     expect(targetLabel("companion")).toBe(COPY.segno);
-    expect(targetLabel("01a154ba-8c2a-74f0")).toBe("Conversation 01a154ba");
+    expect(targetLabel("01a154ba-8c2a-74f0")).toContain("01a154ba");
   });
 
   it("names why a message did not arrive and opens the conversation it reached", () => {
@@ -262,12 +262,10 @@ describe("run history", () => {
   });
 
   it("says only what the scheduler observed about a skip", () => {
-    expect(reasonLabel(run({ status: "skipped", reason: "sleep" }))).toBe("Mac was asleep");
-    expect(reasonLabel(run({ status: "skipped", reason: "not-running" }))).toBe(
-      "Didn’t run (Mac off or scheduler not running)",
-    );
-    expect(reasonLabel(run({ status: "skipped", reason: "overlap" }))).toBe("Previous run was still going");
-    expect(reasonLabel(run({ status: "failed", reason: "interrupted" }))).toBe("Interrupted");
+    expect(reasonLabel(run({ status: "skipped", reason: "sleep" }))).toBe(COPY.reasons.sleep);
+    expect(reasonLabel(run({ status: "skipped", reason: "not-running" }))).toBe(COPY.reasons["not-running"]);
+    expect(reasonLabel(run({ status: "skipped", reason: "overlap" }))).toBe(COPY.reasons.overlap);
+    expect(reasonLabel(run({ status: "failed", reason: "interrupted" }))).toBe(COPY.reasons.interrupted);
     expect(reasonLabel(run({ status: "failed", reason: "brand-new-code" }))).toBe("brand-new-code");
     expect(reasonLabel(run({ status: "success" }))).toBeNull();
   });
@@ -280,9 +278,9 @@ describe("run history", () => {
       scheduledFor: new Date(2026, 8, 29, 1, 0).toISOString(),
       lastScheduledFor: new Date(2026, 8, 29, 7, 0).toISOString(),
     });
-    expect(statusLabel(folded)).toBe("Skipped ×4");
-    expect(runTimeLabel(folded, now)).toBe("Today 1:00 AM–7:00 AM");
-    expect(statusLabel(run({ status: "skipped", skipCount: 1 }))).toBe("Skipped");
+    expect(statusLabel(folded)).toBe(`${COPY.status.skipped} ×4`);
+    expect(runTimeLabel(folded, now)).toContain("1:00 AM–7:00 AM");
+    expect(statusLabel(run({ status: "skipped", skipCount: 1 }))).toBe(COPY.status.skipped);
   });
 
   it("times a manual run by its start and a scheduled one by its slot", () => {
@@ -305,7 +303,6 @@ describe("run history", () => {
 
 describe("minute intervals and pre-run conditions", () => {
   it("handles 5/10/15/30 minute presets without cron expressions", () => {
-    expect(COPY.kinds.interval).toBe("Repeat");
     const preset = intervalFromPreset("m:15");
     expect(preset).toEqual({ everyMinutes: 15, everyHours: 1 });
     const form = filled({ kind: "interval", ...preset!, windowOn: true, windowStart: "09:00", windowEnd: "18:00" });
@@ -568,8 +565,8 @@ describe("two-tier classification, grouping, filtering and inactive split", () =
       { title: "Rubato", subtitle: "~/Github-repos/rubato-lab/rubato", count: 1 },
     ]);
     expect(grouped.companion.map((g) => ({ title: g.title, subtitle: g.subtitle, count: g.tasks.length }))).toEqual([
-      { title: "세뇨", subtitle: COPY_KO.companionConversation, count: 1 },
-      { title: "컴패니언 roo", subtitle: COPY_KO.companionConversation, count: 1 },
+      { title: COPY_KO.segno, subtitle: COPY_KO.companionConversation, count: 1 },
+      { title: COPY_KO.companionNamed("roo"), subtitle: COPY_KO.companionConversation, count: 1 },
     ]);
 
     const flat = partitionAndGroup(allTasks, { groupMode: "list", home, lang: "ko" });
@@ -605,11 +602,11 @@ describe("Korean and English localization with zero mixed copy", () => {
     expect(formatNextRunLocalized(tomorrow1am, now, "ko")).toBe("내일 오전 1:00");
     expect(formatNextRunLocalized(tomorrow1am, now, "en")).toBe("Tomorrow at 1:00 AM");
     expect(whenLabel(dec1At8pm, now, "ko")).toBe("12월 1일(화) 오후 8:00");
-    expect(statusLabel(run({ status: "success" }), "ko")).toBe("성공");
-    expect(statusLabel(run({ status: "skipped", skipCount: 3 }), "ko")).toBe("건너뜀 ×3");
-    expect(reasonLabel(run({ status: "skipped", reason: "condition-unmet" }), "ko")).toBe("조건 미충족");
-    expect(targetLabel("companion", "ko")).toBe("세뇨");
-    expect(targetLabel("companion:roo", "ko")).toBe("컴패니언 roo");
+    expect(statusLabel(run({ status: "success" }), "ko")).toBe(COPY_KO.status.success);
+    expect(statusLabel(run({ status: "skipped", skipCount: 3 }), "ko")).toBe(`${COPY_KO.status.skipped} ×3`);
+    expect(reasonLabel(run({ status: "skipped", reason: "condition-unmet" }), "ko")).toBe(COPY_KO.reasons["condition-unmet"]);
+    expect(targetLabel("companion", "ko")).toBe(COPY_KO.segno);
+    expect(targetLabel("companion:roo", "ko")).toBe(COPY_KO.companionNamed("roo"));
     expect(durationLabel(run({ startedAt: new Date(2026, 8, 29, 9, 0, 0).toISOString(), finishedAt: new Date(2026, 8, 29, 9, 2, 13).toISOString() }), 0, "ko")).toBe("2분 13초");
 
     const doneOnce = makeTask({
@@ -618,8 +615,8 @@ describe("Korean and English localization with zero mixed copy", () => {
       nextRunAt: null,
       lastRun: run({ status: "success", scheduledFor: dec1At8pm }),
     });
-    expect(taskNextLabel(doneOnce, now, "ko")).toEqual({ text: "완료", tone: "muted" });
-    expect(taskNextLabel(makeTask({ enabled: false, nextRunAt: null }), now, "ko")).toEqual({ text: "꺼짐", tone: "muted" });
+    expect(taskNextLabel(doneOnce, now, "ko")).toEqual({ text: COPY_KO.done, tone: "muted" });
+    expect(taskNextLabel(makeTask({ enabled: false, nextRunAt: null }), now, "ko")).toEqual({ text: COPY_KO.off, tone: "muted" });
     expect(taskNextLabel(makeTask({ enabled: true, nextRunAt: tomorrow1am }), now, "ko")).toEqual({
       text: "내일 오전 1:00",
       tone: "active",
@@ -627,11 +624,11 @@ describe("Korean and English localization with zero mixed copy", () => {
 
     // Dimmed inactive task uses neutral muted tone instead of loud green success tone.
     expect(lastRunCompactLabel(doneOnce.lastRun, now, "ko", true)).toEqual({
-      text: "성공 · 12월 1일(화) 오후 8:00",
+      text: `${COPY_KO.status.success} · 12월 1일(화) 오후 8:00`,
       tone: "muted",
     });
     expect(lastRunCompactLabel(doneOnce.lastRun, now, "ko", false)).toEqual({
-      text: "성공 · 12월 1일(화) 오후 8:00",
+      text: `${COPY_KO.status.success} · 12월 1일(화) 오후 8:00`,
       tone: "success",
     });
 
@@ -650,7 +647,7 @@ describe("Korean and English localization with zero mixed copy", () => {
         now,
         "ko",
       ),
-    ).toEqual({ label: "확인 오늘 오전 10:00 · 조건 미충족 ×3", tone: "muted" });
+    ).toEqual({ label: `${COPY_KO.conditionChecked} 오늘 오전 10:00 · ${COPY_KO.conditionUnmet} ×3`, tone: "muted" });
     expect(runTimeLabel(run({ scheduledFor: dec1At8pm }), now, "ko")).toBe("12월 1일(화) 오후 8:00");
   });
 });

@@ -23,6 +23,8 @@ import {
   segnoTypingLines,
   spanCounts,
   spanDuration,
+  OTHER_WAKE,
+  WAKE_LABELS,
   wakeCounts,
   type SegnoChatMessageInput,
 } from "./rubatoSegnoRoom";
@@ -140,7 +142,6 @@ describe("Segno's chat room", () => {
         const [line] = segnoTypingLines(segnoLive({ work: running ? "other" : null, steps: [{ kind: "other", act, label: "x", running, at: 1 }] }));
         expect(exact[`${line!.verb} <0/>`]).toMatch(/^<0\/> /);
       }
-    expect(exact["Thinking it over"]).toBe("생각하는 중");
   });
 
   it("starts the person's turn at their latest message", () => {
@@ -278,16 +279,14 @@ describe("the work between bubbles (user f8828a9f)", () => {
   });
 
   it("names each kind of wake by its own name; only a heartbeat is called one (user ffaeed47)", () => {
-    expect(wakeCounts({ wakes: 4, wakeKinds: { inbox: 1, heartbeat: 2, call: 1 } })).toEqual([
-      { label: "Work room", count: 1 },
-      { label: "Heartbeat", count: 2 },
-      { label: "Voice call", count: 1 },
-    ]);
+    const mixed = wakeCounts({ wakes: 4, wakeKinds: { inbox: 1, heartbeat: 2, call: 1 } });
+    expect(mixed.map((entry) => entry.count)).toEqual([1, 2, 1]);
+    expect(new Set(mixed.map((entry) => entry.label)).size).toBe(3);
     expect(wakeCounts({ wakes: 2, wakeKinds: { wake: 1, someday: 1 } })).toEqual([
-      { label: "Started again", count: 1 },
-      { label: "Other", count: 1 },
+      { label: WAKE_LABELS.wake, count: 1 },
+      { label: OTHER_WAKE, count: 1 },
     ]);
-    expect(wakeCounts({ wakes: 1 })).toEqual([{ label: "Other", count: 1 }]);
+    expect(wakeCounts({ wakes: 1 })).toEqual([{ label: OTHER_WAKE, count: 1 }]);
     expect(wakeCounts({ wakes: 0, wakeKinds: {} })).toEqual([]);
   });
 

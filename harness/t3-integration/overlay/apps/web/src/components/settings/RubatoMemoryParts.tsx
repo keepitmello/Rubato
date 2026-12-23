@@ -339,6 +339,7 @@ export function SummaryCard({
   onClick,
   className,
   children,
+  ...rest
 }: {
   label: ReactNode;
   tone: SummaryTone;
@@ -351,7 +352,7 @@ export function SummaryCard({
   onClick?: () => void;
   className?: string;
   children?: ReactNode;
-}) {
+} & Record<`data-${string}`, string | undefined>) {
   const body = (
     <>
       <span className={cn("flex items-center gap-0.5 text-xs leading-4 font-semibold", TONE_TEXT[tone])}>
@@ -368,11 +369,11 @@ export function SummaryCard({
   );
   const classes = cn("flex min-w-0 flex-col items-stretch p-4 text-left", className);
   return onClick ? (
-    <button type="button" data-rubato-summary-card="" className={cn(classes, "cursor-pointer")} onClick={onClick}>
+    <button {...rest} type="button" data-rubato-summary-card="" className={cn(classes, "cursor-pointer")} onClick={onClick}>
       {body}
     </button>
   ) : (
-    <div data-rubato-summary-card="" className={classes}>
+    <div {...rest} data-rubato-summary-card="" className={classes}>
       {body}
     </div>
   );
@@ -545,7 +546,8 @@ export function monthDay(date: string): string {
 }
 
 export function reportError(title: string, error: unknown) {
-  toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
+  console.error(title, error);
+  toastManager.add({ type: "error", title, description: "Check your connection and try again." });
 }
 
 export async function confirmAction(message: string, destructive = false): Promise<boolean> {

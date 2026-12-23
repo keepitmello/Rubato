@@ -234,7 +234,7 @@ export type RubatoSignal = "attention" | "failed" | "done" | "working";
 
 /** The words and dot colors for a signal, matching the sidebar rows' status hues. */
 export const RUBATO_SIGNAL_LABEL: Record<RubatoSignal, string> = {
-  attention: "Needs you",
+  attention: "Needs review",
   failed: "Failed",
   done: "Done",
   working: "Working",

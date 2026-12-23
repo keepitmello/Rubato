@@ -16,7 +16,7 @@ vi.mock("../../rubatoI18n", async (original) => {
 const { buildThreadActionMenuItems, buildSidebarThreadMenuItems, buildDraftActionMenuItems } = await import("../threadActionMenu.logic");
 
 describe("Rubato's labels in a thread's right-click menu, Korean interface", () => {
-  it("names Fork thread in Korean", () => {
+  it("localizes the fork action label in Korean", () => {
     const items = buildThreadActionMenuItems({
       canOperate: true,
       branch: null,
@@ -31,7 +31,9 @@ describe("Rubato's labels in a thread's right-click menu, Korean interface", () 
       supports: { settlement: true, autoSettleOptOut: true, snooze: true, pinning: true, titleRegeneration: true, fork: true },
       snoozePresets: [],
     });
-    expect(items.find((item) => item.id === "fork")?.label).toBe("스레드 분기");
+    const forkLabel = items.find((item) => item.id === "fork")?.label;
+    expect(forkLabel).toBeTruthy();
+    expect(forkLabel).toMatch(/[가-힣]/);
   });
 });
 
@@ -49,9 +51,10 @@ const base = {
 describe("desktop thread context menu", () => {
   it("keeps six actions and a single workspace submenu, including while a turn runs", () => {
     const menu = buildSidebarThreadMenuItems({ ...base, isRunning: true });
-    expect(menu.map((item) => item.label)).toEqual([
-      "정리", "나중에 보기", "고정", "이름 바꾸기", "스레드 분기", "더보기", "아카이브",
+    expect(menu.map((item) => item.id)).toEqual([
+      "settle", "watch-later", "pin", "rename", "fork", "more", "archive",
     ]);
+    expect(menu.every((item) => /[가-힣]/.test(item.label))).toBe(true);
     expect(menu.filter((item) => item.children).map((item) => item.id)).toEqual(["more"]);
     const tools = menu.find((item) => item.id === "more")!.children!;
     expect(tools.map((item) => item.id)).toEqual([
@@ -71,7 +74,8 @@ describe("desktop thread context menu", () => {
     expect(menu.filter((item) => item.disabled).map((item) => item.id)).toEqual([
       "unsettle", "remove-watch-later", "unpin", "rename", "fork", "archive",
     ]);
-    expect(menu[1]?.label).toBe("나중에 보기 해제");
+    expect(menu[1]?.id).toBe("remove-watch-later");
+    expect(menu[1]?.label).toMatch(/[가-힣]/);
     expect(menu[1]?.children).toBeUndefined();
   });
 

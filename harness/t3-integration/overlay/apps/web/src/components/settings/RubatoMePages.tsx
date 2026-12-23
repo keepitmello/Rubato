@@ -46,7 +46,7 @@ function ConnectedPages({ environmentId, shared, refresh, version, lines }: Page
   if (!groups.length && !missing && !error) return null;
   const reload = async () => { await Promise.all([load(), refresh()]); };
   return (
-    <MemorySection title="What each companion remembers separately" footer="These memories stay with that companion unless you share them with other agents.">
+    <MemorySection title="Private companion notes" footer="These memories stay with that companion unless you share them with other agents.">
       {error ? (
         <Quiet error>
           <span>Could not load private memories</span>
@@ -73,11 +73,11 @@ function PrivateGroup({ title, id, pages, children, ...props }: MeCompanion & Pr
   const [expanded, setExpanded] = useState(false);
   return (
     <ListRow>
-      <button type="button" className="flex min-h-6 w-full items-center gap-2 rounded-[var(--rb-radius-control)] text-left hover:bg-accent" aria-expanded={expanded}
+      <button type="button" data-me-companion={id} className="flex min-h-6 w-full items-center gap-2 rounded-[var(--rb-radius-control)] text-left hover:bg-accent" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>
         <span className="min-w-0 flex-1 truncate font-medium" translate="no">{id === "segno" && title === "Segno" ? uiText(title) : title}</span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          <span>Memory pages</span> · {pages.length}
+          <span>Notes</span> · {pages.length}
         </span>
         <ChevronRightIcon aria-hidden className={`size-3.5 shrink-0 text-muted-foreground ${expanded ? "rotate-90" : ""}`} />
       </button>
@@ -133,7 +133,7 @@ function PrivatePage({ page, companionId, environmentId, shared, refresh }: Prop
   const ambiguous = selection.trim() && page.text.indexOf(selection) !== page.text.lastIndexOf(selection);
   return (
     <div role="listitem" className="min-w-0 space-y-2 py-2 ps-4">
-      <button type="button" ref={headingRef} className="flex w-full items-center gap-2 rounded-[var(--rb-radius-control)] text-left hover:bg-accent" disabled={saving} aria-expanded={mode !== "closed"}
+      <button type="button" ref={headingRef} data-me-page={page.path} className="flex w-full items-center gap-2 rounded-[var(--rb-radius-control)] text-left hover:bg-accent" disabled={saving} aria-expanded={mode !== "closed"}
         onClick={() => { setSelection(""); setFailed(false); setMode(mode === "closed" ? "read" : "closed"); }}>
         <span className="min-w-0 flex-1">
           <span className="block truncate" translate={page.description || /^# /m.test(page.text) ? "no" : undefined}>{title}</span>
@@ -182,23 +182,23 @@ function PrivatePage({ page, companionId, environmentId, shared, refresh }: Prop
                 : "All agents will see these words. A link will replace them on this private page."}</Muted>
             </>
           ) : null}
-          {mode === "forget" ? <p className="text-[13px]">Forget this entire private page? Shared memories will stay.</p> : null}
+          {mode === "forget" ? <p className="text-[13px]">Delete this private note? Shared memories will stay.</p> : null}
           <div className="flex flex-wrap gap-1.5">
             {mode === "read" ? (
               <>
-                <Button size="xs" variant="outline" onClick={() => { setSelection(""); setMode("edit"); }}>Edit</Button>
-                <Button size="xs" variant="outline" disabled={!selection.trim() || !!ambiguous || selection.length > 16000}
+                <Button size="xs" variant="outline" data-me-action="edit" onClick={() => { setSelection(""); setMode("edit"); }}>Edit</Button>
+                <Button size="xs" variant="outline" data-me-action="share" disabled={!selection.trim() || !!ambiguous || selection.length > 16000}
                   onClick={() => { setSharedPath(""); setMode("share"); }}>Share selection</Button>
-                <Button size="xs" variant="ghost" onClick={() => { setSelection(""); setMode("forget"); }}>Forget</Button>
+                <Button size="xs" variant="ghost" data-me-action="forget" onClick={() => { setSelection(""); setMode("forget"); }}>Forget</Button>
               </>
             ) : (
               <>
-                <Button size="xs" variant={mode === "forget" ? "destructive" : "default"} disabled={saving || (mode === "edit" && (!draft.trim() || draft === page.text)) || (!!sharedPath && mode === "share" && !target)}
+                <Button size="xs" variant={mode === "forget" ? "destructive" : "default"} data-me-action="confirm" disabled={saving || (mode === "edit" && (!draft.trim() || draft === page.text)) || (!!sharedPath && mode === "share" && !target)}
                   onClick={() => void save()}>
                   {saving ? <Spinner className="size-3" /> : null}
-                  {mode === "forget" ? "Forget page" : mode === "share" ? target ? "Replace with link" : "Also tell all agents" : "Save"}
+                  {mode === "forget" ? "Delete note" : mode === "share" ? target ? "Link to shared note" : "Share with all agents" : "Save"}
                 </Button>
-                <Button ref={confirmRef} size="xs" variant="ghost" disabled={saving} onClick={() => {
+                <Button ref={confirmRef} size="xs" variant="ghost" data-me-action="cancel" disabled={saving} onClick={() => {
                   setDraft(page.text); setSelection(""); setMode("read"); setFailed(false); headingRef.current?.focus();
                 }}>Cancel</Button>
               </>

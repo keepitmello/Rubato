@@ -1,6 +1,7 @@
 import { msg, T, useMessages } from "gt-react";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 
 import { render } from "../test/render";
 import { RubatoCallCard } from "./components/chat/RubatoCallCard";
@@ -48,12 +49,16 @@ it("shows T3's text in Rubato's wording and Rubato's own text in Korean, and bac
     </I18nProvider>,
   );
 
-  // T3's own Korean would be "프로젝트 추가"; Rubato's dictionary says "프로젝트 추가하기".
-  await expect.element(screen.getByTestId("message")).toHaveTextContent("프로젝트 추가하기");
-  await expect.element(screen.getByTestId("jsx")).toHaveTextContent("프로젝트 추가하기");
+  const exact = dictionary.exact as Record<string, string>;
+  const expectedAdd = exact["Add a project"]!;
+  const expectedCalled = exact["You called"]!;
+  const expectedVoiceCall = exact["Voice call"]!;
+  expect(expectedAdd).toMatch(/[가-힣]/);
+  await expect.element(screen.getByTestId("message")).toHaveTextContent(expectedAdd);
+  await expect.element(screen.getByTestId("jsx")).toHaveTextContent(expectedAdd);
   // RubatoCallCard writes "You called" and "Voice call" as English literals.
-  await expect.element(page.getByText("내가 건 통화", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("통화", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(expectedCalled, { exact: true })).toBeVisible();
+  await expect.element(page.getByText(expectedVoiceCall, { exact: true })).toBeVisible();
 
   await switchTo("en");
   await expect.element(screen.getByTestId("message")).toHaveTextContent("Add a project");

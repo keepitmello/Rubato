@@ -42,40 +42,63 @@ describe("an ICU source as the page shows it", () => {
 
 describe("Rubato's wording over T3's Korean catalog", () => {
   const merged = withRubatoWording(korean as Catalog, english as Catalog, rubato);
+  const fixtureDictionary: UiDictionary = {
+    exact: {
+      "Add a project": "프로젝트 추가하기",
+      "Switch to 'All commits' to write a comment.": "댓글을 작성하려면 '모든 커밋'으로 전환하세요.",
+    },
+    templates: [
+      ['Remove project "{0}"?', '"{0}" 프로젝트를 제거할까요?'],
+      ["Publishing repository to {0}...", "{0}에 repo 게시 중..."],
+      ["{0} providers updated", "프로바이더 {0}개 업데이트 완료"],
+    ],
+  };
 
-  it("replaces T3's Korean where Rubato's dictionary words the same English differently", () => {
-    const add = hashOf("Add a project");
-    expect((korean as Catalog)[add]).toBe("프로젝트 추가");
-    expect(merged[add]).toBe(rubato.exact["Add a project"]);
+  it("replaces upstream Korean where Rubato's dictionary words the same English differently", () => {
+    const out = withRubatoWording({ h1: "프로젝트 추가" }, { h1: "Add a project" }, fixtureDictionary);
+    expect(out.h1).toBe("프로젝트 추가하기");
   });
 
   it("fills a template with the source's own value names", () => {
-    const hash = hashOf(['Remove project "', ["label"], '"?']);
-    expect(merged[hash]).toEqual(['"', ["label"], '" 프로젝트를 제거할까요?']);
+    const out = withRubatoWording(
+      { h1: ["프로젝트 ", ["label"], " 제거"] },
+      { h1: ['Remove project "', ["label"], '"?'] },
+      fixtureDictionary,
+    );
+    expect(out.h1).toEqual(['"', ["label"], '" 프로젝트를 제거할까요?']);
   });
 
   it("keeps literal apostrophes in compiled catalogs and doubles them in legacy ICU catalogs", () => {
-    const hash = hashOf("A comment is anchored to the whole change, so switch to All commits to write one.");
-    expect(merged[hash]).toContain("'모든 커밋'");
+    const compiled = withRubatoWording(
+      { h1: ["기존 번역"] },
+      { h1: "Switch to 'All commits' to write a comment." },
+      fixtureDictionary,
+    );
+    expect(compiled.h1).toContain("'모든 커밋'");
     const legacy = withRubatoWording(
-      { legacy: "댓글은 전체 변경 사항에 연결되므로 작성하려면 모든 커밋으로 전환하세요." },
-      { legacy: "A comment is anchored to the whole change, so switch to All commits to write one." },
-      rubato,
+      { legacy: "기존 번역" },
+      { legacy: "Switch to 'All commits' to write a comment." },
+      fixtureDictionary,
     );
     expect(legacy.legacy).toContain("''모든 커밋''");
   });
 
   it("rewrites a <T> entry around its values", () => {
-    const hash = hashOf(["Publishing repository to ", { i: 1, v: "v" }, "..."]);
-    expect(merged[hash]).toEqual([{ i: 1, v: "v" }, "에 repo 게시 중..."]);
+    const out = withRubatoWording(
+      { h1: [{ i: 1, v: "v" }, "에 저장소 게시 중..."] },
+      { h1: ["Publishing repository to ", { i: 1, v: "v" }, "..."] },
+      fixtureDictionary,
+    );
+    expect(out.h1).toEqual([{ i: 1, v: "v" }, "에 repo 게시 중..."]);
   });
 
   it("puts Rubato's wording on a plural message", () => {
-    const hash = hashOf([
-      ["count", "plural", { one: [["count"], " providers updated"], other: [["count"], " providers updated"] }],
-    ]);
-    expect((korean as Catalog)[hash]).toEqual([["count", "plural", { other: ["제공자 ", ["count"], "개 업데이트됨"] }]]);
-    expect(merged[hash]).toEqual(["프로바이더 ", ["count"], "개 업데이트됨"]);
+    const out = withRubatoWording(
+      { h1: [["count", "plural", { other: ["제공자 ", ["count"], "개 업데이트됨"] }]] },
+      { h1: [["count", "plural", { one: [["count"], " providers updated"], other: [["count"], " providers updated"] }]] },
+      fixtureDictionary,
+    );
+    expect(out.h1).toEqual(["프로바이더 ", ["count"], "개 업데이트 완료"]);
   });
 
   it("keeps T3's Korean where Rubato has no entry", () => {

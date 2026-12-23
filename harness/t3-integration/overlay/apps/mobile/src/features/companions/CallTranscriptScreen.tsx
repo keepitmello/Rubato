@@ -50,7 +50,8 @@ function CallTranscript({ companionId, callId, environmentId }: CompanionCallPar
       try {
         found = await callApi.call(environmentId as EnvironmentId, companionId, callId, signal);
       } catch (error) {
-        if (!signal.aborted) setFailed(error instanceof Error ? error.message : String(error));
+        console.warn("[CallTranscriptScreen] load failed:", error);
+        if (!signal.aborted) setFailed(copy.earlierFailed);
         return;
       }
       if (signal.aborted) return;

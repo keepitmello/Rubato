@@ -68,7 +68,8 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
       setModelPage(null);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
-      Alert.alert(copy.modelFailed, error instanceof Error ? error.message : String(error));
+      console.warn("[CompanionProfileScreen] selectModel failed:", error);
+      Alert.alert(copy.modelFailed, copy.retryHint);
     }
     picking.current = false;
     setSwitching(false);
@@ -111,7 +112,10 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
   };
   const run = (pick: () => Promise<PickResult>) =>
     void pick().then(crop, (error: unknown) =>
-      Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error)),
+      {
+        console.warn("[CompanionProfileScreen] pick picture failed:", error);
+        Alert.alert(copy.pictureFailed, copy.retryHint);
+      },
     );
   const options: Array<{ readonly label: string; readonly onPress: () => void }> = [
     ...(hasCompanionMascot(companionId) ? [{
@@ -120,7 +124,8 @@ export function CompanionProfileScreen(_props: StaticScreenProps<CompanionProfil
         try {
           setCompanionMascot(companionId, !showMascot);
         } catch (error) {
-          Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error));
+          console.warn("[CompanionProfileScreen] setCompanionMascot failed:", error);
+          Alert.alert(copy.pictureFailed, copy.retryHint);
         }
       },
     }] : []),

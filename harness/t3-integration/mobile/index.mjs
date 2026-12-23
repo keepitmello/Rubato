@@ -51,6 +51,7 @@ import { mobileDefaultModelEdits, mobileDefaultModelOverlays } from './default-m
 import { mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays } from './markdown-preview-edits.mjs';
 
 import { mobileWatchLaterEdits, mobileWatchLaterOverlays } from './watch-later-edits.mjs';
+import { mobileTimelineI18nEdits, mobileTimelineI18nOverlays } from './timeline-i18n-edits.mjs';
 
 const tables = [
   [shellEdits, shellOverlays],
@@ -79,6 +80,7 @@ const tables = [
   [mobileDefaultModelEdits, mobileDefaultModelOverlays],
   [mobileMarkdownPreviewEdits, mobileMarkdownPreviewOverlays],
   [mobileWatchLaterEdits, mobileWatchLaterOverlays],
+  [mobileTimelineI18nEdits, mobileTimelineI18nOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);

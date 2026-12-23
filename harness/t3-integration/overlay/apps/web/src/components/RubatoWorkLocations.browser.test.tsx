@@ -10,7 +10,7 @@ import { ProjectPresenceIcon } from "./RubatoProjectPresence";
 import { useWorkActivity } from "../lib/rubatoWorkLocation";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
 import { applyThemePalette } from "../themePalette";
-import { setUiLanguage } from "../rubatoI18n";
+import { setUiLanguage, uiText } from "../rubatoI18n";
 
 const fixtures = vi.hoisted(() => ({
   projects: [
@@ -132,17 +132,19 @@ it("lets the user dismiss an unlinked Git conflict in Korean without ever pairin
     await reconcileWorkLocations(deps);
     await using screen = await render(<RubatoWorkLocationsHost />, { router: false });
     await act(() => openWorkLocations(local));
-    await expect.element(page.getByRole("alert")).toHaveTextContent("두 폴더의 Git 브랜치나 커밋이 다릅니다. 같은 버전으로 맞춘 뒤 다시 시도하세요.");
-    await page.getByRole("button", { name: "자동 동기화 중지" }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(page.getByRole("alert").element().textContent ?? "").toMatch(/[가-힣]/);
+    await page.getByRole("button", { name: uiText("Pause automatic sync") }).click();
     await expect.poll(() => fixtures.settings?.rubatoPausedWorkSync).toHaveLength(1);
     await reconcileWorkLocations(deps);
     expect(transfer).toHaveBeenCalledTimes(1);
     expect(fixtures.post).not.toHaveBeenCalled();
     await act(() => openWorkLocations(local));
-    await expect.element(page.getByRole("button", { name: "동기화 다시 시작" })).toBeEnabled();
+    const resumeLabel = uiText("Resume sync");
+    await expect.element(page.getByRole("button", { name: resumeLabel })).toBeEnabled();
     fixtures.post.mockRejectedValueOnce(new Error("Project file conflict: src/read me.ts"));
-    await page.getByRole("button", { name: "동기화 다시 시작" }).click();
-    await expect.element(page.getByRole("alert")).toHaveTextContent("두 기기의 변경 사항이 충돌합니다. 파일을 확인하세요: src/read me.ts");
+    await page.getByRole("button", { name: resumeLabel }).click();
+    await expect.poll(() => page.getByRole("alert").element().textContent ?? "").toContain("src/read me.ts");
     expect(fixtures.settings.rubatoWorkLocations).toHaveLength(0);
     expect(fixtures.settings.rubatoPausedWorkSync).toHaveLength(1);
   } finally {

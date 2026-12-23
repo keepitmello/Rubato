@@ -80,16 +80,24 @@ it("opens, settles and removes real work instead of showing historical launches 
     await act(async () => render());
     expect(host.querySelector("h1")?.textContent).toBe("Context");
     expect(host.textContent).toContain("6.2 sol high");
-    expect(host.textContent).not.toMatch(/historic|Starting/);
-    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Current task, Idle work"]')!.click());
+    expect(host.textContent).not.toContain("historic");
+    const rowButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) =>
+      button.getAttribute("aria-label")?.startsWith("Current task"),
+    );
+    expect(rowButton).toBeDefined();
+    act(() => rowButton!.click());
     expect(state.open).toHaveBeenCalledWith(row.id);
     act(() => host.querySelector<HTMLButtonElement>('button[data-menu="promote"]')!.click());
     expect(state.promote).toHaveBeenCalledWith(environmentId, "current", null);
-    act(() => Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Settle")!.click());
+    const settleButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => !button.hasAttribute("data-menu") && !button.getAttribute("aria-label")?.startsWith("Current task"),
+    );
+    expect(settleButton).toBeDefined();
+    act(() => settleButton!.click());
     expect(state.settle).toHaveBeenCalledWith(row);
     state.shells = [{ ...row, settledOverride: "settled" }];
     await act(async () => render());
-    expect(host.textContent).toContain("No work to pick up");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
     expect(host.textContent).not.toContain("Current task");
   } finally {
     act(() => root.unmount());

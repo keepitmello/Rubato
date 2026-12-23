@@ -10,6 +10,7 @@ import { usePreparedConnection } from "~/state/session";
 import { environmentServerConfigsAtom, serverEnvironment } from "~/state/server";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { cn } from "~/lib/utils";
+import { subscribeUiLanguage, uiLanguage, uiText } from "~/rubatoI18n";
 import {
   Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger,
 } from "../ui/menu";
@@ -135,13 +136,22 @@ export async function pickAndRegisterSessionPrompt(environmentId: EnvironmentId)
   if (!file) return null;
   const path = pathOfPickedFile(file);
   if (!path) {
-    toastManager.add({ type: "error", title: "프롬프트를 등록하지 못했어", description: "데스크톱 앱에서 파일을 골라 줘." });
+    toastManager.add({
+      type: "error",
+      title: uiText("Could not register the prompt"),
+      description: uiText("Choose a file in the desktop app."),
+    });
     return null;
   }
   try {
     return await registerRubatoSessionPrompt(environmentId, path);
   } catch (cause) {
-    toastManager.add({ type: "error", title: "프롬프트를 등록하지 못했어", description: cause instanceof Error ? cause.message : String(cause) });
+    console.error("[RubatoSessionPrompt] register failed:", cause);
+    toastManager.add({
+      type: "error",
+      title: uiText("Could not register the prompt"),
+      description: uiText("Could not read the selected file. Check the file and try again."),
+    });
     return null;
   }
 }
@@ -218,7 +228,7 @@ export function rubatoSessionPromptSlashItems(
     type: "slash-command" as const,
     command: `prompt:${entry.label}` as const,
     label: `/${entry.label}`,
-    description: "이 시스템 프롬프트로 새 대화 시작",
+    description: uiText("Start a new conversation with this system prompt"),
   }));
 }
 
@@ -250,6 +260,7 @@ export function RubatoSessionPromptChip(props: {
   /** Where focus goes once the chip is cleared: the composer input. */
   readonly onReturnFocus?: () => void;
 }) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const { environmentId, draftKey, instanceId, onReturnFocus } = props;
   const { rubato, choice } = useSessionPromptDraft(environmentId, draftKey, instanceId);
   // The library loads once the Mac's connection is up; a new draft can open before it is.
@@ -270,7 +281,8 @@ export function RubatoSessionPromptChip(props: {
         <span className="min-w-0 truncate">{choice.label}</span>
         <button
           type="button"
-          aria-label="Rubato 기본 프롬프트로 되돌리기"
+          data-session-prompt-action="reset"
+          aria-label={uiText("Reset to Rubato default prompt")}
           className="inline-grid size-4.5 place-items-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => { setSessionPromptChoice(draftKey, DEFAULT_CHOICE); onReturnFocus?.(); }}
         >
@@ -290,6 +302,7 @@ export function RubatoSessionPromptFooter(props: {
   readonly draftKey: string | null;
   readonly instanceId: string | null;
 }) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const { environmentId, draftKey, instanceId } = props;
   const { rubato, choice, library } = useSessionPromptDraft(environmentId, draftKey, instanceId);
   const menuProps = useComposerMenuProps();
@@ -297,7 +310,7 @@ export function RubatoSessionPromptFooter(props: {
   if (!rubato || draftKey === null) return null;
 
   const available = library.filter((entry) => !entry.missing);
-  const current = choice.kind === "default" ? "Rubato 기본" : choice.label;
+  const current = choice.kind === "default" ? uiText("Rubato default") : choice.label;
   const choose = (value: string) => {
     if (value === DEFAULT_VALUE) return setSessionPromptChoice(draftKey, DEFAULT_CHOICE);
     const entry = available.find((item) => item.id === value);
@@ -310,7 +323,7 @@ export function RubatoSessionPromptFooter(props: {
       className="flex items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-1.5 text-muted-foreground text-xs"
     >
       <SparklesIcon aria-hidden className="size-3.5 shrink-0" />
-      <span>시스템 프롬프트</span>
+      <span>{uiText("System prompt")}</span>
       <Menu
         onOpenChange={(open) => { if (open) void loadRubatoSessionPrompts(environmentId).catch(() => {}); }}
       >
@@ -318,7 +331,8 @@ export function RubatoSessionPromptFooter(props: {
           render={
             <button
               type="button"
-              aria-label={`시스템 프롬프트: ${current}`}
+              data-session-prompt-trigger=""
+              aria-label={uiText(`System prompt: ${current}`)}
               className={cn(
                 "ms-auto flex h-7 min-w-0 max-w-56 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground",
                 choice.kind !== "default" && "text-primary hover:text-primary",
@@ -331,14 +345,14 @@ export function RubatoSessionPromptFooter(props: {
         </MenuTrigger>
         <MenuPopup side="top" align="end" className="max-h-96 w-72 overflow-y-auto" {...menuProps}>
           <MenuRadioGroup value={choice.kind === "default" ? DEFAULT_VALUE : choice.id} onValueChange={(value) => choose(String(value))}>
-            <MenuRadioItem value={DEFAULT_VALUE} closeOnClick>
+            <MenuRadioItem value={DEFAULT_VALUE} data-session-prompt-option="default" closeOnClick>
               <span className="grid gap-0.5 py-0.5">
-                <span>Rubato 기본</span>
-                <span className="text-muted-foreground text-xs">레아 · 역할별 프롬프트</span>
+                <span>{uiText("Rubato default")}</span>
+                <span className="text-muted-foreground text-xs">{uiText("Lea · Role-based prompts")}</span>
               </span>
             </MenuRadioItem>
             {available.map((entry) => (
-              <MenuRadioItem key={entry.id} value={entry.id} closeOnClick>
+              <MenuRadioItem key={entry.id} value={entry.id} data-session-prompt-option={entry.id} closeOnClick>
                 <span className="grid min-w-0 gap-0.5 py-0.5">
                   <span className="truncate">{entry.label}</span>
                   <span className="truncate font-mono text-muted-foreground text-xs">{displayPath(entry.source)}</span>
@@ -349,16 +363,17 @@ export function RubatoSessionPromptFooter(props: {
           <MenuSeparator />
           {canRegisterSessionPromptFiles() ? (
             <MenuItem
+              data-session-prompt-action="register-file"
               onClick={() => {
                 void pickAndRegisterSessionPrompt(environmentId).then((entry) => {
                   if (entry) setSessionPromptChoice(draftKey, { kind: "file", ...entry });
                 });
               }}
             >
-              파일에서 등록…
+              {uiText("Add from file…")}
             </MenuItem>
           ) : null}
-          <MenuItem onClick={() => void navigate({ to: "/settings/prompts" })}>관리…</MenuItem>
+          <MenuItem data-session-prompt-action="manage" onClick={() => void navigate({ to: "/settings/prompts" })}>{uiText("Manage…")}</MenuItem>
         </MenuPopup>
       </Menu>
     </div>
@@ -369,11 +384,21 @@ const formatWhen = (iso: string | undefined) => {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (uiLanguage() === "ko") {
+    return `${date.getMonth() + 1}월 ${date.getDate()}일 ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 };
 
 /** The header badge of a thread whose Rubato session runs on its own prompt. Nothing otherwise. */
 export function RubatoSessionPromptBadge(props: { readonly environmentId: EnvironmentId; readonly threadId: string }) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const { environmentId, threadId } = props;
   const key = summaryKey(environmentId, threadId);
   const [summary, setSummary] = useState<SessionPromptSummary | null>(() => summaries.get(key) ?? null);
@@ -403,7 +428,7 @@ export function RubatoSessionPromptBadge(props: { readonly environmentId: Enviro
   }, [environmentId, threadId, key]);
 
   if (!summary) return null;
-  const label = summary.label ?? "바꾼 프롬프트";
+  const label = summary.label ?? uiText("Custom prompt");
   const when = formatWhen(summary.createdAt);
   return (
     <Tooltip>
@@ -420,14 +445,14 @@ export function RubatoSessionPromptBadge(props: { readonly environmentId: Enviro
       </TooltipTrigger>
       <TooltipPopup side="bottom" className="max-w-sm">
         <div className="grid gap-1 text-xs leading-5">
-          <span className="font-medium">이 대화는 {label} 프롬프트로 시작했어</span>
+          <span className="font-medium">{uiText(`Started with the ${label} prompt`)}</span>
           {summary.source || when ? (
             <span className="text-muted-foreground">
-              {[summary.source ? displayPath(summary.source) : null, when ? `${when} 내용 그대로` : null].filter(Boolean).join(" · ")}
+              {[summary.source ? displayPath(summary.source) : null, when ? uiText(`Snapshot from ${when}`) : null].filter(Boolean).join(" · ")}
             </span>
           ) : null}
           <span className="text-muted-foreground">
-            {summary.source ? "파일을 고쳐도 이 대화는 그대로야. " : ""}갈래 대화도 같은 프롬프트를 이어받아.
+            {summary.source ? `${uiText("Editing the file does not change this conversation.")} ` : ""}{uiText("Forked conversations keep the same prompt.")}
           </span>
         </div>
       </TooltipPopup>

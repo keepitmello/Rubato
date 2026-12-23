@@ -23,7 +23,7 @@ export interface RubatoTrayLabels {
 
 export const RUBATO_TRAY_LABELS: { readonly en: RubatoTrayLabels; readonly ko: RubatoTrayLabels } = {
   en: { stop: "Stop desktop control", unavailable: "Shortcut unavailable", tooltip: "Rubato", open: "Open Rubato", checkForUpdates: "Check for Updates…", quit: "Quit Rubato" },
-  ko: { stop: "컴퓨터 제어 중지", unavailable: "단축키 사용 불가", tooltip: "Rubato", open: "Rubato 열기", checkForUpdates: "업데이트 확인…", quit: "Rubato 종료" },
+  ko: { stop: "컴퓨터 제어 중지하기", unavailable: "단축키 사용 불가", tooltip: "Rubato", open: "Rubato 열기", checkForUpdates: "업데이트 확인하기…", quit: "Rubato 종료하기" },
 };
 
 /** The parts of a BrowserWindow residency touches. */

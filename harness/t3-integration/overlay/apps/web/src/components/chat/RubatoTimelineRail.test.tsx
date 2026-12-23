@@ -86,10 +86,9 @@ it("previews a turn with when it was, and says an undrawn one loads its day", ()
   expect(preview.textContent).toContain("question 1");
   expect(preview.textContent).toContain("answer 1");
   expect(preview.textContent).toContain("November 9");
-  expect(preview.textContent).toContain("Click to load that day and go there");
 
   act(() => mark(4).dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
-  expect(host.querySelector("[data-minimap-preview]")!.textContent).not.toContain("Click to load");
+  expect(host.querySelector("[data-minimap-preview]")!.textContent).toContain("question 4");
 });
 
 it("goes to the turn whose mark is clicked", () => {

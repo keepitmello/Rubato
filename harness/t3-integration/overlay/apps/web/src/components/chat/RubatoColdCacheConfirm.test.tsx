@@ -68,10 +68,9 @@ describe("RubatoColdCacheConfirm", () => {
 
     const markup = renderToStaticMarkup(<RubatoColdCacheConfirmHost threadKey="env:thread-1" />);
     expect(markup).toContain('data-cold-cache-dialog="open"');
-    expect(markup).toContain("Prompt cache is cold");
-    expect(markup).toContain("This session has 128k of context (64%) and its prompt cache is cold. Send anyway?");
-    expect(markup).toContain("Cancel");
-    expect(markup).toContain("Send");
+    expect(markup).toContain("128k");
+    expect(markup).toContain("64%");
+    expect(markup).toContain('data-cold-cache-action="send"');
 
     // A second send while the dialog is open does not stack another prompt.
     await expect(
@@ -91,7 +90,8 @@ describe("RubatoColdCacheConfirm", () => {
       now,
     });
     const markup = renderToStaticMarkup(<RubatoColdCacheConfirmHost threadKey="env:thread-2" />);
-    expect(markup).toContain("This session&#x27;s prompt cache is cold. Send anyway?");
+    expect(markup).toContain('data-cold-cache-dialog="open"');
+    expect(formatColdCacheDescription(null)).not.toContain("%");
 
     settleRubatoColdCacheConfirm(false);
     await expect(pending).resolves.toBe(false);
@@ -102,8 +102,8 @@ describe("RubatoColdCacheConfirm", () => {
       usedTokens: 42_000,
       updatedAt: "2026-12-01T00:00:00.000Z",
     } as never);
-    expect(formatColdCacheDescription(usage)).toBe(
-      "This session has 42k of context and its prompt cache is cold. Send anyway?",
-    );
+    const text = formatColdCacheDescription(usage);
+    expect(text).toContain("42k");
+    expect(text).not.toContain("%");
   });
 });

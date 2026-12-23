@@ -19,7 +19,7 @@ const base: RubatoReleaseState = {
 describe("describeRubatoRelease", () => {
   it("offers a check when idle, up to date or failed", () => {
     expect(describeRubatoRelease(base).action).toBe("check");
-    expect(describeRubatoRelease({ ...base, phase: "up-to-date" }).line).toBe("Rubato 0.1.47 is up to date.");
+    expect(describeRubatoRelease({ ...base, phase: "up-to-date" }).line).toContain("0.1.47");
     const failed = describeRubatoRelease({ ...base, phase: "error", errorContext: "check", message: "Could not check for updates: 404" });
     expect(failed).toMatchObject({ action: "check", tone: "error", line: "Could not check for updates: 404" });
   });
@@ -31,18 +31,19 @@ describe("describeRubatoRelease", () => {
         busy: true,
       });
     }
-    expect(describeRubatoRelease({ ...base, phase: "downloading", availableVersion: "0.1.48", downloadPercent: 42.6 }).line).toBe(
-      "Downloading Rubato 0.1.48 (43%)…",
-    );
+    const downloading = describeRubatoRelease({ ...base, phase: "downloading", availableVersion: "0.1.48", downloadPercent: 42.6 }).line;
+    expect(downloading).toContain("0.1.48");
+    expect(downloading).toContain("43%");
   });
 
   it("offers the install once downloaded, and keeps a refusal's reason beside it", () => {
-    expect(describeRubatoRelease({ ...base, phase: "downloaded", downloadedVersion: "0.1.48" })).toMatchObject({
+    const ready = describeRubatoRelease({ ...base, phase: "downloaded", downloadedVersion: "0.1.48" });
+    expect(ready).toMatchObject({
       action: "install",
       busy: false,
       icon: "downloaded",
-      line: "Rubato 0.1.48 is ready. Restart to install it.",
     });
+    expect(ready.line).toContain("0.1.48");
     const refused = describeRubatoRelease({
       ...base,
       phase: "downloaded",

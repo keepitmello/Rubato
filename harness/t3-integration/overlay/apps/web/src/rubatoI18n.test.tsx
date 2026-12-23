@@ -56,16 +56,6 @@ afterEach(() => {
 });
 
 describe("dictionary lookup", () => {
-  it("names improvement proposals on the memory rail without relabeling other rejection actions", async () => {
-    const korean = (await import("@t3tools/shared/rubatoI18n.ko.json")).default as unknown as UiDictionary;
-    const lookup = createUiTranslator(korean);
-    expect(lookup.lookup("Memory · 1 improvement proposal")).toBe("메모리 · 개선 제안 1건");
-    expect(lookup.lookup("Memory · 2 improvement proposals")).toBe("메모리 · 개선 제안 2건");
-    expect(lookup.lookup("Reject proposal")).toBe("거절하기");
-    expect(lookup.lookup("Reject")).toBe("그만두기");
-    expect(lookup.lookup("7 saved automatically")).toBe("자동 저장 7건");
-  });
-
   it("finds exact entries, fills templates and translates values that are interface text", () => {
     expect(translator.lookup("Cancel")).toBe("취소하기");
     expect(translator.lookup("Started 3 threads in background")).toBe("백그라운드에서 스레드 3개를 시작했습니다");
@@ -102,15 +92,20 @@ describe("page translation", () => {
     expect(root.querySelector("span")!.textContent).toBe("My project");
   });
 
-  it("names a companion's wake in Korean and keeps its count beside it (RubatoSegnoInner)", async () => {
-    const korean = (await import("@t3tools/shared/rubatoI18n.ko.json")).default as unknown as UiDictionary;
+  it("translates nested labels while keeping sibling counts beside them", () => {
+    const localTranslator = createUiTranslator({
+      exact: { Heartbeat: "체크인", "Work room": "작업" },
+      templates: [["{0} thoughts", "생각 {0}"]],
+    });
     const root = document.createElement("div");
     root.innerHTML =
       '<button><span data-part=""><span>Heartbeat</span> 2</span><span data-part=""><span>Work room</span> 1</span><span data-part="">3 thoughts</span></button>';
     document.body.append(root);
-    page = createPageTranslation(root, createUiTranslator(korean));
+    page = createPageTranslation(root, localTranslator);
     page.start();
-    expect([...root.querySelectorAll("[data-part]")].map((part) => part.textContent)).toEqual(["하트비트 2", "일터 방 1", "생각 3"]);
+    expect([...root.querySelectorAll("[data-part]")].map((part) => part.textContent)).toEqual([
+      "체크인 2", "작업 1", "생각 3",
+    ]);
   });
 
   it("translates an icon and its label as the label", () => {

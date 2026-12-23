@@ -205,7 +205,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
     transcript !== null
       ? { kind: "ready" }
       : failed
-        ? { kind: "unavailable", title: l("대화를 불러오지 못했어.", "Could not load the conversation."), detail: "" }
+        ? { kind: "unavailable", title: l("대화를 불러올 수 없습니다.", "Could not load the conversation."), detail: "" }
         : { kind: "loading" };
 
   // The composer belongs to a thread. The agent's is the lead's, under the agent's name and model,
@@ -240,7 +240,10 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const draftKey = `rubato-agent:${params.environmentId}:${params.taskId}`;
   const target = { threadId: params.threadId, cwd: params.cwd, taskId: params.taskId };
   const failAlert = (title: string, error: unknown) =>
-    Dialog.alert(title, error instanceof Error ? error.message : String(error));
+    {
+      console.warn("[AgentConversationScreen]", title, error);
+      Dialog.alert(title, l("연결을 확인하고 다시 시도하세요.", "Check your connection and try again."));
+    };
   const applyControl = (next: AgentControlState | undefined) => {
     if (!next) return;
     controlRevision.current++;
@@ -265,7 +268,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
         Dialog.alert(l("모델 변경 대기 중", "Model change pending"), sessionModelLabel(result.model, result.effort));
       }
     } catch (error) {
-      failAlert(l("모델을 변경하지 못했어", "Could not change model"), error);
+      failAlert(l("모델을 변경할 수 없습니다", "Could not change model"), error);
     } finally {
       setSwitching(false);
     }
@@ -277,7 +280,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       const result = await postRubato<{ control?: AgentControlState }>(environmentId, AGENTS_ROUTE, "send", { ...target, message });
       applyControl(result.control);
     } catch (error) {
-      failAlert(l("에이전트에게 보내지 못했어", "Could not send to the agent"), error);
+      failAlert(l("에이전트에게 보낼 수 없습니다", "Could not send to the agent"), error);
       return null;
     }
     setComposerDraftText(draftKey, "");
@@ -290,11 +293,11 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
         applyControl(result.control);
         setSent((count) => count + 1);
       },
-      (error: unknown) => failAlert(l("에이전트를 멈추지 못했어", "Could not stop the agent"), error),
+      (error: unknown) => failAlert(l("에이전트를 중지할 수 없습니다", "Could not stop the agent"), error),
     );
   };
   const textOnly = async () => {
-    Dialog.alert(l("글만 보낼 수 있어", "Text only"), l("에이전트에게는 글만 보낼 수 있어.", "An agent takes text messages only."));
+    Dialog.alert(l("텍스트만 보낼 수 있습니다", "Text only"), l("에이전트에게는 텍스트만 보낼 수 있습니다.", "An agent takes text messages only."));
   };
 
   const listRef = useRef<LegendListRef | null>(null);
@@ -389,7 +392,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
           }}
         >
           <Text className="text-[13px] leading-[17px] text-foreground-muted">
-            {l("이 에이전트를 시작한 대화가 종료돼 기록만 볼 수 있어.", "The conversation that started this agent has ended; read only.")}
+            {l("이 에이전트를 시작한 대화가 종료되어 읽기 전용입니다.", "The conversation that started this agent has ended; read only.")}
           </Text>
         </View>
       ) : bottom === "composer" && agentThread ? (

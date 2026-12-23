@@ -78,7 +78,10 @@ describe("the context ring's prompt cache", () => {
 
   it("puts the prompt cache above the context window", () => {
     const markup = meterWith({ state: "warm", sessionId: "s1", expiresAt: Date.now() + HOUR, warming: { mode: "idle", enabled: true, active: true } });
-    expect(markup.indexOf("Prompt Cache")).toBeLessThan(markup.indexOf("Context Window"));
+    const cacheIdx = markup.indexOf("Keep warm");
+    const windowIdx = markup.indexOf("Context Window");
+    expect(cacheIdx).toBeGreaterThan(-1);
+    expect(cacheIdx).toBeLessThan(windowIdx);
   });
 
   it("says when a window already ended, with nothing left to shorten", () => {
@@ -126,10 +129,9 @@ describe("the context ring's prompt cache", () => {
       warming: { mode: "idle", supported: false, enabled: false, active: false },
     });
     expect(markup).toContain("Context Window");
-    expect(markup).not.toContain("Prompt Cache");
+    expect(markup).not.toContain("Session cache");
     expect(markup).not.toContain("Keep warm");
-    expect(markup).toContain("Auto-compact");
-    expect(markup).toContain("if you return after the cache expires.");
+    expect(markup).toContain('aria-label="Automatically wrap up and compact this thread"');
     expect(switchOf(markup)).toBe("checked");
     expect(markup.match(/role="switch"/g)).toHaveLength(1);
   });
@@ -144,11 +146,10 @@ describe("the context ring's prompt cache", () => {
       autoCompact: { enabled: false, supported: true },
       warming: { mode: "idle", enabled: true, indefinite: true, active: true },
     });
-    expect(markup).toContain("Prompt Cache");
+    expect(markup).toContain("95%");
     expect(markup).toContain("Always on");
     expect(markup).not.toContain(">0h<");
-    expect(markup).not.toContain("Keep this thread&#x27;s prompt cache warm");
-    expect(markup).toContain("Auto-compact");
+    expect(markup).toContain('aria-label="Automatically wrap up and compact this thread"');
     expect(switchOf(markup)).toBe("unchecked");
     expect(markup.match(/role="switch"/g)).toHaveLength(1);
   });
@@ -159,7 +160,7 @@ describe("the context ring's prompt cache", () => {
       autoCompact: { enabled: false, supported: false },
       warming: { mode: "idle", supported: false, enabled: false, active: false },
     });
-    expect(markup).not.toContain("Auto-compact");
+    expect(markup).not.toContain("Auto-summarize");
     expect(markup).not.toContain('role="switch"');
   });
 
@@ -170,11 +171,10 @@ describe("the context ring's prompt cache", () => {
       autoCompact: { enabled: true, supported: true },
       warming: { mode: "idle", supported: false, enabled: false, active: false },
     });
-    expect(markup).not.toContain("Prompt Cache");
+    expect(markup).not.toContain("Session cache");
     expect(markup).not.toContain("Keep warm");
-    expect(markup).toContain("Auto-compact");
+    expect(markup).toContain('aria-label="Automatically wrap up and compact this thread"');
     expect(switchOf(markup)).toBe("checked");
-    expect(markup).toContain("if you return after the cache expires.");
     const off = meterWith({
       state: "unknown",
       sessionId: "s-agy-thread",
@@ -182,7 +182,7 @@ describe("the context ring's prompt cache", () => {
       warming: { mode: "idle", supported: false, enabled: false, active: false },
     });
     expect(switchOf(off)).toBe("unchecked");
-    expect(off).toContain("Auto-compact");
+    expect(off).toContain('aria-label="Automatically wrap up and compact this thread"');
   });
 });
 

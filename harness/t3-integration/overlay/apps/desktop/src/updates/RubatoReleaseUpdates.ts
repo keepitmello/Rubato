@@ -68,7 +68,7 @@ export interface RubatoReleaseRestartResult {
 }
 
 const DEFAULT_BLOCKED_REASON =
-  "Cannot restart Rubato right now because a companion call or active session is in progress.";
+  "Finish your call or running work before restarting Rubato.";
 
 let engineDrainedForUpdate = false;
 const hookedEventSources = new WeakSet<object>();
@@ -88,7 +88,7 @@ export function rubatoReleaseUpdater(): RubatoReleaseUpdater | null {
 
 /** Why T3's own updater stays off in a packaged Rubato (desktop-release-edits.mjs). */
 export const RUBATO_RELEASE_OWNS_UPDATES =
-  "Rubato installs its own updates (Settings > General > About, or the sidebar update button).";
+  "Rubato installs its own updates (Settings › About, or the sidebar update button).";
 
 export function isPackagedRubatoBuild(app?: Pick<Electron.App, "isPackaged">): boolean {
   return Boolean(app?.isPackaged);
@@ -404,7 +404,7 @@ export async function checkRubatoReleaseFromMenu(
         type: "info",
         title: "Update downloading",
         message: `Rubato ${state.availableVersion ?? ""} is downloading.`.replace("  ", " "),
-        detail: "Restart Rubato from the sidebar's update button or Settings > General once it is ready.",
+        detail: "Restart Rubato from the sidebar update button or Settings › About once it is ready.",
         buttons: ["OK"],
       });
       break;

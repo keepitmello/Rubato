@@ -28,7 +28,10 @@ function CallThinkingSection(props: { readonly companion: CompanionEntry; readon
   const choose = (effort: CallEffort) => {
     if (effort === companion.callEffort) return;
     saveCallEffort(companion, effort).catch((error: unknown) =>
-      Alert.alert(copy.saveFailed, error instanceof Error ? error.message : String(error)),
+      {
+        console.warn("[CompanionNamesSettingsScreen] saveCallEffort failed:", error);
+        Alert.alert(copy.saveFailed, copy.retryHint);
+      },
     );
   };
   return (

@@ -1,5 +1,6 @@
 import { type EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import korean from "@t3tools/shared/rubatoI18n.ko.json";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -119,7 +120,7 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
     applyThemePalette(theme, mode);
     await userEvent.hover(title);
     const actions = title.element().closest("[data-thread-item]")!;
-    for (const label of ["나중에 보기", "정리"]) {
+    for (const label of ["나중에 보기", korean.exact["Settle"]]) {
       await vi.waitFor(() => expect(actions.querySelector(`[aria-label="${label}"]`)).toBeTruthy());
     }
     if (import.meta.env.VITE_RUBATO_SCREENSHOTS) {
@@ -129,7 +130,7 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
     await userEvent.click(title, { button: "right" });
     await expect.element(page.getByRole("menuitem", { name: "나중에 보기" })).toBeVisible();
     expect(Array.from(document.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim()))
-      .toEqual(["정리", "나중에 보기", "고정", "이름 바꾸기", "스레드 분기", "더보기", "아카이브"]);
+      .toEqual([korean.exact["Settle"], "나중에 보기", "고정", "이름 바꾸기", korean.exact["Fork thread"], "더보기", "아카이브"]);
     if (import.meta.env.VITE_RUBATO_SCREENSHOTS) {
       await document.fonts.ready;
       await page.screenshot({ path: `rubato-${theme}-${mode}-menu.png` });
@@ -163,7 +164,7 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
       .querySelector("[data-rubato-thread-actions]")!;
     await vi.waitFor(() => expect(getComputedStyle(quick).opacity).toBe("1"));
     expect(Array.from(quick.querySelectorAll("button"), (button) => button.getAttribute("aria-label")))
-      .toEqual(["나중에 보기 해제", "정리"]);
+      .toEqual(["나중에 보기 해제", korean.exact["Settle"]]);
     if (import.meta.env.VITE_RUBATO_SCREENSHOTS) {
       await document.fonts.ready;
       await page.screenshot({ path: `rubato-expanded-${mode}.png` });

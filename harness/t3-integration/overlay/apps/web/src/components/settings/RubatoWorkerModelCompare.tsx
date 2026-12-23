@@ -573,9 +573,9 @@ export function RubatoWorkerModelCompare({
     <div className="overflow-hidden" data-rubato-model-compare="">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b-[0.5px] border-(--rb-hairline) px-4 py-2.5">
         <div className="min-w-0">
-          <div className="text-[12.5px] font-medium text-foreground">Model benchmarks (2026-12-15)</div>
+          <div className="text-[12.5px] font-medium text-foreground">Model benchmarks</div>
           <div className="text-[11px] text-muted-foreground">
-            AA Intelligence Index v5.0.2 at recommended High effort (GLM Max) and OSWorld 2.1.
+            AA Intelligence Index (recommended effort) and OSWorld 2.1.
           </div>
         </div>
         <ToggleGroup
@@ -587,10 +587,10 @@ export function RubatoWorkerModelCompare({
             if (picked === "intelligence" || picked === "osworld") setChartMetric(picked);
           }}
         >
-          <Toggle value="intelligence" className="px-2.5 text-[11px]">
+          <Toggle value="intelligence" data-benchmark-metric="intelligence" className="px-2.5 text-[11px]">
             Intelligence (AA)
           </Toggle>
-          <Toggle value="osworld" className="px-2.5 text-[11px]">
+          <Toggle value="osworld" data-benchmark-metric="osworld" className="px-2.5 text-[11px]">
             OSWorld
           </Toggle>
         </ToggleGroup>
@@ -601,8 +601,8 @@ export function RubatoWorkerModelCompare({
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
             <span>
               {chartMetric === "intelligence"
-                ? "Value map: cheaper to the left, stronger higher up (circle size = speed)"
-                : "Value map: cheaper to the left, more accurate higher up (circle size = speed)"}
+                ? "Cost vs. quality · larger circle = faster"
+                : "Cost vs. accuracy · larger circle = faster"}
             </span>
             <div className="flex flex-wrap items-center gap-3" translate="no">
               {activeLegend.map((entry) => (
@@ -762,9 +762,7 @@ export function RubatoWorkerModelCompare({
                       </div>
                     </div>
                   ) : (
-                    <span className="text-[11px] text-muted-foreground">
-                      {bench.releaseTag ? `— (${bench.releaseTag})` : "—"}
-                    </span>
+                    <span className="text-[11px] text-muted-foreground">—</span>
                   )}
                 </td>
                 <td className="w-32 px-3 py-2 tabular-nums">

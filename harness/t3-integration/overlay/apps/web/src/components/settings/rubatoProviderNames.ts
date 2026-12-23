@@ -7,7 +7,7 @@ export const ANTIGRAVITY_ACP_NAV_ID = "antigravity-acp";
 export const DISPLAY_NAME: Record<string, string> = {
   anthropic: "Claude",
   "openai-codex": "Codex",
-  [ANTIGRAVITY_ACP_NAV_ID]: "Antigravity ACP",
+  [ANTIGRAVITY_ACP_NAV_ID]: "Antigravity",
   xai: "Grok",
   cursor: "Cursor",
   "b-ai": "b.ai",

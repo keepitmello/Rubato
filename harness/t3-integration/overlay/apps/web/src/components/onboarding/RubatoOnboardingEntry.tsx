@@ -151,17 +151,22 @@ export function RubatoOnboardingEntry({
       <div translate="no" className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-4 py-3">
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <h2 className="text-[13px] font-semibold text-foreground">
-            {ko ? "대화 한 번으로 준비하기" : "Set up in one conversation"}
+            {ko ? "대화 한 번으로 설정" : "Set up in one conversation"}
           </h2>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {ko ? "컴퓨터를 설정하고, 전에 쓰던 프로젝트와 스킬 중 가져올 것만 추려서 보여 드려요."
+            {ko ? "컴퓨터를 설정하고, 전에 쓰던 프로젝트와 스킬 중 가져올 항목만 추려서 보여 드립니다."
               : "Your agent sets up this computer and suggests which projects, skills and settings to bring over."}
           </p>
           {failed ? <p role="alert" className="text-xs text-destructive">
-            {ko ? "대화를 열지 못했어요. 모델 연결을 확인하고 다시 시도해 주세요." : "Couldn’t open the conversation. Check your model connection and try again."}
+            {ko ? "대화를 열 수 없습니다. 모델 연결을 확인하고 다시 시도하세요." : "Couldn’t open the conversation. Check your model connection and try again."}
           </p> : null}
         </div>
-        <Button size="sm" disabled={pending} onClick={() => void open()}>
+        <Button
+          size="sm"
+          data-onboarding-action={pending ? "opening" : !ready ? "connect" : existing || launched.current ? "resume" : "start"}
+          disabled={pending}
+          onClick={() => void open()}
+        >
           {pending ? <Spinner className="size-3.5" /> : null}
           {pending ? ko ? "대화 여는 중…" : "Opening…"
             : !ready ? ko ? "계정 연결하기" : "Connect a provider"

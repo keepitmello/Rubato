@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import { useEffect, useState } from "react";
 
 import { APP_VERSION } from "../../branding";
+import { uiText } from "../../rubatoI18n";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { rubatoApp, useRubatoUpdateCheck, type RubatoRestartStatus, type RubatoVersion } from "../../state/rubatoApp";
 import { describeRubatoRelease, runRubatoReleaseAction, useRubatoRelease } from "../../state/rubatoRelease";
@@ -26,7 +27,9 @@ function ago(iso: string | null): string {
 }
 
 function reportError(title: string, error: unknown) {
-  toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
+  console.error("[RubatoAboutSection]", title, error);
+  const description = typeof error === "string" && error.trim() ? error : uiText("Please try again.");
+  toastManager.add({ type: "error", title, description });
 }
 
 /** The desktop updater's live phase; null outside the desktop app. */
@@ -183,6 +186,7 @@ export function RubatoAboutSection() {
   const [packagedRestarting, setPackagedRestarting] = useState(false);
   const [packagedPending, setPackagedPending] = useState<"check" | "install" | null>(null);
   const [showChanges, setShowChanges] = useState(false);
+  const [showDevDetails, setShowDevDetails] = useState(false);
 
   useEffect(() => {
     if (environmentId === null) return;
@@ -191,7 +195,10 @@ export function RubatoAboutSection() {
         setVersion(next);
         setVersionError(null);
       },
-      (error: unknown) => setVersionError(error instanceof Error ? error.message : String(error)),
+      (error: unknown) => {
+        console.error("[RubatoAboutSection] version check failed:", error);
+        setVersionError(uiText("Could not check the installed version."));
+      },
     );
   }, [environmentId]);
 
@@ -238,7 +245,7 @@ export function RubatoAboutSection() {
               <code className="text-[11px] font-medium text-muted-foreground">v{packagedRelease.version}</code>
             </span>
           }
-          description="Packaged desktop release with bundled Rubato engine."
+          description="Desktop app"
         />
         <SettingsRow
           title="Updates"
@@ -267,7 +274,7 @@ export function RubatoAboutSection() {
         />
         <SettingsRow
           title="Restart"
-          description={restartError ? <span className="text-destructive">{restartError}</span> : "Restart Rubato and its bundled engine."}
+          description={restartError ? <span className="text-destructive">{restartError}</span> : "Restart Rubato and its background service."}
           control={
             <Button size="sm" variant="outline" disabled={packagedRestarting || installing} onClick={() => void handlePackagedRestart()}>
               {packagedRestarting ? <Spinner className="size-3.5" /> : null}
@@ -334,7 +341,7 @@ export function RubatoAboutSection() {
     : checking && !check
       ? "Checking for updates…"
       : check?.available
-        ? `${check.commits} new ${check.commits === 1 ? "change" : "changes"} on rubato/base.`
+        ? `${check.commits} new ${check.commits === 1 ? "update" : "updates"} available.`
         : check
           ? "Up to date."
           : "";
@@ -358,15 +365,30 @@ export function RubatoAboutSection() {
                 .join(" · ")
             : "Reading the version…")
         }
-        status={
-          version ? (
-            <span className="text-xs text-muted-foreground">
-              Engine: Pi {version.pi ?? "?"} · App: T3 {APP_VERSION}
-              {version.t3 ? ` (${version.t3})` : ""}
-            </span>
-          ) : null
-        }
-      />
+      >
+        {version ? (
+          <div className="mt-2 space-y-1">
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => setShowDevDetails((value) => !value)}
+            >
+              {showDevDetails ? "Hide developer details" : "Developer details"}
+            </button>
+            {showDevDetails ? (
+              <div className="space-y-1 text-xs text-muted-foreground">
+                <p translate="no">
+                  Engine: Pi {version.pi ?? "?"} · App: T3 {APP_VERSION}
+                  {version.t3 ? ` (${version.t3})` : ""}
+                </p>
+                <p>
+                  Source build: restarting rebuilds from this computer&apos;s checkout without downloading updates.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </SettingsRow>
       <SettingsRow
         title="Updates"
         description={updateJob ? jobDescription(updateJob) : updating ? "Updating in the background…" : updateStatus}
@@ -429,7 +451,7 @@ export function RubatoAboutSection() {
           ) : restartJob ? (
             jobDescription(restartJob)
           ) : (
-            "Rebuild from this Mac's checkout and restart the engine, the remote hub and the app. Use it after changing Rubato's code; it does not download anything."
+            "Restart Rubato and its background service."
           )
         }
         control={

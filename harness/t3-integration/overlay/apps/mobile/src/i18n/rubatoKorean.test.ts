@@ -31,8 +31,16 @@ const hasMrSelect = (value: unknown): boolean => {
 
 describe("the phone's Korean catalog", () => {
   it("uses Rubato's word for a term the user chose", () => {
-    expect(merged[hashOf("Side chat")]).toBe(rubato.exact["Side chat"]);
-    expect(merged[hashOf("Side chat")]).not.toBe((korean as Catalog)[hashOf("Side chat")]);
+    const overridden = Object.entries(english).find(
+      ([hash, source]) =>
+        typeof source === "string" &&
+        rubato.exact[source] !== undefined &&
+        rubato.exact[source] !== (korean as Catalog)[hash],
+    );
+    expect(overridden).toBeDefined();
+    const [hash, source] = overridden!;
+    expect(merged[hash]).toBe(rubato.exact[source as string]);
+    expect(merged[hash]).not.toBe((korean as Catalog)[hash]);
   });
 
   it("takes every plain phrase the dictionary has from the dictionary", () => {
@@ -60,8 +68,8 @@ describe("the phone's Korean catalog", () => {
       expect(JSON.stringify(merged[hash])).not.toContain("풀 리퀘스트");
       expect(count(merged[hash], "병합 요청")).toBe(count((korean as Catalog)[hash], "병합 요청"));
     }
-    expect(
-      merged[hashOf(["Open ", ["term", "select", { cr: "change request", mr: "merge request", other: "pull request" }]])],
-    ).toEqual([["term", "select", { cr: "변경 요청", mr: "병합 요청", other: "PR" }], " 열기"]);
+    const openMrHash = hashOf(["Open ", ["term", "select", { cr: "change request", mr: "merge request", other: "pull request" }]]);
+    expect(JSON.stringify(merged[openMrHash])).toContain('"other":"PR"');
+    expect(JSON.stringify(merged[openMrHash])).toContain('"mr":"병합 요청"');
   });
 });

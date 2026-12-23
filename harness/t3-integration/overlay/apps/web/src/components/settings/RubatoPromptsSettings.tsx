@@ -35,18 +35,19 @@ function textStats(text: string, ko: boolean): string {
 }
 
 function reportError(title: string, error: unknown) {
+  console.error("[RubatoPromptsSettings]", title, error);
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : String(error),
+    description: uiLanguage() === "ko" ? "잠시 후 다시 시도하세요." : "Try again in a moment.",
   });
 }
 
 export function RubatoPromptsSettingsPanel() {
   const ko = useKo();
   const appliesAt = ko
-    ? "새 대화에 바로 적용돼요. 진행 중인 대화는 새 컨텍스트 창을 열거나 대화를 압축한 뒤 반영돼요."
-    : "Applies to new chats now. Open chats update at the next context window or compaction.";
+    ? "새 대화에 바로 적용됩니다. 진행 중인 대화는 새 대화로 이어가거나 요약한 뒤 반영됩니다."
+    : "Applies to new chats now. Open chats update at the next new conversation or summary.";
   const environmentId = useReadyEnvironmentId();
   const [data, setData] = useState<RubatoPromptsState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,7 +73,12 @@ export function RubatoPromptsSettingsPanel() {
       setLeadDraft(next.lead.text);
     } catch (error) {
       if (signal?.aborted) return;
-      setLoadError(error instanceof Error ? error.message : String(error));
+      console.error("[RubatoPromptsSettings] load failed", error);
+      setLoadError(
+        uiLanguage() === "ko"
+          ? "프롬프트 설정을 불러올 수 없습니다. 잠시 후 다시 시도하세요."
+          : "Could not load prompt settings. Try again in a moment.",
+      );
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -99,7 +105,7 @@ export function RubatoPromptsSettingsPanel() {
       <div className="flex flex-col items-start gap-3 py-6 text-sm">
         <p className="text-destructive">{loadError}</p>
         <Button size="sm" variant="outline" onClick={() => void load()}>
-          {ko ? "다시 시도" : "Retry"}
+          {ko ? "다시 시도하기" : "Retry"}
         </Button>
       </div>
     );
@@ -121,12 +127,12 @@ export function RubatoPromptsSettingsPanel() {
       toastManager.add({
         type: "success",
         title: updated.agents.exists
-          ? (ko ? "사용자 지침을 저장했어요" : "Saved user instructions")
-          : (ko ? "사용자 지침을 비웠어요" : "Cleared user instructions"),
+          ? (ko ? "사용자 지침을 저장했습니다" : "Saved user instructions")
+          : (ko ? "사용자 지침을 비웠습니다" : "Cleared user instructions"),
         description: appliesAt,
       });
     } catch (error) {
-      reportError(ko ? "사용자 지침을 저장하지 못했어요" : "Could not save user instructions", error);
+      reportError(ko ? "사용자 지침을 저장할 수 없습니다" : "Could not save user instructions", error);
     } finally {
       setAgentsSaving(false);
     }
@@ -137,7 +143,7 @@ export function RubatoPromptsSettingsPanel() {
     try {
       await rubatoPrompts.openAgents(environmentId);
     } catch (error) {
-      reportError(ko ? "파일 위치 열기 실패" : "Could not open file location", error);
+      reportError(ko ? "파일 위치를 열 수 없습니다" : "Could not open file location", error);
     }
   };
 
@@ -150,11 +156,11 @@ export function RubatoPromptsSettingsPanel() {
       setLeadDraft(updated.lead.text);
       toastManager.add({
         type: "success",
-        title: ko ? "리드 시스템 프롬프트 저장 완료" : "Saved lead system prompt",
+        title: ko ? "리드 시스템 프롬프트를 저장했습니다" : "Saved lead system prompt",
         description: appliesAt,
       });
     } catch (error) {
-      reportError(ko ? "리드 시스템 프롬프트 저장 실패" : "Could not save lead system prompt", error);
+      reportError(ko ? "리드 시스템 프롬프트를 저장할 수 없습니다" : "Could not save lead system prompt", error);
     } finally {
       setLeadSaving(false);
     }
@@ -174,7 +180,7 @@ export function RubatoPromptsSettingsPanel() {
         description: appliesAt,
       });
     } catch (error) {
-      reportError(ko ? "기본값 복원 실패" : "Could not reset lead system prompt", error);
+      reportError(ko ? "기본값으로 되돌릴 수 없습니다" : "Could not reset lead system prompt", error);
     } finally {
       setLeadSaving(false);
     }
@@ -228,7 +234,7 @@ export function RubatoPromptsSettingsPanel() {
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
-                {ko ? "네이티브 Rubato와 Antigravity(AGY) 리드 대화에 모두 적용됩니다." : "Applies to Native Rubato and Antigravity (AGY) lead sessions."}
+                {ko ? "Rubato와 Antigravity 대화에 모두 적용됩니다." : "Applies to Rubato and Antigravity conversations."}
               </span>
               <div className="flex items-center gap-2">
                 {data.agents.exists ? (
@@ -247,7 +253,7 @@ export function RubatoPromptsSettingsPanel() {
                   disabled={agentsSaving || !agentsChanged}
                   onClick={() => setAgentsDraft(data.agents.text)}
                 >
-                  {ko ? "취소" : "Discard"}
+                  {ko ? "취소하기" : "Discard"}
                 </Button>
                 <Button
                   size="sm"
@@ -255,7 +261,7 @@ export function RubatoPromptsSettingsPanel() {
                   onClick={() => void saveAgents(agentsDraft)}
                 >
                   {agentsSaving ? <Spinner className="size-3.5" /> : null}
-                  {ko ? "저장" : "Save"}
+                  {ko ? "저장하기" : "Save"}
                 </Button>
               </div>
             </div>
@@ -292,7 +298,7 @@ export function RubatoPromptsSettingsPanel() {
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" onClick={() => setLeadOpen((value) => !value)}>
-                {leadOpen ? (ko ? "닫기" : "Close") : (ko ? "확인 · 편집" : "View & Edit")}
+                {leadOpen ? (ko ? "닫기" : "Close") : (ko ? "확인 · 편집하기" : "View & Edit")}
               </Button>
             </div>
           }
@@ -326,7 +332,7 @@ export function RubatoPromptsSettingsPanel() {
                     </Button>
                   ) : (
                     <span className="text-muted-foreground text-xs">
-                      {ko ? "수정해 저장하면 개인 사본이 생성되며, 언제든 기본값으로 되돌릴 수 있습니다." : "Saving creates your own override; you can return to default anytime."}
+                      {ko ? "저장하면 개인 사본으로 대체되며, 언제든 기본값으로 되돌릴 수 있습니다." : "Saving replaces the default with your copy. You can reset anytime."}
                     </span>
                   )}
                 </div>
@@ -343,7 +349,7 @@ export function RubatoPromptsSettingsPanel() {
                     disabled={leadSaving || !leadChanged}
                     onClick={() => setLeadDraft(data.lead.text)}
                   >
-                    {ko ? "취소" : "Discard"}
+                    {ko ? "취소하기" : "Discard"}
                   </Button>
                   <Button
                     size="sm"
@@ -351,13 +357,13 @@ export function RubatoPromptsSettingsPanel() {
                     onClick={() => void saveLead()}
                   >
                     {leadSaving ? <Spinner className="size-3.5" /> : null}
-                    {ko ? "저장" : "Save"}
+                    {ko ? "저장하기" : "Save"}
                   </Button>
                 </div>
               </div>
               {leadEmpty ? (
                 <p className="text-destructive text-xs">
-                  {ko ? "리드 시스템 프롬프트는 비워 둘 수 없습니다. '기본값으로 되돌리기'를 눌러 주세요." : "Lead system prompt cannot be empty. Use Back to default instead."}
+                  {ko ? "리드 시스템 프롬프트는 비워 둘 수 없습니다. '기본값으로 되돌리기'를 누르세요." : "Lead system prompt cannot be empty. Use Back to default instead."}
                 </p>
               ) : null}
               {showDefault && data.lead.isCustom ? (
@@ -400,7 +406,16 @@ function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; r
     let cancelled = false;
     loadRubatoSessionPrompts(environmentId)
       .then(() => { if (!cancelled) setLoadError(null); })
-      .catch((error: unknown) => { if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error)); });
+      .catch((error: unknown) => {
+        console.error("[RubatoPromptsSettings] load session prompts failed", error);
+        if (!cancelled) {
+          setLoadError(
+            ko
+              ? "등록한 프롬프트 목록을 불러올 수 없습니다. 잠시 후 다시 시도하세요."
+              : "Could not load registered prompts. Try again in a moment.",
+          );
+        }
+      });
     return () => { cancelled = true; };
   }, [environmentId]);
 
@@ -408,7 +423,7 @@ function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; r
     setBusy(true);
     try {
       const entry = await pickAndRegisterSessionPrompt(environmentId);
-      if (entry) toastManager.add({ type: "success", title: ko ? `${entry.label} 등록 완료` : `Registered ${entry.label}` });
+      if (entry) toastManager.add({ type: "success", title: ko ? `${entry.label} 프롬프트를 등록했습니다` : `Registered ${entry.label}` });
     } finally {
       setBusy(false);
     }
@@ -424,14 +439,14 @@ function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; r
         title={ko ? "등록한 프롬프트" : "Registered prompts"}
         description={
           ko
-            ? "새 대화의 모델 메뉴 맨 아래나 /이름 으로 고르면 그 파일이 시스템 프롬프트 전부가 돼. 새 컨텍스트 창을 열거나 대화를 압축하면 같은 파일을 다시 읽어."
-            : "Choose a file in a new chat’s model menu or with /name. It supplies the whole system prompt. Rubato reads it again at each new context window or compaction."
+            ? "새 대화의 모델 메뉴 맨 아래나 /이름으로 고르면 그 파일이 전체 시스템 프롬프트로 적용됩니다. 새 대화로 이어가거나 요약할 때 같은 파일을 다시 읽습니다."
+            : "Choose a file in a new chat’s model menu or with /name. It supplies the whole system prompt. Rubato reads it again at each new conversation or summary."
         }
         control={
           canRegisterSessionPromptFiles() ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void register()}>
               {busy ? <Spinner className="size-3.5" /> : <FilePlusIcon className="size-3.5" />}
-              {ko ? "파일에서 등록…" : "Register a file…"}
+              {ko ? "파일에서 등록하기…" : "Register a file…"}
             </Button>
           ) : null
         }
@@ -439,7 +454,7 @@ function SessionPromptsSection(props: { readonly environmentId: EnvironmentId; r
         {loadError !== null ? <p className="mt-3 text-destructive text-xs">{loadError}</p> : null}
         {prompts.length === 0 && loadError === null ? (
           <p className="mt-3 text-muted-foreground text-xs">
-            {ko ? "아직 등록한 프롬프트가 없어." : "No prompts registered yet."}
+            {ko ? "아직 등록한 프롬프트가 없습니다." : "No prompts registered yet."}
           </p>
         ) : null}
         {prompts.length > 0 ? (
@@ -466,13 +481,13 @@ function SessionPromptRow(props: { readonly environmentId: EnvironmentId; readon
     if (!next || next === entry.label) { setDraft(entry.label); return; }
     setBusy(true);
     try { await renameRubatoSessionPrompt(environmentId, entry.id, next); }
-    catch (error) { setDraft(entry.label); reportError(ko ? "이름을 바꾸지 못했어" : "Could not rename", error); }
+    catch (error) { setDraft(entry.label); reportError(ko ? "이름을 바꿀 수 없습니다" : "Could not rename", error); }
     finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true);
     try { await unregisterRubatoSessionPrompt(environmentId, entry.id); }
-    catch (error) { reportError(ko ? "목록에서 빼지 못했어" : "Could not remove", error); setBusy(false); }
+    catch (error) { reportError(ko ? "목록에서 뺄 수 없습니다" : "Could not remove", error); setBusy(false); }
   };
 
   return (

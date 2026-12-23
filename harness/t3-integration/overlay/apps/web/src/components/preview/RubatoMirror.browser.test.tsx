@@ -16,9 +16,9 @@ it("keeps the browser mirror in reach after expand, minimize, restore and viewpo
   openBrowserMirrorOverlay();
   using _close = { [Symbol.dispose]: closeBrowserMirrorOverlay };
   await using app = await render(<RubatoBrowserMirrorOverlay enabled={false} environmentId={EnvironmentId.make("mirror")} />);
-  await page.getByTitle("크게 보기").click();
-  await page.getByTitle("최소화").click();
-  await page.getByRole("button", { name: "Aside" }).click();
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="expand"]')!).click();
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="minimize"]')!).click();
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="restore"]')!).click();
   const card = app.container.querySelector(".fixed")!;
   let seed = 194;
   for (let i = 0; i < 8; i++) {
@@ -30,7 +30,7 @@ it("keeps the browser mirror in reach after expand, minimize, restore and viewpo
     expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
     expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
   }
-  await page.getByTitle("닫기").click();
+  await page.elementLocator(app.container.querySelector('[data-mirror-action="close"]')!).click();
   expect(card.isConnected).toBe(false);
 });
 
@@ -39,7 +39,7 @@ it.each(["blur", "pointercancel"])("ends mirror resizing on %s", async (event) =
   openBrowserMirrorOverlay();
   using _close = { [Symbol.dispose]: closeBrowserMirrorOverlay };
   await using app = await render(<RubatoBrowserMirrorOverlay enabled={false} environmentId={EnvironmentId.make("mirror")} />);
-  const grip = page.getByTitle("드래그해서 크기 조절").element();
+  const grip = app.container.querySelector('[data-mirror-action="resize"]')!;
   const card = app.container.querySelector(".fixed")!;
   const send = (type: string, clientX: number) => act(() => {
     grip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX, clientY: 400 }));

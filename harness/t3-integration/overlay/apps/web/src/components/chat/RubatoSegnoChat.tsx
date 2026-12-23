@@ -1144,7 +1144,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
         style={{ paddingBottom: bottomInset + 20, ...(onboarding ? { paddingTop: "6.75rem" } : {}) }}
       >
         {waking && !writing ? (
-          <div role="status" className="py-8 text-center text-sm text-muted-foreground">{locale === "ko-KR" ? "눈 뜨는 중…" : "Waking up…"}</div>
+          <div role="status" className="py-8 text-center text-sm text-muted-foreground">Starting…</div>
         ) : null}
         {drawStart > 0 || history?.hasMoreHistory ? (
           <button type="button" data-rubato-segno-earlier="" disabled={history?.loading === true} onClick={drawEarlier}>

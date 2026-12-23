@@ -3,10 +3,12 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { ProposalCard, ProposalReview } from "./ProposalCard";
-import type { ProposalDraft } from "@t3tools/shared/rubatoProposal";
+import { reviewCopy, type ProposalDraft } from "@t3tools/shared/rubatoProposal";
 import { copyFor } from "./copy";
 
 const copy = copyFor("ko");
+const words = reviewCopy("ko");
+const namedWords = reviewCopy("ko", "루");
 vi.mock("gt-react-native", () => ({ useLocale: () => "ko" }));
 
 vi.mock("expo-image", () => ({ Image: () => <img alt="" /> }));
@@ -56,7 +58,7 @@ function enter(input: HTMLInputElement, value: string) {
 it.each(["open", "applied", "declined", "stale"] as const)("keeps %s text folded in the timeline", (status) => {
   const onOpen = vi.fn();
   const { host } = mount(<ProposalCard {...actions} proposal={{ ...proposal, status }} onOpen={onOpen} />);
-  expect(host.textContent).toContain("페르소나 수정 제안");
+  expect(host.textContent).toContain(words.card);
   expect(host.textContent).not.toContain(proposal.before);
   expect(host.querySelectorAll("button")).toHaveLength(1);
   act(() => host.querySelector("button")!.click());
@@ -67,36 +69,36 @@ it("shows one grouped card, keeps choices across a modal unmount, submits only v
   let saved: ProposalDraft = {};
   const review = () => mount(<ProposalReview {...actions} name="루" proposal={bundle} initialDraft={saved} onDraft={draft => { saved = draft; }} />);
   const card = mount(<ProposalCard {...actions} proposal={bundle} onOpen={vi.fn()} />);
-  expect(card.host.textContent).toContain("Identity 2건 · Soul 1건");
+  expect(card.host.textContent).toContain(words.summary(bundle));
   dispose();
   const first = review();
-  expect(first.host.textContent).toContain("3건 모두 선택됨");
+  expect(first.host.querySelectorAll('[aria-checked="true"]')).toHaveLength(3);
   expect(first.host.textContent).toContain("−원본 a+변경 a");
   expect(first.host.textContent!.indexOf("수정 c")).toBeLessThan(first.host.textContent!.indexOf("수정 b"));
-  first.press("전체 해제");
-  expect(first.host.textContent).toContain("모두 원문 유지");
-  expect(first.host.textContent).toContain("그대로 두기");
+  first.press(namedWords.clear);
+  expect(first.host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+  expect(first.host.textContent).toContain(namedWords.confirm(0));
   enter(first.host.querySelector("input")!, "  그대로  ");
   enter(first.host.querySelectorAll("input")[1]!, "잊기");
-  first.press("전체 선택");
+  first.press(namedWords.select);
   first.press("수정 a");
   first.press(copy.close);
   expect(actions.onDecide).not.toHaveBeenCalled();
   dispose();
   const { host, press } = review();
-  expect(host.querySelector("input")?.placeholder).toBe("루에게 남길 이유 (선택)");
+  expect(host.querySelector("input")?.placeholder).toContain("루");
   expect(host.querySelector("input")?.value).toBe("  그대로  ");
-  expect(host.textContent).toContain("1건은 원문 유지");
+  expect(host.textContent).toContain(namedWords.selection({ applyIds: ["b", "c"], declineIds: ["a"], reasons: {} }));
   expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
-  press("2건 적용");
+  press(namedWords.confirm(2));
   expect(actions.onDecide).toHaveBeenCalledWith({ applyIds: ["b", "c"], declineIds: ["a"], reasons: { a: "그대로" } });
 });
 
 it("declines a flat text card and preserves its original ID", () => {
   const { host, press } = mount(<ProposalReview {...actions} proposal={proposal} />);
   press("Voice");
-  expect(host.querySelector("input")?.placeholder).toBe("이유 남기기 (선택)");
-  press(copy.keepAsIs);
+  expect(host.querySelector("input")?.placeholder).toBeTruthy();
+  press(words.confirm(0));
   expect(actions.onDecide).toHaveBeenCalledWith({ applyIds: [], declineIds: [proposal.id], reasons: {} });
 });
 

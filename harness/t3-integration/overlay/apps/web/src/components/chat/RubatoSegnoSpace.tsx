@@ -201,7 +201,7 @@ const ENDED: Record<SegnoFinished["outcome"], { now: string; min: string; hr: st
   completed: { now: "Done just now", min: "Done {0} min ago", hr: "Done {0} hr ago", day: "Done {0} days ago" },
   failed: { now: "Failed just now", min: "Failed {0} min ago", hr: "Failed {0} hr ago", day: "Failed {0} days ago" },
   stopped: { now: "Stopped just now", min: "Stopped {0} min ago", hr: "Stopped {0} hr ago", day: "Stopped {0} days ago" },
-  lost: { now: "Cut off just now", min: "Cut off {0} min ago", hr: "Cut off {0} hr ago", day: "Cut off {0} days ago" },
+  lost: { now: "Disconnected just now", min: "Disconnected {0} min ago", hr: "Disconnected {0} hr ago", day: "Disconnected {0} days ago" },
 };
 const phrase = (words: { now: string; min: string; hr: string; day: string }, fromMs: number, nowMs: number) => {
   const span = elapsed(fromMs, nowMs);
@@ -821,7 +821,7 @@ function SegnoTaskPanel({
           </div>
         ) : underway === 0 && dismissed.length > 0 ? (
           <div data-rubato-segno-divider="" className="px-4 py-4 text-center text-muted-foreground text-xs">
-            No finished work to review
+            Nothing to review
           </div>
         ) : null}
         {dismissed.length > 0 ? (
@@ -839,7 +839,7 @@ function SegnoTaskPanel({
                     archiveOpen && "rotate-90",
                   )}
                 />
-                <span className="truncate font-medium">Dismissed history</span>
+                <span className="truncate font-medium">Dismissed</span>
                 <span className="font-medium text-xs tabular-nums" translate="no">
                   {dismissed.length}
                 </span>
@@ -1058,9 +1058,9 @@ function LeadRow({
 }) {
   const open = useOpenLead(environmentId);
   const { companions } = useRubatoCompanion();
-  const promoteLabel = useUiText("Promote to ordinary threads");
+  const promoteLabel = useUiText("Move to main list");
   const moveLabel = useUiText("Move to companion");
-  const ordinaryTag = useUiText("Ordinary thread");
+  const ordinaryTag = useUiText("Main thread");
   const tag = leadTag(lead.state);
   const project = projectOf(lead.cwd);
   const detail: DetailPart[] = [
@@ -1161,9 +1161,9 @@ function FinishedRow({
 }) {
   const open = useOpenLead(environmentId);
   const { companions } = useRubatoCompanion();
-  const promoteLabel = useUiText("Promote to ordinary threads");
+  const promoteLabel = useUiText("Move to main list");
   const moveLabel = useUiText("Move to companion");
-  const ordinaryTag = useUiText("Ordinary thread");
+  const ordinaryTag = useUiText("Main thread");
   const tag = endingTag(item.outcome);
   const handleContextMenu = (event: React.MouseEvent) => {
     if (!environmentId) return;

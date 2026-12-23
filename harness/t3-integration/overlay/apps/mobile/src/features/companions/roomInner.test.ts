@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { innerBlocks, innerTimeRange, roomSpans, spanDuration, spanSummaryParts, toolDisplayName, toolDuration, toolRowDisplay } from "./roomInner";
+import { innerBlocks, innerTimeRange, roomSpans, spanDuration, spanSummaryParts, toolDisplayName, toolDuration, toolRowDisplay, wakeLabel } from "./roomInner";
 import type { RoomItem } from "./roomModel";
 
 function bubble(overrides: Partial<Extract<RoomItem, { kind: "bubble" }>> & { id: string; side: "me" | "companion"; at: number }): RoomItem {
@@ -69,7 +69,11 @@ describe("spanSummaryParts", () => {
       },
       { live: false, isKorean: true },
     );
-    expect(parts).toEqual(["잠들기 1", "다시 시작 1", "떠올리기 1", "하트비트 1", "생각 14", "도구 14", "28분"]);
+    expect(parts).toHaveLength(7);
+    expect(parts.slice(0, 4)).toEqual(["sleep", "wake", "recall", "heartbeat"].map((kind) => `${wakeLabel(kind, true)} 1`));
+    expect(parts[4]).toContain("14");
+    expect(parts[5]).toContain("14");
+    expect(parts[6]).toBe("28분");
   });
 
   it("formats English wording and prepends Working now when live", () => {
@@ -86,12 +90,20 @@ describe("spanSummaryParts", () => {
       },
       { live: true, isKorean: false },
     );
-    expect(parts).toEqual(["Working now", "Scheduled task 1", "1 message", "1 thought", "2 tools", "41s"]);
+    expect(parts).toHaveLength(6);
+    expect(parts[0]).toBeTruthy();
+    expect(parts[1]).toBe(`${wakeLabel("schedule", false)} 1`);
+    expect(parts[2]).toContain("1");
+    expect(parts[3]).toContain("1");
+    expect(parts[4]).toContain("2");
+    expect(parts[5]).toBe("41s");
   });
 
   it("returns empty for an idle empty span, and Working now for a live empty span", () => {
     expect(spanSummaryParts(null, { live: false, isKorean: true })).toEqual([]);
-    expect(spanSummaryParts(null, { live: true, isKorean: true })).toEqual(["지금 하는 중"]);
+    const liveEmpty = spanSummaryParts(null, { live: true, isKorean: true });
+    expect(liveEmpty).toHaveLength(1);
+    expect(liveEmpty[0]).toBeTruthy();
   });
 });
 
@@ -135,6 +147,9 @@ describe("the sheet's tool rows", () => {
     expect(toolRowDisplay(tool("bash", "ls", JSON.stringify({ command: "ls" })), true)).toEqual({ icon: "terminal", verb: "터미널", primary: "ls" });
     expect(toolRowDisplay(tool("companion_commit", ""), true)).toEqual({ icon: "git.commit", verb: "", primary: "기록" });
     expect(toolRowDisplay(tool("odd_tool", "thing"), false)).toEqual({ icon: "wrench.and.screwdriver", verb: "odd tool", primary: "thing" });
+    expect(toolRowDisplay(tool("memory_search", "auth"), true)).toEqual({ icon: "magnifyingglass", verb: "메모리 검색", primary: "auth" });
+    expect(toolRowDisplay(tool("memory_search", "auth"), false)).toEqual({ icon: "magnifyingglass", verb: "Search memory", primary: "auth" });
+    expect(toolRowDisplay(tool("eval", ""), false)).toEqual({ icon: "terminal", verb: "", primary: "Run code" });
   });
 
   it("says how long a call took in tenths, seconds, then minutes", () => {

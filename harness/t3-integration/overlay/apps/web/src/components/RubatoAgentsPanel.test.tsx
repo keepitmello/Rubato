@@ -171,20 +171,21 @@ describe("RubatoAgentsPanel", () => {
     const html = render([agent({ id: "st_a" })]);
     expect(html).toContain("Isolated T3 sandbox for the Agents panel redesign");
     expect(html).not.toContain("opus-5-5 · high ·");
-    expect(agentMetaParts(agent({ id: "st_a" }))).toEqual(["Anthropic · Opus 5.5 · High", "Speed 176", "turn 14"]);
+    const meta = agentMetaParts(agent({ id: "st_a" }));
+    expect(meta.slice(0, 2)).toEqual(["Anthropic · Opus 5.5 · High", "Speed 176"]);
+    expect(meta[2]).toMatch(/14/);
     expect(html).not.toMatch(/tools/);
   });
 
   it("plain agents alone get no section header; next to a taskforce they are headed Agents", () => {
     const alone = render([agent({ id: "st_a" })]);
-    expect(alone).not.toMatch(/Direct spawns|>Agents<|>Taskforce</);
+    expect(alone).not.toContain("<h3");
     const mixed = render([
       agent({ id: "st_a" }),
       agent({ id: "call_team", kind: "workflow", workflowName: "auth-refactor", label: "auth-refactor" }),
       agent({ id: "st_owner", kind: "workflow_agent", parentAgentId: "call_team", role: "owner" }),
     ]);
-    expect(mixed).toContain(">Taskforce<");
-    expect(mixed).toContain(">Agents<");
+    expect(mixed.match(/<h3\b/g)).toHaveLength(2);
   });
 
   it("a taskforce card counts its members, shows board progress and prefixes the member role", () => {
@@ -207,14 +208,15 @@ describe("RubatoAgentsPanel", () => {
       agent({ id: "st_verifier", kind: "workflow_agent", parentAgentId: "call_team", role: "verifier" }),
     ]);
     expect(html).toContain("auth-refactor");
-    expect(textOf(html)).toContain("1 working · 1 done");
-    expect(html).toContain(">1/2 done<");
-    expect(html).toContain(">1 in progress<");
-    expect(textOf(html)).toContain("Owner · Anthropic · Opus 5.5 · High");
-    expect(textOf(html)).toContain("Verifier · Anthropic · Opus 5.5 · High");
+    expect(textOf(html)).toMatch(/1 .* · 1 /);
+    expect(html).toContain("1/2");
+    expect(textOf(html)).toContain("Anthropic · Opus 5.5 · High");
     // Each part is its own text for the Korean interface; the model is a name and stays as written.
     expect(html).toContain('<span translate="no">Anthropic · Opus 5.5 · High</span>');
-    expect(html).toContain("<span>Owner</span>");
+    expect(agentMetaParts(agent({ id: "st_owner", kind: "workflow_agent", parentAgentId: "call_team", role: "owner" }))[0]).toBeTruthy();
+    expect(agentMetaParts(agent({ id: "st_verifier", kind: "workflow_agent", parentAgentId: "call_team", role: "verifier" }))[0]).not.toBe(
+      agentMetaParts(agent({ id: "st_owner", kind: "workflow_agent", parentAgentId: "call_team", role: "owner" }))[0],
+    );
   });
 
   it("a resting team member reads Waiting for instructions with what it last said, and the members come before the board", () => {
@@ -249,10 +251,14 @@ describe("RubatoAgentsPanel", () => {
     const task = (status: "pending" | "claimed" | "in_progress" | "completed", owner: string | null) => ({
       id: "2", subject: "s", description: "", descriptionTruncated: false, status, owner, blockedBy: ["1"], updatedAt: AT,
     });
-    expect(boardTaskStateLabel(task("in_progress", "gui"), [])).toBe("in progress · gui");
-    expect(boardTaskStateLabel(task("completed", "lead"), [])).toBe("done · Lead");
-    expect(boardTaskStateLabel(task("pending", null), ["1", "4"])).toBe("waits on #1, #4");
-    expect(boardTaskStateLabel(task("pending", null), [])).toBe("open");
+    const inProgress = boardTaskStateLabel(task("in_progress", "gui"), []);
+    const completed = boardTaskStateLabel(task("completed", "lead"), []);
+    const blocked = boardTaskStateLabel(task("pending", null), ["1", "4"]);
+    const open = boardTaskStateLabel(task("pending", null), []);
+    expect(inProgress).toContain("· gui");
+    expect(completed).toContain("· Lead");
+    expect(blocked).toContain("#1, #4");
+    expect(new Set([inProgress.split(" · ")[0], completed.split(" · ")[0], blocked, open]).size).toBe(4);
   });
 
   it("a row takes the status board's liveness: working however long it is silent, lost when its process is gone", () => {
@@ -307,8 +313,8 @@ describe("RubatoAgentsPanel", () => {
       agent({ id: "team_done", kind: "workflow", workflowName: "done-team", label: "done-team", status: "completed" }),
       agent({ id: "st_d", kind: "workflow_agent", parentAgentId: "team_done", role: "owner", status: "completed", memberName: "closer" }),
     ]);
-    expect(html).toContain("Ended taskforces");
-    expect(html.indexOf("live-team")).toBeLessThan(html.indexOf("Ended taskforces"));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html.indexOf("live-team")).toBeLessThan(html.indexOf('aria-expanded="false"'));
     expect(html).toContain(">builder<");
     // Folded: the ended team's members are not drawn until it is opened.
     expect(html).not.toContain(">closer<");

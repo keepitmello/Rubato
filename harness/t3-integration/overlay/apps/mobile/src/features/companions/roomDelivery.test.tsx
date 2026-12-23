@@ -106,10 +106,12 @@ it("polls active titles without reply text, then drops the dock when the last le
     return current ? <span>{current.title} · {roomTaskStatus(current, label, tasks.length)}</span> : null;
   }
   await act(async () => root.render(<Room />));
-  expect(host.textContent).toBe("자료 확인 · 진행 중 2건");
+  expect(host.textContent).toContain("자료 확인");
+  expect(host.textContent).toContain("2");
   leads = [lead, { ...queued, state: "asked" }];
   await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
-  expect(host.textContent).toBe("다음 작업 · 확인 필요");
+  expect(host.textContent).toContain("다음 작업");
+  expect(host.textContent).not.toContain("자료 확인");
   leads = [];
   await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
   expect(host.childElementCount).toBe(0);

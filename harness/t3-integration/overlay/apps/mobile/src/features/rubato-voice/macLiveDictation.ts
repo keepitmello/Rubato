@@ -23,7 +23,7 @@ import { fetch } from "expo/fetch";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { savedMacHeaders } from "../companions/rubatoHttp";
 import { macFetch } from "../rubato-push/sync";
-import { macVoiceFailureMessage } from "./macVoiceFailures";
+import { macVoiceFailureMessage, macVoiceUnpairedMessage } from "./macVoiceFailures";
 
 const LIVE_ROUTE = "/rubato/voice/live";
 /** Where a composer reports a dictation the person changed before sending (src/voice/vocabulary.mjs). */
@@ -248,7 +248,7 @@ export function createMacLiveDictation(
       readKeyterms,
       mint: async (signal) => {
         const mac = pickMac(readConnections());
-        if (!mac) throw nonRetryableFailed("Pair this phone with your Mac first: Threads › Add environment.");
+        if (!mac) throw nonRetryableFailed(macVoiceUnpairedMessage());
         const response = await macFetch(fetch, mac.access, `${mac.baseUrl}${LIVE_ROUTE}`, {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ providers: ["elevenlabs", "openai"] }),

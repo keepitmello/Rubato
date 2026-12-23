@@ -10,7 +10,9 @@ import type { RubatoUpdateState } from "@t3tools/contracts";
 
 type Prompt = { type: "info" | "error"; title: string; message: string; detail: string; buttons: string[] };
 type Notice = { type: "info" | "error"; message: string; detail?: string };
-type ElectronServices = Pick<typeof import("electron"), "ipcMain" | "dialog"> & { app?: Pick<typeof import("electron").app, "isPackaged"> };
+type ElectronServices = Pick<typeof import("electron"), "ipcMain" | "dialog"> & {
+  app?: Partial<Pick<typeof import("electron").app, "isPackaged" | "getLocale">>;
+};
 type Update = { available: boolean; revision?: string; commits?: number };
 // kind: Settings > About runs `rubato restart` through the same one-shot job.
 type Result = { token: string; kind?: "update" | "restart"; status: string; pid?: number; message?: string };
@@ -63,10 +65,12 @@ export function createRubatoUpdater(
     launch?: (token: string) => Promise<void>;
     now?: () => number;
     watchMs?: number;
+    locale?: () => string;
   },
 ) {
   const { stateDir, helper } = options;
   const now = options.now ?? Date.now;
+  const isKorean = () => /^ko\b/i.test(options.locale?.() ?? "");
   const resultPath = path.join(stateDir, "result.json");
   const seenPath = path.join(stateDir, "seen.json");
   const logPath = path.join(stateDir, "update.log");
@@ -146,8 +150,19 @@ export function createRubatoUpdater(
       const seen = await read<{ token: string }>(seenPath);
       stopWatching();
       if (seen?.token !== result.token) {
-        if (result.status !== "succeeded") await showFailure(result.message ??
-          `The ${result.kind ?? "update"} stopped. Check the log and try again.`, result.kind);
+        if (result.status !== "succeeded") {
+          if (result.message) {
+            console.warn("Rubato update failure:", result.kind ?? "update", result.message);
+          }
+          const detail = result.kind === "restart"
+            ? (isKorean()
+              ? "재시작이 완료되지 않았습니다. 로그를 확인하고 다시 시도하세요."
+              : "The restart stopped. Check the log and try again.")
+            : (isKorean()
+              ? "업데이트가 완료되지 않았습니다. 로그를 확인하고 다시 시도하세요."
+              : "The update stopped. Check the log and try again.");
+          await showFailure(detail, result.kind);
+        }
         if (!stopped) await write(seenPath, { token: result.token });
       }
       return false;
@@ -187,7 +202,7 @@ export function createRubatoUpdater(
       const answer = await message({
         type: "info", title: "Rubato Update",
         message: "A Rubato update is available",
-        detail: `${update.commits ?? 1} new ${(update.commits ?? 1) === 1 ? "change" : "changes"}.\nIt downloads and rebuilds in the background while you keep working, then restarts once running tool calls finish; they continue afterwards.`,
+        detail: `${update.commits ?? 1} new ${(update.commits ?? 1) === 1 ? "change" : "changes"}.\nDownloads in the background while you work, then restarts once current tasks finish.`,
         buttons: ["Update", "Later"],
       });
       if (answer.response !== UPDATE || stopped) {
@@ -203,16 +218,24 @@ export function createRubatoUpdater(
         await launch(expectedToken);
         watch();
       } catch (error) {
+        console.warn("Rubato update launch:", error);
         stopWatching();
-        await showFailure(String(error));
+        await showFailure("Could not start the update. Check the log and try again.");
       }
     } catch (error) {
       // An offline background check is not "up to date", nor a recurring modal.
       console.warn("Rubato update check:", error);
       nextCheck = now() + 15 * 60_000;
       if (manual && !stopped) {
-        await notify({ type: "error", message: "Could not check for updates",
-          detail: error instanceof Error ? error.message : String(error) }).catch(console.warn);
+        const raw = error instanceof Error ? error.message : "";
+        const detail = /현재 브랜치는|current branch/i.test(raw)
+          ? (isKorean()
+            ? "현재 브랜치에서는 업데이트를 확인할 수 없습니다."
+            : "Cannot check for updates on the current branch.")
+          : (isKorean()
+            ? "연결을 확인하고 다시 시도하세요."
+            : "Check your connection and try again.");
+        await notify({ type: "error", message: "Could not check for updates", detail }).catch(console.warn);
       }
     } finally {
       busy = false;
@@ -359,6 +382,7 @@ export function attachRubatoUpdates(window: BrowserWindow, electron: ElectronSer
       if (!bridge || !path.isAbsolute(bridge) || window.isDestroyed()) return;
       controller = createRubatoUpdater(window, {
         stateDir, helper: path.resolve(path.dirname(bridge), "..", "gui-update.sh"),
+        locale: () => electron.app?.getLocale?.() ?? "",
         message: (prompt) => new Promise((resolve) => {
           const id = randomUUID();
           pending = { id, resolve };

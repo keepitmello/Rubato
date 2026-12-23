@@ -1,4 +1,5 @@
 import * as Notifications from "expo-notifications";
+import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { ActionSheetIOS, Alert, AppState, Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,17 +31,23 @@ import {
 
 type Permission = "checking" | "granted" | "ask" | "off";
 
-const SOUND_CHOICES = [
-  { id: "mac", label: "Follow Desktop Settings" },
-  { id: "default", label: "System Default" },
-  { id: "builtin:completion", label: "Completion Chime" },
-  { id: "builtin:input", label: "Input Chime" },
-] as const satisfies ReadonlyArray<{ id: PushSoundChoice; label: string }>;
+type SoundRowKey = "companionMessageSound" | "threadSound";
 
-const SOUND_ROWS = [
-  { key: "companionMessageSound", label: "Companion Message Sound" },
-  { key: "threadSound", label: "Thread Sound" },
-] as const;
+function soundChoices(ko: boolean): ReadonlyArray<{ readonly id: PushSoundChoice; readonly label: string }> {
+  return [
+    { id: "mac", label: ko ? "데스크톱 설정 따르기" : "Follow desktop settings" },
+    { id: "default", label: ko ? "시스템 기본음" : "System default" },
+    { id: "builtin:completion", label: ko ? "완료 알림음" : "Completion chime" },
+    { id: "builtin:input", label: ko ? "입력 요청 알림음" : "Input chime" },
+  ];
+}
+
+function soundRows(ko: boolean): ReadonlyArray<{ readonly key: SoundRowKey; readonly label: string }> {
+  return [
+    { key: "companionMessageSound", label: ko ? "컴패니언 메시지 소리" : "Companion message sound" },
+    { key: "threadSound", label: ko ? "스레드 소리" : "Thread sound" },
+  ];
+}
 
 interface MacStatus {
   readonly preview?: "full" | "generic";
@@ -62,6 +69,10 @@ async function macRequest(connection: MacConnection, action: string, body: unkno
 }
 
 export function RubatoNotificationsSettings() {
+  const ko = useLocale().startsWith("ko");
+  const l = (korean: string, english: string) => (ko ? korean : english);
+  const choices = soundChoices(ko);
+  const rows = soundRows(ko);
   const insets = useSafeAreaInsets();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const saved = Object.values(savedConnectionsById);
@@ -129,24 +140,25 @@ export function RubatoNotificationsSettings() {
   };
 
   const registered = state !== null;
-  const chooseSound = (key: (typeof SOUND_ROWS)[number]["key"], label: string) => {
+  const cancelLabel = l("취소하기", "Cancel");
+  const chooseSound = (key: SoundRowKey, label: string) => {
     if (Platform.OS === "ios" && Platform.isPad) {
       Alert.alert(label, undefined, [
-        ...SOUND_CHOICES.map(choice => ({ text: choice.label, onPress: () => changePreference(key, choice.id) })),
-        { text: "Cancel", style: "cancel" },
+        ...choices.map((choice) => ({ text: choice.label, onPress: () => changePreference(key, choice.id) })),
+        { text: cancelLabel, style: "cancel" },
       ]);
       return;
     }
     ActionSheetIOS.showActionSheetWithOptions(
-      { title: label, options: [...SOUND_CHOICES.map((choice) => choice.label), "Cancel"], cancelButtonIndex: SOUND_CHOICES.length },
+      { title: label, options: [...choices.map((choice) => choice.label), cancelLabel], cancelButtonIndex: choices.length },
       (index) => {
-        const choice = SOUND_CHOICES[index];
+        const choice = choices[index];
         if (choice) changePreference(key, choice.id);
       },
     );
   };
   return (
-    <SettingsScreen title="Notifications">
+    <SettingsScreen title={l("알림", "Notifications")}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -154,14 +166,14 @@ export function RubatoNotificationsSettings() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title="This device">
+        <SettingsSection title={l("이 기기", "This device")}>
           <SettingsSwitchRow
             icon="bell.badge"
-            label="Allow Notifications"
+            label={l("알림 허용", "Allow notifications")}
             subtitle={
               permission === "off"
-                ? "Turned off in iOS Settings. Companion calls still ring."
-                : "Messages and thread updates on the lock screen. Calls ring either way."
+                ? l("iOS 설정에서 알림이 꺼져 있습니다. 컴패니언 전화는 계속 울립니다.", "Turned off in iOS Settings. Companion calls still ring.")
+                : l("잠금 화면에 메시지와 스레드 알림을 표시합니다. 전화는 설정과 관계없이 울립니다.", "Show messages and thread alerts on the lock screen. Calls always ring.")
             }
             disabled={permission === "checking"}
             value={permission === "granted"}
@@ -169,48 +181,48 @@ export function RubatoNotificationsSettings() {
           />
         </SettingsSection>
         {Platform.OS === "ios" ? (
-          <SettingsSection title="Notification Sounds">
-            {SOUND_ROWS.map(({ key, label }) => (
+          <SettingsSection title={l("알림 소리", "Notification sounds")}>
+            {rows.map(({ key, label }) => (
               <SettingsRow
                 key={key}
                 icon="bell.badge"
                 label={label}
-                value={SOUND_CHOICES.find((choice) => choice.id === preferences[key])?.label ?? SOUND_CHOICES[0].label}
+                value={choices.find((choice) => choice.id === preferences[key])?.label ?? choices[0]!.label}
                 disabled={!registered}
                 onPress={() => chooseSound(key, label)}
               />
             ))}
           </SettingsSection>
         ) : null}
-        <SettingsSection title="Notify Me About">
+        <SettingsSection title={l("알림 받을 항목", "Notify me about")}>
           <SettingsSwitchRow
             icon="text.bubble"
-            label="Companion Messages"
-            subtitle="What a companion sends you, with its name and words."
+            label={l("컴패니언 메시지", "Companion messages")}
+            subtitle={l("컴패니언 이름과 메시지 내용을 표시합니다.", "Shows companion name and message.")}
             disabled={!registered}
             value={preferences.companionMessages}
             onValueChange={(on) => changePreference("companionMessages", on)}
           />
           <SettingsSwitchRow
             icon={{ ios: "phone", android: "smartphone" }}
-            label="Companion Calls"
-            subtitle="A companion calling rings this device. Off: only the computer rings."
+            label={l("컴패니언 전화", "Companion calls")}
+            subtitle={l("컴패니언이 전화를 걸면 이 기기에서도 울립니다.", "Ring this device for incoming calls.")}
             disabled={!registered}
             value={preferences.companionCalls}
             onValueChange={(on) => changePreference("companionCalls", on)}
           />
           <SettingsSwitchRow
             icon="checkmark.circle"
-            label="Threads"
-            subtitle="Your threads finish or fail, or any thread needs your input or approval."
+            label={l("스레드", "Threads")}
+            subtitle={l("스레드가 끝나거나 실패할 때, 또는 입력이나 승인이 필요할 때 알립니다.", "When a thread finishes, fails, or needs input or approval.")}
             disabled={!registered}
             value={preferences.threads}
             onValueChange={(on) => changePreference("threads", on)}
           />
           <SettingsSwitchRow
             icon="checkmark.circle"
-            label="Companion-Created Threads"
-            subtitle="A run started by a companion finished or failed."
+            label={l("컴패니언이 시작한 스레드", "Companion-created threads")}
+            subtitle={l("컴패니언이 시작한 작업이 끝나거나 실패할 때 알립니다.", "When a companion-started run finishes or fails.")}
             disabled={!registered}
             value={preferences.companionThreads}
             onValueChange={(on) => changePreference("companionThreads", on)}
@@ -218,8 +230,8 @@ export function RubatoNotificationsSettings() {
           {liveActivitySupported() ? (
             <SettingsSwitchRow
               icon="timer"
-              label="Live Activity"
-              subtitle="Running threads on the lock screen and in the Dynamic Island while the computer works."
+              label={l("실시간 현황", "Live Activity")}
+              subtitle={l("작업 중인 스레드를 잠금 화면과 Dynamic Island에 표시합니다.", "Show running threads on the lock screen and Dynamic Island.")}
               disabled={!registered}
               value={preferences.liveActivity}
               onValueChange={(on) => changePreference("liveActivity", on)}
@@ -227,16 +239,16 @@ export function RubatoNotificationsSettings() {
           ) : null}
           <SettingsSwitchRow
             icon={{ ios: "lock", android: "lock" }}
-            label="Show Thread Names"
-            subtitle="Off: the lock screen only says that a thread finished or needs you."
+            label={l("스레드 이름 표시", "Show thread names")}
+            subtitle={l("끄면 잠금 화면에 스레드 이름 없이 상태만 표시합니다.", "Hide thread names on the lock screen when turned off.")}
             disabled={status === null || !(preferences.threads || preferences.companionThreads)}
             value={status?.preview !== "generic"}
             onValueChange={changeShowNames}
           />
           <SettingsSwitchRow
             icon="desktopcomputer"
-            label="Mute While Desktop Focused"
-            subtitle="Skip phone alerts while the Rubato app on your computer is focused."
+            label={l("데스크톱 사용 중 휴대폰 알림 끄기", "Mute while desktop is focused")}
+            subtitle={l("컴퓨터에서 Rubato를 사용하는 동안 휴대폰 알림을 보내지 않습니다.", "Skip phone alerts while Rubato is focused on your computer.")}
             disabled={status === null}
             value={status?.suppressMobileWhenDesktopFocused !== false}
             onValueChange={changeMuteOnDesktopFocus}
@@ -246,23 +258,23 @@ export function RubatoNotificationsSettings() {
           <SettingsSection title="Telegram">
             <SettingsSwitchRow
               icon={{ ios: "paperplane", android: "chat" }}
-              label="Send Companion Messages to Telegram"
-              subtitle="Off: companions write to you only here. Messages you send them on Telegram still arrive. During a call nothing goes to Telegram."
+              label={l("컴패니언 메시지를 Telegram으로 보내기", "Send companion messages to Telegram")}
+              subtitle={l("컴패니언 메시지를 Telegram에도 함께 보냅니다. 통화 중에는 보내지 않습니다.", "Mirror companion messages to Telegram. Paused during calls.")}
               value={status.telegram.enabled}
               onValueChange={changeTelegram}
             />
           </SettingsSection>
         ) : null}
-        <SettingsSection title="Computers">
+        <SettingsSection title={l("연결된 컴퓨터", "Computers")}>
           {saved.length === 0 ? (
-            <SettingsRow icon="desktopcomputer" label="No computer paired yet" />
+            <SettingsRow icon="desktopcomputer" label={l("아직 페어링한 컴퓨터가 없습니다", "No computer paired yet")} />
           ) : (
             saved.map((connection) => (
               <SettingsRow
                 key={connection.environmentId}
                 icon="desktopcomputer"
                 label={connection.environmentLabel}
-                value={state?.grants[connection.environmentId] ? "Can notify" : "Connecting…"}
+                value={state?.grants[connection.environmentId] ? l("알림 가능", "Can notify") : l("연결 중…", "Connecting…")}
               />
             ))
           )}

@@ -42,12 +42,12 @@ export function RubatoMemoryIntro() {
         <DialogHeader>
           <DialogTitle>Rubato remembers your projects</DialogTitle>
           <DialogDescription>
-            Rubato organizes new conversations daily. Open Memory to review what each project and companion remembers.
+            Rubato organizes new conversations daily. Review them anytime in Memory.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <DreamLink onOpen={close} />
-          <Button onClick={close}>Done</Button>
+          <Button onClick={close}>Got it</Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

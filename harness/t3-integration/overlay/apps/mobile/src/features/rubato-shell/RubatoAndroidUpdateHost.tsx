@@ -2,7 +2,7 @@
 // downloads it into the cache in the background, and guides the person through installing it.
 // Nothing on the iPhone (TestFlight).
 import * as Application from "expo-application";
-import { useGT } from "gt-react-native";
+import { useLocale } from "gt-react-native";
 import { useEffect } from "react";
 import { Alert, AppState, Platform } from "react-native";
 
@@ -27,7 +27,8 @@ let pendingPermissionInstall: DownloadedAndroidUpdate | null = null;
 const declined = new Set<number>();
 
 export function RubatoAndroidUpdateHost() {
-  const gt = useGT();
+  const ko = useLocale().startsWith("ko");
+  const l = (korean: string, english: string) => (ko ? korean : english);
   // Paired desktops may finish loading after launch; checking once they appear catches newer local builds too.
   const paired = useEnvironments().environments.map((environment) => environment.environmentId);
   const pairedKey = paired.join("\n");
@@ -45,7 +46,11 @@ export function RubatoAndroidUpdateHost() {
           pendingPermissionInstall = ready;
         }
       } catch (cause) {
-        Alert.alert(gt`The update could not be installed`, cause instanceof Error ? cause.message : String(cause));
+        console.warn("[RubatoAndroidUpdateHost] launchAndroidInstaller failed:", cause);
+        Alert.alert(
+          l("업데이트를 설치할 수 없습니다", "Could not install the update"),
+          l("다시 시도하거나 기기 설정을 확인하세요.", "Try again or check your device settings."),
+        );
       }
     };
 
@@ -59,12 +64,12 @@ export function RubatoAndroidUpdateHost() {
       };
       if (canInstallAndroidUpdate()) {
         Alert.alert(
-          gt`Rubato update ready`,
-          gt`A new version of Rubato has been downloaded and is ready to install.`,
+          l("Rubato 업데이트 준비 완료", "Rubato update ready"),
+          l("새 버전의 Rubato를 다운로드했습니다. 지금 설치할 수 있습니다.", "A new version of Rubato has been downloaded and is ready to install."),
           [
-            { text: gt`Later`, style: "cancel", onPress: dismiss },
+            { text: l("나중에", "Later"), style: "cancel", onPress: dismiss },
             {
-              text: gt`Install`,
+              text: l("설치하기", "Install"),
               onPress: () => {
                 promptOpen = false;
                 runInstaller(ready);
@@ -76,12 +81,12 @@ export function RubatoAndroidUpdateHost() {
         return;
       }
       Alert.alert(
-        gt`Allow Rubato to install updates`,
-        gt`A new version of Rubato has been downloaded. Turn on "Install unknown apps" for Rubato, then return here to install it.`,
+        l("Rubato 업데이트 설치 권한 허용", "Allow Rubato to install updates"),
+        l("새 버전의 Rubato를 다운로드했습니다. Rubato에 대해 '알 수 없는 앱 설치'를 켠 뒤 돌아와 설치하세요.", "A new version of Rubato has been downloaded. Turn on \"Install unknown apps\" for Rubato, then return here to install it."),
         [
-          { text: gt`Later`, style: "cancel", onPress: dismiss },
+          { text: l("나중에", "Later"), style: "cancel", onPress: dismiss },
           {
-            text: gt`Open settings`,
+            text: l("설정 열기", "Open settings"),
             onPress: () => {
               promptOpen = false;
               pendingPermissionInstall = ready;

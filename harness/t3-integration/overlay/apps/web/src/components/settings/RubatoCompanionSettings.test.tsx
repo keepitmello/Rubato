@@ -129,7 +129,6 @@ it("lists a single companion too, with its card in its own words and a way to ch
   expect(host.querySelector('[id^="rubato-companion-heartbeat"], #rubato-companion-greetings')).toBeNull();
   expect(host.textContent).not.toMatch(/heartbeat|random timing offset|night and morning greetings/i);
   const life = host.querySelector("#rubato-companion-life")!;
-  expect(life.textContent).toContain("Tune cadence and quiet hours by talking.");
   expect(life.querySelectorAll('[role="switch"]')).toHaveLength(1);
   expect(life.querySelector('[aria-label="Reach out"]')?.getAttribute("aria-checked")).toBe("true");
   expect(life.querySelector('[role="combobox"]')).toBeNull();

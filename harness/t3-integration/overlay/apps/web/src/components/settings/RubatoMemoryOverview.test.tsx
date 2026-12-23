@@ -47,8 +47,8 @@ vi.mock("./settingsLayout", () => ({ SettingsPageContainer: ({ children }: { chi
 vi.mock("./RubatoSettingsPatterns", () => ({
   RubatoFilterBar: ({ options, onValueChange, onSearchChange }: {
     options: { label: string; value: string }[]; onValueChange: (id: string) => void; onSearchChange?: (text: string) => void;
-  }) => <nav>{options.map((item) => <button key={item.value} onClick={() => onValueChange(item.value)}>{item.label}</button>)}
-    {onSearchChange && <button onClick={() => onSearchChange("tea")}>Search</button>}</nav>,
+  }) => <nav>{options.map((item) => <button key={item.value} data-nav-value={item.value} onClick={() => onValueChange(item.value)}>{item.label}</button>)}
+    {onSearchChange && <button data-search-trigger="" onClick={() => onSearchChange("tea")}>Search</button>}</nav>,
 }));
 
 const path = "memory/areas/tea.md";
@@ -57,6 +57,7 @@ let root: ReturnType<typeof createRoot>;
 const mount = async () => { await act(async () => root.render(<RubatoMemoryPage />)); };
 const find = (label: string, selector = "button, [data-opens]") => [...host.querySelectorAll<HTMLElement>(selector)].find((item) => item.textContent?.includes(label))!;
 const click = async (label: string, selector?: string) => { await act(async () => find(label, selector).click()); };
+const clickEl = async (selector: string) => { await act(async () => host.querySelector<HTMLElement>(selector)!.click()); };
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
@@ -91,34 +92,37 @@ afterEach(() => {
 
 it("combines all failures with suggestions, a question and an overlap; opens upkeep", async () => {
   await mount();
-  expect(host.querySelector("h2")?.textContent).toBe("Needs you");
-  expect(find("Me", "[data-rubato-summary-card]").textContent).toContain("Only with companions · 2");
-  expect(find("My companions", "[data-rubato-summary-card]").textContent).toContain("2Open on their boards · Segno, Roo");
-  expect(find("Automatic upkeep", "[data-rubato-summary-card]").textContent).toContain("4 failed");
+  expect(host.querySelector("#memory-needs-review")).toBeTruthy();
+  expect(host.querySelector('[data-memory-summary="me"]')?.textContent).toContain("2");
+  const companionsCard = host.querySelector('[data-memory-summary="companions"]');
+  expect(companionsCard?.textContent).toContain("2");
+  expect(companionsCard?.textContent).toContain("Segno, Roo");
+  expect(host.querySelector('[data-memory-summary="upkeep"] [data-upkeep-state="failed"]')?.textContent).toContain("4");
   expect(host.textContent).not.toContain("host unavailable");
-  await click("Show all 7");
+  expect(host.querySelector("[data-needs-expand]")?.textContent).toContain("7");
+  await clickEl("[data-needs-expand]");
   for (const text of ["Studio", "Shared memory", "Segno", "Roo · Documents"]) expect(find(text, "[data-opens]")?.textContent).toBeTruthy();
   await click("Roo · Documents");
   expect(host.textContent).toContain("Upkeep opened");
-  await click("Overview");
-  await click("View suggestions");
+  await clickEl('[data-nav-value="home"]');
+  await clickEl('[data-need-kind="improvements"]');
   expect(host.textContent).toContain("Upkeep opened");
 });
 it("opens the answer field and sends an overlap to its exact shared item", async () => {
   await mount();
-  await click("Answer");
+  await clickEl("[data-need-answer]");
   expect(document.activeElement).toBe(host.querySelector("textarea"));
-  await click("Conflict");
+  await clickEl('[data-need-kind="overlap"][data-overlap-relation="conflict"]');
   expect(host.textContent).toContain("Selected: shared.md");
   await click("Keep both");
-  await click("Overview");
-  expect(host.textContent).not.toContain("Conflict");
+  await clickEl('[data-nav-value="home"]');
+  expect(host.querySelector('[data-need-kind="overlap"]')).toBeNull();
 });
 it("keeps the selected companion through topic detail and keyboard return, without exposing work pages", async () => {
   api.route = { view: "segno" };
   api.file.mockResolvedValueOnce({ content: "# roo topic\r\nroo body", updatedAt: null });
   await mount();
-  await click("Roo");
+  await clickEl('[data-nav-value="roo"]');
   expect(host.textContent).not.toContain("segno topic");
   expect(host.textContent).not.toContain("Rules");
   await act(async () => { find("roo topic").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
@@ -135,10 +139,10 @@ it("searches all companions, distinguishes equal paths and restores the right re
     { path, line: 4, text: `${id} tea` },
   ] }));
   await mount();
-  await click("Search");
+  await clickEl("[data-search-trigger]");
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   expect(host.textContent).toContain("segno tea");
-  expect(host.textContent).toContain("2 items");
+  expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(2);
   expect(host.textContent).not.toContain("description:");
   await click("roo tea");
   expect(api.file).toHaveBeenCalledWith("local", path, "roo");
@@ -149,13 +153,13 @@ it("keeps partial search results and retries a failed source", async () => {
   vi.useFakeTimers();
   api.search.mockRejectedValueOnce(new Error("unavailable"));
   await mount();
-  await click("Search");
+  await clickEl("[data-search-trigger]");
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   expect(host.textContent).toContain("roo tea");
-  await click("Try again");
+  await clickEl("p button");
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   expect(host.textContent).toContain("segno tea");
-  expect(host.textContent).not.toContain("Try again");
+  expect(host.querySelector("p button")).toBeNull();
 });
 
 it("does not present busy or not-due as failures and retries an unreadable overview", async () => {
@@ -164,8 +168,8 @@ it("does not present busy or not-due as failures and retries an unreadable overv
     { kind: "docs", companionId: "roo", lastStatus: "not-due", error: "not-due" },
   ] });
   await mount();
-  await click("Try again");
-  expect(host.textContent).toContain("Updating now");
-  expect(host.textContent).not.toContain("Try again");
-  expect(host.textContent?.match(/Upkeep failed/g)).toHaveLength(1);
+  await clickEl("p button");
+  expect(host.querySelector('[data-memory-summary="upkeep"] [data-upkeep-state="running"]')).toBeTruthy();
+  expect(host.querySelector("p button")).toBeNull();
+  expect(host.querySelectorAll('[data-need-kind="upkeep-failed"]')).toHaveLength(1);
 });

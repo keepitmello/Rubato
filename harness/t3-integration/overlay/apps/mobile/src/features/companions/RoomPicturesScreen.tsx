@@ -87,7 +87,10 @@ export function RoomPicturesScreen(_props: StaticScreenProps<CompanionPicturesPa
             depth: "2",
           }),
         ),
-      (error: unknown) => Alert.alert(copy.pictureFailed, error instanceof Error ? error.message : String(error)),
+      (error: unknown) => {
+        console.warn("[RoomPicturesScreen] fetchRoomPicture failed:", error);
+        Alert.alert(copy.pictureFailed, copy.retryHint);
+      },
     );
     setBusy(null);
   };

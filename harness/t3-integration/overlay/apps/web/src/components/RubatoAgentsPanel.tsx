@@ -226,19 +226,26 @@ function capitalize(value: string): string {
   return value.length === 0 ? value : value[0]!.toLocaleUpperCase() + value.slice(1);
 }
 
+function roleLabel(role: string): string {
+  const normalized = role.trim().toLocaleLowerCase();
+  if (normalized === "owner") return "Lead";
+  if (normalized === "verifier") return "Reviewer";
+  return capitalize(role);
+}
+
 /** Third line: role · model · Speed · turn N · run N. */
 export function agentMetaParts(agent: RuntimeSubagent): string[] {
   const task = agentTaskLabel(agent).trim().toLocaleLowerCase();
   const role =
-    agent.role && agent.role.trim().toLocaleLowerCase() !== task ? capitalize(agent.role) : null;
+    agent.role && agent.role.trim().toLocaleLowerCase() !== task ? roleLabel(agent.role) : null;
   const model = agentModelText(agent);
   const turns = agent.usage?.turns;
   return [
     role,
     model,
     formatSpeedLabel(agent.usage?.speedIndex),
-    turns !== undefined && turns > 0 ? `turn ${turns}` : null,
-    agent.activationCount > 1 ? `run ${agent.activationCount}` : null,
+    turns !== undefined && turns > 0 ? `Turn ${turns}` : null,
+    agent.activationCount > 1 ? `Run ${agent.activationCount}` : null,
   ].filter((value): value is string => value !== null);
 }
 
@@ -284,7 +291,7 @@ export function assignmentParts(
 export function assignmentLabel(agent: RuntimeSubagent): string | null {
   const parts = assignmentParts(agent);
   if (!parts) return null;
-  return parts.summary ? `Assigned by ${parts.from}: ${parts.summary}` : `Assigned by ${parts.from} · no summary given`;
+  return parts.summary ? `Assigned by ${parts.from}: ${parts.summary}` : `Assigned by ${parts.from} · No summary`;
 }
 
 /** A state word and the words that go with it, each its own text: the word is translated, the rest never. */
@@ -312,7 +319,7 @@ function AssignmentLine({ agent }: { agent: RuntimeSubagent }) {
       ) : (
         <>
           <span aria-hidden> · </span>
-          <span>no summary given</span>
+          <span>No summary</span>
         </>
       )}
     </>
@@ -387,7 +394,7 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
   // A lost agent reads as that, even while its record says it runs.
   const live = liveDisplayState(agent, inTeam, alive);
   const override = live === "lost" ? live : null;
-  const shownLabel = override ? AGENT_STATE_VISUALS[override].label : statusLabel;
+  const shownLabel = override ? "Disconnected" : statusLabel;
   const task = agentTaskLabel(agent);
   const titleParts = agentRowTitleParts(agent, inTeam);
   const title = titleParts.name ?? task;
@@ -424,7 +431,7 @@ function AgentRow({ agent, inTeam = false }: { agent: RuntimeSubagent; inTeam?: 
           )}
         >
           {override ? (
-            <StateLine label={AGENT_STATE_VISUALS[override].label} detail={line.detail} />
+            <StateLine label="Disconnected" detail={line.detail} />
           ) : (
             <StateLine {...line} />
           )}
@@ -487,15 +494,19 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <h3 className="px-1 text-[13px] font-semibold leading-5">{children}</h3>;
 }
 
-/** ["2 working", "1 on a job", "1 waiting"], nonzero parts only, by the same states the rows show. */
-export function teamCountsParts(members: ReadonlyArray<RuntimeSubagent>, inTeam = false): string[] {
-  return stateCountParts(members.map((member) => agentDisplayState(member, inTeam)));
+function formatCountPart(part: string): string {
+  return part.replace(/ on a job$/, " running").replace(/ lost$/, " disconnected");
 }
 
-/** "2 working · 1 on a job · 1 done", nonzero parts only. */
+/** ["2 working", "1 running", "1 waiting"], nonzero parts only, by the same states the rows show. */
+export function teamCountsParts(members: ReadonlyArray<RuntimeSubagent>, inTeam = false): string[] {
+  return stateCountParts(members.map((member) => agentDisplayState(member, inTeam))).map(formatCountPart);
+}
+
+/** "2 working · 1 running · 1 done", nonzero parts only. */
 export function teamCountsLabel(members: ReadonlyArray<RuntimeSubagent>, inTeam = false): string {
   const parts = teamCountsParts(members, inTeam);
-  return parts.length > 0 ? parts.join(" · ") : "starting";
+  return parts.length > 0 ? parts.join(" · ") : "Starting";
 }
 
 /** The same counts with each part its own text, so the Korean interface finds every one. */
@@ -503,11 +514,11 @@ function CountParts({ members, inTeam = false, nested = false }: {
   members: ReadonlyArray<RuntimeSubagent>; inTeam?: boolean; nested?: boolean;
 }) {
   const states = useLiveStates(members, inTeam);
-  const parts = stateCountParts(states);
+  const parts = stateCountParts(states).map(formatCountPart);
   if (nested && states.every((state) => state === "working")) {
     return <span>{states.length === 1 ? "1 member working" : `${states.length} members working`}</span>;
   }
-  if (parts.length === 0) return <span>starting</span>;
+  if (parts.length === 0) return <span>Starting</span>;
   return (
     <span>
       {parts.map((part, index) => (
@@ -529,11 +540,11 @@ function boardOwnerLabel(owner: string | null): string | null {
 export function boardTaskStateLabel(task: SubagentBoardTask, waitingOn: ReadonlyArray<string>): string {
   const owner = boardOwnerLabel(task.owner);
   const withOwner = (word: string) => (owner ? `${word} · ${owner}` : word);
-  if (task.status === "completed") return withOwner("done");
-  if (task.status === "in_progress") return withOwner("in progress");
-  if (task.status === "claimed") return withOwner("claimed");
-  if (waitingOn.length > 0) return `waits on ${waitingOn.map((id) => `#${id}`).join(", ")}`;
-  return withOwner("open");
+  if (task.status === "completed") return withOwner("Done");
+  if (task.status === "in_progress") return withOwner("In progress");
+  if (task.status === "claimed") return withOwner("Assigned");
+  if (waitingOn.length > 0) return `Waiting for ${waitingOn.map((id) => `#${id}`).join(", ")}`;
+  return withOwner("Pending");
 }
 
 function BoardStatusIcon({ task, blocked }: { task: SubagentBoardTask; blocked: boolean }) {
@@ -754,7 +765,7 @@ function TaskforceGroups({ groups }: { groups: ReadonlyArray<AgentPanelWorkflowG
         </div>
       ))}
       {ended.length > 0 ? (
-        <RubatoInactiveSection title="Ended taskforces" count={ended.length}>
+        <RubatoInactiveSection title="Ended teams" count={ended.length}>
           <div data-rubato-rows="">
             {ended.map((group) => (
               <TaskforceRows key={group.workflow.id} group={group} />
@@ -843,7 +854,7 @@ export function AgentSessionHeader({
         </p>
         <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
           <span className={override ? LIVENESS_VISUALS[override].textClass : undefined}>
-            {override ? AGENT_STATE_VISUALS[override].label : agentStatusLabel(agent, state)}
+            {override ? "Disconnected" : agentStatusLabel(agent, state)}
           </span>
           {job ? (
             <>
@@ -909,12 +920,12 @@ function PanelFooter({ model }: { model: AgentPanelModel }) {
       {lost > 0 ? (
         <span className="flex items-center gap-1.5 text-destructive-foreground">
           <StatusDot state="lost" />
-          <span>{`${lost} lost`}</span>
+          <span>{`${lost} disconnected`}</span>
         </span>
       ) : null}
-      {background > 0 ? <span>{`${background} on a job`}</span> : null}
+      {background > 0 ? <span>{`${background} running`}</span> : null}
       {idle > 0 ? <span>{`${idle} idle`}</span> : null}
-      {settled > 0 ? <span>{`${settled} settled`}</span> : null}
+      {settled > 0 ? <span>{`${settled} done`}</span> : null}
     </footer>
   );
 }
@@ -999,7 +1010,7 @@ export function RubatoAgentsPanel({
         <Bot aria-hidden className="size-6 text-muted-foreground/60" />
         <p className="text-sm font-medium">No agents yet</p>
         <p className="max-w-56 text-xs text-muted-foreground">
-          Agents and taskforces this thread starts show up here with what they are working on,
+          Agents and teams this thread starts show up here with what they are working on,
           their model and their progress.
         </p>
       </div>
@@ -1025,7 +1036,7 @@ export function RubatoAgentsPanel({
             <div className="flex flex-col gap-[22px] px-3 pt-4 pb-3">
               {hasTeams ? (
                 <section className="flex flex-col gap-2">
-                  <SectionLabel>Taskforce</SectionLabel>
+                  <SectionLabel>Team</SectionLabel>
                   <TaskforceGroups groups={model.workflows} />
                 </section>
               ) : null}

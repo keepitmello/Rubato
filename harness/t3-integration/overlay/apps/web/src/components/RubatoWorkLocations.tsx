@@ -204,7 +204,7 @@ async function runCommand(
     const preferred = locationRef(target);
     const before = getSettings().rubatoWorkLocations;
     const link = linkedLocations(before, preferred);
-    if (!link) throw new Error("This checkout is not linked.");
+    if (!link) throw new Error("This folder is not linked.");
     await persistSettings(latest => {
       if (JSON.stringify(latest.rubatoWorkLocations) !== JSON.stringify(before))
         throw new Error(uiText("Project settings changed. Try again."));
@@ -349,7 +349,7 @@ async function runCommand(
     const operation = command.operation ?? "link";
     const transfer = operation !== "link";
     if (!canOperate(sourceProject.environmentId) || !canOperate(targetEnvId)) throw new Error("This connection cannot change projects.");
-    if (previous && !previous.members.some(ref => sameLocation(ref, sourceRef))) throw new Error("This checkout is not linked.");
+    if (previous && !previous.members.some(ref => sameLocation(ref, sourceRef))) throw new Error("This folder is not linked.");
 
     let targetProject = resolveProjectFromCommand(
       projects,
@@ -769,7 +769,7 @@ function WorkLocations({ source }: { source: ScopedProjectRef }) {
           {targets.length > 0 && !link && connected && (validPath || (!path && suggestedRoot)) &&
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 text-xs text-muted-foreground">
-                <p>Keep the original and start new chats here</p>
+                <p>Copy project and use for new chats</p>
                 <p className="truncate" translate="no">{path || suggestedRoot}</p>
               </div>
               <Button variant="outline" size="sm" disabled={busy || !current}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "../../index.css";
@@ -31,14 +32,16 @@ describe("RubatoHtmlPreview", () => {
 
     // Only the floating expand button exists (no code toggle or top header bar)
     expect(screen.container.querySelectorAll("button")).toHaveLength(1);
-    expect(screen.container.querySelector("button")?.getAttribute("aria-label")).toBe("크게 보기");
+    const expandBtn = screen.container.querySelector('[data-html-preview-action="expand"]') as HTMLButtonElement | null;
+    expect(expandBtn).not.toBeNull();
+    expect(expandBtn?.getAttribute("aria-label")).toBeTruthy();
 
     // Open expanded modal and close
-    await screen.getByRole("button", { name: "크게 보기" }).click();
+    await page.elementLocator(expandBtn!).click();
     const modal = document.querySelector("[data-rubato-html-preview-modal]");
     expect(modal).not.toBeNull();
     expect(modal!.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-    (modal!.querySelector('button[aria-label="닫기"]') as HTMLButtonElement).click();
+    await page.elementLocator(modal!.querySelector('[data-html-preview-action="close"]')!).click();
     await expect.poll(() => document.querySelector("[data-rubato-html-preview-modal]")).toBeNull();
   });
 

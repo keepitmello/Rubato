@@ -133,7 +133,7 @@ function Piece({ item, locale }: { item: SegnoInnerItem; locale: string | undefi
         </div>
       );
     case "compaction":
-      return <div data-rubato-segno-compaction="">Context Optimized</div>;
+      return <div data-rubato-segno-compaction="">Conversation summarized</div>;
   }
 }
 

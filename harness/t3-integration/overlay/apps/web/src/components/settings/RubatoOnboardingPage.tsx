@@ -42,10 +42,11 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 type StepKey = "browser" | "computerUse" | "segno";
 
 function reportError(title: string, error: unknown) {
+  console.error(title, error);
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : String(error),
+    description: "Check your connection and try again.",
   });
 }
 
@@ -302,7 +303,7 @@ export function RubatoOnboardingPage() {
       toastManager.add({
         type: "error",
         title: "Add a project first",
-        description: "There's no project to open a session in yet. Add a folder, then press again.",
+        description: "Add a project folder first, then try again.",
       });
       return;
     }
@@ -340,7 +341,7 @@ export function RubatoOnboardingPage() {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setStepErrors((prev) => ({ ...prev, browser: message }));
-      reportError("The tone guide script failed. Opening a session for an agent to fix it", error);
+      reportError("Setup failed. Opening a chat so an agent can fix it.", error);
       await openFixThread("browser", buildBrowserSoulFixPrompt(status, message));
     } finally {
       setBusy(null);
@@ -403,12 +404,12 @@ export function RubatoOnboardingPage() {
               onClick={() => {
                 if (dismissed) {
                   setRubatoOnboardingDismissed(false);
-                  toastManager.add({ type: "success", title: "Showed the Getting started tab again" });
+                  toastManager.add({ type: "success", title: "Getting started shown" });
                 } else {
                   setRubatoOnboardingDismissed(true);
                   toastManager.add({
                     type: "success",
-                    title: "Hid the Getting started tab",
+                    title: "Getting started hidden",
                     description: "You can turn it back on anytime in Settings › About.",
                   });
                   void navigate({ to: "/settings/providers", replace: true });
@@ -447,7 +448,7 @@ export function RubatoOnboardingPage() {
           </span>
           {activeHelperSelection ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-xs text-muted-foreground">Fix helper model</span>
+              <span className="text-xs text-muted-foreground">Helper model</span>
               <ProviderModelPicker
                 environmentId={environmentId}
                 activeInstanceId={activeHelperSelection.instanceId}
@@ -532,7 +533,7 @@ export function RubatoOnboardingPage() {
           summary={
             browser.done
               ? `${browser.backend === "ego" ? "ego (lite)" : "Aside"} is ready. It handles fresh web research and work on sites you're signed in to.`
-              : browser.backend === "aside" ? "Set up Aside and its browser instructions." : "Set up ego (lite)."
+              : browser.backend === "aside" ? "Set up Aside and its browser tone guide." : "Set up ego (lite)."
           }
           done={browser.done}
           error={stepErrors.browser}
@@ -571,8 +572,8 @@ export function RubatoOnboardingPage() {
                 {busy === "apply-browser-soul"
                   ? "Applying…"
                   : browser.soul?.applied
-                    ? "Reapply tone guide"
-                    : "Apply tone guide"}
+                    ? "Reapply browser tone guide"
+                    : "Apply browser tone guide"}
               </Button> : null}
               {renderFixButton("browser", !browser.done || Boolean(stepErrors.browser))}
             </>
@@ -580,7 +581,7 @@ export function RubatoOnboardingPage() {
         >
           {browser.backend === "aside" ? <SubStatusList
             items={[{
-              label: browser.soul?.applied ? "Tone guide applied" : browser.soul?.ready ? "Kept your browser instructions" : "Browser instructions not applied",
+              label: browser.soul?.applied ? "Browser tone guide applied" : browser.soul?.ready ? "Kept your browser tone guide" : "Browser tone guide not applied",
               ok: Boolean(browser.soul?.ready ?? browser.soul?.applied),
             }]}
           /> : null}
@@ -636,7 +637,7 @@ export function RubatoOnboardingPage() {
             segno.preserved ? "Segno is off. Your choice was kept." : !models.done
               ? (uiLanguage() === "ko" ? "세뇨를 사용하려면 먼저 모델 계정을 연결하세요." : "Connect a model provider first to use Segno.")
               : startingSegno
-              ? (uiLanguage() === "ko" ? "세뇨를 켰어요. 대화방이 열리길 기다리고 있어요." : "Segno is on. Waiting for its conversation to open.")
+              ? (uiLanguage() === "ko" ? "세뇨를 켰습니다. 대화방이 열리기를 기다리는 중입니다." : "Segno is on. Waiting for its conversation to open.")
               : segno.enabled
               ? "Segno is on. It keeps track of work across your projects and helps with notifications and schedules."
               : "Turn on Segno, the companion that looks after your projects as a whole, and say hello."
@@ -672,8 +673,8 @@ export function RubatoOnboardingPage() {
         />
         <StepCard
           index={5}
-          title="Memory cleanup and titles"
-          summary={auxiliary?.done ? "Dream and title generation both passed." : "Your agent will test both models with sample data."}
+          title="Automatic upkeep and titles"
+          summary={auxiliary?.done ? "Memory upkeep and titles both passed." : "Your agent will test both models with sample data."}
           done={Boolean(auxiliary?.done)}
           action={<Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>Open Models</Button>}
         />

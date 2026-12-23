@@ -409,9 +409,38 @@ function isGenericTitle(title: string | null | undefined, toolName: string): boo
   return false;
 }
 
+function isKoreanToolLocale(resolve?: MessageResolver, locale?: string): boolean {
+  if (typeof locale === "string" && locale.trim().length > 0) {
+    return locale.trim().toLowerCase().startsWith("ko");
+  }
+  if (resolve) {
+    try {
+      return /[\uac00-\ud7a3]/u.test(formatReadToolLabel("x", 0, resolve));
+    } catch {
+      // Fall through to English default.
+    }
+  }
+  return false;
+}
+
+const KOREAN_NOTIFICATION_SUMMARIES: Readonly<Record<string, string>> = {
+  "Background activity updated": "백그라운드 작업이 업데이트되었습니다",
+};
+
+export function formatRubatoMobileNotificationSummary(
+  summary: string,
+  resolve?: MessageResolver,
+  locale?: string,
+): string {
+  if (!isKoreanToolLocale(resolve, locale)) return summary;
+  const mapped = KOREAN_NOTIFICATION_SUMMARIES[summary.trim()];
+  return mapped ?? summary;
+}
+
 export function formatRubatoMobileDynamicToolLabel(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
   resolve?: MessageResolver,
+  locale?: string,
 ): string | undefined {
   const rawInput = asRecord(item.input);
   const unwrapped = unwrapMcpProxyCall(item.toolName, rawInput);
@@ -421,6 +450,7 @@ export function formatRubatoMobileDynamicToolLabel(
 
   const name = resolved.name;
   const input = unwrapped.input;
+  const ko = isKoreanToolLocale(resolve, locale);
 
   if (!isGenericTitle(item.title, name)) {
     return firstLine(item.title);
@@ -438,64 +468,70 @@ export function formatRubatoMobileDynamicToolLabel(
 
   if (name === "apply_patch") {
     const paths = patchPathsFromInput(input);
-    if (paths.length === 1) return `${paths[0]} 변경됨`;
-    if (paths.length > 1) return `${paths.length}개 파일 변경됨`;
-    return firstLine(input?.toolSummary) ?? "apply_patch";
+    if (paths.length === 1) return ko ? `${paths[0]} 변경됨` : `Edited ${paths[0]}`;
+    if (paths.length > 1) return ko ? `${paths.length}개 파일 변경됨` : `Edited ${paths.length} files`;
+    return firstLine(input?.toolSummary) ?? (ko ? "파일 편집" : "Edit files");
   }
 
   if (name === "eval") {
     const summary = firstLine(input?.summary) ?? firstLine(input?.toolSummary);
     if (summary) return summary;
     const lang = firstLine(input?.language)?.toLowerCase();
-    if (lang === "py" || lang === "python") return "Python 셀 실행";
-    if (lang === "js" || lang === "javascript") return "JS 셀 실행";
-    return "eval";
+    if (lang === "py" || lang === "python") return ko ? "Python 셀 실행" : "Run Python";
+    if (lang === "js" || lang === "javascript") return ko ? "JS 셀 실행" : "Run JavaScript";
+    return ko ? "코드 실행" : "Run code";
   }
 
   if (name === "memory_search") {
     const query = firstLine(input?.query);
-    return query ? `기억 검색 · ${query}` : (firstLine(input?.toolSummary) ?? "기억 검색");
+    const verb = ko ? "메모리 검색" : "Search memory";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "tool_search") {
     const query = firstLine(input?.query);
-    return query ? `도구 찾기 · ${query}` : (firstLine(input?.toolSummary) ?? "도구 찾기");
+    const verb = ko ? "도구 찾기" : "Find tools";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "monitor") {
     const desc = firstLine(input?.description);
     if (desc) return desc;
     const target = firstLine(input?.command) ?? firstLine(input?.path);
-    return target ? `감시 · ${target}` : (firstLine(input?.toolSummary) ?? "감시");
+    const verb = ko ? "감시" : "Monitor";
+    return target ? `${verb} · ${target}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "todo") {
     const op = firstLine(input?.op);
     const task = firstLine(input?.task);
-    if (op === "start" && task) return `할 일 시작 · ${task}`;
-    if (op === "done" && task) return `할 일 완료 · ${task}`;
-    if (op === "drop" && task) return `할 일 제외 · ${task}`;
-    if (op === "view") return "할 일 확인";
-    return firstLine(input?.toolSummary) ?? "할 일 업데이트";
+    if (op === "start" && task) return ko ? `할 일 시작 · ${task}` : `Start task · ${task}`;
+    if (op === "done" && task) return ko ? `할 일 완료 · ${task}` : `Complete task · ${task}`;
+    if (op === "drop" && task) return ko ? `할 일 제외 · ${task}` : `Drop task · ${task}`;
+    if (op === "view") return ko ? "할 일 확인" : "View tasks";
+    return firstLine(input?.toolSummary) ?? (ko ? "할 일 업데이트" : "Update tasks");
   }
 
   if (name === "bash_output") {
     const id = firstLine(input?.bash_id);
     const filter = firstLine(input?.filter);
+    const verb = ko ? "터미널 출력" : "Terminal output";
     return filter
-      ? `터미널 출력 · ${filter}`
+      ? `${verb} · ${filter}`
       : id
-        ? `터미널 출력 · ${id}`
-        : "터미널 출력 확인";
+        ? `${verb} · ${id}`
+        : (ko ? "터미널 출력 확인" : "Check terminal output");
   }
   if (name === "bash_input") {
     const text = firstLine(input?.input);
-    return text ? `터미널 입력 · ${text}` : "터미널 입력";
+    const verb = ko ? "터미널 입력" : "Terminal input";
+    return text ? `${verb} · ${text}` : verb;
   }
-  if (name === "bash_resize") return "터미널 크기 조정";
+  if (name === "bash_resize") return ko ? "터미널 크기 조정" : "Resize terminal";
   if (name === "kill_bash") {
     const id = firstLine(input?.bash_id);
-    return id ? `터미널 종료 · ${id}` : "터미널 종료";
+    const verb = ko ? "터미널 종료" : "Stop terminal";
+    return id ? `${verb} · ${id}` : verb;
   }
 
   if (name === "browser_agent") {
@@ -504,54 +540,64 @@ export function formatRubatoMobileDynamicToolLabel(
       firstLine(input?.task) ??
       firstLine(input?.goal) ??
       firstLine(input?.url);
-    return task ? `브라우저 · ${task}` : (firstLine(input?.toolSummary) ?? "브라우저 작업");
+    return task
+      ? `${ko ? "브라우저" : "Browser"} · ${task}`
+      : (firstLine(input?.toolSummary) ?? (ko ? "브라우저 작업" : "Browser task"));
   }
 
   if (name === "computer_use") {
     const task = firstLine(input?.prompt) ?? firstLine(input?.task) ?? firstLine(input?.goal);
-    return task ? `컴퓨터 제어 · ${task}` : (firstLine(input?.toolSummary) ?? "컴퓨터 제어");
+    const verb = ko ? "컴퓨터 제어" : "Desktop control";
+    return task ? `${verb} · ${task}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "deep_research") {
     const query = firstLine(input?.query) ?? firstLine(input?.topic) ?? firstLine(input?.question);
-    return query ? `딥 리서치 · ${query}` : (firstLine(input?.toolSummary) ?? "딥 리서치");
+    const verb = ko ? "딥 리서치" : "Deep research";
+    return query ? `${verb} · ${query}` : (firstLine(input?.toolSummary) ?? verb);
   }
 
   if (name === "session_search") {
     const query = firstLine(input?.query);
-    return query ? `대화 검색 · ${query}` : "대화 검색";
+    const verb = ko ? "대화 검색" : "Search chats";
+    return query ? `${verb} · ${query}` : verb;
   }
-  if (name === "session_list") return "대화 목록 확인";
-  if (name === "session_read") return firstLine(input?.toolSummary) ?? "대화 읽기";
+  if (name === "session_list") return ko ? "대화 목록 확인" : "List chats";
+  if (name === "session_read") return firstLine(input?.toolSummary) ?? (ko ? "대화 읽기" : "Read chat");
   if (name === "session_send") {
     const msg = firstLine(input?.message) ?? firstLine(input?.text);
-    return msg ? `대화 메시지 · ${msg}` : "대화 메시지 보내기";
+    return msg
+      ? `${ko ? "대화 메시지" : "Send message"} · ${msg}`
+      : (ko ? "대화 메시지 보내기" : "Send message");
   }
-  if (name === "session_wait") return firstLine(input?.toolSummary) ?? "대화 응답 대기";
-  if (name === "session_create") return firstLine(input?.title) ?? "새 대화 열기";
-  if (name === "session_fork") return firstLine(input?.title) ?? "대화 분기";
+  if (name === "session_wait") return firstLine(input?.toolSummary) ?? (ko ? "대화 응답 대기" : "Wait for reply");
+  if (name === "session_create") return firstLine(input?.title) ?? (ko ? "새 대화 열기" : "New chat");
+  if (name === "session_fork") return firstLine(input?.title) ?? (ko ? "대화 분기" : "Fork chat");
 
   if (name === "Agent" || name === "team_create") {
     return firstLine(input?.summary) ?? firstLine(input?.toolSummary) ?? name;
   }
   if (name === "AgentSend") {
     const msg = firstLine(input?.message);
-    return msg ? `에이전트 지시 · ${msg}` : "에이전트 지시";
+    const verb = ko ? "에이전트 지시" : "Message agent";
+    return msg ? `${verb} · ${msg}` : verb;
   }
-  if (name === "AgentCancel") return "에이전트 중단";
-  if (name === "AgentPause") return "에이전트 일시정지";
-  if (name === "AgentPeek") return "에이전트 상태 확인";
+  if (name === "AgentCancel") return ko ? "에이전트 중단" : "Stop agent";
+  if (name === "AgentPause") return ko ? "에이전트 일시정지" : "Pause agent";
+  if (name === "AgentPeek") return ko ? "에이전트 상태 확인" : "Check agent status";
   if (name.startsWith("team_")) {
     return firstLine(input?.summary) ?? firstLine(input?.toolSummary) ?? name.replace(/_/gu, " ");
   }
 
   if (name === "image_create") {
     const prompt = firstLine(input?.prompt);
-    return prompt ? `이미지 생성 · ${prompt}` : "이미지 생성";
+    const verb = ko ? "이미지 생성" : "Generate image";
+    return prompt ? `${verb} · ${prompt}` : verb;
   }
   if (name === "image_edit") {
     const prompt = firstLine(input?.prompt);
-    return prompt ? `이미지 편집 · ${prompt}` : "이미지 편집";
+    const verb = ko ? "이미지 편집" : "Edit image";
+    return prompt ? `${verb} · ${prompt}` : verb;
   }
 
   const fallback =
@@ -640,17 +686,24 @@ const MIDDLE_DOT_VERB = /^([^·]{1,24})\s+·\s+(.+)$/u;
  * Splits a tool row label into a quiet action verb, crisp primary target (filename or query),
  * and optional dimmed directory path so rows scan cleanly at a glance.
  */
-export function splitMobileToolLabelHierarchy(label: string): MobileToolLabelHierarchy {
+export function splitMobileToolLabelHierarchy(
+  label: string,
+  locale?: string,
+): MobileToolLabelHierarchy {
   const trimmed = label.trim();
   if (trimmed.length === 0) return { primary: label };
+  const explicitKo =
+    typeof locale === "string" && locale.trim().length > 0
+      ? locale.trim().toLowerCase().startsWith("ko")
+      : undefined;
 
   const legacyKo = LEGACY_MEMORY_SEARCH_KO.exec(trimmed);
   if (legacyKo?.[1]) {
-    return { verb: "기억 검색", primary: legacyKo[1].trim() };
+    return { verb: (explicitKo ?? true) ? "메모리 검색" : "Search memory", primary: legacyKo[1].trim() };
   }
   const legacyEn = LEGACY_MEMORY_SEARCH_EN.exec(trimmed);
   if (legacyEn?.[1]) {
-    return { verb: "기억 검색", primary: legacyEn[1].trim() };
+    return { verb: (explicitKo ?? false) ? "메모리 검색" : "Search memory", primary: legacyEn[1].trim() };
   }
 
   const fileMatch = FILE_VERB_PREFIX.exec(trimmed);

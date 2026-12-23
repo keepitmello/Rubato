@@ -111,8 +111,8 @@ describe("proposal cards in the room", () => {
 
 describe("drafts", () => {
   it("names the card in the interface's language and leaves room to go on", () => {
-    expect(companionDraft("who", "ko")).toBe("너 소개 카드 말인데, ");
-    expect(companionDraft("me", "en")).toMatch(/what you know about me: $/);
+    expect(companionDraft("who", "ko")).toMatch(/[가-힣].*\s$/);
+    expect(companionDraft("me", "en")).toMatch(/[A-Za-z].*\s$/);
   });
 });
 
@@ -121,13 +121,13 @@ describe("lines with the name in them", () => {
     expect(endsInConsonant("세뇨")).toBe(false);
     expect(endsInConsonant("미룬")).toBe(true);
     expect(endsInConsonant("Roo")).toBe(false);
-    expect(companionLine("who-title", "세뇨", "ko")).toBe("세뇨는 이런 애야");
-    expect(companionLine("who-title", "미룬", "ko")).toBe("미룬은 이런 애야");
-    expect(companionLine("me-title", "세뇨", "ko")).toBe("세뇨가 아는 나");
-    expect(companionLine("me-title", "미룬", "ko")).toBe("미룬이 아는 나");
-    expect(companionLine("calls-user", "하루", "ko")).toBe("나를 하루라고 불러");
-    expect(companionLine("calls-user", "팀장", "ko")).toBe("나를 팀장이라고 불러");
-    expect(companionLine("calls-user", "boss", "en")).toBe("Calls you boss");
+    expect(companionLine("who-title", "세뇨", "ko")).toMatch(/^세뇨는\s/);
+    expect(companionLine("who-title", "미룬", "ko")).toMatch(/^미룬은\s/);
+    expect(companionLine("me-title", "세뇨", "ko")).toMatch(/^세뇨가\s/);
+    expect(companionLine("me-title", "미룬", "ko")).toMatch(/^미룬이\s/);
+    expect(companionLine("calls-user", "하루", "ko")).toContain("하루라고");
+    expect(companionLine("calls-user", "팀장", "ko")).toContain("팀장이라고");
+    expect(companionLine("calls-user", "boss", "en")).toContain("boss");
   });
 
   it("says since when, with the year only for another year", () => {

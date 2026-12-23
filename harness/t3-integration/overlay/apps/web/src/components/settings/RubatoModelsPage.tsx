@@ -153,7 +153,7 @@ export function RubatoModelsPage() {
           title="Default model"
           description={
             isProjectScope
-              ? "Model for new threads in this project."
+              ? "Model for new conversations in this project."
               : "The model a new conversation starts on."
           }
           status={
@@ -254,10 +254,10 @@ export function RubatoModelsPage() {
 
       <SettingsSection
         id="rubato-other-models"
-        title="Other specialized models"
+        title="Other tasks"
       >
         <SettingsRow
-          title="Companions (Segno)"
+          title="Companions"
           description="Conversation models for each companion."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/companion" })}>
@@ -267,7 +267,7 @@ export function RubatoModelsPage() {
         />
         <SettingsRow
           title="Voice transcription"
-          description="Audio-only dictation model (e.g. gpt-transcribe)."
+          description="Speech-to-text model for dictation."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/voice" })}>
               Open Voice

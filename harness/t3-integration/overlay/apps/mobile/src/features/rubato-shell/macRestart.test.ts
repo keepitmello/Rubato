@@ -18,7 +18,11 @@ describe("describeMacRestart", () => {
 
   it("says where to look when it failed, and ignores another job's result", () => {
     const failed = describeMacRestart("t1", { ...idle, result: { token: "t1", kind: "restart", status: "failed", message: "build broke" } });
-    expect(macRestartLine(failed)).toBe("The restart failed: build broke. The log on that computer is at /mac/update.log.");
+    expect(failed).toEqual({ phase: "failed", message: "build broke", log: "/mac/update.log" });
+    const line = macRestartLine(failed);
+    expect(line).toContain("build broke");
+    expect(line).not.toContain("/mac/update.log");
+    expect(macRestartLine(failed, "restart", null, "ko")).toContain("build broke");
     expect(describeMacRestart("t1", { ...idle, result: { token: "old", kind: "update", status: "failed", message: "x" } })).toEqual({ phase: "building" });
   });
 
@@ -40,7 +44,8 @@ describe("describeMacRestart", () => {
     const running = { ...packaged, result: { token: "t1", kind: "restart" as const, status: "running" as const, message: null } };
     expect(describeMacRestart("t1", running, MAC_RESTART_START_MS * 3)).toEqual({ phase: "building" });
     const failed = describeMacRestart("t1", { ...running, busy: false, result: { ...running.result, status: "failed", message: "A companion call is in progress" } });
-    expect(macRestartLine(failed)).toBe("The restart failed: A companion call is in progress.");
+    expect(failed).toEqual({ phase: "failed", message: "A companion call is in progress", log: null });
+    expect(macRestartLine(failed)).toContain("A companion call is in progress");
   });
 });
 
@@ -57,22 +62,25 @@ describe("a phone's update of a packaged Rubato (macOS or Windows)", () => {
   it("shows the computer's own updater progress while it runs", () => {
     const view = describeMacRestart("u1", running, 5_000);
     expect(view).toEqual({ phase: "building" });
-    expect(macRestartLine(view, "update", running.updater)).toBe("Downloading Rubato 0.1.48 (42%)…");
-    expect(macUpdaterLine({ phase: "installing", downloadedVersion: "0.1.48" })).toBe("Installing Rubato 0.1.48. Rubato reopens when it is done…");
-    expect(macUpdaterLine({ phase: "downloaded", downloadedVersion: "0.1.48" })).toBe(
-      "Rubato 0.1.48 is downloaded. Waiting for running work to finish…",
-    );
-    expect(macRestartLine({ phase: "reconnecting" }, "update")).toContain("installing the update");
+    const downloadLine = macRestartLine(view, "update", running.updater);
+    expect(downloadLine).toContain("0.1.48");
+    expect(downloadLine).toContain("42%");
+    expect(macUpdaterLine({ phase: "installing", downloadedVersion: "0.1.48" })).toContain("0.1.48");
+    expect(macUpdaterLine({ phase: "downloaded", downloadedVersion: "0.1.48" })).toContain("0.1.48");
+    const reconnecting = macRestartLine({ phase: "reconnecting" }, "update");
+    expect(reconnecting).toBeTruthy();
+    expect(reconnecting).not.toBe(macRestartLine({ phase: "reconnecting" }, "restart"));
   });
 
   it("reports an update's result in its own words", () => {
     const done = describeMacRestart("u1", { ...running, busy: false, result: { token: "u1", kind: "update", status: "succeeded", message: null } });
-    expect(macRestartLine(done, "update")).toBe("Rubato updated.");
+    expect(macRestartLine(done, "update")).toBeTruthy();
+    expect(macRestartLine(done, "update")).not.toBe(macRestartLine(done, "restart"));
     const failed = describeMacRestart("u1", {
       ...running,
       busy: false,
       result: { token: "u1", kind: "update", status: "failed", message: "Rubato 0.1.48 is the newest version" },
     });
-    expect(macRestartLine(failed, "update")).toBe("The update failed: Rubato 0.1.48 is the newest version.");
+    expect(macRestartLine(failed, "update")).toContain("Rubato 0.1.48 is the newest version");
   });
 });

@@ -200,6 +200,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
               <Button
                 size="icon-xs"
                 variant="ghost"
+                data-upkeep-run-store={store.store}
                 aria-label={store.running ? "Running" : "Run now"}
                 title={store.running ? "Running" : "Run now"}
                 disabled={Boolean(store.running) || busy !== null}
@@ -207,7 +208,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
               >
                 {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
               </Button>
-              <Switch aria-label={`${uiText("Automatic upkeep")} · ${store.store}`} disabled={busy !== null} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
+              <Switch data-upkeep-toggle-store={store.store} aria-label={`${uiText("Automatic upkeep")} · ${store.store}`} disabled={busy !== null} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
             </>
           }
         >
@@ -221,8 +222,8 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
               <Dots
                 parts={[
                   { keep: shortStamp(last.finishedAt ?? last.startedAt) },
-                  `Read ${last.sessions ?? 0} sessions`,
-                  failed ? null : last.landed ? `Changed ${last.changed ?? 0} questions` : "Changed nothing",
+                  (last.sessions ?? 0) === 1 ? "Read 1 session" : `Read ${last.sessions ?? 0} sessions`,
+                  failed ? null : last.landed ? ((last.changed ?? 0) === 1 ? "Changed 1 note" : `Changed ${last.changed ?? 0} notes`) : "Changed nothing",
                   last.model ? { keep: last.model } : null,
                 ]}
               />
@@ -320,7 +321,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
             {attempts?.length ? (
               <Button size="xs" variant="ghost" aria-expanded={details === key} onClick={() => setDetails(details === key ? null : key)}>Why</Button>
             ) : null}
-            <Button size="xs" variant="outline" disabled={locked || noRoots || busy !== null || (waitingForDocs && target.kind === "docs")} onClick={() => void start([], [target])}>
+            <Button size="xs" variant="outline" data-upkeep-run-target={key} disabled={locked || noRoots || busy !== null || (waitingForDocs && target.kind === "docs")} onClick={() => void start([], [target])}>
               {target.running ? <Spinner className="size-3" /> : null}
               {target.running ? "Running" : "Run now"}
             </Button>
@@ -367,7 +368,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
             </MemoryRow>
           ) : null}
           {unavailable ? (
-            <MemoryRow actions={<Button size="xs" variant="outline" onClick={() => { void load(); void data.reloadStores(); }}>Try again</Button>}>
+            <MemoryRow actions={<Button size="xs" variant="outline" data-upkeep-retry="" onClick={() => { void load(); void data.reloadStores(); }}>Try again</Button>}>
               <span role="alert" className="text-warning-foreground">Could not read upkeep status</span>
             </MemoryRow>
           ) : null}
@@ -379,22 +380,22 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
                   disabled={busy !== null || error || center.selfImprovementDisabledByEnv} onCheckedChange={(next) => void toggle(next)} />
               }>
                 <span>{improvementLabel}</span>
-                <Muted>{center.selfImprovementDisabledByEnv ? "Disabled by this environment" : segno?.enabled
+                <Muted><span data-improvement-state={center.selfImprovementDisabledByEnv ? "env-disabled" : segno?.enabled ? "segno-first" : "self-review"}>{center.selfImprovementDisabledByEnv ? "Disabled by this environment" : segno?.enabled
                   ? "Segno checks first and only tells you what needs your attention."
-                  : "Review suggestions yourself before applying them."}</Muted>
-                {summary?.reviewDelayed && !center.selfImprovementDisabledByEnv ? <Muted>Segno’s review is taking longer than usual.</Muted> : null}
+                  : "Review suggestions yourself before applying them."}</span></Muted>
+                {summary?.reviewDelayed && !center.selfImprovementDisabledByEnv ? <Muted><span data-improvement-delayed="">Segno’s review is taking longer than usual.</span></Muted> : null}
               </MemoryRow>
               <MemoryRow actions={
-                <Button size="sm" variant="outline" disabled={busy !== null || running || unavailable || !data.stores || !(enabledTargets.length || enabledStores.length)}
+                <Button size="sm" variant="outline" data-upkeep-run-all="" disabled={busy !== null || running || unavailable || !data.stores || !(enabledTargets.length || enabledStores.length)}
                   onClick={() => void start(enabledStores, enabledTargets)}>
                   {running ? <Spinner className="size-3" /> : null}
-                  {running ? "Running" : "Tidy now"}
+                  {running ? "Running" : "Run now"}
                 </Button>
               }>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 [&>span:last-child]:basis-28" aria-live="polite">
+                <div data-upkeep-latest="" className="flex flex-wrap items-center gap-x-2 gap-y-1 [&>span:last-child]:basis-28" aria-live="polite">
                   <span>Latest upkeep</span>
                   {!unavailable && !failed.length && !running && data.stores && latest ? (
-                    <RubatoStatusTag tone={partial ? "neutral" : "success"}>{partial ? "Partly completed" : "Upkeep healthy"}</RubatoStatusTag>
+                    <span data-upkeep-health={partial ? "partial" : "healthy"}><RubatoStatusTag tone={partial ? "neutral" : "success"}>{partial ? "Partly completed" : "Up to date"}</RubatoStatusTag></span>
                   ) : null}
                   <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums" title={covered || undefined}>
                     {latest ? <span translate="no">{[shortStamp(latest), covered].filter(Boolean).join(" · ")}</span> : !running && !failed.length && !unavailable ? "No upkeep yet" : null}
@@ -406,8 +407,8 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
         </MemoryCard>
         <SkillProposalsSection environmentId={data.environmentId} />
         <div className="min-w-0 space-y-2.5">
-          <FoldedSettingsSection id="rubato-upkeep-targets" title="Manage upkeep by target" summary={groups.filter(Boolean).join(" · ")}>
-            <MemoryRow><span className="font-medium">Projects</span><Muted>Once a day it reads the new sessions and tidies memory. This shows where each store stands now, not every run.</Muted></MemoryRow>
+          <FoldedSettingsSection id="rubato-upkeep-targets" title="Upkeep by memory" summary={groups.filter(Boolean).join(" · ")}>
+            <MemoryRow><span className="font-medium">Projects</span><Muted>Runs daily on new chats. Shows each project&apos;s latest status.</Muted></MemoryRow>
             {data.storesError ? <MemoryRow><span className="break-all text-destructive-foreground" translate="no">{data.storesError}</span></MemoryRow> : null}
             {data.stores === null ? <MemoryRow><Spinner className="size-3.5" /></MemoryRow> : null}
             {data.stores && !stores.length ? <MemoryRow><Muted>No projects scheduled</Muted></MemoryRow> : null}
@@ -439,7 +440,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
                   models={effectiveDreamModels}
                   onChange={(models) => void setModels(models)}
                   title="Upkeep models"
-                  description="It uses the first one that answers (including Gemini via AGY). Memory asks, summaries, and skill suggestions default to this list."
+                  description="Uses the first available model. Applies to memory Q&A, summaries, and skill suggestions."
                 />
                 {data.status.skillTriageModels ? (
                   <div className="space-y-1">
@@ -476,7 +477,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
                       }
                     >
                       <span>Find reusable skills</span>
-                      <Muted>Using upkeep models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
+                      <Muted>Using default upkeep models.</Muted>
                     </MemoryRow>
                     <SkillModelRecommendations
                       stage="find"
@@ -521,7 +522,7 @@ function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
                       }
                     >
                       <span>Write skill drafts</span>
-                      <Muted>Using upkeep models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
+                      <Muted>Using default upkeep models.</Muted>
                     </MemoryRow>
                     <SkillModelRecommendations
                       stage="draft"
@@ -622,7 +623,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
     <>
       <MemoryRow actions={<RubatoStatusTag tone={statusTone}>{statusTagLabel}</RubatoStatusTag>}>
         <span className="font-medium">Memory search</span>
-        <Muted>Settings stay on this device, and your API key is stored separately.</Muted>
+        <Muted>Stored locally on this device only.</Muted>
       </MemoryRow>
       <MemoryRow
         className="flex-wrap [&>div:first-child]:basis-36"
@@ -659,6 +660,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
       <MemoryRow
         actions={
           <Switch
+            data-memory-search-rerank=""
             aria-label="Refine matches"
             checked={config.rerank}
             onCheckedChange={(checked) => void updateSearch({ searchRerank: checked })}
@@ -710,7 +712,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
                 <span translate="no">{`(${config.openaiKeyHint})`}</span>
               </>
             ) : (
-              "Kept only on this device and never synced."
+              "Stored locally on this device only."
             )}
           </Muted>
         </MemoryRow>
@@ -738,8 +740,8 @@ function RunDetail({ data, store, onBack, onOpenStore }: { data: MemoryPageData;
               <Dots
                 parts={[
                   { lead: "Upkeep on", keep: shortStamp(last.finishedAt ?? last.startedAt) },
-                  `Read ${last.sessions ?? 0} sessions`,
-                  `Changed ${last.changed ?? 0} questions`,
+                  (last.sessions ?? 0) === 1 ? "Read 1 session" : `Read ${last.sessions ?? 0} sessions`,
+                  (last.changed ?? 0) === 1 ? "Changed 1 note" : `Changed ${last.changed ?? 0} notes`,
                   last.model ? { keep: last.model } : null,
                 ]}
               />

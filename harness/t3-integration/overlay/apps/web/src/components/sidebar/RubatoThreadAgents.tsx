@@ -147,7 +147,7 @@ export function AgentLines({
             ) : null}
             <span className={cn("min-w-0 flex-1 truncate", !nested && "text-muted-foreground")}>
               {agent.children?.length && (agent.role === "owner" || agent.role === "verifier") ? (
-                <><span>{agent.role === "owner" ? "Owner" : "Verifier"}</span> · </>
+                <><span>{agent.role === "owner" ? "Lead" : "Reviewer"}</span> · </>
               ) : null}
               <span translate="no">{nested || agent.children?.length ? agent.task ?? agent.doing : agent.doing}</span>
             </span>

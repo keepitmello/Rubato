@@ -497,7 +497,7 @@ const proposalKorean: Record<string, string> = {
   "Show 1 unchanged paragraph": "변동 없는 문단 1개 보기", "Show {count} unchanged paragraphs": "변동 없는 문단 {count}개 보기",
   "Hide unchanged paragraphs": "변동 없는 문단 접기", "Text changed": "원문 변경됨",
   "Keep as is": "그대로 두기", "Ask again": "다시 요청하기", Apply: "적용하기",
-  "Could not save the change": "변경 사항을 저장하지 못했습니다", "This proposal is closed.": "이미 처리된 제안입니다.",
+  "Could not save the change": "변경 사항을 저장할 수 없습니다", "This proposal is closed.": "이미 처리된 제안입니다.",
   Opening: "머리말", Identity: "자기소개", "Work rules": "작업 원칙", Delivery: "메시지 전달", Closing: "맺음말",
 };
 

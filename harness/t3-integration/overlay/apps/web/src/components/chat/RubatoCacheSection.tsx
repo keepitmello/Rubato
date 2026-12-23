@@ -128,14 +128,14 @@ export function RubatoCacheSection(props: {
     ? "Cold"
     : cache.state === "warm" && cache.expiresAt != null
       ? `Warm · ${formatRemaining(cache.expiresAt - now)} left`
-      : "Lifetime not published";
+      : "Expiry unknown";
   const canChange = Boolean(props.environmentId && cache.sessionId) && !globalOff && showWarmingControls;
   // The switch moves at once; the thread's answer settles it.
   const on = showWarmingControls && !globalOff && (switching ?? cache.warming.enabled);
   const canChangeAutoCompact = Boolean(props.environmentId && cache.sessionId) && showAutoCompact;
   const autoCompactOn = autoCompactSwitching ?? autoCompactAnswered ?? Boolean(cache.autoCompact?.enabled);
   const autoCompactDescription =
-    "Compacts near the threshold. In notes mode, saved work opens in a new window if you return after the cache expires.";
+    "Auto-summarizes when context fills up, and reopens with saved notes after idle expiry.";
   const endNote = globalOff
     ? "Off in settings"
     : until == null
@@ -195,7 +195,7 @@ export function RubatoCacheSection(props: {
       {showCacheSection ? (
         <>
           <div className="flex items-center justify-between gap-3">
-            <div className="font-medium text-popover-foreground text-xs">Prompt Cache</div>
+            <div className="font-medium text-popover-foreground text-xs">Session cache</div>
             <div
               className={cn("text-[11px] tabular-nums", cold ? "font-medium" : "text-popover-foreground")}
               style={cold ? { color: "var(--color-error)" } : undefined}
@@ -224,7 +224,7 @@ export function RubatoCacheSection(props: {
               </div>
               {on && !cache.warming.indefinite ? (
                 <div className="flex items-center justify-between gap-2 pl-2.5 text-[11px] leading-4">
-                  <span className="text-popover-foreground/65">for</span>
+                  <span className="text-popover-foreground/65">Duration</span>
                   <div className="flex items-center gap-2">
                     <div
                       className="flex items-center rounded-md bg-muted/50"
@@ -269,7 +269,7 @@ export function RubatoCacheSection(props: {
       {showAutoCompact ? (
         <>
           <div className="flex items-center justify-between gap-2 text-[11px] leading-4">
-            <span className="text-popover-foreground/65">Auto-compact</span>
+            <span className="text-popover-foreground/65">Auto-summarize</span>
             <Switch
               size="sm"
               checked={autoCompactOn}

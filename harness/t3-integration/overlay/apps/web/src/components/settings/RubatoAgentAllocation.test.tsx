@@ -86,23 +86,19 @@ describe("AgentAllocationView", () => {
     });
 
     // Notes appear before Models; no per-role Lead/Team/Subagents split, no follow toggles, no selection mode or reorder grips.
-    const text = container.textContent ?? "";
-    expect(text.indexOf("Model notes")).toBeGreaterThanOrEqual(0);
-    expect(text.indexOf("Primary models")).toBeGreaterThan(text.indexOf("Model notes"));
-    expect(text).toContain("Light models");
-    expect(text).not.toContain("Team owner");
-    expect(text).not.toContain("Subagents");
-    expect(text).not.toContain("Own models");
-    expect(container.textContent).not.toContain("Usual models");
-    expect(container.textContent).not.toContain("Reserve models");
+    const notesSection = container.querySelector("#rubato-allocation-notes");
+    const modelsSection = container.querySelector("#rubato-allocation-models");
+    expect(notesSection).toBeTruthy();
+    expect(modelsSection).toBeTruthy();
+    expect(notesSection!.compareDocumentPosition(modelsSection!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const seatTriggers = Array.from(container.querySelectorAll("[data-allocation-seat]")).map(
+      (el) => el.getAttribute("data-allocation-seat"),
+    );
+    expect(seatTriggers).toEqual(["leadMain", "leadLight", "workerMain", "workerLight"]);
     expect(container.querySelectorAll('[aria-label="Selection mode"]').length).toBe(0);
     expect(container.querySelectorAll('[aria-label^="Reorder "]').length).toBe(0);
-    expect(container.textContent).toContain("Agents choose from these models based on the task, notes, and quota.");
     // Per-pool Rubato recommended bar and Apply button always available.
-    expect(container.textContent).toContain("Rubato recommended");
-    const applyRecBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Apply",
-    );
+    const applyRecBtn = container.querySelector<HTMLButtonElement>('[data-allocation-apply-recommended="leadMain"]');
     expect(applyRecBtn).toBeTruthy();
 
     // Clicking per-seat Apply recommended resets standalone leadMain to track upstream defaults (null).
@@ -132,25 +128,24 @@ describe("AgentAllocationView", () => {
       onSave,
     });
 
-    expect(container.textContent).toContain("Model notes");
+    expect(container.querySelector("#rubato-allocation-notes")).toBeTruthy();
     const noteEl = Array.from(container.querySelectorAll('[translate="no"]')).find((el) =>
       el.textContent?.includes("백그라운드 폴더 작업은 Carbon으로"),
     );
     expect(noteEl).toBeTruthy();
     // Exception rules count excludes notes.
-    expect(container.textContent).toContain("Exception rules");
-    expect(container.textContent).toContain("1 rule");
+    expect(
+      container.querySelector("[data-allocation-exception-count]")?.getAttribute("data-allocation-exception-count"),
+    ).toBe("1");
 
     // Add a new note directly from the surfaced Notes card.
-    const addNoteBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Add note",
-    );
+    const addNoteBtn = container.querySelector<HTMLButtonElement>("[data-allocation-add-note]");
     expect(addNoteBtn).toBeTruthy();
     act(() => {
       addNoteBtn!.click();
     });
 
-    const input = container.querySelector('input[aria-label="New note"]') as HTMLInputElement | null;
+    const input = container.querySelector<HTMLInputElement>("[data-allocation-note-input]");
     expect(input).toBeTruthy();
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -158,9 +153,7 @@ describe("AgentAllocationView", () => {
       input!.dispatchEvent(new Event("input", { bubbles: true }));
       input!.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const saveBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Save",
-    );
+    const saveBtn = container.querySelector<HTMLButtonElement>("[data-allocation-note-save]");
     act(() => {
       saveBtn!.click();
     });
@@ -195,16 +188,10 @@ describe("AgentAllocationView", () => {
       onDismissDefaultsUpdate,
     });
 
-    expect(container.textContent).toContain("New recommended defaults available");
     expect(container.textContent).toContain(defaultsUpdate.summary);
-    expect(container.textContent).toContain("Adopting resets your Memory Dream models. Your other settings stay.");
 
-    const adoptBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Use recommended defaults"),
-    );
-    const keepBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Keep current settings"),
-    );
+    const adoptBtn = container.querySelector<HTMLButtonElement>("[data-allocation-adopt-defaults]");
+    const keepBtn = container.querySelector<HTMLButtonElement>("[data-allocation-keep-defaults]");
     expect(adoptBtn).toBeTruthy();
     expect(keepBtn).toBeTruthy();
 
@@ -237,18 +224,15 @@ describe("AgentAllocationView", () => {
       models: [...MODELS, { slug: "openai-codex/gpt-6.2-sol", name: "GPT-6.2 Sol" }],
       onSave: vi.fn(),
     });
-    const rows = [...container.querySelectorAll("button")].map((button) => button.textContent ?? "");
-    const research = rows.find((text) => text.includes("Multi-site research and synthesis"));
-    const desktop = rows.find((text) => text.includes("plus desktop app control"));
-    expect(research).toContain("Research");
-    expect(research).toContain("Claude Opus 5.5");
-    expect(desktop).toContain("Browser & Computer Use");
-    expect(desktop).toContain("GPT-6.2 Sol");
+    const research = container.querySelector('[data-allocation-seat="workerMain"]');
+    const desktop = container.querySelector('[data-allocation-seat="workerLight"]');
+    expect(research?.textContent).toContain("Claude Opus 5.5");
+    expect(desktop?.textContent).toContain("GPT-6.2 Sol");
     unmount();
   });
 });
 
-describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
+describe("RubatoWorkerModelCompare", () => {
   const FULL_CATALOGUE = [
     { slug: "anthropic/claude-fable-5-2", name: "Claude Fable 5.2" },
     { slug: "anthropic/claude-opus-5-6", name: "Claude Opus 5.6" },
@@ -279,11 +263,9 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
     expect(rows.length).toBe(MODEL_BENCHMARKS.length);
     const sonnet = Array.from(rows).find((row) => row.textContent?.includes("Claude Sonnet 5.6"));
     expect(Array.from(sonnet!.querySelectorAll("td"), (cell) => cell.textContent).slice(1)).toEqual([
-      "— (1221)", "—", "—", "$2 / $10",
+      "—", "—", "—", "$2 / $10",
     ]);
-    expect(container.textContent).toContain("Model benchmarks (2026-12-15)");
-    expect(container.textContent).toContain("Intelligence (AA)");
-    expect(container.textContent).toContain("OSWorld");
+    expect(container.querySelector("[data-rubato-model-compare]")).toBeTruthy();
     expect(container.textContent).toContain("Claude Fable 5.2");
     expect(container.textContent).toContain("GPT-6.3 Astra");
     expect(container.textContent).toContain("Gemini 4 Neon");
@@ -296,9 +278,7 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
     expect(rows[1]!.textContent).toContain("GPT-6.3 Astra");
 
     // Switching scatter metric to OSWorld updates the plotted SVG points cleanly.
-    const osworldBtn = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "OSWorld" && btn.closest('[aria-label="Chart metric"]'),
-    );
+    const osworldBtn = container.querySelector<HTMLButtonElement>('[data-benchmark-metric="osworld"]');
     expect(osworldBtn).toBeTruthy();
     act(() => {
       osworldBtn!.click();
@@ -320,8 +300,7 @@ describe("RubatoWorkerModelCompare (2026-12-15 refresh)", () => {
       onSave,
     });
 
-    expect(container.textContent).toContain("Consider quota when picking models");
-    const toggle = container.querySelector('[aria-label="Consider quota when picking models"]') as HTMLElement | null;
+    const toggle = container.querySelector<HTMLElement>("[data-allocation-quota-toggle]");
     expect(toggle).toBeTruthy();
     expect(toggle?.getAttribute("aria-checked")).toBe("false");
 

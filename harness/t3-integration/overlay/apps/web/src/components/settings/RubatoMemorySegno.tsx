@@ -194,21 +194,21 @@ function SegnoBody({
   const records = showAll ? view.records : view.records.slice(0, RECORDS_SHOWN);
   const send = async (text: string, itemId: string) => {
     await sender.send(text, itemId);
-    toastManager.add({ type: "success", title: `Sent to ${view.title}`, description: uiText(`${view.title} reads it in its conversation.`) });
+    toastManager.add({ type: "success", title: `Sent to ${view.title}`, description: uiText(`${view.title} will see it in chat.`) });
     await onChanged();
   };
   return (
     <>
       {!sender.ready ? (
         <p className="-mb-3 px-4 text-xs text-muted-foreground">
-          {`${view.title} is not in the app right now, so answers cannot be sent. Turn it on in Settings › Companion.`}
+          {`${view.title} is turned off. Enable it in Settings › Companion to send messages.`}
         </p>
       ) : null}
 
       {view.status?.sections.map((section, index) => (
         <MemorySection
           key={section.title}
-          title={section.title ? <span translate="no">{section.title}</span> : "Status board"}
+          title={section.title ? <span translate="no">{section.title}</span> : "Overview"}
           aside={index === 0 && view.status?.updatedAt ? <span>{`Updated ${ago(view.status.updatedAt)}`}</span> : undefined}
         >
           <MemoryList>
@@ -248,7 +248,7 @@ function SegnoBody({
 
       <MemorySection title="Records" aside={<Dots parts={[
         view.records.length === 1 ? "1 day" : `${view.records.length} days`,
-        diaries === 1 ? "1 diary day" : `${diaries} diary days`,
+        diaries === 1 ? "1 journal entry" : `${diaries} journal entries`,
       ]} />}>
         {view.records.length === 0 ? <Quiet>No records yet.</Quiet> : null}
         {view.records.length > 0 ? (
@@ -288,7 +288,7 @@ function SegnoBody({
       </MemorySection>
 
       {view.weekly.length > 0 ? (
-        <MemorySection title="Weekly look back" aside={<span>{`${view.weekly.length} weeks`}</span>}>
+        <MemorySection title="Weekly recap" aside={<span>{view.weekly.length === 1 ? "1 week" : `${view.weekly.length} weeks`}</span>}>
           <MemoryList>
             {view.weekly.map((week) => (
               <ListRow key={week.week} onClick={() => onRead(week.path)} trailing={<span translate="no">{week.week.replace(/^\d{4}-/, "")}</span>}>
@@ -378,7 +378,7 @@ function LineRow({
   );
 }
 
-const RECORD_KIND = { daily: "Daily record", diary: "Diary", weekly: "Weekly look back", entity: null, other: null } as const;
+const RECORD_KIND = { daily: "Daily record", diary: "Diary", weekly: "Weekly recap", entity: null, other: null } as const;
 
 /** One record of the companion's as a detail: its name, what it is, its text, and how it changed. */
 function RecordDetail({ data, view, path, topic, onClose }: {
@@ -460,7 +460,7 @@ function RecordDetail({ data, view, path, topic, onClose }: {
         {file ? <ChatMarkdown text={heading && heading[1] === title ? body.slice(heading[0].length) : body} cwd={undefined} /> : null}
       </section>
       {commits && commits.length > 0 ? (
-        <MemorySection title="How it changed" aside={<span>{`${commits.length} changes`}</span>}>
+        <MemorySection title="How it changed" aside={<span>{commits.length === 1 ? "1 change" : `${commits.length} changes`}</span>}>
           <ActivityList label="How it changed">
             {commits.slice(0, 8).map((commit) => (
               <ActivityRow

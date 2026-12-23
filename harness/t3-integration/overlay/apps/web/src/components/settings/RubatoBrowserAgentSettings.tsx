@@ -7,6 +7,7 @@ import {
   type BrowserAgentBackend,
   type BrowserAgentSettingsStatus,
 } from "../../state/rubatoBrowserAgentSettings";
+import { uiText } from "../../rubatoI18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -15,10 +16,11 @@ import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function reportError(title: string, error: unknown) {
+  console.error("[RubatoBrowserAgentSettings]", title, error);
   toastManager.add({
     type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
+    title: uiText(title),
+    description: uiText("Try again in a moment."),
   });
 }
 
@@ -94,8 +96,8 @@ export function RubatoBrowserAgentSettingsSection({
   return wrap(
     <>
       <SettingsRow
-        title="Backend"
-        description="Aside uses its built-in AI browser; ego (lite) runs a lightweight local worker with no extra account."
+        title="Browser engine"
+        description="Aside uses its built-in browser; ego (lite) runs locally with no extra account."
         control={
           <div className="flex flex-wrap items-center gap-2">
             <Button

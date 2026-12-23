@@ -46,7 +46,7 @@ export function RubatoUpdateDialog() {
         toastManager.add({
           type: "info",
           title: "Update scheduled",
-          description: "Rubato downloads and rebuilds in the background, then restarts once running tool calls finish. Settings > About can restart it now instead.",
+          description: "Rubato downloads in the background, then restarts once current tasks finish. You can restart now in Settings › About.",
         });
       }
     }

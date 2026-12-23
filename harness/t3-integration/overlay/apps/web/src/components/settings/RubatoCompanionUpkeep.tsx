@@ -45,9 +45,9 @@ export function CompanionUpkeep({ target, companion, models, onSaved }: {
 }
 
 const DOCS_MODE_LABELS: Record<DocsRoot["mode"], string> = {
-  edit: "edits directly",
-  branch: "review branch",
-  report: "reads only",
+  edit: "Edit directly",
+  branch: "Propose on branch",
+  report: "Read only",
 };
 
 /**
@@ -90,8 +90,8 @@ function DreamSection({
   return (
     <div id={`rubato-companion-dream-${id}`}>
       <MemoryRow actions={local.length > 0 ? (
-        <Button size="xs" variant="ghost" disabled={busy} onClick={() => void store([])}>
-          Stop using its own models
+        <Button size="xs" variant="ghost" data-companion-clear-models={id} disabled={busy} onClick={() => void store([])}>
+          Use default models
         </Button>
       ) : null}>
         <span translate="no" className="break-all font-medium">{title}</span>
@@ -158,7 +158,7 @@ function DocsUpkeep({
               if (typeof next === "string") void save({ dream: { docs: { cadence: next as DocsCadence } } });
             }}
           >
-            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="How often documents are tidied" disabled={busy}>
+            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="How often documents are cleaned up" disabled={busy}>
               <SelectValue>{DOCS_CADENCE_LABELS[docs.cadence]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -171,8 +171,8 @@ function DocsUpkeep({
           </Select>
         }
       >
-        <span>Tidying documents</span>
-        <Muted>{docs.roots.length === 0 ? "Nothing to tend yet. Tell it which folders to keep tidy." : "Documents are tidied after memory."}</Muted>
+        <span>Document cleanup</span>
+        <Muted>{docs.roots.length === 0 ? "No folders added yet." : "Documents are cleaned up after memory upkeep."}</Muted>
       </MemoryRow>
       {docs.roots.map((root, index) => (
         <MemoryRow
@@ -181,8 +181,8 @@ function DocsUpkeep({
           data-rubato-companion-docs-root=""
           actions={
             <>
-              {modeSelect(root.mode, (next) => void saveRoots(docs.roots.map((item, at) => (at === index ? { ...item, mode: next } : item))), "How it is tended")}
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveRoots(docs.roots.filter((_, at) => at !== index))}>
+              {modeSelect(root.mode, (next) => void saveRoots(docs.roots.map((item, at) => (at === index ? { ...item, mode: next } : item))), "Cleanup mode")}
+              <Button size="sm" variant="ghost" data-companion-remove-root={root.path} disabled={busy} onClick={() => void saveRoots(docs.roots.filter((_, at) => at !== index))}>
                 Remove
               </Button>
             </>
@@ -193,14 +193,14 @@ function DocsUpkeep({
       ))}
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
         <Input
-          aria-label="Folder or file to tend"
+          aria-label="Folder or file to clean up"
           className="h-8 min-w-36 flex-1"
           placeholder="~/Github-repos/project/docs"
           value={path}
           disabled={busy}
           onChange={(event) => setPath(event.target.value)}
         />
-        {modeSelect(mode, setMode, "How the new place is tended")}
+        {modeSelect(mode, setMode, "Cleanup mode for new folder")}
         <Button
           size="sm"
           variant="outline"

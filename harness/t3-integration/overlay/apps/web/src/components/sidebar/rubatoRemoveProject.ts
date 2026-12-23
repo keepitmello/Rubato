@@ -26,28 +26,62 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useUiStateStore } from "../../uiStateStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
+export type RemoveProjectConfirmEntryId =
+  | "summary"
+  | "path"
+  | "history-cleared"
+  | "files-kept"
+  | "irreversible";
+
+export interface RemoveProjectConfirmEntry {
+  readonly id: RemoveProjectConfirmEntryId;
+  readonly text: string;
+}
+
+/** The confirmation's structured entries, in the words T3's project settings use. */
+export function removeProjectConfirmEntries(input: {
+  name: string;
+  paths: readonly string[];
+  threadCount: number;
+}): RemoveProjectConfirmEntry[] {
+  const { name, paths, threadCount } = input;
+  return [
+    {
+      id: "summary",
+      text:
+        threadCount > 0
+          ? threadCount === 1
+            ? uiText(`Remove project "${name}" and delete its 1 thread?`)
+            : uiText(`Remove project "${name}" and delete its ${threadCount} threads?`)
+          : uiText(`Remove project "${name}"?`),
+    },
+    ...paths.map((path) => ({ id: "path" as const, text: uiText(`Path: ${path}`) })),
+    {
+      id: "history-cleared",
+      text:
+        threadCount > 0
+          ? uiText("This permanently clears conversation history for those threads and any archived threads.")
+          : uiText("This permanently clears any archived conversation history."),
+    },
+    {
+      id: "files-kept",
+      text: uiText("This removes only the project entries, not the files on disk."),
+    },
+    {
+      id: "irreversible",
+      text: uiText("This action cannot be undone."),
+    },
+  ];
+}
+
 /** The confirmation's lines, in the words T3's project settings use. */
 export function removeProjectConfirmLines(input: {
   name: string;
   paths: readonly string[];
   threadCount: number;
 }): string[] {
-  const { name, paths, threadCount } = input;
-  return [
-    threadCount > 0
-      ? threadCount === 1
-        ? uiText(`Remove project "${name}" and delete its 1 thread?`)
-        : uiText(`Remove project "${name}" and delete its ${threadCount} threads?`)
-      : uiText(`Remove project "${name}"?`),
-    ...paths.map((path) => uiText(`Path: ${path}`)),
-    threadCount > 0
-      ? uiText("This permanently clears conversation history for those threads and any archived threads.")
-      : uiText("This permanently clears any archived conversation history."),
-    uiText("This removes only the project entries, not the files on disk."),
-    uiText("This action cannot be undone."),
-  ];
+  return removeProjectConfirmEntries(input).map((entry) => entry.text);
 }
-
 function reportFailure(title: string, error: unknown) {
   toastManager.add(
     stackedThreadToast({

@@ -55,8 +55,8 @@ describe("persona bundle", () => {
     const words = reviewCopy("ko", "루");
     const initial = chooseEdit(chooseEdit({}, "old", false, "removed"), "a", false, "  이대로  ");
     const none = chooseAll(initial, items, false);
-    expect(words.selection(reviewDecision(items, none))).toBe("모두 원문 유지");
-    expect(words.confirm(0)).toBe("그대로 두기");
+    expect(words.selection(reviewDecision(items, none))).toBe("모두 유지");
+    expect(words.confirm(0)).toBe("현재대로 유지하기");
     const some = chooseEdit(chooseEdit(none, "b", true, "ignored"), "c", false, "  ");
     expect(reviewDecision(items, some)).toEqual({ applyIds: ["b"], declineIds: ["a", "c"], reasons: { a: "이대로" } });
     const all = reviewDecision(items, chooseAll(some, items, true));

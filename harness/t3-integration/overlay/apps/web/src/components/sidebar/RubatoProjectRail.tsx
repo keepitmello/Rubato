@@ -383,7 +383,7 @@ export function RubatoProjectRail() {
           return (
           <RailButton
             key={item.id}
-            label={!item.settings.enabled ? `${item.title} (off) · turn on` : item.threadId === null ? `${item.title} (starting)` : item.title}
+            label={!item.settings.enabled ? `${item.title} (off) · Click to enable` : item.threadId === null ? `${item.title} (starting)` : item.title}
             active={active}
             unread={unread}
             onClick={() => {
@@ -478,7 +478,7 @@ export function RubatoProjectRail() {
         <RailButton
           label={
             onboardingPending
-              ? `Settings · 시작하기 (${onboardingStatus.completedCount}/${onboardingStatus.totalCount})`
+              ? `Settings · Getting started (${onboardingStatus.completedCount}/${onboardingStatus.totalCount})`
               : "Settings"
           }
           active={onPage("/settings")}

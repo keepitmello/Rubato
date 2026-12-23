@@ -74,14 +74,14 @@ const POOL_DESCRIPTIONS: Readonly<Record<(typeof POOL_SEAT_IDS)[number], string>
 };
 
 const NOT_USED_AS: Readonly<Record<SeatId, string>> = {
-  leadMain: "Not used in Primary models",
-  leadLight: "Not used in Light models",
-  owner: "Not used as Team owner",
-  verifier: "Not used as Team verifier",
-  subagentMain: "Not used as Subagent main",
-  subagentLight: "Not used as Subagent light",
-  workerMain: "Not used in Research",
-  workerLight: "Not used in Browser & Computer Use",
+  leadMain: "Excluded from Primary models",
+  leadLight: "Excluded from Light models",
+  owner: "Excluded from Team lead",
+  verifier: "Excluded from Reviewer",
+  subagentMain: "Excluded from Worker (main)",
+  subagentLight: "Excluded from Worker (light)",
+  workerMain: "Excluded from Research",
+  workerLight: "Excluded from Browser & Computer Use",
 };
 
 const DEFAULT_EFFORT = "__default__";
@@ -92,7 +92,8 @@ function ModelIcon({ slug }: { readonly slug: string }) {
 }
 
 function reportError(title: string, error: unknown) {
-  toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
+  console.error(title, error);
+  toastManager.add({ type: "error", title, description: "Check your connection and try again." });
 }
 
 /** One folded row in a grouped card: title and subtitle, a calm value, a disclosure chevron. */
@@ -101,12 +102,14 @@ function DisclosureRow({
   subtitle,
   value,
   defaultOpen = false,
+  seatId,
   children,
 }: {
   readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   readonly value?: ReactNode;
   readonly defaultOpen?: boolean;
+  readonly seatId?: SeatId;
   readonly children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -114,6 +117,7 @@ function DisclosureRow({
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger
         data-rubato-list-row=""
+        data-allocation-seat={seatId}
         className={cn(
           "flex w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           subtitle ? "min-h-[52px]" : "min-h-9",
@@ -396,7 +400,7 @@ function SeatEditor({
           {matchesRecommended ? (
             <span className="shrink-0 text-[11px] text-muted-foreground">Using recommended</span>
           ) : (
-            <Button size="xs" variant="outline" onClick={applySeatRecommended}>
+            <Button size="xs" variant="outline" data-allocation-apply-recommended={seatId} onClick={applySeatRecommended}>
               Apply
             </Button>
           )}
@@ -517,14 +521,14 @@ function RuleEditor({
     <>
       {rule.kind === "avoid" ? (
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 pt-2.5">
-          <span className="text-[13px] text-foreground">Group</span>
+          <span className="text-[13px] text-foreground">Role</span>
           <Select
             value={rule.seat}
             onValueChange={(next) => {
               if (typeof next === "string" && next) onChange({ ...rule, seat: next as SeatId });
             }}
           >
-            <SelectTrigger size="sm" className="w-48" aria-label="Seat">
+            <SelectTrigger size="sm" className="w-48" aria-label="Role">
               <SelectValue>{SEAT_FULL_NAME[rule.seat]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -549,7 +553,7 @@ function RuleEditor({
 }
 
 const RULE_TEXT = {
-  fixed: "In any seat, this model is used",
+  fixed: "Always use this model",
   approval: "Used only when you name it or approve it",
 } as const;
 
@@ -584,7 +588,7 @@ function AddRuleSelect({ models, onAdd }: { readonly models: readonly Allocation
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value="fixed">A fixed model for a kind of work</SelectItem>
-        <SelectItem value="avoid">Models kept out of a seat</SelectItem>
+        <SelectItem value="avoid">Excluded models</SelectItem>
         <SelectItem value="approval">Models used only with permission</SelectItem>
       </SelectPopup>
     </Select>
@@ -674,6 +678,7 @@ function AddNoteRow({ onAdd }: { readonly onAdd: (text: string) => void }) {
           size="sm"
           autoFocus
           translate="no"
+          data-allocation-note-input=""
           aria-label="New note"
           placeholder="Write a standing model preference…"
           value={draft}
@@ -688,7 +693,7 @@ function AddNoteRow({ onAdd }: { readonly onAdd: (text: string) => void }) {
             }
           }}
         />
-        <Button size="xs" onClick={commit} disabled={!draft.trim()}>
+        <Button size="xs" data-allocation-note-save="" onClick={commit} disabled={!draft.trim()}>
           Save
         </Button>
         <Button
@@ -710,6 +715,7 @@ function AddNoteRow({ onAdd }: { readonly onAdd: (text: string) => void }) {
       <Button
         size="sm"
         variant="ghost"
+        data-allocation-add-note=""
         className="-ms-1.5 h-8 px-1.5 text-[13px] font-normal"
         onClick={() => setAdding(true)}
       >
@@ -749,10 +755,10 @@ function DefaultsUpdateBanner({
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
-          <Button size="xs" variant="outline" disabled={busy} onClick={onDismiss}>
+          <Button size="xs" variant="outline" data-allocation-keep-defaults="" disabled={busy} onClick={onDismiss}>
             Keep current settings
           </Button>
-          <Button size="xs" disabled={busy} onClick={onAdopt}>
+          <Button size="xs" data-allocation-adopt-defaults="" disabled={busy} onClick={onAdopt}>
             Use recommended defaults
           </Button>
         </div>
@@ -853,6 +859,7 @@ export function AgentAllocationView({
         />
       ) : null}
       <RubatoSettingsGroupSection
+        id="rubato-allocation-notes"
         title="Model notes"
         footer="Tell Rubato your model preferences in chat (including role or task rules) and they collect here."
       >
@@ -872,7 +879,7 @@ export function AgentAllocationView({
         )}
         <AddNoteRow onAdd={(text) => onSave(addNote(stored, text))} />
       </RubatoSettingsGroupSection>
-      <RubatoSettingsGroupSection title="Models">
+      <RubatoSettingsGroupSection id="rubato-allocation-models" title="Models">
         <div
           data-rubato-list-row=""
           className="flex min-h-[48px] items-center justify-between gap-4 px-4 py-2.5"
@@ -882,10 +889,11 @@ export function AgentAllocationView({
               Consider quota when picking models
             </div>
             <div className="text-[12px] leading-[16px] text-muted-foreground">
-              Off by default so work spreads evenly across each pool and 0% credit limits aren&apos;t skipped. Turn on to prefer models with more remaining quota.
+              Off by default to balance usage evenly. Turn on to prefer models with more quota left.
             </div>
           </div>
           <Switch
+            data-allocation-quota-toggle=""
             checked={stored.considerQuota === true}
             onCheckedChange={(checked) => onSave({ ...stored, considerQuota: Boolean(checked) })}
             aria-label="Consider quota when picking models"
@@ -896,6 +904,7 @@ export function AgentAllocationView({
           return (
             <DisclosureRow
               key={seatId}
+              seatId={seatId}
               title={title}
               subtitle={description}
               value={<SeatValueSummary seat={effectiveSeat} nameOf={nameOf} />}
@@ -914,12 +923,14 @@ export function AgentAllocationView({
         })}
       </RubatoSettingsGroupSection>
       <RubatoSettingsGroupSection
+        id="rubato-allocation-rules"
         title="Rules"
-        footer="A model you name in a request still wins over this allocation."
+        footer="A model you name in a request still takes priority."
       >
         <Collapsible open={rulesOpen} onOpenChange={setRulesOpen}>
           <CollapsibleTrigger
             data-rubato-list-row=""
+            data-allocation-exception-count={String(exceptionRules.length)}
             className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span className="min-w-0 flex-1 text-[13px] leading-4 text-foreground">
@@ -982,7 +993,7 @@ export function RubatoAgentAllocationSection({
       setStatus(next);
       setStored(next.stored ?? EMPTY_ALLOCATION);
     } catch (error) {
-      reportError("Could not read the agent allocation", error);
+      reportError("Could not load model assignments", error);
     }
   }, [environmentId]);
   useEffect(() => {
@@ -1005,7 +1016,7 @@ export function RubatoAgentAllocationSection({
       setStored(saved.stored ?? EMPTY_ALLOCATION);
     } catch (error) {
       setStored(previous);
-      reportError("Could not save the agent allocation", error);
+      reportError("Could not save model assignments", error);
     }
   };
 
@@ -1054,7 +1065,7 @@ export function RubatoAgentAllocationSection({
           onClick={() => void adoptDefaults()}
         >
           <RotateCcwIcon className="size-3" aria-hidden />
-          Reset model pools
+          Reset to defaults
         </Button>
       ) : null}
       {headerAction}
@@ -1064,7 +1075,7 @@ export function RubatoAgentAllocationSection({
   return (
     <SettingsSection
       id="rubato-agent-allocation"
-      title="Agent allocation"
+      title="Model defaults"
       variant="plain"
       headerAction={combinedHeaderAction}
     >
@@ -1074,7 +1085,7 @@ export function RubatoAgentAllocationSection({
           {status.configError ? (
             <RubatoGroupedCard>
               <p className="px-4 py-2.5 text-[13px] text-muted-foreground">
-                The saved allocation could not be read, so the default is in use. Saving here writes a new one.
+                Could not load saved model assignments, so defaults are in use. Saving here creates a new file.
               </p>
             </RubatoGroupedCard>
           ) : null}
@@ -1093,7 +1104,7 @@ export function RubatoAgentAllocationSection({
       ) : (
         <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
           <Spinner className="size-3.5" />
-          <span>Loading the agent allocation…</span>
+          <span>Loading model assignments…</span>
         </div>
       )}
     </SettingsSection>

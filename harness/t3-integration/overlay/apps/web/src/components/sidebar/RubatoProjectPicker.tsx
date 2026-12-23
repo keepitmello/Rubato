@@ -171,10 +171,10 @@ function ProjectRow(props: {
         tabIndex={-1}
         aria-label={
           props.listed
-            ? `Move ${props.group.displayName} to other projects`
-            : `Add ${props.group.displayName} to my projects`
+            ? `Hide ${props.group.displayName} from My projects`
+            : `Add ${props.group.displayName} to My projects`
         }
-        title={props.listed ? "Move to other projects" : "Add to my projects"}
+        title={props.listed ? "Hide from My projects" : "Add to My projects"}
         onClick={props.onToggleListed}
         className="hidden size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-accent hover:text-foreground group-hover/row:flex"
       >
@@ -257,8 +257,8 @@ export function RubatoProjectPicker(props: RubatoProjectPickerProps) {
     const clicked = await api.contextMenu.show(
       [
         listed
-          ? { id: "unlist", label: "Move to other projects" }
-          : { id: "list", label: "Add to my projects" },
+          ? { id: "unlist", label: "Hide from My projects" }
+          : { id: "list", label: "Add to My projects" },
         { id: "settings", label: "Project settings…" },
         { id: "remove", label: "Remove project from Rubato…", destructive: true },
       ],

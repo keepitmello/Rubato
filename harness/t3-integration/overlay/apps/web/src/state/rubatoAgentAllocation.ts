@@ -55,9 +55,9 @@ export interface DefaultsUpdateInfo {
 }
 
 export function defaultsUpdateImpact({ targets }: DefaultsUpdateInfo): string {
-  if (!targets?.dream) return "Adopting resets your model pools. Your rules and notes stay.";
-  if (!targets.allocation) return "Adopting resets your Memory Dream models. Your other settings stay.";
-  return "Adopting resets your model pools and Memory Dream models. Your rules and notes stay.";
+  if (!targets?.dream) return "Resets your model lists. Rules and notes stay.";
+  if (!targets.allocation) return "Resets your automatic upkeep models. Other settings stay.";
+  return "Resets your model lists and automatic upkeep models. Rules and notes stay.";
 }
 
 export interface AgentAllocationStatus {

@@ -217,9 +217,9 @@ export function RubatoTimelineWorkerCard({
           onClick={(e) => e.stopPropagation()}
         >
           {!isBrowser && !isDone && environmentId && progressPath ? (
-            <button type="button" disabled={stopping} onClick={() => void stopDesktop()}
+            <button type="button" data-worker-action="stop" disabled={stopping} onClick={() => void stopDesktop()}
               className="rounded px-2 py-1 text-[11px] font-medium text-destructive hover:bg-muted">
-              {stopping ? msg("Stopping…", "중지 중…") : stopFailed ? msg("Retry stop", "중지 재시도") : msg("Stop", "중지")}
+              {stopping ? msg("Stopping…", "중지 중…") : stopFailed ? msg("Retry stop", "다시 중지하기") : msg("Stop", "중지하기")}
             </button>
           ) : null}
           {isBrowser && !isDone ? (

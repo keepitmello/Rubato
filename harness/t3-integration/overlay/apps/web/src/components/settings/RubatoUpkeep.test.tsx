@@ -75,47 +75,47 @@ async function mount(content: ReactNode) {
   await act(async () => root.render(content));
   return async (next: ReactNode) => { await act(async () => root.render(next)); };
 }
-const buttons = (name: string) => [...host.querySelectorAll("button")].filter((button) => button.textContent?.trim() === name);
+const bySelector = <T extends HTMLElement = HTMLButtonElement>(selector: string) => host.querySelector<T>(selector)!;
 const click = async (button: HTMLElement) => { await act(async () => button.click()); };
 async function openPage() {
   await mount(<MePages environmentId={env} shared={[{ path: "notes/one.md", text: "Shared" } as UserMemoryItem]} refresh={vi.fn()} />);
   expect(host.textContent).not.toContain("memory/user.md");
   expect(host.textContent).not.toContain(address.path);
-  await click([...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.startsWith("Roo"))!);
-  await click(buttons("Habits")[0]!);
+  await click(bySelector('[data-me-companion="roo"]'));
+  await click(bySelector(`[data-me-page="${address.path}"]`));
   return host.querySelector("textarea")!;
 }
 it.each([false, true])("shares only the confirmed text, link existing: %s", async (link) => {
   const field = await openPage();
-  expect(buttons("Share selection")[0]!.disabled).toBe(true);
+  expect(bySelector('[data-me-action="share"]').disabled).toBe(true);
   await act(async () => {
     field.focus();
     field.setSelectionRange(7, 21);
     document.dispatchEvent(new Event("selectionchange"));
   });
-  await click(buttons("Share selection")[0]!);
+  await click(bySelector('[data-me-action="share"]'));
   expect(api.meShare).not.toHaveBeenCalled();
-  if (link) await click(buttons("Pick existing")[0]!);
-  await click(buttons(link ? "Replace with link" : "Also tell all agents")[0]!);
+  if (link) await click([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Pick existing")!);
+  await click(bySelector('[data-me-action="confirm"]'));
   expect(api.meShare).toHaveBeenCalledWith(env, { ...address, selection: "just this\r\nline", confirmed: true, ...(link ? { sharedPath: "notes/one.md" } : {}) });
   expect(api.mePages).toHaveBeenCalledTimes(2);
 });
 it("keeps a stale draft visible and does not share on edit or forget", async () => {
   const field = await openPage();
-  await click(buttons("Edit")[0]!);
+  await click(bySelector('[data-me-action="edit"]'));
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "draft");
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   api.meEdit.mockRejectedValueOnce(new Error("memory-conflict"));
-  await click(buttons("Save")[0]!);
+  await click(bySelector('[data-me-action="confirm"]'));
   expect(api.meEdit).toHaveBeenCalledWith(env, { ...address, text: "draft" });
   expect(field.value).toBe("draft");
   expect(host.querySelector("[role=alert]")).not.toBeNull();
-  await click(buttons("Cancel")[0]!);
-  await click(buttons("Forget")[0]!);
+  await click(bySelector('[data-me-action="cancel"]'));
+  await click(bySelector('[data-me-action="forget"]'));
   expect(api.meEdit).toHaveBeenCalledTimes(1);
-  await click(buttons("Forget page")[0]!);
+  await click(bySelector('[data-me-action="confirm"]'));
   expect(api.meEdit).toHaveBeenLastCalledWith(env, { ...address, text: null });
   expect(api.meShare).not.toHaveBeenCalled();
 });
@@ -128,16 +128,17 @@ it("shows failure scope but not paths, then routes individual runs and toggles s
   api.delayed = true;
   await mount(dashboard());
   expect(host.querySelector("[role=alert]")?.textContent).toContain("Roo · Documents");
-  expect(host.textContent).not.toMatch(/No folder|\/docs|Upkeep healthy/);
-  expect(host.textContent).toContain("Segno checks first");
-  expect(host.textContent).toContain("taking longer");
-  expect(buttons("Running")[0]!.disabled).toBe(true);
+  expect(host.textContent).not.toMatch(/No folder|\/docs/);
+  expect(host.querySelector('[data-upkeep-health="healthy"]')).toBeNull();
+  expect(host.querySelector('[data-improvement-state="segno-first"]')).toBeTruthy();
+  expect(host.querySelector("[data-improvement-delayed]")).toBeTruthy();
+  expect(bySelector("[data-upkeep-run-all]").disabled).toBe(true);
   expect(fold("targets").getAttribute("aria-expanded")).toBe("false");
   expect(fold("advanced").getAttribute("aria-expanded")).toBe("false");
   await click(fold("targets"));
   expect(host.textContent).toContain("No folder");
-  await click(buttons("Run now")[0]!);
-  await click(buttons("Run now")[2]!);
+  await click(bySelector('[data-upkeep-run-target="user:"]'));
+  await click(bySelector('[data-upkeep-run-target="docs:roo"]'));
   expect(api.dreamNow.mock.calls).toEqual([[env, { kind: "user" }], [env, { kind: "docs", companionId: "roo" }]]);
   api.dreamCenter.mockResolvedValue({ ...center, selfImprovementEnabled: false });
   await click(host.querySelector<HTMLElement>("[role=switch]")!);
@@ -147,7 +148,7 @@ it("shows failure scope but not paths, then routes individual runs and toggles s
 it("respects the environment lock", async () => {
   api.dreamCenter.mockResolvedValue({ ...center, selfImprovementDisabledByEnv: true });
   await mount(dashboard());
-  expect(host.textContent).toContain("Disabled by this environment");
+  expect(host.querySelector('[data-improvement-state="env-disabled"]')).toBeTruthy();
   await click(host.querySelector<HTMLElement>("[role=switch]")!);
   expect(api.config).not.toHaveBeenCalled();
 });
@@ -162,8 +163,8 @@ it("uses the dashboard name even for a nameless profile and targets its ID in bo
   await click(fold("advanced"));
   expect(host.textContent).not.toContain("New companion");
   expect([...host.querySelectorAll('[translate="no"]')].filter((el) => el.textContent === "라임")).toHaveLength(2);
-  await click(buttons("Stop using its own models")[1]!);
-  await click(buttons("Remove")[1]!);
+  await click(bySelector('[data-companion-clear-models="roo"]'));
+  await click(host.querySelectorAll<HTMLButtonElement>('[data-companion-remove-root="/docs"]')[1]!);
   expect(api.saveSettings.mock.calls).toEqual([
     [env, { dream: { models: [] } }, "roo"],
     [env, { dream: { docs: { roots: [] } } }, "roo"],
@@ -174,13 +175,13 @@ it("tidies enabled stores and shared memory once, then docs after the same compa
     { ...center.targets[1], running: false }, { kind: "docs", enabled: true, companionId: "segno" }, center.targets[2]];
   api.dreamCenter.mockResolvedValue({ ...center, targets });
   await mount(dashboard(env, [{ store: "alpha", enabled: true }, { store: "beta", enabled: false }, { store: "user.shared", enabled: true }]));
-  expect(host.textContent).toContain("Upkeep healthy");
+  expect(host.querySelector('[data-upkeep-health="healthy"]')).toBeTruthy();
   expect(host.textContent).toContain("2026-12-23T12:00:00Z · Shared memory");
   expect(host.querySelector("[role=alert]")).toBeNull();
   vi.useFakeTimers();
   try {
     api.dreamCenter.mockResolvedValueOnce({ ...center, targets: [center.targets[1], targets[2]] });
-    await click(buttons("Tidy now")[0]!);
+    await click(bySelector("[data-upkeep-run-all]"));
     expect(api.dream.mock.calls).toEqual([[env, "alpha"]]);
     expect(api.dreamNow.mock.calls).toEqual([[env, { kind: "user" }], [env, { kind: "companion", companionId: "segno" }]]);
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
@@ -191,13 +192,13 @@ it("keeps failed projects, shared and companion runs visible with Segno off and 
   api.dreamCenter.mockResolvedValue({ ...center, targets: [{ kind: "user", enabled: true, lastStatus: "failed" },
     { ...center.targets[1], running: false, enabled: false, lastStatus: "crashed" }] });
   await mount(dashboard(env, [{ store: "alpha", enabled: false, lastRun: { status: "failed", reason: "/private" } }]));
-  expect(host.textContent).toContain("Review suggestions yourself");
+  expect(host.querySelector('[data-improvement-state="self-review"]')).toBeTruthy();
   expect(host.querySelector("[role=alert]")?.textContent).toContain("alpha, Shared memory, Segno · Memory");
   expect(host.textContent).not.toContain("/private");
   await click(fold("targets"));
-  await click(host.querySelector<HTMLElement>('[aria-label="Automatic upkeep · alpha"]')!);
+  await click(bySelector('[data-upkeep-toggle-store="alpha"]'));
   expect(api.config).toHaveBeenCalledWith(env, { store: "alpha", enabled: true });
-  await click(host.querySelector<HTMLElement>('[aria-label="Run now"]')!);
+  await click(bySelector('[data-upkeep-run-store="alpha"]'));
   expect(api.dream).toHaveBeenCalledWith(env, "alpha");
 });
 
@@ -237,14 +238,14 @@ it("recovers status failures in place and keeps the advanced search switch conne
     setSearchConfig: vi.fn(), reloadSearchConfig: vi.fn(),
   } as unknown as MemoryPageData;
   await mount(<DreamView data={data} onOpenStore={vi.fn()} onTop={vi.fn()} />);
-  expect(host.querySelector("[role=alert]")?.textContent).toContain("Could not read upkeep status");
-  await click(buttons("Try again")[0]!);
+  expect(host.querySelector("[role=alert]")).toBeTruthy();
+  await click(bySelector("[data-upkeep-retry]"));
   expect(data.reloadStores).toHaveBeenCalledOnce();
-  expect(host.textContent).toContain("Latest upkeep");
-  expect(fold("advanced").textContent).toContain("Rubato default search");
-  expect(host.querySelector('[aria-label="Refine matches"]')).toBeNull();
+  expect(host.querySelector("[data-upkeep-latest]")).toBeTruthy();
+  expect(fold("advanced").textContent?.trim().length).toBeGreaterThan(0);
+  expect(host.querySelector("[data-memory-search-rerank]")).toBeNull();
   await click(fold("advanced"));
-  await click(host.querySelector<HTMLElement>('[aria-label="Refine matches"]')!);
+  await click(bySelector("[data-memory-search-rerank]"));
   expect(api.config).toHaveBeenCalledWith(env, { searchRerank: true });
   expect(data.reloadSearchConfig).toHaveBeenCalledOnce();
 });

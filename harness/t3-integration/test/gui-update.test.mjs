@@ -369,7 +369,7 @@ test('a failed job is visible once after reopening, with access to its log', asy
   await ui.controller.tick();
   await ui.controller.tick();
   assert.equal(ui.dialogs.filter((dialog) => dialog.type === 'error').length, 1);
-  assert.equal(ui.dialogs[0].detail, 'test failure');
+  assert.ok(ui.dialogs[0].detail && !ui.dialogs[0].detail.includes('test failure'));
   assert.equal((await readJson(path.join(h.directory, 'seen.json'))).token, token);
 });
 
@@ -382,7 +382,8 @@ test('a failed restart is shown as a restart after reopening', async (t) => {
   const errors = ui.dialogs.filter((dialog) => dialog.type === 'error');
   assert.equal(errors.length, 1);
   assert.equal(errors[0].message, 'The restart did not finish');
-  assert.equal(errors[0].detail, 'build failed');
+  assert.match(errors[0].detail, /restart/i);
+  assert.ok(!errors[0].detail.includes('build failed'));
 });
 
 // A restart builds before it quits the app so work goes on meanwhile; the update's
@@ -431,7 +432,15 @@ test('menu check: skips the snooze and interval, and answers up-to-date and fail
   assert.deepEqual(broken.notices, []);
   await broken.controller.tick(true);
   assert.equal(broken.notices[0].type, 'error');
-  assert.match(broken.notices[0].detail, /브랜치/);
+  assert.match(broken.notices[0].detail, /branch/i);
+
+  const brokenKo = uiHarness(t, h, [], {
+    locale: () => 'ko-KR',
+    check: async () => { throw new Error('현재 브랜치는 dev 입니다.'); },
+  });
+  await brokenKo.controller.tick(true);
+  assert.equal(brokenKo.notices[0].type, 'error');
+  assert.match(brokenKo.notices[0].detail, /브랜치/);
 });
 
 test('menu check: a click during the startup check is carried, not dropped', async (t) => {

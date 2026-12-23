@@ -3,7 +3,9 @@ import { msg } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import dictionary from "@t3tools/shared/rubatoI18n.ko.json" with { type: "json" };
 import { applyLanguage, m } from "./messages.ts";
+import { RUBATO_MENU_WORDING } from "./rubatoKorean.ts";
 import english from "./translations/en.json" with { type: "json" };
 import korean from "./translations/ko.json" with { type: "json" };
 
@@ -17,15 +19,16 @@ const switchTo = (language: string) =>
 describe("the desktop's Korean wording", () => {
   it("keeps the menu bar's names, then Rubato's dictionary, then T3's Korean", async () => {
     await switchTo("ko");
-    // Menus as the user has them today (T3's own: 새로 고침, 창 닫기, 전체 선택).
-    expect(m(msg`Reload`)).toBe("새로고침");
-    expect(m(msg`Close Window`)).toBe("윈도우 닫기");
-    expect(m(msg({ context: "Edit menu item" })`Select All`)).toBe("모두 선택");
-    expect(m(msg({ context: "menu bar title" })`Edit`)).toBe("편집");
+    // Layer 1: macOS menu bar wording takes precedence over T3 and general dictionary.
+    expect(m(msg`Reload`)).toBe(RUBATO_MENU_WORDING.exact.Reload);
+    expect(m(msg`Close Window`)).toBe(RUBATO_MENU_WORDING.exact["Close Window"]);
+    expect(m(msg({ context: "Edit menu item" })`Select All`)).toBe(RUBATO_MENU_WORDING.exact["Select All"]);
+    expect(m(msg({ context: "menu bar title" })`Edit`)).toBe(RUBATO_MENU_WORDING.exact.Edit);
     expect(m(msg`About ${{ appName: "Rubato" }}`)).toBe("Rubato 정보");
-    // A dialog button in the dictionary's wording (T3's own: 취소).
-    expect(m(msg`Cancel`)).toBe("취소하기");
-    expect(m(msg({ context: "button, grants a site permission" })`Allow`)).toBe("허용하기");
+    // Layer 2: Rubato's shared dictionary overrides T3's Korean.
+    const dict = dictionary.exact as Record<string, string>;
+    expect(m(msg`Cancel`)).toBe(dict.Cancel);
+    expect(m(msg({ context: "button, grants a site permission" })`Allow`)).toBe(dict.Allow);
     // Neither has it: T3's Korean.
     const hash = Object.entries(english).find(([, source]) => source === "Bring All to Front")![0];
     expect(m(msg`Bring All to Front`)).toBe((korean as unknown as Record<string, string>)[hash]);

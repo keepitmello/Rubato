@@ -39,6 +39,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { uiText } from "../../rubatoI18n";
 import {
   usePersistEnvironmentProviderInstanceMutation,
   usePrimarySettings,
@@ -110,7 +111,7 @@ const LOCAL_AGY_ISOLATED_ENV = "RUBATO_LOCAL_AGY_ISOLATED";
 
 const STATE_VIEW: Record<ConnectionState, { label: string; tone: RubatoStatusTone }> = {
   connected: { label: "Connected", tone: "success" },
-  blocked: { label: "Cooling down", tone: "warning" },
+  blocked: { label: "Rate limited", tone: "warning" },
   stale: { label: "Needs sign-in", tone: "warning" },
   absent: { label: "Not connected", tone: "neutral" },
 };
@@ -132,7 +133,7 @@ const TYPE_LABEL: Record<string, string> = {
 export const METHOD_LABEL: Record<LoginMethod, string> = {
   oauth: "Sign in with browser",
   api_key: "Add API key",
-  "setup-token": "Paste setup-token",
+  "setup-token": "Paste setup token",
 };
 
 const ADD_ROW_CLASS =
@@ -178,10 +179,11 @@ function ProviderIcon({ id, className }: { id: string; className?: string }) {
 }
 
 function reportError(title: string, error: unknown) {
+  console.error("[RubatoProvidersSettings]", title, error);
   toastManager.add({
     type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
+    title: uiText(title),
+    description: uiText("Check the connection and try again."),
   });
 }
 
@@ -248,7 +250,8 @@ export function RubatoProvidersSettingsPanel() {
       setStatus(await rubatoAuth.status(environmentId));
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      console.error("[RubatoProvidersSettings] load status failed", cause);
+      setError(uiText("Could not load provider status. Try again in a moment."));
     } finally {
       loadingRef.current = false;
       setLoading(false);
@@ -711,14 +714,14 @@ function RubatoProviderDetailPane({
           {provider.id === "anthropic" ? (
             <SettingsGroup>
               <SettingsRow
-                title="Account load balancing"
-                description="New sessions go to the account with the most headroom."
+                title="Balance across accounts"
+                description="New chats use the account with the most quota left."
                 control={
                   <Switch
                     checked={provider.loadBalancing === true}
                     disabled={balancing}
                     onCheckedChange={(checked) => void toggleLoadBalancing(Boolean(checked))}
-                    aria-label="Account load balancing"
+                    aria-label="Balance across accounts"
                   />
                 }
               />
@@ -884,7 +887,7 @@ function AccountRow({
         const result = await rubatoAuth.check(environmentId, provider.id, account.name);
         toastManager.add({
           type: result.kind === "ok" ? "success" : result.kind === "unsupported" ? "info" : "warning",
-          title: `${displayTitle}: ${result.kind === "ok" ? "working" : result.kind === "unsupported" ? "no way to check ahead" : "needs attention"}`,
+          title: `${displayTitle}: ${result.kind === "ok" ? "working" : result.kind === "unsupported" ? "cannot pre-check" : "needs attention"}`,
           description: result.message,
         });
         onChanged();
@@ -956,7 +959,7 @@ function AccountRow({
           {provider.accounts.length > 1 ? (
             <MenuItem onClick={() => void pin()}>
               {account.pinned ? <PinOffIcon /> : <PinIcon />}
-              {account.pinned ? "Unpin account" : "Use only this account"}
+              {account.pinned ? "Use all accounts" : "Use only this account"}
             </MenuItem>
           ) : null}
           <MenuItem onClick={() => setRenaming(true)}>
@@ -1022,14 +1025,11 @@ export function LoginFlow({
           onJob(next);
         }
       } catch (error) {
+        console.error("[RubatoProvidersSettings] login poll failed", error);
         if (!alive) return;
         pollFailuresRef.current += 1;
         if (pollFailuresRef.current >= 3) {
-          setPollError(
-            error instanceof Error
-              ? `Lost contact with sign-in service: ${error.message}`
-              : "Lost contact with sign-in service. Cancel and try again.",
-          );
+          setPollError(uiText("Sign-in service unreachable. Cancel and try again."));
         }
       }
     };
@@ -1042,6 +1042,9 @@ export function LoginFlow({
 
   useEffect(() => {
     if (!running) {
+      if (job.status === "error" && job.message) {
+        console.error("[RubatoProvidersSettings] sign-in failed", job.id, job.message);
+      }
       onFinished(job);
     }
   }, [job, running, onFinished]);
@@ -1076,7 +1079,7 @@ export function LoginFlow({
     <div className="space-y-3 text-[13px]">
       {job.authUrl ? (
         <div className="space-y-2.5 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-3.5">
-          <p className="text-foreground">{job.authUrl.instructions ?? "Finish signing in in your browser."}</p>
+          <p className="text-foreground">{job.authUrl.instructions ?? "Finish signing in with your browser."}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => openLink(job.authUrl!.url)}>
               <ExternalLinkIcon className="size-3.5" />
@@ -1166,7 +1169,7 @@ export function LoginFlow({
 
       {!running && job.status !== "done" ? (
         <p className={job.status === "error" ? "text-destructive-foreground" : "text-muted-foreground"}>
-          {job.status === "cancelled" ? "Sign-in cancelled." : (job.message ?? "Sign-in failed.")}
+          {job.status === "cancelled" ? uiText("Sign-in cancelled.") : uiText("Sign-in failed. Try again.")}
         </p>
       ) : null}
 
@@ -1548,7 +1551,7 @@ function ProviderModelsSection({
                   <span aria-hidden>·</span>
                   <span>{`Based on ${baseLabel}`}</span>
                   <span aria-hidden>·</span>
-                  <span>Pending refresh</span>
+                  <span>Updating…</span>
                 </span>
               }
               control={
@@ -1707,7 +1710,7 @@ function AddCustomModelDialog({
             </div>
 
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Inherits context limit, thinking levels, and pricing from the base model. Replaced automatically if added upstream.
+              Uses the base model&apos;s limits and pricing. Replaced automatically when officially added.
             </p>
           </DialogPanel>
           <DialogFooter>
@@ -1939,7 +1942,7 @@ function AntigravityDetailPane({
 
 function AgyStepBar({ step }: { step: AgyWizardStep }) {
   const steps: ReadonlyArray<{ id: AgyWizardStep; num: number; label: string }> = [
-    { id: "runtime", num: 1, label: "Runtime" },
+    { id: "runtime", num: 1, label: "Setup" },
     { id: "signin", num: 2, label: "Google sign-in" },
     { id: "done", num: 3, label: "Done" },
   ];
@@ -2082,12 +2085,13 @@ export function AntigravityConnectDialog({
             instance: updated,
           });
           if (result._tag !== "Success") {
-            setInstallError(formatCommandFailure(result, "Could not update the Antigravity binary path."));
+            setInstallError(uiText(formatCommandFailure(result, "Could not update the Antigravity binary path.")));
             return null;
           }
           return instanceId;
         } catch (error) {
-          setInstallError(error instanceof Error ? error.message : String(error));
+          console.error("[RubatoProvidersSettings] update Antigravity binary path failed", error);
+          setInstallError(uiText("Could not update the Antigravity binary path."));
           return null;
         } finally {
           setCreating(false);
@@ -2116,7 +2120,7 @@ export function AntigravityConnectDialog({
           instance,
         });
         if (result._tag !== "Success") {
-          setInstallError(formatCommandFailure(result, "Could not create the Antigravity slot."));
+          setInstallError(uiText(formatCommandFailure(result, "Could not add the Antigravity account.")));
           return null;
         }
         if (cancelledRef.current) {
@@ -2130,7 +2134,8 @@ export function AntigravityConnectDialog({
         setCreatedInstanceId(nextSlot.id);
         return nextSlot.id;
       } catch (error) {
-        setInstallError(error instanceof Error ? error.message : String(error));
+        console.error("[RubatoProvidersSettings] create Antigravity account failed", error);
+        setInstallError(uiText("Could not add the Antigravity account."));
         return null;
       } finally {
         setCreating(false);
@@ -2274,7 +2279,7 @@ export function AntigravityConnectDialog({
                   </div>
                   {!live.installed ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                      <span>{live.message?.trim() || "Antigravity runtime is not ready on this device."}</span>
+                      <span>{live.message?.trim() || "Antigravity is not set up on this device."}</span>
                       <Button
                         size="xs"
                         variant="outline"
@@ -2309,8 +2314,7 @@ export function AntigravityConnectDialog({
               ) : liveWaitTimedOut ? (
                 <div className="space-y-2.5 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-3 text-xs text-muted-foreground">
                   <p>
-                    The Antigravity runtime did not respond in time. You can reinstall it automatically or point to an
-                    existing binary path.
+                    Antigravity did not respond in time. You can reinstall it automatically or use an existing app path.
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -2397,14 +2401,17 @@ function AntigravityRuntimeStep({
       });
       if (result._tag === "Failure") {
         setLocalError(
-          formatCommandFailure(
-            result,
-            "Automatic installation failed. Try again or specify an existing binary path.",
+          uiText(
+            formatCommandFailure(
+              result,
+              "Automatic installation failed. Try again or use an existing app path.",
+            ),
           ),
         );
       }
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error));
+      console.error("[RubatoProvidersSettings] start Antigravity install failed", error);
+      setLocalError(uiText("Automatic installation failed. Try again or use an existing app path."));
     } finally {
       setStartingInstall(false);
     }
@@ -2414,9 +2421,9 @@ function AntigravityRuntimeStep({
     <div className="space-y-4">
       <div className="space-y-3 rounded-lg border-[0.5px] border-(--rb-hairline-strong) bg-muted/20 p-4">
         <div className="space-y-1">
-          <p className="text-[13px] font-medium text-foreground">Install Antigravity runtime</p>
+          <p className="text-[13px] font-medium text-foreground">Install Antigravity</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Downloads the official Antigravity CLI for this device and continues straight to Google sign-in.
+            Downloads Antigravity for this device and continues to Google sign-in.
           </p>
         </div>
 
@@ -2457,7 +2464,7 @@ function AntigravityRuntimeStep({
             aria-hidden
             className={cn("size-3.5 transition-transform duration-150", customPathOpen && "rotate-90")}
           />
-          <span>Use an existing binary path</span>
+          <span>Use an existing app path</span>
         </CollapsibleTrigger>
         <CollapsiblePanel>
           <form
@@ -2518,6 +2525,18 @@ function AntigravityInstallProgress({
   }, [phaseView.kind, onActiveChange]);
 
   useEffect(() => {
+    if (query.error) {
+      console.error("[RubatoProvidersSettings] installation progress query failed", query.error);
+    }
+  }, [query.error]);
+
+  useEffect(() => {
+    if ((installation?.phase === "failed" || installation?.phase === "cancelled") && installation.message) {
+      console.warn("[RubatoProvidersSettings] Antigravity installation ended:", installation.phase, installation.message);
+    }
+  }, [installation?.phase, installation?.message]);
+
+  useEffect(() => {
     if (phaseView.kind === "active" || phaseView.kind === "failed") {
       notifiedRef.current = false;
       return;
@@ -2532,7 +2551,7 @@ function AntigravityInstallProgress({
     if (query.error) {
       return (
         <p className="text-xs text-destructive-foreground">
-          {formatCommandFailure(query.error, "Could not read Antigravity installation progress.")}
+          {uiText("Could not read Antigravity installation progress.")}
         </p>
       );
     }
@@ -2542,7 +2561,7 @@ function AntigravityInstallProgress({
   if (phaseView.kind === "failed") {
     return (
       <div className="space-y-2 rounded-md border-[0.5px] border-destructive/40 bg-destructive/10 p-3 text-xs">
-        <p className="text-destructive-foreground">{phaseView.message}</p>
+        <p className="text-destructive-foreground">{uiText(phaseView.message)}</p>
         <div className="flex flex-wrap items-center gap-2">
           {phaseView.canRetry ? (
             <Button size="xs" variant="outline" disabled={retrying} onClick={onRetry}>
@@ -2550,7 +2569,7 @@ function AntigravityInstallProgress({
             </Button>
           ) : null}
           <Button size="xs" variant="ghost" onClick={onOpenCustomPath}>
-            Use an existing binary path
+            Use an existing app path
           </Button>
         </div>
       </div>

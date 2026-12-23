@@ -6,6 +6,7 @@ import { CheckIcon, CopyIcon, KeyRoundIcon, RefreshCwIcon } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { uiText } from "../../rubatoI18n";
 import { rubatoVoiceSettings, type VoiceSettingsStatus } from "../../state/rubatoVoiceSettings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -16,7 +17,8 @@ import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function reportError(title: string, error: unknown) {
-  toastManager.add({ type: "error", title, description: error instanceof Error ? error.message : String(error) });
+  console.error("[RubatoVoiceSettings]", title, error);
+  toastManager.add({ type: "error", title, description: uiText("Please try again.") });
 }
 
 async function confirm(message: string): Promise<boolean> {
@@ -29,16 +31,16 @@ function keyDescription(status: VoiceSettingsStatus): string {
   if (source === "settings") return `Saved on this Mac: ${preview ?? "…"}. Only this Mac sends it, to OpenAI.`;
   if (source === "environment") return `Using OPENAI_API_KEY from the app's environment: ${preview ?? "…"}. A key saved here takes its place.`;
   if (status.mode === "gateway") {
-    return "Optional. Used as fallback live provider and for iPhone Shortcut file transcription.";
+    return "Optional backup for live dictation and iPhone Shortcut audio.";
   }
-  return "Optional fallback for live dictation and iPhone Shortcut file transcription. Stays on this Mac.";
+  return "Optional backup for live dictation and iPhone Shortcut audio. Stays on this Mac.";
 }
 
 function elevenLabsKeyDescription(status: VoiceSettingsStatus): string {
   const key = status.elevenlabsApiKey;
   if (key?.source === "settings") return `Saved on this Mac: ${key.preview ?? "…"}. Used for live Scribe v3 dictation.`;
   if (key?.source === "environment") return `Using ELEVENLABS_API_KEY from the app's environment: ${key.preview ?? "…"}.`;
-  if (key?.source === "config-file") return `Using ~/.config/elevenlabs/api_key: ${key.preview ?? "…"}.`;
+  if (key?.source === "config-file") return "Using local ElevenLabs key file.";
   if (status.mode === "gateway") {
     return "Optional. Built-in Rubato voice uses ElevenLabs Scribe v3 Live without a personal key; add yours for direct unlimited use.";
   }
@@ -67,7 +69,8 @@ export function RubatoVoiceSettingsSection() {
       setLanguagesDraft(next.languagesSaved ? next.languages.join(", ") : "");
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      console.error("[RubatoVoiceSettings] load failed:", cause);
+      setError(uiText("Could not connect to voice settings. Try refreshing."));
     }
   }, [environmentId]);
 
@@ -164,8 +167,8 @@ export function RubatoVoiceSettingsSection() {
               status.mode === "gateway"
                 ? "Built-in Rubato voice (no API key needed). Speak into the microphone beside the composer to turn speech into text."
                 : status.effectiveLiveProvider === "openai"
-                  ? "Live dictation uses OpenAI (gpt-live-transcribe) on this Mac."
-                  : "Live dictation uses ElevenLabs (scribe_v3_live) on this Mac."
+                  ? "Live dictation uses OpenAI on this Mac."
+                  : "Live dictation uses ElevenLabs on this Mac."
             }
             status={statusBadge}
           />
@@ -331,7 +334,7 @@ export function RubatoVoiceSettingsSection() {
           <SettingsRow
             id="rubato-voice-model"
             title="Transcription model"
-            description={`OpenAI model id. Default: ${status.defaultModel}.`}
+            description={`Dictation model. Default: ${status.defaultModel}.`}
             control={
               <Input
                 size="sm"
@@ -352,7 +355,7 @@ export function RubatoVoiceSettingsSection() {
           <SettingsRow
             id="rubato-voice-languages"
             title="Dictation languages"
-            description="Language codes you dictate in, such as ko, en. Leave it empty to use this Mac's languages."
+            description="Preferred languages (e.g., ko, en). Leave blank to match this Mac."
             control={
               <Input
                 size="sm"

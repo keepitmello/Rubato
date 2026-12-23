@@ -1131,7 +1131,7 @@ function Episodes(props: { episodes: ReadonlyArray<StatsEpisode>; known: KnownMo
                 {kind.group}
                 {episode.storyState === "writing" ? (
                   <span className="text-muted-foreground/60" style={{ animation: "rubato-stats-breathe 1.8s ease-in-out infinite" }}>
-                    · writing the story…
+                    · summarizing…
                   </span>
                 ) : null}
               </div>

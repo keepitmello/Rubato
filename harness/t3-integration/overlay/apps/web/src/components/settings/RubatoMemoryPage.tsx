@@ -417,21 +417,24 @@ function GlanceView({
       <div className="@container">
         <div className="grid grid-cols-1 gap-3 @xs:grid-cols-2 @3xl:grid-cols-5 [&_[data-rubato-summary-card]>span]:whitespace-normal [&_[data-rubato-summary-card]>span]:wrap-anywhere">
           <SummaryCard
+            data-memory-summary="me"
             label="Me"
             tone="info"
             value={data.user?.count ?? "–"}
             unit="Shared memory"
-            sub={privateCount ? <><span>Only with companions</span> · <span className="tabular-nums">{privateCount}</span></> : "Every agent reads these"}
+            sub={privateCount ? <><span>Companions only</span> · <span className="tabular-nums">{privateCount}</span></> : "Shared with all agents"}
             onClick={() => onGo("me", { me: null })}
           />
           <SummaryCard
+            data-memory-summary="companions"
             label={multiple ? "My companions" : segno ? <span translate="no">{segno.title}</span> : "Segno"}
             tone="info"
             value={openCount ?? "–"}
-            sub={multiple ? <><span>Open on their boards</span> · <span translate="no">{companions?.map((entry) => uiText(entry.title)).join(", ")}</span></> : "Open on its board"}
+            sub={multiple ? <><span>Open in companion settings</span> · <span translate="no">{companions?.map((entry) => uiText(entry.title)).join(", ")}</span></> : "Open in companion settings"}
             onClick={() => onGo("segno", { segno: null })}
           />
           <SummaryCard
+            data-memory-summary="projects"
             label="Projects"
             tone="success"
             value={listed ? listed.length : "–"}
@@ -439,21 +442,22 @@ function GlanceView({
             onClick={() => onGo("projects", { project: null })}
           />
           <SummaryCard
+            data-memory-summary="upkeep"
             label="Automatic upkeep"
             tone="primary"
             className="@3xl:col-span-2 [&>span:nth-child(2)>span]:whitespace-normal"
             value={upkeep?.lastAt ? ago(upkeep.lastAt) : "–"}
             sub={!upkeep ? undefined : upkeep.running.length ? (
-              <span className="text-primary">Updating now</span>
+              <span data-upkeep-state="running" className="text-primary">Updating now</span>
             ) : upkeep.failed.length ? (
-              <span className="text-warning-foreground">{`${upkeep.failed.length} failed`}</span>
+              <span data-upkeep-state="failed" className="text-warning-foreground">{`${upkeep.failed.length} failed`}</span>
             ) : !upkeep.on ? "Paused" : upkeep.lastAt ? "Last update" : "Waiting for the first update"}
             onClick={() => onGo("dream")}
           />
         </div>
       </div>
 
-      <MemorySection title="Recently changed" aside={insights ? <span>{`Last ${insights.changes.days} days · by project`}</span> : undefined}>
+      <MemorySection title="Recently changed" aside={insights ? <span>{insights.changes.days === 1 ? "Last 1 day · by project" : `Last ${insights.changes.days} days · by project`}</span> : undefined}>
         {insights ? <WeekCard insights={insights} /> : null}
         {projects === null ? (
           <Loading />
@@ -506,7 +510,7 @@ function GlanceView({
       </MemorySection>
       {empty ? (
         <Quiet className="text-xs">
-          <span className="min-w-0 wrap-anywhere"><span translate="no">{empty.stores.join(", ")}</span> · <span>Opened by an agent but nothing was ever saved, so they are not listed as memory.</span></span>
+          <span className="min-w-0 wrap-anywhere"><span translate="no">{empty.stores.join(", ")}</span> · <span>Created by an agent with no saved notes yet.</span></span>
           <Button size="xs" variant="ghost" onClick={() => onDismiss(empty.id)}>Got it</Button>
         </Quiet>
       ) : null}
@@ -517,10 +521,12 @@ function GlanceView({
 function WeekCard({ insights }: { insights: MemoryInsights }) {
   const totals = weekTotals(insights.changes.projects);
   if (!totals.files) return null;
+  const projectCount = totals.projects === 1 ? "1 project" : `${totals.projects} projects`;
+  const dayCount = insights.changes.days === 1 ? "1 day" : `${insights.changes.days} days`;
   return (
     <MemoryFold title="Changes this week" count={totals.files}>
       <div className="space-y-1 px-4 py-1 text-xs text-muted-foreground tabular-nums">
-        <Dots parts={[`In ${totals.projects} projects, last ${insights.changes.days} days`]} />
+        <Dots parts={[`In ${projectCount}, last ${dayCount}`]} />
         <div className="flex flex-wrap gap-x-4">
           <span><span>Decisions</span> {totals.kinds.decision}</span>
           <span><span>Facts</span> {totals.kinds.reference}</span>
@@ -528,8 +534,8 @@ function WeekCard({ insights }: { insights: MemoryInsights }) {
         </div>
         <Dots parts={[
           totals.writers.dream > 0 ? `${totals.writers.dream} saved automatically` : null,
-          totals.writers.session > 0 ? `${totals.writers.session} by sessions` : null,
-          totals.writers.you > 0 ? `${totals.writers.you} by you` : null,
+          totals.writers.session > 0 ? `${totals.writers.session} saved by chats` : null,
+          totals.writers.you > 0 ? `${totals.writers.you} added by you` : null,
         ]} />
       </div>
     </MemoryFold>
@@ -551,22 +557,23 @@ function NeedsYouList({
   const [all, setAll] = useState(false);
   const shown = all ? needs : foldNeeds(needs);
   return (
-    <MemorySection title="Needs you" aside={<span>{needs.length === 1 ? "1 item" : `${needs.length} items`}</span>}>
+    <MemorySection id="memory-needs-review" title="Needs review" aside={<span>{needs.length === 1 ? "1 item" : `${needs.length} items`}</span>}>
       <MemoryList>
         {shown.map((item) => {
           if (item.kind === "improvements")
             return (
-              <ListRow key={item.id} onClick={() => onGo("dream")} trailing="View suggestions">
-                <RowTitle clamp={2}><span>Ways to improve how agents work</span> · <span className="tabular-nums">{item.count}</span></RowTitle>
+              <ListRow key={item.id} data-need-kind="improvements" onClick={() => onGo("dream")} trailing="View suggestions">
+                <RowTitle clamp={2}><span>Workflow improvements</span> · <span className="tabular-nums">{item.count}</span></RowTitle>
               </ListRow>
             );
           if (item.kind === "question")
             return (
               <ListRow
                 key={item.id}
+                data-need-kind="question"
                 actions={
                   answering === item.id ? null : (
-                    <Button size="xs" variant="outline" disabled={!sender.ready} title={sender.ready ? undefined : `${segnoTitle} is not in the app right now.`} onClick={() => setAnswering(item.id)}>
+                    <Button size="xs" variant="outline" data-need-answer="" disabled={!sender.ready} title={sender.ready ? undefined : `${segnoTitle} is not in the app right now.`} onClick={() => setAnswering(item.id)}>
                       Answer
                     </Button>
                   )
@@ -584,7 +591,7 @@ function NeedsYouList({
                     onSend={async (answer) => {
                       await sender.send(answerText(item.text, answer), item.id);
                       setAnswering(null);
-                      toastManager.add({ type: "success", title: `Sent to ${segnoTitle}`, description: uiText(`${segnoTitle} reads it in its conversation.`) });
+                      toastManager.add({ type: "success", title: `Sent to ${segnoTitle}`, description: uiText(`${segnoTitle} will see it in chat.`) });
                       await data.reloadSegno();
                     }}
                   />
@@ -593,10 +600,10 @@ function NeedsYouList({
             );
           if (item.kind === "proposal")
             return (
-              <ListRow key={item.id} onClick={() => onGo("segno", { segno: null })} trailing="Proposal">
+              <ListRow key={item.id} data-need-kind="proposal" onClick={() => onGo("segno", { segno: null })} trailing="Proposal">
                 <NoteLines text={item.text} />
                 <Muted className="truncate">
-                  <span>{`${segnoTitle} suggests a line for its prompt`}</span>
+                  <span>{`${segnoTitle} suggested a prompt update`}</span>
                   {item.refs ? <span translate="no">{` · ${item.refs}`}</span> : null}
                 </Muted>
               </ListRow>
@@ -605,6 +612,8 @@ function NeedsYouList({
             return (
               <ListRow
                 key={item.id}
+                data-need-kind="overlap"
+                data-overlap-relation={item.overlap.relation}
                 onClick={() => onGo("me", { me: item.overlap.shared })}
                 trailing={item.overlap.relation === "conflict" ? <span className="text-warning-foreground">Conflict</span> : "Overlap"}
               >
@@ -614,7 +623,7 @@ function NeedsYouList({
                   <span translate="no">”</span>
                 </RowTitle>
                 <Muted className="line-clamp-2">
-                  <span>Every agent:</span> <span translate="no">“</span>
+                  <span>All agents:</span> <span translate="no">“</span>
                   <InlineText text={item.shared} />
                   <span translate="no">”</span>
                   {item.overlap.note ? <span translate="no">{` · ${item.overlap.note}`}</span> : null}
@@ -623,7 +632,7 @@ function NeedsYouList({
             );
           if (item.kind === "empty-stores") return null;
           return (
-            <ListRow key={item.id} onClick={() => onGo("dream")} trailing={<span className="text-warning-foreground">Upkeep failed</span>}>
+            <ListRow key={item.id} data-need-kind="upkeep-failed" onClick={() => onGo("dream")} trailing={<span className="text-warning-foreground">Upkeep failed</span>}>
               <RowTitle clamp={2}>
                 {item.source === "user" ? <span>Shared memory</span> : (
                   <span translate="no">{item.source === "project" ? item.store : uiText(item.store)}</span>
@@ -636,7 +645,7 @@ function NeedsYouList({
       </MemoryList>
       {needs.length > foldNeeds(needs).length ? (
         <div className="px-2.5">
-          <Button size="xs" variant="ghost" className="text-muted-foreground" aria-expanded={all} onClick={() => setAll(!all)}>
+          <Button size="xs" variant="ghost" data-needs-expand="" className="text-muted-foreground" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? "Show fewer" : `Show all ${needs.length}`}
           </Button>
         </div>

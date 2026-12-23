@@ -76,7 +76,7 @@ export function ProposalCard(props: {
           <CardButton label={copy.more} disabled={busy} onPress={props.onMore} />
           <CardButton label={proposal.kind === "avatar" ? copy.pictureApply : copy.apply} primary disabled={busy} onPress={props.onApply} />
         </View>
-      </> : <Text className="text-[15px] text-foreground-muted">{proposal.status === "applied" ? copy.applied : copy.keepAsIs}{proposal.reason && ` · ${proposal.reason}`}</Text>}
+      </> : <Text className="text-[15px] text-foreground-muted">{proposal.status === "applied" ? copy.applied : copy.declined}{proposal.reason && ` · ${proposal.reason}`}</Text>}
     </View>
   );
 }

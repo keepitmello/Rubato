@@ -78,18 +78,14 @@ export function classifyAgyInstallPhase(
   if (phase === "failed") {
     return {
       kind: "failed",
-      message:
-        installation.message?.trim() ||
-        "Automatic installation failed. Try again or specify an existing binary path.",
+      message: "Automatic installation failed. Try again or use an existing app path.",
       canRetry: true,
     };
   }
   if (phase === "cancelled") {
     return {
       kind: "failed",
-      message:
-        installation.message?.trim() ||
-        "Installation was cancelled. Try again or specify an existing binary path.",
+      message: "Installation was cancelled. Try again or use an existing app path.",
       canRetry: true,
     };
   }
@@ -102,38 +98,12 @@ export function classifyAgyInstallPhase(
   return { kind: "idle" };
 }
 
-/** Extracts a human-readable message from an Effect Exit.Failure, Error, or unknown command error. */
+/** Logs technical command failure details privately and returns the safe user-facing fallback. */
 export function formatCommandFailure(result: unknown, fallback: string): string {
-  const seen = new Set<unknown>();
-  const extract = (value: unknown): string | null => {
-    if (value == null || seen.has(value)) return null;
-    if (typeof value === "string") {
-      const trimmed = value.trim();
-      return trimmed.length > 0 ? trimmed : null;
-    }
-    if (value instanceof Error) {
-      const detail = (value as { readonly detail?: unknown }).detail;
-      if (typeof detail === "string" && detail.trim()) return detail.trim();
-      return value.message?.trim() || null;
-    }
-    if (typeof value !== "object") return null;
-    seen.add(value);
-    const record = value as Record<string, unknown>;
-    for (const key of ["detail", "message", "error", "defect", "cause"]) {
-      if (key in record) {
-        const found = extract(record[key]);
-        if (found) return found;
-      }
-    }
-    if (Array.isArray(record.reasons)) {
-      for (const reason of record.reasons) {
-        const found = extract(reason);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-  return extract(result) ?? fallback;
+  if (result != null) {
+    console.error("[RubatoProviders]", fallback, result);
+  }
+  return fallback;
 }
 
 export function accountRemoveConfirmMessage(
@@ -141,7 +111,7 @@ export function accountRemoveConfirmMessage(
   account: Pick<ProviderAccount, "name" | "source">,
 ): string {
   if (account.source === "setup-token") {
-    return `Remove the ${providerName} setup-token account? Other tools sharing this token file will also be signed out.`;
+    return `Remove this ${providerName} account? Other tools using the same sign-in will also sign out.`;
   }
   return `Remove the ${providerName} account '${account.name}'? You will need to sign in again to use it.`;
 }

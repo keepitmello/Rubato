@@ -314,7 +314,7 @@ export function RoomInnerSheet(props: {
             <View className="items-center py-12" style={{ gap: 10 }}>
               {failed ? (
                 <Text className="text-center text-sm text-foreground-muted">
-                  {isKorean ? "이 구간의 작업 내역을 불러오지 못했어." : "Could not read this part of the conversation."}
+                  {isKorean ? "이 구간의 작업 내역을 불러올 수 없습니다." : "Could not load this part of the conversation."}
                 </Text>
               ) : (
                 <>
@@ -325,7 +325,7 @@ export function RoomInnerSheet(props: {
             </View>
           ) : items.length === 0 ? (
             <View className="items-center py-12">
-              <Text className="text-sm text-foreground-muted">{isKorean ? "아직 기록된 작업이 없어." : "Nothing yet."}</Text>
+              <Text className="text-sm text-foreground-muted">{isKorean ? "아직 기록된 작업이 없습니다." : "Nothing yet."}</Text>
             </View>
           ) : (
             blocks.map((block, index) => (
@@ -542,7 +542,7 @@ function InnerPiece(props: { readonly item: Exclude<RoomInnerItem, { kind: "tool
     case "compaction":
       return (
         <View className="items-center py-1">
-          <Text className="text-xs text-foreground-muted">{isKorean ? "컨텍스트 최적화됨" : "Context Optimized"}</Text>
+          <Text className="text-xs text-foreground-muted">{isKorean ? "대화 요약됨" : "Conversation summarized"}</Text>
         </View>
       );
   }

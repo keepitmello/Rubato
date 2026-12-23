@@ -140,7 +140,7 @@ describe("the Live Activity card", () => {
     setMac(card(0));
     await syncLiveActivities(deps, [MAC]);
     expect(live[0]!.ended).toBe("default");
-    expect(live[0]!.props.subtitle).toBe("Agent work completed");
+    expect(live[0]!.props.subtitle).toBe(card(0).subtitle);
     expect(relayCalls.at(-1)?.body).toEqual({ activityToken: null });
     expect(stored()?.activities).toEqual({});
   });

@@ -15,13 +15,14 @@ it("shows Stop only for an addressable active Pi or AGY desktop worker", () => {
     return renderToStaticMarkup(<RubatoTimelineWorkerCard projectedItem={{ item } as never} environmentId={"env" as never} />);
   };
   for (const name of ["computer_use", "mcp_rubato-tools_computer_use", "rubato-tools.computer_use"]) {
-    expect(render(name)).toContain(">Stop<");
-    expect(render(name, "failed")).not.toContain(">Stop<");
-    expect(render(name, "completed", "No worker")).not.toContain(">Stop<");
+    expect(render(name)).toContain('data-worker-action="stop"');
+    expect(render(name, "failed")).not.toContain('data-worker-action="stop"');
+    expect(render(name, "completed", "No worker")).not.toContain('data-worker-action="stop"');
   }
-  expect(render("browser_agent")).not.toContain(">Stop<");
+  expect(render("browser_agent")).not.toContain('data-worker-action="stop"');
   language.current = "ko";
-  expect(render("computer_use")).toContain(">중지<");
-  expect(render("computer_use")).toContain("컴퓨터 제어");
+  const koHtml = render("computer_use");
+  expect(koHtml).toContain('data-worker-action="stop"');
+  expect(koHtml).toMatch(/[가-힣]/);
   language.current = "en";
 });

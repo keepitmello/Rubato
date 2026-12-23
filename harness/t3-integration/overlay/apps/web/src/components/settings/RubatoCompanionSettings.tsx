@@ -107,10 +107,11 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
 function reportError(title: string, error: unknown) {
+  console.error("[RubatoCompanionSettings]", title, error);
   toastManager.add({
     type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
+    title: uiText(title),
+    description: uiText("Check the connection and try again."),
   });
 }
 
@@ -411,8 +412,8 @@ function CompanionStrip({
       else
         toastManager.add({
           type: "info",
-          title: "It is still waking up",
-          description: "It shows in the list now; its room opens from Talk once it is awake.",
+          title: "Still starting",
+          description: "It shows in the list now; its room opens from Talk once it's ready.",
         });
     } catch (cause) {
       reportError("Could not make a new companion", cause);
@@ -488,7 +489,7 @@ function CompanionStrip({
             onClick={() => setChoosing(!choosing)}
           >
             {creating ? <Spinner className="size-3.5" /> : <PlusIcon aria-hidden="true" className="size-3.5" />}
-            <span>{creating ? "Waking it up…" : "New companion"}</span>
+            <span>{creating ? "Starting…" : "New companion"}</span>
           </Button>
           {selectedExternal === null ? (
             <Button size="sm" variant="outline" disabled={threadId === null || environmentId === null} onClick={() => void openRoom(threadId)}>
@@ -508,7 +509,7 @@ function CompanionStrip({
             <div className="min-w-0">
               <div className="text-[13px] leading-4 text-foreground">Companion type</div>
               <p className="mt-0.5 text-[11px] leading-[14px] text-muted-foreground">
-                Built-in runs inside Rubato. External connects <span translate="no">Meta Muse</span>, <span translate="no">GrokBot</span>, or any <span translate="no">MCP</span> client.
+                Built-in runs inside Rubato. External connects other apps such as <span translate="no">Meta Muse</span> or <span translate="no">GrokBot</span>.
               </p>
             </div>
             <ToggleGroup
@@ -697,10 +698,10 @@ function CompanionModelSection({
 
   const unavailable = threadId === null
     ? companion.settings.enabled
-      ? (ko ? "대화방이 열리면 모델을 선택할 수 있어요." : "You can choose a model once the room opens.")
+      ? (ko ? "대화방이 열리면 모델을 선택할 수 있습니다." : "You can choose a model once the room opens.")
       : (ko ? "모델을 선택하려면 먼저 컴패니언을 켜세요." : "Turn on the companion to choose a model.")
     : !rubatoModels.length && !geminiAccounts.length
-      ? (ko ? "모델이 없어요. 계정 연결을 확인하세요." : "No models are available. Check your provider connection.")
+      ? (ko ? "사용할 수 있는 모델이 없습니다. 계정 연결을 확인하세요." : "No models are available. Check your provider connection.")
       : null;
   const disabled = switching || environmentId === null || unavailable !== null;
   const activeModelLabel = (() => {
@@ -722,7 +723,7 @@ function CompanionModelSection({
     <Section
       id="rubato-companion-model"
       title="Model"
-      footer={unavailable ?? "Switch between Rubato and Gemini (Antigravity) models. Choosing a model asks whether to open a fresh context window or continue."}
+      footer={unavailable ?? "Choosing a new model asks whether to start fresh or continue this conversation."}
     >
       <Row
         title="Conversation model"
@@ -941,7 +942,10 @@ function useTelegram(environmentId: EnvironmentId | null) {
         }
         apply({ telegram: next.telegram });
       } catch (cause) {
-        if (alive) setError(cause instanceof Error ? cause.message : String(cause));
+        console.error("[RubatoCompanionSettings] load telegram status failed", cause);
+        if (alive) {
+          setError(uiText("Could not load Telegram status. Try again in a moment."));
+        }
       }
     };
     void load();
@@ -951,6 +955,11 @@ function useTelegram(environmentId: EnvironmentId | null) {
       window.clearInterval(timer);
     };
   }, [environmentId, apply]);
+  useEffect(() => {
+    if (telegram?.handoff.error) {
+      console.error("[RubatoCompanionSettings] Telegram error", telegram.handoff.error);
+    }
+  }, [telegram?.handoff.error]);
   const run = async (work: () => Promise<{ telegram: TelegramStatus }>) => {
     setBusy(true);
     try {
@@ -1057,7 +1066,7 @@ function TelegramDetails({
         <Row
           id="rubato-companion-telegram-error"
           title={<span className="text-destructive-foreground">The last Telegram request failed</span>}
-          description={telegram.handoff.error}
+          description={uiText("Could not connect Telegram. Check your bot token and try again.")}
         />
       ) : null}
       {made && !paired ? (
@@ -1119,15 +1128,15 @@ function TelegramDetails({
  */
 const ASK_FIRST_DEFAULT: Record<"en" | "ko", string> = {
   en: [
-    "- Screens and design: screens, wording, anything customers or merchants see",
-    "- Hard-to-reverse changes: money and ledger rules, database structure, APIs promised outside",
+    "- Screens and design: screens, wording, anything users see",
+    "- Hard-to-reverse changes: billing, database schema, or public APIs",
     "- Forks with a large difference in cost or time",
     "- Conflicts with my standing principles, as it remembers them",
     "- Four or more team members, or work that runs past a day",
   ].join("\n"),
   ko: [
-    "- 화면과 디자인: 화면, 문구, 고객이나 업체가 보는 것",
-    "- 되돌리기 힘든 변경: 돈·장부 규칙, DB 구조, 밖에 약속하는 API",
+    "- 화면과 디자인: 화면, 문구, 사용자에게 보이는 내용",
+    "- 되돌리기 힘든 변경: 결제, 데이터베이스 구조, 외부에 공개하는 API",
     "- 비용이나 시간이 크게 갈리는 갈림길",
     "- 기억해 둔 내 원칙과 부딪히는 것",
     "- 팀원이 4명 이상이거나 하루를 넘길 일",
@@ -1169,7 +1178,7 @@ function AskFirstSection({
       <Row
         id="rubato-companion-ask-first-list"
         title="Ask me first"
-        description="One per line. Its leads mark what touches these in their plans, and it asks you instead of approving."
+        description="One per line. The companion asks you before approving changes that touch these."
       >
         <div className="mt-3 flex flex-col gap-2">
           <Textarea
@@ -1472,7 +1481,8 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
       setPieces((await rubatoCompanion.pieces(environmentId)).pieces);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      console.error("[RubatoCompanionSettings] load companion notes failed", cause);
+      setError(uiText("Could not load companion notes. Try again in a moment."));
     }
   }, [environmentId]);
   useEffect(() => {
@@ -1587,7 +1597,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
         card={summaries?.who}
         labels={WHO_ROWS}
         loaded={loaded}
-        waitingText="Not summed up yet."
+        waitingText="No summary yet."
         canTalk={threadId !== null}
         onTalk={() => talk("who")}
         onSumUp={() => talk("sum-up-who")}
@@ -1599,7 +1609,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
         card={summaries?.me}
         labels={ME_ROWS}
         loaded={loaded}
-        waitingText="Not summed up yet."
+        waitingText="No summary yet."
         canTalk={threadId !== null}
         onTalk={() => talk("me")}
         onSumUp={() => talk("sum-up-me")}
@@ -1614,7 +1624,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
         <Row
           id="rubato-companion-reach-out"
           title="Reach out"
-          description="Spends own time between chats and reaches out when something comes up. Tune cadence and quiet hours by talking."
+          description="Checks in between chats when something comes up. Ask it to adjust timing or quiet hours."
           control={
             <Switch
               aria-label="Reach out"
@@ -1647,7 +1657,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
                   if (typeof next === "string") void save({ call: { effort: next as CallEffort } });
                 }}
               >
-                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking on calls" disabled={busy}>
+                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking level on calls" disabled={busy}>
                   <SelectValue>{CALL_EFFORT_LABELS[settings.call.effort]}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1669,7 +1679,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <section data-rubato-companion-advanced="">
         <RubatoInactiveSection
-          title="Advanced — how it works · tools · resident memory · opening and closing lines · Rubato's defaults"
+          title="Advanced"
           open={advanced}
           onOpenChange={setAdvanced}
         >

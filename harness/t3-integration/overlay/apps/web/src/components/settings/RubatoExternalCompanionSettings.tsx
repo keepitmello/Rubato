@@ -44,10 +44,11 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 
 function reportError(title: string, error: unknown) {
+  console.error("[RubatoExternalCompanionSettings]", title, error);
   toastManager.add({
     type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
+    title: uiText(title),
+    description: uiText("Try again in a moment."),
   });
 }
 
@@ -237,8 +238,8 @@ function OneTimeTokensCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium leading-4 text-foreground" translate="no">
-            MCP Bearer token
+          <div className="text-[13px] font-medium leading-4 text-foreground">
+            API token
           </div>
           <code
             data-rubato-external-mcp-token=""
@@ -247,12 +248,12 @@ function OneTimeTokensCard({
             {tokens.mcpToken}
           </code>
         </div>
-        <CopyButton value={tokens.mcpToken} label="MCP Bearer token" testAttr="mcp-token" />
+        <CopyButton value={tokens.mcpToken} label="API token" testAttr="mcp-token" />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium leading-4 text-foreground" translate="no">
-            Signal token
+          <div className="text-[13px] font-medium leading-4 text-foreground">
+            Notification token
           </div>
           <code
             data-rubato-external-signal-token=""
@@ -261,7 +262,7 @@ function OneTimeTokensCard({
             {tokens.signalToken}
           </code>
         </div>
-        <CopyButton value={tokens.signalToken} label="Signal token" testAttr="signal-token" />
+        <CopyButton value={tokens.signalToken} label="Notification token" testAttr="signal-token" />
       </div>
     </RubatoSettingsGroupSection>
   );
@@ -297,8 +298,9 @@ export function ExternalCompanionDetail({
         setSetup(result);
       } catch (cause) {
         if (signal?.aborted) return;
+        console.error("[RubatoExternalCompanionSettings] load setup failed", cause);
         setSetup(null);
-        setSetupError(cause instanceof Error ? cause.message : String(cause));
+        setSetupError(uiText("Could not load connection details. Try again in a moment."));
       } finally {
         if (!signal?.aborted) setSetupLoading(false);
       }
@@ -327,7 +329,7 @@ export function ExternalCompanionDetail({
   const rotateTokens = async () => {
     if (environmentId === null || busy) return;
     const message = uiText(
-      `Rotate tokens for ${companion.title}? Existing MCP and Signal tokens stop working immediately.`,
+      `Regenerate tokens for ${companion.title}? Existing API and notification tokens stop working immediately.`,
     );
     const answer = requestConfirmDialog(message, { variant: "destructive" });
     const confirmed = answer ? await answer : window.confirm(message);
@@ -338,7 +340,7 @@ export function ExternalCompanionDetail({
       onTokensChange(result.tokens ?? null);
       toastManager.add({ type: "success", title: "Issued new tokens" });
     } catch (cause) {
-      reportError("Could not rotate tokens", cause);
+      reportError("Could not regenerate tokens", cause);
     } finally {
       setBusy(false);
     }
@@ -428,8 +430,8 @@ export function ExternalCompanionDetail({
         <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="text-[13px] leading-4 text-foreground" translate="no">
-                Tailscale HTTPS Serve
+              <span className="text-[13px] leading-4 text-foreground">
+                Remote HTTPS (Tailscale)
               </span>
               {setupLoading ? (
                 <Spinner className="size-3.5" />
@@ -444,7 +446,7 @@ export function ExternalCompanionDetail({
             ) : setup && !setup.ready ? (
               <div className="mt-1.5 text-xs text-muted-foreground">
                 <RubatoTailscaleSetup
-                  hint={setup.reason ?? "Connect Tailscale and enable HTTPS Serve."}
+                  hint={setup.reason ?? "Connect Tailscale and enable remote HTTPS."}
                 />
               </div>
             ) : null}
@@ -464,8 +466,8 @@ export function ExternalCompanionDetail({
         {setup?.ready && setup.mcpUrl ? (
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] leading-4 text-foreground" translate="no">
-                MCP Endpoint URL
+              <div className="text-[13px] leading-4 text-foreground">
+                Connection URL
               </div>
               <code
                 data-rubato-external-mcp-url=""
@@ -474,15 +476,15 @@ export function ExternalCompanionDetail({
                 {setup.mcpUrl}
               </code>
             </div>
-            <CopyButton value={setup.mcpUrl} label="MCP endpoint URL" testAttr="mcp-url" />
+            <CopyButton value={setup.mcpUrl} label="Connection URL" testAttr="mcp-url" />
           </div>
         ) : null}
 
         {setup?.ready && setup.signalUrl ? (
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
             <div className="min-w-0 flex-1">
-              <div className="text-[13px] leading-4 text-foreground" translate="no">
-                Signal Endpoint URL
+              <div className="text-[13px] leading-4 text-foreground">
+                Notification URL
               </div>
               <code
                 data-rubato-external-signal-url=""
@@ -491,25 +493,25 @@ export function ExternalCompanionDetail({
                 {setup.signalUrl}
               </code>
             </div>
-            <CopyButton value={setup.signalUrl} label="Signal endpoint URL" testAttr="signal-url" />
+            <CopyButton value={setup.signalUrl} label="Notification URL" testAttr="signal-url" />
           </div>
         ) : null}
 
         <RubatoListRow
-          title="Last signal poll"
+          title="Last checked"
           value={formatActivityTime(companion.lastSignalAt)}
           muted={!companion.lastSignalAt}
         />
         <RubatoListRow
-          title="Last MCP call"
+          title="Last request"
           value={formatActivityTime(companion.lastMcpAt)}
           muted={!companion.lastMcpAt}
         />
 
         <SettingsRow
           id="rubato-external-rotate"
-          title="Rotate tokens"
-          description="Issues a new MCP Bearer token and Signal token. Existing tokens stop working immediately."
+          title="Regenerate tokens"
+          description="Issues a new API token and notification token. Existing tokens stop working immediately."
           control={
             <Button
               type="button"
@@ -520,7 +522,7 @@ export function ExternalCompanionDetail({
               onClick={() => void rotateTokens()}
             >
               <RotateCcwIcon aria-hidden="true" className="size-3.5" />
-              <span>Rotate tokens…</span>
+              <span>Regenerate tokens…</span>
             </Button>
           }
         />
@@ -554,12 +556,12 @@ export function ExternalCompanionDetail({
 
       <RubatoSettingsGroupSection
         data-rubato-external-followed=""
-        title="Followed leads"
-        footer="Follow or unfollow leads from any lead thread's menu in the sidebar."
+        title="Tracked conversations"
+        footer="Follow conversations from a thread's menu in the sidebar."
       >
         {companion.followedLeads.length === 0 ? (
           <div className="px-4 py-3 text-xs text-muted-foreground">
-            No followed leads yet.
+            No tracked conversations yet.
           </div>
         ) : (
           companion.followedLeads.map((lead) => (

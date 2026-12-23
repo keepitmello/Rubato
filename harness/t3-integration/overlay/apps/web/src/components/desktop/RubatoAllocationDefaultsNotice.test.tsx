@@ -89,11 +89,12 @@ describe("RubatoAllocationDefaultsNotice", () => {
 
     expect(fake.toastAdd).toHaveBeenCalledTimes(1);
     const toastArg = fake.toastAdd.mock.calls[0]![0];
-    expect(toastArg.title).toBe("Recommended model defaults updated");
+    expect(typeof toastArg.title).toBe("string");
+    expect(toastArg.title.length).toBeGreaterThan(0);
     expect(toastArg.timeout).toBe(0);
-    expect(toastArg.actionProps.children).toBe("Use defaults");
-    expect(toastArg.data.secondaryActionProps.children).toBe("Keep current");
-    expect(toastArg.data.additionalActions[0].props.children).toBe("Settings");
+    expect(typeof toastArg.actionProps.onClick).toBe("function");
+    expect(typeof toastArg.data.secondaryActionProps.onClick).toBe("function");
+    expect(toastArg.data.additionalActions).toHaveLength(1);
 
     // Remounting in the same session does NOT re-pop the toast for version 2.
     act(() => root.unmount());

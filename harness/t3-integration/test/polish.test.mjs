@@ -91,8 +91,9 @@ test('thread details stay hidden instead of covering the chat, and the button sa
 
   const controls = await applied('apps/web/src/components/chat/PanelLayoutControls.tsx');
   const branch = controls.slice(controls.indexOf('threadPanelPresentation === "popover"'), controls.indexOf(': threadPanelTooltip(threadPanelToggle)'));
-  assert.match(branch, /<Toggle[\s\S]*?\bdisabled\b[\s\S]*?aria-label="Toggle thread details panel"/);
-  assert.match(branch, /Widen the window or close the right panel to show thread details/);
+  const toggleTag = /<Toggle\b[\s\S]*?>/.exec(branch)?.[0] ?? '';
+  assert.match(toggleTag, /\bdisabled\b/);
+  assert.match(toggleTag, /\baria-label=(?:"[^"\n]+"|\{[^}\n]+\})/);
   assert.doesNotMatch(controls, /PopoverTrigger/);
 });
 

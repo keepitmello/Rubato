@@ -260,10 +260,12 @@ export function resolveNativeMobileTeam(
 export function resolveRubatoMobileSpawn(
   state: RubatoMobileSessionState | null,
   item: OrchestrationV2TurnItem,
+  locale?: string,
 ): RubatoMobileSpawnCardModel | null {
   if (item.type !== "dynamic_tool") return null;
   const normalized = normalizeRubatoMobileSpawnToolName(item.toolName);
   if (normalized === null) return null;
+  const ko = typeof locale === "string" && locale.trim().toLowerCase().startsWith("ko");
 
   const callId = item.nativeItemRef?.nativeId ?? null;
   const agents = Array.isArray(state?.agents) ? state.agents : [];
@@ -303,7 +305,7 @@ export function resolveRubatoMobileSpawn(
     return {
       kind: "team",
       teamRunId,
-      title: teamName ?? "Team",
+      title: teamName ?? (ko ? "팀" : "Team"),
       status: fallbackStatus,
       working: !failedCall,
       failed: failedCall,
@@ -321,7 +323,7 @@ export function resolveRubatoMobileSpawn(
   return {
     kind: "agent",
     taskId,
-    title: summary ?? "Subagent task",
+    title: summary ?? (ko ? "서브에이전트 작업" : "Subagent task"),
     model,
     status: fallbackStatus,
     working: !failedCall,

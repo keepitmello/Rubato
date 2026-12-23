@@ -114,9 +114,9 @@ export function RubatoImportPicker({
   const result = job && !job.running ? job : null;
   if (!items.some((item) => !item.registered && !item.unavailable) && !job && !error) {
     return (
-      <p role="status" translate="no" className="px-4 py-2 text-xs text-muted-foreground">
-        {waiting ? text("Checking previous tools…", "이전에 쓰던 도구를 확인하고 있어요…")
-          : text("Nothing new to bring over.", "새로 가져올 항목이 없어요.")}
+      <p role="status" data-import-state={waiting ? "checking" : "empty"} translate="no" className="px-4 py-2 text-xs text-muted-foreground">
+        {waiting ? text("Checking previous tools…", "이전에 쓰던 도구를 확인하는 중입니다…")
+          : text("Nothing new to bring over.", "새로 가져올 항목이 없습니다.")}
       </p>
     );
   }
@@ -159,7 +159,7 @@ export function RubatoImportPicker({
   const reasons: Record<string, string> = {
     "open-desktop": text(
       "Open Rubato on this computer and check the folder.",
-      "루바토 앱을 열고 폴더를 확인하세요.",
+      "Rubato 앱을 열고 폴더를 확인하세요.",
     ),
     "optimization-failed": text(
       "Check your model connection or try fewer items.",
@@ -183,7 +183,7 @@ export function RubatoImportPicker({
           <p role="alert" className="px-4 py-2 text-xs text-destructive">
             {text(
               "Couldn’t check the selection. Reconnect and scan again.",
-              "선택 항목을 확인하지 못했어요. 연결을 확인하고 다시 찾아보세요.",
+              "선택 항목을 확인할 수 없습니다. 연결을 확인하고 다시 찾으세요.",
             )}
           </p>
         ) : null}
@@ -192,7 +192,7 @@ export function RubatoImportPicker({
             <p className="px-4 pt-0.5 pb-4 text-xs leading-relaxed text-muted-foreground">
               {text(
                 "Register project folders without chat history. Your model adapts selected skills and settings for Rubato. Originals stay intact.",
-                "프로젝트는 폴더만 등록해요. 스킬과 설정은 연결한 모델이 루바토에 맞게 다듬어요. 원본은 그대로 남아요.",
+                "프로젝트는 폴더만 등록합니다. 스킬과 설정은 연결한 모델이 Rubato에 맞게 다듬습니다. 원본은 그대로 남습니다.",
               )}
             </p>
             <RubatoPageTabs
@@ -216,14 +216,15 @@ export function RubatoImportPicker({
                 <Button
                   variant="ghost"
                   size="sm"
+                  data-import-action="toggle-visible"
                   disabled={busy || !choices.length}
                   onClick={() => toggle(choices, !all)}
                 >
                   {all
-                    ? text("Clear selection", "선택 해제")
+                    ? text("Clear selection", "선택 해제하기")
                     : term
-                      ? text("Select matches", "검색 결과 선택")
-                      : text("Select all", "전체 선택")}
+                      ? text("Select matches", "검색 결과 선택하기")
+                      : text("Select all", "전체 선택하기")}
                 </Button>
               }
             />
@@ -235,7 +236,7 @@ export function RubatoImportPicker({
             >
               {shown.length === 0 ? (
                 <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-                  {text("No matches", "검색 결과가 없어요.")}
+                  {text("No matches", "검색 결과가 없습니다.")}
                 </p>
               ) : null}
               {shown.map((item) => {
@@ -289,9 +290,11 @@ export function RubatoImportPicker({
                               : text("Imported", "가져옴")}
                           </RubatoStatusTag>
                         ) : item.conflict ? (
-                          <RubatoStatusTag tone="warning">
-                            {text("Overlap", "겹치는 항목")}
-                          </RubatoStatusTag>
+                          <span data-import-conflict="">
+                            <RubatoStatusTag tone="warning">
+                              {text("Overlap", "겹치는 항목")}
+                            </RubatoStatusTag>
+                          </span>
                         ) : null}
                         {item.recentAt ? (
                           <time
@@ -323,18 +326,18 @@ export function RubatoImportPicker({
           aria-live="polite"
         >
           {job?.running ? (
-            <span className="flex items-center gap-2 text-xs">
+            <span data-import-phase={job.phase} className="flex items-center gap-2 text-xs">
               <Spinner className="size-3.5" />
               {job.phase === "projects"
                 ? text("Registering projects…", "프로젝트 등록 중…")
                 : job.phase === "optimizing"
-                  ? text("Adapting skills and settings…", "스킬과 설정을 다듬고 있어요…")
+                  ? text("Adapting skills and settings…", "스킬과 설정을 다듬는 중입니다…")
                   : text("Saving…", "저장 중…")}{" "}
               {job.completed}/{job.total}
             </span>
           ) : items.length ? (
             <>
-              <span className="text-xs text-muted-foreground">
+              <span data-import-selected-count={String(picked.length)} className="text-xs text-muted-foreground">
                 {text(`${picked.length} selected`, `${picked.length}개 선택`)}
               </span>
               <div className="flex items-center gap-2">
@@ -342,14 +345,16 @@ export function RubatoImportPicker({
                   <Button
                     variant="ghost"
                     size="sm"
+                    data-import-action="clear-all"
                     disabled={busy}
                     onClick={() => setSelected(new Set())}
                   >
-                    {text("Clear all", "모두 해제")}
+                    {text("Clear all", "모두 해제하기")}
                   </Button>
                 ) : null}
                 <Button
                   size="sm"
+                  data-import-action="submit"
                   disabled={busy || !picked.length}
                   onClick={() => void submit(picked.map((item) => item.id))}
                 >
@@ -378,7 +383,7 @@ export function RubatoImportPicker({
                       (row.status === "failed"
                         ? text(
                             "Couldn’t save safely",
-                            "기존 설정을 보호하기 위해 저장하지 못했어요.",
+                            "기존 설정을 보호하기 위해 저장할 수 없습니다.",
                           )
                         : row.status === "imported"
                           ? text("Imported", "가져옴")

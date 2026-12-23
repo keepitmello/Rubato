@@ -6,21 +6,25 @@
 // the first message is queued, takes the choice for the thread the message will open.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { formatReadToolLabel } from "@t3tools/shared/toolActivityCopy";
 import { Menu } from "../../components/ui/Menu";
 import * as Haptics from "expo-haptics";
+import { useLocale } from "gt-react-native";
 import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { m } from "../../i18n/messages";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { postRubato } from "../companions/rubatoHttp";
 
 const ROUTE = "/rubato/session-prompts";
 const DEFAULT_ID = "default";
-export const RUBATO_SESSION_PROMPT_TITLE = "시스템 프롬프트";
+export const RUBATO_SESSION_PROMPT_TITLE = "System prompt";
+const isActiveKorean = () => /[\uac00-\ud7a3]/u.test(formatReadToolLabel("x", 0, m));
 
 export interface SessionPromptEntry {
   readonly id: string;
@@ -72,6 +76,9 @@ export function RubatoSessionPromptSection(props: {
   readonly instanceId: string | null | undefined;
   readonly standalone?: boolean;
 }) {
+  const ko = useLocale().startsWith("ko");
+  const title = ko ? "시스템 프롬프트" : "System prompt";
+  const defaultLabel = ko ? "Rubato 기본" : "Rubato default";
   const draftKey = use(DraftContext);
   useAtomValue(environmentServerConfigsAtom);
   const available = draftKey !== null && opensOnPrompt(props.environmentId, props.instanceId);
@@ -81,12 +88,18 @@ export function RubatoSessionPromptSection(props: {
     if (available && props.environmentId) void loadLibrary(props.environmentId).catch(() => {});
   }, [available, props.environmentId]);
   if (!available || !rows) return null;
-  const label = choice ? `프롬프트 · ${choice.label}` : "프롬프트 · 기본";
+  const label = choice
+    ? ko
+      ? `프롬프트 · ${choice.label}`
+      : `Prompt · ${choice.label}`
+    : ko
+      ? "프롬프트 · 기본"
+      : "Prompt · Default";
   const trigger = (
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${RUBATO_SESSION_PROMPT_TITLE}: ${choice?.label ?? "Rubato 기본"}`}
+      accessibilityLabel={`${title}: ${choice?.label ?? defaultLabel}`}
       actions={rows.map((item) => ({
         id: item.id,
         title: item.label,
@@ -124,7 +137,7 @@ export function RubatoSessionPromptSection(props: {
   if (!props.standalone) return trigger;
   return (
     <View className="mb-1 flex-row items-center justify-between pl-1.5">
-      <Text className="text-xs font-t3-semibold text-foreground-muted">{RUBATO_SESSION_PROMPT_TITLE}</Text>
+      <Text className="text-xs font-t3-semibold text-foreground-muted">{title}</Text>
       {trigger}
     </View>
   );
@@ -132,6 +145,7 @@ export function RubatoSessionPromptSection(props: {
 
 /** The choice page's rows, or null when the page is about something else. */
 export function useRubatoSessionPromptRows(active: boolean, environmentId: EnvironmentId | null, onSelected: () => void) {
+  const ko = useLocale().startsWith("ko");
   const draftKey = use(DraftContext);
   const choice = useSyncExternalStore(subscribe, () => rubatoSessionPromptChoice(draftKey));
   const library = useSyncExternalStore(subscribe, () => (environmentId ? (libraries.get(environmentId) ?? EMPTY) : EMPTY));
@@ -144,8 +158,8 @@ export function useRubatoSessionPromptRows(active: boolean, environmentId: Envir
   return [
     {
       id: DEFAULT_ID,
-      label: "Rubato 기본",
-      description: "레아 · 역할별 프롬프트",
+      label: ko ? "Rubato 기본" : "Rubato default",
+      description: ko ? "레아 · 역할별 프롬프트" : "Lea · role-based prompt",
       disabled: false,
       selected: choice === null,
       onPress: () => pick(null),
@@ -181,9 +195,13 @@ export async function prepareRubatoSessionPromptOnPhone(input: {
       id: choice.id,
     }, { waitForConnectionMs: 5_000 });
   } catch (cause) {
+    console.warn("[rubatoSessionPrompt] prepare failed:", cause);
+    const ko = isActiveKorean();
     Dialog.alert(
-      "시스템 프롬프트를 맡기지 못했어",
-      `${choice.label}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      ko ? "시스템 프롬프트를 적용할 수 없습니다" : "Could not apply system prompt",
+      ko
+        ? `${choice.label} 프롬프트를 적용할 수 없습니다. 연결을 확인하고 다시 시도하세요.`
+        : `Could not apply "${choice.label}". Check your connection and try again.`,
     );
     return false;
   }

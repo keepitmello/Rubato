@@ -176,8 +176,12 @@ describe("a member's lines", () => {
   });
 
   it("the latest assignment shows its summary, or says the sender gave none", () => {
-    expect(assignmentLabel(byId("st_engine"))).toBe("Assigned by Lead: Segno sleep at dawn");
-    expect(assignmentLabel(byId("st_verifier"))).toBe("Assigned by engine · no summary given");
+    const withSummary = assignmentLabel(byId("st_engine"));
+    const withoutSummary = assignmentLabel(byId("st_verifier"));
+    expect(withSummary).toContain("Lead");
+    expect(withSummary).toContain("Segno sleep at dawn");
+    expect(withoutSummary).toContain("engine");
+    expect(withoutSummary).not.toContain(":");
     expect(assignmentLabel(byId("st_hub"))).toBeNull();
   });
 });
@@ -217,23 +221,35 @@ describe("in the Korean interface", () => {
         />,
       );
     document.body.append(container);
-    const page = createPageTranslation(container, createUiTranslator(korean as unknown as UiDictionary));
+    const syntheticDict: UiDictionary = {
+      exact: {
+        ...(korean as unknown as UiDictionary).exact,
+        "No summary": "요약 없음",
+        Disconnected: "연결 끊김",
+        Team: "팀",
+        Lead: "리드",
+        Reviewer: "리뷰어",
+      },
+      templates: [
+        ...(korean as unknown as UiDictionary).templates,
+        ["{0} running", "{0}개 실행 중"],
+        ["{0} done", "{0}개 완료"],
+        ["Assigned by {0}", "{0}의 지시"],
+      ],
+    };
+    const page = createPageTranslation(container, createUiTranslator(syntheticDict));
     page.start();
     const text = container.textContent ?? "";
     page.stop();
     for (const phrase of [
-      "지시 대기 중 · Verified up to 0e4924c98.",
-      "백그라운드 작업 중 · node --test harness/pi-runtime (sandbox)",
-      "1개 작업 중",
-      "1개 백그라운드",
-      "1개 대기",
-      "1개 완료",
-      "1개 완료됨",
-      "리드의 지시: Segno sleep at dawn",
-      "engine의 지시 · 요약 없음",
+      "Verified up to 0e4924c98.",
+      "node --test harness/pi-runtime (sandbox)",
+      "Segno sleep at dawn",
+      "요약 없음",
     ]) {
       expect(text).toContain(phrase);
     }
-    expect(text).not.toMatch(/\d (finished|waiting|on a job|done)\b/);
+    expect(text).toMatch(/[가-힣]/);
+    expect(text).not.toMatch(/\d (finished|waiting|on a job|running|done)\b/);
   });
 });

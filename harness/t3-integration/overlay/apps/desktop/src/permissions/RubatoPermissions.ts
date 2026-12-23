@@ -512,8 +512,8 @@ export function attachRubatoPermissions(
         const { dialog } = await import("electron");
         const result = await dialog.showMessageBox(owner, {
           type: "warning", buttons: ["Cancel", "Repair registration"], defaultId: 0, cancelId: 0,
-          message: "Remove duplicate Cua Driver registrations from macOS?",
-          detail: "Only launch registrations are removed. No files or permissions are changed.",
+          message: "Clean up duplicate desktop-control entries?",
+          detail: "Removes extra macOS entries only. Files and permissions stay unchanged.",
         });
         return result.response === 1;
       }, async () => (await diagnosticState(false))?.duplicate === true,

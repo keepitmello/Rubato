@@ -28,13 +28,13 @@ function choose(title: string, options: readonly string[]): Promise<number | nul
 
 async function pickModel(accounts: ReturnType<typeof companionModelAccounts>): Promise<CompanionModelSelection | null | undefined> {
   if (!accounts.length) return null;
-  const selected = await choose("Companion model", ["Rubato default", ...accounts.map(account => `Gemini · ${account.label}`)]);
+  const selected = await choose(copy.companionModelTitle, [copy.rubatoDefault, ...accounts.map(account => `Gemini · ${account.label}`)]);
   if (selected === null) return undefined;
   if (selected === 0) return null;
   const account = accounts[selected - 1];
   if (!account) return undefined;
   const models = [...account.models].sort((a, b) => Number(b.slug === account.defaultModel) - Number(a.slug === account.defaultModel));
-  const index = await choose(account.label, models.map(model => model.slug === account.defaultModel ? `${model.name} · Default` : model.name));
+  const index = await choose(account.label, models.map(model => model.slug === account.defaultModel ? `${model.name} · ${copy.modelDefault}` : model.name));
   const model = index === null ? null : models[index];
   return model ? { instanceId: account.instanceId, model: model.slug } : undefined;
 }
@@ -76,7 +76,10 @@ export function useCreateCompanion(): { readonly available: boolean; readonly cr
       setCreating(true);
       const { id } = await createCompanion(pickingFor, selection);
       navigation.dispatch(CommonActions.navigate("CompanionRoom", { companionId: id, environmentId: pickingFor }));
-    })().catch((cause: unknown) => Alert.alert(copy.createFailed, cause instanceof Error ? cause.message : String(cause)))
+    })().catch((cause: unknown) => {
+      console.warn("[useCreateCompanion] create failed:", cause);
+      Alert.alert(copy.createFailed, copy.retryHint);
+    })
       .finally(() => {
         handled.current = null;
         setPickingFor(null);

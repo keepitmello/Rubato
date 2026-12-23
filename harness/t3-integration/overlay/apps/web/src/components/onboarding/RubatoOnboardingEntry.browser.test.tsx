@@ -28,7 +28,7 @@ vi.mock("../../state/use-orchestration-command", () => ({ useOrchestrationComman
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => async () => ({}) }));
 vi.mock("../../state/rubatoAgentAllocation", () => ({ rubatoAgentAllocation: { status: async () => null } }));
 vi.mock("../../state/rubatoOnboarding", () => ({
-  rubatoOnboarding: { scan: state.scan }, useRubatoOnboarding: () => ({ refresh: async () => null }),
+  rubatoOnboarding: { scan: state.scan, language: async () => undefined }, useRubatoOnboarding: () => ({ refresh: async () => null }),
 }));
 vi.mock("../../hooks/useSettings", () => ({ usePrimarySettings: () => ({
   defaultModelSelection: { instanceId: "rubato", model: state.providers[0] },
@@ -78,7 +78,7 @@ for (const [provider, model] of [["openai-codex", state.providers[0]], [ANTIGRAV
     expect(state.complete).toHaveBeenCalledOnce();
     state.threads.push({ id: input.threadId, environmentId: env });
     await screen.rerender(<RubatoSetupAssistant environmentId={env} connected={["agy"]}>manual</RubatoSetupAssistant>);
-    await screen.getByRole("button", { name: "대화 이어가기" }).click();
+    screen.container.querySelector<HTMLButtonElement>('[data-onboarding-action="resume"]')!.click();
     expect(state.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ params: { environmentId: env, threadId: input.threadId } }));
     expect(state.send).toHaveBeenCalledOnce();
     expect(state.scratch).toHaveBeenCalledOnce();
@@ -109,23 +109,23 @@ it("keeps both manual sections folded and does not mount or scan the picker unti
   expect(screen.container.textContent).not.toContain("설정 상세");
   expect(state.scan).not.toHaveBeenCalled();
   expect(state.send).not.toHaveBeenCalled();
-  await screen.getByRole("button", { name: "직접 설정" }).click();
+  screen.container.querySelector<HTMLButtonElement>('[data-manual-section="setup"]')!.click();
   await expect.element(screen.getByText("설정 상세")).toBeVisible();
   expect(state.scan).not.toHaveBeenCalled();
-  await screen.getByRole("button", { name: "가져올 목록 직접 보기" }).click();
-  await expect.element(screen.getByText("새로 가져올 항목이 없어요.")).toBeVisible();
+  screen.container.querySelector<HTMLButtonElement>('[data-manual-section="import"]')!.click();
+  await vi.waitFor(() => expect(screen.container.querySelector('[data-import-state="empty"]')).not.toBeNull());
   expect(state.scan).toHaveBeenCalledOnce();
 });
 
 it("does not auto-launch on a revisit, and retries a failed first turn without completing Welcome early", async () => {
   state.send.mockResolvedValueOnce({ _tag: "Failure" });
   await using screen = await render(welcome("openai-codex"));
-  const start = screen.getByRole("button", { name: "Rubato 시작하기" });
+  const start = screen.container.querySelector<HTMLButtonElement>('[data-onboarding-action="start"]')!;
   expect(state.send).not.toHaveBeenCalled();
-  await start.click();
+  start.click();
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(state.complete).not.toHaveBeenCalled();
-  await start.click();
+  start.click();
   await vi.waitFor(() => expect(state.navigate).toHaveBeenCalledOnce());
   expect(state.send).toHaveBeenCalledTimes(2);
 });
