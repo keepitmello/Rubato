@@ -1108,7 +1108,14 @@ test('a user arriving before the seed gets the floor, not a second hello; recent
   t.after(() => tower.close());
   await tower.ready;
   t.mock.timers.enable({ apis: ['Date'], now: time });
+  const room = createCompanionService({ env, defaultsDir });
+  const waking = async () => (await room.handle('proposals', { roomOpen: true })).waking;
+  assert.equal(await waking(), true);
   recordUserMessage(env, time);
+  assert.equal(await waking(), undefined, 'the user takes the floor before a greeting is delivered');
+  assert.equal(settlementRow(env).state.firstGreetingDelivered, false);
+  await tower.poke();
+  assert.deepEqual(sent, []);
   recordDelivery(env);
   time = new Date(2026, 11, 21, 0, 7).getTime();
   noteCompanionActivity({ env, now: time - 10_000 });

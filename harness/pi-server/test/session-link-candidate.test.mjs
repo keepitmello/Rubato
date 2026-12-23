@@ -11,6 +11,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { serveProfile } from '../src/profile-server.mjs';
 import { loadHostedRuntime } from '../src/hosted-runtime.mjs';
+import { checkCompanionSettlement } from './fixtures/companion-settlement.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { createCompanion } from '../../companion/manage.mjs';
 import { ensureSessionDefaults, sessionDefaultsLookCurrent, settingsPath, modelsPath } from '../../rubato-pi/src/session-defaults.mjs';
@@ -35,6 +36,8 @@ function isolateEnv(home, promptFile) {
   savedEnv.RUBATO_MEMORY_HOME = process.env.RUBATO_MEMORY_HOME;
   savedEnv.GIT_CEILING_DIRECTORIES = process.env.GIT_CEILING_DIRECTORIES;
   savedEnv.RUBATO_COMPANIONS_FILE = process.env.RUBATO_COMPANIONS_FILE;
+  savedEnv.RUBATO_DEFAULT_COMPANION_HOME = process.env.RUBATO_DEFAULT_COMPANION_HOME;
+  process.env.RUBATO_DEFAULT_COMPANION_HOME = path.join(home, 'segno');
   process.env.RUBATO_COMPANIONS_FILE = path.join(home, 'companions.json');
   process.env.HOME = home;
   process.env.PI_OFFLINE = '1';
@@ -165,6 +168,9 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
     assert.notEqual(other, session);
     assert.equal(engine.host.getSessionWorker(target.sessionId).runtime.session, session);
     assert.equal((await client.command({ type: 'get_state' })).sessionId, target.sessionId);
+    await t.test('hosted native starts the first week only on user input', () =>
+      checkCompanionSettlement({ client: neighbour, engine, sessionLink: hosted.sessionLink,
+        modelSelection: { instanceId: 'rubato', model: 'fixture/local' } }));
   } finally { await neighbour.close(); }
   assert.equal(createHash('sha256').update(await readFile(settingsFile)).digest('hex'), settingsHash);
 });

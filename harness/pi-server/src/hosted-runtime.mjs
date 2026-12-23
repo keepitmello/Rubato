@@ -586,6 +586,13 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 return transport.output({ id: command.id, type: 'response', command: command.type,
                   success: true, data: runtime.session.model });
               }
+              // Direct clients send a prompt without the app's original text. Preserve its
+              // origin before Pi normalizes missing app text to null. Wakes, notices and
+              // channel deliveries use the session link, not this command.
+              if (metadata.companion && command.type === 'prompt' &&
+                  command.rubatoOrigin === undefined && command.rubatoAppText === undefined) {
+                return ordinaryDispatch({ ...command, rubatoOrigin: 'person' });
+              }
               if (command.type !== 'set_companion_model') return ordinaryDispatch(command);
               try {
                 if (!metadata.companion) throw new Error('Only a companion room can set its own companion model');

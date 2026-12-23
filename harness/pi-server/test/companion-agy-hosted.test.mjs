@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createCompanion } from '../../companion/manage.mjs';
 import { serveProfile } from '../src/profile-server.mjs';
 import { loadHostedRuntime, settleCompanionRetry } from '../src/hosted-runtime.mjs';
+import { checkCompanionSettlement } from './fixtures/companion-settlement.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { HYDROGEN, COMPANION_MODEL_ENTRY } from '../src/companion-agy.mjs';
 
@@ -34,6 +35,7 @@ test('the hosted companion keeps its ACP connection across turns and wakes, resu
     const root = await mkdtemp('/tmp/rbagy-');
     const env = {
       HOME: root, RUBATO_COMPANIONS_FILE: path.join(root, 'companions.json'),
+      RUBATO_DEFAULT_COMPANION_HOME: path.join(root, 'segno'),
       RUBATO_T3_STATE_DIR: path.join(root, 't3'), PI_OFFLINE: '1',
       RUBATO_PROMPTS_DIR: path.dirname(defaultsDir),
     };
@@ -207,6 +209,9 @@ async function forCommand() {
     const repaired = await client.command({ type: 'get_state' });
     assert.equal(repaired.companionModelError, undefined);
     assert.equal(repaired.model.id, HYDROGEN, 'native reconnect must not replace the recovered ACP route');
+    await t.test('hosted ACP starts the first week only on user input', () =>
+      checkCompanionSettlement({ client, engine, sessionLink: runtime.sessionLink,
+        modelSelection: { instanceId, model: HYDROGEN } }));
   });
 
 test('a newly created Rubato room gets its first live Hydrogen turn through official ACP',
