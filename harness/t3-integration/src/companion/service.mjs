@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInnerReader, sessionFile } from './inner.mjs';
-import { listPresentations, markRead, readPresentation, readPresence } from '../../../companion/presentations.mjs';
+import { settlementRow, listPresentations, markRead, readPresentation, readPresence } from '../../../companion/presentations.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const companionFile = path.resolve(here, '..', '..', '..', 'companion', 'companion.mjs');
@@ -480,8 +480,12 @@ export function createCompanionService(options = {}) {
         await managed(() => manage.setPicture(input.image, { env, slot: 'icon' }));
         return handle('icon', {});
       // What the companion proposed to change about itself, each waiting for the person's apply.
-      case 'proposals':
-        return { proposals: manage.listProposals({ env }).map((item) => manage.proposalView(item, { env })) };
+      case 'proposals': {
+        // Settings also polls proposals. Only an explicitly visible room can start a meeting.
+        const meeting = input?.roomOpen === true && settlementRow(env, { event: 'open', language: input.language });
+        return { ...(meeting && meeting.opened && !meeting.state.firstGreetingDelivered && !meeting.state.firstChatAt && { waking: true }),
+          proposals: manage.listProposals({ env }).map((item) => manage.proposalView(item, { env })) };
+      }
       case 'apply-proposal':
         return { proposal: manage.proposalView(await managed(() => manage.applyProposal(input.proposalId, { env, defaultsDir })), { env }) };
       case 'decline-proposal':

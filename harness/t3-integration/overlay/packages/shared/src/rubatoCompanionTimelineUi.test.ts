@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import type { CompanionTimelineDay, CompanionTimelineTick } from "./rubatoCompanionTimeline.ts";
-import { companionDayKey, companionDayLabel, companionRailNeighbor, companionRailTicks } from "./rubatoCompanionTimelineUi.ts";
+import { companionWelcome, companionDayKey, companionDayLabel, companionRailNeighbor, companionRailTicks } from "./rubatoCompanionTimelineUi.ts";
 
 const now = new Date(2026, 11, 23, 0, 30).getTime();
 const dayKey = companionDayKey(now);
@@ -34,4 +34,12 @@ it("keeps arrow and badge destinations distinct across gaps, with local calendar
   expect(companionRailNeighbor(days, days[0]!.dayKey, 1).badge).toBe(days[1]);
   expect(days.map((day) => companionDayLabel(day.dayKey, "ko", now))).toEqual(["12/17", "12/19", "어제", "오늘"]);
   expect(companionDayLabel("2026-12-22", "en", now)).toBe("Yesterday");
+});
+
+it("keeps Segno chip-free, stops waking with the first bubble and leaves added companions alone", () => {
+  const profile = { remaining: 7 };
+  expect(companionWelcome("segno", profile, true)).toEqual({ onboarding: null, waking: true });
+  expect(companionWelcome("segno", profile, true, 1).waking).toBe(false);
+  expect(companionWelcome("segno", profile).waking).toBe(false);
+  expect(companionWelcome("other", profile, true)).toEqual({ onboarding: profile, waking: false });
 });

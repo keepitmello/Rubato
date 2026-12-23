@@ -537,6 +537,7 @@ test('schedule: nudges still fire on their own when Heartbeat is off (#73)', asy
 
 test('wake: a conversation the control tower creates opens with the seed, and one recall follows once the wake turn has rested ten seconds', async (t) => {
   const env = sandbox(t);
+  ensureSegnoHome(env); // Returning home, replacement conversation: normal wake and recall.
   const engine = engineFor(env, { existing: false });
   const k = await towerFor(t, env, engine, at(20, 15), { heartbeat: { enabled: false } });
   const [wake] = k.of('wake');
@@ -588,6 +589,7 @@ test('wake: a compaction wakes with the compact seed and no recall; a seen bound
 
 test('wake: a compaction while the fresh recall waits does not cancel it (roo-runtime.ts keeps pendingFreshRecall)', async (t) => {
   const env = sandbox(t);
+  ensureSegnoHome(env); // Returning home, replacement conversation: normal wake and recall.
   const engine = engineFor(env, { existing: false });
   const k = await towerFor(t, env, engine, at(20, 15), { heartbeat: { enabled: false } });
   assert.equal(k.of('wake').length, 1);

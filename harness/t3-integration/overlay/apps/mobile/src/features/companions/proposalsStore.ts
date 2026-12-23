@@ -3,7 +3,8 @@
 // companion's files), `decline-proposal` closes it and writes nothing. The room asks again every few
 // seconds while it is open, the way it asks for its calls.
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { phoneLocale } from "./copy";
 import { startRoomPoll } from "./roomPoll";
 
 import { decodeProposal, decodeProposals, type Proposal } from "./proposalModel";
@@ -32,8 +33,11 @@ function merge(key: string, proposal: Proposal) {
 }
 
 async function load(environmentId: EnvironmentId, companionId: string, signal?: AbortSignal) {
-  const answer = await postRubato<unknown>(environmentId, ROUTE, "proposals", { companionId }, signal ? { signal } : {});
+  const roomOpen = signal && companionId === "segno";
+  const answer = await postRubato<{ waking?: boolean }>(environmentId, ROUTE, "proposals",
+    { companionId, ...(roomOpen && { roomOpen: true, language: phoneLocale().startsWith("ko") ? "ko" : "en" }) }, signal ? { signal } : {});
   if (!signal?.aborted) put(roomKey(environmentId, companionId), decodeProposals(answer));
+  return answer?.waking === true;
 }
 
 /** The Mac would not apply it: the text changed since the companion proposed this. */
@@ -63,7 +67,8 @@ export const proposalActions = {
 };
 
 /** A companion's proposals while its room is open; a Mac without the action leaves the list empty. */
-export function useProposals(environmentId: EnvironmentId | null, companionId: string, visible: boolean): readonly Proposal[] {
+export function useProposals(environmentId: EnvironmentId | null, companionId: string, visible: boolean) {
+  const [waking, setWaking] = useState(false);
   const key = environmentId === null ? null : roomKey(environmentId, companionId);
   const subscribe = useCallback((listener: () => void) => {
     listeners.add(listener);
@@ -72,7 +77,10 @@ export function useProposals(environmentId: EnvironmentId | null, companionId: s
   const proposals = useSyncExternalStore(subscribe, () => (key === null ? NONE : (byRoom.get(key) ?? NONE)));
   useEffect(() => {
     if (!visible || environmentId === null) return;
-    return startRoomPoll(POLL_MS, (signal) => load(environmentId, companionId, signal));
+    return startRoomPoll(POLL_MS, async (signal) => {
+      const pending = await load(environmentId, companionId, signal);
+      if (!signal.aborted) setWaking(pending);
+    });
   }, [environmentId, companionId, visible]);
-  return proposals;
+  return { proposals, waking };
 }

@@ -25,6 +25,7 @@ function manager() {
 }
 
 function fixture(t, options = {}) {
+  const { executeTool } = options;
   const sessionManager = options.sessionManager ?? manager();
   const account = options.account ?? { home: '/tmp', profile: '/tmp/test-agy', model: HYDROGEN };
   const opened = [], prompts = [], calls = [], connections = [];
@@ -71,6 +72,7 @@ function fixture(t, options = {}) {
       providerExecuteTool: async (name, args, options) => {
         options.signal?.throwIfAborted();
         calls.push({ name, args, signal: options.signal });
+        if (executeTool) return executeTool(name, args);
         return { content: [{ type: 'text', text: 'Sent' }] };
       },
       providerOpenSessionMcp: async input => {
@@ -561,3 +563,35 @@ test('official ACP turn-fork falls back to fresh session/new on fork error, step
   assert.match(prompts.at(-1)[0].text, /Rubato conversation history/);
 });
 
+
+test('ACP sends the real first meeting in the chosen language, delivers reply, then drops the guide in the same room', async t => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { activateSettlement, settlementRow } = await import('../../companion/presentations.mjs');
+  const { wakeSeedText } = await import('../../companion/control-tower.mjs');
+  const { replaceSystemPrompt } = await import('../../rubato-pi/src/system-prompt.mjs');
+  const { createCompanionHomeFactories } = await import('../../pi-runtime/features/companion-home/index.mjs');
+  const HOME = mkdtempSync(path.join(tmpdir(), 'acp-first-week-'));
+  t.after(() => rmSync(HOME, { recursive: true, force: true }));
+  const env = { HOME, RUBATO_HOME: HOME, RUBATO_COMPANION_ID: 'segno', RUBATO_PROMPTS_DIR: path.resolve(import.meta.dirname, '../../prompts') };
+  writeFileSync(path.join(HOME, 'onboarding.json'), JSON.stringify({ handoff: { language: 'ko', imported: { skills: 1 } } }));
+  activateSettlement(env, []);
+  const firstMeeting = settlementRow(env, { event: 'open' });
+  const seed = wakeSeedText({ mode: 'fresh', now: Date.now(), env, firstMeeting, defaultsDir: path.join(env.RUBATO_PROMPTS_DIR, 'companion') });
+  const tools = {};
+  createCompanionHomeFactories({ env })[0].factory({ registerTool: tool => { tools[tool.name] = tool; }, on() {}, sendMessage() {} });
+  const f = fixture(t, { executeTool: (name, args) => tools[name].execute('acp', args) });
+  const prompt = () => replaceSystemPrompt('', 'companion', { env, skillDirs: [] });
+  f.system = prompt();
+  f.sessionManager.wake(seed);
+  assert.equal((await f.stream(f.messages())).stopReason, 'stop');
+  assert.match(f.opened[0].systemPrompt, /"companion-first-week"/);
+  assert.match(f.prompts[0][0].text, /# First meeting[\s\S]*## User language\nko[\s\S]*## Onboarding \(data\)/);
+  assert.equal(f.calls[0].name, 'reply');
+  assert.equal(settlementRow(env).state.firstGreetingDelivered, true);
+  settlementRow(env, { event: 'patch', patch: { graduate: true } });
+  f.system = prompt();
+  assert.equal((await f.turn('Next')).stopReason, 'stop');
+  assert.doesNotMatch(f.opened.at(-1).systemPrompt, /"companion-first-week"/);
+});

@@ -47,7 +47,7 @@ import { replyBubbleGapMs, replyBubbles } from "@t3tools/shared/rubatoReplyBubbl
 import { roomTasks } from "@t3tools/shared/rubatoRoomDelivery";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { historyGapSeamsByRow } from "@t3tools/client-runtime/state/threads";
-import { companionDayKey } from "@t3tools/shared/rubatoCompanionTimelineUi";
+import { companionDayKey, companionWelcome } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { ChevronDownIcon } from "lucide-react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -607,7 +607,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
   const unreadId = useMemo(() => firstUnread(items, delivery.opening), [items, delivery.opening]);
   const placement = useMemo(() => callPlacement(items, calls), [items, calls]);
   // What the companion proposes to change stands among the bubbles by when it was written.
-  const proposals = useCompanionProposals(props.environmentId, companionId, `${items.length}:${props.working}`);
+  const proposals = useCompanionProposals(props.environmentId, hidden ? undefined : companionId, `${items.length}:${props.working}`);
   const proposalPlace = useMemo(
     () =>
       proposalPlacement(
@@ -616,7 +616,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
       ),
     [items, proposals.proposals],
   );
-  const onboarding = companionChoice?.onboarding ?? null;
+  const { onboarding, waking } = companionWelcome(companionId, companionChoice?.onboarding, proposals.waking, items.length);
   const messageById = useMemo(() => {
     const byId = new Map<string, ChatMessage>();
     for (const entry of props.entries) if (entry.kind === "message") byId.set(entry.message.id, entry.message);
@@ -1142,6 +1142,9 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
         className="chat-content-lane flex flex-col pt-14"
         style={{ paddingBottom: bottomInset + 20, ...(onboarding ? { paddingTop: "6.75rem" } : {}) }}
       >
+        {waking && !writing ? (
+          <div role="status" className="py-8 text-center text-sm text-muted-foreground">{locale === "ko-KR" ? "눈 뜨는 중…" : "Waking up…"}</div>
+        ) : null}
         {drawStart > 0 || history?.hasMoreHistory ? (
           <button type="button" data-rubato-segno-earlier="" disabled={history?.loading === true} onClick={drawEarlier}>
             {history?.loading ? "Loading…" : "Load earlier messages"}
@@ -1207,7 +1210,7 @@ function RubatoSegnoContent(props: SegnoRoomProps & { navigation: ReturnType<typ
         ))}
       </div>
     </div>
-    <RubatoOnboardingChips onboarding={onboarding} />
+    {onboarding ? <RubatoOnboardingChips onboarding={onboarding} /> : null}
     {progressHeight && environmentId ? (
       <RubatoRoomProgress environmentId={environmentId} tasks={tasks} bottom={props.bottomInset} locale={locale} />
     ) : null}

@@ -31,6 +31,7 @@
 import { flushSwitch } from './model-switch.mjs';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
+import { activateSettlement, settlementRow } from './presentations.mjs';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
@@ -312,19 +313,24 @@ export function moodText(mood, now) {
  * roo-runtime.ts sendWake appends the wake skill. No instruction in the seed itself: the runtime
  * guarantees the recall, so the seed only speaks.
  */
-export function wakeSeedText({ mode, now, before, model, mood, heartbeatOff = false, defaultsDir, env = process.env }) {
+export function wakeSeedText({ mode, now, before, model, mood, firstMeeting, heartbeatOff = false, defaultsDir, env = process.env }) {
   const additional = env.RUBATO_COMPANION_ID && env.RUBATO_COMPANION_ID !== 'segno';
   const profile = readProfile(env);
   // A companion the app made wakes the first time with no name: its first meeting opens instead.
   if (mode !== 'compact' && onboardingActive(profile)) return firstMeetingSeed({ now, profile });
   const name = profile.facts.name ?? env.RUBATO_COMPANION_TITLE ?? (additional ? env.RUBATO_COMPANION_ID : COMPANION_TITLE);
-  let setup = '';
+  let setup = '', language = firstMeeting?.language;
   if (!additional) {
     const root = env.RUBATO_HOME || path.join(accountHome(env), '.rubato');
     try {
       const { handoff } = JSON.parse(readFileSync(path.join(root, 'onboarding.json'), 'utf8'));
+      language = handoff?.conversationLanguage ?? handoff?.language ?? language;
       if (handoff) setup = `## Onboarding (data)\n${JSON.stringify(handoff)}\n\n`;
     } catch { /* No onboarding record on existing installations. */ }
+  }
+  if (firstMeeting) {
+    return `${promptFile(defaultsDir, 'wake-first-meeting.pi.md')}\n\n## Current time\n${localIso(now)}\n\n` +
+      `## User language\n${language === 'ko' ? 'ko' : 'en'}\n\n${setup}`;
   }
   const body = setup + `## Time and elapsed time\n${sessionAge(now, before)}${heartbeatOff ? '\nOwn Time off in settings; greetings, reminders and reports are independent' : ''}\n\n` +
     `## Current model\n${model || '(unknown)'}\n\n## Mood at bedtime\n${moodText(mood, now)}`;
@@ -580,8 +586,9 @@ export function startControlTower({ connect, notify, env = process.env, onError 
    * copy — or one the person emptied — is seeded here, before its conversation loads. A fault in
    * the defaults folder must not stop the companion, so it is reported and tried again next start.
    */
-  function setupHome() {
+  function setupHome(rows) {
     if (homeReady) return;
+    activateSettlement(env, rows, now());
     ensureSegnoHome(env);
     try { if (usesProductTexts(env)) seedPromptPieces({ defaultsDir, env }); }
     catch (error) { onError(error); }
@@ -624,6 +631,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
   async function ensureSession(active) {
     const { sessionId } = readState(env);
     let rows = await rowsOf(active);
+    setupHome(rows);
     let stored = sessionId && rows.find(row => row.sessionId === sessionId);
     // Not in the directory as delivered: the files decide before a second conversation is made.
     if (sessionId && !stored && directory) {
@@ -659,7 +667,6 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       // Segno's own places, and the person's copy of its prompt, exist before its conversation
       // starts: the memory store its folder writes to is decided from this folder's config, which
       // the session reads when it loads.
-      setupHome();
       client ??= await open();
       if (inactive()) { await release(); return; }
       const ensured = await ensureSession(client);
@@ -718,7 +725,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     }
     if (await flushSwitch(env, sessionId)) return;
     const today = localDate(at);
-    if (await wakeDue(active, sessionId, at, settings)) return;
+    const week = settlementRow(env, { at });
+    if (await wakeDue(active, sessionId, at, settings, week)) return;
     if (await inboxDue(sessionId, at)) return;
     if (await healthDue(sessionId, at, settings)) return;
     if (await sleepDue(active, at, rows)) {
@@ -739,7 +747,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       if (current?.setAt === wish.setAt && current.wishAt === wish.wishAt && current.reason === wish.reason) clearWakeWish(env);
       return;
     }
-    const quiet = inQuietHours(at, heartbeat.quietHours);
+    const awaitingHello = week && !week.state.firstGreetingDelivered;
+    const quiet = awaitingHello || inQuietHours(at, heartbeat.quietHours);
     const docs = !quiet && docsReportLine(env, state.docsReportSeen);
     if (docs) {
       await notify(sessionId, docs.line, 'heartbeat');
@@ -747,9 +756,13 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       return;
     }
     const { greeted } = state;
-    const scheduled = !quiet && greetings.enabled && greetingDue(at, greeted, greetings, false);
-    const slot = scheduled || (!quiet && greetings.enabled && greetingDue(at, greeted, greetings, true));
-    if (slot && greetings[slot] && (scheduled || at - (await lastUserAt(at) ?? 0) >= RECENT_USER_MS)) {
+    const scheduled = greetings.enabled && greetingDue(at, greeted, greetings, false);
+    const slot = scheduled || (greetings.enabled && greetingDue(at, greeted, greetings, true));
+    const recentChat = slot && (week || !scheduled) && at - (await lastUserAt(at) ?? 0) < RECENT_USER_MS;
+    // Spend a skipped slot too: catch-up must not resurrect last night's awkward hello.
+    if (slot && week && (awaitingHello || at - Date.parse(week.state.activatedAt) < 4 * 3_600_000 || recentChat)) {
+      saveState({ greeted: { ...greeted, [slot]: today } });
+    } else if (slot && !quiet && !recentChat) {
       const note = slot === 'morning' && morningNote(env);
       const text = greetingText(slot, defaultsDir, env);
       await notify(sessionId, note?.text ? `${text}\n\n## 아침에 꺼내려고 남긴 쪽지\n${note.text}` : text, 'greeting');
@@ -837,7 +850,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
    * turn follows once the wake turn has been over for ten seconds. The first time a control tower meets
    * a conversation it only notes where it is: nothing that happened before is woken for.
    */
-  async function wakeDue(active, sessionId, at, settings) {
+  async function wakeDue(active, sessionId, at, settings, week) {
     const state = readState(env);
     // Where the session file is, asked once per attachment; after that the file is followed by bytes.
     if (sessionFileOf?.sessionId !== sessionId) {
@@ -852,7 +865,15 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     // A fresh start owes one recall; a compaction while it waits does not cancel it (Roo keeps
     // pendingFreshRecall across session_compact).
     // A first meeting has no records to recall yet, and a recall turn would cut into the conversation.
-    const meeting = onboardingActive(readProfile(env));
+    // Room entry, not setup or a background attach, opens Segno's first turn.
+    // A person who starts with work wins the race; never greet over their request.
+    const firstMeeting = week && !week.state.firstChatAt && !week.state.firstGreetingDelivered;
+    if (week && !woke.boundary && pending === 'fresh' && !firstMeeting && !boundary) {
+      saveState({ woke: { boundary: null } });
+      return false;
+    }
+    if (firstMeeting && !week.opened) return false;
+    const meeting = firstMeeting || onboardingActive(readProfile(env));
     if (meeting && pending === 'recall') { pending = undefined; saveState({ woke: { boundary: woke.boundary ?? null } }); }
     const recallOwed = !meeting && (pending === 'fresh' || pending === 'recall' || (boundary && boundary.id !== woke.boundary && boundary.mode === 'fresh'));
     if (boundary && boundary.id !== woke.boundary) { pending = boundary.mode; before = boundary.before; }
@@ -862,7 +883,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       // Pi's Agent substitutes unknown/unknown when findInitialModel has no authenticated provider.
       // Keep the seed pending and skip the rest of this tick until a real model is selected.
       if (!model?.provider || !model.id || model.provider === 'unknown' || current.companionModelError) return true;
-      await notify(sessionId, wakeSeedText({ mode: pending, now: at, before, model: `${model.provider}/${model.id}`,
+      if (firstMeeting && settlementRow(env, { at })?.state.firstChatAt) return true;
+      await notify(sessionId, wakeSeedText({ firstMeeting: firstMeeting ? week : undefined, mode: pending, now: at, before, model: `${model.provider}/${model.id}`,
         mood: readMood({ now: at, env }), heartbeatOff: !settings.heartbeat.enabled, defaultsDir, env }), 'wake');
       saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } });
       lastBusyAt = at;

@@ -78,3 +78,8 @@ export function companionRailTicks(
     return { tick, match, active: match !== null && match.entryId === activeEntryId, accent };
   });
 }
+
+/** Only an added companion has a profile interview. Never cover a real message with startup UI. */
+export function companionWelcome<T>(id: string | undefined, profile: T, preparing = false, items = 0) {
+  return { onboarding: id === "segno" ? null : profile ?? null, waking: id === "segno" && preparing && items === 0 };
+}

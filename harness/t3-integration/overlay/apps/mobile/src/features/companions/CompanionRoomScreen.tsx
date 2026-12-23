@@ -88,6 +88,7 @@ import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./compani
 import { RoomFind, RoomRail, RailRow, useRoomFindColors } from "./RoomTimeline";
 import { FIND_HEIGHT, matchingBubbles, matchPieces, messageIdOf } from "./roomTimelineModel";
 import { useRoomJump, useRoomTimeline } from "./useRoomTimeline";
+import { companionWelcome } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { copy, phoneLocale } from "./copy";
 import { EdgeFade } from "./EdgeFade";
 import { OnboardingChips } from "./OnboardingChips";
@@ -823,7 +824,7 @@ function RoomBody(props: {
   const selected = cards.find((card) => card.key === presentKey);
   const present = useCallback((key: string) => { Keyboard.dismiss(); setPresentKey(key); }, []);
   const calls = useRoomCalls(props.environmentId, props.companionId, visible);
-  const proposals = useProposals(props.environmentId, props.companionId, visible);
+  const { proposals, waking } = useProposals(props.environmentId, props.companionId, visible);
   const [focusRequest, setFocusRequest] = useState(0);
   const [placeholder, setPlaceholder] = useState<string>(copy.placeholder);
   const focusComposer = useCallback((text: string | null, hint: string = copy.placeholder) => {
@@ -1106,6 +1107,9 @@ function RoomBody(props: {
             extraData={listExtraData}
             keyExtractor={roomItemKey}
             renderItem={renderRoomItem}
+            ListEmptyComponent={companionWelcome(props.companionId, null, waking, items.length).waking && !writing ? (
+              <Text accessibilityRole="text" className="py-8 text-center text-sm text-muted-foreground">{copy.waking}</Text>
+            ) : undefined}
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
                 {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} moonColor={theme["--color-primary"]} /> : null}
@@ -1338,7 +1342,7 @@ function RoomContent({ gutter }: { readonly gutter: number }) {
     if (!env) return;
     navigation.dispatch(CommonActions.navigate("CompanionProfile", { companionId, environmentId: env }));
   }, [navigation, companion?.environmentId, environmentId, companionId]);
-  const onboarding = companion?.onboarding ?? null;
+  const { onboarding } = companionWelcome(companionId, companion?.onboarding);
   const [chipsHeight, setChipsHeight] = useState(0);
   const topInset = onboarding ? chipsHeight : 0;
   const [searchOpen, setSearchOpen] = useState(false);

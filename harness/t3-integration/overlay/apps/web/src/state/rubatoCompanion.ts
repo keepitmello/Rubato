@@ -392,8 +392,9 @@ export const rubatoCompanion = {
   setIcon: (env: EnvironmentId | null, companionId: string, image: string | null) =>
     call<{ icon: CompanionAvatar | null }>(env, "set-icon", { companionId, image }),
   /** The changes it proposed, newest last. */
-  proposals: (env: EnvironmentId | null, companionId: string, signal?: AbortSignal) =>
-    call<{ proposals: CompanionProposal[] }>(env, "proposals", { companionId }, signal),
+  proposals: (env: EnvironmentId | null, companionId: string, signal?: AbortSignal, roomOpen = false) =>
+    call<{ proposals: CompanionProposal[]; waking?: boolean }>(env, "proposals",
+      { companionId, ...(roomOpen && { roomOpen, language: uiLanguage() }) }, signal),
   /** Saves one proposal; the only write. 409 `stale` when its text moved, `closed` when not open. */
   applyProposal: (env: EnvironmentId | null, companionId: string, proposalId: string) =>
     call<{ proposal: CompanionProposal }>(env, "apply-proposal", { companionId, proposalId }),

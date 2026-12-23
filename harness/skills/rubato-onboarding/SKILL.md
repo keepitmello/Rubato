@@ -76,7 +76,7 @@ The desktop registers projects without copying conversations. The writer backs u
 
 ## 4. Verify completion
 
-Recheck `show onboarding`. `<onboard> verify --json` exits 0 when the required checks pass. `--require models,browser,computerUse,segno,auxiliary` checks only the computer. Phone readiness means the private pairing flow is available, **not** that a phone has scanned the QR. Close with what works now, what was imported and simplified from `job.results`, and any skips, failures or remaining human actions. Say “바로 쓸 수 있어요” only when verified. Don't make the person recap the setup to start working.
+Recheck `show onboarding`. `<onboard> verify --json` exits 0 when the required checks pass. `--require models,browser,computerUse,segno,auxiliary` checks only the computer. Phone readiness means the private pairing flow is available, **not** that a phone has scanned the QR. Close with what works now, what was imported and simplified from `job.results`, and any skips, failures or remaining human actions. Say “바로 쓸 수 있어요” only when verified. When Segno is enabled and ready, gently invite the person to open Segno’s room from the sidebar. Setup context travels with them; no recap or starter task is needed.
 
 ## 5. Mobile App & Phone Pairing (Android APK / TestFlight + Tailscale)
 

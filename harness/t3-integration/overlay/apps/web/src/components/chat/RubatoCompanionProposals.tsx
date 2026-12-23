@@ -38,6 +38,7 @@ export function useCompanionProposals(
   companionId: string | undefined,
   poke: unknown,
 ) {
+  const [waking, setWaking] = useState(false);
   const [proposals, setProposals] = useState<readonly CompanionProposal[]>([]);
   const visible = useRubatoRoomVisible(Boolean(environmentId && companionId));
   const [revision, bump] = useState(0);
@@ -45,14 +46,15 @@ export function useCompanionProposals(
   useEffect(() => {
     if (!visible || !environmentId || !companionId) return;
     return startRoomPoll(PROPOSALS_POLL_MS, async (signal) => {
-      const answer = await rubatoCompanion.proposals(environmentId, companionId, signal);
+      const answer = await rubatoCompanion.proposals(environmentId, companionId, signal, companionId === "segno");
+      if (!signal.aborted) setWaking(answer?.waking === true);
       if (!signal.aborted) setProposals(Array.isArray(answer?.proposals) ? answer.proposals : []);
     });
   }, [visible, environmentId, companionId, poke, revision]);
   const update = useCallback((next: CompanionProposal) => {
     setProposals((current) => current.map((item) => (item.id === next.id ? next : item)));
   }, []);
-  return { proposals, refresh, update };
+  return { proposals, refresh, update, waking };
 }
 
 function Diff({ before, after }: { before: string; after: string }) {

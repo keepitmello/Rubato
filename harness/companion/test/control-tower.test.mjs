@@ -10,6 +10,8 @@ import { RECALL_DELAY_MS, SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, hear
 import { SOURCE as NOTES_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
+import { settlementRow, recordDelivery, recordUserMessage } from '../presentations.mjs';
+import { createCompanionService } from '../../t3-integration/src/companion/service.mjs';
 import { inboxWakePath, openInbox } from '../inbox.mjs';
 
 const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'prompts', 'companion');
@@ -94,6 +96,7 @@ test('first enable holds the wake until Pi has a usable model, without losing th
     notify: async (_id, _text, kind) => sent.push(kind) });
   t.after(() => tower.close());
   await tower.ready;
+  settlementRow(env, { event: 'open' });
   engine.state = { model: { provider: 'unknown', id: 'unknown' } };
   await tower.poke();
   engine.state = { model: { provider: 'native', id: 'fallback' }, companionModelError: 'cannot restore' };
@@ -1053,4 +1056,82 @@ test('heartbeat quiet hours pause ticks overnight and nextBeatTime applies bound
   nowMs = new Date(2026, 9, 20, 9, 30).getTime();
   await tower.poke();
   assert.equal(notices.filter((n) => n.what === 'heartbeat').length, 1, 'heartbeats resume once quiet hours end');
+});
+
+for (const provider of ['native', 'rubato-companion-acp']) {
+  test(`${provider}: setup waits for actual room entry, first meeting uses handoff, own work and immediate midnight greeting wait`, async t => {
+    const env = sandbox(t);
+    env.HOME = path.dirname(env.RUBATO_COMPANION_HOME);
+    const engine = fakeEngine();
+    engine.model = { provider, id: 'test' };
+    const sent = [];
+    let time = new Date(2026, 11, 20, 23).getTime();
+    writeSettings({ enabled: true }, env);
+    const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => time,
+      notify: async (_, text, what) => sent.push({ what, text }) });
+    t.after(() => tower.close());
+    await tower.ready;
+    const room = createCompanionService({ env, defaultsDir });
+    assert.equal((await room.handle('proposals', {})).waking, undefined);
+    time += 60 * 60_000 + 7 * 60_000;
+    await tower.poke();
+    assert.deepEqual(sent, []);
+    mkdirSync(path.join(env.HOME, '.rubato'), { recursive: true });
+    writeFileSync(path.join(env.HOME, '.rubato/onboarding.json'), JSON.stringify({ handoff: { conversationLanguage: 'ko', imported: { projects: 2 } } }));
+    assert.equal((await room.handle('proposals', { roomOpen: true, language: 'en' })).waking, true);
+    await tower.poke();
+    assert.deepEqual(sent.map(x => x.what), ['wake']);
+    assert.ok(sent[0].text.includes(readFileSync(path.join(defaultsDir, 'wake-first-meeting.pi.md'), 'utf8').trim()));
+    assert.match(sent[0].text, /## User language\nko/);
+    assert.match(sent[0].text, /## Onboarding \(data\)\n.*"projects":2/);
+    recordDelivery(env);
+    assert.equal((await room.handle('proposals', { roomOpen: true })).waking, undefined);
+    time += RECALL_DELAY_MS + 1;
+    await tower.poke();
+    assert.deepEqual(sent.map(x => x.what), ['wake']);
+    assert.equal(readState(env).greeted.night, localDate(time));
+    time = new Date(2026, 11, 21, 9, 7).getTime();
+    await tower.poke();
+    assert.equal(sent.at(-1).what, 'greeting');
+  });
+}
+
+test('a user arriving before the seed gets the floor, not a second hello; recent conversation spends the midnight slot', async t => {
+  const env = sandbox(t);
+  const engine = fakeEngine();
+  let time = new Date(2026, 11, 20, 16).getTime();
+  const sent = [];
+  writeSettings({ enabled: true }, env);
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => time,
+    notify: async (_, text, what) => sent.push(what) });
+  t.after(() => tower.close());
+  await tower.ready;
+  recordUserMessage(env, time);
+  recordDelivery(env);
+  time = new Date(2026, 11, 21, 0, 7).getTime();
+  noteCompanionActivity({ env, now: time - 10_000 });
+  await tower.poke();
+  assert.deepEqual(sent, []);
+  assert.equal(readState(env).greeted.night, localDate(time));
+});
+
+test('a completed 23:00 hello spends the 00:07 slot even without any message or quiet hours', async t => {
+  const env = sandbox(t);
+  const engine = fakeEngine();
+  let time = new Date(2026, 11, 20, 23).getTime();
+  const sent = [];
+  writeSettings({ enabled: true, heartbeat: { enabled: false, quietHours: { enabled: false } } }, env);
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => time,
+    notify: async (_, text, what) => sent.push(what) });
+  t.after(() => tower.close());
+  await tower.ready;
+  settlementRow(env, { event: 'open', language: 'en', at: time });
+  await tower.poke();
+  recordDelivery(env);
+  for (const hour of [0, 3]) {
+    time = new Date(2026, 11, 21, hour, 7).getTime();
+    await tower.poke();
+    assert.equal(readState(env).greeted.night, localDate(time));
+  }
+  assert.deepEqual(sent, ['wake']);
 });

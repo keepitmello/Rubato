@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolveRuntimePaths } from "../../rubato-pi/src/runtime-paths.mjs";
 import { createPromptFixture, promptSourceRoot } from "../../rubato-pi/test/helpers/prompt-fixture.mjs";
 import { LEAD_PIECES, TEAMMATE_PIECES, WORKER_PIECES } from "../agy-lead.mjs";
 
@@ -433,9 +434,15 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
         assert.ok(prompt.length > 100);
       }
       for (const file of ["skills/harness-engineering/SKILL.md", "companion/skill-defaults/prompting-principles/SKILL.md",
-        "companion/providers.mjs", "companion/product-skills/companion-first-week/SKILL.md",
-        "prompts/companion/wake-first-meeting.pi.md", "pi-runtime/features/session-link/agent-allocation.mjs"]) {
+        "companion/providers.mjs", "companion/settlement.mjs", "pi-runtime/features/session-link/agent-allocation.mjs"]) {
         assert.ok(await readFile(path.join(outDir, "harness", file), "utf8"), file);
+      }
+      const paths = resolveRuntimePaths({ env: { HOME: scratch, RUBATO_BUNDLE_DIR: outDir } });
+      for (const [root, part] of [[paths.promptsDir, "companion/memory.pi.md"],
+        [paths.promptsDir, "companion/wake-first-meeting.pi.md"],
+        [paths.companionDir, "product-skills/companion-first-week/SKILL.md"]]) {
+        const file = path.join(root, part);
+        assert.equal(await readFile(file, "utf8"), await readFile(path.join(REPO_ROOT, path.relative(outDir, file)), "utf8"));
       }
       await assert.rejects(readFile(path.join(outDir, "harness/companion/skills/prompting-principles/SKILL.md")), { code: "ENOENT" });
 
