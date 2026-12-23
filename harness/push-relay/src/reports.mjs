@@ -1,11 +1,12 @@
-// Error reports from Rubato apps (POST /v1/reports in relay.mjs). An app sends a short one by itself
-// when it shows an error, and the tail of its logs only when the person pressed "Send logs"
-// (t3-integration/src/reports/service.mjs). There is no account: an install sends a random id it
-// keeps, and a rate limit per address keeps a loop or a stranger from filling the table.
+// Error reports from Rubato apps (POST /v1/reports in relay.mjs). An app sends a report by itself
+// when it shows an error, including redacted tails of its engine and server logs; pressing "Send
+// logs" sends a manual `logs` report on demand (t3-integration/src/reports/service.mjs). Older
+// clients may still omit `logs` on `kind: 'error'`. There is no account: an install sends a random
+// id it keeps, and a rate limit per address keeps a loop or a stranger from filling the table.
 //
 //   POST /v1/reports  { kind: 'error' | 'logs', installId, appVersion, platform, arch?, source?, message, logs? } → { reportId }
 
-/** A logs report carries the tails of a few files; the rest of a body is small. */
+/** Error and logs reports carry the tails of a few files; the rest of a body is small. */
 export const MAX_REPORT_BODY = 320 * 1024;
 export const MAX_LOGS = 256 * 1024;
 export const MAX_MESSAGE = 4096;
@@ -31,7 +32,7 @@ export function readReport(value, fail) {
   if (kind !== 'error' && kind !== 'logs') fail(400, 'invalid', 'kind must be error or logs');
   const installId = field('installId', 64);
   if (!/^[A-Za-z0-9-]{8,64}$/.test(installId)) fail(400, 'invalid', 'installId is not an install id');
-  const logs = kind === 'logs' ? field('logs', MAX_LOGS) : null;
+  const logs = field('logs', MAX_LOGS, { optional: kind === 'error' });
   return { kind, installId, appVersion: field('appVersion', 32), platform: field('platform', 32),
     arch: field('arch', 32, { optional: true }), source: field('source', 128, { optional: true }),
     message: field('message', MAX_MESSAGE), logs };

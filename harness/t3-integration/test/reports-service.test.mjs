@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { createReportsService, handleReportsRequest, redact, RESEND_AFTER_MS, tail } from '../src/reports/service.mjs';
+import { createReportsService, handleReportsRequest, MAX_LOGS_BYTES, MAX_REPORT_BODY_BYTES, redact, RESEND_AFTER_MS, tail } from '../src/reports/service.mjs';
 
 async function setup(t, { status = 200 } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), 'rb-reports-'));
@@ -20,8 +20,9 @@ async function setup(t, { status = 200 } = {}) {
   return { home, service, posted, engineLog, tick: (ms) => { clock += ms; } };
 }
 
-test('an error goes out once a day with the version, the OS and a kept install id', async (t) => {
-  const { home, service, posted, tick } = await setup(t);
+test('an error goes out once a day with the version, the OS, a kept install id and redacted logs', async (t) => {
+  const { home, service, posted, engineLog, tick } = await setup(t);
+  await writeFile(engineLog, 'boot ok\nauth with sk-ant-api03-abcdefghijklmnopqrstuvwxyz\npath C:\\Users\\uri4r\\AppData\\Local\\Rubato\\rt\\x\n');
   assert.deepEqual(await service.error({ source: 'rubato', message: 'catalogue: EPERM' }), { sent: true, reportId: 'R1AAAAAA' });
   assert.deepEqual(await service.error({ source: 'rubato', message: 'catalogue: EPERM' }), { sent: false });
   await service.error({ source: 'rubato', message: 'catalogue: ENOENT' });
@@ -30,8 +31,66 @@ test('an error goes out once a day with the version, the OS and a kept install i
   assert.equal(posted.length, 3);
   assert.equal(posted[0].url, 'https://relay.test/v1/reports');
   const installId = (await readFile(path.join(home, '.rubato', 'reports', 'install-id'), 'utf8')).trim();
-  assert.deepEqual(posted[0].body, { installId, appVersion: '0.1.33', platform: 'win32', arch: process.arch, kind: 'error', source: 'rubato', message: 'catalogue: EPERM' });
-  assert.ok(posted.every((item) => item.body.installId === installId && item.body.logs === undefined));
+  const { logs, ...rest } = posted[0].body;
+  assert.deepEqual(rest, { installId, appVersion: '0.1.33', platform: 'win32', arch: process.arch, kind: 'error', source: 'rubato', message: 'catalogue: EPERM' });
+  assert.match(logs, /===== engine: ~\/engine\.log\n/);
+  assert.match(logs, /auth with sk-ant-api0…\[redacted\]\n/);
+  assert.doesNotMatch(logs, /efghijklmnop/);
+  assert.match(logs, /path ~\\AppData\\Local\\Rubato\\rt\\x/);
+  assert.doesNotMatch(logs, /uri4r/);
+  assert.match(logs, /===== server: ~\/none\.log\n\(missing\)/);
+  assert.ok(posted.every((item) => item.body.installId === installId && typeof item.body.logs === 'string'));
+});
+
+test('an error still sends cleanly when all log files are missing', async (t) => {
+  const { service, posted } = await setup(t);
+  assert.deepEqual(await service.error({ source: 'rubato', message: 'boot failed' }), { sent: true, reportId: 'R1AAAAAA' });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].body.kind, 'error');
+  assert.match(posted[0].body.logs, /===== engine: ~\/engine\.log\n\(missing\)/);
+  assert.match(posted[0].body.logs, /===== server: ~\/none\.log\n\(missing\)/);
+});
+
+test('manual Send logs bypasses the 24-hour error dedupe', async (t) => {
+  const { service, posted, engineLog } = await setup(t);
+  await writeFile(engineLog, 'hello log\n');
+  assert.deepEqual(await service.error({ source: 'rubato', message: 'same error' }), { sent: true, reportId: 'R1AAAAAA' });
+  assert.deepEqual(await service.error({ source: 'rubato', message: 'same error' }), { sent: false });
+  assert.deepEqual(await service.logs({ source: 'rubato', message: 'same error' }), { reportId: 'R2AAAAAA' });
+  assert.equal(posted.length, 2);
+  assert.equal(posted[0].body.kind, 'error');
+  assert.equal(posted[1].body.kind, 'logs');
+  assert.match(posted[1].body.logs, /hello log/);
+});
+
+test('oversized logs and JSON-escaped Windows backslashes stay within relay limits', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'rb-reports-big-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const rawBodies = [];
+  const fetch = async (_url, init) => {
+    rawBodies.push(init.body);
+    return new Response(JSON.stringify({ reportId: 'RBIGAAAA' }), { status: 200 });
+  };
+  const engineLog = path.join(home, 'engine.log');
+  const serverLog = path.join(home, 'server.log');
+  await writeFile(engineLog, `${'a\\'.repeat(110 * 1024)}\nENGINE_END\n`);
+  await writeFile(serverLog, `${'b\\'.repeat(60 * 1024)}\nSERVER_END\n`);
+  const service = createReportsService({
+    home,
+    fetch,
+    version: '0.1.33',
+    relay: 'https://relay.test/',
+    logs: [
+      { name: 'engine', file: engineLog, bytes: 220 * 1024 },
+      { name: 'server', file: serverLog, bytes: 120 * 1024 },
+    ],
+  });
+  await service.error({ source: 'rubato', message: 'big log error' });
+  assert.equal(rawBodies.length, 1);
+  assert.ok(Buffer.byteLength(rawBodies[0], 'utf8') <= MAX_REPORT_BODY_BYTES, `body bytes ${Buffer.byteLength(rawBodies[0], 'utf8')}`);
+  const parsed = JSON.parse(rawBodies[0]);
+  assert.ok(Buffer.byteLength(parsed.logs, 'utf8') <= MAX_LOGS_BYTES, `logs bytes ${Buffer.byteLength(parsed.logs, 'utf8')}`);
+  assert.match(parsed.logs, /SERVER_END/);
 });
 
 test('a refused report is not marked sent, so the next one tries again', async (t) => {
@@ -60,6 +119,45 @@ test('redact keeps the start of a key or token and drops the rest', () => {
   assert.equal(redact('{"access_token":"ya29.a0AfH6SMBx","x":1}'), '{"access_token":"ya29…[redacted]","x":1}');
   assert.equal(redact('key AIzaSyA1234567890abcdefghijklmn'), 'key AIzaSyA1…[redacted]');
   assert.equal(redact('plain line'), 'plain line');
+});
+
+test('redact scrubs OS usernames from home paths without corrupting URLs or subpaths', () => {
+  assert.equal(
+    redact('scandir C:\\Users\\uri4r\\AppData\\Local\\Rubato\\rt\\node.exe'),
+    'scandir ~\\AppData\\Local\\Rubato\\rt\\node.exe',
+  );
+  assert.equal(
+    redact('case c:\\users\\URI4R\\.rubato-pi\\agent\\logs\\pi-server.log'),
+    'case ~\\.rubato-pi\\agent\\logs\\pi-server.log',
+  );
+  assert.equal(
+    redact('{"path":"C:\\\\Users\\\\uri4r\\\\AppData\\\\Local\\\\Rubato"}'),
+    '{"path":"~\\\\AppData\\\\Local\\\\Rubato"}',
+  );
+  assert.equal(
+    redact('at main (file:///C:/Users/uri4r/AppData/Local/Rubato/rt/index.mjs:12:4)'),
+    'at main (file:///~/AppData/Local/Rubato/rt/index.mjs:12:4)',
+  );
+  assert.equal(
+    redact('at main (file:///Users/alice/app/index.mjs:12:4)'),
+    'at main (file:///~/app/index.mjs:12:4)',
+  );
+  assert.equal(
+    redact("ENOENT: open '/Users/alice/.rubato-pi/agent/logs/pi-server.log'"),
+    "ENOENT: open '~/.rubato-pi/agent/logs/pi-server.log'",
+  );
+  assert.equal(
+    redact('HOME=/home/bob/work/app.js:9:1'),
+    'HOME=~/work/app.js:9:1',
+  );
+  assert.equal(
+    redact('custom /opt/profiles/wy/data/a.log', { home: '/opt/profiles/wy' }),
+    'custom ~/data/a.log',
+  );
+  assert.equal(
+    redact('https://api.example.com/Users/alice/profile https://example.com/home/about'),
+    'https://api.example.com/Users/alice/profile https://example.com/home/about',
+  );
 });
 
 test('tail starts at a whole line', async (t) => {

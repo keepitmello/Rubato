@@ -1,6 +1,7 @@
 // Error reports (src/reports/service.mjs behind RubatoServiceRoute.ts, relay POST /v1/reports). The
-// provider status banner reports an error it shows by itself, and offers "Send logs", which adds the
-// tails of the engine and server logs. A banner for a provider that is only signed out reports nothing.
+// provider status banner reports an error it shows by itself along with redacted tails of the engine
+// and server logs, and offers "Send logs" to resend them on demand. A banner for a provider that is
+// only signed out reports nothing.
 export const reportsOverlays = [
   'apps/web/src/state/rubatoReports.ts',
 ];
@@ -18,7 +19,7 @@ export const reportsEdits = {
     ['import { RefreshIcon } from "../ui/refresh-icon";\n', 'import { rubatoReports } from "../../state/rubatoReports";\n'],
     ['  if (!status || getProviderStatusBannerKey(status) === null) {\n    return null;\n  }\n',
       [
-        '  // Rubato: an error the banner shows goes to the error reports by itself; "Send logs" adds the logs.',
+        '  // Rubato: an error the banner shows goes to the error reports with redacted logs; "Send logs" resends them on demand.',
         '  const reportedError =',
         '    status && status.status === "error" && status.auth.status !== "unauthenticated" && status.message',
         '      ? status.message',

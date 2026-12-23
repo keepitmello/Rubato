@@ -31,10 +31,17 @@ test('an app error report is kept with a code the person can read out', async ()
     app_version: '0.1.33', platform: 'win32', arch: 'x64', source: 'rubato', message: error.message, logs: null });
 });
 
-test('logs come only with a logs report, capped; an error report drops any it carries', async () => {
+test('error reports accept optional capped logs; logs reports require them', async () => {
   const { db, post } = setup();
-  assert.equal((await post({ ...error, logs: 'secret tail' })).status, 200);
-  assert.equal(db.dump().reports[0].logs, null);
+  assert.equal((await post({ ...error, logs: 'redacted tail' })).status, 200);
+  assert.equal(db.dump().reports[0].kind, 'error');
+  assert.equal(db.dump().reports[0].logs, 'redacted tail');
+  assert.equal((await post({ ...error, logs: 'e'.repeat(MAX_LOGS + 10) })).status, 200);
+  assert.equal(db.dump().reports[1].logs.length, MAX_LOGS);
+  assert.equal((await post({ ...error, logs: '' })).status, 200);
+  assert.equal(db.dump().reports[2].logs, null);
+  assert.equal((await post({ ...error, logs: null })).status, 200);
+  assert.equal(db.dump().reports[3].logs, null);
   assert.equal((await post({ ...error, kind: 'logs' })).status, 400, 'a logs report needs logs');
   assert.equal((await post({ ...error, kind: 'logs', logs: 'x'.repeat(MAX_LOGS + 10) })).status, 200);
   assert.equal(db.dump().reports.find((row) => row.kind === 'logs').logs.length, MAX_LOGS);

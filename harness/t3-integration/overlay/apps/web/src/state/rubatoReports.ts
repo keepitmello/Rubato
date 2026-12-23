@@ -3,8 +3,8 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { postRubato } from "./rubatoHttp";
 
 // Error reports (src/reports/service.mjs in the Rubato checkout): the provider status banner reports
-// an error by itself, and "Send logs" adds the log tails. The server sends one error once a day; this
-// page asks once per error while it is open.
+// an error by itself along with redacted log tails, and "Send logs" resends them on demand. The
+// server sends one automatic error report once a day; this page asks once per error while it is open.
 const route = "/rubato/reports";
 const subject = "error reports";
 const reported = new Set<string>();

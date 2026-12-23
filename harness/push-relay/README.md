@@ -20,16 +20,21 @@ pushed. The HTTP surface is documented at the top of `src/relay.mjs`.
 
 The relay also keeps what Rubato apps report when they show an error (`src/reports.mjs`, table
 `reports`, 90 days). The provider status banner reports its error by itself, once a day per error,
-with the app version and OS; "Send logs" on the banner adds the end of the engine log and the T3
-server log, keys cut down (`t3-integration/src/reports/service.mjs`). The banner shows the report's
-8-character code, which is what a person can read out.
+with the app version, OS, and redacted tails of the engine log and the T3 server log
+(`t3-integration/src/reports/service.mjs`). "Send logs" on the banner forces a manual `logs` report
+with the same redacted tails even if the error was already reported that day, and shows the report's
+8-character code for the person to read out. Older clients may still send `kind = 'error'` without
+`logs`.
 
 ```bash
 # the latest reports
 wrangler d1 execute rubato-push --remote --command \
-  "SELECT id, datetime(created_at/1000,'unixepoch') AS at, kind, app_version, platform, source, message FROM reports ORDER BY created_at DESC LIMIT 20"
-# one report's logs, by the code the person read out
+  "SELECT id, datetime(created_at/1000,'unixepoch') AS at, kind, app_version, platform, source, length(logs) AS log_bytes, message FROM reports ORDER BY created_at DESC LIMIT 20"
+# one report's logs, by report id (automatic error or manual logs report)
 wrangler d1 execute rubato-push --remote --json --command "SELECT logs FROM reports WHERE id = 'ZG4WQK93'"
+# logs from recent automatic error reports
+wrangler d1 execute rubato-push --remote --json --command \
+  "SELECT id, datetime(created_at/1000,'unixepoch') AS at, platform, app_version, message, logs FROM reports WHERE kind = 'error' AND logs IS NOT NULL ORDER BY created_at DESC LIMIT 5"
 ```
 
 ## Pieces
