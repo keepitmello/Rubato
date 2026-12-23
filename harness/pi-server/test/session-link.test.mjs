@@ -164,8 +164,10 @@ test('list: a companion conversation answers to its names and to "companion", so
   process.env.RUBATO_COMPANIONS_FILE = path.join(tmpdir(), `rb-no-registry-${randomUUID()}.json`);
   t.after(() => { if (previous === undefined) delete process.env.RUBATO_COMPANIONS_FILE; else process.env.RUBATO_COMPANIONS_FILE = previous; });
   const env = await setup(t);
-  const segno = await env.make('Chats', { companion: true });
-  const lead = await env.make('Lead');
+  // Search includes cwd. Keep the checkout name out of both candidates.
+  const cwd = path.parse(env.root).root;
+  const segno = await env.make('Chats', { companion: true, cwd });
+  const lead = await env.make('Lead', { cwd });
   const { title, aliases } = companionProfile('segno');
   assert.ok(aliases.length > 0);
   for (const query of [...aliases, title.toLowerCase(), 'Companion'])

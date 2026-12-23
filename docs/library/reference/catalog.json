@@ -227,7 +227,7 @@
     "id": "notifications",
     "aliases": ["알림", "푸시", "폰 알림", "알림 소리", "효과음", "완료 알림", "알림이 안 와", "무음", "notification sound", "quiet phone", "push alerts", "completion chime", "mute mobile", "잠금 화면", "스레드 이름", "실시간 현황", "다이내믹 아일랜드", "잠금화면", "lock screen", "Live Activity", "Dynamic Island", "알림 숨기기", "이름 숨기기"],
     "sources": ["harness/t3-integration/overlay/apps/web/src/components/settings/RubatoCompanionThreadNotifications.tsx", "harness/t3-integration/overlay/apps/web/src/components/settings/rubatoSettingsRegistry.ts", "harness/t3-integration/overlay/apps/web/src/components/settings/RubatoNotificationSoundSettings.tsx", "harness/t3-integration/overlay/apps/mobile/src/features/rubato-push/RubatoNotificationsSettings.tsx"],
-    "controls": ["desktop", "phone"],
+    "controls": ["desktop", "phone", "push"],
     "cases": ["컴퓨터를 쓰는 동안 폰 알림만 끌 수 있어?", "Why do mobile notifications stop when Rubato has focus?"]
   },
   {

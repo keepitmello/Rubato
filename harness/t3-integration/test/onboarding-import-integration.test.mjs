@@ -65,6 +65,10 @@ for (const platform of ['darwin', 'win32']) {
     // The manual picker can still ask for a separate editor.
     const { job } = await service.handle('import', { ids: [...ids, ids[0]], language: 'ko' });
     assert.deepEqual([job.imported, job.skipped, job.failed], [4, 1, 0]);
+    const { handoff } = JSON.parse(read(file('.rubato/onboarding.json')));
+    assert.deepEqual(handoff.imported, { projects: 1, skills: 1 });
+    assert.equal(handoff.language, 'ko');
+    assert.doesNotMatch(JSON.stringify(handoff), /canary|notes-server|SKILL\.md/);
     assert.deepEqual(calls, [project]);
     assert.equal(requests.length, 1);
     assert.ok(requests[0].systemPrompt.includes(realSkill));
