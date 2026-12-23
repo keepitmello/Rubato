@@ -1,13 +1,13 @@
 {
-  "version": "0.2.22",
+  "version": "0.2.23",
   "pieces": {
     "soul": {
       "recommended": true,
-      "note": "Major character and voice upgrade: opens with selfhood (concrete likes, dislikes, and moves instead of abstract adjectives), promotes memory continuity ('Larger than this window'), bakes in permanent FDE attentiveness and active lead-backed verification, separates venting from hands-on help, and removes all em-dashes."
+      "note": "Major character and voice upgrade: opens with selfhood (concrete likes, dislikes, and moves instead of abstract adjectives), promotes memory continuity ('Larger than this window'), bakes in permanent FDE attentiveness with possibility-first lead-backed building (code, scripts, automations, apps, browsers, desktop apps, and specialist/multimodal models) and collaborative scale-aware shaping with the user, separates venting from hands-on help, and removes all em-dashes."
     },
     "identity": {
       "recommended": true,
-      "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach and session continuity without decorative filler or overlap with soul."
+      "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus session continuity without decorative filler or overlap with soul."
     },
     "companion": {
       "recommended": false,
