@@ -13,6 +13,7 @@ import {
   buildRpcSpawn,
   wrapRunnerWithAgy,
   type AgentDefinition,
+  type AgyRunnerOptions,
   type ChildSpec,
   type CreateChildSession,
   type ManagedRunner,
@@ -40,6 +41,7 @@ export interface TaskRunnerFactories {
 }
 
 export type TaskRunnerFactoryOptions = {
+  readonly resolveModelGuide?: AgyRunnerOptions["resolveModelGuide"]
   /** Explicit child process runtime. Omitted for the legacy Senpi default. */
   readonly rpcSpawnRuntime?: Partial<RpcSpawnRuntime>
   /** Narrow stock child profile: only provider-bearing extensions are forwarded to RPC children. */
@@ -115,7 +117,10 @@ export function createTaskRunnerFactories(options: TaskRunnerFactoryOptions = {}
     : createStockInProcessSessionAdapter(options.createInProcessSession, options.stockModelRuntime, childExtensionFactories, childAgentDir)
   // One shared agy runner routes agy/* models across both execution modes without an extra concurrency cap.
   const agyEnv = options.env ?? options.rpcSpawnRuntime?.parentEnv
-  const agyRunner = createAgyManagedRunner(agyEnv === undefined ? {} : { env: agyEnv })
+  const agyRunner = createAgyManagedRunner({
+    ...(agyEnv === undefined ? {} : { env: agyEnv }),
+    ...(options.resolveModelGuide ? { resolveModelGuide: options.resolveModelGuide } : {}),
+  })
   return {
     inProcess: (build) => wrapRunnerWithAgy(buildInProcessRunner(build, createInProcessSession), agyRunner),
     process: (build) => wrapRunnerWithAgy(buildProcessRunner(build, options.rpcSpawnRuntime, rpcChildExtensions), agyRunner),

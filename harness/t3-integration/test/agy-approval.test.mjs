@@ -518,3 +518,115 @@ test('approval bridge recognizes inline YAML mcpServers: [rubato-tools] in custo
   assert.equal(forwarded.method, 'session/prompt');
   peer.kill();
 });
+
+test('native skill steering preserves client prompt IDs, denial, cancellation and window boundaries', { timeout: 10000 }, async t => {
+  const { allocationConfigStamp } = await import('../../pi-runtime/features/session-link/agent-allocation.mjs');
+  const home = await mkdtemp(path.join(tmpdir(), 'approval-skills-'));
+  const configPath = path.join(home, 'allocation.json');
+  await writeFile(configPath, JSON.stringify({ rules: [{ kind: 'note', text: 'live bridge setting' }] }));
+  const bridge = fileURLToPath(new URL('../agy-acp-approval.mjs', import.meta.url));
+  // Pass test frames through the child as ACP events; echo real requests in envelopes.
+  const fixture = `console.log(JSON.stringify({url:process.env.RUBATO_AGY_APPROVAL_URL,token:process.env.RUBATO_AGY_APPROVAL_TOKEN}));
+    require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+      const wire = JSON.parse(line);
+      console.log(JSON.stringify(wire.agent ?? {echo: wire}));
+    });`;
+  const peer = spawn(process.execPath, [bridge, process.execPath, '-e', fixture], {
+    env: { ...process.env, HOME: home, RUBATO_SPEED_INDEX: '0', RUBATO_AGENT_ALLOCATION_CONFIG: configPath }, stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  t.after(async () => { peer.kill(); await rm(home, { recursive: true, force: true }); });
+  const reader = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+  const next = async () => JSON.parse((await reader.next()).value);
+  const { url, token } = await next();
+  const get = headers => fetch(new URL('/skill-reads', url), { headers: { authorization: token, ...headers } });
+  const snapshot = async () => (await get()).json();
+  const send = wire => peer.stdin.write(`${JSON.stringify(wire)}\n`);
+  const client = async wire => { send(wire); assert.deepEqual(await next(), { echo: wire }); };
+  const agent = async wire => { send({ agent: wire }); assert.deepEqual(await next(), wire); };
+  const sessionId = 'active';
+  const prompt = id => client({ id, method: 'session/prompt', params: { sessionId, prompt: [] } });
+  const update = update => agent({ method: 'session/update', params: { sessionId, update } });
+  const finish = (id, stopReason = 'end_turn') => ({ id, result: { stopReason } });
+  const read = async (toolCallId, skill, status = 'completed', permission) => {
+    const rawInput = { Path: `~/.gemini/config/skills/${skill}/SKILL.md` };
+    await update({ sessionUpdate: 'tool_call', toolCallId, kind: 'read', ...(skill === 'dispatching' ? { rawInput } : {}) });
+    if (permission) {
+      await agent({ id: 90, method: 'session/request_permission', params: { sessionId, toolCall: { toolCallId }, options: [
+        { kind: 'allow_once', optionId: 'ok' }, { kind: 'reject_once', optionId: 'no' },
+      ] } });
+      await client({ id: 90, result: { outcome: permission } });
+    }
+    await update({ sessionUpdate: 'tool_call_update', toolCallId, status, rawOutput: { sessionUpdate: 'agent_message_chunk' },
+      ...(skill === 'model-guide' ? { rawInput } : {}) });
+  };
+  const guide = async id => {
+    await read(id, 'model-guide');
+    const { echo } = await next();
+    assert.equal(echo.method, 'session/prompt');
+    assert.equal(echo.params.sessionId, sessionId);
+    assert.match(echo.params.prompt[0].text, /live bridge setting/);
+    return echo.id;
+  };
+  await prompt(1);
+  assert.equal((await get({ authorization: 'bad' })).status, 403);
+  assert.equal((await get({ origin: 'https://example.org' })).status, 403);
+  await read('denied', 'dispatching', 'completed', { outcome: 'selected', optionId: 'no' });
+  await update({ sessionUpdate: 'tool_call_update', toolCallId: 'denied', kind: 'read',
+    rawInput: { Path: '/skills/dispatching/SKILL.md' }, status: 'completed' });
+  await read('cancel', 'model-guide', 'completed', { outcome: 'cancelled' });
+  await read('bad', 'model-guide', 'failed');
+  assert.deepEqual(await snapshot(), { dispatching: false, modelGuideStamp: null, windowGeneration: 0 });
+  await update({ sessionUpdate: 'tool_call', toolCallId: 'in-flight', kind: 'read', rawInput: { Path: '/dispatching/SKILL.md' } });
+  await prompt('interrupted');
+  await agent({ id: 'interrupted', error: { code: -1, message: 'busy' } });
+  assert.equal((await get()).status, 200);
+  await prompt('early');
+  await agent(finish('early'));
+  await update({ sessionUpdate: 'tool_call_update', toolCallId: 'in-flight', status: 'completed' });
+  assert.equal((await snapshot()).dispatching, true);
+  await read('dispatch', 'dispatching', 'completed', { outcome: 'selected', optionId: 'ok' });
+  const first = await guide('guide1');
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  send({ agent: finish(1) });
+  const second = await guide('guide2');
+  send({ agent: finish(first) });
+  await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'continued' } });
+  assert.deepEqual(await snapshot(), { dispatching: true, modelGuideStamp: allocationConfigStamp({ configPath }), windowGeneration: 0 });
+  await prompt('user-steer');
+  const nestedResult = { stopReason: 'end_turn', data: { sessionUpdate: 'agent_message_chunk' } };
+  send({ agent: { id: second, result: nestedResult } });
+  assert.deepEqual(await next(), { id: 1, result: nestedResult });
+  await update({ sessionUpdate: 'compaction_update' });
+  assert.deepEqual(await snapshot(), { dispatching: false, modelGuideStamp: null, windowGeneration: 1 });
+  const rejected = await guide('guide3');
+  send({ agent: finish('user-steer') });
+  const error = { code: -1, message: 'rejected' };
+  send({ agent: { id: rejected, error } });
+  assert.deepEqual(await next(), { id: 'user-steer', error });
+  await prompt(3);
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  const cancelled = await guide('guide4');
+  await client({ method: 'session/cancel', params: { sessionId } });
+  send({ agent: finish(3) });
+  send({ agent: finish(cancelled, 'cancelled') });
+  assert.deepEqual(await next(), finish(3, 'cancelled'));
+  await prompt(4);
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  await update({ sessionUpdate: 'compaction' });
+  assert.equal((await snapshot()).windowGeneration, 2);
+  const unabsorbed = await guide('guide5');
+  send({ agent: { id: unabsorbed, error } });
+  await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'still running' } });
+  assert.equal((await snapshot()).modelGuideStamp, null);
+  const older = await guide('older');
+  send({ agent: finish(4) });
+  await prompt(5);
+  await writeFile(configPath, JSON.stringify({ rules: [{ kind: 'note', text: 'new live bridge setting' }] }));
+  const newer = await guide('newer');
+  send({ agent: finish(5) });
+  send({ agent: finish(older, 'cancelled') });
+  assert.deepEqual(await next(), finish(4, 'cancelled'));
+  assert.equal((await snapshot()).modelGuideStamp, allocationConfigStamp({ configPath }));
+  send({ agent: finish(newer) });
+  assert.deepEqual(await next(), finish(5));
+});

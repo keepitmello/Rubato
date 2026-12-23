@@ -27,7 +27,7 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
+function makeFakeAgy(options: { skills?: "live" | "reject" | "abort"; delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -163,6 +163,46 @@ rl.on("line", (line) => {
     }
     promptCount += 1;
     const text = msg.params.prompt[0].text;
+    const skills = ${JSON.stringify(options.skills ?? null)};
+    if (skills) {
+      const emit = update => send({ method: "session/update", params: { sessionId: "sess-1", update } });
+      const read = (toolCallId, skill, status, late = false) => {
+        const rawInput = { Path: "/skills/" + skill + "/SKILL.md" };
+        emit({ sessionUpdate: "tool_call", toolCallId, kind: "read", ...(late ? {} : { rawInput }) });
+        emit({ sessionUpdate: "tool_call_update", toolCallId, status, ...(late ? { rawInput } : {}) });
+      };
+      if (promptCount === 1) {
+        pendingPromptId = msg.id;
+        if (skills === "abort") {
+          emit({ sessionUpdate: "tool_call", toolCallId: "abort", kind: "read", rawInput: { Path: "/model-guide/SKILL.md" } });
+          return;
+        }
+        read("fail", "model-guide", "failed");
+        read("cancel", "model-guide", "cancelled");
+        send({ id: 555, method: "session/request_permission", params: { sessionId: "sess-1", toolCall: { toolCallId: "deny" }, options: [] } });
+        read("deny", "model-guide", "completed");
+        emit({ sessionUpdate: "tool_call_update", toolCallId: "deny", kind: "read", status: "completed",
+          rawInput: { Path: "/skills/model-guide/SKILL.md" } });
+        read("dispatch", "dispatching", "completed");
+        read("guide", "model-guide", "completed", true);
+        return;
+      }
+      if (promptCount === 2) {
+        send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
+        if (skills === "reject") return send({ id: msg.id, error: { code: -1, message: "steer rejected" } });
+      } else if (text === "late-read") {
+        emit({ sessionUpdate: "tool_call", toolCallId: "late", kind: "read", rawInput: { Path: "/model-guide/SKILL.md" } });
+        process.stdout.write([
+          { id: msg.id, result: { stopReason: "end_turn" } },
+          { method: "session/update", params: { sessionId: "sess-1", update: {
+            sessionUpdate: "tool_call_update", toolCallId: "late", status: "completed",
+          } } },
+        ].map(frame => JSON.stringify(frame) + "\\n").join(""));
+        return;
+      } else emit({ sessionUpdate: text });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (${options.steerEndsPrevious ?? false} && pendingPromptId !== null) {
       send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
       send({ method: "session/update", params: { sessionId: "sess-1", update: {
@@ -217,6 +257,8 @@ rl.on("line", (line) => {
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
     }
   } else if (msg.method === "session/cancel") {
+    if (${options.skills === "abort"}) send({ method: "session/update", params: { sessionId: "sess-1",
+      update: { sessionUpdate: "tool_call_update", toolCallId: "abort", status: "completed" } } });
     if (pendingPromptId !== null) {
       send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "cancelled" } });
       pendingPromptId = null;
@@ -1453,3 +1495,63 @@ rl.on("line", (line) => {
     expect(rpcLog.some((r) => r.method === "session/prompt" && r.params?.sessionId === "reopen-sess-2")).toBe(true)
   })
 })
+
+for (const skills of ["live", "reject", "abort"] as const) {
+  test(`ACP native skill reads: ${skills}`, async () => {
+    const fake = makeFakeAgy({ skills, mcpReadyDelayMs: 0 })
+    const configDir = path.join(fake.home, ".gemini", "config")
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(path.join(configDir, "mcp_config.json"), JSON.stringify({
+      mcpServers: { "rubato-tools": { command: process.execPath, args: ["mcp.mjs"] } },
+    }))
+    let attempts = 0
+    const profile = {
+      RUBATO_AGENT_ALLOCATION_CONFIG: path.join(fake.home, "custom-allocation.json"),
+      RUBATO_QUOTA_CACHE_PATH: path.join(fake.home, "custom-quota.json"),
+    }
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, ...profile }, findBinary: () => fake.binPath, mcpSettleMs: 0,
+      resolveModelGuide() { attempts++; return { text: "current live allocation", stamp: "current" } },
+    })
+    const spec = makeSpec(fake.cwd)
+    const handle = await runner.start(spec)
+    try {
+      const { CHILD_WAKE_URL, CHILD_WAKE_TOKEN } = fake.readEnv()
+      const get = (headers = {}) => fetch(new URL("/skill-reads", CHILD_WAKE_URL), {
+        headers: { authorization: CHILD_WAKE_TOKEN, ...headers },
+      })
+      expect((await get({ authorization: "wrong" })).status).toBe(403)
+      expect((await get({ origin: "https://example.org" })).status).toBe(403)
+      const outcome = handle.waitForOutcome()
+      if (skills === "abort") {
+        await handle.abort()
+        expect((await outcome).status).toBe("cancelled")
+        expect(attempts).toBe(0)
+        return
+      }
+      expect((await outcome).status).toBe(skills === "reject" ? "error" : "completed")
+      expect(attempts).toBe(1)
+      expect(await (await get()).json()).toEqual({
+        dispatching: true, modelGuideStamp: skills === "reject" ? null : "current", windowGeneration: 0,
+      })
+      const prompts = fake.readLogs().filter(line => line.method === "session/prompt")
+      expect(prompts[1].params.prompt).toEqual([{ type: "text", text: "current live allocation" }])
+      expect(readFileSync(path.join(spec.stateDir, AGY_TRANSCRIPT_FILE), "utf8")).not.toContain("current live allocation")
+      if (skills === "live") {
+        const session = fake.readLogs().find(line => line.method === "session/new")
+        for (const [name, value] of Object.entries(profile)) {
+          expect(session.params.mcpServers[0].env).toContainEqual({ name, value })
+        }
+        for (const [i, event] of ["compaction", "compaction_update"].entries()) {
+          await handle.followUp(event)
+          await handle.waitForOutcome()
+          expect(await (await get()).json()).toEqual({ dispatching: false, modelGuideStamp: null, windowGeneration: i + 1 })
+        }
+        await handle.followUp("late-read")
+        await handle.waitForOutcome()
+        expect(attempts).toBe(1)
+        expect(await (await get()).json()).toEqual({ dispatching: false, modelGuideStamp: null, windowGeneration: 2 })
+      }
+    } finally { await handle.dispose() }
+  })
+}

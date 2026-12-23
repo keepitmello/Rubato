@@ -1040,28 +1040,28 @@ test('AGY in-memory session (empty branch) enforces model-guide injection, pre-r
   installModelGuideRuntime(pi, { env, configPath, connected: new Set(['anthropic']) });
   // AGY ACP runs an in-memory session whose branch is always empty ([]).
   const agyCtx = { sessionManager: { getBranch: () => [] } };
-  const callHook = event => handlers.tool_call.map(fn => fn(event, agyCtx)).find(Boolean);
+  const callHook = event => handlers.tool_call[0](event, agyCtx);
   const resultHook = event => handlers.tool_result.map(fn => fn(event, agyCtx)).find(Boolean);
 
-  assert.equal(callHook({ toolName: 'Agent', toolCallId: 'a1', input: {} })?.reason, AGENT_DISPATCH_BLOCK);
-  callHook({ toolName: 'read', toolCallId: 'r1', input: { path: '~/.agents/skills/dispatching/SKILL.md' } });
+  assert.equal((await callHook({ toolName: 'Agent', toolCallId: 'a1', input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
+  await callHook({ toolName: 'read', toolCallId: 'r1', input: { path: '~/.agents/skills/dispatching/SKILL.md' } });
   resultHook({ toolName: 'read', toolCallId: 'r1', isError: false, content: [{ type: 'text', text: 'ok' }] });
-  callHook({ toolName: 'read', toolCallId: 'r2', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
+  await callHook({ toolName: 'read', toolCallId: 'r2', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
   const injected = resultHook({ toolName: 'read', toolCallId: 'r2', isError: false, content: [{ type: 'text', text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-6 \(high\)/);
   assert.doesNotMatch(injected.content[0].text, /## Weigh quota headroom/, 'considerQuota defaults to false');
   assert.match(injected.content[0].text, /Quota-aware selection is off in Settings › Models/);
-  assert.equal(callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
+  assert.equal(await callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
 
   // Saving a note via deferred tool updates config and triggers model-guide-only refresh on next spawn.
   const noteTool = registered.get(ALLOCATION_NOTE_TOOL);
   assert.ok(noteTool && noteTool.exposure === undefined);
   await noteTool.execute('n1', { action: 'add', text: 'AGY standing preference.' });
-  assert.equal(callHook({ toolName: 'team_create', toolCallId: 't1', input: {} })?.reason, MODEL_GUIDE_REFRESH_BLOCK);
-  callHook({ toolName: 'read', toolCallId: 'r3', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
+  assert.equal((await callHook({ toolName: 'team_create', toolCallId: 't1', input: {} }))?.reason, MODEL_GUIDE_REFRESH_BLOCK);
+  await callHook({ toolName: 'read', toolCallId: 'r3', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
   const refreshed = resultHook({ toolName: 'read', toolCallId: 'r3', isError: false, content: [{ type: 'text', text: rawSkill }] });
   assert.match(refreshed.content[0].text, /- Note: AGY standing preference\./);
-  assert.equal(callHook({ toolName: 'team_create', toolCallId: 't2', input: {} }), undefined);
+  assert.equal(await callHook({ toolName: 'team_create', toolCallId: 't2', input: {} }), undefined);
 });
 
 test('AGY ACP exposes report_broken_environment directly for teammates/unattended runs and via search for interactive leads', () => {
@@ -1270,4 +1270,32 @@ test('installAgyBackgroundNotifier drops pre-consumed wakes and retracts already
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(cancelled.length, 2);
   assert.equal(cancelled[1].id, delivered[1].id);
+});
+
+test('child and approval MCP gates use only their own authenticated loopback snapshot', async t => {
+  const { bindAgySkillReads } = await import('../agy-native-tools.mjs');
+  const { allocationConfigStamp } = await import('../../pi-runtime/features/session-link/agent-allocation.mjs');
+  const env = { HOME: '/nonexistent-rubato-test' };
+  let granted = 'Bearer child';
+  const server = createServer((req, res) => {
+    if (req.method !== 'GET' || req.url !== '/skill-reads' || req.headers.authorization !== granted) return res.writeHead(403).end();
+    res.end(JSON.stringify({ dispatching: true, modelGuideStamp: allocationConfigStamp({ env }), windowGeneration: 0 }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const gate = vars => {
+    const sessionManager = {}, handlers = {};
+    bindAgySkillReads(sessionManager, vars);
+    installModelGuideRuntime({ on: (name, fn) => { handlers[name] = fn; } }, { env });
+    return () => handlers.tool_call({ toolName: 'Agent' }, { sessionManager });
+  };
+  const approval = { RUBATO_AGY_APPROVAL_URL: `${url}/form`, RUBATO_AGY_APPROVAL_TOKEN: 'Bearer lead' };
+  const lead = gate(approval);
+  const child = gate({ ...approval, RUBATO_AGY_CHILD_WAKE_URL: `${url}/wake`, RUBATO_AGY_CHILD_WAKE_TOKEN: 'Bearer child' });
+  assert.equal(await child(), undefined);
+  assert.equal((await lead()).block, true);
+  granted = 'Bearer lead';
+  assert.equal(await lead(), undefined);
+  assert.equal((await child()).block, true);
 });

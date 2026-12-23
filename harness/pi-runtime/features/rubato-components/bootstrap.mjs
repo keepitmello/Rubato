@@ -24,6 +24,7 @@ import { createConfigReloadExtensionFactories } from "../config-reload/index.mjs
 import { createGoalExtension, createUserCommandsAgentFactories } from "../user-commands-agent/index.mjs";
 import { createUserCommandSessionFactories } from "../user-commands-session/index.mjs";
 import { createSessionTitleFactories } from "../session-title/index.mjs";
+import { resolveLiveModelGuide } from "../session-link/model-guide-runtime.mjs";
 import { createSessionLinkFactories, installModelGuideRuntime } from "../session-link/index.mjs";
 import { createCompanionMessengerFactories } from "../companion-messenger/index.mjs";
 import { createCompanionHomeFactories } from "../companion-home/index.mjs";
@@ -300,6 +301,7 @@ export function createStockTaskRunnerFactories({ agentDir, modelRuntime, createT
   // owner/verifier). Whoever spawns it, a task child is an agent.
   const childEnv = { ...env, RUBATO_PI_ROLE: "agent" };
   return createTaskRunnerFactories({ rpcSpawnRuntime, stockChildProfile, stockModelRuntime: modelRuntime, env,
+    resolveModelGuide: () => resolveLiveModelGuide({ env }),
     createInProcessSession: async (options) => {
       // The factory list is per child. An unset tier must not pass serviceTier, or every
       // in-process child would load the extension the parent profile deliberately omits.

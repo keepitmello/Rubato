@@ -650,7 +650,7 @@ export async function resolveCompanionAgy(selection, env = process.env) {
 }
 
 function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUnavailableTool, authorizeRead, speedTracker }) {
-  let sequence = 0;
+  let sequence = 0, latestPromptId;
   const pending = new Map();
   let closed;
   let sessionId;
@@ -730,6 +730,8 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
               option = once;
           }
           if (!option) {
+            if (isActive() && msg.params?.sessionId === sessionId && call?.toolCallId && !isRubatoMcp)
+              onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'cancelled' });
             console.error(`companion-agy: denied permission for toolCall name=${JSON.stringify(call?.name ?? null)} title=${JSON.stringify(call?.title ?? null)} server=${JSON.stringify(rawServer ?? null)}`);
             if (isActive() && msg.params?.sessionId === sessionId && !isRubatoMcp)
               onUnavailableTool(call?.name ?? call?.title ?? 'unknown');
@@ -756,6 +758,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
   };
   return {
     get closed() { return Boolean(closed); },
+    get promptPending() { return pending.has(latestPromptId); },
     get usage() { return usage; },
     bind(id) {
       if (sessionId !== id) usage = undefined;
@@ -836,6 +839,7 @@ function connect(child, { onUpdate, isActive, mcpName = 'rubato_companion', onUn
     ) {
       if (closed) throw closed;
       const id = ++sequence;
+      if (method === 'session/prompt') latestPromptId = id;
       const timer = timeoutMs === undefined ? undefined
         : setTimeout(() => stop(new Error(`Antigravity did not answer ${method}`)), timeoutMs);
       try {
@@ -1129,7 +1133,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
         return false;
       },
       steer(steerPrompt) {
-        if (!active || active.signal?.aborted || connection.closed) return false;
+        if (!active || active.signal?.aborted || connection.closed || !connection.promptPending) return false;
         // Official `agy acp` takes a mid-turn `session/prompt` as a live steer: it resolves the
         // running prompt with `end_turn` and continues tools/subagents under the new prompt.
         const running = active.running;
@@ -1137,12 +1141,15 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
         next.catch(() => {});
         active.steeredQueue.push(next);
         active.running = next;
-        active.absorbed = running?.then(() => true, () => false) ?? Promise.resolve(false);
+        active.absorbed = running?.then(result => result?.stopReason === 'end_turn', () => false) ?? Promise.resolve(false);
         return true;
       },
       /** Settles once agy has taken the latest steer into the turn (its previous prompt resolved). */
       steerAbsorbed() {
         return active?.absorbed ?? Promise.resolve(false);
+      },
+      steerOutcome() {
+        return active?.running;
       },
       async prompt({ prompt, signal, onUpdate, authorizeRead }) {
         if (active) throw new Error('Antigravity already has an active companion turn');
@@ -1754,11 +1761,19 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           // ACP owns the read. Pair its events for Pi's journal, live UI and
           // rewind, without executing read again or steering media back to AGY.
           const reads = new Map();
+          const awaitingPath = new Set();
+          const closedReads = new Set();
           const observeRead = update => {
             const id = update.toolCallId;
-            if (!id) return;
+            if (!id || closedReads.has(id)) return;
+            const terminal = ['completed', 'failed', 'cancelled'].includes(update.status);
+            // A denial can arrive before the path. Never reopen it on a repeated full completion.
+            if (terminal) closedReads.add(id);
             const raw = update.rawInput;
-            if (!reads.has(id) && update.kind === 'read' && typeof raw?.Path === 'string') {
+            if (update.kind === 'read') awaitingPath.add(id);
+            const isRead = awaitingPath.has(id);
+            if (typeof raw?.Path === 'string' || terminal) awaitingPath.delete(id);
+            if (!reads.has(id) && isRead && typeof raw?.Path === 'string') {
               const { Path: path, ...params } = raw;
               const entry = { ...Promise.withResolvers(), id: `agy-${randomUUID()}`, path };
               reads.set(id, entry);
@@ -1769,25 +1784,57 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             const text = update.content?.flatMap?.(part =>
               part.content?.type === 'text' && typeof part.content.text === 'string' ? [part.content.text] : []);
             if (text?.length) entry.text = text.join('\n');
-            if (!['completed', 'failed', 'cancelled'].includes(update.status)) return;
+            if (!terminal) return;
             entry.finished = true;
             const details = { nativeRead: true };
             // Stock read_file has already returned to the model. Send only the live
             // settings (not the file contents) via the same mid-turn path as media.
             const completed = update.status === 'completed' && (!entry.requested || entry.authorized === true) && !signal.aborted;
+            const finish = () => {
+              entry.finish = undefined;
+              entry.resolve({ isError: !completed, details,
+                content: [{ type: 'text', text: entry.text || `Antigravity read: ${update.status}` }] });
+            };
             if (completed && sessionManager?.[NATIVE_SKILL_READ]) {
               try {
-                const stamp = sessionManager[NATIVE_SKILL_READ].complete(entry.path, text =>
-                  connection?.steer?.([{ type: 'text', text }]) === true);
+                const stamp = sessionManager[NATIVE_SKILL_READ].complete(entry.path, (text, { grant, revoke }) => {
+                  if (connection?.steer?.([{ type: 'text', text }]) !== true) return false;
+                  if (!connection.steerAbsorbed) return true;
+                  // Capture both promises before any other steer replaces them.
+                  const absorbed = connection.steerAbsorbed();
+                  const outcome = connection.steerOutcome?.();
+                  entry.finish = finish;
+                  const fail = () => {
+                    if (details.modelGuideAllocationStamp) {
+                      revoke();
+                      // Pi buffers this result by reference until the provider returns.
+                      delete details.modelGuideAllocationStamp;
+                    }
+                    entry.finish?.();
+                  };
+                  outcome?.then(result => { if (result?.stopReason === 'cancelled') fail(); }, fail);
+                  Promise.resolve(absorbed).then(ok => {
+                    if (!entry.finish) return;
+                    if (ok === true && !signal.aborted) details.modelGuideAllocationStamp = grant();
+                    finish();
+                  }, fail);
+                  return false;
+                });
                 if (stamp) details.modelGuideAllocationStamp = stamp;
               } catch {
                 // A failed live update must neither grant a guide read nor strand the journal promise.
+                finish();
+                return;
               }
             }
-            entry.resolve({ isError: !completed, details,
-              content: [{ type: 'text', text: entry.text || `Antigravity read: ${update.status}` }] });
+            if (!entry.finish) finish();
           };
           const authorizeRead = async call => {
+            const { toolCallId, rawInput } = call;
+            if (closedReads.has(toolCallId)) return false;
+            if (awaitingPath.has(toolCallId) && typeof rawInput?.Path === 'string') {
+              observeRead({ toolCallId, rawInput });
+            }
             const entry = reads.get(call.toolCallId);
             if (!entry || entry.finished || entry.requested || !isAbsoluteReadPath(entry.path)) return false;
             const targets = [call.rawInput?.Path, ...(Array.isArray(call.locations) ? call.locations.map(loc => loc?.path) : [])];
@@ -1800,9 +1847,12 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           const settleReads = async () => {
             for (const [toolCallId, entry] of reads) {
               if (!entry.finished) observeRead({ toolCallId, status: 'cancelled' });
+              entry.finish?.(); // never wait on a missing absorption after the turn ended
             }
             await Promise.all([...reads.values()].map(entry => entry.done));
             reads.clear();
+            awaitingPath.clear();
+            closedReads.clear();
           };
           const drainStop = new AbortController();
           let drained = false;

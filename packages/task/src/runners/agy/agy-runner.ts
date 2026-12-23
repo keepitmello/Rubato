@@ -57,6 +57,7 @@ async function readAgentStamp(home: string, agent: string): Promise<string | und
 }
 
 export type AgyRunnerOptions = {
+  readonly resolveModelGuide?: () => { stamp: string; text: string }
   readonly env?: NodeJS.ProcessEnv
   readonly platform?: NodeJS.Platform
   readonly maxConcurrent?: number
@@ -243,10 +244,13 @@ async function readEnabledRubatoToolsMcp(
   }
 }
 
+type SkillReads = { dispatching: boolean; modelGuideStamp: string | null; windowGeneration: number }
+
 async function createChildControlServer(
   settleMs: number,
   timeoutMs: number,
   handlers: {
+    readonly skillReads: () => SkillReads | null
     readonly onWake: (payload: {
       readonly id: string
       readonly customType: string
@@ -296,10 +300,15 @@ async function createChildControlServer(
       req.headers.origin !== undefined ||
       candidate.length !== expected.length ||
       !timingSafeEqual(candidate, expected) ||
-      req.method !== "POST"
+      (req.method !== "POST" && !(req.method === "GET" && req.url === "/skill-reads"))
     ) {
       res.writeHead(403)
       res.end()
+      return
+    }
+    if (req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify(handlers.skillReads()))
       return
     }
     if (req.url === "/mcp-ready") {
@@ -490,8 +499,13 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #disposed = false
   #released = false
   #currentOutcome: Promise<RunnerOutcome> | undefined
+  readonly #resolveModelGuide: AgyRunnerOptions["resolveModelGuide"]
+  readonly #reads = new Map<string, { read: boolean; path: string }>()
+  readonly #closedReads = new Set<string>() // denied or already terminal; ACP can repeat a full update
+  #skills: SkillReads = { dispatching: false, modelGuideStamp: null, windowGeneration: 0 }
   #steeredPrompts: Promise<unknown>[] = []
   #latestPrompt?: Promise<unknown>
+  #latestPromptId?: number
   #inboxPoller: AgyMemberInboxPoller | undefined
   #transcript: AgyTranscript | undefined
   readonly #toolNames = new Map<string, string>()
@@ -508,7 +522,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     taskId: string,
     child: ChildProcessWithoutNullStreams,
     onRelease: () => void,
+    resolveModelGuide: AgyRunnerOptions["resolveModelGuide"],
   ) {
+    this.#resolveModelGuide = resolveModelGuide
     this.task_id = taskId
     this.pid = child.pid
     this.#child = child
@@ -732,6 +748,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.#parentNotes.length = 0
       if (options.recordInTranscript !== false) this.#transcript?.user(promptText)
     }
+    this.#latestPromptId = id
     this.#latestPrompt = new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, timer: undefined })
     })
@@ -785,6 +802,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     if ("id" in parsed && parsed.id !== undefined) {
       if (method === "session/request_permission") {
         const optionId = selectAutoPermissionOption(params)
+        if (!optionId && isRecord(params.toolCall) && typeof params.toolCall.toolCallId === "string") {
+          this.#closedReads.add(params.toolCall.toolCallId)
+        }
         const result = optionId !== undefined
           ? { outcome: { outcome: "selected", optionId } }
           : { outcome: { outcome: "cancelled" } }
@@ -812,12 +832,66 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     }
   }
 
+  skillReads() {
+    return this.#skills
+  }
+
+  #observeRead(update: JsonRpcRecord): void {
+    // Responses leave #pending in wire order, before #promptActive changes in
+    // a microtask. A later frame in the same chunk cannot steer a settled turn.
+    if (this.#latestPromptId === undefined || !this.#pending.has(this.#latestPromptId)) return
+    const id = update.toolCallId
+    if (typeof id !== "string" || !id || this.#closedReads.has(id) || !this.#promptActive || this.#aborted || this.#disposed) return
+    const entry = this.#reads.get(id) ?? { read: false, path: "" }
+    if (update.kind === "read") entry.read = true
+    if (isRecord(update.rawInput) && typeof update.rawInput.Path === "string") entry.path = update.rawInput.Path
+    if (!entry.read && !entry.path) return
+    if (update.status !== "completed" && update.status !== "failed" && update.status !== "cancelled") {
+      this.#reads.set(id, entry)
+      return
+    }
+    this.#reads.delete(id)
+    this.#closedReads.add(id)
+    if (!entry.read || update.status !== "completed" || update.sessionUpdate !== "tool_call_update") return
+    const skill = /(?:^|\/)(dispatching|model-guide)\/SKILL\.md$/.exec(entry.path.replaceAll("\\", "/"))?.[1]
+    const window = this.#skills
+    if (skill === "dispatching") window.dispatching = true
+    const previous = this.#latestPrompt
+    if (skill !== "model-guide" || !previous || !this.#resolveModelGuide) return
+    try {
+      const { stamp, text } = this.#resolveModelGuide()
+      if (!text.trim() || !stamp) return
+      // A block array bypasses user journaling and leaves queued parent notes alone.
+      const next = this.#sendPromptRequest([{ type: "text", text }])
+      this.#queueSteer(next)
+      // ACP acknowledges a live steer by ending the preceding prompt.
+      let failed = false
+      const revoke = () => {
+        failed = true
+        if (window.modelGuideStamp === stamp) window.modelGuideStamp = null
+      }
+      void next.then(result => { if (isRecord(result) && result.stopReason === "cancelled") revoke() }, revoke)
+      void previous.then(result => {
+        if (!failed && !this.#aborted && !this.#disposed && isRecord(result) && result.stopReason === "end_turn") {
+          window.modelGuideStamp = stamp
+        }
+      }, () => {})
+    } catch {
+      // A resolver or transport failure must not unlock the gate or break the ACP reader.
+    }
+  }
+
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
+    if ((kind === "tool_call" || kind === "tool_call_update") &&
+        (params.sessionId === undefined || params.sessionId === this.sessionId)) this.#observeRead(update)
     if (kind === "usage_update" || kind === "compaction_update" || kind === "compaction") {
       if (params.sessionId !== undefined && params.sessionId !== this.sessionId) return
       if (kind !== "usage_update") {
+        this.#skills = { dispatching: false, modelGuideStamp: null, windowGeneration: this.#skills.windowGeneration + 1 }
+        for (const id of this.#reads.keys()) this.#closedReads.add(id)
+        this.#reads.clear()
         this.#transcript?.resetContext(typeof update.summary === "string" ? update.summary : undefined)
         return
       }
@@ -955,6 +1029,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     })
     this.#turnText = ""
     this.#currentMessageText = ""
+    this.#reads.clear()
+    this.#closedReads.clear()
     this.#aborted = false
     this.#promptActive = true
     this.#holdingPendingWork = false
@@ -1316,9 +1392,10 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       }
       const childRole = requestedRole || (isMember ? "owner" : "agent")
       // AGY starts from a stripped environment. Its MCP parent must still publish in the
-      // same profile as the lead; only directory selectors cross here, never credentials.
+      // same profile as the lead; only profile paths cross here, never credentials.
       const profileDirs: Record<string, string> = {}
-      for (const key of ["RUBATO_AGENT_CONTROL_DIR", "RUBATO_AGY_SPEED_DIR", "T3CODE_HOME"]) {
+      for (const key of ["RUBATO_AGENT_CONTROL_DIR", "RUBATO_AGY_SPEED_DIR", "T3CODE_HOME",
+        "RUBATO_AGENT_ALLOCATION_CONFIG", "RUBATO_QUOTA_CACHE_PATH"]) {
         const value = env[key]?.trim()
         if (value) profileDirs[key] = value
       }
@@ -1339,6 +1416,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
             options.mcpSettleMs ?? MCP_SETTLE_MS,
             options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS,
             {
+              skillReads: () => liveHandle?.skillReads() ?? null,
               onWake: async ({ text, customType }) => {
                 if (!liveHandle) throw new Error("agy child handle is not ready")
                 await liveHandle.deliverBackgroundWake(text, customType)
@@ -1397,7 +1475,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
         })
       }
 
-      const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot)
+      const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot, options.resolveModelGuide)
       liveHandle = handle
       if (controlServer) handle.attachControlClose(controlServer.close)
       try {

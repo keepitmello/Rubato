@@ -20,6 +20,7 @@ import {
 export const DISPATCH_SKILL = "dispatching";
 export const MODEL_GUIDE_SKILL = "model-guide";
 export const ALLOCATION_NOTE_TOOL = "agent_allocation_note";
+const SYNC_SKILL_READS = Symbol.for("rubato.agy.syncSkillReads");
 const NATIVE_SKILL_READ = Symbol.for("rubato.agy.skillRead");
 
 export const AGENT_DISPATCH_BLOCK =
@@ -180,6 +181,13 @@ export function createAllocationNoteTool({ env = process.env, configPath } = {})
   };
 }
 
+export function resolveLiveModelGuide({ env = process.env, configPath, connected } = {}) {
+  const stamp = allocationConfigStamp({ env, configPath });
+  const { allocation } = readAllocation({ env, configPath, connected });
+  const text = renderLiveAllocationForModelGuide(allocation, { quotaLine: readCachedQuotaLine({ env }) });
+  return { stamp, text };
+}
+
 /**
  * Install dynamic `model-guide` injection on read, unified `dispatching`+`model-guide` pre-read
  * gating for `Agent` and `team_create` (with mid-window allocation change detection), and the
@@ -189,6 +197,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   let readDispatching = false;
   let readModelGuideStamp = null;
   let windowBoundary;
+  let remoteGeneration;
   const reading = new Map(); // toolCallId -> "dispatching" | "model-guide"
   let nativeManager;
 
@@ -202,12 +211,12 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     nativeSkills.add(skill);
     if (skill === DISPATCH_SKILL) readDispatching = true;
     if (skill !== MODEL_GUIDE_SKILL) return;
-    const stamp = allocationConfigStamp({ env, configPath });
-    const { allocation } = readAllocation({ env, configPath, connected });
-    const live = renderLiveAllocationForModelGuide(allocation, { quotaLine: readCachedQuotaLine({ env }) });
-    if (!deliver(live)) return;
-    readModelGuideStamp = stamp;
-    return stamp;
+    const { stamp, text } = resolveLiveModelGuide({ env, configPath, connected });
+    const grant = () => { readModelGuideStamp = stamp; return stamp; };
+    const revoke = () => { if (readModelGuideStamp === stamp) readModelGuideStamp = null; };
+    // Synchronous readers can acknowledge immediately. ACP instead invokes
+    // grant on absorption and can revoke if that particular steer fails.
+    if (deliver(text, { grant, revoke }) === true) return grant();
   };
   const nativeReads = {
     complete: nativeSkillRead,
@@ -229,6 +238,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
     readModelGuideStamp = null;
     reading.clear();
     windowBoundary = undefined;
+    remoteGeneration = undefined;
   };
 
   const syncWindow = (ctx) => {
@@ -245,7 +255,7 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   }
   pi.on("agent_start", (_event, ctx) => {
     reading.clear();
-    syncWindow(ctx);
+    if (!ctx?.sessionManager?.[SYNC_SKILL_READS]) syncWindow(ctx);
     unbindNativeRead();
     if (ctx?.sessionManager) {
       nativeManager = ctx.sessionManager;
@@ -254,27 +264,42 @@ export function installModelGuideRuntime(pi, { env = process.env, configPath, co
   });
   pi.on("agent_end", unbindNativeRead);
 
-  pi.on("tool_call", (event, ctx) => {
-    syncWindow(ctx);
-    if (!injectionOnly && GATED_SPAWN_TOOLS.has(event?.toolName)) {
-      // In companion sessions, dispatch-reminder.mjs owns the Korean DISPATCH_BLOCK on session_create.
-      if (companion && event.toolName === "session_create") return undefined;
-      const currentStamp = allocationConfigStamp({ env, configPath });
-      const guideMissing = readModelGuideStamp === null;
-      const guideStale = !guideMissing && readModelGuideStamp !== currentStamp;
-      if (!readDispatching && (guideMissing || guideStale)) return { block: true, reason: AGENT_DISPATCH_BLOCK };
-      if (!readDispatching) return { block: true, reason: DISPATCH_ONLY_BLOCK };
-      if (guideMissing) return { block: true, reason: MODEL_GUIDE_ONLY_BLOCK };
-      if (guideStale) return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
-      return undefined;
+  pi.on("tool_call", async (event, ctx) => {
+    const sync = ctx?.sessionManager?.[SYNC_SKILL_READS];
+    if (!sync) syncWindow(ctx);
+    const spawn = !injectionOnly && GATED_SPAWN_TOOLS.has(event?.toolName);
+    const worker = !injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName);
+    if (companion && event.toolName === "session_create") return undefined;
+    if (worker && event.toolName === "browser_agent" && readBrowserAgentSettings({ env }).effectiveBackend !== "ego") return undefined;
+    let remote;
+    // Bind local reads to the same generation, even when the first gate call
+    // happens after compaction. Never cache a remote grant across requests.
+    if (sync && !injectionOnly && (spawn || worker || event.toolName === "eval" ||
+        opensSkillCall(event, DISPATCH_SKILL) || opensSkillCall(event, MODEL_GUIDE_SKILL))) {
+      try { remote = await sync(); } catch { /* missing evidence */ }
+      const generation = remote?.windowGeneration;
+      if (!Number.isSafeInteger(generation) || generation < 0 || generation < remoteGeneration ||
+          typeof remote.dispatching !== "boolean" || !(remote.modelGuideStamp === null || typeof remote.modelGuideStamp === "string")) {
+        if (spawn || worker) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_BLOCK : AGENT_DISPATCH_BLOCK };
+        return undefined;
+      }
+      if (generation !== remoteGeneration) {
+        readDispatching = false;
+        readModelGuideStamp = null;
+        reading.clear();
+        remoteGeneration = generation;
+      }
     }
-    if (!injectionOnly && WORKER_GUIDE_ONLY_TOOLS.has(event?.toolName)) {
-      if (event.toolName === "browser_agent" && readBrowserAgentSettings({ env }).effectiveBackend !== "ego") return undefined;
+    if (spawn || worker) {
       const currentStamp = allocationConfigStamp({ env, configPath });
-      const guideMissing = readModelGuideStamp === null;
-      const guideStale = !guideMissing && readModelGuideStamp !== currentStamp;
-      if (guideMissing) return { block: true, reason: WORKER_MODEL_GUIDE_BLOCK };
-      if (guideStale) return { block: true, reason: WORKER_MODEL_GUIDE_REFRESH_BLOCK };
+      const remoteStamp = remote?.modelGuideStamp;
+      const guideMissing = !readModelGuideStamp && !remoteStamp;
+      const guideStale = readModelGuideStamp !== currentStamp && remoteStamp !== currentStamp;
+      if (spawn && !readDispatching && !remote?.dispatching) {
+        return { block: true, reason: guideStale ? AGENT_DISPATCH_BLOCK : DISPATCH_ONLY_BLOCK };
+      }
+      if (guideMissing) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_BLOCK : MODEL_GUIDE_ONLY_BLOCK };
+      if (guideStale) return { block: true, reason: worker ? WORKER_MODEL_GUIDE_REFRESH_BLOCK : MODEL_GUIDE_REFRESH_BLOCK };
       return undefined;
     }
     if (opensSkillCall(event, DISPATCH_SKILL)) reading.set(event.toolCallId, DISPATCH_SKILL);

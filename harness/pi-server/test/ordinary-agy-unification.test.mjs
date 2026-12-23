@@ -117,33 +117,45 @@ test('stock ACP reads satisfy the active session gate only on success and delive
       steer(blocks) { if (accept) settingsSent.push(blocks[0].text); return accept; },
       async prompt({ onUpdate, authorizeRead }) {
         let n = 0;
-        const read = async (name, status, request = false) => {
+        const read = async (name, status, permission) => {
           const toolCallId = `c${n++}`, rawInput = { Path: `/skills/${name}/SKILL.md` };
-          onUpdate({ sessionUpdate: 'tool_call', toolCallId, kind: 'read', rawInput });
-          if (request) assert.equal(await authorizeRead({ toolCallId, rawInput }), false);
-          const end = { sessionUpdate: 'tool_call_update', toolCallId, status };
+          onUpdate({ sessionUpdate: 'tool_call', toolCallId, kind: 'read' });
+          if (permission !== undefined) {
+            assert.equal(await authorizeRead({ toolCallId, rawInput }), permission);
+            if (!permission) onUpdate({ sessionUpdate: 'tool_call_update', toolCallId, status: 'cancelled' });
+          }
+          const end = { sessionUpdate: 'tool_call_update', toolCallId, status, rawInput };
           onUpdate(end);
-          onUpdate(end);
+          onUpdate({ ...end, kind: 'read' });
         };
-        await read('dispatching', 'completed');
+        await read('dispatching', 'completed', true);
         await read('model-guide', 'completed'); // steering rejected
-        assert.equal(current.call('Agent').block, true);
+        assert.equal((await current.call('Agent')).block, true);
         accept = true;
         await read('model-guide', 'failed');
         await read('model-guide', 'cancelled');
-        await read('model-guide', 'completed', true); // denied
-        assert.equal(current.call('team_create').block, true);
+        await read('model-guide', 'completed', false); // denied with a path in the permission request
+        // No allow option: connect synthesizes cancellation without invoking authorizeRead.
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'no-option', kind: 'read' });
+        onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'no-option', status: 'cancelled' });
+        onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'no-option', kind: 'read', status: 'completed',
+          rawInput: { Path: '/skills/model-guide/SKILL.md' } });
+        assert.equal((await current.call('team_create')).block, true);
         await read('model-guide', 'completed');
         assert.equal(settingsSent.length, 1);
         assert.match(settingsSent[0], /Only with the user's approval: vendor\/restricted/);
         for (const tool of ['team_create', 'Agent', 'session_create']) {
-          assert.equal(current.call(tool), undefined);
-          assert.equal(other.call(tool).block, true);
+          assert.equal((await current.call(tool)), undefined);
+          assert.equal((await other.call(tool)).block, true);
         }
         await writeFile(configPath, JSON.stringify({ ...settings, acknowledgedDefaultsVersion: 1 }, null, 2));
-        assert.equal(current.call('team_create'), undefined);
+        assert.equal((await current.call('team_create')), undefined);
         await writeFile(configPath, JSON.stringify({ ...settings, considerQuota: true }));
-        assert.equal(current.call('Agent').reason, MODEL_GUIDE_REFRESH_BLOCK);
+        assert.equal((await current.call('Agent')).reason, MODEL_GUIDE_REFRESH_BLOCK);
+        // A turn can finish without the peer ever acknowledging its final steer.
+        this.steerAbsorbed = () => new Promise(() => {});
+        await read('model-guide', 'completed');
+        assert.equal((await current.call('Agent')).reason, MODEL_GUIDE_REFRESH_BLOCK);
         onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
       },
     }),
@@ -152,7 +164,7 @@ test('stock ACP reads satisfy the active session gate only on success and delive
   manager.addUser('read skills');
   const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read skills' }] }, {
     providerExecCwd: agentDir, providerExecAgentDir: agentDir, providerNativeReadAllowed: () => true,
-    providerAuthorizeNativeRead: async () => false,
+    providerAuthorizeNativeRead: async (_id, path) => path === '/skills/dispatching/SKILL.md',
     providerExecuteTool: () => assert.fail('must not replay native reads'),
     providerOpenSessionMcp: async () => ({ url: 'http://localhost/', headers: [{ value: 'test' }], close() {} }),
     onToolResult: result => results.push(result),
@@ -163,7 +175,7 @@ test('stock ACP reads satisfy the active session gate only on success and delive
   current.end();
   manager.getBranch().push({ type: 'message', message: output },
     ...results.map(message => ({ type: 'message', message })));
-  assert.equal(gate(manager).call('Agent').reason, MODEL_GUIDE_REFRESH_BLOCK);
+  assert.equal((await gate(manager).call('Agent')).reason, MODEL_GUIDE_REFRESH_BLOCK);
 });
 
 test('ordinary ACP keeps native reads in the journal without executing a second Rubato read', async t => {
@@ -1721,3 +1733,80 @@ test('sole isolated sub2 account keeps its [sub2] picker label and refuses legac
   assert.equal(byAlias.isolated, true);
   assert.equal(byAlias.profile, byInstanceId.profile);
 });
+
+for (const terminal of ['end_turn', 'cancelled', 'rejected']) {
+  test(`native guide needs an absorbed ACP steer and tracks its final ${terminal} outcome`, { timeout: 10000 }, async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'rb-guide-ack-'));
+    const peer = path.join(root, 'peer.mjs');
+    await writeFile(peer, `
+      import { createInterface } from 'node:readline';
+      const out = data => console.log(JSON.stringify(data));
+      const sessionId = 'guide';
+      const update = update => out({ method: 'session/update', params: { sessionId, update } });
+      let first, steer;
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, result } = JSON.parse(line);
+        if (method === 'session/new') out({ id, result: { sessionId, configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }] } });
+        else if (method === 'session/prompt' && !first) {
+          first = id;
+          update({ sessionUpdate: 'tool_call', toolCallId: 'guide', kind: 'read' });
+          out({ id: 'permission', method: 'session/request_permission', params: { sessionId,
+            toolCall: { toolCallId: 'guide', kind: 'read', name: 'read_file', rawInput: { Path: '/skills/model-guide/SKILL.md' } },
+            options: [{ kind: 'allow_once', optionId: 'yes' }] } });
+        } else if (id === 'permission') {
+          if (result.outcome.optionId !== 'yes') process.exit(1);
+          update({ sessionUpdate: 'tool_call_update', toolCallId: 'guide', status: 'completed' });
+        } else if (method === 'session/prompt') steer = id;
+        else if (method === 'mock/absorb') out({ id: first, result: { stopReason: 'end_turn' } });
+        else if (method === 'mock/finish') out(${JSON.stringify(terminal)} === 'rejected'
+          ? { id: steer, error: { code: -1, message: 'steer rejected' } }
+          : { id: steer, result: { stopReason: ${JSON.stringify(terminal)} } });
+        else out({ id, result: {} });
+      }
+    `);
+    const manager = makeSessionManager();
+    const handlers = {};
+    installModelGuideRuntime({ on: (name, fn) => { handlers[name] = fn; } }, { env: { HOME: root }, connected: new Set(['agy']) });
+    const ctx = { sessionManager: manager };
+    const gate = () => handlers.tool_call({ toolName: 'computer_use' }, ctx);
+    handlers.agent_start({}, ctx);
+    const sent = Promise.withResolvers(), journal = Promise.withResolvers();
+    let child, closed;
+    const route = createCompanionAgyProvider({
+      ordinary: true, account: { model: HYDROGEN }, sessionManager: manager,
+      createAssistantMessageEventStream: makeStreamFactory(), getCurrentSystemPrompt: () => 'system',
+      markResolved(block) { block.resolved = true; },
+      open: async opts => {
+        const conn = await openCompanionAgy({ ...opts, availableCommandsWaitMs: 0,
+          account: { home: root, profile: path.join(root, 'profile'), command: '/official/agy', model: 'gemini-4-neon' },
+          spawnProcess(_cmd, _args, options) {
+            child = spawn(process.execPath, [peer], options);
+            closed = once(child, 'close');
+            return child;
+          },
+        });
+        const steer = conn.steer;
+        conn.steer = blocks => { const ok = steer(blocks); sent.resolve(ok); return ok; };
+        return conn;
+      },
+    });
+    t.after(async () => { route.close(); await closed; await rm(root, { recursive: true, force: true }); });
+    manager.addUser('read guide');
+    const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read guide' }] }, {
+      providerExecCwd: root, providerExecAgentDir: root, providerNativeReadAllowed: () => true,
+      providerAuthorizeNativeRead: async () => true, providerExecuteTool: () => assert.fail('no tool replay'),
+      providerOpenSessionMcp: async () => ({ url: 'http://localhost/', headers: [{ value: 'test' }], close() {} }),
+      onToolResult: result => journal.resolve(result),
+    });
+    assert.equal(await Promise.race([sent.promise, stream.result]), true);
+    assert.equal((await gate()).block, true);
+    child.stdin.write('{"method":"mock/absorb"}\n');
+    const result = await journal.promise;
+    assert.ok(result.details.modelGuideAllocationStamp);
+    assert.equal(await gate(), undefined);
+    child.stdin.write('{"method":"mock/finish"}\n');
+    await stream.result;
+    assert.equal(Boolean(result.details.modelGuideAllocationStamp), terminal === 'end_turn');
+    assert.equal(Boolean((await gate())?.block), terminal !== 'end_turn');
+  });
+}

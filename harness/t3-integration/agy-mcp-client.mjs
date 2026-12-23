@@ -95,7 +95,9 @@ export function pidIsAlive(pid) {
 }
 
 export function computeAgyDaemonCodeStamp({ runtimeRoot = "", files = STAMP_FILES } = {}) {
-  const parts = files.map((file) => {
+  const runtimeFiles = runtimeRoot ? ["model-guide-runtime.mjs", "agent-allocation.mjs"].map(file =>
+    path.join(runtimeRoot, "rubato-features", "session-link", file)) : [];
+  const parts = [...files, ...runtimeFiles].map((file) => {
     try {
       const info = statSync(file);
       return `${file}:${info.mtimeMs}:${info.size}`;

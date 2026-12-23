@@ -412,11 +412,11 @@ test("a task child sees the allocation when reading model-guide without inheriti
   assert.equal(pi.tools.size, 0);
   const call = pi.handlers.get("tool_call")[0];
   const result = pi.handlers.get("tool_result")[0];
-  assert.equal(call({ toolName: "Agent" }, ctx), undefined);
+  assert.equal(await call({ toolName: "Agent" }, ctx), undefined);
   const path = "~/.agents/skills/model-guide/SKILL.md";
   const rawSkill = (await import("node:fs")).readFileSync(new URL("../../../skills/model-guide/SKILL.md", import.meta.url), "utf8");
   const read = { toolCallId: "read", toolName: "read", input: { path } };
-  call(read, ctx);
+  await call(read, ctx);
   const response = result({ ...read, content: [{ type: "text", text: rawSkill }] });
   assert.match(response.content[0].text, /Model allocation from Settings/);
   assert.equal(result({ toolName: "eval", details: { statusEvents: [
@@ -441,21 +441,21 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
     registerTool: (tool) => tools.set(tool.name, tool),
   };
   installModelGuideRuntime(pi, { env, configPath, connected: new Set(["anthropic", "agy"]) });
-  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+  const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
   // 1. Agent & team_create blocked before reading dispatching + model-guide.
-  assert.equal(callHook({ toolName: "Agent", toolCallId: "a1", input: {} })?.block, true);
-  assert.equal(callHook({ toolName: "team_create", toolCallId: "t1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
-  assert.equal(callHook({ toolName: "session_create", toolCallId: "s1", input: {} })?.reason, AGENT_DISPATCH_BLOCK);
+  assert.equal((await callHook({ toolName: "Agent", toolCallId: "a1", input: {} }))?.block, true);
+  assert.equal((await callHook({ toolName: "team_create", toolCallId: "t1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
+  assert.equal((await callHook({ toolName: "session_create", toolCallId: "s1", input: {} }))?.reason, AGENT_DISPATCH_BLOCK);
   // The desktop and default ego browser workers require model-guide, not dispatching.
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} })?.block, true);
+  assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
+  assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} }))?.block, true);
 
   // 2. Read dispatching + model-guide; model-guide receives live injected allocation.
-  callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/dispatching/SKILL.md" } });
+  await callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/dispatching/SKILL.md" } });
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: "dispatching" }] });
-  callHook({ toolName: "read", toolCallId: "r2", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  await callHook({ toolName: "read", toolCallId: "r2", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/main\/gemini-4-neon \(high\)/);
   assert.match(injected.content[0].text, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/main\/gemini-helium \(high\)/);
@@ -464,11 +464,11 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   assert.doesNotMatch(injected.content[0].text, /- Team owner:|- Subagent main:/);
 
   // 3. Agent & team_create now pass.
-  assert.equal(callHook({ toolName: "Agent", toolCallId: "a2", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "team_create", toolCallId: "t2", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "session_create", toolCallId: "s2", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "Agent", toolCallId: "a2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "team_create", toolCallId: "t2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "session_create", toolCallId: "s2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
 
   // 4. Editing allocation mid-window blocks with refresh-only message (no need to re-read dispatching).
   writeFileSync(configPath, JSON.stringify({
@@ -476,16 +476,16 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
     seats: { leadMain: { usual: [{ model: "anthropic/claude-opus-5-5", effort: "high" }], reserve: [], spreadQuota: false } },
     rules: [{ kind: "note", text: "Live refreshed note." }],
   }));
-  const stale = callHook({ toolName: "Agent", toolCallId: "a3", input: {} });
+  const stale = await callHook({ toolName: "Agent", toolCallId: "a3", input: {} });
   assert.equal(stale?.block, true);
   assert.equal(stale?.reason, MODEL_GUIDE_REFRESH_BLOCK);
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c3", input: {} })?.block, true);
+  assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c3", input: {} }))?.block, true);
 
   // 5. Re-reading ONLY model-guide refreshes live content and unblocks Agent.
-  callHook({ toolName: "read", toolCallId: "r3", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  await callHook({ toolName: "read", toolCallId: "r3", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   const refreshed = resultHook({ toolName: "read", toolCallId: "r3", isError: false, content: [{ type: "text", text: rawSkill }] });
   assert.match(refreshed.content[0].text, /- Note: Live refreshed note\./);
-  assert.equal(callHook({ toolName: "Agent", toolCallId: "a4", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "Agent", toolCallId: "a4", input: {} }), undefined);
 
   // 6. Deferred agent_allocation_note tool saves standing notes without materializing untouched seats.
   const noteTool = tools.get(ALLOCATION_NOTE_TOOL);
@@ -511,31 +511,31 @@ test("model-guide pre-read gate applies to browser_agent only when ego backend i
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
   const backendPath = join(dir, "browser-agent.json");
   installModelGuideRuntime(pi, { env: { HOME: dir, RUBATO_BROWSER_AGENT_CONFIG: backendPath }, configPath, connected: new Set(["anthropic"]) });
-  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+  const callHook = event => handlers.tool_call[0](event, {});
   const resultHook = (event) => handlers.tool_result.map((fn) => fn(event, {})).find(Boolean);
 
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} })?.block, true);
+  assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b1", input: {} }))?.block, true);
   writeFileSync(backendPath, JSON.stringify({ backend: "aside" }));
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b-aside", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
+  assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "b-aside", input: {} }), undefined);
+  assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
   writeFileSync(backendPath, JSON.stringify({ backend: "ego" }));
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b-ego", input: {} })?.block, true);
+  assert.equal((await callHook({ toolName: "browser_agent", toolCallId: "b-ego", input: {} }))?.block, true);
   // Reading ONLY model-guide (not dispatching) unblocks browser_agent (ego) and computer_use.
-  callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
+  await callHook({ toolName: "read", toolCallId: "r1", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: rawSkill }] });
-  assert.equal(callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "browser_agent", toolCallId: "b2", input: {} }), undefined);
+  assert.equal(await callHook({ toolName: "computer_use", toolCallId: "c2", input: {} }), undefined);
 });
 
-test("model-guide pre-read gate skips session_create in companion sessions so dispatch-reminder keeps ownership", (t) => {
+test("model-guide pre-read gate skips session_create in companion sessions so dispatch-reminder keeps ownership", async (t) => {
   const handlers = {};
   const pi = { on: (name, fn) => (handlers[name] ??= []).push(fn), registerTool() {} };
   installModelGuideRuntime(pi, { env: { HOME: "/nonexistent-rubato-test" }, companion: true });
-  const callHook = (event) => handlers.tool_call.map((fn) => fn(event, {})).find(Boolean);
+  const callHook = event => handlers.tool_call[0](event, {});
 
-  assert.equal(callHook({ toolName: "session_create", toolCallId: "s1", input: {} }), undefined);
-  assert.equal(callHook({ toolName: "Agent", toolCallId: "a1", input: {} })?.block, true);
-  assert.equal(callHook({ toolName: "computer_use", toolCallId: "c1", input: {} })?.block, true);
+  assert.equal(await callHook({ toolName: "session_create", toolCallId: "s1", input: {} }), undefined);
+  assert.equal((await callHook({ toolName: "Agent", toolCallId: "a1", input: {} }))?.block, true);
+  assert.equal((await callHook({ toolName: "computer_use", toolCallId: "c1", input: {} }))?.block, true);
 });
 
 test("companion dispatch hint matches window-scoped skill reading instead of per-turn", () => {
@@ -992,4 +992,43 @@ test("a lead Segno starts reads the user's ask-first list after the frame, with 
   pi.settle();
   await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-4", kind: "create", from: { sessionId: "01x", title: "Segno", cwd: "" }, text: "x" }), askFirst: list });
   assert.doesNotMatch(pi.sent.at(-1).message.content, /\[user decides\]/, "only a companion's create carries it");
+});
+
+test('Pi awaits per-window ACP evidence and never reuses a stale, unstamped or failed snapshot', async t => {
+  const { ExtensionRunner } = await import('@earendil-works/pi-coding-agent');
+  const { allocationConfigStamp } = await import('./agent-allocation.mjs');
+  const { WORKER_MODEL_GUIDE_REFRESH_BLOCK, MODEL_GUIDE_ONLY_BLOCK } = await import('./model-guide-runtime.mjs');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'remote-guide-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const configPath = join(dir, 'allocation.json');
+  const pi = fakePi();
+  installModelGuideRuntime(pi, { env: { HOME: dir }, configPath });
+  let snapshot = { dispatching: true, modelGuideStamp: null, windowGeneration: 0 };
+  const manager = { [Symbol.for('rubato.agy.syncSkillReads')]: async () => {
+    await Promise.resolve();
+    if (!snapshot) throw new Error('offline');
+    return snapshot;
+  } };
+  const runner = new ExtensionRunner([pi], {}, dir, manager, {});
+  const call = toolName => runner.emitToolCall({ toolName });
+  assert.equal((await call('Agent')).reason, MODEL_GUIDE_ONLY_BLOCK);
+  snapshot.modelGuideStamp = allocationConfigStamp({ configPath });
+  for (const name of ['Agent', 'team_create', 'session_create', 'computer_use', 'browser_agent']) assert.equal(await call(name), undefined);
+  writeFileSync(configPath, JSON.stringify({ rules: [{ kind: 'note', text: 'new settings' }] }));
+  assert.equal((await call('Agent')).reason, MODEL_GUIDE_REFRESH_BLOCK);
+  assert.equal((await call('computer_use')).reason, WORKER_MODEL_GUIDE_REFRESH_BLOCK);
+  await call('eval');
+  pi.handlers.get('tool_result')[0]({ toolName: 'eval', details: { statusEvents: [
+    { op: 'read', chars: 42, path: '/skills/model-guide/SKILL.md' },
+  ] } });
+  assert.equal(await call('Agent'), undefined);
+  snapshot = { dispatching: false, modelGuideStamp: null, windowGeneration: 1 };
+  assert.equal((await call('Agent')).reason, AGENT_DISPATCH_BLOCK);
+  snapshot = { dispatching: true, modelGuideStamp: allocationConfigStamp({ configPath }), windowGeneration: 1 };
+  assert.equal(await call('Agent'), undefined);
+  snapshot = null;
+  assert.equal((await call('Agent')).reason, AGENT_DISPATCH_BLOCK);
 });

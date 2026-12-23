@@ -1193,6 +1193,20 @@ export async function deliverAgyChildMedia(result, childWake, signal) {
   return delivered;
 }
 
+// Capture this connection's endpoints, never the shared daemon's process.env.
+export function bindAgySkillReads(sessionManager, env, childWake = readAgyChildWakeConfig(env)) {
+  const endpoint = childWake?.wakeUrl ?? env.RUBATO_AGY_APPROVAL_URL;
+  const token = childWake?.token ?? env.RUBATO_AGY_APPROVAL_TOKEN;
+  if (!endpoint) return;
+  sessionManager[Symbol.for('rubato.agy.syncSkillReads')] = async () => {
+    if (!token || !/^http:\/\/127\.0\.0\.1:\d+\/(?:wake|form)$/.test(endpoint)) return null;
+    const response = await fetch(new URL('/skill-reads', endpoint), {
+      headers: { authorization: token }, redirect: 'error', signal: AbortSignal.timeout(1500),
+    });
+    return response.ok ? response.json() : null;
+  };
+}
+
 export async function openAgyNativeTools({ cwd = process.cwd(), env = process.env, elicit, registerControlEndpoint } = {}) {
   process.env.RUBATO_EXTERNAL_WAKE = '1';
   const isMember = isAgyTeamMemberEnv(env);
@@ -1361,6 +1375,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
   });
   await resourceLoader.reload();
   const sessionManager = openAgyBridgeSessionManager({ sdk, agentDir, workspace, threadId: envThreadId });
+  bindAgySkillReads(sessionManager, env, childWake);
   if (envThreadId && typeof sessionManager?.sessionId === 'string') {
     try { sessionManager.sessionId = envThreadId; } catch { /* read-only in some SDK versions */ }
   }
