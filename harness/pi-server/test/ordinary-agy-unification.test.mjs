@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -26,6 +26,7 @@ import {
   prepareAgyAppDataSlot,
   resolveCompanionAgy,
   sameReadPath,
+  sameReadTarget,
   transcriptPrompt,
 } from '../src/companion-agy.mjs';
 import {
@@ -314,6 +315,102 @@ test('sameReadPath normalizes Windows slashes and drive case without accepting r
   assert.equal(sameReadPath('/tmp/a.mp4', '/tmp/./a.mp4', 'darwin'), true);
   assert.equal(sameReadPath('/tmp/a.mp4', '/tmp/A.mp4', 'darwin'), false);
   assert.equal(sameReadPath('a.mp4', 'a.mp4', 'win32'), false);
+});
+
+test('sameReadTarget and authorizeRead match symlinked paths against resolved realpath targets while rejecting distinct files', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-read-symlink-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const realDir = path.join(root, 'repo', 'skills', 'harness-engineering');
+  const realFile = path.join(realDir, 'SKILL.md');
+  const otherFile = path.join(realDir, 'OTHER.md');
+  await mkdir(realDir, { recursive: true });
+  await writeFile(realFile, '# skill\n');
+  await writeFile(otherFile, '# other\n');
+
+  const linkDir = path.join(root, 'agents-skills-link');
+  const linkFile = path.join(root, 'direct-link.md');
+  await symlink(realDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+  const canonicalFile = await realpath(realFile);
+  const canonicalOther = await realpath(otherFile);
+  const linkedSkillFile = path.join(linkDir, 'SKILL.md');
+  const missingThroughLink = path.join(linkDir, 'nonexistent.md');
+  const missingThroughReal = path.join(path.dirname(canonicalFile), 'nonexistent.md');
+
+  assert.equal(await sameReadTarget(linkedSkillFile, canonicalFile), true);
+  assert.equal(await sameReadTarget(missingThroughLink, missingThroughReal), true);
+  assert.equal(await sameReadTarget(linkedSkillFile, canonicalOther), false);
+  assert.equal(await sameReadTarget('agents-skills-link/SKILL.md', canonicalFile), false);
+  if (process.platform !== 'win32') {
+    await symlink(realFile, linkFile);
+    assert.equal(await sameReadTarget(linkFile, canonicalFile), true);
+  }
+
+  const manager = makeSessionManager('symlink-auth');
+  const authorizedPaths = [];
+  const results = [];
+  const route = createCompanionAgyProvider({
+    companionId: 'segno',
+    account: { model: HYDROGEN },
+    sessionManager: manager,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'system',
+    markResolved(block) { block.resolved = true; },
+    open: async () => ({
+      sessionId: 'symlink-reader',
+      close() {},
+      async prompt({ onUpdate, authorizeRead }) {
+        // 1. Model requests symlink path; AGY reports resolved realpath in locations.
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'sym-1', kind: 'read', rawInput: { Path: linkedSkillFile } });
+        assert.equal(await authorizeRead({
+          toolCallId: 'sym-1',
+          rawInput: { Path: linkedSkillFile },
+          locations: [{ path: canonicalOther }],
+        }), false, 'distinct target in locations must still be rejected');
+        assert.equal(await authorizeRead({
+          toolCallId: 'sym-1',
+          rawInput: { Path: linkedSkillFile },
+          locations: [{ path: canonicalFile }],
+        }), true, 'resolved realpath in locations must be authorized');
+        assert.equal(await authorizeRead({
+          toolCallId: 'sym-1',
+          rawInput: { Path: linkedSkillFile },
+          locations: [{ path: canonicalFile }],
+        }), false, 'same toolCallId must only authorize once');
+        onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'sym-1', status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: '# skill' } }] });
+
+        // 2. AGY reports resolved realpath in both rawInput.Path and locations.
+        onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'sym-2', kind: 'read', rawInput: { Path: linkedSkillFile } });
+        assert.equal(await authorizeRead({
+          toolCallId: 'sym-2',
+          rawInput: { Path: canonicalFile },
+          locations: [{ path: canonicalFile }],
+        }), true, 'resolved realpath in rawInput.Path and locations must be authorized');
+        onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'sym-2', status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: '# skill' } }] });
+
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+      },
+    }),
+  });
+  t.after(() => route.close());
+  manager.addUser('read symlinked skill');
+  const stream = route.config.streamSimple(route.config.models[0], { messages: [{ role: 'user', content: 'read symlinked skill' }] }, {
+    providerExecCwd: root,
+    providerExecAgentDir: root,
+    providerNativeReadAllowed: () => true,
+    providerAuthorizeNativeRead: async (_id, file) => {
+      authorizedPaths.push(file);
+      return true;
+    },
+    providerExecuteTool: () => assert.fail('must not replay native reads'),
+    providerOpenSessionMcp: async () => ({ url: 'http://localhost/', headers: [{ value: 'test' }], close() {} }),
+    onToolResult: result => results.push(result),
+  });
+  const output = await stream.result;
+  assert.equal(output.stopReason, 'stop', output.errorMessage);
+  assert.deepEqual(authorizedPaths, [linkedSkillFile, linkedSkillFile]);
+  assert.deepEqual(results.map(r => r.isError), [false, false]);
 });
 
 test('a Rubato read hook keeps the MCP reader, unrelated hooks do not', async t => {

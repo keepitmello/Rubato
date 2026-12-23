@@ -1,7 +1,7 @@
 import { eligibleAgyInstances, agyBracketTag, agyAccountRawLabel, primaryAgyInstance, agyInstanceProfile, resolveAgyBinaryPath } from '../../../packages/model-core/src/agy-accounts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { accountHome } from '../../companion/home.mjs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -401,6 +401,39 @@ export function sameReadPath(a, b, platform = process.platform) {
     WIN_UNC_PATH.test(a) || WIN_UNC_PATH.test(b);
   if (useWin) return path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
   return path.posix.normalize(a) === path.posix.normalize(b);
+}
+
+async function canonicalReadPath(filePath, resolveRealpath = realpath) {
+  let candidate = path.resolve(filePath);
+  const suffix = [];
+  while (true) {
+    try {
+      const resolved = await resolveRealpath(candidate);
+      return suffix.length === 0 ? resolved : path.join(resolved, ...suffix.reverse());
+    } catch (error) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') return candidate;
+      const parent = path.dirname(candidate);
+      if (parent === candidate) return candidate;
+      suffix.push(path.basename(candidate));
+      candidate = parent;
+    }
+  }
+}
+
+/**
+ * Matches two absolute read paths lexically first, then by resolved filesystem
+ * target so symlinks (e.g. ~/.agents/skills/* or macOS /tmp -> /private/tmp)
+ * match the canonical target reported in ACP permission requests.
+ */
+export async function sameReadTarget(a, b, { platform = process.platform, resolveRealpath = realpath } = {}) {
+  if (!isAbsoluteReadPath(a) || !isAbsoluteReadPath(b)) return false;
+  if (sameReadPath(a, b, platform)) return true;
+  if (platform !== process.platform && resolveRealpath === realpath) return false;
+  const [realA, realB] = await Promise.all([
+    canonicalReadPath(a, resolveRealpath),
+    canonicalReadPath(b, resolveRealpath),
+  ]);
+  return sameReadPath(realA, realB, platform);
 }
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
@@ -1752,9 +1785,10 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           };
           const authorizeRead = async call => {
             const entry = reads.get(call.toolCallId);
-            if (!entry || entry.finished || entry.requested || !isAbsoluteReadPath(entry.path) ||
-                !sameReadPath(entry.path, call.rawInput?.Path) ||
-                call.locations?.some(loc => !sameReadPath(loc.path, entry.path))) return false;
+            if (!entry || entry.finished || entry.requested || !isAbsoluteReadPath(entry.path)) return false;
+            const targets = [call.rawInput?.Path, ...(Array.isArray(call.locations) ? call.locations.map(loc => loc?.path) : [])];
+            const matches = await Promise.all(targets.map(target => sameReadTarget(entry.path, target)));
+            if (matches.some(matched => !matched) || entry.finished || entry.requested) return false;
             entry.requested = true;
             entry.authorized = await options.providerAuthorizeNativeRead?.(entry.id, entry.path) === true && !entry.finished;
             return entry.authorized;
