@@ -47,7 +47,7 @@ const builtIn = env => (env.RUBATO_COMPANION_ID || 'segno') === 'segno';
 export function activateSettlement(env, rows, at = Date.now()) {
   if (!builtIn(env) || rows.some(row => row.companion && (row.companionId ?? 'segno') === 'segno')) return;
   const home = companionHomeFor(env);
-  if (existsSync(home) && readdirSync(home).some(name => !['settings.json', '.DS_Store'].includes(name))) return;
+  if (existsSync(home) && readdirSync(home).some(name => !['settings.json', '.engine-claims', '.DS_Store', 'desktop.ini', 'Thumbs.db'].includes(name))) return;
   return room(env, db => updateSettlement(db, { event: 'activate', at }));
 }
 

@@ -760,7 +760,8 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const slot = scheduled || (greetings.enabled && greetingDue(at, greeted, greetings, true));
     const recentChat = slot && (week || !scheduled) && at - (await lastUserAt(at) ?? 0) < RECENT_USER_MS;
     // Spend a skipped slot too: catch-up must not resurrect last night's awkward hello.
-    if (slot && week && (awaitingHello || at - Date.parse(week.state.activatedAt) < 4 * 3_600_000 || recentChat)) {
+    const lastStart = week && Math.max(Date.parse(week.state.activatedAt), Date.parse(week.state.firstGreetingDeliveredAt) || 0);
+    if (slot && week && (awaitingHello || at - lastStart < 4 * 3_600_000 || recentChat)) {
       saveState({ greeted: { ...greeted, [slot]: today } });
     } else if (slot && !quiet && !recentChat) {
       const note = slot === 'morning' && morningNote(env);
@@ -873,6 +874,10 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       return false;
     }
     if (firstMeeting && !week.opened) return false;
+    // Publication is the reply tool's job. A wake accepted by the engine can still abort.
+    // After a stable idle interval, retire only the waiting indicator, never fake a reply.
+    if (firstMeeting && !pending && woke.at !== undefined && at - Math.max(lastBusyAt ?? 0, woke.at) >= RECALL_DELAY_MS)
+      saveState({ woke: { boundary: woke.boundary } });
     const meeting = firstMeeting || onboardingActive(readProfile(env));
     if (meeting && pending === 'recall') { pending = undefined; saveState({ woke: { boundary: woke.boundary ?? null } }); }
     const recallOwed = !meeting && (pending === 'fresh' || pending === 'recall' || (boundary && boundary.id !== woke.boundary && boundary.mode === 'fresh'));
@@ -886,7 +891,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       if (firstMeeting && settlementRow(env, { at })?.state.firstChatAt) return true;
       await notify(sessionId, wakeSeedText({ firstMeeting: firstMeeting ? week : undefined, mode: pending, now: at, before, model: `${model.provider}/${model.id}`,
         mood: readMood({ now: at, env }), heartbeatOff: !settings.heartbeat.enabled, defaultsDir, env }), 'wake');
-      saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : {}) } });
+      saveState({ woke: { boundary: boundary?.id ?? woke.boundary ?? null, ...(recallOwed ? { pending: 'recall', at } : firstMeeting ? { at } : {}) } });
       lastBusyAt = at;
       return true;
     }

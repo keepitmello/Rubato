@@ -9,7 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { serveProfile } from '../src/profile-server.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { RESIDENT_SERVICES, startResidentServices } from '../src/resident-services.mjs';
+import { claimCompanionHome } from '../src/companion-claim.mjs';
+import { activateSettlement } from '../../companion/presentations.mjs';
+import { writeSettings } from '../../companion/companion.mjs';
+import { RESIDENT_SERVICES, residentServices, startResidentServices } from '../src/resident-services.mjs';
 import { createScheduleStore } from '../../../packages/schedule-core/src/index.mjs';
 
 // "다같이 죽는게 문제라면 애초에 안죽게 안전한 구조로" — a fault in any resident service must not stop
@@ -178,6 +181,19 @@ test('a service that keeps failing backs off instead of spinning', async (t) => 
   // 100 + 200 + 400 + 800 ms: about four starts in 1.5 s, not hundreds.
   assert.ok(state.starts >= 3 && state.starts <= 6, `starts: ${state.starts}`);
   assert.equal(state.status, 'restarting');
+});
+
+test('a resident claims the fresh Segno home before activation; its lock and OS metadata are not prior history', async t => {
+  const HOME = await mkdtemp(path.join(tmpdir(), 'rb-resident-first-'));
+  t.after(() => rm(HOME, { recursive: true, force: true }));
+  const env = { HOME, USERPROFILE: HOME };
+  writeSettings({ enabled: true }, env);
+  const { options } = residentServices(env).find(service => service.options?.claim?.kind === 'companion');
+  const release = await claimCompanionHome({ ...options.claim, agentDir: path.join(HOME, 'agent') });
+  try {
+    for (const file of ['desktop.ini', 'Thumbs.db', '.DS_Store']) await writeFile(path.join(options.claim.home, file), '');
+    assert.equal(activateSettlement(options.env, [])?.state.firstGreetingDelivered, false);
+  } finally { await release(); }
 });
 
 test('two engines and one companion home: only the engine that claimed it runs the service, the other names the holder and takes over once it closes', async (t) => {

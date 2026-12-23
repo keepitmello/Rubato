@@ -36,6 +36,7 @@ export function updateSettlement(db, { at = Date.now(), event, patch, language }
   const row = JSON.parse(data);
   const { state } = row;
   if (state.graduatedAt) return;
+  const wasDelivered = state.firstGreetingDelivered;
   if (row.pendingTip && row.pendingTip < localDate(at)) {
     state.consecutiveIgnoredTips++;
     delete row.pendingTip;
@@ -54,6 +55,7 @@ export function updateSettlement(db, { at = Date.now(), event, patch, language }
     if (event === 'tip') row.pendingTip = state.lastTipDate = localDate(at);
   }
   if (event === 'patch') patchState(state, patch);
+  if (!wasDelivered && state.firstGreetingDelivered) state.firstGreetingDeliveredAt = new Date(at).toISOString();
   if (state.guideOptOut || patch?.graduate || !Object.values(state.topics).includes('open') ||
       (state.firstChatAt && day(at) - day(state.firstChatAt) >= 7)) state.graduatedAt = new Date(at).toISOString();
   const next = JSON.stringify(row);

@@ -483,7 +483,9 @@ export function createCompanionService(options = {}) {
       case 'proposals': {
         // Settings also polls proposals. Only an explicitly visible room can start a meeting.
         const meeting = input?.roomOpen === true && settlementRow(env, { event: 'open', language: input.language });
-        return { ...(meeting && meeting.opened && !meeting.state.firstGreetingDelivered && !meeting.state.firstChatAt && { waking: true }),
+        const woke = meeting && meeting.opened && !meeting.state.firstGreetingDelivered && !meeting.state.firstChatAt
+          ? companion.readState(env).woke : undefined;
+        return { ...((woke?.pending === 'fresh' || woke?.at !== undefined) && { waking: true }),
           proposals: manage.listProposals({ env }).map((item) => manage.proposalView(item, { env })) };
       }
       case 'apply-proposal':

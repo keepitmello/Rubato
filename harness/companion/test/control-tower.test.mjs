@@ -1084,6 +1084,7 @@ for (const provider of ['native', 'rubato-companion-acp']) {
     assert.ok(sent[0].text.includes(readFileSync(path.join(defaultsDir, 'wake-first-meeting.pi.md'), 'utf8').trim()));
     assert.match(sent[0].text, /## User language\nko/);
     assert.match(sent[0].text, /## Onboarding \(data\)\n.*"projects":2/);
+    t.mock.timers.enable({ apis: ['Date'], now: time });
     recordDelivery(env);
     assert.equal((await room.handle('proposals', { roomOpen: true })).waking, undefined);
     time += RECALL_DELAY_MS + 1;
@@ -1106,6 +1107,7 @@ test('a user arriving before the seed gets the floor, not a second hello; recent
     notify: async (_, text, what) => sent.push(what) });
   t.after(() => tower.close());
   await tower.ready;
+  t.mock.timers.enable({ apis: ['Date'], now: time });
   recordUserMessage(env, time);
   recordDelivery(env);
   time = new Date(2026, 11, 21, 0, 7).getTime();
@@ -1115,23 +1117,57 @@ test('a user arriving before the seed gets the floor, not a second hello; recent
   assert.equal(readState(env).greeted.night, localDate(time));
 });
 
-test('a completed 23:00 hello spends the 00:07 slot even without any message or quiet hours', async t => {
+for (const installed of [14, 23]) test(`installed at ${installed}:00, a 23:20 hello spends the 00:07 slot without chat or quiet hours`, async t => {
   const env = sandbox(t);
   const engine = fakeEngine();
-  let time = new Date(2026, 11, 20, 23).getTime();
+  let time = new Date(2026, 11, 20, installed).getTime();
   const sent = [];
   writeSettings({ enabled: true, heartbeat: { enabled: false, quietHours: { enabled: false } } }, env);
   const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => time,
     notify: async (_, text, what) => sent.push(what) });
   t.after(() => tower.close());
   await tower.ready;
+  time = new Date(2026, 11, 20, 23, 20).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: time });
   settlementRow(env, { event: 'open', language: 'en', at: time });
   await tower.poke();
+  const delivered = recordDelivery(env);
+  assert.equal(settlementRow(env).state.firstGreetingDeliveredAt, new Date(delivered).toISOString());
+  t.mock.timers.tick(1000);
   recordDelivery(env);
+  assert.equal(settlementRow(env).state.firstGreetingDeliveredAt, new Date(delivered).toISOString());
   for (const hour of [0, 3]) {
     time = new Date(2026, 11, 21, hour, 7).getTime();
     await tower.poke();
     assert.equal(readState(env).greeted.night, localDate(time));
   }
+  assert.deepEqual(sent, ['wake']);
+});
+
+test('a first turn returning idle without a reply stops waking without fabricating delivery or repeating the wake', async t => {
+  const env = sandbox(t);
+  const engine = fakeEngine();
+  const sent = [];
+  let time = Date.now();
+  writeSettings({ enabled: true }, env);
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, now: () => time,
+    notify: async (_, text, what) => sent.push(what) });
+  t.after(() => tower.close());
+  await tower.ready;
+  const service = createCompanionService({ env, defaultsDir });
+  const open = () => service.handle('proposals', { roomOpen: true });
+  assert.equal((await open()).waking, true);
+  await tower.poke();
+  const row = engine.sessions.get(tower.sessionId);
+  row.status = 'running';
+  time += RECALL_DELAY_MS * 2;
+  await tower.poke();
+  assert.equal((await open()).waking, true);
+  row.status = 'idle';
+  time += RECALL_DELAY_MS + 1;
+  await tower.poke();
+  assert.equal((await open()).waking, undefined);
+  assert.equal(settlementRow(env).state.firstGreetingDelivered, false);
+  await tower.poke();
   assert.deepEqual(sent, ['wake']);
 });
