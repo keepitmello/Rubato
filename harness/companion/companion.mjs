@@ -942,24 +942,42 @@ export function readDefaultUpdateNotes(defaultsDir) {
 
 /**
  * The product defaults that moved away from the base a person's copy was seeded from. A copy with no
- * base (an older home) is not reviewed automatically: there is nothing to compare it to, so the
- * person asks for that review from the Settings page.
+ * base (an older home predating `.base/` seeding) is not reviewed on routine updates, except when
+ * upstream explicitly marks a piece `recommended: true` in `default-update-notes.json` for Segno's
+ * own defaults—waking once with `baseUnknown: true` so the review lands and `.base/` is healed for
+ * future updates.
  */
 export function pendingDefaultChanges({ defaultsDir, env = process.env } = {}) {
   if (!defaultsDir) throw new TypeError('a review needs the folder the default pieces live in');
   const notes = readDefaultUpdateNotes(defaultsDir);
+  const isDefaultSegno = usesProductTexts(env) && env.RUBATO_COMPANION_MADE_IN_APP !== '1';
   const pending = [];
   for (const id of SEEDED_PIECES) {
+    const defaultPath = defaultPiecePath(defaultsDir, id, env);
     const base = readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
-    if (base === undefined) continue;
-    const defaultText = readFileSync(defaultPiecePath(defaultsDir, id, env), 'utf8').trim();
+    const updateNote = isDefaultSegno ? notes.pieces[id] : undefined;
+    if (base === undefined) {
+      if (!updateNote?.recommended) continue;
+      const personal = readOptional(personalPiecePath(env, id), (file) => readFileSync(file, 'utf8'));
+      if (personal === undefined) continue;
+      const defaultText = readFileSync(defaultPath, 'utf8').trim();
+      if (personal === defaultText) continue;
+      pending.push({
+        id,
+        baseUnknown: true,
+        defaultText,
+        defaultPath,
+        updateNote,
+      });
+      continue;
+    }
+    const defaultText = readFileSync(defaultPath, 'utf8').trim();
     if (defaultText === base) continue;
-    const updateNote = notes.pieces[id];
     pending.push({
       id,
       baseText: base,
       defaultText,
-      defaultPath: defaultPiecePath(defaultsDir, id, env),
+      defaultPath,
       ...(updateNote ? { updateNote } : {}),
     });
   }

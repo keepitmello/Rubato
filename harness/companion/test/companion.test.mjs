@@ -383,6 +383,41 @@ test('a copy with no base is compared but never reviewed on its own', (t) => {
   assert.equal(piece.defaultChanged, undefined);
 });
 
+test('a legacy Segno copy with no base still gets a one-time review when upstream marks it recommended', (t) => {
+  const env = sandbox(t);
+  const updated = defaultsSandbox(t, {
+    soul: '# I am Segno\n\nMajor voice overhaul.\n',
+    identity: '# Identity\n\nMinor wording tweak.\n',
+  });
+  writeFileSync(path.join(updated, 'default-update-notes.json'), JSON.stringify({
+    version: '0.2.22',
+    pieces: {
+      soul: { recommended: true, note: 'Major selfhood and FDE upgrade.' },
+      identity: { recommended: false, note: 'Minor wording tweak.' },
+    },
+  }));
+  mkdirSync(companionPaths(env).prompt, { recursive: true });
+  writeFileSync(personalPiecePath(env, 'soul'), 'my legacy soul\n');
+  writeFileSync(personalPiecePath(env, 'identity'), 'my legacy identity\n');
+
+  const pending = pendingDefaultChanges({ defaultsDir: updated, env });
+  assert.deepEqual(pending.map((change) => change.id), ['soul']);
+  assert.equal(pending[0].baseUnknown, true);
+  assert.equal(pending[0].updateNote?.recommended, true);
+  assert.equal(pending[0].updateNote?.version, '0.2.22');
+
+  // Private hand-registered companions and app-made companions are untouched by Segno's default notes.
+  const privateEnv = { ...env, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_RECORDS_ONLY: '1' };
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: updated, env: privateEnv }), []);
+  const appMadeEnv = { ...env, RUBATO_COMPANION_ID: 'milo', RUBATO_COMPANION_MADE_IN_APP: '1' };
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: updated, env: appMadeEnv }), []);
+
+  // Healing .base/ via moveBaseToDefault settles the legacy copy so it does not wake twice.
+  moveBaseToDefault('soul', { defaultsDir: updated, env });
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: updated, env }), []);
+  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# I am Segno\n\nMajor voice overhaul.');
+});
+
 test('a copy the person already edited is still reviewed from the base it was seeded from', (t) => {
   const env = sandbox(t);
   const before = defaultsSandbox(t);

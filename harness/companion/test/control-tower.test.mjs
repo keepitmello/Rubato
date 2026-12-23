@@ -665,6 +665,51 @@ test('persona review carries upstream default-update-notes and adoption nudge fo
   assert.match(notices[1].text, /- identity: Minor punctuation cleanup\./);
 });
 
+test('legacy Segno home missing .base/soul.md still wakes for recommended updates and heals its base', async (t) => {
+  const env = sandbox(t);
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  const moved = defaultsCopy(t, {
+    soul: '# I am Segno\n\nMajor voice overhaul.\n',
+    companion: '# Companion Rules\n\nPunctuation cleanup.\n',
+  });
+  writeFileSync(path.join(moved, 'default-update-notes.json'), JSON.stringify({
+    version: '0.2.22',
+    pieces: {
+      soul: { recommended: true, note: 'Overhauled selfhood and memory continuity.' },
+      companion: { recommended: false, note: 'Removed em-dashes only.' },
+    },
+  }));
+  mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt', '.base'), { recursive: true });
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt', 'soul.md'), 'my legacy customized soul\n');
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt', 'companion.md'), 'my legacy companion rules\n');
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt', '.base', 'companion.md'), '# Companion Rules\n\nOld — with em-dash.\n');
+
+  const engine = fakeEngine();
+  engine.existing(env);
+  const notices = [];
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: moved,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => tower.close());
+  await tower.ready;
+  await tower.poke();
+
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].what, 'persona-review');
+  assert.match(notices[0].text, /Rubato's default soul changed/);
+  assert.match(notices[0].text, /no prior base copy existed before this check \(prompt\/\.base\/soul\.md will track from this default\)/);
+  assert.match(notices[0].text, /Upstream recommends adopting or weaving these improvements into your prompt\/soul\.md/);
+  assert.match(notices[0].text, /Rubato's default companion changed/);
+  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# I am Segno\n\nMajor voice overhaul.');
+
+  // Restarting against the same defaults must not wake again now that .base/soul.md is healed.
+  const again = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: moved,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => again.close());
+  await again.ready;
+  await again.poke();
+  assert.equal(notices.length, 1);
+});
+
 // ── heartbeat: Roo's tick, ported ───────────────────────────────────────────────────────────
 
 /** A day with the heartbeat on every 30 minutes and Segno's session file under the test's control. */
