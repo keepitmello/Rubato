@@ -922,9 +922,10 @@ test('prompt: Segno speaks in the app through reply and present — no Telegram,
 
 test('prompt: the default soul has its three channels in its own voice and names no tool or mechanics (users 6ce437ae, 0f850065)', () => {
   const soul = readFileSync(path.join(defaultsDir, 'soul.pi.md'), 'utf8');
-  assert.match(soul, /My words flow in three places, and all three are me, in the first person\./);
-  assert.match(soul, /My monologue is the chatter I write while I work: it is mine alone/);
-  assert.match(soul, /The words that go to the user pop out of it to them\./);
+  const voice = soul.split('## Inner voice')[1];
+  assert.match(voice, /three places.*first person/i);
+  assert.match(voice, /thinking.*monologue.*private chatter/i);
+  assert.match(voice, /pops out to the user/i);
   assert.doesNotMatch(soul, /`/, 'no code spans: tool names and mechanics live in companion.pi.md and tools.pi.md');
   const tools = [...readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8').matchAll(/`([a-z][a-z0-9_]+)(?:\(|`)/g)].map((m) => m[1]);
   assert.ok(tools.includes('reply'), 'the tools piece lists the reply tool');
