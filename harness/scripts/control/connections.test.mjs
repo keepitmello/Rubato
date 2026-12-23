@@ -215,3 +215,29 @@ test('calls show readiness and active status without transcripts; joining saves 
   assert.ok(JSON.parse(privateText(joined.joinFile)).token === token);
   hidden([shown, joined], token);
 });
+
+test('self switch stays queued until the tower is idle, is scoped to the right room and reports completion', async t => {
+  const { modelSwitch, flushSwitch } = await import('../../companion/model-switch.mjs');
+  const ctx = fixture(t);
+  ctx.env.RUBATO_PI_ROLE = 'companion';
+  ctx.sessionId = 'self';
+  const own = companionEnv(DEFAULT_COMPANION_ID, ctx.env);
+  const seen = [];
+  ctx.request = async (route, { body }) => {
+    if (route === '/rubato/companion-room/model') seen.push(body);
+    return { sessionId: 'self', threadId: 'room' };
+  };
+  for (const model of ['agy/main/gemini-test', 'native/test']) {
+    const modelSelection = { instanceId: 'rubato-pi', model };
+    const result = await companions.change(ctx, 'model', { companionId: DEFAULT_COMPANION_ID, modelSelection });
+    assert.equal(result.status, 'queued');
+    assert.equal(await flushSwitch(own, 'other', ctx.request), false);
+    await flushSwitch(own, 'self', async () => { throw new Error('Wait for the companion to finish before changing its model'); });
+    assert.equal(modelSwitch(own, 'self').status, 'queued');
+    assert.equal(seen.length, 0);
+    await flushSwitch(own, 'self', ctx.request);
+    assert.equal(modelSwitch(own, 'self').status, 'applied');
+    assert.equal(await flushSwitch(own, 'self', ctx.request), false);
+    assert.deepEqual(seen.pop(), { threadId: 'room', modelSelection, freshContext: false });
+  }
+});

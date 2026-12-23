@@ -37,6 +37,13 @@ export async function control({ action, domain, operation, input = {} }, options
     if (action !== "change" || typeof operation !== "string" || !Object.hasOwn(owner.operations, operation)) {
       throw new Error(`Use show ${domain} for supported operations.`);
     }
+    if (ctx.env.RUBATO_PI_ROLE === 'companion' && (['companions', 'external-companions', 'push', 'calls'].includes(domain) ||
+        (domain === 'onboarding' && ['setup', 'enable-segno'].includes(operation)))) {
+      const { stepOrigin, freshOrigin, userOrigin } = await import('../../companion/origin.mjs');
+      const state = freshOrigin();
+      for (const entry of options.getBranch?.() ?? []) stepOrigin(state, entry);
+      if (!userOrigin(state.origin)) throw new Error('Only the user can change companion settings. Wait for a user-opened turn.');
+    }
     const payload = await resolveInput(input, ctx, sensitive);
     const result = await owner.change(ctx, operation, payload);
     return { domain, operation, result: redact(result, sensitive) };

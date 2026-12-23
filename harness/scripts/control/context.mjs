@@ -36,7 +36,7 @@ export function createContext(options = {}) {
   const env = options.env ?? process.env;
   const home = options.home ?? env.RUBATO_HOME ?? join(env.HOME ?? env.USERPROFILE ?? homedir(), ".rubato");
   const bridge = readLocalBridge(env.RUBATO_T3_BRIDGE_PATH ?? join(home, "t3-local-bridge.json"));
-  const ctx = { env, home, cwd: options.cwd ?? process.cwd(), signal: options.signal };
+  const ctx = { env, home, sessionId: options.sessionId, cwd: options.cwd ?? process.cwd(), signal: options.signal };
   const services = new Map();
   ctx.request = options.request ?? (async (path, { method = "GET", body, signal = ctx.signal } = {}) => {
     signal?.throwIfAborted();

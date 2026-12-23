@@ -71,6 +71,21 @@ export function createCompanionService(options = {}) {
   let loaded;
   const profiles = new Map();
   let tgProbe;
+  const liveModel = options.liveModel ?? (id => withEngine(env, async client => {
+    await client.attach(id);
+    return client.command({ type: 'get_state' });
+  }));
+  async function modelStatus(base, fallback) {
+    const saved = await readActiveModelSelection(base.sessionId, fallback);
+    if (!base.settings.enabled || !base.sessionId) return { activeModelSelection: saved, modelReady: false };
+    const state = await liveModel(base.sessionId).catch(() => null);
+    const model = state?.model;
+    if (!model?.provider || !model.id || model.provider === 'unknown' || model.id === 'unknown' || state.companionModelError)
+      return { activeModelSelection: saved, modelReady: false };
+    const effective = model.provider.startsWith('rubato-companion-acp') ? state.companionSelection ?? saved
+      : { instanceId: saved?.instanceId ?? 'rubato-pi', model: `${model.provider}/${model.id}` };
+    return { activeModelSelection: effective, modelReady: !!effective };
+  }
   const modelCache = new Map();
   async function readActiveModelSelection(sessionId, fallback = null) {
     if (!sessionId) return fallback;
@@ -306,7 +321,7 @@ export function createCompanionService(options = {}) {
         const rows = await (options.listSessions ?? (() => engineSessions(env)))().catch(() => null);
         return { companions: await Promise.all(registrations.map(async profile => {
           const own = serviceFor(profile.id);
-          const status = await own.handle('status', {});
+          const status = await own.handle('status', { fallback: profile.modelSelection ?? null });
           const about = await own.handle('about', { createdAt: profile.createdAt });
           return {
             ...status, id: profile.id,
@@ -317,7 +332,7 @@ export function createCompanionService(options = {}) {
             iconVersion: about.iconVersion,
             telegram: profile.telegram === true, madeInApp: profile.madeInApp === true,
             modelSelection: profile.modelSelection ?? null,
-            activeModelSelection: await own.handle('active-model', { fallback: profile.modelSelection ?? null }).then((r) => r.activeModelSelection, () => profile.modelSelection ?? null),
+            activeModelSelection: status.activeModelSelection,
             conversations: Array.isArray(rows) ? companionConversations(rows, profile.id) : null,
           };
         })) };
@@ -336,10 +351,10 @@ export function createCompanionService(options = {}) {
     switch (action) {
       case 'status': {
         const base = status(companion);
-        return { ...base, activeModelSelection: await readActiveModelSelection(base.sessionId) };
+        return { ...base, ...await modelStatus(base, input?.fallback ?? null) };
       }
       case 'active-model':
-        return { activeModelSelection: await readActiveModelSelection(companion.readState(env).sessionId ?? null, input?.fallback ?? null) };
+        return modelStatus(status(companion), input?.fallback ?? null);
       case 'save-settings': {
         if (!input.patch || typeof input.patch !== 'object') throw new CompanionRequestError(400, 'invalid', 'patch is missing.');
         const { heartbeat } = input.patch;

@@ -20,7 +20,8 @@ export function registerRubatoControlTool(pi, { env = process.env, cwd } = {}) {
 			const api = await importHarnessModule("scripts/control/index.mjs", { env });
 			if (!api) throw new Error("Rubato control installation not found.");
 			try {
-				const result = await api.control(params, { env, cwd: ctx?.cwd ?? cwd, signal });
+				const result = await api.control(params, { env, cwd: ctx?.cwd ?? cwd, signal,
+					sessionId: ctx?.sessionManager?.getSessionId?.(), getBranch: () => ctx?.sessionManager?.getBranch?.() });
 				return { content: [{ type: "text", text: JSON.stringify(result) }], details: { status: "ok" } };
 			} catch (error) {
 				return { content: [{ type: "text", text: error.message }], details: { status: "error" }, isError: true };

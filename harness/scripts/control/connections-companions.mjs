@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { modelSwitch, queueSwitch } from '../../companion/model-switch.mjs';
 import { catalogSlugs } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { privateOutput } from './connections-files.mjs';
 import {
@@ -134,7 +135,7 @@ export const companions = {
         const own = companionEnv(id, env);
         const profile = profiles.find(p => p.id === id);
         return { id, title, sessionId, madeInApp, modelSelection, activeModelSelection,
-          settings: readSettings(own), proactivePreferences: proactivePreferences(own),
+          modelSwitch: modelSwitch(own, sessionId), settings: readSettings(own), proactivePreferences: proactivePreferences(own),
           call: publicCall(profile.call), telegram: { registered: profile.telegram, ...telegramView(own) } };
       }),
       choices: { companionId: profiles.map(p => p.id), models: catalogSlugs(),
@@ -163,6 +164,10 @@ export const companions = {
         const { sessionId } = await post(ctx, 'status', { companionId });
         const { threadId } = sessionId ? await post(ctx, 'thread', { sessionId }) : {};
         if (!threadId) throw new Error('Enable the companion and wait for its conversation to open.');
+        if (ctx.sessionId && ctx.sessionId === sessionId && ctx.env.RUBATO_PI_ROLE === 'companion') {
+          const queued = queueSwitch(own, sessionId, threadId, modelSelection, input.freshContext === true);
+          return { companionId, ...queued, next: 'Queued, not applied yet. End this turn; verify modelSwitch and activeModelSelection with show companions afterward.' };
+        }
         await ctx.request('/rubato/companion-room/model', { method: 'POST',
           body: { threadId, modelSelection, freshContext: input.freshContext === true } });
         return { companionId, threadId };

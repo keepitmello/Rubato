@@ -4,7 +4,7 @@ import { launchedIds, reportedIds } from './messenger/quiet-runs.mjs';
 import { readEntriesFrom, SESSION_MESSAGE_TYPE } from './messenger/sync.mjs';
 
 const MAX_LAUNCHES = 2000;
-const userOrigin = origin => origin?.unverified !== true &&
+export const userOrigin = origin => origin?.unverified !== true &&
   (origin?.kind === 'app' || (origin?.kind === 'channel' && origin.isUser === true));
 export const freshOrigin = () => ({ origin: { kind: 'unknown' }, launches: {} });
 

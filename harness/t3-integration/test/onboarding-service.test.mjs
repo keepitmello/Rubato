@@ -219,3 +219,18 @@ test("onboarding exposes probe-ffmpeg / install-ffmpeg and installs missing ffmp
   assert.equal(setupRes.totalCount, 6);
   assert.equal((await service.handle("probe-ffmpeg")).done, true);
 });
+
+test('automatic native and ACP selections come from the running engine, never a failed fallback', async t => {
+  const { createCompanionService } = await import('../src/companion/service.mjs');
+  const { writeSettings, writeState } = await import('../../companion/companion.mjs');
+  const env = fixtureHome(t);
+  writeSettings({ enabled: true }, env);
+  writeState({ sessionId: 'room' }, env);
+  let state = { model: { provider: 'native', id: 'test' } };
+  const service = createCompanionService({ env, liveModel: async id => { assert.equal(id, 'room'); return state; } });
+  assert.equal((await service.handle('status')).activeModelSelection.model, 'native/test');
+  state = { model: { provider: 'rubato-companion-acp-segno', id: 'test' }, companionSelection: { instanceId: 'rubato-pi', model: 'agy/main/test' } };
+  assert.deepEqual((await service.handle('status')).activeModelSelection, state.companionSelection);
+  state.companionModelError = 'cannot restore';
+  assert.equal((await service.handle('status')).modelReady, false);
+});

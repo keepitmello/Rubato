@@ -176,3 +176,22 @@ test("context settings expose runtime bounds; invalid thresholds do not reach th
   await assert.rejects(change("context", "thresholds", { nudgePercent: nudgePercent + 1 }), /thresholds/);
   assert.equal(writes, 1);
 });
+
+test('native and ACP control use the same role and verified turn origin, never model-supplied input', async t => {
+  const { ctx } = fixture(t);
+  const params = { action: 'change', domain: 'companions', operation: 'settings',
+    input: { companionId: DEFAULT_COMPANION_ID, patch: { heartbeat: { dailyCap: 1 } } } };
+  const user = { type: 'message', message: { role: 'user' } };
+  for (const role of ['lead', 'companion']) {
+    const env = { ...ctx.env, RUBATO_PI_ROLE: role };
+    for (const what of ['schedule', 'heartbeat', 'greeting']) {
+      const wake = { type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'wake', what } };
+      const call = getBranch => control(params, { ...ctx, env, getBranch });
+      if (role === 'companion') {
+        await assert.rejects(call(undefined), /user-opened/);
+        await assert.rejects(call(() => [user, wake]), /user-opened/);
+      } else await call(() => [wake]);
+      await call(() => [wake, user]);
+    }
+  }
+});

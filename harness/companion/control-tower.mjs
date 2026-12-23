@@ -28,6 +28,7 @@
 // per window: the next sleep waits for a compaction or a new window. Sleep is a wake too; what the
 // companion does with it (records, notes, compaction or a new window) is in its prompt
 // (harness/prompts/companion).
+import { flushSwitch } from './model-switch.mjs';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -714,6 +715,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       if (busy && !capabilityActive('call', { now: at, env }) && !readState(env).woke?.pending) await inboxDue(sessionId, at, { busy: true });
       return;
     }
+    if (await flushSwitch(env, sessionId)) return;
     const today = localDate(at);
     if (await wakeDue(active, sessionId, at, settings)) return;
     if (await inboxDue(sessionId, at)) return;

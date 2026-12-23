@@ -168,7 +168,7 @@ function assertInHome(file, env) {
   }
 }
 
-function writeFileAtomic(file, text, env = process.env) {
+export function writeFileAtomic(file, text, env = process.env) {
   assertInHome(file, env);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temporary = `${file}.${randomUUID()}.tmp`;

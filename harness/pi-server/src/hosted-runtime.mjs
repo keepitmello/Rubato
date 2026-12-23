@@ -478,7 +478,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       const scope = api.createUiScope({ process: { cwd: () => metadata.cwd }, env: workerEnv(metadata, creation) });
       const fromCli = Boolean(creation?.createRuntime);
       let runtime;
-      let scheduled;
+      let scheduled, companionSelection;
       let refresh, refreshController, refreshTimeout;
       return { ...creation,
         createRuntime: () => scope.run(async () => {
@@ -499,6 +499,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                 const selection = openingCompanionSelection(saved, metadata.companionId, runtime.session.model, scope.env,
                   (provider, model) => Boolean(runtime.services.modelRuntime.getModel(provider, model)));
                 await configureSessionModel(runtime, metadata, selection, scope.env);
+                companionSelection = selection;
               }
             } catch (error) {
               if (routeEntry) {
@@ -544,8 +545,8 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           const wrappedTransport = {
             ...transport,
             output: (frame) => {
-              if (metadata.companion && frame?.type === 'response' && frame.command === 'get_state' && frame.success && runtime[AGY_RESTORE_ERROR]) {
-                return transport.output({ ...frame, data: { ...frame.data, companionModelError: runtime[AGY_RESTORE_ERROR] } });
+              if (metadata.companion && frame?.type === 'response' && frame.command === 'get_state' && frame.success && (runtime[AGY_RESTORE_ERROR] || companionSelection)) {
+                return transport.output({ ...frame, data: { ...frame.data, companionSelection, companionModelError: runtime[AGY_RESTORE_ERROR] } });
               }
               if (!metadata.companion && !scheduled && frame?.type === 'response' &&
                   frame.command === 'get_available_models' && frame.success && Array.isArray(frame.data?.models)) {
@@ -599,6 +600,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
                   catch { /* A malformed marker must not prevent its own replacement. */ }
                 } else previousSelection = companionModelSelection(metadata.companionId, scope.env);
                 const result = await configureSessionModel(runtime, metadata, selection, scope.env);
+                companionSelection = selection;
                 if (JSON.stringify(selection) !== JSON.stringify(previousSelection) || freshContext)
                   runtime.session.sessionManager.appendCustomEntry(COMPANION_MODEL_ENTRY, selection);
                 runtime[AGY_RESTORE_ERROR] = undefined;

@@ -23,7 +23,7 @@ import { prepareLineIcon, traceLineIcon } from './line-icon/line-icon.mjs';
 import { TELEGRAM_ENABLED, messengerPaths, readMessengerSettings } from './messenger/store.mjs';
 import { locateTranscript } from './messenger/sync.mjs';
 import { proactivePreferences, writeProactivePreferences, segnoPaths, MAX_PROACTIVE_CAP } from './home.mjs';
-import { originAt } from './origin.mjs';
+import { originAt, userOrigin } from './origin.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceFile = path.resolve(here, '..', 't3-integration', 'src', 'companion', 'service.mjs');
@@ -37,8 +37,7 @@ export class SettingsRefused extends Error {
 
 /** Whether the input or recorded work that called the tool belongs to the user. */
 export function isUserOrigin(trigger) {
-  if (trigger?.unverified === true) return false;
-  return trigger?.kind === 'app' || (trigger?.kind === 'channel' && trigger.isUser === true);
+  return userOrigin(trigger);
 }
 
 /** What opened the companion's current run, read from its transcript. */
