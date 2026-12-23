@@ -433,7 +433,8 @@ test("stage-rubato-bundle: stages full Resources/rubato layout for desktop and W
         assert.ok(prompt.length > 100);
       }
       for (const file of ["skills/harness-engineering/SKILL.md", "companion/skill-defaults/prompting-principles/SKILL.md",
-        "companion/providers.mjs", "pi-runtime/features/session-link/agent-allocation.mjs"]) {
+        "companion/providers.mjs", "companion/product-skills/companion-first-week/SKILL.md",
+        "prompts/companion/wake-first-meeting.pi.md", "pi-runtime/features/session-link/agent-allocation.mjs"]) {
         assert.ok(await readFile(path.join(outDir, "harness", file), "utf8"), file);
       }
       await assert.rejects(readFile(path.join(outDir, "harness/companion/skills/prompting-principles/SKILL.md")), { code: "ENOENT" });
