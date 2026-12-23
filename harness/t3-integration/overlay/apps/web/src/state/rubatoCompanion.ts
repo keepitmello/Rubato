@@ -328,8 +328,8 @@ export const NAMELESS_TITLE = "New companion";
 export const rubatoCompanion = {
   companions: (env: EnvironmentId | null) => call<{ companions: Array<Omit<CompanionChoice, "threadId" | "conversationThreadIds">> }>(env, "companions"),
   status: (env: EnvironmentId | null) => call<CompanionStatus>(env, "status"),
-  saveSettings: (env: EnvironmentId | null, patch: CompanionSettingsPatch) =>
-    call<CompanionStatus>(env, "save-settings", { patch }),
+  saveSettings: (env: EnvironmentId | null, patch: CompanionSettingsPatch, companionId = selectedCompanionId) =>
+    call<CompanionStatus>(env, "save-settings", { patch, companionId }),
   pieces: (env: EnvironmentId | null) => call<{ pieces: CompanionPiece[] }>(env, "pieces"),
   /** An empty text, or the default itself, returns the piece to the default. */
   savePiece: (env: EnvironmentId | null, id: CompanionPieceId, text: string) =>

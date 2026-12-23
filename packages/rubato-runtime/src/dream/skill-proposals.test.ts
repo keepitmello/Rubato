@@ -7,7 +7,7 @@ import type { SpawnJob } from "./job"
 import { isAgyDreamModel, parseAgyDreamModel, resolveAgyDreamTarget } from "./agy-job"
 import { collectVerifiedSkillInputs, detectUserLanguage, discoverAllSessionFiles } from "./skill-evidence"
 import { evaluateSkillProposalGate } from "./skill-gate"
-import { runSkillProposalPass } from "./skill-proposals"
+import { parseDraftResponse, parseTriageResponse, runSkillProposalPass } from "./skill-proposals"
 import {
   MANAGED_SKILL_MARKER,
   detectAuthorEnvironment,
@@ -319,6 +319,18 @@ describe("skill-gate safety, evidence, and author boundary enforcement", () => {
 })
 
 describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
+  test("the same brief contract keeps technical content folded and refuses ungrounded candidates", () => {
+    const brief = { problem: "Receipts went missing.", action: "Keep a copy.", effect: "Returns are easier.", scope: "Paid orders only." }
+    const details = { change: "Save a receipt", guarantees: "No early receipt", draft: "```ts\nsaveReceipt()\n```" }
+    const draft = { kind: "structural", action: "note", skillName: "receipt-copy", brief, details, checkSpec: "One receipt per payment." } as const
+    expect(parseDraftResponse(JSON.stringify(draft))).toEqual({ value: { ...draft, files: [] } })
+    for (const problem of ["Check `saveReceipt()`", "Change receipts.ts", "API 오류가 나요", ""]) {
+      expect(parseDraftResponse(JSON.stringify({ ...draft, brief: { ...brief, problem } }))).toHaveProperty("error")
+    }
+    expect(parseDraftResponse('{"skip":true}')).toEqual({ value: null })
+    expect(parseTriageResponse(JSON.stringify({ candidates: [{ ...draft, reason: "Missing receipt", target: "workspace" }] }))).toEqual({ value: [] })
+  })
+
   test("never overwrites live skills, uses 2 stages with prompting-lab + user language, and respects author boundary", async () => {
     const root = makeTempDir("rubato-skill-pass-")
     try {
@@ -357,11 +369,13 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
       expect(installed.find((s) => s.name === "my-deploy")?.ownership).toBe("user")
 
       const passSession = join(sessionsDir, "s-pass.jsonl")
+      const source = join(root, "deploy.sh")
+      writeFileSync(source, "prepare\npublish\n")
       writeJsonlSession(passSession, {
         id: "sess-korean-pass",
         cwd: "/work/app",
         turns: [
-          { user: "내 배포 스크립트 검증하고 문제 없으면 정리해줘", assistant: "독립 검증자 PASS 판정 완료. 배포 전 마이그레이션 드라이런 확인이 핵심입니다." },
+          { user: "내 배포 스크립트 deploy.sh 검증하고 문제 없으면 정리해줘", assistant: "독립 검증자 PASS 판정 완료. 배포 전 마이그레이션 드라이런 확인이 핵심입니다." },
         ],
       })
       writeTeamVerifierRun(teamsDir, {
@@ -400,6 +414,7 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
                 {
                   kind: "structural",
                   action: "note",
+                  target: "workspace",
                   skillName: "deploy-guard",
                   reason: "Missing CLI guard belongs in deploy script, not skill prose",
                   sessionIds: ["sess-korean-pass"],
@@ -416,11 +431,13 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
               kind: "skill",
               action: "update",
               skillName: "my-deploy",
-              title: "배포 전 마이그레이션 드라이런 확인",
-              summary: "검증을 통과한 배포 사전 확인 조건을 기존 절차에 통합했습니다.",
-              behaviorChange: "실제 배포 실행 전 마이그레이션 드라이런으로 스키마 충돌을 먼저 걸러냅니다.",
-              preservedGuarantees: "승인 없이 운영 DB를 절대 초기화하지 않는 기존 금지 규칙을 그대로 유지합니다.",
-              draftContent: [
+              brief: { problem: "배포 도중 충돌을 뒤늦게 발견했어요.", action: "배포 전에 미리 확인해요.",
+                effect: "배포 중단을 줄일 수 있어요.", scope: "자료를 옮기는 배포에만 적용해요." },
+              checkSpec: "충돌하는 배포가 시작되지 않아요.",
+              details: {
+                change: "실제 배포 실행 전 마이그레이션 드라이런으로 스키마 충돌을 먼저 걸러냅니다.",
+                guarantees: "승인 없이 운영 DB를 절대 초기화하지 않는 기존 금지 규칙을 그대로 유지합니다.",
+                draft: [
                 "---",
                 "name: my-deploy",
                 "description: Personal deploy helper with pre-flight dry-run verification",
@@ -429,7 +446,8 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
                 "# 내 배포 절차",
                 "- 승인 없이 운영 DB를 절대 초기화하지 않는다.",
                 "- 스키마 변경이 포함된 배포는 실행 전 마이그레이션 드라이런 통과 여부를 확인한다.",
-              ].join("\n"),
+                ].join("\n"),
+              },
             }),
           }
         }
@@ -440,11 +458,14 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
             kind: "structural",
             action: "note",
             skillName: "deploy-guard",
-            title: "배포 스크립트에 드라이런 강제 가드 추가 필요",
-            summary: "규칙 문구를 늘리는 대신 배포 CLI 자체에서 플래그를 검사해야 합니다.",
-            behaviorChange: "실수 시 스크립트 레벨에서 즉시 중단되도록 구조를 개선합니다.",
-            preservedGuarantees: "기존 수동 확인 절차를 해치지 않습니다.",
-            draftContent: "deploy.sh 실행 시 --dry-run 통과 기록이 없으면 종료 코드 1로 차단하도록 구조 보강 필요.",
+            brief: { problem: "배포 확인을 건너뛰기도 해요.", action: "확인을 마쳐야 배포할 수 있게 해요.",
+              effect: "실수로 배포하는 일을 막을 수 있어요.", scope: "지금처럼 직접 확인할 수 있어요." },
+            files: ["deploy.sh"], checkSpec: "확인 기록이 없으면 배포가 멈춰요.",
+            details: {
+              change: "실수 시 스크립트 레벨에서 즉시 중단되도록 구조를 개선합니다.",
+              guarantees: "기존 수동 확인 절차를 해치지 않습니다.",
+              draft: "deploy.sh 실행 시 --dry-run 통과 기록이 없으면 종료 코드 1로 차단하도록 구조 보강 필요.",
+            },
           }),
         }
       }
@@ -460,6 +481,8 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
         triageLadder: [{ model: "anthropic/claude-haiku-5-5", thinking: "medium" }],
         runDir: join(root, "run-1"),
         runId: "run-1",
+        workspacePath: root,
+        projectId: "project-1",
         home,
         repoRoot,
         agentsSkillsDir,
@@ -489,9 +512,13 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
       const staged = readProposals(memoryRoot)
       expect(staged).toHaveLength(2)
       const myDeployProp = staged.find((p) => p.skillName === "my-deploy")!
-      expect(myDeployProp.status).toBe("pending")
-      expect(myDeployProp.baseHash).toBe(hashContent(userSkillOriginal))
-      expect(myDeployProp.language).toBe("ko")
+      expect(myDeployProp.state).toBe("drafted")
+      expect(myDeployProp.target.baseRevision).toBe(hashContent(userSkillOriginal))
+      expect(myDeployProp.brief.locale).toBe("ko")
+      expect(myDeployProp.origin.projectId).toBe("project-1")
+      expect(myDeployProp.origin.runIds).toEqual(["run-1"])
+      expect(myDeployProp.details.evidenceRefs).toEqual(["sess-korean-pass"])
+      expect(staged.find(p => p.kind === "structural")?.target.relevantHashes).toEqual({ "deploy.sh": hashContent(readFileSync(source, "utf8")) })
       expect(existsSync(join(memoryRoot, "skill-proposals", `${myDeployProp.id}.json`))).toBe(true)
 
       // Re-running after rejection suppresses the same fingerprint.
@@ -499,15 +526,18 @@ describe("runSkillProposalPass two-stage prompting-lab pipeline", () => {
         fingerprint: proposalFingerprint({
           kind: myDeployProp.kind,
           skillName: myDeployProp.skillName,
-          title: myDeployProp.title,
-          behaviorChange: myDeployProp.behaviorChange,
+          title: myDeployProp.brief.action,
+          behaviorChange: myDeployProp.details.change,
         }),
         skillName: myDeployProp.skillName,
         rejectedAt: new Date().toISOString(),
         proposalId: myDeployProp.id,
       })
       const gateAfterReject = evaluateSkillProposalGate({
-        proposal: myDeployProp,
+        proposal: { ...myDeployProp, action: myDeployProp.operation, targetScope: "user",
+          title: myDeployProp.brief.action, summary: myDeployProp.brief.problem,
+          behaviorChange: myDeployProp.details.change, preservedGuarantees: myDeployProp.details.guarantees,
+          draftContent: myDeployProp.details.draft },
         existingContent: userSkillOriginal,
         isAuthor: false,
         bundledNames: new Set(["agent-taskforce"]),

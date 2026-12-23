@@ -40,6 +40,7 @@ export const MESSENGER_SERVICE = Object.freeze({ name: 'messenger', module: path
 export const RESIDENT_SERVICES = [
   { name: 'companion', module: path.resolve(here, '../../companion/control-tower-service.mjs') },
   { name: 'companion-dream', module: path.resolve(here, '../../companion/dream/service.mjs') },
+  { name: 'gardener', module: path.join(here, 'gardener-service.mjs') },
   { name: 'scheduler', module: path.resolve(here, '../../scheduler/src/service.mjs') },
   ...(TELEGRAM_ENABLED ? [MESSENGER_SERVICE] : []),
   { name: 'hub', module: path.join(here, 'hub-supervisor.mjs') },

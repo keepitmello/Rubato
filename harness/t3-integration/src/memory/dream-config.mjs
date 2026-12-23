@@ -127,3 +127,14 @@ export function clearDreamDefaults({ path, text, offset = 0 }, edits) {
     rmSync(tmp, { force: true });
   }
 }
+
+// Keep an active profile's choice editable even when it shadows the base file.
+export function selfImprovementSetting(layers, env) {
+  const owner = layers.findLast(({ value }) => value?.memory?.dream?.self_improvement?.enabled !== undefined);
+  const disabled = env.RUBATO_DISABLE_SKILL_PROPOSALS === '1';
+  return {
+    path: [...(owner?.path ?? []), 'memory', 'dream', 'self_improvement', 'enabled'],
+    selfImprovementEnabled: !disabled && owner?.value.memory.dream.self_improvement.enabled !== false,
+    selfImprovementDisabledByEnv: disabled,
+  };
+}

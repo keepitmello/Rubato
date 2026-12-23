@@ -4,8 +4,9 @@
 // Read-only: answering a question or asking for a change goes to Segno's conversation as the
 // person's message.
 import { BookOpenIcon, GitCommitHorizontalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { rubatoMemory, type MePage } from "../../state/rubatoMemory";
 import { uiText } from "../../rubatoI18n";
 import {
   answerText,
@@ -20,7 +21,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { oldestRef, recordName } from "./RubatoMemoryPage.logic";
+import { isMemoryTopic, oldestRef, recordName } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import {
   ActivityList,
@@ -45,7 +46,9 @@ import {
 import { DiffView } from "./RubatoMemorySettings";
 import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 
-export type SegnoTarget = { readonly path: string };
+export type SegnoTarget = { readonly path: string; readonly companionId?: string };
+
+type Topic = Pick<MePage, "path" | "title" | "description">;
 
 const RECORDS_SHOWN = 10;
 
@@ -58,51 +61,114 @@ export function SegnoView({
   target: SegnoTarget | null;
   onTarget: (target: SegnoTarget | null) => void;
 }) {
-  const [companions, setCompanions] = useState<ReadonlyArray<{ id: string; title: string; hasMemory: boolean }>>([]);
-  const [companionId, setCompanionId] = useState(data.segno?.id ?? "segno");
+  const companionId = target?.companionId ?? "segno";
+  const { companions, environmentId } = data;
   const [other, setOther] = useState<SegnoMemoryView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [topics, setTopics] = useState<ReadonlyMap<string, Topic[]> | null>(null);
+  const [topicsFailed, setTopicsFailed] = useState(false);
+  const returning = useRef<string | null>(null);
+  const topicList = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    void rubatoSegnoMemory.companions(data.environmentId).then((result) => setCompanions(result.companions), () => undefined);
-  }, [data.environmentId]);
-  useEffect(() => {
-    if (companionId === (data.segno?.id ?? "segno")) {
-      setOther(null);
-      return;
-    }
+    if (environmentId === null) return;
     let cancelled = false;
-    rubatoSegnoMemory.memory(data.environmentId, companionId).then(
-      (view) => {
-        if (!cancelled) setOther(namedInInterface(view));
-      },
-      () => undefined,
+    setTopicsFailed(false);
+    void rubatoMemory.mePages(environmentId).then((result) => {
+      if (cancelled) return;
+      setTopics(new Map(result.companions.map((entry) => [entry.id, entry.pages
+        .filter((page) => isMemoryTopic(page.path))
+        .map(({ path, title, description }) => ({ path, title, description }))])));
+    }, () => { if (!cancelled) setTopicsFailed(true); });
+    return () => { cancelled = true; };
+  }, [environmentId, retry]);
+  useEffect(() => {
+    setOther(null);
+    setFailed(false);
+    if (companionId === "segno" || environmentId === null) return;
+    let cancelled = false;
+    void rubatoSegnoMemory.memory(environmentId, companionId).then(
+      (view) => { if (!cancelled) setOther(namedInInterface(view)); },
+      () => { if (!cancelled) setFailed(true); },
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [companionId, data.environmentId, data.segno?.id]);
-  const view = other ?? (companionId === (data.segno?.id ?? "segno") ? data.segno : null);
-  const reload = other ? async () => setOther(namedInInterface(await rubatoSegnoMemory.memory(data.environmentId, companionId))) : data.reloadSegno;
-  const choices = companions.filter((entry) => entry.hasMemory);
-
-  if (data.segnoError && !view) return <Quiet error>{data.segnoError}</Quiet>;
-  if (!view) return <Loading />;
-  if (target) return <RecordDetail data={data} view={view} path={target.path} onClose={() => onTarget(null)} />;
+    return () => { cancelled = true; };
+  }, [companionId, environmentId, retry]);
+  useEffect(() => {
+    if (target?.path || !returning.current || !topicList.current) return;
+    const row = [...topicList.current.querySelectorAll<HTMLElement>("[data-topic]")].find((item) => item.dataset.topic === returning.current);
+    row?.focus();
+    returning.current = null;
+  }, [target, topics]);
+  const view = companionId === "segno" ? data.segno : other?.id === companionId ? other : null;
+  const reload = companionId === "segno" ? data.reloadSegno : () => {
+    setRetry((value) => value + 1);
+    return Promise.resolve();
+  };
+  const selected = topics?.get(companionId) ?? [];
+  const back = () => onTarget(companionId === "segno" ? null : { companionId, path: "" });
+  if (target?.path && view) return (
+    <RecordDetail
+      key={`${companionId}:${target.path}`}
+      data={data}
+      view={view}
+      path={target.path}
+      topic={selected.find((page) => page.path === target.path)}
+      onClose={back}
+    />
+  );
+  const topicsSection = (
+    <div ref={topicList}>
+      <MemorySection title="Topics" aside={topics ? <span className="tabular-nums">{selected.length}</span> : undefined}>
+        {topicsFailed ? (
+          <Quiet error>
+            <span>Could not load topics.</span>
+            <Button size="xs" variant="outline" onClick={() => setRetry((value) => value + 1)}>Try again</Button>
+          </Quiet>
+        ) : !topics ? <Loading /> : !selected.length ? <Quiet>None yet.</Quiet> : (
+          <MemoryList>
+            {selected.map((page) => (
+              <ListRow key={page.path} data-topic={page.path} onClick={() => {
+                returning.current = page.path;
+                onTarget({ companionId, path: page.path });
+              }}>
+                <RowTitle className="font-medium"><InlineText text={page.title} /></RowTitle>
+                {page.description && page.description !== page.title ? (
+                  <Muted className="line-clamp-2"><InlineText text={page.description} /></Muted>
+                ) : null}
+              </ListRow>
+            ))}
+          </MemoryList>
+        )}
+      </MemorySection>
+    </div>
+  );
   return (
     <>
-      {choices.length > 1 ? (
+      {data.companionsFailed ? (
+        <Quiet error>
+          <span>Could not load companions.</span>
+          <Button size="xs" variant="outline" onClick={() => void data.reloadCompanions()}>Try again</Button>
+        </Quiet>
+      ) : null}
+      {companions && companions.length > 1 ? (
         <div className="px-4">
           <RubatoFilterBar
+            className="[&_[data-slot=toggle-group]]:max-w-full [&_[data-slot=toggle-group]]:overflow-x-auto"
             ariaLabel="Companion"
-            options={choices.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
+            options={companions.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
             value={companionId}
-            onValueChange={(id) => {
-              setCompanionId(id);
-              onTarget(null);
-            }}
+            onValueChange={(id) => onTarget({ companionId: id, path: "" })}
           />
         </div>
       ) : null}
-      <SegnoBody data={data} view={view} onRead={(path) => onTarget({ path })} onChanged={reload} />
+      {view ? (
+        <SegnoBody key={view.id} data={data} view={view} topics={topicsSection} onRead={(path) => onTarget({ companionId, path })} onChanged={reload} />
+      ) : (companionId === "segno" ? data.segnoError : failed) ? (
+        <Quiet error>
+          <span>Could not load this companion’s memory.</span>
+          <Button size="xs" variant="outline" onClick={() => void reload()}>Try again</Button>
+        </Quiet>
+      ) : <Loading />}
     </>
   );
 }
@@ -111,11 +177,13 @@ function SegnoBody({
   data,
   view,
   onRead,
+  topics,
   onChanged,
 }: {
   data: MemoryPageData;
   view: SegnoMemoryView;
   onRead: (path: string) => void;
+  topics: ReactNode;
   onChanged: () => Promise<void>;
 }) {
   const sender = useCompanionSender(data.environmentId, view.id);
@@ -153,7 +221,7 @@ function SegnoBody({
 
       <MemorySection
         title="Questions for you"
-        aside={<Dots parts={[`${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />}
+        aside={<Dots parts={[questions.length === 1 ? "1 item" : `${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />}
         footer={questions.length > 0 ? `Answers go to ${view.title}'s conversation as your message.` : undefined}
       >
         {questions.length === 0 ? <Quiet>{`${view.title} has nothing to ask.`}</Quiet> : null}
@@ -176,7 +244,12 @@ function SegnoBody({
         </MemorySection>
       ) : null}
 
-      <MemorySection title="Records" aside={<Dots parts={[`${view.records.length} days`, `${diaries} diary days`]} />}>
+      {topics}
+
+      <MemorySection title="Records" aside={<Dots parts={[
+        view.records.length === 1 ? "1 day" : `${view.records.length} days`,
+        diaries === 1 ? "1 diary day" : `${diaries} diary days`,
+      ]} />}>
         {view.records.length === 0 ? <Quiet>No records yet.</Quiet> : null}
         {view.records.length > 0 ? (
           <MemoryList>
@@ -308,7 +381,15 @@ function LineRow({
 const RECORD_KIND = { daily: "Daily record", diary: "Diary", weekly: "Weekly look back", entity: null, other: null } as const;
 
 /** One record of the companion's as a detail: its name, what it is, its text, and how it changed. */
-function RecordDetail({ data, view, path, onClose }: { data: MemoryPageData; view: SegnoMemoryView; path: string; onClose: () => void }) {
+function RecordDetail({ data, view, path, topic, onClose }: {
+  data: MemoryPageData;
+  view: SegnoMemoryView;
+  path: string;
+  topic: Topic | undefined;
+  onClose: () => void;
+}) {
+  const reader = useRef<HTMLElement>(null);
+  useEffect(() => { reader.current?.focus({ preventScroll: true }); }, []);
   const companionId = view.id;
   const [file, setFile] = useState<{ content: string; updatedAt: string | null } | null>(null);
   const [commits, setCommits] = useState<readonly SegnoCommit[] | null>(null);
@@ -352,8 +433,9 @@ function RecordDetail({ data, view, path, onClose }: { data: MemoryPageData; vie
   const day = view.records.find((entry) => entry.daily === path || entry.diary === path);
   const week = view.weekly.find((entry) => entry.path === path);
   const entity = view.entities.find((entry) => entry.path === path);
-  const title = entity?.name ?? (name.kind === "daily" && day?.headline ? day.headline : week?.headline ?? name.label);
-  const kind = RECORD_KIND[name.kind];
+  const title = topic?.title ?? entity?.name ?? (name.kind === "daily" && day?.headline ? day.headline : week?.headline ?? name.label);
+  const heading = topic && body.match(/^# (.+?)\r?\n/);
+  const kind = topic ? "Topics" : RECORD_KIND[name.kind];
   return (
     <>
       <BackLink label={view.title} onClick={onClose} />
@@ -362,25 +444,20 @@ function RecordDetail({ data, view, path, onClose }: { data: MemoryPageData; vie
         line={
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             {kind ? <span>{kind}</span> : null}
-            {kind && name.kind !== "entity" ? <span translate="no" className="tabular-nums">{name.label}</span> : null}
-            {kind ? <span aria-hidden>·</span> : null}
+            {kind && !topic && name.kind !== "entity" ? <span translate="no" className="tabular-nums">{name.label}</span> : null}
+            {kind && file?.updatedAt ? <span aria-hidden>·</span> : null}
             {file?.updatedAt ? <span>{`Updated ${ago(file.updatedAt)}`}</span> : null}
           </span>
         }
-        note={
-          <span translate="no" className="font-mono text-[11px]">
-            {path}
-          </span>
-        }
       />
-      <section className="px-4 text-[13px]">
-        {error ? <p className="text-destructive-foreground">{error}</p> : null}
+      <section ref={reader} tabIndex={-1} aria-label={title} className="px-4 text-[13px] wrap-anywhere outline-none">
+        {error ? <p role="alert" className="text-destructive-foreground">Could not open this memory.</p> : null}
         {!file && !error ? (
           <p className="flex items-center gap-2 text-muted-foreground">
             <Spinner className="size-3.5" /> Loading
           </p>
         ) : null}
-        {file ? <ChatMarkdown text={body} cwd={undefined} /> : null}
+        {file ? <ChatMarkdown text={heading && heading[1] === title ? body.slice(heading[0].length) : body} cwd={undefined} /> : null}
       </section>
       {commits && commits.length > 0 ? (
         <MemorySection title="How it changed" aside={<span>{`${commits.length} changes`}</span>}>

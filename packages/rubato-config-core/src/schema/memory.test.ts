@@ -11,6 +11,15 @@ describe("RubatoMemorySettingsSchema", () => {
     expect(parsed.agent).toBe("auto")
     expect(parsed.dream.models).toEqual([...DEFAULT_DREAM_MODELS])
     expect(parsed.dream.stores).toEqual({})
+    expect(parsed.dream.self_improvement.enabled).toBe(true)
+  })
+
+  test("the improvement switch defaults only on resolved configs and preserves explicit false", () => {
+    const input = { dream: { self_improvement: { enabled: false } } }
+    expect(RubatoMemorySettingsLayerSchema.parse(input)).toEqual(input)
+    expect(RubatoMemorySettingsSchema.parse(input).dream.self_improvement.enabled).toBe(false)
+    expect(RubatoMemorySettingsLayerSchema.parse({ dream: {} })).toEqual({ dream: {} })
+    expect(RubatoMemorySettingsSchema.safeParse({ dream: { self_improvement: { enabled: "no" } } }).success).toBe(false)
   })
 
   test("#given a config written for the old memory runtime #when parsed #then its retired keys drop and the kept ones survive", () => {
@@ -47,7 +56,7 @@ describe("RubatoMemorySettingsSchema", () => {
     expect(layer.success).toBe(true)
     if (!full.success || !layer.success) return
     expect(Object.keys(full.data).sort()).toEqual(["agent", "dream", "enabled", "search", "tool_exposure"])
-    expect(full.data.dream).toEqual({ models: [...DEFAULT_DREAM_MODELS], stores: { rubato: { enabled: true } }, min_hours_between: 20 })
+    expect(full.data.dream).toEqual({ models: [...DEFAULT_DREAM_MODELS], stores: { rubato: { enabled: true } }, min_hours_between: 20, self_improvement: { enabled: true } })
     expect(layer.data).toEqual({ agent: "rubato", dream: { stores: { rubato: { enabled: true } } } })
   })
 

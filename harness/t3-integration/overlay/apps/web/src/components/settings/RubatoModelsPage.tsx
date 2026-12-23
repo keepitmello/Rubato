@@ -1,7 +1,6 @@
 // Settings > Models: unified home for all role-based model assignments. New conversations (default
 // model and thinking effort) opens the page; then agent allocation with an on-demand model
-// comparison sheet, and the background workers
-// (titles, memory dream), each folded to a one-line summary, with links to Companions
+// comparison sheet, titles and the effective upkeep models, with links to Companions
 // and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
@@ -21,13 +20,12 @@ import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { ALLOCATION_DEFAULTS_HANDLED_EVENT } from "../desktop/RubatoAllocationDefaultsNotice";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Button } from "../ui/button";
 import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
 import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
-import { DreamModelsEditor, useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { filterDefaultLadderToCatalogue, resolveDreamCatalogueSlug } from "./RubatoMemorySettings.logic";
+import { useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { filterDefaultLadderToCatalogue } from "./RubatoMemorySettings.logic";
 import { RubatoGroupedCard } from "./RubatoSettingsPatterns";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
@@ -40,21 +38,13 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { DreamLink, upkeepModelName } from "./RubatoDreamLink";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
   useScopedSettingSource,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-function reportError(title: string, error: unknown) {
-  toastManager.add({
-    type: "error",
-    title,
-    description: error instanceof Error ? error.message : String(error),
-  });
-}
 
 export function RubatoModelsPage() {
   const navigate = useNavigate();
@@ -134,28 +124,7 @@ export function RubatoModelsPage() {
     return dreamModelsCustom ? dreamModels : filterDefaultLadderToCatalogue(dreamModels, catalogue);
   }, [dreamModels, dreamModelsCustom, catalogue]);
 
-  const nameOf = (slug: string) => {
-    const direct = catalogue.find((item) => item.slug === slug)?.name;
-    if (direct) return direct;
-    const resolved = resolveDreamCatalogueSlug(slug, catalogue);
-    return (resolved ? catalogue.find((item) => item.slug === resolved)?.name : undefined) ?? slug;
-  };
-
-  const updateDreamModels = async (models: readonly DreamModel[]) => {
-    setDreamModels(models);
-    setDreamModelsCustom(true);
-    try {
-      await rubatoMemory.config(environmentId, {
-        models: models.map((entry) => ({
-          model: entry.model,
-          ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
-        })),
-      });
-    } catch (error) {
-      reportError("Failed to save dream models", error);
-      void loadAll();
-    }
-  };
+  const nameOf = (slug: string) => upkeepModelName(catalogue, slug);
 
   const modelDisabledReason = useScopedModelDisabledReason(scopedSettings, providerEntries, false);
 
@@ -275,28 +244,13 @@ export function RubatoModelsPage() {
         }
       />
 
-      {/* Background workers are tuned once and left alone, so each stays folded to one line. */}
       <RubatoTitleModelsSection />
 
-      <FoldedSettingsSection
-        id="rubato-dream-models"
-        title="Memory dream"
-        summary={effectiveDreamModels ? effectiveDreamModels.map((entry) => nameOf(entry.model)).join(" → ") : null}
-      >
-        {effectiveDreamModels ? (
-          <DreamModelsEditor
-            models={effectiveDreamModels}
-            onChange={(models) => void updateDreamModels(models)}
-            title="Dream models"
-            description="Rubato tries these in order and uses the first connected model that answers."
-          />
-        ) : (
-          <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
-            <Spinner className="size-3.5" />
-            <span>Loading dream models…</span>
-          </div>
-        )}
-      </FoldedSettingsSection>
+      <SettingsSection id="rubato-dream-models" title="Automatic upkeep">
+        <SettingsRow title="Upkeep models" description={effectiveDreamModels?.length
+          ? <span translate="no" className="break-words">{effectiveDreamModels.map((entry) => nameOf(entry.model)).join(" → ")}</span>
+          : "Use default models"} control={<DreamLink />} />
+      </SettingsSection>
 
       <SettingsSection
         id="rubato-other-models"
@@ -304,7 +258,7 @@ export function RubatoModelsPage() {
       >
         <SettingsRow
           title="Companions (Segno)"
-          description="Conversation model and each companion's dream models."
+          description="Conversation models for each companion."
           control={
             <Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/companion" })}>
               Open Companion

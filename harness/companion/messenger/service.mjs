@@ -42,6 +42,7 @@ import { readSettings as readCompanionSettings, readState as readCompanionState,
 import { replyBubbleGapMs, replyBubbles } from '../home.mjs';
 import { openInbox } from '../inbox.mjs';
 import { createCallWindows } from '../call-window.mjs';
+import { claimProposalReply, proposalReplyText } from '../proposal-delivery.mjs';
 import { svgFallbackText, svgSegments, svgToPng } from './svg-figures.mjs';
 
 const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
@@ -430,7 +431,7 @@ export function startCompanionMessenger({
         to,
         channel: 'telegram',
         from: { channel: 'telegram', chatId, name: nameOf(message.from, message.chat), isUser: true, messageId: message.message_id },
-        text,
+        text: proposalReplyText(message.reply_to_message?.message_id, chatId, text, env),
         ...(attachments.length ? { attachments } : {}),
       });
       // What a reaction lands on when Segno names no message: the person's latest (Roo's reply target).
@@ -699,7 +700,7 @@ export function startCompanionMessenger({
     }
     try {
       const result = await deliverRow(client, row);
-      updateOutboxRow(row.id, { state: 'sent', sentAt: new Date(now()).toISOString(),
+      updateOutboxRow(row.id, { state: 'sent', sentAt: new Date(now()).toISOString(), ...(row.proposal && { error: undefined }),
         ...(result.messageIds.length ? { telegramMessageId: result.messageIds.at(-1), telegramMessageIds: result.messageIds } : {}) }, env);
       return { state: 'sent', ...result };
     } catch (error) {
@@ -720,6 +721,7 @@ export function startCompanionMessenger({
       if (aborted()) return;
       try {
         if (row.state === 'queued') {
+          if (row.proposal && !await claimProposalReply(row, env, heldFromTelegram(Date.parse(row.createdAt)))) continue;
           // Telegram not paired yet: the row waits for it.
           if (row.target === 'user' && !pairedChatId(env)) continue;
           await dispatchRow(client, row).catch((error) => {

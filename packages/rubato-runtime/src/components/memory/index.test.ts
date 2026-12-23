@@ -291,13 +291,13 @@ describe("resident soul.md; facts about the user stay out of the prompt", () => 
 })
 
 describe("automatic dream", () => {
-  test("#given a session a person is at #when it starts and ends #then rubato dream --due is asked both times", async () => {
+  test("opening and closing a coding UI never starts a second Dream scheduler", async () => {
     const { pi, session, dream } = setup({ agent: "proj" })
 
     await pi.dispatch("session_start", {}, session)
     await pi.dispatch("session_shutdown", { reason: "quit" }, session)
 
-    expect(dream.reasons).toEqual(["session_start", "session_end"])
+    expect(dream.reasons).toEqual([])
   })
 
   test("#given a session without a UI (print-mode worker) #when it starts and ends #then no dream is launched", async () => {

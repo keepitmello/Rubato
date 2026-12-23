@@ -114,18 +114,23 @@ const browser = {
 };
 
 const memory = {
-  description: "Memory search, Dream and user rules. Show {view:'recent',store?} for the last three recorded Dream outcomes per store (user.shared for dictation), {view:'status'} for setup, 'self' for personality or 'user-view' for user memory.",
+  description: "Memory search and Dream. Show {view:'status'} for projects, 'dream-center' for shared memory, companions, docs and improvement settings, 'recent' with optional store for recent runs, 'self' for personality, 'user-view' for shared facts, or 'me-pages' for private companion records.",
   operations: {
-    config: "Set {searchRoute?,searchRerank?,searchOpenaiApiKey?} (null clears key), or {store,enabled} for dreams.",
+    config: "Set {searchRoute?,searchRerank?,searchOpenaiApiKey?} (null clears key), {store,enabled} for project dreams, or {selfImprovementEnabled:boolean} for workflow improvement proposals.",
     dream: "Start a dream for {store}.",
+    "dream-now": "Run shared memory {kind:'user'} or one registered companion's {kind:'companion'|'docs',companionId}.",
+    "me-edit": "Edit a private canonical page from me-pages with {companionId,path,revision,text}. Set text to null to forget the page.",
+    "me-share": "Only on explicit user direction: move an exact private excerpt to shared memory {companionId,path,revision,selection,confirmed:true}. Add sharedPath to link an existing user-view record instead.",
     "self-save": "Save personality {content,summary?}.",
     "user-rule": "Set {path,blob,load} from user-view.", "user-ask": "Request a memory change {text,focus?}.",
     "user-reforget": "Retry a forget request with {id}.",
   },
   async show(ctx, { view = "search-config", store }) {
-    const views = ["search-config", "status", "recent", "self", "user-view"];
+    const views = ["search-config", "status", "recent", "self", "user-view", "me-pages", "dream-center"];
     if (!views.includes(view)) throw new Error("Unknown memory view.");
-    const values = view === "recent" ? await post("memory")(ctx, view, { store }) : await ctx.request(`/rubato/memory/${view}`);
+    const values = ["recent", "me-pages", "dream-center"].includes(view)
+      ? await post("memory")(ctx, view, view === "recent" ? { store } : {})
+      : await ctx.request(`/rubato/memory/${view}`);
     return { values, choices: { view: views, searchRoute: VALID_SEARCH_ROUTES } };
   },
   change: post("memory"),

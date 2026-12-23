@@ -76,28 +76,28 @@ const skills = {
 };
 
 const proposals = {
-  description: "Memory dream skill proposals. Show {status?} to list, {id} for the draft, evidence and diff.",
+  description: "Published workflow improvements. Show {status?} or {id} for the problem, change, evidence, review, target, decision and progress. Only act on the user's choice.",
   operations: {
-    approve: "Apply {id,forceOverwriteOnConflict?:boolean}; inspect the diff first.",
-    reject: "Decline {id,reason?:string}.",
+    approve: "Apply a reviewed skill {id,revision?}. Check its diff first. A conflict needs fresh review; AGY sync is tracked separately.",
+    reject: "Decline {id,revision?,reason?} and suppress repeats.",
+    dispatch: "Start one ordinary lead {id,revision?,requestId?} after confirming origin.workspacePath, brief.action and target.checkSpec with the user. Retry the same request after interruption. Show {id} for progress.",
+    "mark-fixed": "Close a structural proposal {id,revision?} on user confirmation that it is already fixed.",
   },
   async show(ctx, { id, status = "all" } = {}) {
-    const choices = { status: ["all", "pending", "approved", "rejected"] };
+    const choices = { status: ["all", "pending", "ready_for_user", "in_progress", "approved", "rejected"] };
     if (!choices.status.includes(status)) throw new Error("Invalid proposal status.");
     if (id !== undefined) {
-      return { values: await ctx.request("/rubato/memory/skill-proposal-diff", { method: "POST", body: { id } }), choices };
+      return { values: await ctx.request("/rubato/memory/skill-proposal-show", { method: "POST", body: { id } }), choices };
     }
     const list = await ctx.request("/rubato/memory/skill-proposals", { method: "POST", body: { status } });
-    const proposals = list.proposals.map(({ id, title, summary, skillName, action, status, conflict }) =>
-      ({ id, title, summary, skillName, action, status, conflict }));
-    return { values: { ...list, proposals }, choices: { ...choices, id: proposals.map(row => row.id) } };
+    return { values: list, choices: { ...choices, id: list.proposals.map(row => row.id) } };
   },
-  async change(ctx, operation, { id, reason, forceOverwriteOnConflict = false }) {
+  async change(ctx, operation, { id, revision, requestId, reason, forceOverwriteOnConflict }) {
     if (!Object.hasOwn(proposals.operations, operation)) throw new Error("Unknown proposal operation.");
-    if (typeof forceOverwriteOnConflict !== "boolean") throw new Error("forceOverwriteOnConflict must be boolean.");
-    const body = operation === "approve" ? { id, forceOverwriteOnConflict } : { id, reason };
-    const { proposal, appliedPath, syncedAgy } = await ctx.request(`/rubato/memory/skill-proposal-${operation}`, { method: "POST", body });
-    return { id: proposal.id, status: proposal.status, appliedPath, syncedAgy };
+    if (forceOverwriteOnConflict) throw new Error("Review the changed target before applying.");
+    const body = { id, revision, requestId, ...(operation === "reject" ? { reason } : {}) };
+    const { proposal, ...receipt } = await ctx.request(`/rubato/memory/skill-proposal-${operation}`, { method: "POST", body });
+    return { ...proposal, ...receipt };
   },
 };
 

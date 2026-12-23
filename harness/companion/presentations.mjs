@@ -10,6 +10,7 @@ import { companionHomeFor, landsInside } from './home.mjs';
 
 export const PRESENT_TOOL = 'present';
 export const CHOICE_CHANNEL = 'presentation';
+export const PROPOSAL_CARD_PREFIX = 'proposal:';
 export const HTML_LIMIT = 512_000;
 
 const schema = `
@@ -152,8 +153,9 @@ export function readPresentation(key, env = process.env) {
   });
 }
 
-export function savePresentation(input, sessionId, env = process.env) {
+export function savePresentation(input, sessionId, env = process.env, { once = false } = {}) {
   const key = line(input.key, 'key', 120);
+  if (!once && key.startsWith(PROPOSAL_CARD_PREFIX)) throw new TypeError('Reserved proposal card key.');
   const title = line(input.title, 'title', 160);
   const takeaway = line(input.takeaway, 'takeaway', 400);
   const actions = JSON.stringify(buttons(input.actions));
@@ -161,7 +163,8 @@ export function savePresentation(input, sessionId, env = process.env) {
   if (typeof html !== 'string' || !html.trim() || html.length > HTML_LIMIT)
     throw new TypeError(`Provide non-empty HTML of at most ${HTML_LIMIT} characters.`);
   return room(env, db => {
-    const prior = db.prepare('SELECT updatedAt, claimedAt FROM cards WHERE key = ?').get(key);
+    const prior = db.prepare(`SELECT ${fields}, claimedAt FROM cards WHERE key = ?`).get(key);
+    if (once && prior) return card(prior);
     if (prior?.claimedAt > Date.now() - 30_000) throw new Error('A choice is being delivered. Refresh before updating.');
     const at = delivered(db, `present:${key}`, prior?.updatedAt);
     return card(db.prepare(`INSERT INTO cards (key, sessionId, title, takeaway, createdAt, updatedAt, html, actions)
@@ -173,16 +176,39 @@ export function savePresentation(input, sessionId, env = process.env) {
   });
 }
 
+// Reflect an external decision without creating another delivery or moving the
+// original card in the timeline. Old choose requests can no longer be sent.
+export function resolveProposalCards(decisions, env = process.env) {
+  if (!decisions.length || !existsSync(path.join(companionHomeFor(env), 'room.sqlite'))) return;
+  room(env, db => {
+    const get = db.prepare('SELECT resolved, updatedAt FROM cards WHERE key=?');
+    const set = db.prepare('UPDATE cards SET resolved=?, sending=NULL, claimedAt=NULL WHERE key=?');
+    const clear = db.prepare('DELETE FROM unread WHERE id=?');
+    for (const { key, state, replyText } of decisions) {
+      const row = get.get(key);
+      if (!row) continue;
+      const prior = JSON.parse(row.resolved);
+      // A delayed reconciliation of "in progress" must never roll back a final decision.
+      if (prior && (prior.actionId !== 'in_progress' || state === 'in_progress')) continue;
+      const resolved = { actionId: state, replyText, at: Math.max(Date.now(), (prior?.at ?? row.updatedAt) + 1) };
+      set.run(JSON.stringify(resolved), key);
+      clear.run(`present:${key}`);
+    }
+  });
+}
+
 // Only the authenticated app's explicit choice reaches this path. No HTML or
 // caller-supplied reply text crosses it. A lost receipt can be retried with the
 // same channel message id; session-link deduplicates both queued and written ids.
 export async function choosePresentation({ key, actionId, updatedAt }, sessionId, send, env = process.env) {
+  key = line(key, 'key', 120);
+  const preview = key.startsWith(PROPOSAL_CARD_PREFIX);
   const claim = room(env, db => {
-    const row = db.prepare(`SELECT ${fields}, actions, sending, claimedAt FROM cards WHERE key=?`).get(line(key, 'key', 120));
+    const row = db.prepare(`SELECT ${fields}, actions, sending, claimedAt FROM cards WHERE key=?`).get(key);
     if (!row || row.sessionId !== sessionId || row.updatedAt !== updatedAt) return;
     const action = JSON.parse(row.actions).find(item => item.kind === 'choose' && item.id === actionId);
     if (!action) return;
-    if (row.resolved) return JSON.parse(row.resolved).actionId === actionId ? { done: true } : undefined;
+    if (row.resolved) return !preview && JSON.parse(row.resolved).actionId === actionId ? { done: true } : undefined;
     if (row.sending && (row.sending !== actionId || row.claimedAt > Date.now() - 30_000)) return;
     const at = Math.max(Date.now(), updatedAt);
     db.prepare('UPDATE cards SET sending=?, claimedAt=? WHERE key=?').run(actionId, at, key);
@@ -192,7 +218,8 @@ export async function choosePresentation({ key, actionId, updatedAt }, sessionId
   if (!claim.done) {
     try {
       await send({ to: sessionId, from: { channel: CHOICE_CHANNEL, chatId: key, isUser: true },
-        text: claim.replyText, messageId: `choice:${updatedAt}:${key}` });
+        text: preview ? `${claim.replyText}\n[rubato_control proposals show → ${actionId}: preview only, wait for confirmation]` : claim.replyText,
+        messageId: `choice:${updatedAt}:${key}${preview ? `:${actionId}` : ''}` });
     } catch (error) {
       // An error may be a lost acknowledgement, not a failed send. Permit an
       // immediate retry of the same answer but never label its receipt as another.
@@ -203,7 +230,8 @@ export async function choosePresentation({ key, actionId, updatedAt }, sessionId
   }
   return room(env, db => {
     if (!claim.done) {
-      const resolved = JSON.stringify({ actionId, at: claim.at, replyText: claim.replyText });
+      // Proposal choices ask Segno for a preview. Only a store decision closes the card.
+      const resolved = preview ? null : JSON.stringify({ actionId, at: claim.at, replyText: claim.replyText });
       db.prepare('UPDATE cards SET resolved=?, sending=NULL, claimedAt=NULL WHERE key=? AND updatedAt=? AND sending=?')
         .run(resolved, key, updatedAt, actionId);
       advance(db, 'lastUserMessageAt', claim.at);

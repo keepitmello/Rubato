@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { languageName, resolveDefaultTitleModels, titleLadder } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { createCompanionMemory, CompanionMemoryError } from './companion.mjs';
+import { createMeActions } from './me.mjs';
 import { createInsights } from './insights.mjs';
 import { dictationTermsPath } from '../voice/vocabulary.mjs';
 import { workMemoryActions } from './work-memory.mjs';
@@ -36,12 +37,15 @@ import { readStoreRecord, resolveStore } from '../../../msearch/src/scope.mjs';
 import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveAgentDir, withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
 import { createSkillProposalsService, SkillProposalError } from './skill-proposals.mjs';
+import { createProposalActions } from './proposal-actions.mjs';
+import { syncProposalDecision } from '../../../companion/proposal-delivery.mjs';
 import { resolveMsearchExec } from '../../../msearch/msearch.mjs';
 import { apiRoute as msearchApiRoute, readCodexCredential, readEnvFile as readMsearchEnvFile } from '../../../msearch/src/ai.mjs';
 import { loadConfig as loadMsearchConfig, VALID_SEARCH_ROUTES } from '../../../msearch/src/config.mjs';
 import { rerankEnabled as msearchRerankEnabled } from '../../../msearch/src/rerank.mjs';
 import { DEFAULTS_VERSION } from '../../../pi-runtime/features/session-link/agent-allocation.mjs';
-import { DREAM_MODELS_VERSION_KEY, dreamModelsPath, readUserDreamConfig, userDreamLayers } from './dream-config.mjs';
+import { DREAM_MODELS_VERSION_KEY, dreamModelsPath, readUserDreamConfig, selfImprovementSetting, userDreamLayers } from './dream-config.mjs';
+import { createDreamCenter } from './dream-center.mjs';
 import { matchesLegacyDreamDefaults } from '../../../../packages/model-core/src/dream-defaults.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -228,15 +232,20 @@ export function createMemoryService(options = {}) {
     if (lock && alive(lock.pid)) return { startedAt: lock.created_at, source: 'other' };
     return null;
   }
-  async function lastGuiRun(store) {
-    const paths = storePaths(store);
-    const marker = await readJson(path.join(paths.gui, 'running.json'));
-    if (!marker || alive(marker.pid)) return null;
-    const output = await readJson(path.join(paths.gui, 'last.out.json'));
+  async function guiState(gui) {
+    const marker = await readJson(path.join(gui, 'running.json'));
+    if (!marker) return {};
+    const { kind, startedAt } = marker;
+    if (alive(marker.pid)) return { kind, running: true };
+    const output = await readJson(path.join(gui, 'last.out.json'));
     const record = Array.isArray(output?.runs) ? output.runs[0] : undefined;
-    if (record) return { startedAt: marker.startedAt, status: record.status, runId: record.runId || undefined, reason: record.reason };
-    const log = (await readText(path.join(paths.gui, 'last.log'))) ?? '';
-    return { startedAt: marker.startedAt, status: 'failed', reason: log.trim().split('\n').slice(-4).join('\n') || 'The run ended without output.' };
+    if (record) return { kind, last: { startedAt, status: record.status, runId: record.runId || undefined, reason: record.reason } };
+    const log = (await readText(path.join(gui, 'last.log'))) ?? '';
+    return { kind, last: { startedAt, status: 'failed', reason: log.trim().split('\n').slice(-4).join('\n') || 'The run ended without output.' } };
+  }
+
+  async function lastGuiRun(store) {
+    return (await guiState(storePaths(store).gui)).last ?? null;
   }
 
   async function status() {
@@ -452,28 +461,36 @@ export function createMemoryService(options = {}) {
     };
   }
 
+  const busy = () => new MemoryRequestError(409, 'running', 'A dream is already running for this target.');
+  async function launch(gui, kind, [command, ...args]) {
+    // Reserve before the first await: two simultaneous clicks must not truncate each other's logs.
+    if (running.has(gui)) throw busy();
+    running.set(gui, kind);
+    try {
+      await mkdir(gui, { recursive: true });
+      if (alive((await readJson(path.join(gui, 'running.json')))?.pid)) throw busy();
+      const out = openSync(path.join(gui, 'last.out.json'), 'w', 0o600);
+      let err, child;
+      try {
+        err = openSync(path.join(gui, 'last.log'), 'w', 0o600);
+        // Detached into its own group: closing the app must not end a dream mid-edit.
+        child = spawn(command, args, { cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true });
+        await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      } finally {
+        closeSync(out);
+        if (err !== undefined) closeSync(err);
+      }
+      child.unref();
+      const startedAt = new Date().toISOString();
+      await atomicWrite(path.join(gui, 'running.json'), `${JSON.stringify({ pid: child.pid, startedAt, kind }, null, 2)}\n`);
+      return startedAt;
+    } finally { running.delete(gui); }
+  }
+
   async function startDream({ store }) {
     const paths = storePaths(assertStore(store));
-    if (running.has(store) || (await runningState(store))) throw new MemoryRequestError(409, 'running', `A dream is already running for ${store}.`);
-    await mkdir(paths.gui, { recursive: true });
-    const out = openSync(path.join(paths.gui, 'last.out.json'), 'w');
-    const err = openSync(path.join(paths.gui, 'last.log'), 'w');
-    let child;
-    try {
-      // Detached into its own group: closing the app must not end a dream mid-edit.
-      child = spawn(rubato[0], [...rubato.slice(1), 'dream', store, '--json'], {
-        cwd: home, env: childEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true,
-      });
-    } finally {
-      closeSync(out);
-      closeSync(err);
-    }
-    const startedAt = new Date().toISOString();
-    await atomicWrite(path.join(paths.gui, 'running.json'), `${JSON.stringify({ pid: child.pid, startedAt }, null, 2)}\n`);
-    running.set(store, child);
-    child.once('exit', () => running.delete(store));
-    child.once('error', () => running.delete(store));
-    child.unref();
+    if (await runningState(store)) throw busy();
+    const startedAt = await launch(paths.gui, 'project', [...rubato, 'dream', store, '--json']);
     return { store, startedAt };
   }
 
@@ -522,14 +539,19 @@ export function createMemoryService(options = {}) {
   async function setConfig(input) {
     const edits = [];
     let savedApiKey;
-    if (input.models !== undefined) {
-      const models = ladderInput(input.models);
+    if (input.models !== undefined || input.selfImprovementEnabled !== undefined) {
       // Read the selected user layer rather than hiding an edit behind a profile override.
       let document;
       try { document = readUserDreamConfig(env); }
       catch { throw new MemoryRequestError(409, 'config-parse', 'Rubato configuration is invalid or unreadable. Fix it before saving here.'); }
-      const keys = dreamModelsPath(document.layers);
-      edits.push([keys, models], [[...keys.slice(0, -1), DREAM_MODELS_VERSION_KEY], DEFAULTS_VERSION]);
+      if (input.models !== undefined) {
+        const keys = dreamModelsPath(document.layers);
+        edits.push([keys, ladderInput(input.models)], [[...keys.slice(0, -1), DREAM_MODELS_VERSION_KEY], DEFAULTS_VERSION]);
+      }
+      if (input.selfImprovementEnabled !== undefined) {
+        if (typeof input.selfImprovementEnabled !== 'boolean') throw bad('selfImprovementEnabled must be true or false.');
+        edits.push([selfImprovementSetting(document.layers, env).path, input.selfImprovementEnabled]);
+      }
     }
     if (input.skillTriageModels === null) edits.push([['memory', 'dream', 'skill_triage_models'], undefined]);
     else if (input.skillTriageModels !== undefined) edits.push([['memory', 'dream', 'skill_triage_models'], ladderInput(input.skillTriageModels, 'Skill finder')]);
@@ -1203,18 +1225,30 @@ export function createMemoryService(options = {}) {
       throw error;
     }
   };
-  const skillProposals = createSkillProposalsService({
+  const proposalOptions = {
     memoryRoot,
     home,
     repoRoot: options.skillProposals?.repoRoot ?? repoRoot,
     env,
+    allowBundledProposals: options.skillProposals?.allowBundledProposals,
+  };
+  const skillProposals = createSkillProposalsService({
+    ...proposalOptions,
     platform: options.skillProposals?.platform ?? process.platform,
     agentsSkillsDir: options.skillProposals?.agentsSkillsDir,
-    allowBundledProposals: options.skillProposals?.allowBundledProposals,
     syncAgySkills: options.skillProposals?.syncAgySkills,
   });
+  const proposalActions = createProposalActions({ ...proposalOptions, lead: options.skillProposals?.lead });
   const viaSkills = (work) => async (input) => {
-    try { return await work(input); }
+    try {
+      const result = await work(input);
+      if (result.proposal?.publication?.chatDeliveryId) {
+        // A committed decision is authoritative. The durable delivery pass
+        // reconciles the card if its room was temporarily unavailable.
+        try { syncProposalDecision(result.proposal, env); } catch { /* retry on the next tick */ }
+      }
+      return result;
+    }
     catch (error) {
       if (error instanceof SkillProposalError) throw new MemoryRequestError(error.status, error.code, error.message, error.extra);
       throw error;
@@ -1299,7 +1333,7 @@ export function createMemoryService(options = {}) {
   async function deleteStore({ store, confirm }) {
     const paths = storePaths(assertStore(store));
     if (confirm !== store) throw bad('Type the store name to confirm.');
-    if (running.has(store) || (await runningState(store))) throw new MemoryRequestError(409, 'running', `A dream is running for ${store}. Try again when it ends.`);
+    if (running.has(paths.gui) || (await runningState(store))) throw new MemoryRequestError(409, 'running', `A dream is running for ${store}. Try again when it ends.`);
     const backups = path.join(home, '.rubato', 'backups');
     await mkdir(backups, { recursive: true });
     const archive = path.join(backups, `${store}-${new Date().toISOString().replace(/[:.]/g, '-')}.tgz`);
@@ -1332,12 +1366,19 @@ export function createMemoryService(options = {}) {
   const pageEdit = (input, remove) => ({
     op: 'page-edit', path: input.path, content: input.content, message: input.message, revision: input.revision, remove,
   });
+  const me = createMeActions({ companionMemory, client, remote, run, rubato, home });
+  const dreams = createDreamCenter({ env, cacheDir, userPaths: storePaths(USER_STORE), readJson, alive, launch, guiState,
+    userRunning: () => runningState(USER_STORE), remote, client, bad, busy, rubato });
   const workMemory = workMemoryActions({
     root: memoryRoot, home, env,
     async dispatch(store, operation, grant) {
       const { op, input = {} } = operation;
       const ownAsk = async id => typeof id === 'string' && RUN_ID.test(id)
         && (await readJson(path.join(userRuntime, 'asks', id, 'request.json')))?.source === grant.id;
+      if (op === 'user-dream-status') {
+        const { enabled, running, lastAt, lastStatus, error } = await dreams.localUser();
+        return { enabled, running, lastAt, lastStatus, error: error ? 'Check this dream on the memory host.' : null };
+      }
       if (op === 'user-view') {
         const view = await userView();
         const asks = [];
@@ -1354,6 +1395,7 @@ export function createMemoryService(options = {}) {
           ...topic, items: topic.items.map(item => ({ ...item, rule: null })),
         })) };
       }
+      if (op === 'user-promote') return me.promote(operation, true);
       if (op === 'user-ask') return userAsk(input, grant.id);
       if (op === 'user-reforget' && await ownAsk(input.id)) return userReforget(input);
       if (op === 'page-search' && typeof operation.query === 'string' && operation.query.trim() && operation.query.length <= 200)
@@ -1409,9 +1451,10 @@ export function createMemoryService(options = {}) {
   }
 
   const WRITE_ACTIONS = new Set([
-    'save-file', 'delete-file', 'delete-store', 'dream', 'config', 'self-save',
+    'save-file', 'delete-file', 'delete-store', 'dream', 'dream-now', 'config', 'self-save',
+    'me-edit', 'me-share',
     'user-rule', 'user-ask', 'user-reforget', 'companion-sent',
-    'skill-proposal-approve', 'skill-proposal-reject',
+    'skill-proposal-approve', 'skill-proposal-reject', 'skill-proposal-dispatch', 'skill-proposal-mark-fixed',
   ]);
   const actions = {
     ...workMemory,
@@ -1426,11 +1469,16 @@ export function createMemoryService(options = {}) {
     recent: (input) => recentDreams(input),
     run: (input) => runDetail(input),
     dream: (input) => startDream(input),
+    'dream-center': dreams.center,
+    'dream-now': dreams.now,
     config: (input) => setConfig(input),
     'search-config': () => searchConfig(),
     'title-models': () => titleModels(),
     self: () => readSelf(),
     'self-save': (input) => saveSelf(input),
+    'me-pages': viaCompanion(me.pages),
+    'me-edit': viaCompanion(me.edit),
+    'me-share': viaCompanion(me.share),
     'user-view': () => userView(),
     'user-rule': (input) => userRule(input),
     'user-ask': (input) => userAsk(input),
@@ -1453,8 +1501,11 @@ export function createMemoryService(options = {}) {
     'skill-proposals': viaSkills((input) => skillProposals.list(input)),
     'skill-proposals-summary': viaSkills(() => skillProposals.summary()),
     'skill-proposal-diff': viaSkills((input) => skillProposals.diff(input)),
+    'skill-proposal-show': viaSkills((input) => skillProposals.diff(input)),
     'skill-proposal-approve': viaSkills((input) => skillProposals.approve(input)),
     'skill-proposal-reject': viaSkills((input) => skillProposals.reject(input)),
+    'skill-proposal-dispatch': viaSkills((input) => proposalActions.dispatch(input)),
+    'skill-proposal-mark-fixed': viaSkills((input) => proposalActions.markFixed(input)),
   };
   return {
     actions: Object.keys(actions),

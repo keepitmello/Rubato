@@ -1,5 +1,7 @@
 import {
-  normalizeContent,
+  draftProblems,
+  isPendingProposal,
+  SAFE_SKILL_NAME,
   type InstalledSkillInfo,
   type RejectedFingerprintEntry,
   type SkillEvidence,
@@ -9,10 +11,7 @@ import {
   type SkillTargetScope,
 } from "./skill-store"
 
-export const MAX_SKILL_DRAFT_CHARS = 12_000
-const SAFE_SKILL_NAME = /^[a-z0-9][a-z0-9-]{1,62}$/
-
-const SAFETY_RULE_RE = /\b(never|must not|do not|don't|forbidden|prohibit|approval|confirm before|read[- ]only|without permission|no auto)\b|(절대|금지|승인\s*없이|무단|덮어쓰기\s*금지|삭제\s*금지|허락\s*없이|확인\s*후)/i
+export { MAX_SKILL_DRAFT_CHARS } from "./skill-store"
 
 export interface SkillGateInput {
   readonly proposal: {
@@ -41,53 +40,6 @@ export interface SkillGateResult {
   readonly reasons: readonly string[]
 }
 
-function parseFrontmatter(content: string): { name?: string; description?: string } | undefined {
-  const text = normalizeContent(content)
-  if (!text.startsWith("---\n")) return undefined
-  const end = text.indexOf("\n---", 4)
-  if (end < 0) return undefined
-  const fields: { name?: string; description?: string } = {}
-  for (const line of text.slice(4, end).split("\n")) {
-    const m = /^(name|description):\s*(.+)$/.exec(line)
-    if (!m) continue
-    const val = m[2]!.trim().replace(/^["']|["']$/g, "").trim()
-    if (m[1] === "name") fields.name = val
-    if (m[1] === "description") fields.description = val
-  }
-  return fields
-}
-
-function extractSafetyLines(content: string): string[] {
-  return normalizeContent(content)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.length >= 12 && SAFETY_RULE_RE.test(l))
-}
-
-function lineTokens(line: string): Set<string> {
-  return new Set(
-    line
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s-]/gu, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 2),
-  )
-}
-
-function safetyRuleRetained(beforeLine: string, afterLines: readonly string[]): boolean {
-  const beforeTokens = lineTokens(beforeLine)
-  if (beforeTokens.size === 0) return true
-  for (const after of afterLines) {
-    const afterTokens = lineTokens(after)
-    let overlap = 0
-    for (const token of beforeTokens) {
-      if (afterTokens.has(token)) overlap += 1
-    }
-    if (overlap / beforeTokens.size >= 0.45) return true
-  }
-  return false
-}
-
 export function hasValidEvidence(evidence: readonly SkillEvidence[]): { ok: boolean; reason?: string } {
   if (evidence.length === 0) return { ok: false, reason: "missing verification evidence" }
   const hasVerifier = evidence.some((e) =>
@@ -109,7 +61,7 @@ export function hasValidEvidence(evidence: readonly SkillEvidence[]): { ok: bool
 }
 
 /**
- * Landing gate for skill proposals before staging into `pending`:
+ * Landing gate for skill proposals before staging a private draft:
  * - Blocks delete actions and unsafe skill names.
  * - Requires verified evidence (verifier PASS or >= 2 distinct confirmed sessions).
  * - Enforces author-only boundary for Rubato bundled skills.
@@ -148,9 +100,6 @@ export function evaluateSkillProposalGate(input: SkillGateInput): SkillGateResul
   if (proposal.kind === "skill" && touchesBundled && !input.isAuthor) {
     reasons.push(`bundled skill '${proposal.skillName}' can only be proposed in Rubato author environments`)
   }
-  if (proposal.kind === "skill" && proposal.targetScope === "bundled-source" && !input.isAuthor) {
-    reasons.push("targetScope 'bundled-source' requires Rubato author environment")
-  }
 
   if (proposal.title.trim().length < 3) reasons.push("title is required")
   if (proposal.summary.trim().length < 8) reasons.push("summary is required")
@@ -161,39 +110,12 @@ export function evaluateSkillProposalGate(input: SkillGateInput): SkillGateResul
     reasons.push("preservedGuarantees is required by harness-engineering standard")
   }
 
-  const draft = normalizeContent(proposal.draftContent).trim()
-  if (draft.length === 0) {
-    reasons.push("draftContent is empty")
-  } else if (draft.length > MAX_SKILL_DRAFT_CHARS) {
-    reasons.push(`draftContent exceeds ${MAX_SKILL_DRAFT_CHARS} char cap`)
-  }
+  reasons.push(...draftProblems({
+    ...proposal,
+    existingContent: proposal.action === "update" ? input.existingContent : undefined,
+  }))
 
-  if (proposal.kind === "skill" && draft.length > 0) {
-    const fm = parseFrontmatter(draft)
-    if (!fm?.name || !fm.description) {
-      reasons.push("skill draft must include YAML frontmatter with name and description")
-    } else if (fm.name !== proposal.skillName) {
-      reasons.push(`frontmatter name '${fm.name}' does not match skillName '${proposal.skillName}'`)
-    }
-  }
-
-  if (proposal.kind === "skill" && proposal.action === "update" && input.existingContent) {
-    const before = normalizeContent(input.existingContent).trim()
-    if (before === draft) {
-      reasons.push("draftContent is identical to existing SKILL.md")
-    }
-    const beforeSafety = extractSafetyLines(before)
-    const afterSafety = extractSafetyLines(draft)
-    const dropped = beforeSafety.filter((line) => !safetyRuleRetained(line, afterSafety))
-    if (dropped.length > 0) {
-      reasons.push(`existing permission/safety rule appears removed: "${dropped[0]!.slice(0, 100)}"`)
-    }
-    if (before.length >= 400 && draft.length < before.length * 0.5) {
-      reasons.push("update shrinks existing SKILL.md by more than 50%; refusing drastic unverified truncation")
-    }
-  }
-
-  if (input.existingPending.some((p) => p.status === "pending" && p.fingerprint === proposal.fingerprint)) {
+  if (input.existingPending.some((p) => isPendingProposal(p) && p.fingerprint === proposal.fingerprint)) {
     reasons.push("an identical pending proposal already exists")
   }
   if (input.rejectedFingerprints.some((r) => r.fingerprint === proposal.fingerprint)) {

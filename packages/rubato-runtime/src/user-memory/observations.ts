@@ -255,7 +255,8 @@ export async function collectPending(memoryRoot: string, store: UserStore, now: 
   const observations: Observation[] = []
   const runs: string[] = []
   const legacyClaims = new Set<string>()
-  for (const project of projectStores(memoryRoot)) {
+  const projects = new Set(projectStores(memoryRoot))
+  for (const project of projects) {
     const runsDir = join(buildIdentityPaths(memoryRoot, project).runtime, "dream", "runs")
     const records: { runId: string; startedAt: string; status?: string; review?: string }[] = []
     for (const runId of safeList(runsDir)) {
@@ -292,9 +293,19 @@ export async function collectPending(memoryRoot: string, store: UserStore, now: 
     const key = `inbox:${name}`
     if (consumed[key] !== undefined) continue
     const list = await readJsonFile<Observation[]>(join(store.paths.runtime, INBOX_DIR, name))
-    if (Array.isArray(list)) {
-      observations.push(...list.filter((entry) => typeof entry?.claim === "string")
-        .filter((entry) => entry.seenAt === undefined || now - Date.parse(entry.seenAt) <= RETENTION_MS))
+    // Host receipts are validated by the sharing authority. Local companion
+    // inboxes are spelling proofs only, including old files carrying quotes.
+    const sharedReceipt = /^shared-[0-9a-f]{64}\.json$/.test(name)
+    if (Array.isArray(list)) for (const entry of list) {
+      if (typeof entry?.claim !== "string" || (entry.seenAt !== undefined && !(now - Date.parse(entry.seenAt) <= RETENTION_MS))) continue
+      // Older project deliveries may arrive out of order. Keep their dated
+      // evidence only for an actual project, never an unknown private source.
+      const projectDelivery = entry.at && entry.project && projects.has(entry.project) && !name.startsWith(`${entry.project}-`)
+      if (sharedReceipt || projectDelivery) observations.push(entry)
+      else if (entry.typed === true && typeof entry.term === "string" && cleanTerm(entry.term) === entry.term) {
+        observations.push({ kind: "session", project: "companion", term: entry.term, typed: true,
+          claim: `The user says "${entry.term}"`, seenAt: entry.seenAt })
+      }
     }
     runs.push(key)
   }

@@ -16,20 +16,19 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, closeSync, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
-  realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+  renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cp, rm } from 'node:fs/promises';
 import { defaultDreamModels } from '../providers.mjs';
 import { isAgyModelId, runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs';
 import { resolveStandaloneNodeForChild } from '../../rubato-pi/src/select-node.mjs';
-import { StringDecoder } from 'node:string_decoder';
+import { activeBranch, conversationBranch, entryTime, humanText, journalHeader, journalRoots, journals, scheduledSessionIds } from './journal.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SESSION_MESSAGE_TYPE as SESSION_MESSAGE, SYSTEM_ANCHOR } from '../../pi-runtime/features/session-link/message.mjs';
-import { originOf, sourceText } from '../../rubato-pi/src/context-notes/continuity.mjs';
+import { SESSION_MESSAGE_TYPE as SESSION_MESSAGE } from '../../pi-runtime/features/session-link/message.mjs';
+import { originOf } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { NOTE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { companionDefaultsDir } from '../../rubato-pi/src/system-prompt.mjs';
-import { isRestartContinuation } from '../answer-check.mjs';
-import { COMPANION_ENTRY, memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
+import { memoryPiecePath, readPieces, readProfile, readState, renderProfile } from '../companion.mjs';
 import { field, frontmatter } from '../canonicals.mjs';
 import { usesGardener, usesProductTexts } from '../registry.mjs';
 import { continuityTurns, freshManual, gardenerPlan, recordHash, retainedGarden, timelines, writeChunks } from './gardener.mjs';
@@ -393,60 +392,11 @@ function agentDirOf(env) {
   return pinned && pinned.trim() ? pinned : path.join(accountHome(env), '.rubato-pi', 'agent');
 }
 
-const real = (file) => { try { return realpathSync(file); } catch { return path.resolve(file); } };
-
-/** Whether a session file carries the companion marker; it is written right after the header. */
-function isSegno(file, id = 'segno') {
-  const fd = openSync(file, 'r');
-  try {
-    const buffer = Buffer.alloc(64 * 1024);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return buffer.subarray(0, read).toString('utf8').split('\n').slice(1, 40).some((line) => {
-      try {
-        const entry = JSON.parse(line);
-        return entry?.type === 'custom' && entry.customType === COMPANION_ENTRY && (entry.data?.id ?? 'segno') === id;
-      } catch { return false; }
-    });
-  } finally { closeSync(fd); }
-}
-
-function firstLine(file) {
-  const fd = openSync(file, 'r');
-  try {
-    const buffer = Buffer.alloc(8192);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    return buffer.subarray(0, read).toString('utf8').split('\n', 1)[0];
-  } finally { closeSync(fd); }
-}
-
-/**
- * Segno's session files: the conversations the engine keeps in Segno's home that are Segno itself
- * (marked as the companion when created, companion.mjs COMPANION_ENTRY), flat or in a per-folder
- * directory. Another conversation opened in the same folder (a helper, a lead started there) is not
- * Segno and is not read: its words would be heard as Segno's. The dream's own session lives under
- * dream/runs, outside the engine's sessions, so a dream never reads itself.
- */
 export function segnoSessionFiles(env = process.env) {
-  const root = path.join(agentDirOf(env), 'sessions');
-  const home = real(segnoPaths(env).home);
-  const files = [];
-  const consider = (file) => {
-    try {
-      const header = JSON.parse(firstLine(file));
-      if (header?.type === 'session' && typeof header.cwd === 'string' && real(header.cwd) === home
-        && isSegno(file, env.RUBATO_COMPANION_ID || 'segno')) files.push(file);
-    } catch { /* not a session file */ }
-  };
-  let entries;
-  try { entries = readdirSync(root, { withFileTypes: true }); } catch { return files; }
-  for (const entry of entries) {
-    const full = path.join(root, entry.name);
-    if (entry.isFile() && entry.name.endsWith('.jsonl')) consider(full);
-    else if (entry.isDirectory()) {
-      for (const nested of readdirSync(full)) if (nested.endsWith('.jsonl')) consider(path.join(full, nested));
-    }
-  }
-  return files.sort();
+  const profile = { home: segnoPaths(env).home, id: env.RUBATO_COMPANION_ID || 'segno' };
+  const scheduled = scheduledSessionIds(env);
+  return [...journals(journalRoots(agentDirOf(env)), { profile, skipSession: id => scheduled.has(id) })]
+    .map(row => row.path).sort();
 }
 
 /**
@@ -485,77 +435,14 @@ const textOf = (content) => typeof content === 'string' ? content.trim()
   : Array.isArray(content) ? content.filter((block) => block?.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text.trim()).filter(Boolean).join('\n\n') : '';
 
-/**
- * What was said in Segno's conversation after `sinceMs`, oldest first, as the dream reads it: the
- * user's words (app or messenger), Segno's own words, what other conversations and people sent, and a
- * one-line mark where Rubato's clock woke it. Tool calls, tool output and thinking are left out. The
- * files are only read. Returns the text, how many lines of talk it holds, and the newest moment it
- * covers; when the budget runs out the rest waits for the next dream.
- */
-/** Streams a JSONL file line-by-line in fixed chunks so huge session logs do not OOM the worker heap. */
-function forEachJsonlLine(file, visit, chunkBytes = 512 * 1024) {
-  const fd = openSync(file, 'r');
-  const buf = Buffer.allocUnsafe(chunkBytes);
-  const decoder = new StringDecoder('utf8');
-  let carry = '';
-  try {
-    for (;;) {
-      const n = readSync(fd, buf, 0, chunkBytes, null);
-      if (n <= 0) break;
-      carry += decoder.write(buf.subarray(0, n));
-      let start = 0;
-      for (;;) {
-        const nl = carry.indexOf('\n', start);
-        if (nl === -1) break;
-        const line = carry.slice(start, nl);
-        if (line.trim()) visit(line);
-        start = nl + 1;
-      }
-      carry = start > 0 ? carry.slice(start) : carry;
-    }
-    carry += decoder.end();
-    if (carry.trim()) visit(carry);
-  } finally { closeSync(fd); }
-}
-
-// Walk from the last journal entry, not the last *message*. Keep links even across old,
-// filtered or custom entries, but never retain the full journal (often 250MB+).
-function activeBranch(file, project) {
-  const nodes = new Map();
-  const linear = [];
-  let leaf;
-  forEachJsonlLine(file, line => {
-    let entry;
-    try { entry = JSON.parse(line); } catch { return; }
-    if (!entry || entry.type === 'session') return;
-    const value = project(entry);
-    if (typeof entry.id === 'string') {
-      nodes.set(entry.id, { parentId: entry.parentId, value });
-      if (entry.parentId !== undefined) leaf = entry.id;
-    }
-    if (leaf === undefined && value) linear.push(value);
-  });
-  if (leaf === undefined) return linear; // Legacy journals without parent links.
-  const branch = [];
-  while (nodes.has(leaf)) {
-    const { parentId, value } = nodes.get(leaf);
-    nodes.delete(leaf); // A corrupt cycle must not hang the export.
-    if (value) branch.push(value);
-    leaf = parentId;
-  }
-  return branch.reverse();
-}
-
 /** Keeps only the fields `describe()` reads so retained candidates stay tiny even on 250MB+ journals. */
 function slimTranscriptEntry(entry) {
   if (entry?.type === 'message') {
     const role = entry.message?.role;
     if (role === 'user') {
-      const { rubatoOrigin, rubatoAppText } = entry.message;
-      const legacy = rubatoOrigin === undefined && rubatoAppText === undefined;
-      if ((!legacy && originOf(entry, { companion: true }) !== 'human') || isRestartContinuation(entry.message)) return;
-      const text = sourceText(entry).trim();
-      if (!text || text === SYSTEM_ANCHOR) return;
+      const { rubatoAppText } = entry.message;
+      const text = humanText(entry);
+      if (!text) return;
       // Direct clients explicitly mark a person but have no original app input to verify.
       return { type: 'message', message: { role, content: text, direct: rubatoAppText === null } };
     }
@@ -578,26 +465,51 @@ function slimTranscriptEntry(entry) {
   return undefined;
 }
 
+/**
+ * What was said in Segno's conversation after `sinceMs`, oldest first, as the dream reads it: the
+ * user's words (app or messenger), Segno's own words, what other conversations and people sent, and a
+ * one-line mark where Rubato's clock woke it. Tool calls, tool output and thinking are left out. The
+ * files are only read. Returns the text, how many lines of talk it holds, and the newest moment it
+ * covers; when the budget runs out the rest waits for the next dream.
+ */
 export function exportTranscript(files, sinceMs, { budgetChars = TRANSCRIPT_BUDGET_CHARS, garden = false, untilMs = Infinity } = {}) {
   const items = [];
   for (const file of files) {
     // How each tool call ended (its toolResult), so a reply that failed is not heard as said.
     let sequence = 0;
-    const branch = activeBranch(file, entry => {
+    const branch = conversationBranch(file, entry => {
       sequence++;
       const message = entry?.message;
       if (entry?.type === 'message' && message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
-        return { toolCallId: message.toolCallId, isError: message.isError === true };
+        return { toolCallId: message.toolCallId, at: entryTime(entry), isError: message.isError === true };
       }
-      const at = typeof message?.timestamp === 'number' ? message.timestamp : Date.parse(entry?.timestamp ?? '');
-      if (!Number.isFinite(at) || at <= sinceMs || at > untilMs) return;
+      const at = entryTime(entry);
+      if (!Number.isFinite(at) || at > untilMs) return;
+      // A reply may have been attempted before the cursor and delivered after it. Keep only
+      // delivery calls from that older history, never assistant narration or large tool output.
+      const delivery = garden && message?.role === 'assistant';
+      if (at <= sinceMs && !delivery) return;
       const slim = slimTranscriptEntry(entry);
+      if (delivery) {
+        if (!Array.isArray(slim?.message.content)) return;
+        slim.message.content = slim.message.content.filter(block => block.type === 'toolCall');
+        if (!slim.message.content.length) return;
+      }
       if (slim) return { at, entry: slim, origin: `${path.basename(file)}#${entry.id ?? sequence}` };
-    });
+    }, { companion: true });
     const outcomes = new Map();
     for (const row of branch) if (row.toolCallId !== undefined) outcomes.set(row.toolCallId, row);
     for (const { at, entry, origin } of branch) {
       if (!entry) continue;
+      if (garden && entry.message?.role === 'assistant') {
+        for (const call of entry.message.content) {
+          const delivered = Math.max(at, outcomes.get(call.id)?.at ?? at);
+          if (delivered <= sinceMs || delivered > untilMs) continue;
+          const item = describe({ type: 'message', message: { role: 'assistant', content: [call] } }, outcomes, true);
+          if (item) items.push({ at: delivered, origin, ...item });
+        }
+        continue;
+      }
       const item = describe(entry, outcomes, garden);
       if (item && (!garden || item.text)) items.push({ at, origin, ...item });
     }
@@ -686,7 +598,9 @@ export function forwardDictationTerms(file, { env = process.env, runId, at = new
     if (!term || term.length > 60 || /[<>]/.test(term) || found.some((entry) => entry.term === term)) continue;
     const quote = typeof value.quote === 'string' && value.quote.trim() ? value.quote.trim() : undefined;
     if (!quote?.includes(term) || !typedTurns.some(turn => turn.includes(quote))) continue;
-    found.push({ claim: `The user says "${term}"`, term, typed: true, quote, project: companion, runId, seenAt, kind: 'session' });
+    // The quote proves spelling here. It can also contain a private work
+    // instruction, so it never becomes input to the shared curator.
+    found.push({ claim: `The user says "${term}"`, term, typed: true, project: companion, runId, seenAt, kind: 'session' });
     if (found.length >= 30) break;
   }
   if (!found.length) return 0;
@@ -1524,7 +1438,7 @@ function hasDatedItems(home, env = process.env) {
  */
 export function exportWorkNotes(env, target, files = segnoSessionFiles(env)) {
   const { sessionId } = readState(env);
-  const file = files.find((candidate) => { try { return JSON.parse(firstLine(candidate))?.id === sessionId; } catch { return false; } });
+  const file = files.find((candidate) => { try { return journalHeader(candidate, { notesOnly: true })?.id === sessionId; } catch { return false; } });
   if (!file) return undefined;
   const branch = activeBranch(file, entry => {
     if (entry.type === 'custom' && entry.customType === NOTE_ENTRY) return { name: entry.data?.path, text: entry.data?.text };

@@ -168,6 +168,7 @@ export function createCompanionMemory(options) {
       id: found.id,
       title: found.title,
       home: paths.home,
+      layout,
       memory: paths.memory,
       diary: paths.diary,
       status: paths.status,

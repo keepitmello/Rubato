@@ -114,6 +114,15 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
           return sessionLink.channel(args);
         },
       } : {};
+      // Only invoke workers that already own their home. Registry reconciliation
+      // handles disable/remove/replacement. No private record crosses the worker
+      // boundary and a long run cannot delay the next tick for other profiles.
+      host.dreamHomes = () => residents.status().filter(item => item.status === 'running' &&
+        (item.name === 'companion-dream' || item.name.startsWith('companion-dream:'))).map(item => item.name);
+      host.checkDreamHome = (name) => {
+        if (!host.dreamHomes().includes(name)) return;
+        return residents.call(name, 'check');
+      };
       const services = Array.isArray(resident) ? resident : residentServices();
       residents = startResidentServices({ services,
         context: { agentDir, socketPath, serverId: service.serverId }, host, onError, log, timings: residentTimings });

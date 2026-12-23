@@ -1,7 +1,11 @@
+import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { AlertTriangleIcon, CheckIcon, ChevronDownIcon, ShieldCheckIcon, SparklesIcon, WrenchIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { cn, randomUUID } from "../../lib/utils";
+import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
+import { rubatoCompanion, useRubatoCompanion } from "../../state/rubatoCompanion";
 import {
   MemoryRequestError,
   notifySkillProposalsChanged,
@@ -11,528 +15,497 @@ import {
   type SkillProposalDiffLine,
   type SkillProposalSummary,
 } from "../../state/rubatoMemory";
-import { cn } from "../../lib/utils";
+import { useCompanionSender } from "../../state/rubatoSegnoMemory";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { ago, MemoryCard, MemoryRow, Muted, reportError } from "./RubatoMemoryParts";
+import { ago, MemorySection } from "./RubatoMemoryParts";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 
-const DISMISSED_KEY = "rubato.skillProposals.noticeDismissed";
-
-/** Shared lightweight hook used by the sidebar badge and the non-blocking app notice. */
-export function useSkillProposalSummary(environmentId: EnvironmentId | null): SkillProposalSummary | null {
-  const [summary, setSummary] = useState<SkillProposalSummary | null>(null);
-
-  const load = useCallback(() => {
-    if (environmentId === null) {
-      setSummary(null);
-      return;
-    }
-    let cancelled = false;
-    rubatoMemory.skillProposalsSummary(environmentId).then(
-      (res) => { if (!cancelled) setSummary(res); },
-      () => {},
-    );
-    return () => { cancelled = true; };
-  }, [environmentId]);
-
-  useEffect(() => load(), [load]);
-
+// Segno can publish or resolve an item while this window stays in the foreground.
+function useProposals<T>(environmentId: EnvironmentId | null, load: (id: EnvironmentId) => Promise<T>) {
+  const [snapshot, setSnapshot] = useState<{ id: EnvironmentId; value?: T; failed: boolean }>();
   useEffect(() => {
-    if (environmentId === null) return;
-    const onFocus = () => { void load(); };
-    window.addEventListener("focus", onFocus);
-    const unsub = subscribeSkillProposalsChanged(() => { void load(); });
+    if (!environmentId) return;
+    let generation = 0;
+    const refresh = () => {
+      const request = ++generation;
+      void load(environmentId).then(
+        (value) => {
+          if (generation === request) setSnapshot({ id: environmentId, value, failed: false });
+        },
+        () => {
+          if (generation === request) setSnapshot({ id: environmentId, failed: true });
+        },
+      );
+    };
+    refresh();
+    const unsubscribe = subscribeSkillProposalsChanged(refresh);
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      unsub();
+      generation++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      unsubscribe();
     };
   }, [environmentId, load]);
-
-  return summary;
+  return snapshot?.id === environmentId ? snapshot : undefined;
 }
 
-function evidenceBadgeLabel(proposal: SkillProposal): string {
-  const hasVerifier = proposal.evidence.some((e) => e.kind === "verifier_pass" || e.kind === "intent_verified");
-  if (hasVerifier) return "Verified PASS";
-  const count = new Set(proposal.evidence.map((e) => e.sessionId)).size;
-  return `Repeated (${Math.max(2, count)} sessions)`;
+export function useSkillProposalSummary(environmentId: EnvironmentId | null): SkillProposalSummary | null {
+  return useProposals(environmentId, rubatoMemory.skillProposalsSummary)?.value ?? null;
 }
 
-function kindBadge(proposal: SkillProposal): { label: string; className: string } {
-  if (proposal.kind === "structural") {
-    return { label: "Structural note", className: "text-warning-foreground" };
-  }
-  if (proposal.action === "update") {
-    return { label: "Skill update", className: "text-primary" };
-  }
-  return { label: "New skill", className: "text-success-foreground" };
+function publicationKey(env: EnvironmentId, proposal: SkillProposal) {
+  return JSON.stringify([env, proposal.id, proposal.publication?.revision ?? 0]);
+}
+
+function requestIdFor(key: string) {
+  const name = `rubato.proposal.request.${key}`;
+  const id = randomUUID();
+  try {
+    const saved = window.localStorage.getItem(name);
+    if (saved) return saved;
+    window.localStorage.setItem(name, id);
+  } catch { /* The mounted card still keeps its request id. */ }
+  return id;
 }
 
 function DiffPreview({ lines }: { lines: readonly SkillProposalDiffLine[] }) {
-  if (lines.length === 0) {
-    return (
-      <div className="rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-        No line diff available.
-      </div>
-    );
-  }
+  if (!lines.length) return <p className="text-muted-foreground">{uiText("No changes to compare.")}</p>;
   return (
-    <div className="max-h-72 overflow-auto rounded-md border border-border/70 bg-muted/30 font-mono text-[11.5px] leading-5">
+    <div translate="no" className="max-h-72 overflow-auto rounded-[var(--rb-radius-control)] bg-muted/40 font-mono text-xs leading-5">
       {lines.map((line, index) => (
-        <div
-          key={index}
-          className={cn(
-            "px-3 whitespace-pre-wrap break-words",
-            line.kind === "add" && "bg-success/12 text-success-foreground",
-            line.kind === "remove" && "bg-destructive/12 text-destructive-foreground",
-            line.kind === "hunk" && "bg-muted/60 py-0.5 text-center text-muted-foreground",
-            line.kind === "context" && "text-muted-foreground",
-          )}
-        >
-          {line.kind === "add" ? `+ ${line.text}` : line.kind === "remove" ? `- ${line.text}` : line.kind === "hunk" ? line.text : `  ${line.text}`}
+        <div key={index} className={cn(
+          "px-3 whitespace-pre-wrap [overflow-wrap:anywhere]",
+          line.kind === "add" && "bg-success/12 text-foreground",
+          line.kind === "remove" && "bg-destructive/12 text-foreground",
+          line.kind === "hunk" && "text-center text-muted-foreground",
+        )}>
+          {line.kind === "add" ? "+ " : line.kind === "remove" ? "- " : "  "}{line.text}
         </div>
       ))}
     </div>
   );
 }
 
-export function SkillProposalCard({
-  environmentId,
-  proposal,
-  defaultExpanded = false,
-  onChanged,
-}: {
-  environmentId: EnvironmentId | null;
-  proposal: SkillProposal;
-  defaultExpanded?: boolean;
-  onChanged: () => void;
+function Disclosure({ label, children, open, onOpenChange }: {
+  label: string;
+  children: ReactNode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
-  const [current, setCurrent] = useState<SkillProposal>(proposal);
-  const [needsConflictConfirm, setNeedsConflictConfirm] = useState(proposal.conflict);
-
-  useEffect(() => {
-    setCurrent(proposal);
-    setNeedsConflictConfirm(proposal.conflict);
-  }, [proposal]);
-
-  const badge = kindBadge(current);
-  const isPending = current.status === "pending";
-
-  const approve = async (forceOverwriteOnConflict = false) => {
-    if (environmentId === null || busy !== null) return;
-    setBusy("approve");
-    try {
-      const res = await rubatoMemory.approveSkillProposal(environmentId, current.id, forceOverwriteOnConflict);
-      toastManager.add({
-        type: "success",
-        title: current.kind === "structural" ? "Structural note acknowledged" : `Skill "${current.skillName}" applied`,
-        description: res.appliedPath ? `Saved to ${res.appliedPath}` : undefined,
-      });
-      notifySkillProposalsChanged();
-      onChanged();
-    } catch (cause) {
-      if (cause instanceof MemoryRequestError && cause.code === "conflict") {
-        // Reload the latest diff from disk so the user inspects what changed before re-confirming.
-        try {
-          const refreshed = await rubatoMemory.skillProposalDiff(environmentId, current.id);
-          setCurrent(refreshed);
-          setNeedsConflictConfirm(true);
-          setExpanded(true);
-        } catch {
-          setNeedsConflictConfirm(true);
-        }
-        toastManager.add({
-          type: "warning",
-          title: "Skill file changed since draft",
-          description: "Review the refreshed diff and confirm again to apply.",
-        });
-      } else {
-        reportError("Could not apply skill proposal", cause);
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const reject = async () => {
-    if (environmentId === null || busy !== null) return;
-    setBusy("reject");
-    try {
-      await rubatoMemory.rejectSkillProposal(environmentId, current.id);
-      toastManager.add({
-        type: "info",
-        title: `Dismissed "${current.skillName}"`,
-        description: "Similar proposals will be suppressed in future dreams.",
-      });
-      notifySkillProposalsChanged();
-      onChanged();
-    } catch (cause) {
-      reportError("Could not reject skill proposal", cause);
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
-    <div className="space-y-3 px-4 py-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
-            <span className={cn("inline-flex items-center gap-1", badge.className)}>
-              {current.kind === "structural" ? <WrenchIcon className="size-3" /> : <SparklesIcon className="size-3" />}
-              {badge.label}
-            </span>
-            <span className="text-muted-foreground">·</span>
-            <span className="inline-flex items-center gap-1 text-muted-foreground">
-              <ShieldCheckIcon className="size-3" />
-              {evidenceBadgeLabel(current)}
-            </span>
-            {current.bundled ? (
-              <>
-                <span className="text-muted-foreground">·</span>
-                <span className="text-primary">Bundled skill (Author)</span>
-              </>
-            ) : null}
-            {needsConflictConfirm && isPending ? (
-              <>
-                <span className="text-muted-foreground">·</span>
-                <span className="inline-flex items-center gap-1 text-warning-foreground">
-                  <AlertTriangleIcon className="size-3" />
-                  Changed on disk
-                </span>
-              </>
-            ) : null}
-            <span className="text-muted-foreground">·</span>
-            <span className="text-muted-foreground" translate="no">{current.skillName}</span>
-            <span className="text-muted-foreground">· {ago(current.createdAt)}</span>
-          </div>
-          <div className="text-sm font-medium text-foreground">{current.title}</div>
-          <Muted className="text-xs leading-relaxed">{current.summary}</Muted>
-        </div>
-
-        {isPending ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {needsConflictConfirm ? (
-              <Button
-                size="sm"
-                variant="default"
-                disabled={busy !== null}
-                onClick={() => void approve(true)}
-              >
-                {busy === "approve" ? <Spinner className="size-3.5" /> : <CheckIcon className="size-3.5" />}
-                Apply over latest
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="default"
-                disabled={busy !== null}
-                onClick={() => void approve(false)}
-              >
-                {busy === "approve" ? <Spinner className="size-3.5" /> : <CheckIcon className="size-3.5" />}
-                {current.kind === "structural" ? "Acknowledge" : "Approve"}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy !== null}
-              onClick={() => void reject()}
-            >
-              {busy === "reject" ? <Spinner className="size-3.5" /> : <XIcon className="size-3.5" />}
-              Reject
-            </Button>
-          </div>
-        ) : (
-          <span className="text-xs font-medium text-muted-foreground">
-            {current.status === "approved" ? "Approved" : current.status === "rejected" ? "Rejected" : current.status}
-          </span>
-        )}
-      </div>
-
-      {/* Prompting-lab rationale: behavior change & preserved guarantees */}
-      <div className="grid gap-1.5 rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs">
-        <div>
-          <span className="font-medium text-foreground">Behavior change: </span>
-          <span className="text-muted-foreground">{current.behaviorChange}</span>
-        </div>
-        <div>
-          <span className="font-medium text-foreground">Preserved guarantees: </span>
-          <span className="text-muted-foreground">{current.preservedGuarantees}</span>
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          <span className="font-medium text-foreground">Sources: </span>
-          {current.evidence.slice(0, 3).map((ev, i) => (
-            <span key={i} className="mr-2" translate="no">
-              {ev.teamRunId ? `team ${ev.teamRunId.slice(0, 8)}` : `session ${ev.sessionId.slice(0, 8)}`}
-              {ev.verdict ? ` (${ev.verdict})` : ""}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <Collapsible open={expanded} onOpenChange={setExpanded}>
-        <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
-          <ChevronDownIcon className={cn("size-3.5 transition-transform", expanded && "rotate-180")} />
-          {current.kind === "structural"
-            ? (expanded ? "Hide structural memo" : "View structural memo")
-            : (expanded ? "Hide before / after diff" : "View before / after diff")}
-        </CollapsibleTrigger>
-        <CollapsiblePanel className="pt-2">
-          {current.kind === "structural" ? (
-            <pre className="max-h-72 overflow-auto rounded-md border border-border/70 bg-muted/30 p-3 font-mono text-xs whitespace-pre-wrap text-foreground">
-              {current.draftContent}
-            </pre>
-          ) : (
-            <div className="space-y-1.5">
-              {current.targetPath ? (
-                <div className="text-[11px] text-muted-foreground" translate="no">Target: {current.targetPath}</div>
-              ) : null}
-              <DiffPreview lines={current.diffLines} />
-            </div>
-          )}
-        </CollapsiblePanel>
-      </Collapsible>
-    </div>
+    <Collapsible open={open} onOpenChange={onOpenChange}>
+      <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+        <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />{label}
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="min-w-0 space-y-3 pt-2">
+        {open && children}
+      </CollapsiblePanel>
+    </Collapsible>
   );
 }
 
-/** Section rendered inside the Dream tab of Settings > Memory. */
-export function SkillProposalsSection({ environmentId }: { environmentId: EnvironmentId | null }) {
-  const [proposals, setProposals] = useState<readonly SkillProposal[] | null>(null);
-  const [showHistory, setShowHistory] = useState(false);
-
-  const reload = useCallback(() => {
-    if (environmentId === null) return;
-    rubatoMemory.skillProposals(environmentId, "all").then(
-      (res) => setProposals(res.proposals),
-      () => setProposals([]),
-    );
-  }, [environmentId]);
-
-  useEffect(() => {
-    reload();
-    return subscribeSkillProposalsChanged(reload);
-  }, [reload]);
-
-  if (proposals === null) return null;
-  const pending = proposals.filter((p) => p.status === "pending");
-  const history = proposals.filter((p) => p.status !== "pending").slice(0, 10);
-
-  if (pending.length === 0 && history.length === 0) return null;
-
-  return (
-    <MemoryCard
-      title="Skill proposals"
-      aside={
-        <span>
-          {pending.length > 0 ? `${pending.length} waiting for approval` : "All caught up"}
-        </span>
-      }
-      footer="Drafted from verified work. Nothing changes until you approve."
-    >
-      {pending.length === 0 ? (
-        <MemoryRow>
-          <Muted>No skill proposals waiting for review.</Muted>
-        </MemoryRow>
-      ) : (
-        pending.map((proposal) => (
-          <SkillProposalCard
-            key={proposal.id}
-            environmentId={environmentId}
-            proposal={proposal}
-            onChanged={reload}
-          />
-        ))
-      )}
-      {history.length > 0 ? (
-        <div className="px-4 py-2.5">
-          <Collapsible open={showHistory} onOpenChange={setShowHistory}>
-            <CollapsibleTrigger className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-              <ChevronDownIcon className={cn("size-3.5 transition-transform", showHistory && "rotate-180")} />
-              Recent decisions ({history.length})
-            </CollapsibleTrigger>
-            <CollapsiblePanel className="mt-2 divide-y divide-border/60 rounded-lg border border-border/60">
-              {history.map((proposal) => (
-                <SkillProposalCard
-                  key={proposal.id}
-                  environmentId={environmentId}
-                  proposal={proposal}
-                  onChanged={reload}
-                />
-              ))}
-            </CollapsiblePanel>
-          </Collapsible>
-        </div>
-      ) : null}
-    </MemoryCard>
-  );
-}
-
-/** Compact banner shown at the top of Memory Overview only when pending proposals exist. */
-export function SkillProposalsOverviewBanner({
-  environmentId,
-  onOpenDream,
-}: {
-  environmentId: EnvironmentId | null;
-  onOpenDream: () => void;
-}) {
-  const summary = useSkillProposalSummary(environmentId);
-  if (!summary || summary.pendingCount === 0) return null;
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/6 px-4 py-3">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <SparklesIcon className="size-4 shrink-0 text-primary" />
-        <div className="min-w-0">
-          <div className="text-sm font-medium text-foreground">
-            {summary.pendingCount === 1
-              ? `1 skill proposal waiting for approval`
-              : `${summary.pendingCount} skill proposals waiting for approval`}
-          </div>
-          {summary.newest ? (
-            <div className="truncate text-xs text-muted-foreground">{summary.newest.title}</div>
-          ) : null}
-        </div>
-      </div>
-      <Button size="sm" variant="default" onClick={onOpenDream}>
-        Review diff
-      </Button>
-    </div>
-  );
-}
-
-/**
- * Non-blocking one-time floating notice shown at app entry when new pending skill proposals arrive.
- * Clicking "Review now" opens an inline approval sheet without leaving the current conversation.
- */
-export function RubatoSkillProposalNotice() {
-  const environmentId = useReadyEnvironmentId();
-  const summary = useSkillProposalSummary(environmentId);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [proposals, setProposals] = useState<readonly SkillProposal[]>([]);
-  const [loadingSheet, setLoadingSheet] = useState(false);
-  const [dismissedKey, setDismissedKey] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem(DISMISSED_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-
-  const pendingSignature = summary && summary.pendingCount > 0
-    ? summary.pendingIds.slice().sort().join(",")
-    : "";
-
-  const loadPending = useCallback(() => {
-    if (environmentId === null) return;
-    setLoadingSheet(true);
-    rubatoMemory.skillProposals(environmentId, "pending").then(
-      (res) => setProposals(res.proposals),
-      () => setProposals([]),
-    ).finally(() => setLoadingSheet(false));
-  }, [environmentId]);
-
-  const openSheet = () => {
-    setSheetOpen(true);
-    loadPending();
-  };
-
-  const dismissNotice = () => {
-    if (pendingSignature) {
-      try {
-        window.localStorage.setItem(DISMISSED_KEY, pendingSignature);
-      } catch { /* ignore storage errors */ }
-      setDismissedKey(pendingSignature);
-    }
-  };
-
-  const showFloatingNotice = Boolean(pendingSignature && dismissedKey !== pendingSignature && !sheetOpen);
-
+function ProposalDetails({ proposal: p }: { proposal: SkillProposal }) {
+  const excerpts = p.evidence.map((source) => source.excerpt?.trim()).filter(Boolean);
   return (
     <>
-      {showFloatingNotice && summary ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-4 z-40 w-[min(360px,calc(100vw-2rem))] rounded-xl border border-border bg-popover/95 p-3.5 shadow-lg backdrop-blur-md"
-        >
-          <div className="flex items-start gap-2.5">
-            <SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="text-xs font-semibold text-foreground">
-                {summary.pendingCount === 1
-                  ? "New verified skill proposal"
-                  : `${summary.pendingCount} verified skill proposals`}
-              </div>
-              <p className="line-clamp-2 text-xs text-muted-foreground">
-                {summary.newest?.title ?? "Review before/after diff before anything changes."}
-              </p>
-              <div className="flex items-center gap-1.5 pt-1.5">
-                <Button size="sm" variant="default" onClick={openSheet}>
-                  Review now
-                </Button>
-                <Button size="sm" variant="ghost" onClick={dismissNotice}>
-                  Later
-                </Button>
-              </div>
+      {p.kind === "structural" ? (
+        <div translate="no" className="max-h-80 min-w-0 overflow-auto">
+          <ChatMarkdown text={p.details?.draft || p.draftContent} cwd={undefined} />
+        </div>
+      ) : (
+        <div className="min-w-0 space-y-1.5">
+          {p.targetPath && <p translate="no" className="text-xs text-muted-foreground">{p.targetPath}</p>}
+          <DiffPreview lines={p.diffLines} />
+        </div>
+      )}
+      {[
+        [uiText("What will change"), p.details?.change || p.behaviorChange],
+        [uiText("What stays the same"), p.details?.guarantees || p.preservedGuarantees],
+      ].map(([label, text]) => text && (
+        <div key={label}><h4 className="font-medium">{label}</h4><p translate="no">{text}</p></div>
+      ))}
+      {excerpts.length > 0 && (
+        <div className="space-y-1.5">
+          <h4 className="font-medium">{uiText("Proposal sources")}</h4>
+          {excerpts.map((text, i) => <blockquote translate="no" key={i} className="whitespace-pre-wrap text-muted-foreground">{text}</blockquote>)}
+        </div>
+      )}
+      {p.decision?.reason && <p translate="no">{p.decision.reason}</p>}
+    </>
+  );
+}
+
+const syncFailed = "The skill was applied, but Antigravity couldn’t sync it.";
+type Action = "approve" | "reject" | "fixed" | "dispatch" | "discuss" | "progress";
+const errors: Record<Action, string> = {
+  approve: "Couldn’t confirm the skill was applied. Please try again.",
+  reject: "Couldn’t reject this proposal. Please try again.",
+  fixed: "Couldn’t mark this as fixed. Please try again.",
+  dispatch: "Couldn’t confirm the work started. Try starting it again.",
+  discuss: "Couldn’t send the question to Segno.",
+  progress: "Couldn’t open the conversation. Please try again.",
+};
+
+function ProposalActions({ proposal: p, environmentId, onLater, onNavigate, onConflict }: {
+  proposal: SkillProposal;
+  environmentId: EnvironmentId;
+  onLater: () => void;
+  onNavigate?: (() => void) | undefined;
+  onConflict: () => void;
+}) {
+  const navigate = useNavigate();
+  const sender = useCompanionSender(environmentId, "segno");
+  const [busy, setBusy] = useState<Action | null>(null);
+  const [error, setError] = useState("");
+  const [reason, setReason] = useState("");
+  const [preview, setPreview] = useState<"dispatch" | "reject" | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const request = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const structural = p.kind === "structural";
+  const running = p.state === "in_progress";
+  const { id, revision } = p;
+  const cancel = () => {
+    setPreview(null);
+    setError("");
+    opener.current?.focus();
+  };
+  const run = async (action: Action) => {
+    if (busy) return;
+    setBusy(action);
+    setError("");
+    try {
+      if (action === "progress" || action === "discuss") {
+        let threadId = sender.threadId;
+        if (action === "progress") {
+          threadId = p.action?.sessionId ? (await rubatoCompanion.thread(environmentId, p.action.sessionId)).threadId : null;
+          if (!threadId) {
+            setError("The conversation isn’t ready yet. Try again in a moment.");
+            notifySkillProposalsChanged();
+            return;
+          }
+        } else {
+          // Ask about this public record, not the workspace, draft or private evidence.
+          await sender.send(`${uiText("Can we discuss this proposal before I decide?")} ${id}`);
+        }
+        if (mounted.current && threadId) {
+          await navigate({ to: "/$environmentId/$threadId", params: { environmentId, threadId } });
+          onNavigate?.();
+        }
+        return;
+      }
+      const requestId = () => (request.current ??= p.action?.requestId || requestIdFor(publicationKey(environmentId, p)));
+      let title: string;
+      if (action === "dispatch") {
+        await rubatoMemory.dispatchSkillProposal(environmentId, id, revision, requestId());
+        title = "Work started";
+      } else if (action === "approve") {
+        const { proposal } = await rubatoMemory.approveSkillProposal(environmentId, id, revision, requestId());
+        title = proposal.decision?.agySync === "failed" ? syncFailed : "Skill applied";
+      } else if (action === "fixed") {
+        await rubatoMemory.markSkillProposalFixed(environmentId, id, revision);
+        title = "Marked as fixed";
+      } else {
+        await rubatoMemory.rejectSkillProposal(environmentId, id, revision, reason.trim());
+        title = "Proposal rejected";
+      }
+      toastManager.add({ type: title === syncFailed ? "warning" : "success", title: uiText(title) });
+      setPreview(null);
+      notifySkillProposalsChanged();
+    } catch (cause) {
+      const code = cause instanceof MemoryRequestError ? cause.code : null;
+      if (code === "conflict" && action === "approve") {
+        onConflict();
+      } else if (code === "stale-revision" || code === "already-decided" || code === "not-actionable") {
+        setPreview(null);
+        setError("The proposal changed. Check the latest version before deciding.");
+        notifySkillProposalsChanged();
+      } else {
+        setError(errors[action]);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+  const primary = running ? "progress" : structural ? "dispatch" : "approve";
+  const previewReady = Boolean(p.origin?.workspacePath && p.brief?.action && p.target?.checkSpec);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <Button size="sm" variant={preview ? "outline" : "default"}
+          disabled={!!busy || p.conflict || (preview === "reject" && primary === "approve")}
+          aria-expanded={primary === "dispatch" ? preview === "dispatch" : undefined}
+          onClick={(event) => {
+            if (primary !== "dispatch") return void run(primary);
+            opener.current = event.currentTarget;
+            setError("");
+            setPreview(preview === "dispatch" ? null : "dispatch");
+          }}>
+          {busy === primary && <Spinner className="size-3.5" />}
+          {uiText(running ? "View progress" : structural ? "Assign to an agent" : "Apply skill")}
+        </Button>
+        <div className="flex flex-wrap items-center gap-1">
+          {structural ? (
+            <Button size="sm" variant="ghost" disabled={!!busy || !!preview} onClick={() => void run("fixed")}>{uiText("Already fixed")}</Button>
+          ) : (
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={onLater}>{uiText("Later")}</Button>
+          )}
+          {!running && sender.ready && (
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void run("discuss")}>{uiText("Discuss with Segno")}</Button>
+          )}
+          <Button size="sm" variant="ghost" disabled={!!busy} aria-expanded={preview === "reject"} onClick={(event) => {
+            opener.current = event.currentTarget;
+            setError("");
+            setPreview(preview === "reject" ? null : "reject");
+          }}>{uiText("Reject proposal")}</Button>
+        </div>
+      </div>
+      {preview && (
+        <form className="flex flex-wrap items-center gap-2 rounded-[var(--rb-radius-card)] border-[0.5px] border-[var(--rb-hairline-strong)] bg-card p-3"
+          onSubmit={(event) => { event.preventDefault(); if (preview === "reject" || previewReady) void run(preview); }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!busy) cancel();
+            }
+          }}>
+          {preview === "reject" && running && (
+            <p className="w-full text-muted-foreground">{uiText("Rejecting this proposal won’t stop the agent’s work.")}</p>
+          )}
+          {preview === "dispatch" ? (
+            previewReady ? (
+              <dl className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+                <dt className="text-muted-foreground">{uiText("Work folder")}</dt><dd translate="no">{p.origin.workspacePath}</dd>
+                <dt className="text-muted-foreground">{uiText("Task for the agent")}</dt><dd translate="no">{p.brief.action}</dd>
+                <dt className="text-muted-foreground">{uiText("How to check completion")}</dt><dd translate="no">{p.target.checkSpec}</dd>
+              </dl>
+            ) : <p className="w-full">{uiText("The work details are incomplete. Work can’t start yet.")}</p>
+          ) : (
+            <Input autoFocus className="min-w-0 flex-[1_1_12rem]" maxLength={500} value={reason} disabled={!!busy}
+              placeholder={uiText("Reason for rejecting (optional)")} aria-label={uiText("Reason for rejecting (optional)")}
+              onChange={(event) => setReason(event.target.value)} />
+          )}
+          <Button autoFocus={preview === "dispatch"} type="submit" size="sm" disabled={!!busy || (preview === "dispatch" && !previewReady)}>
+            {uiText(preview === "dispatch" ? "Start as shown" : "Confirm rejection")}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={!!busy} onClick={cancel}>{uiText("Cancel decision")}</Button>
+        </form>
+      )}
+      {error && <p role="alert" className="text-xs text-destructive-foreground">{uiText(error)}</p>}
+    </div>
+  );
+}
+
+function SkillProposalCard({ environmentId, proposal, originName, onLater, onNavigate }: {
+  environmentId: EnvironmentId;
+  proposal: SkillProposal;
+  originName: string;
+  onLater: () => void;
+  onNavigate?: (() => void) | undefined;
+}) {
+  const [expanded, setExpanded] = useState(proposal.conflict);
+  const [comparison, setComparison] = useState<SkillProposal>();
+  const [blocked, setBlocked] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const p = comparison && comparison.revision >= proposal.revision ? comparison : proposal;
+  const pending = p.state === "ready_for_user" || p.state === "in_progress";
+  const structural = p.kind === "structural";
+  const conflict = pending && (blocked || p.conflict);
+  const verdict = p.review?.recommendation?.trim() || p.review?.summary?.trim();
+  const title = p.brief?.action || p.title || p.brief?.problem;
+  const summary = [p.brief?.problem || p.summary, p.brief?.effect].filter((text, i, items) =>
+    text && text !== title && text !== verdict && items.indexOf(text) === i).join(" ");
+  const refreshConflict = async () => {
+    setRefreshing(true);
+    setBlocked(true);
+    setExpanded(true);
+    try {
+      const refreshed = await rubatoMemory.showSkillProposal(environmentId, p.id);
+      setComparison(refreshed);
+      setFailed(false);
+      setBlocked(refreshed.conflict);
+    } catch {
+      setFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  return (
+    <article className="min-w-0 space-y-3 py-4 text-[13px] leading-5 [overflow-wrap:anywhere] text-foreground">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <RubatoStatusTag>{uiText(structural ? "Something to fix" : p.operation === "update" ? "Improve a skill" : "New skill")}</RubatoStatusTag>
+          {originName && <span translate="no">{originName}</span>}
+          <time className="tabular-nums" dateTime={p.createdAt}>{ago(p.createdAt)}</time>
+        </div>
+        <h3 translate="no" className="text-[15px] font-semibold">{title}</h3>
+        {summary && <p translate="no">{summary}</p>}
+      </div>
+      {verdict && (
+        <p className="rounded-[var(--rb-radius-control)] bg-primary/8 px-3 py-2">
+          <span className="font-medium text-primary">{uiText("Segno’s review")} · </span><span translate="no">{verdict}</span>
+        </p>
+      )}
+      {conflict && (
+        <p role="alert" className="text-warning-foreground">
+          {uiText("This skill has changed. Compare the latest version below. It won’t be overwritten.")}
+        </p>
+      )}
+      {pending ? (
+        <ProposalActions key={p.state} proposal={conflict ? { ...p, conflict } : p} environmentId={environmentId}
+          onLater={onLater} onNavigate={onNavigate} onConflict={() => void refreshConflict()} />
+      ) : (
+        <p className="text-xs font-medium text-muted-foreground">
+          {uiText(p.state === "rejected" ? "Proposal rejected" : p.decision?.kind === "fixed" ? "Marked as fixed" : structural ? "Reviewed" : "Skill applied")}
+        </p>
+      )}
+      {p.decision?.agySync === "failed" && <p role="status" className="text-warning-foreground">{uiText(syncFailed)}</p>}
+      <Disclosure open={expanded} onOpenChange={setExpanded} label={uiText(structural ? "View details" : "Proposed changes")}>
+        {refreshing ? <Spinner className="size-4" /> : failed ? (
+          <div role="alert">{uiText("Couldn’t load the latest changes.")} <Button size="sm" variant="ghost" onClick={() => void refreshConflict()}>{uiText("Try again")}</Button></div>
+        ) : <ProposalDetails proposal={p} />}
+      </Disclosure>
+    </article>
+  );
+}
+
+const seenInWindow = new Set<string>();
+function seen(key: string) {
+  if (seenInWindow.has(key)) return true;
+  try { return window.localStorage.getItem(`rubato.proposal.seen.${key}`) === "1"; }
+  catch { return false; }
+}
+function remember(key: string) {
+  seenInWindow.add(key);
+  try { window.localStorage.setItem(`rubato.proposal.seen.${key}`, "1"); }
+  catch { /* Keep the in-memory dismissal when storage is unavailable. */ }
+}
+
+function ProposalList({ environmentId, rows, close }: {
+  environmentId: EnvironmentId;
+  rows: readonly SkillProposal[];
+  close?: () => void;
+}) {
+  const { companions } = useRubatoCompanion();
+  const [later, setLater] = useState<string[]>([]);
+  return (
+    <div className="min-w-0 divide-y-[0.5px] divide-[var(--rb-hairline)]">
+      {rows.map((p) => {
+        const key = publicationKey(environmentId, p);
+        const companionId = p.origin?.companionId;
+        const name = companionId ? companions.find((item) => item.id === companionId)?.title : null;
+        const originName = companionId ? (name && name !== "Segno" ? name : uiText(companionId === "segno" ? "Segno" : "Companion"))
+          : p.origin?.store || p.store || p.origin?.projectId || "";
+        if (later.includes(key) && p.state === "ready_for_user") {
+          return (
+            <div className="flex min-w-0 items-center gap-2 py-3 text-[13px]" key={key}>
+              <span translate="no" className="min-w-0 flex-1 truncate">{p.brief?.action || p.title}</span>
+              <Button size="sm" variant="ghost" onClick={() => setLater((items) => items.filter((item) => item !== key))}>{uiText("Review now")}</Button>
             </div>
+          );
+        }
+        return <SkillProposalCard key={key} proposal={p} environmentId={environmentId} originName={originName} onNavigate={close}
+          onLater={() => {
+            remember(key);
+            if (close && rows.length === 1) close();
+            else setLater((items) => [...items, key]);
+            notifySkillProposalsChanged();
+          }} />;
+      })}
+    </div>
+  );
+}
+
+function LoadError() {
+  return <div role="alert" className="text-[13px]">{uiText("Couldn’t load proposals.")} <Button size="sm" variant="ghost" onClick={notifySkillProposalsChanged}>{uiText("Try again")}</Button></div>;
+}
+
+export function SkillProposalsSection({ environmentId }: { environmentId: EnvironmentId | null }) {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  const snapshot = useProposals(environmentId, rubatoMemory.skillProposals);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  if (!environmentId || !snapshot) return null;
+  if (!snapshot.value) return <LoadError />;
+  const pending = snapshot.value.proposals.filter((p) => p.state === "ready_for_user" || p.state === "in_progress");
+  const history = snapshot.value.proposals.filter((p) => p.state === "approved" || p.state === "rejected").slice(0, 10);
+  if (!pending.length && !history.length) return null;
+  return (
+    <MemorySection title={uiText("Improvement proposals")}>
+      <div className="min-w-0 px-4">
+        <ProposalList environmentId={environmentId} rows={pending} />
+        {history.length > 0 && (
+          <Disclosure open={historyOpen} onOpenChange={setHistoryOpen} label={uiText("Recent decisions")}>
+            <ProposalList environmentId={environmentId} rows={history} />
+          </Disclosure>
+        )}
+      </div>
+    </MemorySection>
+  );
+}
+
+function loadPending(environmentId: EnvironmentId) {
+  return rubatoMemory.skillProposals(environmentId, "pending");
+}
+
+function ProposalNotice({ environmentId }: { environmentId: EnvironmentId }) {
+  const summary = useSkillProposalSummary(environmentId);
+  const [open, setOpen] = useState(false);
+  const [, setDismissed] = useState(0);
+  // Only the newest publication revision travels in the summary. Resolve the whole
+  // batch before dismissing it so resolving its first item never re-alerts the rest.
+  const snapshot = useProposals(open || summary?.pendingCount ? environmentId : null, loadPending);
+  const rows = snapshot?.value?.proposals.filter((p) => p.state === "ready_for_user" || p.state === "in_progress") ?? [];
+  const fresh = rows.filter((p) => p.state === "ready_for_user" && !seen(publicationKey(environmentId, p)));
+  const first = fresh[0];
+  const dismiss = () => {
+    fresh.forEach((p) => remember(publicationKey(environmentId, p)));
+    setDismissed((n) => n + 1);
+  };
+  const close = () => { dismiss(); setOpen(false); };
+  return (
+    <>
+      {first && !open && (
+        <div role="status" className="fixed right-4 bottom-4 z-40 w-[min(360px,calc(100vw-2rem))] space-y-1 rounded-[var(--rb-radius-card)] border-[0.5px] border-[var(--rb-hairline-strong)] bg-popover/95 p-4 text-[13px] text-popover-foreground shadow-lg backdrop-blur-md">
+          <div className="font-semibold">{uiText("Improvement proposals")} <span className="tabular-nums">{fresh.length}</span></div>
+          <p translate="no" className="line-clamp-2 [overflow-wrap:anywhere]">{first.brief?.action || first.title}</p>
+          <div className="flex items-center gap-3 pt-2">
+            <Button size="sm" onClick={() => { dismiss(); setOpen(true); }}>{uiText("Review now")}</Button>
+            <Button size="sm" variant="ghost" onClick={dismiss}>{uiText("Later")}</Button>
           </div>
         </div>
-      ) : null}
-
-      <Dialog open={sheetOpen} onOpenChange={(open) => { setSheetOpen(open); if (!open) dismissNotice(); }}>
+      )}
+      <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
         <DialogPopup className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Skill proposals</DialogTitle>
-            <DialogDescription>
-              Drafted from verified work. Nothing changes until you approve.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogPanel className="max-h-[68vh] divide-y divide-border/60 overflow-y-auto px-0">
-            {loadingSheet ? (
-              <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-                <Spinner className="size-4" /> Loading proposals…
-              </div>
-            ) : proposals.length === 0 ? (
-              <div className="py-8 text-center text-xs text-muted-foreground">
-                All pending skill proposals have been handled.
-              </div>
-            ) : (
-              proposals.map((proposal) => (
-                <SkillProposalCard
-                  key={proposal.id}
-                  environmentId={environmentId}
-                  proposal={proposal}
-                  defaultExpanded={proposals.length === 1}
-                  onChanged={() => {
-                    loadPending();
-                  }}
-                />
-              ))
-            )}
+          <DialogHeader><DialogTitle className="text-[15px] font-semibold">{uiText("Improvement proposals")}</DialogTitle></DialogHeader>
+          <DialogPanel className="max-h-[68vh] min-w-0 overflow-y-auto bg-card">
+            {open && (snapshot?.failed ? <LoadError /> : !snapshot?.value ? <Spinner className="size-4" /> : rows.length ? (
+              <ProposalList environmentId={environmentId} rows={rows} close={close} />
+            ) : <p className="py-6 text-center text-[13px] text-muted-foreground">{uiText("No proposals left to review.")}</p>)}
           </DialogPanel>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { setSheetOpen(false); dismissNotice(); }}>
-              Close
-            </Button>
-          </DialogFooter>
+          <DialogFooter><Button size="sm" variant="outline" onClick={close}>{uiText("Close")}</Button></DialogFooter>
         </DialogPopup>
       </Dialog>
     </>
   );
+}
+
+export function RubatoSkillProposalNotice() {
+  useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
+  const environmentId = useReadyEnvironmentId();
+  return environmentId ? <ProposalNotice key={environmentId} environmentId={environmentId} /> : null;
 }

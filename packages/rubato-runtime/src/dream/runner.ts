@@ -133,6 +133,8 @@ export interface RunDreamOptions {
   /** When linked, paths hold only this device's cursors and logs. There is no local project repo. */
   readonly shared?: SharedProject
   readonly sessions: readonly SessionFile[]
+  /** One scan can serve several stores; another store may take hours to finish first. */
+  readonly scannedAtMs?: number
   readonly ladder: readonly DreamRung[]
   readonly launch: ChildLaunchInput
   readonly systemPrompt: string
@@ -217,7 +219,8 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
   await mkdir(outDir, { recursive: true })
 
   const trialSince = options.trial?.sinceMs
-  const sinceOf = (id: string) => trialSince ?? sessionSinceMs(state, id, now())
+  const scannedAt = Math.min(options.scannedAtMs ?? Date.parse(startedAt), Date.parse(startedAt))
+  const sinceOf = (id: string) => trialSince ?? sessionSinceMs(state, id, scannedAt)
   const picked = options.trial?.replayDir === undefined
     ? pickSessions(options.sessions, sinceOf, options.transcriptBudgetChars ?? DEFAULT_TRANSCRIPT_BUDGET_CHARS)
     : replaySessions(options.trial.replayDir)
@@ -240,7 +243,7 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
   }
   // The input was consumed: move each read session's cursor to what it read. Sessions left out for
   // budget keep an explicit cursor so a later floor cannot skip their unread start.
-  // The floor is the start, not the end: a session that began while the child ran was not read.
+  // Never move the floor past the snapshot. A new thread can finish while an earlier store runs.
   const consume = async () => {
     const cursors: Record<string, string> = {}
     const floor = now() - CURSOR_RETENTION_MS
@@ -249,7 +252,8 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
     }
     for (const session of options.sessions) cursors[session.id] ??= new Date(sinceOf(session.id)).toISOString()
     for (const session of picked) if (session.lastAt !== undefined) cursors[session.header.id] = session.lastAt
-    const next: DreamState = { last_dream_at: startedAt, lastRunId: runId, cursors }
+    const floorAt = Math.max(scannedAt, parseTime(state.last_dream_at) ?? 0)
+    const next: DreamState = { last_dream_at: new Date(floorAt).toISOString(), lastRunId: runId, cursors }
     await writeFile(join(dreamDir(options.paths), "state.json"), `${JSON.stringify(next, null, 2)}\n`, "utf8")
   }
   const finish = async (status: DreamStatus, extra: Partial<DreamRunRecord> = {}, retryOnReconnect = false): Promise<DreamRunRecord> => {
@@ -260,7 +264,7 @@ async function runLocked(options: RunDreamOptions, now: () => number): Promise<D
       if (status === "failed") {
         const next: DreamState = {
           ...state, failed_at: retryOnReconnect ? undefined : result.finishedAt, lastRunId: runId,
-          ...(state.last_dream_at ? {} : { unread_since: state.unread_since ?? new Date(Date.parse(startedAt) - FIRST_DREAM_LOOKBACK_MS).toISOString() }),
+          ...(state.last_dream_at ? {} : { unread_since: state.unread_since ?? new Date(scannedAt - FIRST_DREAM_LOOKBACK_MS).toISOString() }),
         }
         await writeFile(join(dreamDir(options.paths), "state.json"), `${JSON.stringify(next, null, 2)}\n`, "utf8")
       }
@@ -706,7 +710,7 @@ export function pickSessions(
   budgetChars: number,
 ): CondensedSession[] {
   const condensed = sessions
-    .map((session) => condenseSession(session.path, sinceMs(session.id)))
+    .map((session) => condenseSession(session.source ?? session.path, sinceMs(session.id)))
     .filter((session): session is CondensedSession => session !== undefined && session.messages > 0)
     .sort((a, b) => (a.lastAt ?? "").localeCompare(b.lastAt ?? ""))
   const picked: CondensedSession[] = []

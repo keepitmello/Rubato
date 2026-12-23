@@ -451,7 +451,7 @@ export function RubatoProjectRail() {
           <CalendarClockIcon />
         </RailButton>
         <RailButton
-          label={pendingSkills > 0 ? `Memory · ${pendingSkills} skill proposal${pendingSkills === 1 ? "" : "s"}` : "Memory"}
+          label={pendingSkills > 0 ? `Memory · ${pendingSkills} improvement proposal${pendingSkills === 1 ? "" : "s"}` : "Memory"}
           active={onPage("/memory")}
           badgeCount={pendingSkills}
           onClick={() => void navigate({ to: "/memory" })}

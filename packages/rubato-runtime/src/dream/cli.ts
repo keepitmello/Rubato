@@ -30,13 +30,13 @@
 //                             into the shared user store (it otherwise runs after project dreams, on
 //                             --due and after named runs, whenever there is something new)
 
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { DEFAULT_DREAM_MODELS, mergeRubatoConfigRecords, migrateUserConfigDreamModels, resolveRubatoConfigView, RubatoMemorySettingsSchema } from "@rubato/config-core"
-import { buildIdentityPaths, GitMemoryRepo, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
+import { buildIdentityPaths, GitMemoryRepo, isUserStore, readStoreRecord, resolveMemoryRoot } from "@rubato/memory-core"
 
 import { shareRoute } from "../../../../harness/msearch/src/authority.mjs"
 import type { SharedProject } from "./shared"
@@ -44,7 +44,6 @@ import { loadSenpiRubatoConfig } from "../components/config-resolution"
 import { detectConnectedDreamProviders, dreamLadder, resolveDefaultDreamModels } from "./ladder"
 import { matchesLegacyDreamDefaults } from "../../../model-core/src/dream-defaults.mjs"
 import {
-  dreamDir,
   dreamWindowOpen,
   readDreamState,
   revertDream,
@@ -63,8 +62,10 @@ import { runForgetting } from "./tidy"
 import { ARCHIVE_DIR } from "./gate"
 import { AS_DREAM, underWriterLock } from "./runner"
 import { createNodeGitExec } from "@rubato/memory-core"
-import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, sameFolder, scanStoreSessions, scheduledSessionIds, type SessionFile } from "./stores"
+import { companionOnlyStore, countStoreFiles, createStoreNameResolver, listExistingStores, scheduledSessionIds, type SessionFile } from "./stores"
 import { resolveLaunch } from "./launch"
+import { journalRoots } from "../../../../harness/companion/dream/journal.mjs"
+import { improvementCursor, scanWithImprovements, type ImprovementBatch } from "./skill-cursor"
 import { discoverAllSessionFiles } from "./skill-evidence"
 import { runSkillProposalPass } from "./skill-proposals"
 import { runUserDream, userDreamDue } from "../user-memory/user-dream"
@@ -100,6 +101,8 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const json = argv.includes("--json")
   const due = argv.includes("--due")
+  const inboxOnly = argv.includes("--user-due")
+  const improvementOnly = argv.includes("--companion-improvement")
   const trial = argv.includes("--trial")
   const base = optionValue(argv, "--base")
   const sinceIso = optionValue(argv, "--since")
@@ -110,25 +113,25 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2
   }
   const cleanupStore = optionValue(argv, "--cleanup")
-  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--base", "--since", "--migrate", "--cleanup", "--model", "--only", "--replay", "--forget", "--restore", "--usage-until", "--land", "--keep"].includes(argv[index - 1] ?? ""))
+  const named = argv.filter((arg, index) => !arg.startsWith("--") && !["--companion-improvement", "--base", "--since", "--migrate", "--cleanup", "--model", "--only", "--replay", "--forget", "--restore", "--usage-until", "--land", "--keep"].includes(argv[index - 1] ?? ""))
   const env = process.env
   const now = Date.now()
   const revertStore = optionValue(argv, "--revert")
   const authority = argv.includes("--authority")
-  const writes = authority || due || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow || cleanupStore !== undefined || argv.includes("--forget") || argv.includes("--restore")
+  const writes = authority || due || inboxOnly || improvementOnly || named.length > 0 || revertStore !== undefined || migrateStore !== undefined || userNow || cleanupStore !== undefined || argv.includes("--forget") || argv.includes("--restore")
 
   // Only the installed Rubato on the default profile touches the default memory root (live-guard.ts).
   // Any other copy may still read the status; it writes nothing, the user config included.
   const verdict = liveMemoryVerdict({ env, home: homedir(), cliPath: fileURLToPath(import.meta.url) })
   if (!verdict.allowed && writes) {
     process.stderr.write(`rubato dream: ${verdict.reason}; nothing ran\n`)
-    return due ? 0 : 2
+    return due || inboxOnly || improvementOnly ? 0 : 2
   }
 
   // Moves the old category ladder into memory.dream.models and drops the category keys, once,
-  // with a backup. Sessions start `dream --due`, so every install passes here. A failure only
+  // with a backup. The resident Gardener starts `dream --due`. A failure only
   // means the old keys stay; loading already ignores them.
-  if (verdict.allowed && !authority) {
+  if (verdict.allowed && !authority && !inboxOnly && !improvementOnly) {
     try {
       migrateUserConfigDreamModels({ env: {
         ...(env.HOME ? { HOME: env.HOME } : {}),
@@ -141,6 +144,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const userConfig = loadedConfig.config
   const memory = userConfig.memory ?? RubatoMemorySettingsSchema.parse({})
   const dream = memory.dream
+  if ((due || inboxOnly || improvementOnly) && !memory.enabled) return 0
+  const improve = dream.self_improvement.enabled && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1"
   const disabledProviders = userConfig.providers?.disabled
   const connectedProviders = detectConnectedDreamProviders({ env, disabledProviders })
   const raw = loadedConfig.layers.reduce<Record<string, unknown>>(
@@ -166,11 +171,46 @@ async function main(argv: readonly string[]): Promise<number> {
       : dreamLadder(DEFAULT_DREAM_MODELS).filter(({ model }) => !disabled.has(model.split("/")[0]!))
   const memoryRoot = resolveMemoryRoot(env, homedir())
   const route = shareRoute(memoryRoot, homedir())
+  const skillTriageModels = dreamLadder(dream.skill_triage_models ?? [])
+  const skillDraftModels = dreamLadder(dream.skill_draft_models ?? [])
+  const initialFloor = sinceIso === undefined ? sessionSinceMs({}, "", now) : Date.parse(sinceIso)
+  const teamsRuntimeDir = join(homedir(), ".rubato", "senpi-task", "teams", "runtime")
+  const generate = (batch: ImprovementBatch) => {
+    if (shareRoute(memoryRoot, homedir())?.mode !== route?.mode) throw new Error("Memory sharing changed; run the dream again.")
+    return runSkillProposalPass({
+      ...batch, launch: () => resolveLaunch(env),
+      draftLadder: skillDraftModels.length ? skillDraftModels : models,
+      triageLadder: skillTriageModels.length ? skillTriageModels : models,
+      env: childEnv(env), repoRoot, teamsRuntimeDir,
+    })
+  }
+  if (improvementOnly) {
+    if (!improve || authority || trial || route?.mode === "client") return 0
+    const id = optionValue(argv, "--companion-improvement")
+    const profile = (await companionProfiles(env)).find(item => item.id === id)
+    if (!profile || !Number.isFinite(initialFloor)) return 2
+    if (!existsSync(profile.home)) return 0
+    const cursor = improvementCursor({ memoryRoot, initialFloor, store: profile.memoryAgent,
+      companionId: profile.id, workspacePath: realpathSync(profile.home) })
+    const scheduled = scheduledSessionIds(env)
+    const inputs = discoverAllSessionFiles({
+      sessionsRoots: journalRoots(agentDir(env)), profile, skipSession: key => scheduled.has(key), sinceMs: cursor.sinceMs,
+    })
+    await cursor.consume(inputs.map(item => item.source), generate, teamsRuntimeDir)
+    return 0
+  }
   const minGapMs = dream.min_hours_between * 60 * 60_000
   const userOptions = {
     memoryRoot, ladder: models, launch: () => resolveLaunch(env),
     systemPrompt: readFileSync(join(here, "..", "user-memory", "user-dream-persona.md"), "utf8"),
     env: childEnv(env), force: userNow, retryGapMs: minGapMs,
+  }
+  // A newly arrived dictation/companion input need not wait for a project
+  // scan. Never inspect a client's old local inbox or force an empty run.
+  if (inboxOnly) {
+    if (route?.mode === "client" || !await userDreamDue(memoryRoot, now, minGapMs)) return 0
+    if (shareRoute(memoryRoot, homedir())?.mode !== route?.mode) throw new Error("Memory sharing changed; run the dream again.")
+    return (await runUserDream({ ...userOptions, force: false })).status === "failed" ? 1 : 0
   }
   if (authority) {
     // A request from a trusted device may trigger the user curator, never a
@@ -355,10 +395,6 @@ async function main(argv: readonly string[]): Promise<number> {
   const ladderFor = pickedModel !== undefined
     ? [{ model: pickedModel.split(":")[0]!, ...(pickedModel.includes(":") ? { thinking: pickedModel.split(":")[1]! } : {}) }]
     : jobs === undefined ? models : jobLadder
-  const skillTriageModels = dreamLadder(dream.skill_triage_models ?? [])
-  const skillDraftModels = dreamLadder(dream.skill_draft_models ?? [])
-  const skillTriageLadder = skillTriageModels.length > 0 ? skillTriageModels : models
-  const skillDraftLadder = skillDraftModels.length > 0 ? skillDraftModels : models
   const trialSinceMs = sinceIso === undefined ? undefined : Date.parse(sinceIso)
   if (trialSinceMs !== undefined && !Number.isFinite(trialSinceMs)) {
     process.stderr.write(`rubato dream: --since is not a date: ${sinceIso}\n`)
@@ -368,14 +404,25 @@ async function main(argv: readonly string[]): Promise<number> {
   // (harness/companion/dream), in its voice; this one would read them as coding sessions.
   const companions = await companionProfiles(env)
   const scheduled = scheduledSessionIds(env)
-  const scan = scanStoreSessions({
-    sessionsRoot: join(agentDir(env), "sessions"),
-    ...(names.size ? { bridge: { root: join(agentDir(env), "agy-bridge-sessions"), stores: new Set(names.values()) } } : {}),
-    sinceMs: (store, sessionId) => trialSinceMs ?? sessionSinceMs(states.get(store) ?? {}, sessionId, now),
+  const roots = journalRoots(agentDir(env))
+  const canonical = (dir: string) => {
+    try { return realpathSync(dir) } catch { return resolve(dir) }
+  }
+  const privateHomes = companions.map(profile => canonical(profile.home))
+  const improveProjects = improve && memory.enabled && !trial && !migrateStore && route?.mode !== "client"
+  const scan = scanWithImprovements({
+    sessionsRoot: roots[0]!, legacyRoots: roots.slice(1), appEnv: env,
+    // No repository means no memory consumer. Do not reopen seven days of an app-only
+    // project on each tick just because that consumer has never written a cursor.
+    sinceMs: (store, sessionId) => states.has(store) ? trialSinceMs ?? sessionSinceMs(states.get(store)!, sessionId, now) : now,
     resolveStore,
-    skipFolder: (cwd) => companions.some(profile => sameFolder(cwd, profile.home)),
+    skipFolder: (cwd) => {
+      const folder = canonical(cwd)
+      return privateHomes.some(home => folder === home || folder.startsWith(home + sep))
+    },
     skipSession: (id) => scheduled.has(id),
-  })
+  }, store => improveProjects && !isUserStore(store) && (due || named.includes(store)) && dream.stores[store]?.enabled !== false
+    ? { memoryRoot, initialFloor } : undefined)
   const companionStores = new Set(companions.flatMap(profile => {
     const resolved = companionOnlyStore({ companionFolder: profile.home, resolveStore, folders: scan.folders })
     return [...(resolved ? [resolved] : []), ...(profile.id !== "segno" ? [profile.memoryAgent] : [])]
@@ -437,13 +484,23 @@ async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(`rubato dream: no memory store named ${unknown.join(", ")}\n`)
     return 2
   }
+  // The improvement clock does not inherit the memory dream's gap, failure or read cursors.
+  for (const { store, inputs, cursor } of scan.projects) {
+    // A project (including an app-only AGY workspace) may not have written any memory yet.
+    if (!cursor || companionStores.has(store)) continue
+    try {
+      await cursor.consume(inputs, generate, teamsRuntimeDir)
+    } catch (error) {
+      process.stderr.write(`dream: ${store} skill-proposals error: ${error instanceof Error ? error.message : String(error)}\n`)
+    }
+  }
   // The user dream follows project dreams (they are what notice things about the person), on --due and
   // after named runs, whenever something waits; `--user` runs it now. Never on trials or migrations.
   const userDream = userNow ? "now" : !trial && migrateStore === undefined && (due || named.length > 0) ? "if-due" : "no"
   // A client has no local user curator. Check with the host *after* running
   // projects, so losing the link never stops an unrelated local project.
   const userWaiting = userDream === "if-due" && (route?.mode === "client" || await userDreamDue(memoryRoot, now, minGapMs))
-  // Nothing due is the common answer to the session-start/end ask: finish before touching the engine.
+  // An idle resident tick finishes before touching the engine.
   if (targets.length === 0 && migrations.length === 0 && userDream !== "now" && !userWaiting) {
     if (json) process.stdout.write(`${JSON.stringify({ runs: [] }, null, 2)}\n`)
     return 0
@@ -480,6 +537,7 @@ async function main(argv: readonly string[]): Promise<number> {
       paths: pathsOf(store),
       shared: shared.get(store),
       sessions: sessionsByStore.get(store) ?? ([] as SessionFile[]),
+      scannedAtMs: now,
       ladder: ladderFor,
       launch,
       systemPrompt,
@@ -505,38 +563,6 @@ async function main(argv: readonly string[]): Promise<number> {
       records.push(forgot)
       if (!json) process.stderr.write(`dream: ${store} forgetting ${forgot.status}${forgot.reason === undefined ? "" : ` (${forgot.reason})`}${(forgot.verdicts ?? []).filter((v) => v.verdict !== "keep").map((v) => ` ${v.verdict} ${v.path}`).join("")}\n`)
     }
-    // Verified skill proposal pass (Option A): runs only when verified sessions exist (hard filter).
-    // Never touches live skills; stages pending proposals after harness-engineering drafting + gate.
-    if (!trial && (record.status === "merged" || record.status === "noop") && record.runId !== "" && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
-      try {
-        const storeState = states.get(store) ?? {}
-        const sinceOf = (id: string) => sessionSinceMs(storeState, id, now)
-        const storeSessionPaths = new Set((sessionsByStore.get(store) ?? []).map((s) => s.path))
-        // Include AGY bridge sessions mapped to the same store so all thread routes are covered.
-        const agyBridgeRoot = join(agentDir(env), "agy-bridge-sessions")
-        for (const extra of discoverAllSessionFiles({ sessionsRoots: [agyBridgeRoot], sinceMs: sinceOf })) {
-          if (resolveStore(extra.cwd) === store) storeSessionPaths.add(extra.path)
-        }
-        const skillResult = await runSkillProposalPass({
-          store,
-          memoryRoot,
-          sessionPaths: [...storeSessionPaths],
-          sinceMs: sinceOf,
-          launch,
-          draftLadder: skillDraftLadder.length > 0 ? skillDraftLadder : ladderFor,
-          triageLadder: skillTriageLadder.length > 0 ? skillTriageLadder : ladderFor,
-          runDir: join(dreamDir(pathsOf(store)), "runs", record.runId, "skill-proposals"),
-          runId: record.runId,
-          env: childEnv(env),
-          repoRoot,
-        })
-        if (!json && (skillResult.created.length > 0 || skillResult.rejectedByGate.length > 0)) {
-          process.stderr.write(`dream: ${store} skill-proposals staged=${skillResult.created.length} (structural=${skillResult.structural}) gated=${skillResult.rejectedByGate.length}\n`)
-        }
-      } catch (err) {
-        if (!json) process.stderr.write(`dream: ${store} skill-proposals error: ${err instanceof Error ? err.message : String(err)}\n`)
-      }
-    }
     if (!json) process.stderr.write(`dream: ${store} ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)${record.branch === undefined ? "" : ` on ${record.branch}`}${record.usage === undefined ? "" : ` ${record.usage.totalTokens} tokens`} run ${record.runId}\n`)
   }
   if (userDream === "now" || (userDream === "if-due" && (userWaiting || await userDreamDue(memoryRoot, now, minGapMs)))) {
@@ -545,39 +571,6 @@ async function main(argv: readonly string[]): Promise<number> {
     const record = await runUserDream({ ...userOptions, launch })
     if (record.runId !== "" || userDream === "now" || record.status !== "noop") records.push(record)
     if (!json) process.stderr.write(`dream: user memory ${record.status}${record.reason === undefined ? "" : ` (${record.reason})`} ${record.commits.length} commit(s)\n`)
-    // Also scan companion (Segno) sessions — both native and AGY — so all 4 thread combinations feed skill proposals.
-    if (!trial && record.status !== "failed" && (route?.mode !== "client" || record.status === "queued") && env.RUBATO_DISABLE_SKILL_PROPOSALS !== "1") {
-      try {
-        const lookbackMs = now - 7 * 24 * 60 * 60_000
-        const companionRoots = [join(agentDir(env), "sessions"), join(agentDir(env), "agy-bridge-sessions")]
-        const companionPaths = discoverAllSessionFiles({
-          sessionsRoots: companionRoots,
-          sinceMs: () => lookbackMs,
-        })
-          .filter((item) => companions.some((profile) => sameFolder(item.cwd, profile.home)))
-          .map((item) => item.path)
-        if (companionPaths.length > 0) {
-          const skillResult = await runSkillProposalPass({
-            store: "companion",
-            memoryRoot,
-            sessionPaths: companionPaths,
-            sinceMs: () => lookbackMs,
-            launch,
-            draftLadder: skillDraftLadder.length > 0 ? skillDraftLadder : ladderFor,
-            triageLadder: skillTriageLadder.length > 0 ? skillTriageLadder : ladderFor,
-            runDir: join(memoryRoot, "skill-proposals", "runs", record.runId || `companion-${now}`),
-            runId: record.runId || undefined,
-            env: childEnv(env),
-            repoRoot,
-          })
-          if (!json && skillResult.created.length > 0) {
-            process.stderr.write(`dream: companion skill-proposals staged=${skillResult.created.length}\n`)
-          }
-        }
-      } catch (err) {
-        if (!json) process.stderr.write(`dream: companion skill-proposals error: ${err instanceof Error ? err.message : String(err)}\n`)
-      }
-    }
   }
   if (json) process.stdout.write(`${JSON.stringify({ runs: records }, null, 2)}\n`)
   return records.some((record) => record.status === "failed") ? 1 : 0

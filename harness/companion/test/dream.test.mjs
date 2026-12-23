@@ -1037,7 +1037,8 @@ test("the user's words for dictation go to the shared user memory's inbox, once 
     assert.equal(forwardDictationTerms(file, { env, runId: 'r1', typedTurns, at: new Date('2026-11-20T04:00:00Z') }), 2);
     const inbox = JSON.parse(readFileSync(path.join(root, 'memory', 'agents', 'user.shared', 'runtime', 'inbox', 'segno-r1.json'), 'utf8'));
     assert.deepEqual(inbox.map((entry) => [entry.term, entry.quote ?? null, entry.project, entry.kind]),
-      [['ORBITAL', 'ORBITAL 입금 화면 0원 표시 봐 줘', 'segno', 'session'], ['별구름', '별구름', 'segno', 'session']]);
+      [['ORBITAL', null, 'segno', 'session'], ['별구름', null, 'segno', 'session']]);
+    assert.doesNotMatch(JSON.stringify(inbox), /입금 화면/);
     assert.ok(inbox.every(item => item.typed === true));
     assert.equal(inbox[0].claim, 'The user says "ORBITAL"');
     assert.equal(forwardDictationTerms(path.join(root, 'none.jsonl'), { env, runId: 'r2' }), 0);

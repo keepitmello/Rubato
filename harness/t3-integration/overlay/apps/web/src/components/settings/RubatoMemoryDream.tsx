@@ -1,11 +1,11 @@
-// Dream: the model ladder and each store's daily dream are what the person changes here, so they stay
-// grouped settings cards (DESIGN.md 2.1): on or off, run now, the last run, and why a run failed.
-// What one run changed opens as a detail of that run (2.6); there is no list of every run.
 import { FolderOpenIcon, MessageSquareIcon, PlayIcon } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   rubatoMemory,
+  USER_STORE,
+  type DreamCenter,
+  type DreamTarget,
   type DreamModel,
   type MemorySearchConfig,
   type MemorySearchRoute,
@@ -17,36 +17,123 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { listedStores } from "./RubatoMemoryPage.logic";
+import { CompanionUpkeep } from "./RubatoCompanionUpkeep";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import { ago, BackLink, DetailActions, DetailHero, Dots, MemoryCard, MemoryRow, Muted, reportError, shortStamp } from "./RubatoMemoryParts";
 import { DreamModelsEditor, ModelAttempts, RunView, SkillModelRecommendations, tildePath, useAskInChat, useRubatoModels } from "./RubatoMemorySettings";
 import { filterDefaultLadderToCatalogue } from "./RubatoMemorySettings.logic";
-import { RubatoInactiveSection, RubatoStatusTag } from "./RubatoSettingsPatterns";
-import { SkillProposalsSection } from "./RubatoSkillProposals";
+import { RubatoStatusTag } from "./RubatoSettingsPatterns";
+import { uiText } from "../../rubatoI18n";
+import { useRubatoCompanion } from "../../state/rubatoCompanion";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { upkeepModelName } from "./RubatoDreamLink";
+import { SkillProposalsSection, useSkillProposalSummary } from "./RubatoSkillProposals";
 
-type Health = "ok" | "failed" | "off" | "running" | "never";
+const improvementLabel = "Receive suggestions to improve how we work";
 
-function healthOf(store: MemoryStoreSummary): Health {
-  if (store.running) return "running";
-  if (!store.enabled) return "off";
-  if (!store.lastRun) return "never";
-  return store.lastRun.status === "failed" ? "failed" : "ok";
+function lastResult(status: string | null) {
+  switch (status) {
+    case "crashed": case "failed": case "error": return "Failed";
+    case "partial": return "Partly completed";
+    case "busy": return "Already running";
+    case "not-due": return "Not due yet";
+    case "queued": return "Queued";
+    case "running": return "Running";
+    case "skipped": case "skip": return "Skipped";
+    case "unchanged": case "noop": case "no-changes": return "Changed nothing";
+    case "merged": case "ok": case "success": case "completed": case "done": return "Completed";
+    default: return null;
+  }
 }
 
-export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; onOpenStore: (store: string) => void; onTop: () => void }) {
-  // The failure folded open under its row ("Why"), and the store whose last run is open as a detail.
+type ViewProps = { data: MemoryPageData; onOpenStore: (store: string) => void; onTop: () => void };
+
+export function DreamView(props: ViewProps) {
+  if (props.data.environmentId === null) return <Spinner className="size-3.5" />;
+  return <ConnectedDashboard key={props.data.environmentId} {...props} />;
+}
+
+const targetKey = (target: DreamTarget) => `${target.kind}:${target.companionId ?? ""}`;
+const targetLabel = (target: DreamTarget) => target.kind === "user" ? uiText("Shared memory")
+  : `${target.title} · ${uiText(target.kind === "docs" ? "Documents" : "Memory")}`;
+const runTarget = (env: MemoryPageData["environmentId"], { kind, companionId }: DreamTarget) =>
+  rubatoMemory.dreamNow(env, { kind, ...(companionId ? { companionId } : {}) });
+
+// Memory and documents share a lock per companion. Recheck registration and consent before
+// starting the second job, even if the person has since navigated away from this view.
+async function followWithDocuments(env: MemoryPageData["environmentId"], ids: Set<string>) {
+  const deadline = Date.now() + 60 * 60 * 1000;
+  while (ids.size) {
+    if (Date.now() > deadline) throw new Error(uiText("Memory upkeep is still running."));
+    const { targets } = await rubatoMemory.dreamCenter(env);
+    for (const id of ids) {
+      const docs = targets.find((t) => t.companionId === id && t.kind === "docs");
+      if (!docs?.enabled || docs.running) {
+        ids.delete(id);
+      } else if (!targets.some((t) => t.companionId === id && t.running)) {
+        ids.delete(id);
+        await runTarget(env, docs).catch((cause) => reportError("Could not start document upkeep", cause));
+      }
+    }
+    if (ids.size) await new Promise((resolve) => window.setTimeout(resolve, 15000));
+  }
+}
+
+function ConnectedDashboard({ data, onOpenStore, onTop }: ViewProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [run, setRun] = useState<string | null>(null);
-  const stores = data.stores ? listedStores(data.stores).toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.store.localeCompare(b.store)) : null;
-
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const stores = (data.stores ?? []).filter((store) => store.store !== USER_STORE)
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.store.localeCompare(b.store));
+  const [waitingForDocs, setWaitingForDocs] = useState(false);
+  const catalogue = useRubatoModels();
+  const summary = useSkillProposalSummary(data.environmentId);
+  const { companions } = useRubatoCompanion();
+  const opened = stores.find((store) => store.store === run && store.lastRun);
+  const [center, setCenter] = useState<DreamCenter | null>(null);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
+  const request = useRef(0);
+  const load = useCallback(async () => {
+    const current = ++request.current;
+    try {
+      const next = await rubatoMemory.dreamCenter(data.environmentId);
+      if (request.current === current) {
+        setCenter(next);
+        setError(false);
+      }
+    } catch {
+      if (request.current === current) setError(true);
+    }
+  }, [data.environmentId]);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 15000);
+    return () => {
+      request.current++;
+      window.clearInterval(timer);
+    };
+  }, [load]);
+  const toggle = async (enabled: boolean) => {
+    setBusy("switch");
+    try {
+      await rubatoMemory.config(data.environmentId, { selfImprovementEnabled: enabled });
+      await load();
+    } catch (cause) {
+      reportError("Could not save the setting", cause);
+    } finally {
+      setBusy(null);
+    }
+  };
   const setModels = async (models: readonly DreamModel[]) => {
     const previous = data.status;
-    if (previous) data.setStatus({ ...previous, models });
+    if (previous) data.setStatus({ ...previous, models, customModels: true });
     try {
       await rubatoMemory.config(data.environmentId, {
         models: models.map((entry) => (entry.reasoning ? { model: entry.model, reasoning: entry.reasoning } : { model: entry.model })),
       });
+      await load();
     } catch (cause) {
       data.setStatus(previous);
       reportError("Could not save the setting", cause);
@@ -69,6 +156,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
     }
   };
   const setEnabled = async (store: string, enabled: boolean) => {
+    setBusy("project");
     const previous = data.stores;
     data.setStores(previous?.map((entry) => (entry.store === store ? { ...entry, enabled } : entry)) ?? null);
     try {
@@ -76,43 +164,19 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
     } catch (cause) {
       data.setStores(previous ? [...previous] : null);
       reportError("Could not save the setting", cause);
+    } finally {
+      setBusy(null);
     }
   };
-  const runNow = async (store: string) => {
-    try {
-      await rubatoMemory.dream(data.environmentId, store);
-      toastManager.add({ type: "info", title: `Dream started for ${store}`, description: "This can take several minutes." });
-      await data.reloadStores();
-    } catch (cause) {
-      reportError("Could not start the dream", cause);
-    }
-  };
-
-  const opened = run ? stores?.find((store) => store.store === run) : undefined;
-  if (opened?.lastRun)
-    return (
-      <RunDetail
-        data={data}
-        store={opened}
-        onBack={() => {
-          setRun(null);
-          onTop();
-        }}
-        onOpenStore={onOpenStore}
-      />
-    );
-
-  const segno = data.segno;
-  const segnoDream = segno?.dream ?? null;
   const storeRow = (store: MemoryStoreSummary) => {
-    const health = healthOf(store);
     const last = store.lastRun;
-    const failed = health === "failed";
+    const failed = lastResult(last?.status ?? null) === "Failed";
     const expanded = open === store.store;
     return (
       <div key={store.store}>
         <MemoryRow
-          value={failed ? <span className="text-warning-foreground">Failed</span> : undefined}
+          className="flex-wrap [&>div:first-child]:basis-32"
+          value={failed ? <span className="text-destructive-foreground">Failed</span> : !store.enabled ? <span>Off</span> : undefined}
           actions={
             <>
               {last?.landed && last.changed ? (
@@ -120,6 +184,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                   size="xs"
                   variant="ghost"
                   onClick={() => {
+                    returnFocus.current = document.activeElement as HTMLElement;
                     setRun(store.store);
                     onTop();
                   }}
@@ -135,14 +200,14 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={store.running ? "Dreaming" : "Run now"}
-                title={store.running ? "Dreaming" : "Run now"}
-                disabled={store.running !== null}
-                onClick={() => void runNow(store.store)}
+                aria-label={store.running ? "Running" : "Run now"}
+                title={store.running ? "Running" : "Run now"}
+                disabled={Boolean(store.running) || busy !== null}
+                onClick={() => void start([store], [])}
               >
                 {store.running ? <Spinner className="size-3" /> : <PlayIcon className="size-3" />}
               </Button>
-              <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
+              <Switch aria-label={`${uiText("Automatic upkeep")} · ${store.store}`} disabled={busy !== null} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(store.store, enabled)} />
             </>
           }
         >
@@ -151,7 +216,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
           </button>
           <Muted className="truncate">
             {store.running ? (
-              <span className="text-primary">{`Dreaming now${store.running.startedAt ? `, started ${ago(store.running.startedAt)}` : ""}`}</span>
+              <span className="text-primary">{uiText("Running")}{store.running.startedAt ? ` · ${ago(store.running.startedAt)}` : null}</span>
             ) : last ? (
               <Dots
                 parts={[
@@ -162,7 +227,7 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
                 ]}
               />
             ) : (
-              <span>No dream has run here yet</span>
+              <span>No upkeep yet</span>
             )}
           </Muted>
           {failed && last?.reason ? (
@@ -179,186 +244,300 @@ export function DreamView({ data, onOpenStore, onTop }: { data: MemoryPageData; 
       </div>
     );
   };
-  const on = stores?.filter((store) => store.enabled) ?? null;
-  const off = stores?.filter((store) => !store.enabled) ?? [];
-  const catalogue = useRubatoModels();
   const effectiveDreamModels = data.status
     ? data.status.customModels
       ? data.status.models
       : filterDefaultLadderToCatalogue(data.status.models, catalogue)
     : [];
 
+  const targets = (center?.targets ?? []).map((item) => item.companionId === "segno" && item.title === "Segno"
+    ? { ...item, title: uiText(item.title) } : item);
+  const shared = targets.find((item) => item.kind === "user");
+  const profiles = targets.filter((item) => item.kind === "companion");
+  const segno = profiles.find((item) => item.companionId === "segno");
+  const failed = [
+    ...stores.filter((item) => lastResult(item.lastRun?.status ?? null) === "Failed").map((item) => item.store),
+    ...targets.filter((item) => lastResult(item.lastStatus) === "Failed").map(targetLabel),
+  ];
+  const completed = (status: string | null) => ["Changed nothing", "Completed", "Partly completed"].includes(lastResult(status) ?? "");
+  const projectRuns = stores.filter((item) => completed(item.lastRun?.status ?? null));
+  const targetRuns = targets.filter((item) => completed(item.lastStatus));
+  const latest = [
+    ...projectRuns.map(({ lastRun }) => lastRun?.finishedAt ?? lastRun?.startedAt),
+    ...targetRuns.map((item) => item.lastAt),
+  ].filter((stamp): stamp is string => Boolean(stamp && Number.isFinite(Date.parse(stamp))))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  const covered = [
+    projectRuns.length ? `${uiText("Projects")} ${projectRuns.length}` : null,
+    targetRuns.some((item) => item.kind === "user") ? uiText("Shared memory") : null,
+    ...profiles.filter((profile) => targetRuns.some((item) => item.kind === "companion" && item.companionId === profile.companionId)).map((item) => item.title),
+    targetRuns.some((item) => item.kind === "docs") ? uiText("Documents") : null,
+  ].filter(Boolean).join(" · ");
+  const running = waitingForDocs || busy === "start" || targets.some((item) => item.running) || stores.some((item) => item.running);
+  const enabledStores = stores.filter((item) => item.enabled);
+  const enabledTargets = targets.filter((item) => item.enabled);
+  const unavailable = error || Boolean(data.storesError) || Boolean(shared?.error && !shared.lastStatus);
+  const partial = [...projectRuns.map((item) => item.lastRun?.status), ...targetRuns.map((item) => item.lastStatus)].includes("partial");
+  const start = async (projects: MemoryStoreSummary[], selected: DreamTarget[]) => {
+    setBusy("start");
+    const docs = new Set<string>();
+    const immediate = selected.filter((item) => {
+      if (item.kind !== "docs" || !item.companionId || !selected.some((other) => other.kind === "companion" && other.companionId === item.companionId)) return true;
+      docs.add(item.companionId);
+      return false;
+    });
+    try {
+      const results = await Promise.allSettled([
+        ...projects.map((item) => rubatoMemory.dream(data.environmentId, item.store)),
+        ...immediate.map((item) => runTarget(data.environmentId, item)),
+      ]);
+      const rejected = results.find((item) => item.status === "rejected");
+      if (rejected) reportError("Could not start upkeep for every target", rejected.reason);
+      else toastManager.add({ type: "info", title: "Upkeep started", description: "This can take several minutes." });
+      if (docs.size) {
+        setWaitingForDocs(true);
+        void followWithDocuments(data.environmentId, docs)
+          .catch((cause) => reportError("Could not start document upkeep", cause))
+          .finally(() => { setWaitingForDocs(false); void load(); });
+      }
+      await Promise.all([load(), projects.length ? data.reloadStores() : null]);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const targetRow = (target: DreamTarget) => {
+    const key = targetKey(target);
+    const result = lastResult(target.lastStatus);
+    const attempts = target.kind === "companion" && target.companionId === data.segno?.id && result === "Failed"
+      ? data.segno?.dream?.attempts : null;
+    const locked = targets.some((other) => other.companionId === target.companionId && other.running);
+    const noRoots = target.kind === "docs" && companions.find((item) => item.id === target.companionId)?.settings.dream?.docs.roots.length === 0;
+    return (
+      <div key={key}>
+        <MemoryRow className="flex-wrap [&>div:first-child]:basis-32" actions={
+          <>
+            {attempts?.length ? (
+              <Button size="xs" variant="ghost" aria-expanded={details === key} onClick={() => setDetails(details === key ? null : key)}>Why</Button>
+            ) : null}
+            <Button size="xs" variant="outline" disabled={locked || noRoots || busy !== null || (waitingForDocs && target.kind === "docs")} onClick={() => void start([], [target])}>
+              {target.running ? <Spinner className="size-3" /> : null}
+              {target.running ? "Running" : "Run now"}
+            </Button>
+          </>
+        }>
+          <span>{target.kind === "user" ? "Shared memory" : target.kind === "docs" ? "Documents" : "Memory"}</span>
+          <Muted className="flex flex-wrap gap-x-2 tabular-nums">
+            {!target.enabled ? <span>Off</span> : null}
+            {target.lastAt ? <span translate="no">{shortStamp(target.lastAt)}</span> : !result ? <span>No upkeep yet</span> : null}
+            <span className={result === "Failed" ? "text-destructive-foreground" : undefined}>{result}</span>
+          </Muted>
+          {target.error && target.error !== target.lastStatus ? <Muted className="break-all text-warning-foreground">{target.error}</Muted> : null}
+        </MemoryRow>
+        {details === key && attempts?.length ? <ModelAttempts attempts={attempts} /> : null}
+      </div>
+    );
+  };
+  const first = effectiveDreamModels[0]?.model;
+  const route = data.searchConfig?.effectiveRoute;
+  const advanced = [first ? upkeepModelName(catalogue, first) : null,
+    route ? uiText(route === "none" ? "Offline" : route === "gateway" ? "Rubato default search" : SEARCH_ROUTE_LABEL[route]) : null];
+  const groups = [data.stores ? `${uiText("Projects")} ${stores.length}` : null, ...profiles.map((profile) => profile.title)];
+  const companionEditor = (profile: DreamTarget, models = false) => {
+    const companion = companions.find((item) => item.id === profile.companionId);
+    return companion ? <CompanionUpkeep key={profile.companionId} target={profile} companion={companion} models={models} onSaved={() => void load()} /> : null;
+  };
+
   return (
     <>
-      <SkillProposalsSection environmentId={data.environmentId} />
-      <MemorySearchCard data={data} />
-      <MemoryCard title="Models" aside={<span>Tried from the top</span>}>
-        {data.statusError ? (
-          <MemoryRow>
-            <span className="text-destructive-foreground">{data.statusError}</span>
-          </MemoryRow>
-        ) : data.status === null ? (
-          <MemoryRow>
-            <span className="flex items-center gap-2 text-muted-foreground">
-              <Spinner className="size-3.5" /> Reading the dream settings
-            </span>
-          </MemoryRow>
-        ) : (
-          <>
-            <DreamModelsEditor
-              models={effectiveDreamModels}
-              onChange={(models) => void setModels(models)}
-              title="Dream models"
-              description="It uses the first one that answers (including Gemini via AGY). Memory asks, summaries, and skill suggestions default to this list."
-            />
-            {data.status.skillTriageModels ? (
-              <div className="space-y-1">
-                <DreamModelsEditor
-                  models={data.status.skillTriageModels}
-                  onChange={(models) => void setSkillModels("skillTriageModels", models)}
-                  title="Find reusable skills"
-                  description="Scans verified work for repeatable workflows. A lightweight model is enough."
-                  subject="finding skills"
-                />
-                <SkillModelRecommendations
-                  stage="find"
-                  current={data.status.skillTriageModels}
-                  fallbackModels={effectiveDreamModels}
-                  onSelect={(next) => void setSkillModels("skillTriageModels", next)}
-                />
-                <div className="px-4 pb-3">
-                  <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillTriageModels", null)}>
-                    Use dream models instead
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <MemoryRow
-                  actions={
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void setSkillModels("skillTriageModels", effectiveDreamModels)}
-                    >
-                      Choose models
-                    </Button>
-                  }
-                >
-                  <span>Find reusable skills</span>
-                  <Muted>Using dream models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
-                </MemoryRow>
-                <SkillModelRecommendations
-                  stage="find"
-                  current={null}
-                  fallbackModels={effectiveDreamModels}
-                  onSelect={(next) => void setSkillModels("skillTriageModels", next)}
-                />
-              </div>
-            )}
-            {data.status.skillDraftModels ? (
-              <div className="space-y-1">
-                <DreamModelsEditor
-                  models={data.status.skillDraftModels}
-                  onChange={(models) => void setSkillModels("skillDraftModels", models)}
-                  title="Write skill drafts"
-                  description="Writes new skills or edits existing ones only when something worth keeping is found. A stronger model gives cleaner edits."
-                  subject="writing skill drafts"
-                />
-                <SkillModelRecommendations
-                  stage="draft"
-                  current={data.status.skillDraftModels}
-                  fallbackModels={effectiveDreamModels}
-                  onSelect={(next) => void setSkillModels("skillDraftModels", next)}
-                />
-                <div className="px-4 pb-3">
-                  <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillDraftModels", null)}>
-                    Use dream models instead
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <MemoryRow
-                  actions={
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void setSkillModels("skillDraftModels", effectiveDreamModels)}
-                    >
-                      Choose models
-                    </Button>
-                  }
-                >
-                  <span>Write skill drafts</span>
-                  <Muted>Using dream models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
-                </MemoryRow>
-                <SkillModelRecommendations
-                  stage="draft"
-                  current={null}
-                  fallbackModels={effectiveDreamModels}
-                  onSelect={(next) => void setSkillModels("skillDraftModels", next)}
-                />
-              </div>
-            )}
-          </>
-        )}
-      </MemoryCard>
-
-      <MemoryCard title="Each store" aside={<span>Its last run</span>} footer="Once a day it reads the new sessions and tidies memory. This shows where each store stands now, not every run.">
-        {stores === null ? (
-          <MemoryRow>
-            <span className="flex items-center gap-2 text-muted-foreground">
-              <Spinner className="size-3.5" /> Loading
-            </span>
-          </MemoryRow>
-        ) : null}
-        {on?.map((store) => storeRow(store))}
-        {segno && segnoDream ? (
-          <div>
-            <MemoryRow
-              value={segnoDream.lastStatus === "failed" ? <span className="text-warning-foreground">Failed</span> : undefined}
-              actions={
-                segnoDream.lastStatus === "failed" && segnoDream.attempts.length > 0 ? (
-                  <Button size="xs" variant={open === "__companion" ? "secondary" : "ghost"} aria-expanded={open === "__companion"} onClick={() => setOpen(open === "__companion" ? null : "__companion")}>
-                    Why
-                  </Button>
-                ) : undefined
-              }
-            >
-              <div className="truncate">
-                <span translate="no">{segno.title}</span>
-                <span className="text-muted-foreground">
-                  {" · "}
-                  <span>Its own nightly dream</span>
-                </span>
-              </div>
-              <Muted className="truncate">
-                {segnoDream.lastRunAt ? (
-                  <Dots parts={[{ keep: shortStamp(segnoDream.lastRunAt) }, segnoDream.lastStatus === "failed" ? null : segnoDream.lastStatus ? { keep: segnoDream.lastStatus } : null]} />
-                ) : (
-                  <span>No dream has run yet</span>
-                )}
-              </Muted>
-              {segnoDream.lastStatus === "failed" && segnoDream.reason ? (
-                <Muted className="truncate text-warning-foreground">
-                  <span translate="no">{segnoDream.reason}</span>
-                </Muted>
-              ) : null}
-            </MemoryRow>
-            {open === "__companion" ? (
-              <div className="pb-3">
-                <ModelAttempts attempts={segnoDream.attempts} />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </MemoryCard>
-      {off.length > 0 ? (
-        <RubatoInactiveSection title="Dream off" count={off.length}>
-          {off.map((store) => storeRow(store))}
-        </RubatoInactiveSection>
+      {opened ? (
+        <RunDetail data={data} store={opened} onOpenStore={onOpenStore} onBack={() => {
+          setRun(null);
+          onTop();
+          window.requestAnimationFrame(() => returnFocus.current?.focus());
+        }} />
       ) : null}
+      <div className={opened ? "hidden" : "min-w-0 space-y-7"}>
+        <MemoryCard>
+          {failed.length ? (
+            <MemoryRow>
+              <div role="alert" className="break-words text-destructive-foreground">
+                <span className="font-medium">Upkeep failed</span> · <span translate="no">{failed.join(", ")}</span>
+              </div>
+            </MemoryRow>
+          ) : null}
+          {unavailable ? (
+            <MemoryRow actions={<Button size="xs" variant="outline" onClick={() => { void load(); void data.reloadStores(); }}>Try again</Button>}>
+              <span role="alert" className="text-warning-foreground">Could not read upkeep status</span>
+            </MemoryRow>
+          ) : null}
+          {!center && !error ? <MemoryRow><Spinner className="size-3.5" /></MemoryRow> : null}
+          {center ? (
+            <>
+              <MemoryRow actions={
+                <Switch aria-label={improvementLabel} checked={center.selfImprovementEnabled && !center.selfImprovementDisabledByEnv}
+                  disabled={busy !== null || error || center.selfImprovementDisabledByEnv} onCheckedChange={(next) => void toggle(next)} />
+              }>
+                <span>{improvementLabel}</span>
+                <Muted>{center.selfImprovementDisabledByEnv ? "Disabled by this environment" : segno?.enabled
+                  ? "Segno checks first and only tells you what needs your attention."
+                  : "Review suggestions yourself before applying them."}</Muted>
+                {summary?.reviewDelayed && !center.selfImprovementDisabledByEnv ? <Muted>Segno’s review is taking longer than usual.</Muted> : null}
+              </MemoryRow>
+              <MemoryRow actions={
+                <Button size="sm" variant="outline" disabled={busy !== null || running || unavailable || !data.stores || !(enabledTargets.length || enabledStores.length)}
+                  onClick={() => void start(enabledStores, enabledTargets)}>
+                  {running ? <Spinner className="size-3" /> : null}
+                  {running ? "Running" : "Tidy now"}
+                </Button>
+              }>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 [&>span:last-child]:basis-28" aria-live="polite">
+                  <span>Latest upkeep</span>
+                  {!unavailable && !failed.length && !running && data.stores && latest ? (
+                    <RubatoStatusTag tone={partial ? "neutral" : "success"}>{partial ? "Partly completed" : "Upkeep healthy"}</RubatoStatusTag>
+                  ) : null}
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums" title={covered || undefined}>
+                    {latest ? <span translate="no">{[shortStamp(latest), covered].filter(Boolean).join(" · ")}</span> : !running && !failed.length && !unavailable ? "No upkeep yet" : null}
+                  </span>
+                </div>
+              </MemoryRow>
+            </>
+          ) : null}
+        </MemoryCard>
+        <SkillProposalsSection environmentId={data.environmentId} />
+        <div className="min-w-0 space-y-2.5">
+          <FoldedSettingsSection id="rubato-upkeep-targets" title="Manage upkeep by target" summary={groups.filter(Boolean).join(" · ")}>
+            <MemoryRow><span className="font-medium">Projects</span><Muted>Once a day it reads the new sessions and tidies memory. This shows where each store stands now, not every run.</Muted></MemoryRow>
+            {data.storesError ? <MemoryRow><span className="break-all text-destructive-foreground" translate="no">{data.storesError}</span></MemoryRow> : null}
+            {data.stores === null ? <MemoryRow><Spinner className="size-3.5" /></MemoryRow> : null}
+            {data.stores && !stores.length ? <MemoryRow><Muted>No projects scheduled</Muted></MemoryRow> : null}
+            {stores.map(storeRow)}
+            {shared ? targetRow(shared) : null}
+            {profiles.map((profile) => (
+              <section key={profile.companionId} className="divide-y-[0.5px] divide-border/50">
+                <h3 className="break-all px-4 py-2.5 text-[13px] font-medium" translate="no">{profile.title}</h3>
+                {targetRow(profile)}
+                {targets.filter((item) => item.kind === "docs" && item.companionId === profile.companionId).map(targetRow)}
+                {companionEditor(profile)}
+              </section>
+            ))}
+          </FoldedSettingsSection>
+          <FoldedSettingsSection id="rubato-upkeep-advanced" title="Advanced · Models and search" summary={advanced.filter(Boolean).join(" · ")}>
+            {data.statusError ? (
+              <MemoryRow>
+                <span className="text-destructive-foreground">{data.statusError}</span>
+              </MemoryRow>
+            ) : data.status === null ? (
+              <MemoryRow>
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <Spinner className="size-3.5" /> Reading upkeep settings
+                </span>
+              </MemoryRow>
+            ) : (
+              <>
+                <DreamModelsEditor
+                  models={effectiveDreamModels}
+                  onChange={(models) => void setModels(models)}
+                  title="Upkeep models"
+                  description="It uses the first one that answers (including Gemini via AGY). Memory asks, summaries, and skill suggestions default to this list."
+                />
+                {data.status.skillTriageModels ? (
+                  <div className="space-y-1">
+                    <DreamModelsEditor
+                      models={data.status.skillTriageModels}
+                      onChange={(models) => void setSkillModels("skillTriageModels", models)}
+                      title="Find reusable skills"
+                      description="Scans verified work for repeatable workflows. A lightweight model is enough."
+                      subject="finding skills"
+                    />
+                    <SkillModelRecommendations
+                      stage="find"
+                      current={data.status.skillTriageModels}
+                      fallbackModels={effectiveDreamModels}
+                      onSelect={(next) => void setSkillModels("skillTriageModels", next)}
+                    />
+                    <div className="px-4 pb-3">
+                      <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillTriageModels", null)}>
+                        Use upkeep models instead
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <MemoryRow
+                      actions={
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void setSkillModels("skillTriageModels", effectiveDreamModels)}
+                        >
+                          Choose models
+                        </Button>
+                      }
+                    >
+                      <span>Find reusable skills</span>
+                      <Muted>Using upkeep models. Scans verified work for repeatable workflows — a lightweight model is enough.</Muted>
+                    </MemoryRow>
+                    <SkillModelRecommendations
+                      stage="find"
+                      current={null}
+                      fallbackModels={effectiveDreamModels}
+                      onSelect={(next) => void setSkillModels("skillTriageModels", next)}
+                    />
+                  </div>
+                )}
+                {data.status.skillDraftModels ? (
+                  <div className="space-y-1">
+                    <DreamModelsEditor
+                      models={data.status.skillDraftModels}
+                      onChange={(models) => void setSkillModels("skillDraftModels", models)}
+                      title="Write skill drafts"
+                      description="Writes new skills or edits existing ones only when something worth keeping is found. A stronger model gives cleaner edits."
+                      subject="writing skill drafts"
+                    />
+                    <SkillModelRecommendations
+                      stage="draft"
+                      current={data.status.skillDraftModels}
+                      fallbackModels={effectiveDreamModels}
+                      onSelect={(next) => void setSkillModels("skillDraftModels", next)}
+                    />
+                    <div className="px-4 pb-3">
+                      <Button size="sm" variant="ghost" onClick={() => void setSkillModels("skillDraftModels", null)}>
+                        Use upkeep models instead
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <MemoryRow
+                      actions={
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void setSkillModels("skillDraftModels", effectiveDreamModels)}
+                        >
+                          Choose models
+                        </Button>
+                      }
+                    >
+                      <span>Write skill drafts</span>
+                      <Muted>Using upkeep models. Runs only when something worth keeping is found — a stronger model gives cleaner edits.</Muted>
+                    </MemoryRow>
+                    <SkillModelRecommendations
+                      stage="draft"
+                      current={null}
+                      fallbackModels={effectiveDreamModels}
+                      onSelect={(next) => void setSkillModels("skillDraftModels", next)}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+            {profiles.map((profile) => companionEditor(profile, true))}
+            <MemorySearchCard data={data} />
+          </FoldedSettingsSection>
+        </div>
+      </div>
     </>
   );
 }
@@ -440,12 +619,13 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
   const statusTone = config.effectiveRoute === "none" ? "warning" : "neutral";
 
   return (
-    <MemoryCard
-      title="Memory search"
-      aside={<RubatoStatusTag tone={statusTone}>{statusTagLabel}</RubatoStatusTag>}
-      footer="Settings stay on this device, and your API key is stored separately."
-    >
+    <>
+      <MemoryRow actions={<RubatoStatusTag tone={statusTone}>{statusTagLabel}</RubatoStatusTag>}>
+        <span className="font-medium">Memory search</span>
+        <Muted>Settings stay on this device, and your API key is stored separately.</Muted>
+      </MemoryRow>
       <MemoryRow
+        className="flex-wrap [&>div:first-child]:basis-36"
         actions={
           <Select
             value={config.route}
@@ -491,8 +671,9 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
 
       {showKeyRow ? (
         <MemoryRow
+          className="flex-wrap [&>div:first-child]:basis-36 [&>div:last-child]:max-w-full"
           actions={
-            <div className="flex items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <Input
                 nativeInput
                 size="compact"
@@ -534,7 +715,7 @@ function MemorySearchCard({ data }: { data: MemoryPageData }) {
           </Muted>
         </MemoryRow>
       ) : null}
-    </MemoryCard>
+    </>
   );
 }
 
@@ -545,7 +726,7 @@ function RunDetail({ data, store, onBack, onOpenStore }: { data: MemoryPageData;
   const last = store.lastRun!;
   return (
     <>
-      <BackLink label="Dream" onClick={onBack} />
+      <BackLink label="Automatic upkeep" onClick={onBack} />
       <RunView
         environmentId={data.environmentId}
         store={store}
@@ -556,7 +737,7 @@ function RunDetail({ data, store, onBack, onOpenStore }: { data: MemoryPageData;
             line={
               <Dots
                 parts={[
-                  { lead: "Dream of", keep: shortStamp(last.finishedAt ?? last.startedAt) },
+                  { lead: "Upkeep on", keep: shortStamp(last.finishedAt ?? last.startedAt) },
                   `Read ${last.sessions ?? 0} sessions`,
                   `Changed ${last.changed ?? 0} questions`,
                   last.model ? { keep: last.model } : null,

@@ -1,6 +1,7 @@
 // The memory page's decisions that do not need React: what "needs you", how a project's week reads,
 // where a companion's line about the person sits next to the shared memory, and how questions filter.
 import type {
+  DreamTarget,
   MemoryFileEntry,
   MemoryInsights,
   MemoryOverlap,
@@ -23,12 +24,13 @@ export interface MemorySearch {
   readonly store?: string;
   readonly file?: string;
   readonly record?: string;
+  readonly companion?: string;
 }
 
 export interface MemoryAddress {
   readonly view: MemoryView;
   readonly project: { readonly store: string; readonly file?: string } | null;
-  readonly segno: { readonly path: string } | null;
+  readonly segno: { readonly path: string; readonly companionId?: string } | null;
 }
 
 // The router parses search values as JSON, so a store named "2026" arrives as a number.
@@ -43,11 +45,13 @@ export function memorySearch(raw: Record<string, unknown>): MemorySearch {
   const store = searchText(raw.store);
   const file = searchText(raw.file);
   const record = searchText(raw.record);
+  const companion = searchText(raw.companion);
   return {
     ...(view && view !== "home" ? { view } : {}),
     ...(store ? { store } : {}),
     ...(file ? { file } : {}),
     ...(record ? { record } : {}),
+    ...(companion ? { companion } : {}),
   };
 }
 
@@ -55,7 +59,7 @@ export function memoryAddress(search: MemorySearch): MemoryAddress {
   return {
     view: search.view ?? "home",
     project: search.store ? { store: search.store, ...(search.file ? { file: search.file } : {}) } : null,
-    segno: search.record ? { path: search.record } : null,
+    segno: search.record || search.companion ? { path: search.record ?? "", ...(search.companion ? { companionId: search.companion } : {}) } : null,
   };
 }
 
@@ -67,7 +71,8 @@ export function memorySearchFor(address: MemoryAddress): MemorySearch {
     ...(view === "projects" && project
       ? { store: project.store, ...(project.file ? { file: project.file } : {}) }
       : {}),
-    ...(view === "segno" && segno ? { record: segno.path } : {}),
+    ...(view === "segno" && segno?.path ? { record: segno.path } : {}),
+    ...(view === "segno" && segno?.companionId ? { companion: segno.companionId } : {}),
   };
 }
 
@@ -105,11 +110,12 @@ export function listedStores<S extends Pick<MemoryStoreSummary, "empty" | "files
 }
 
 export type NeedsYou =
+  | { readonly kind: "improvements"; readonly id: string; readonly count: number }
   | { readonly kind: "question"; readonly id: string; readonly companionId: string; readonly text: string; readonly refs: string | null }
   | { readonly kind: "proposal"; readonly id: string; readonly companionId: string; readonly text: string; readonly refs: string | null }
   | { readonly kind: "overlap"; readonly id: string; readonly companionId: string; readonly overlap: MemoryOverlap; readonly line: string; readonly shared: string }
   | { readonly kind: "empty-stores"; readonly id: string; readonly stores: readonly string[] }
-  | { readonly kind: "dream-failed"; readonly id: string; readonly store: string; readonly reason: string | null };
+  | { readonly kind: "dream-failed"; readonly id: string; readonly store: string; readonly source: DreamTarget["kind"] | "project" };
 
 /**
  * What the person should look at, most actionable first: the companion's open questions, overlaps
@@ -122,9 +128,12 @@ export function needsYou(input: {
   readonly user: Pick<UserMemoryView, "topics"> | null;
   readonly stores: readonly MemoryStoreSummary[];
   readonly dismissed: ReadonlySet<string>;
+  readonly targets: readonly DreamTarget[];
+  readonly improvements: number;
 }): NeedsYou[] {
   const items: NeedsYou[] = [];
   const { segno } = input;
+  if (input.improvements > 0) items.push({ kind: "improvements", id: "improvements", count: input.improvements });
   if (segno?.questions) {
     for (const question of segno.questions.items) {
       if (question.sent) continue;
@@ -140,14 +149,16 @@ export function needsYou(input: {
     items.push({ kind: "overlap", id: `overlap:${overlap.line}:${overlap.shared}`, companionId: segno!.id, overlap, line: line.text, shared: sharedText });
   }
   for (const store of input.stores) {
-    if (store.empty || store.lastRun?.status !== "failed") continue;
-    items.push({ kind: "dream-failed", id: `dream:${store.store}:${store.lastRun.runId}`, store: store.store, reason: store.lastRun.reason ?? null });
+    if (!store.lastRun || !failedStatus(store.lastRun.status)) continue;
+    items.push({ kind: "dream-failed", id: `project:${store.store}:${store.lastRun.runId}`, store: store.store, source: "project" });
   }
-  if (segno?.dream?.lastStatus === "failed")
-    items.push({ kind: "dream-failed", id: `dream:${segno.id}:${segno.dream.lastRunAt ?? ""}`, store: segno.title, reason: segno.dream.reason });
+  for (const target of input.targets) {
+    if (!upkeepFailed(target)) continue;
+    items.push({ kind: "dream-failed", id: `${target.kind}:${target.companionId ?? ""}`, store: target.title, source: target.kind });
+  }
   const empty = input.stores.filter((store) => store.empty).map((store) => store.store).sort();
   if (empty.length > 0) items.push({ kind: "empty-stores", id: `empty:${empty.join(",")}`, stores: empty });
-  const rank: Record<NeedsYou["kind"], number> = { question: 0, overlap: 1, proposal: 2, "dream-failed": 3, "empty-stores": 4 };
+  const rank: Record<NeedsYou["kind"], number> = { improvements: 0, question: 1, overlap: 2, proposal: 3, "dream-failed": 4, "empty-stores": 5 };
   return items
     .filter((item) => !input.dismissed.has(item.id))
     .map((item, index) => ({ item, index }))
@@ -162,12 +173,13 @@ export function needsYou(input: {
 export function foldNeeds<T extends { readonly kind: string }>(items: readonly T[], max = 5, perKind = 2): T[] {
   const taken = new Map<string, number>();
   const shown: T[] = [];
-  for (const item of items) {
-    if (shown.length >= max) break;
-    const n = taken.get(item.kind) ?? 0;
-    if (n >= perKind) continue;
-    taken.set(item.kind, n + 1);
-    shown.push(item);
+  for (let round = 0; round < perKind && shown.length < max; round++) {
+    for (const item of items) {
+      if (shown.length >= max) break;
+      if ((taken.get(item.kind) ?? 0) !== round || shown.includes(item)) continue;
+      taken.set(item.kind, round + 1);
+      shown.push(item);
+    }
   }
   // Fewer kinds than room: fill up with the rest, still in order.
   for (const item of items) {
@@ -316,25 +328,40 @@ export function weekTotals(projects: ReadonlyArray<Pick<ProjectChanges, "files" 
   return { files: kinds.decision + kinds.reference + kinds.other, projects: projects.filter((project) => project.files.length > 0).length, kinds, writers };
 }
 
-/** The overview's dream card: when a dream last ended, which ones failed, which run now, how many are on. */
-export function dreamGlance(stores: ReadonlyArray<Pick<MemoryStoreSummary, "store" | "enabled" | "lastRun" | "running" | "empty" | "files">>): {
+function failedStatus(status: string | null | undefined): boolean {
+  return status === "failed" || status === "crashed" || status === "error";
+}
+
+function upkeepFailed(target: DreamTarget): boolean {
+  // The service also sets error for "busy" and "not-due"; neither is a failure.
+  return failedStatus(target.lastStatus) || (!target.lastStatus && Boolean(target.error));
+}
+
+/** Project runs live in stores; the center owns the shared, companion and document runs. */
+export function dreamGlance(stores: ReadonlyArray<Pick<MemoryStoreSummary, "store" | "enabled" | "lastRun" | "running" | "empty" | "files">>, targets: readonly DreamTarget[]): {
   readonly lastAt: string | null;
   readonly failed: readonly string[];
   readonly running: readonly string[];
   readonly on: number;
 } {
-  const listed = listedStores(stores);
   let lastAt: string | null = null;
-  for (const store of listed) {
+  for (const store of stores) {
     const at = store.lastRun?.finishedAt ?? store.lastRun?.startedAt ?? null;
-    if (at && (!lastAt || at > lastAt)) lastAt = at;
+    if (at && (!lastAt || Date.parse(at) > Date.parse(lastAt))) lastAt = at;
+  }
+  for (const target of targets) {
+    if (target.lastAt && (!lastAt || Date.parse(target.lastAt) > Date.parse(lastAt))) lastAt = target.lastAt;
   }
   return {
     lastAt,
-    failed: listed.filter((store) => store.lastRun?.status === "failed").map((store) => store.store),
-    running: listed.filter((store) => store.running !== null).map((store) => store.store),
-    on: listed.filter((store) => store.enabled).length,
+    failed: [...stores.filter((store) => failedStatus(store.lastRun?.status)).map((store) => store.store), ...targets.filter(upkeepFailed).map((target) => target.title)],
+    running: [...stores.filter((store) => store.running !== null).map((store) => store.store), ...targets.filter((target) => target.running).map((target) => target.title)],
+    on: listedStores(stores).filter((store) => store.enabled).length + targets.filter((target) => target.enabled).length,
   };
+}
+
+export function isMemoryTopic(path: string): boolean {
+  return /(?:^|\/)areas\/[^/]+\.md$/.test(path);
 }
 
 /** A companion record's name as a person reads it: the day, the week, or the file's own name. */

@@ -67,6 +67,8 @@ const user: Pick<UserMemoryView, "topics"> = {
 describe("needsYou", () => {
   it("puts open questions first, then overlaps, proposals, failed dreams and empty stores", () => {
     const items = needsYou({
+      improvements: 0,
+      targets: [{ kind: "companion", title: "Segno", companionId: "segno", enabled: true, running: false, lastAt: null, lastStatus: "failed", error: null }],
       segno: segno({ dream: { lastRunAt: "2026-11-09T04:07:23+09:00", lastStatus: "failed", reason: "every model failed", attempts: [], blocks: {} } }),
       overlaps: [{ line: "user-a", shared: "constraints/approve-paid-runs.md", relation: "overlap", note: "both about money" }],
       user,
@@ -82,6 +84,8 @@ describe("needsYou", () => {
 
   it("leaves out what the person put away and overlaps whose lines are gone", () => {
     const items = needsYou({
+      improvements: 0,
+      targets: [],
       segno: segno(),
       overlaps: [{ line: "user-gone", shared: "constraints/approve-paid-runs.md", relation: "same", note: "" }],
       user,
@@ -95,7 +99,7 @@ describe("needsYou", () => {
 describe("foldNeeds", () => {
   it("keeps at most two of a kind so the other kinds show, then fills up in order", () => {
     const items = ["q1", "q2", "q3", "q4", "o1", "o2", "o3", "p1", "e1"].map((id) => ({ id, kind: id[0]! }));
-    expect(foldNeeds(items).map((item) => item.id)).toEqual(["q1", "q2", "o1", "o2", "p1"]);
+    expect(foldNeeds(items).map((item) => item.id)).toEqual(["q1", "q2", "o1", "p1", "e1"]);
     expect(foldNeeds(items.filter((item) => item.kind === "q")).map((item) => item.id)).toEqual(["q1", "q2", "q3", "q4"]);
   });
 });
@@ -214,6 +218,8 @@ describe("memory page address", () => {
   it("writes only the open view's target", () => {
     const project = { store: "rubato", file: "decisions/x.md" };
     const segno = { path: "people/a.md" };
+    const selected = { view: "segno", record: "memory/areas/habits.md", companion: "roo" };
+    expect(memorySearchFor(memoryAddress(memorySearch(selected)))).toEqual(selected);
     expect(memorySearchFor({ view: "projects", project, segno })).toEqual({
       view: "projects",
       store: "rubato",
@@ -239,15 +245,18 @@ describe("the overview's summary cards", () => {
     expect(totals).toEqual({ files: 3, projects: 2, kinds: { decision: 1, reference: 1, other: 1 }, writers: { dream: 2, session: 1, you: 1 } });
   });
 
-  it("reads the dream's state from the stores that hold memory", () => {
+  it("combines all projects including first-run failures with the other upkeep targets", () => {
     const store = (name: string, extra: object) => ({ store: name, enabled: true, lastRun: null, running: null, empty: false, files: 3, ...extra });
     const glance = dreamGlance([
       store("a", { lastRun: { runId: "1", status: "done", finishedAt: "2026-12-08T10:00:00Z", attempts: [], landed: true } }),
       store("b", { lastRun: { runId: "2", status: "failed", finishedAt: "2026-12-09T01:00:00Z", attempts: [], landed: false } }),
       store("c", { enabled: false, running: { source: "gui" } }),
       store("empty", { empty: true, files: 0, lastRun: { runId: "3", status: "failed", finishedAt: "2026-12-10T00:00:00Z", attempts: [], landed: false } }),
+    ], [
+      { kind: "user", title: "Shared memory", enabled: true, running: false, lastAt: null, lastStatus: null, error: "Not available" },
+      { kind: "docs", title: "Roo", enabled: true, running: true, lastAt: "2026-12-12T01:00:00Z", lastStatus: "done", error: null },
     ]);
-    expect(glance).toEqual({ lastAt: "2026-12-09T01:00:00Z", failed: ["b"], running: ["c"], on: 2 });
+    expect(glance).toEqual({ lastAt: "2026-12-12T01:00:00Z", failed: ["b", "empty", "Shared memory"], running: ["c", "Roo"], on: 4 });
   });
 
   it("names a companion record by its day, week or file", () => {

@@ -21,7 +21,7 @@
 // one writer, so neither has to lock: the app writes settings, intent and decisions; the service
 // writes the secret, pairing, outbox state, handoff and state. Every write is a rename, so a reader
 // sees a whole file or the old one.
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { companionHome } from '../companion.mjs';
@@ -310,7 +310,7 @@ export const FILES_MAX = 10;
  *   op 'edit'   new `text` for Segno's own `messageId`
  */
 export function enqueueMessage({ text, target, source = 'tool', heldReason, op = 'send', files, voice, voiceText, sanitize,
-  emoji, messageId, disableNotification } = {}, env = process.env) {
+  emoji, messageId, disableNotification } = {}, env = process.env, { proposal } = {}) {
   if (!OUTBOX_OPS.includes(op)) throw new TypeError(`op must be one of ${OUTBOX_OPS.join(', ')}`);
   const hasText = typeof text === 'string' && text.trim() !== '';
   if (text !== undefined && !hasText) throw new TypeError('text must be a non-empty string');
@@ -329,11 +329,19 @@ export function enqueueMessage({ text, target, source = 'tool', heldReason, op =
   if (op === 'edit' && !hasText) throw new TypeError('an edit needs the new text');
   if (target !== 'user' && !(target && typeof target === 'object' && target.chatId !== undefined))
     throw new TypeError("target must be 'user' or an object with a chatId");
+  // Only the resident publisher passes this third argument, while holding the
+  // proposal lock. A retry after a lost receipt must never reset a sent row.
+  const id = proposal ? `m_proposal_${createHash('sha256').update(proposal.deliveryId).digest('hex')}` : newOutboxId();
+  if (proposal) {
+    const prior = readOutboxRow(id, env);
+    if (prior) return prior;
+  }
   const rows = listOutbox(env);
   if (rows.filter((row) => row.state === 'held').length >= MESSENGER_LIMITS.heldMax)
     throw new Error(`too many messages already wait for the user (${MESSENGER_LIMITS.heldMax})`);
   const row = {
-    id: newOutboxId(),
+    id,
+    ...(proposal ? { proposal } : {}),
     state: 'queued',
     ...(op === 'send' ? {} : { op }),
     ...(hasText ? { text } : {}),

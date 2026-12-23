@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,7 +11,8 @@ import { createMcpService } from "../../pi-runtime/features/mcp/service.mjs";
 import { readAllocation, TOOL_SEATS } from "../../pi-runtime/features/session-link/agent-allocation.mjs";
 import { createEffortSettings } from "../../t3-integration/src/auth/effort.mjs";
 import { createAuthService } from "../../t3-integration/src/auth/service.mjs";
-import { createMemoryService } from "../../t3-integration/src/memory/service.mjs";
+import { createMemoryService, handleMemoryRequest } from "../../t3-integration/src/memory/service.mjs";
+import { hashContent } from "../../companion/proposal-store.mjs";
 import { SKILL_PROPOSAL_VERSION } from "../../t3-integration/src/memory/skill-proposals.mjs";
 import { createPromptsService, handlePromptsRequest } from "../../t3-integration/src/prompts/service.mjs";
 import { createContext } from "./context.mjs";
@@ -122,6 +124,50 @@ test("titles and dream use distinct JSONC ladders and the live memory reader", a
   assert.equal((await models.show(ctx, { section: "title" })).values.title.custom, false);
 });
 
+test("control and standalone CLI share the Dream switch and confirmed private-to-shared move", async t => {
+  const { home, env, cwd } = fixture(t);
+  env.RUBATO_MEMORY_HOME = join(cwd, "isolated-memory");
+  const cli = fileURLToPath(new URL("../rubato-control.mjs", import.meta.url));
+  const show = view => JSON.parse(execFileSync(process.execPath, [cli, "show", "memory", "--stdin"],
+    { input: JSON.stringify({ view }), env, cwd, encoding: "utf8" })).values;
+  const change = (operation, input, opts) => control({ action: "change", domain: "memory", operation, input },
+    { home, env, cwd, ...opts });
+  assert.equal(show("dream-center").selfImprovementEnabled, true);
+  await change("config", { selfImprovementEnabled: false });
+  assert.equal(show("dream-center").selfImprovementEnabled, false);
+  await change("config", { selfImprovementEnabled: true });
+  env.RUBATO_DISABLE_SKILL_PROPOSALS = "1";
+  assert.equal(show("dream-center").selfImprovementEnabled, false);
+  assert.equal(show("dream-center").selfImprovementDisabledByEnv, true);
+  const dir = join(home, "companion", "memory", "areas");
+  mkdirSync(dir, { recursive: true });
+  const selection = "Ask before publishing.";
+  writeFileSync(join(dir, "work.md"), `# Work\n${selection}\nPrivate: only for Segno.\n`);
+  const target = () => {
+    const { id, pages: [{ path, revision }] } = show("me-pages").companions[0];
+    return { companionId: id, path, revision };
+  };
+  const input = { ...target(), selection };
+  await assert.rejects(change("me-share", input));
+  const scoped = { env: { ...env, RUBATO_PI_ROLE: "companion" } };
+  await assert.rejects(change("me-share", { ...input, confirmed: true }, scoped), /Only the user/);
+  await change("me-share", { ...input, confirmed: true }, { ...scoped,
+    getBranch: () => [{ type: "message", message: { role: "user", content: "이 규칙을 모든 프로젝트에 적용해." } }] });
+  const shared = show("user-view");
+  assert.equal(shared.count, 1);
+  assert.deepEqual(shared.topics[0].items[0].conclusion, [selection]);
+  assert.doesNotMatch(JSON.stringify(shared), /only for Segno/);
+  await change("me-edit", { ...target(), text: "# Work\nUpdated" });
+  await change("me-edit", { ...target(), text: null });
+  assert.equal(show("me-pages").companions[0].pages.length, 0);
+  const calls = [];
+  for (const kind of ["user", "companion", "docs"]) {
+    const body = { kind, ...(kind === "user" ? {} : { companionId: "segno" }) };
+    await change("dream-now", body, { request: (path, request) => { calls.push([path, request]); return { ok: true }; } });
+    assert.deepEqual(calls.at(-1), ["/rubato/memory/dream-now", { method: "POST", body }]);
+  }
+});
+
 test("prompt actions reach the real HTTP handler, sync edits and restore default lead text", async t => {
   const ctx = fixture(t);
   let synced = 0;
@@ -160,12 +206,8 @@ test("proposal diff, approval, skill lookup and rejection use the same installed
   const folder = join(ctx.home, "memory", "skill-proposals");
   mkdirSync(folder, { recursive: true });
   const draftContent = "---\nname: fixture-skill\ndescription: User test\n---\n\nCheck first.\n";
-  for (const id of ["proposal-a", "proposal-b"]) {
-    writeFileSync(join(folder, `${id}.json`), JSON.stringify({
-      id, version: SKILL_PROPOSAL_VERSION, skillName: "fixture-skill", targetScope: "user",
-      kind: "skill", action: "create", draftContent, status: "pending", fingerprint: id,
-    }));
-  }
+  const seed = proposalFixture(ctx);
+  for (const id of ["proposal-a", "proposal-b"]) seed(id, { details: { draft: draftContent } });
   const memory = createMemoryService({ env: ctx.env, skillProposals: {
     agentsSkillsDir: join(ctx.cwd, ".agents", "skills"), allowBundledProposals: false, syncAgySkills: async () => {},
   } });
@@ -173,12 +215,96 @@ test("proposal diff, approval, skill lookup and rejection use the same installed
   assert.equal((await proposals.show(ctx)).values.pendingCount, 2);
   const id = "proposal-a";
   assert.equal((await proposals.show(ctx, { id })).values.draftContent, draftContent);
-  assert.equal((await proposals.change(ctx, "approve", { id })).status, "approved");
+  const applied = await proposals.change(ctx, "approve", { id });
+  assert.equal(applied.status, "approved");
+  assert.equal(applied.decision.agySync, "synced");
+  await assert.rejects(proposals.change(ctx, "approve", { id }), /no longer/);
   assert.equal((await proposals.change(ctx, "reject", { id: "proposal-b", reason: "duplicate" })).status, "rejected");
   assert.equal((await proposals.show(ctx, { status: "pending" })).values.pendingCount, 0);
   assert.ok((await skills.show(ctx)).choices.name.includes("fixture-skill"));
   assert.equal((await skills.show(ctx, { name: "fixture-skill" })).values.text, draftContent);
   await assert.rejects(skills.show(ctx, { name: "../../rubato" }), /Unknown skill/);
+});
+
+function proposalFixture(ctx) {
+  const dir = join(ctx.env.RUBATO_MEMORY_HOME ?? join(ctx.home, 'memory'), 'skill-proposals');
+  mkdirSync(dir, { recursive: true });
+  ctx.env.RUBATO_ENVIRONMENT_ID = 'test';
+  return (id, patch = {}) => {
+    const value = {
+      id, version: SKILL_PROPOSAL_VERSION, revision: 3, skillName: 'fixture-skill',
+      state: 'ready_for_user', kind: 'skill', operation: 'create', fingerprint: id, createdAt: new Date().toISOString(),
+      origin: { environment: ctx.env.RUBATO_ENVIRONMENT_ID, store: 'local', workspacePath: realpathSync(ctx.cwd), runIds: ['run'], evidenceRefs: ['one'] },
+      target: { type: 'user-skill', owner: 'user', stableId: 'fixture-skill', baseRevision: null, relevantHashes: {}, checkSpec: 'Keep records.' },
+      brief: { locale: 'en', action: 'Check for duplicates.', effect: 'No duplicate entries.', scope: 'Invoices.', problem: 'Duplicated bills.' },
+      details: { change: 'Send once.', draft: 'A technical note.', guarantees: 'Keep records.', evidenceRefs: ['one'] },
+      review: { reviewer: 'engine', verdict: 'ready_for_user' }, action: {}, decision: {}, publication: { revision: 1 },
+      evidence: [{ sessionId: 'one', excerpt: 'Verified', kind: 'verifier_pass' }], ...patch,
+    };
+    writeFileSync(join(dir, `${id}.json`), JSON.stringify(value));
+    return value;
+  };
+}
+
+test('published improvements round-trip through control, HTTP and standalone CLI without surfacing silent records', async t => {
+  const ctx = fixture(t);
+  ctx.env.RUBATO_MEMORY_HOME = join(ctx.cwd, 'isolated');
+  const seed = proposalFixture(ctx);
+  for (const state of ['drafted', 'reviewing', 'auto_resolved', 'auto_dismissed']) seed(state, { state, publication: {} });
+  const relevantHashes = { 'invoice.js': hashContent('bill();') };
+  writeFileSync(join(ctx.cwd, 'invoice.js'), 'bill();');
+  const target = { type: 'workspace', owner: 'user', stableId: 'fixture-skill', checkSpec: 'One bill per order.',
+    relevantHashes, baseRevision: hashContent(JSON.stringify(relevantHashes)) };
+  const visible = seed('eligible', { kind: 'structural', operation: 'note', target });
+  seed('internal', { kind: 'structural', operation: 'note', target: { ...target, type: 'rubato-internal', owner: 'author' } });
+  ctx.env.RUBATO_SKILL_AUTHOR_MODE = '0';
+  const calls = [];
+  const memory = createMemoryService({ env: ctx.env, skillProposals: { lead: {
+    stage: async cwd => { calls.push(cwd); return { sessionId: 'one-lead' }; },
+    start: async (_, cwd, message) => { calls.push(message); assert.equal(cwd, visible.origin.workspacePath); },
+  } } });
+  const request = async (path, { body }) => {
+    const res = await handleMemoryRequest(memory, new Request(`http://localhost${path}`, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
+    const answer = await res.json();
+    if (!res.ok) throw new Error(`${res.status} ${answer.error.code}`);
+    return answer;
+  };
+  const change = (operation, input) => control({ action: 'change', domain: 'proposals', operation, input }, { ...ctx, request });
+  const cli = (operation, input) => JSON.parse(execFileSync(process.execPath,
+    [fileURLToPath(new URL('../rubato-control.mjs', import.meta.url)), ...operation.split(' '), '--stdin'],
+    { env: ctx.env, cwd: ctx.cwd, input: JSON.stringify(input), encoding: 'utf8' }));
+  const list = cli('show proposals', {}).values;
+  assert.deepEqual(list.proposals.map(p => p.id), [visible.id]);
+  for (const field of ['kind', 'origin', 'state', 'brief', 'review', 'action', 'evidence', 'target', 'details']) {
+    assert.deepEqual(list.proposals[0][field], visible[field]);
+  }
+  for (const name of ['show', 'diff', 'reject', 'approve', 'dispatch', 'mark-fixed']) {
+    await assert.rejects(request(`/rubato/memory/skill-proposal-${name}`, { body: { id: 'reviewing' } }), /404/);
+  }
+  await assert.rejects(change('dispatch', { id: 'internal' }), /403/);
+  const input = { id: visible.id, revision: visible.revision, requestId: 'confirmed-1' };
+  await assert.rejects(change('dispatch', { ...input, revision: 1 }), /409/);
+  const { result } = await change('dispatch', input);
+  assert.equal(result.state, 'in_progress');
+  assert.equal(result.action.requestId, input.requestId);
+  assert.equal(result.action.sessionId, 'one-lead');
+  assert.equal(cli('change proposals dispatch', input).result.action.sessionId, 'one-lead');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], visible.origin.workspacePath);
+  assert.ok(calls[1].includes(visible.brief.action) && calls[1].includes(visible.target.checkSpec));
+  assert.equal(cli('show proposals', { status: 'in_progress' }).values.proposals[0].id, visible.id);
+  assert.equal(cli('change proposals mark-fixed', { id: visible.id, revision: result.revision }).result.decision.kind, 'fixed');
+  assert.equal((await request('/rubato/memory/skill-proposal-show', { body: { id: visible.id } })).state, 'approved');
+  seed('decline');
+  assert.equal(cli('change proposals reject', { id: 'decline', reason: 'Already covered' }).result.decision.reason, 'Already covered');
+  const draft = '---\nname: fixture-skill\ndescription: Check bills\n---\nCheck for an existing receipt before sending.\n';
+  seed('apply', { details: { draft } });
+  const applied = cli('change proposals approve', { id: 'apply', revision: 3 }).result;
+  assert.equal(applied.state, 'approved');
+  assert.equal(applied.decision.kind, 'applied');
+  assert.equal(readFileSync(applied.appliedPath, 'utf8'), draft);
+  assert.equal(applied.decision.agySync, applied.syncedAgy ? 'synced' : 'failed');
 });
 
 test("MCP declarations survive toggles, never echo private arguments or env, and launch a real fixture server", async t => {

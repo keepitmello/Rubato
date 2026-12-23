@@ -42,7 +42,10 @@ vi.mock("./settingsLayout", () => ({
 }));
 vi.mock("./RubatoCompanionPicture", () => ({ RubatoCompanionPicture: () => <div data-testid="picture" /> }));
 vi.mock("./RubatoMemorySettings", () => ({
-  DreamModelsEditor: ({ description }: { description: ReactNode }) => <p>{description}</p>,
+  useRubatoModels: () => [{ slug: "fixture/global", name: "Shared model" }, { slug: "fixture/local", name: "Personal model" }],
+}));
+vi.mock("../../state/rubatoMemory", () => ({
+  rubatoMemory: { dreamCenter: async () => ({ targets: [{ kind: "companion", companionId: "segno", models: [{ model: "fixture/global" }] }] }) },
 }));
 vi.mock("../../composerDraftStore", () => ({ useComposerDraftStore: { getState: () => ({ setPrompt: fake.setPrompt }) } }));
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
@@ -144,9 +147,13 @@ it.each([false, true])("describes Dream selection with a companion override: %s"
   fake.companions = [row("segno", "Segno", { settings: { ...settings, dream } })];
   const host = await mount();
   const text = () => host.querySelector("[data-rubato-companion-dream-models]")?.textContent;
-  await vi.waitFor(() => expect(text()).toContain(override ? "first one that answers" : "Settings › Memory"));
-  if (override) expect(text()).not.toContain("automatically");
-  else expect(text()).toMatch(/list is empty.*automatically uses connected models.*this companion only/);
+  await vi.waitFor(() => expect(text()).toContain(override ? "Personal model" : "Shared model"));
+  expect(text()).not.toContain("fixture/");
+  expect(host.textContent).toContain("Upkeep models");
+  expect(text()).toContain("Every week");
+  expect(host.querySelector("#rubato-companion-dream [role=combobox]")).toBeNull();
+  await act(async () => button(host, "Open automatic upkeep")!.click());
+  expect(fake.navigate).toHaveBeenCalledWith({ to: "/memory", search: { view: "dream" } });
 });
 
 it("keeps every piece editable under Advanced, and Full text opens the card's piece there", async () => {

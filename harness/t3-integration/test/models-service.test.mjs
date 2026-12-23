@@ -26,7 +26,8 @@ test("neither the model service nor Settings offers a separate Guide model", asy
   assert.equal(res.status, 404);
   const page = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
   assert.doesNotMatch(page, /rubatoGuide|Rubato Guide|guideStatus|rubato-worker-models/);
-  assert.match(page, /<RubatoTitleModelsSection[\s\S]*?<DreamModelsEditor[\s\S]*?rubato-other-models/);
+  assert.match(page, /<RubatoTitleModelsSection[\s\S]*?<DreamLink[\s\S]*?rubato-other-models/);
+  assert.doesNotMatch(page, /DreamModelsEditor/);
 });
 
 test("models service reads, saves and resets the agent allocation", async (t) => {

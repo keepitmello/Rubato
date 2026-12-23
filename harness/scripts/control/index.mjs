@@ -41,12 +41,15 @@ export async function control({ action, domain, operation, input = {} }, options
     const companion = ctx.env.RUBATO_PI_ROLE === 'companion';
     if (deciding && companion) throw new Error('A companion cannot decide its own proposals. Leave the review to the user.');
     if ((deciding && (ctx.sessionId || options.getBranch || ctx.env.RUBATO_PI_ROLE)) ||
-        (companion && (['companions', 'external-companions', 'push', 'calls'].includes(domain) ||
+        (companion && (['companions', 'external-companions', 'push', 'calls', 'proposals'].includes(domain) ||
+        (domain === 'memory' && ['me-edit', 'me-share', 'dream-now', 'config'].includes(operation)) ||
         (domain === 'onboarding' && ['setup', 'enable-segno'].includes(operation))))) {
       const { stepOrigin, freshOrigin, userOrigin } = await import('../../companion/origin.mjs');
       const state = freshOrigin();
       for (const entry of options.getBranch?.() ?? []) stepOrigin(state, entry);
-      if (!userOrigin(state.origin)) throw new Error('Only the user can change companion settings. Wait for a user-opened turn.');
+      if (!userOrigin(state.origin)) throw new Error(domain === 'proposals'
+        ? 'Only the user can decide a proposal. Wait for a user-opened turn.'
+        : 'Only the user can change companion settings. Wait for a user-opened turn.');
     }
     const payload = await resolveInput(input, ctx, sensitive);
     const result = await owner.change(ctx, operation, payload);

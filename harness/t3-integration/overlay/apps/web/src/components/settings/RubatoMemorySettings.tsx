@@ -18,6 +18,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
+import { uiText } from "../../rubatoI18n";
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerProvidersAtom } from "../../state/server";
@@ -211,7 +212,7 @@ export function RunView({
       ) : null}
 
       {detail.report ? (
-        <MemoryFold title="The dream's report">
+        <MemoryFold title="Upkeep report">
           <div className="px-4 pt-1 text-[13px]">
             <ChatMarkdown text={detail.report} cwd={undefined} />
           </div>
@@ -482,6 +483,10 @@ export function FileViewer({
 }
 
 const REASONING_LEVELS: readonly DreamReasoning[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const REASONING_LABELS: Record<DreamReasoning, string> = {
+  off: "Off", minimal: "Minimal reasoning", low: "Low reasoning", medium: "Medium reasoning",
+  high: "High reasoning", xhigh: "Extra high reasoning", max: "Maximum reasoning",
+};
 const DEFAULT_REASONING = "__default__";
 
 /** The Rubato instance's catalogue: every model a dream could run on. */
@@ -520,7 +525,7 @@ export function SkillModelRecommendations({
           >
             <ModelIcon slug={rec.model} />
             <span translate="no">{rec.name}</span>
-            <span className="text-muted-foreground">({rec.reasoning})</span>
+            <span className="text-muted-foreground">({uiText(REASONING_LABELS[rec.reasoning])})</span>
           </Button>
         );
       })}
@@ -537,14 +542,14 @@ export function DreamModelsEditor({
   models,
   onChange,
   title = "Models",
-  description = "The dream tries these in order and uses the first one that answers.",
-  subject = "the dream",
+  description = "Automatic upkeep uses the first available model in this list.",
+  subject = "automatic upkeep",
 }: {
   models: readonly DreamModel[];
   onChange: (next: readonly DreamModel[]) => void;
   title?: string;
   description?: ReactNode;
-  /** What the ladder runs, for the labels: "the dream", "titles". */
+  /** Which task uses these models, for labels such as “Add a model to automatic upkeep”. */
   subject?: string;
 }) {
   const catalogue = useRubatoModels();
@@ -572,7 +577,7 @@ export function DreamModelsEditor({
         {models.map((entry, index) => (
           <li
             key={entry.model}
-            className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border/60 bg-background/40 px-2 py-1.5"
+            className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-[var(--rb-radius-control)] border-[0.5px] border-[var(--rb-hairline)] bg-background px-2 py-1.5"
           >
             <span className="w-4 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
             <ModelIcon slug={entry.model} />
@@ -589,14 +594,14 @@ export function DreamModelsEditor({
                 update(index, next === DEFAULT_REASONING ? null : (next as DreamReasoning));
               }}
             >
-              <SelectTrigger size="sm" className="w-28" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
-                <SelectValue>{entry.reasoning ?? "Default"}</SelectValue>
+              <SelectTrigger size="sm" className="w-44 max-w-full" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
+                <SelectValue>{entry.reasoning ? REASONING_LABELS[entry.reasoning] : "Default"}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem value={DEFAULT_REASONING}>Default</SelectItem>
                 {REASONING_LEVELS.map((level) => (
                   <SelectItem key={level} value={level}>
-                    {level}
+                    {REASONING_LABELS[level]}
                   </SelectItem>
                 ))}
               </SelectPopup>

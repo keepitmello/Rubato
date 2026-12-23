@@ -65,6 +65,13 @@ async function main(argv: readonly string[]): Promise<number> {
     if (command === "rule-block") return 0
     throw new Error("Manage shared user memory in Settings > Memory or on the memory host.")
   }
+  if (command === "promote") {
+    const verdict = liveMemoryVerdict({ env, home: homedir(), cliPath: join(here, "..", "dream", "cli.ts") })
+    if (!verdict.allowed || (argv.includes("--host") && route?.mode !== "host")) throw new Error("Memory is unavailable.")
+    const { promote } = await import("./promote")
+    process.stdout.write(`${JSON.stringify(await promote(memoryRoot, JSON.parse(readFileSync(0, "utf8"))))}\n`)
+    return 0
+  }
   if (command === "rule-block") {
     const lines = await confirmedRuleLines(memoryRoot)
     if (lines.length) process.stdout.write(`<confirmed_user_rules>\n${lines.map((line) => `- ${line}`).join("\n")}\n</confirmed_user_rules>`)

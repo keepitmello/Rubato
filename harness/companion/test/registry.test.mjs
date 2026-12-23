@@ -136,7 +136,7 @@ test('services and search indices are distinct while Segno Telegram remains off'
   const { env, profile } = box(t);
   for (const id of ['segno', profile.id]) writeSettings({ enabled: true }, companionEnv(id, env));
   const services = residentServices(env);
-  assert.deepEqual(services.map(s => s.name), ['companion', 'companion-dream', 'companion:other', 'companion-dream:other', 'messenger:other', 'scheduler', 'hub', 'simulator-watch', CALL_SERVICE.name]);
+  assert.deepEqual(services.map(s => s.name), ['companion', 'companion-dream', 'companion:other', 'companion-dream:other', 'messenger:other', 'gardener', 'scheduler', 'hub', 'simulator-watch', CALL_SERVICE.name]);
   const a = segnoSearchEnv(companionEnv('segno', env));
   const b = segnoSearchEnv(companionEnv(profile.id, env));
   assert.notEqual(a.MSEARCH_INDEX, b.MSEARCH_INDEX);

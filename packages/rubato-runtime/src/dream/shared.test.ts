@@ -12,6 +12,7 @@ import { readInputsLedger } from "../user-memory/observations"
 import { userStore } from "../user-memory/store"
 import { runAuthorityDream } from "./authority"
 import { LANGUAGE_MIGRATION_ID, migrationsPath } from "./migrate-language"
+import { appProjection } from "./reader-fixture"
 import { readDreamState } from "./runner"
 import type { DreamPage } from "./shared"
 
@@ -49,6 +50,8 @@ if (INPUTS_DIR) {
   mkdirSync(join(MEMORY_DIR, "preferences"), { recursive: true })
   writeFileSync(join(MEMORY_DIR, "preferences/units.md"), "---\\ndescription: Use metric\\n---\\n\\n## Conclusion\\n- Use metric\\n")
   writeFileSync(join(OUT_DIR, "report.md"), "## Summary\\nUse metric\\n")
+} else if (process.argv.at(-1).includes("## Verified sessions")) {
+  console.log(JSON.stringify({ candidates: [] }))
 } else if (process.argv.at(-1).startsWith("# Candidate")) {
   if (!process.argv.at(-1).includes("Existing cache")) process.exit(3)
   console.log("WRITE decisions/cache.md\\nREASON: changed\\n---\\ndescription: Cache\\n---\\n\\n## Conclusion\\n- Keep the cache small.")
@@ -107,6 +110,49 @@ function pair() {
   return { client, host, relay, sent, cli }
 }
 
+test("a completed private interval can trigger triage only on its authority, with improvements enabled", async () => {
+  const { COMPANION_ENTRY } = await import(new URL("../../../../harness/companion/companion.mjs", import.meta.url).href)
+  const { host, client } = pair()
+  const now = Date.now()
+  const at = new Date(now).toISOString()
+  for (const machine of [host, client]) {
+    const cwd = join(machine.home, ".rubato/companion")
+    mkdirSync(cwd, { recursive: true })
+    const id = "private-session"
+    put(join(machine.env.RUBATO_PI_CODING_AGENT_DIR, "sessions", `${id}.jsonl`), [
+      { type: "session", id, cwd, timestamp: at },
+      { type: "custom", customType: COMPANION_ENTRY, data: { id: "segno" } },
+      { type: "message", timestamp: at, message: { role: "user", content: "Verify the report." } },
+      { type: "message", timestamp: at, message: { role: "assistant", content: "The report is ready." } },
+    ].map(entry => JSON.stringify(entry)).join("\n"))
+    const team = join(machine.home, ".rubato/senpi-task/teams/runtime/check")
+    put(join(team, "state.json"), JSON.stringify({ teamRunId: "check", leadSessionId: id,
+      members: [{ kind: "verifier", name: "reviewer", status: "completed" }] }))
+    put(join(team, "tasks/1.json"), JSON.stringify({ owner: "reviewer", status: "completed", subject: "Independent verifier verdict: PASS" }))
+    const run = (since: number, disabled = "0") => {
+      const result = spawnSync(process.execPath, [join(import.meta.dir, "cli.ts"), "--companion-improvement", "segno", "--since", new Date(since).toISOString()], {
+        cwd: machine.home, env: { ...machine.env, RUBATO_DISABLE_SKILL_PROPOSALS: disabled }, encoding: "utf8",
+      })
+      expect(result.status, result.stderr).toBe(0)
+    }
+    const runs = join(machine.root, "skill-proposals/runs")
+    run(now - 1000, "1")
+    run(now + 1000)
+    const config = join(machine.home, ".rubato/rubato.jsonc")
+    const original = readFileSync(config, "utf8")
+    put(config, JSON.stringify({ memory: { dream: { self_improvement: { enabled: false } } } }))
+    run(now - 1000)
+    expect(existsSync(runs)).toBe(false)
+    put(config, original)
+    run(now - 1000)
+    expect(existsSync(runs)).toBe(machine === host)
+    run(now - 1000)
+    if (machine === host) expect(readdirSync(runs)).toHaveLength(1)
+    else expect(existsSync(join(machine.root, "skill-proposals"))).toBe(false)
+    expect(existsSync(userStore(machine.root).paths.repo)).toBe(false)
+  }
+}, 60_000)
+
 test("scheduled capture stays private, retries a disconnect, and reaches the same guarded user curator as companion vocabulary", async () => {
   const { client, host, relay, sent, cli } = pair()
   const at = new Date(Date.now() - 120_000).toISOString()
@@ -117,6 +163,10 @@ test("scheduled capture stays private, retries a disconnect, and reaches the sam
   session(client.cwd, "session-private", "metric please; orchid; PRIVATE-TRANSCRIPT")
   session(join(client.home, ".rubato/companion"), "companion", "PRIVATE-JOURNAL")
   session(client.cwd, "agy-private", "PRIVATE-AGY", "agy-bridge-sessions")
+  const appDir = join(client.home, ".rubato/t3-home/userdata")
+  mkdirSync(appDir, { recursive: true })
+  const appAt = appProjection(join(appDir, "state.sqlite"), client.cwd, Date.parse(at))
+  put(join(client.home, ".rubato/schedule/state.json"), JSON.stringify({ runs: [{ sessionId: "cron" }] }))
   session(join(client.home, ".rubato/companion"), "agy-companion", "PRIVATE-AGY-JOURNAL", "agy-bridge-sessions")
   put(join(client.root, "self/repo/user.md"), "PRIVATE-PROFILE")
   put(join(client.root, "agents/user.shared/runtime/dictation-corrections.jsonl"), "PRIVATE-CORRECTIONS")
@@ -127,7 +177,7 @@ test("scheduled capture stays private, retries a disconnect, and reaches the sam
   put(join(client.home, ".rubato/rubato.jsonc"), JSON.stringify({ memory: { dream: { models: ["fake/fixture"], stores: { demo: { enabled: false } } } } }))
   const stores = (await cli()).data.stores
   expect(stores.map((item: {store: string}) => item.store)).toEqual(["demo", "shared.demo"])
-  expect(stores[1]).toMatchObject({ newSessions: 2, due: true, migrationDue: false })
+  expect(stores[1]).toMatchObject({ newSessions: 3, due: true, migrationDue: false })
   expect((await cli("--forget", "shared.demo")).code).toBe(2)
   const disconnected = await relay(cli("--due"), true)
   expect(disconnected.code).toBe(1)
@@ -157,10 +207,11 @@ test("scheduled capture stays private, retries a disconnect, and reaches the sam
   expect(readFileSync(path, "utf8")).toContain("Keep the cache small")
   expect((await readDreamState(scratch)).cursors?.["session-private"]).toBe(at)
   expect((await readDreamState(scratch)).cursors?.["agy-private"]).toBe(at)
+  expect((await readDreamState(scratch)).cursors?.["acp:app"]).toBe(appAt)
   expect(readFileSync(join(scratch.runtime, "dream/runs", connected.data.runs[0].runId, "out/report.md"), "utf8")).toContain("decisions/cache.md")
   expect(existsSync(scratch.repo)).toBe(false)
   expect(existsSync(join(sameName.repo, "decisions/cache.md"))).toBe(false)
-  expect(JSON.stringify(sent)).not.toMatch(/PRIVATE-|session-private|private-run|\.jsonl/)
+  expect(JSON.stringify(sent)).not.toMatch(/PRIVATE-|session-private|private-run|\.jsonl|acp:app|독립 검증자|state\.sqlite/)
   expect(sent.map(item => item.store)).toEqual(["demo", null, null, null, "demo", "demo", null])
   const deadline = Date.now() + 15_000
   while (!(await readInputsLedger(user)).lastRunId && Date.now() < deadline) await delay(50)

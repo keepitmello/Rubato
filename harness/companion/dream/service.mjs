@@ -1,6 +1,6 @@
 // Segno's dream as a resident service of the engine (pi-server resident-services.mjs): its own
 // thread, so a fault here ends this thread only and the engine starts it again, and the companion's
-// control tower and conversation keep going. Once a minute it asks whether the dream is due (dream.mjs
+// control tower and conversation keep going. On the resident Gardener's tick it checks the clock (dream.mjs
 // dreamDue) and, when it is, starts the dream as its own engine process (ctx.spawn, so the engine
 // owns and reaps it and stops it if this thread ends).
 //
@@ -29,7 +29,6 @@ import { runAgyAcpTurn } from '../../../packages/model-core/src/agy-acp-run.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
 const BUSY = new Set(['starting', 'running', 'waiting']);
-const POLL_MS = 60_000;
 
 /** How to start an engine child: the staged runtime's CLI with Rubato's providers (the coding dream's launch). */
 async function resolveLaunch(env) {
@@ -103,7 +102,7 @@ export async function dreamNight({ env, runMemory, runDocs }) {
  * The loop, apart from the engine so tests can drive it: `isBusy(sessionId)` answers whether Segno is in a
  * turn, `run()` starts one dream. Returns `{ check, close }`; `check()` is one pass.
  */
-export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now, pollMs = POLL_MS, onError = () => {}, log = () => {} }) {
+export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now, onError = () => {}, log = () => {} }) {
   let running;
   let closed = false;
   // Detect and recover any abandoned dream left by a crashed worker thread on startup.
@@ -133,11 +132,13 @@ export function startDreamLoop({ env = process.env, isBusy, run, now = Date.now,
       .finally(() => { running = undefined; });
     return { due: true, record: await running };
   }
-  const timer = setInterval(() => { void check().catch(onError); }, pollMs);
-  timer.unref?.();
+  let checking;
   return {
-    check,
-    async close() { closed = true; clearInterval(timer); await running; },
+    check() {
+      if (closed || checking) return;
+      return checking = check().finally(() => { checking = undefined; });
+    },
+    async close() { closed = true; await checking; },
   };
 }
 
@@ -196,5 +197,7 @@ export async function start(ctx) {
       runDocs: (settings) => runDocsDream({ ...common, settings }) });
   };
   const loop = startDreamLoop({ env, isBusy, run, onError: ctx.onError, log: ctx.log });
-  return { check: () => loop.check(), close: () => loop.close() };
+  // The gardener owns the separate improvement cursor. A home check never
+  // passes a private record or its editor's read interval to another worker.
+  return { async check() { await loop.check(); }, close: () => loop.close() };
 }

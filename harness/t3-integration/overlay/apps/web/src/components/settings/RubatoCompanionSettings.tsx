@@ -56,12 +56,9 @@ import {
   type CompanionChoice,
   type CompanionPiece,
   type CompanionPieceId,
-  type CompanionDreamModel,
   type CompanionSettings,
   type CompanionSettingsPatch,
   type CompanionSummaries,
-  type DocsCadence,
-  type DocsRoot,
   type TelegramHeldMessage,
   type TelegramStatus,
 } from "../../state/rubatoCompanion";
@@ -82,7 +79,9 @@ import { RubatoCompanionFace, useOpenCompanionRoom } from "../chat/RubatoCompani
 import { RubatoCompanionModelSwitchHost } from "../chat/RubatoCompanionModelSwitchDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { DreamModelsEditor } from "./RubatoMemorySettings";
+import { useRubatoModels } from "./RubatoMemorySettings";
+import { DOCS_CADENCE_LABELS, DreamLink, upkeepModelName } from "./RubatoDreamLink";
+import { rubatoMemory } from "../../state/rubatoMemory";
 import {
   Select,
   SelectGroup,
@@ -117,22 +116,9 @@ function reportError(title: string, error: unknown) {
 
 const CALL_EFFORT_LABELS: Record<CallEffort, string> = {
   conversation: "Same as chat",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
-
-const DOCS_CADENCE_LABELS: Record<DocsCadence, string> = {
-  off: "Off",
-  daily: "Every day",
-  weekly: "Every week",
-  monthly: "Every month",
-};
-
-const DOCS_MODE_LABELS: Record<DocsRoot["mode"], string> = {
-  edit: "edits directly",
-  branch: "review branch",
-  report: "reads only",
+  low: "Low reasoning",
+  medium: "Medium reasoning",
+  high: "High reasoning",
 };
 
 /** The summary cards' row names (contract `summaries` keys); the text in them is the companion's. */
@@ -830,180 +816,6 @@ function CompanionModelSection({
   );
 }
 
-// ── Dream ─────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * This companion's own dream ladder (companion.mjs dream.models), with Settings › Memory's editor.
- * Empty follows the global dream models, then connected providers; the companion can set
- * the same list in conversation.
- */
-function useCompanionDreamModels(
-  models: readonly CompanionDreamModel[],
-  busy: boolean,
-  save: (patch: CompanionSettingsPatch) => Promise<boolean>,
-) {
-  // The list as last edited here: a second edit made before the first save answers builds on the first.
-  const [local, setLocal] = useState<readonly CompanionDreamModel[]>(models);
-  useEffect(() => {
-    if (!busy) setLocal(models);
-  }, [models, busy]);
-  const store = (next: readonly { readonly model: string; readonly reasoning: CompanionDreamModel["reasoning"] | null }[]) => {
-    const list = next.map(({ model, reasoning }) => (reasoning ? { model, reasoning } : { model }));
-    setLocal(list);
-    return save({ dream: { models: list } });
-  };
-  return { local, store };
-}
-
-function DreamSection({
-  dream,
-  busy,
-  save,
-}: {
-  dream: NonNullable<CompanionChoice["settings"]["dream"]>;
-  busy: boolean;
-  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
-}) {
-  const { local, store } = useCompanionDreamModels(dream.models ?? [], busy, save);
-  return (
-    <Section
-      id="rubato-companion-dream"
-      title="Dream"
-      aside={
-        local.length > 0 ? (
-          <Button size="xs" variant="ghost" disabled={busy} onClick={() => void store([])}>
-            Stop using its own models
-          </Button>
-        ) : null
-      }
-    >
-      {/* The editor is a settings row with its own 16px inset, so it sits on the card's axis as is. */}
-      <div data-rubato-companion-dream-models="">
-        <DreamModelsEditor
-          models={local.map(({ model, reasoning }) => ({ model, reasoning: reasoning ?? null }))}
-          onChange={(next) => void store(next)}
-          title="Dream models"
-          subject="its dream"
-          description={
-            local.length === 0
-              ? "Uses the dream models in Settings › Memory. If that list is empty, Rubato automatically uses connected models. Models added here apply to this companion only."
-              : "Its memory dream and document upkeep try these in order and use the first one that answers."
-          }
-        />
-      </div>
-      <DocsUpkeep docs={dream.docs} busy={busy} save={save} />
-    </Section>
-  );
-}
-
-/**
- * The dream's document upkeep (harness/companion/dream/docs.mjs): how often, and the places it
- * tends. The companion usually sets these in conversation; the page shows them and can change them,
- * through the same validation (companion.mjs writeSettings).
- */
-function DocsUpkeep({
-  docs,
-  busy,
-  save,
-}: {
-  docs: { readonly cadence: DocsCadence; readonly roots: readonly DocsRoot[] };
-  busy: boolean;
-  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
-}) {
-  const [path, setPath] = useState("");
-  const [mode, setMode] = useState<DocsRoot["mode"]>("branch");
-  const saveRoots = (roots: readonly DocsRoot[]) => save({ dream: { docs: { roots } } });
-  const modeSelect = (value: DocsRoot["mode"], onChange: (next: DocsRoot["mode"]) => void, label: string) => (
-    <Select
-      value={value}
-      onValueChange={(next) => {
-        if (typeof next === "string") onChange(next as DocsRoot["mode"]);
-      }}
-    >
-      <SelectTrigger size="sm" className="w-auto min-w-32" aria-label={label} disabled={busy}>
-        <SelectValue>{DOCS_MODE_LABELS[value]}</SelectValue>
-      </SelectTrigger>
-      <SelectPopup align="end" alignItemWithTrigger={false}>
-        {(Object.keys(DOCS_MODE_LABELS) as DocsRoot["mode"][]).map((item) => (
-          <SelectItem key={item} value={item}>
-            {DOCS_MODE_LABELS[item]}
-          </SelectItem>
-        ))}
-      </SelectPopup>
-    </Select>
-  );
-  return (
-    <>
-      <Row
-        id="rubato-companion-docs"
-        title="Tidying documents"
-        description={docs.roots.length === 0 ? "Nothing to tend yet. Tell it which folders to keep tidy." : "After its memory, its dream keeps these tidy"}
-        control={
-          <Select
-            value={docs.cadence}
-            onValueChange={(next) => {
-              if (typeof next === "string") void save({ dream: { docs: { cadence: next as DocsCadence } } });
-            }}
-          >
-            <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="How often documents are tidied" disabled={busy}>
-              <SelectValue>{DOCS_CADENCE_LABELS[docs.cadence]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(DOCS_CADENCE_LABELS) as DocsCadence[]).map((cadence) => (
-                <SelectItem key={cadence} value={cadence}>
-                  {DOCS_CADENCE_LABELS[cadence]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-      {docs.roots.map((root, index) => (
-        <Row
-          key={root.path}
-          data-rubato-companion-docs-root=""
-          title={
-            <span className="block truncate" translate="no" title={root.path}>
-              {root.path}
-            </span>
-          }
-          control={
-            <>
-              {modeSelect(root.mode, (next) => void saveRoots(docs.roots.map((item, at) => (at === index ? { ...item, mode: next } : item))), "How it is tended")}
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveRoots(docs.roots.filter((_, at) => at !== index))}>
-                Remove
-              </Button>
-            </>
-          }
-        />
-      ))}
-      <div className="flex items-center gap-2 px-4 py-2.5">
-        <Input
-          aria-label="Folder or file to tend"
-          className="h-8 flex-1"
-          placeholder="~/Github-repos/project/docs"
-          value={path}
-          disabled={busy}
-          onChange={(event) => setPath(event.target.value)}
-        />
-        {modeSelect(mode, setMode, "How the new place is tended")}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || path.trim() === ""}
-          onClick={() => {
-            void saveRoots([...docs.roots, { path: path.trim(), mode }]).then((kept) => {
-              if (kept) setPath("");
-            });
-          }}
-        >
-          Add
-        </Button>
-      </div>
-    </>
-  );
-}
-
 // ── Who it is · what it knows ─────────────────────────────────────────────────────────────────
 
 /** "Who it is" or "What it knows about me", in the companion's own words. */
@@ -1608,6 +1420,36 @@ function DeleteCompanionCard({ companion, name }: { companion: CompanionChoice; 
   );
 }
 
+function DreamSummary({ companion }: { companion: CompanionChoice }) {
+  const environmentId = useReadyEnvironmentId();
+  const [inherited, setInherited] = useState<string[]>([]);
+  const catalogue = useRubatoModels();
+  const nameOf = (slug: string) => upkeepModelName(catalogue, slug);
+  const dream = companion.settings.dream!;
+  useEffect(() => {
+    let live = true;
+    setInherited([]);
+    if (!dream.models?.length && environmentId) {
+      void rubatoMemory.dreamCenter(environmentId).then(({ targets }) => {
+        const target = targets.find((row) => row.kind === "companion" && row.companionId === companion.id);
+        if (live) setInherited(target?.models?.map(({ model }) => model) ?? []);
+      }).catch(() => {});
+    }
+    return () => { live = false; };
+  }, [environmentId, companion.id, dream.models?.length]);
+  const models = dream.models?.length ? dream.models.map(({ model }) => model) : inherited;
+  return (
+    <Section id="rubato-companion-dream" title="Automatic upkeep">
+      <Row title="Upkeep models" control={<DreamLink />} description={
+        <span data-rubato-companion-dream-models="" className="block break-all">
+          {models.length ? <span translate="no">{models.map(nameOf).join(" → ")}</span> : <span>Use default models</span>}
+          <span className="block"><span>Tidying documents</span> · <span>{DOCS_CADENCE_LABELS[dream.docs.cadence]}</span></span>
+        </span>
+      } />
+    </Section>
+  );
+}
+
 function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   const environmentId = useReadyEnvironmentId();
   const language = useLanguage();
@@ -1823,7 +1665,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <ConnectionsSection companion={companion} title={name} />
 
-      {settings.dream ? <DreamSection dream={settings.dream} busy={busy} save={save} /> : null}
+      {settings.dream ? <DreamSummary companion={companion} /> : null}
 
       <section data-rubato-companion-advanced="">
         <RubatoInactiveSection

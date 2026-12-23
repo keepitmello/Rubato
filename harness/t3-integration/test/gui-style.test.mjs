@@ -116,3 +116,34 @@ test('no new settings overlay paints rounded-full status tag spans', async () =>
   }
   assert.deepEqual(badPills, []);
 });
+
+test('private pages stay a browse list; only Memory edits automatic upkeep, in both languages', async () => {
+  const source = name => readFile(path.join(settingsDir, `Rubato${name}.tsx`), 'utf8');
+  const me = await source('MePages');
+  assert.match(me, /<MemorySection[\s\S]*?<MemoryList>[\s\S]*?<ListRow>/);
+  const dashboard = await source('MemoryDream');
+  assert.match(dashboard, /<MemoryCard>[\s\S]*?<Switch aria-label=\{improvementLabel\}[\s\S]*?<\/MemoryCard>/);
+  assert.match(dashboard, /<FoldedSettingsSection id="rubato-upkeep-targets"[\s\S]*?<FoldedSettingsSection id="rubato-upkeep-advanced"[\s\S]*?<DreamModelsEditor/);
+  assert.match(dashboard, /<CompanionUpkeep/);
+  const proposals = await source('SkillProposals');
+  assert.match(proposals, /<ChatMarkdown /);
+  assert.doesNotMatch(proposals, /<pre\b|Apply over latest|Verified PASS|Structural note/);
+  assert.doesNotMatch(await source('UserMemory'), /<SessionRules\b/);
+  for (const file of ['ModelsPage', 'CompanionSettings', 'MemoryIntro']) {
+    const page = await source(file);
+    assert.doesNotMatch(page, /DreamModelsEditor|<DocsUpkeep/);
+    assert.match(page, /<DreamLink/);
+  }
+  const { exact } = JSON.parse(await readFile(path.join(here, '../overlay/packages/shared/src/rubatoI18n.ko.json'), 'utf8'));
+  assert.equal(exact['Automatic upkeep'], '자동 정리');
+  assert.equal(exact['Choose models'], '모델 선택하기');
+  assert.equal(exact[dashboard.match(/const improvementLabel = "([^"]+)"/)[1]], '일하는 방법 개선 제안 받기');
+  assert.equal(exact.Reject, '그만두기');
+  assert.equal(exact['Reject proposal'], '거절');
+  assert.equal(exact['Always apply'], '항상 적용');
+  for (const label of ['What each companion remembers separately', 'Share selection', 'Also tell all agents',
+    'Replace with link', 'Forget page', 'Shared with all agents', 'Open automatic upkeep',
+    'Assign to an agent', 'View progress', 'Apply skill', 'Manage upkeep by target', 'Advanced · Models and search']) {
+    assert.match(exact[label], /[가-힣]/);
+  }
+});

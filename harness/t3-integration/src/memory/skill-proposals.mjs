@@ -1,67 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { installLeadSkills } from '../../agy-lead.mjs';
-
-export const SKILL_PROPOSAL_VERSION = 1;
-export const MANAGED_SKILL_MARKER = '.rubato-managed.json';
-const PROPOSAL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
-const SAFE_SKILL_NAME = /^[a-z0-9][a-z0-9-]{1,62}$/;
-
-export class SkillProposalError extends Error {
-  constructor(status, code, message, extra = undefined) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.extra = extra;
-  }
-}
-
-export function normalizeContent(text) {
-  return String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-}
-
-export function hashContent(text) {
-  return createHash('sha256').update(normalizeContent(text), 'utf8').digest('hex');
-}
-
-function inside(parent, child, platform = process.platform) {
-  const a = path.normalize(path.resolve(parent)).replace(/[\\/]+$/, '');
-  const b = path.normalize(path.resolve(child)).replace(/[\\/]+$/, '');
-  if (platform === 'win32' || platform === 'darwin') {
-    const la = a.toLowerCase();
-    const lb = b.toLowerCase();
-    return lb === la || lb.startsWith(`${la}\\`) || lb.startsWith(`${la}/`);
-  }
-  return b === a || b.startsWith(`${a}/`) || b.startsWith(`${a}\\`);
-}
-
-export function detectAuthorEnvironment({ repoRoot, env = process.env, allowBundledProposals } = {}) {
-  if (allowBundledProposals === false) return { isAuthor: false, bundledSourceDir: null };
-  const bundledSourceDir = repoRoot ? path.join(repoRoot, 'harness', 'skills') : null;
-  if (allowBundledProposals === true) {
-    return { isAuthor: true, bundledSourceDir: bundledSourceDir && existsSync(bundledSourceDir) ? bundledSourceDir : null };
-  }
-  if (env.RUBATO_SKILL_AUTHOR_MODE === '0' || env.RUBATO_SKILL_AUTHOR_MODE === 'false') {
-    return { isAuthor: false, bundledSourceDir: null };
-  }
-  if (!repoRoot || !bundledSourceDir || !existsSync(bundledSourceDir)) {
-    return { isAuthor: false, bundledSourceDir: null };
-  }
-  const normalizedRoot = path.normalize(path.resolve(repoRoot)).replaceAll('\\', '/');
-  if (
-    normalizedRoot.includes('/Contents/Resources/')
-    || normalizedRoot.includes('/resources/rubato')
-    || normalizedRoot.includes('/.rubato/synced')
-  ) {
-    return { isAuthor: false, bundledSourceDir: null };
-  }
-  if (!existsSync(path.join(repoRoot, '.git'))) {
-    return { isAuthor: false, bundledSourceDir: null };
-  }
-  return { isAuthor: true, bundledSourceDir };
-}
+import { proposalEnvironment } from '../../../companion/proposal-target.mjs';
+import {
+  applySkill, detectAuthorEnvironment, inspectSkillTarget, isAuthorOnly, isPublicProposal,
+  mutateProposal, normalizeContent, readProposals, SkillProposalError,
+} from '../../../companion/proposal-store.mjs';
+export {
+  detectAuthorEnvironment, hashContent, MANAGED_SKILL_MARKER, normalizeContent, SKILL_PROPOSAL_VERSION, SkillProposalError,
+} from '../../../companion/proposal-store.mjs';
 
 /** Simple LCS line diff for compact before/after review cards (no external dependency). */
 export function buildLineDiff(beforeText, afterText, { maxLines = 400 } = {}) {
@@ -139,360 +86,156 @@ export function buildLineDiff(beforeText, afterText, { maxLines = 400 } = {}) {
   return compacted;
 }
 
-async function atomicWrite(target, content) {
-  await mkdir(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  await writeFile(tmp, content, 'utf8');
-  try {
-    await rename(tmp, target);
-  } catch (err) {
-    await rm(tmp, { force: true }).catch(() => undefined);
-    throw err;
-  }
-}
-
-async function readTextSafe(filePath) {
-  try {
-    return await readFile(filePath, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-async function inspectSkillEntry(entryPath, bundledSourceDir, platform = process.platform) {
-  let st = null;
-  try {
-    st = await lstat(entryPath);
-  } catch {
-    return { exists: false, ownership: 'none', isSymlink: false, hasMarker: false, resolvedTarget: null };
-  }
-  if (st.isSymbolicLink()) {
-    let resolvedTarget = null;
-    try {
-      const raw = await readlink(entryPath);
-      const abs = path.resolve(path.dirname(entryPath), raw);
-      resolvedTarget = await realpath(abs).catch(() => abs);
-    } catch { /* broken symlink */ }
-    const bundledReal = bundledSourceDir && existsSync(bundledSourceDir)
-      ? await realpath(bundledSourceDir).catch(() => path.resolve(bundledSourceDir))
-      : null;
-    const isBundledSource = Boolean(resolvedTarget && bundledReal && inside(bundledReal, resolvedTarget, platform));
-    const norm = (resolvedTarget ?? '').replaceAll('\\', '/');
-    const isBundledManaged = !isBundledSource && (norm.includes('/harness/skills/') || norm.includes('/synced/skills/'));
-    return {
-      exists: true,
-      ownership: isBundledSource ? 'bundled-source' : isBundledManaged ? 'bundled-managed' : 'user-symlink',
-      isSymlink: true,
-      hasMarker: false,
-      resolvedTarget,
-    };
-  }
-  const hasMarker = existsSync(path.join(entryPath, MANAGED_SKILL_MARKER));
+function card(p) {
   return {
-    exists: true,
-    ownership: hasMarker ? 'bundled-managed' : 'user',
-    isSymlink: false,
-    hasMarker,
-    resolvedTarget: null,
+    id: p.id, revision: p.revision, kind: p.kind, state: p.state, operation: p.operation,
+    status: ['ready_for_user', 'in_progress'].includes(p.state) ? 'pending' : p.state,
+    skillName: p.skillName, title: p.title || p.brief.action || p.brief.problem,
+    summary: p.review?.summary || p.brief.problem, store: p.origin.store ?? '', createdAt: p.createdAt,
+    targetScope: p.target.type === 'bundled-skill' ? 'bundled-source' : 'user',
+    publication: { revision: p.publication?.revision },
   };
 }
 
+export function compatible(p) {
+  return {
+    ...p, ...card(p), publication: p.publication, language: p.brief.locale,
+    behaviorChange: p.details.change, preservedGuarantees: p.details.guarantees,
+    baseHash: p.target.baseRevision, draftContent: p.details.draft,
+    decidedAt: p.decision?.at, appliedPath: p.decision?.appliedPath, rejectReason: p.decision?.reason,
+  };
+}
+
+// Do not close the proposal while dispatch still needs to commit its launch receipt.
+export function launchInFlight(p) {
+  if (p.action?.result !== 'starting') return false;
+  const pid = p.action.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
+}
+
+function delayed(p) {
+  const end = p.review?.expiresAt;
+  return (p.state === 'drafted' || p.state === 'reviewing') && (Boolean(p.review?.error)
+    || (p.state === 'reviewing' && (typeof end === 'number' ? end : Date.parse(end)) <= Date.now()));
+}
+
 export function createSkillProposalsService({
-  memoryRoot,
-  home,
-  repoRoot,
-  env = process.env,
-  platform = process.platform,
-  agentsSkillsDir = path.join(home, '.agents', 'skills'),
-  allowBundledProposals,
-  syncAgySkills,
+  memoryRoot, home, repoRoot, env = process.env, platform = process.platform,
+  agentsSkillsDir = path.join(home, '.agents', 'skills'), allowBundledProposals, syncAgySkills,
 } = {}) {
-  const proposalsDir = path.join(memoryRoot, 'skill-proposals');
-  const rejectedFile = path.join(proposalsDir, 'rejected-fingerprints.json');
-  const author = detectAuthorEnvironment({ repoRoot, env, allowBundledProposals });
-  const bundledSkillsDir = repoRoot ? path.join(repoRoot, 'harness', 'skills') : null;
+  const options = { agentsSkillsDir, repoRoot, env, allowBundledProposals };
+  const author = () => detectAuthorEnvironment(options).isAuthor;
+  const local = p => p.origin.environment === 'legacy' || p.origin.environment === proposalEnvironment(env);
+  const reviewDelayed = rows => rows.some(p => delayed(p) && local(p) && (author() || !isAuthorOnly(p, options)));
 
-  async function knownBundledNames() {
-    const names = new Set();
-    if (bundledSkillsDir && existsSync(bundledSkillsDir)) {
-      try {
-        for (const entry of await readdir(bundledSkillsDir, { withFileTypes: true })) {
-          if (!entry.name.startsWith('.') && existsSync(path.join(bundledSkillsDir, entry.name, 'SKILL.md'))) {
-            names.add(entry.name.toLowerCase());
-          }
-        }
-      } catch { /* unreadable */ }
+  function authorize(p) {
+    if (!p || !isPublicProposal(p) || !local(p)) throw new SkillProposalError(404, 'not-found', 'Proposal not found.');
+    if (isAuthorOnly(p, options) && !author()) {
+      throw new SkillProposalError(403, 'bundled-forbidden', 'This proposal requires a Rubato author checkout.');
     }
-    return names;
+    if (p.kind === 'skill') return inspectSkillTarget(p, options);
+    return { bundled: false, targetPath: null, beforeContent: '', currentHash: null, conflict: false };
   }
 
-  async function isBundledSkill(proposal, bundledSet) {
-    if (proposal.kind !== 'skill') return false;
-    if (proposal.targetScope === 'bundled-source') return true;
-    const lower = String(proposal.skillName ?? '').toLowerCase();
-    if (bundledSet.has(lower)) return true;
-    const entry = await inspectSkillEntry(path.join(agentsSkillsDir, proposal.skillName), author.bundledSourceDir, platform);
-    return entry.ownership === 'bundled-managed' || entry.ownership === 'bundled-source';
-  }
-
-  function resolveTargetFile(proposal) {
-    if (proposal.kind !== 'skill') return null;
-    if (!SAFE_SKILL_NAME.test(proposal.skillName)) {
-      throw new SkillProposalError(400, 'invalid-skill-name', `Invalid skill name: ${proposal.skillName}`);
-    }
-    if (proposal.targetScope === 'bundled-source') {
-      if (!author.isAuthor || !author.bundledSourceDir) {
-        throw new SkillProposalError(403, 'bundled-forbidden', 'Bundled skill proposals are restricted to Rubato author checkouts.');
-      }
-      return path.join(author.bundledSourceDir, proposal.skillName, 'SKILL.md');
-    }
-    return path.join(agentsSkillsDir, proposal.skillName, 'SKILL.md');
-  }
-
-  async function loadAllRaw() {
-    if (!existsSync(proposalsDir)) return [];
-    let files = [];
-    try {
-      files = (await readdir(proposalsDir)).filter((f) => f.endsWith('.json') && f !== 'rejected-fingerprints.json');
-    } catch {
-      return [];
-    }
-    const rows = [];
-    for (const file of files) {
-      const text = await readTextSafe(path.join(proposalsDir, file));
-      if (!text) continue;
-      try {
-        const parsed = JSON.parse(text);
-        if (parsed && parsed.version === SKILL_PROPOSAL_VERSION && typeof parsed.id === 'string') rows.push(parsed);
-      } catch { /* skip corrupt */ }
-    }
-    return rows.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
-  }
-
-  async function loadOne(id) {
-    if (typeof id !== 'string' || !PROPOSAL_ID.test(id)) {
-      throw new SkillProposalError(400, 'bad-id', 'Invalid skill proposal id.');
-    }
-    const filePath = path.join(proposalsDir, `${id}.json`);
-    const text = await readTextSafe(filePath);
-    if (!text) throw new SkillProposalError(404, 'not-found', `Skill proposal ${id} was not found.`);
-    try {
-      const parsed = JSON.parse(text);
-      if (!parsed || parsed.version !== SKILL_PROPOSAL_VERSION) {
-        throw new SkillProposalError(400, 'invalid-proposal', 'Unsupported skill proposal format.');
-      }
-      return { proposal: parsed, filePath };
-    } catch (err) {
-      if (err instanceof SkillProposalError) throw err;
-      throw new SkillProposalError(500, 'corrupt-proposal', 'Could not parse skill proposal file.');
+  function visible(p) {
+    try { return authorize(p); } catch (error) {
+      if (!(error instanceof SkillProposalError)) throw error;
+      return null;
     }
   }
 
-  async function enrich(proposal, bundledSet) {
-    const bundled = await isBundledSkill(proposal, bundledSet);
-    if (bundled && !author.isAuthor) return null;
-    if (proposal.kind !== 'skill') {
-      return {
-        ...proposal,
-        bundled: false,
-        targetPath: null,
-        beforeContent: '',
-        currentHash: null,
-        conflict: false,
-        diffLines: [],
-      };
-    }
-    const targetPath = resolveTargetFile(proposal);
-    const beforeContent = (await readTextSafe(targetPath)) ?? '';
-    const existsNow = beforeContent !== '' || existsSync(targetPath);
-    const currentHash = existsNow ? hashContent(beforeContent) : null;
-    const conflict = proposal.status === 'pending' && (
-      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== proposal.baseHash)
-      || (proposal.action === 'create' && existsNow)
-    );
+  function enrich(p, info) {
     return {
-      ...proposal,
-      bundled,
-      targetPath,
-      beforeContent,
-      currentHash,
-      conflict,
-      diffLines: buildLineDiff(beforeContent, proposal.draftContent),
+      ...compatible(p), ...info, conflict: p.state === 'ready_for_user' && info.conflict,
+      diffLines: p.kind === 'skill' ? buildLineDiff(info.beforeContent, p.details.draft) : [],
     };
   }
 
   async function list({ status = 'all' } = {}) {
-    const [raw, bundledSet] = await Promise.all([loadAllRaw(), knownBundledNames()]);
-    const items = [];
-    for (const proposal of raw) {
-      if (status !== 'all' && proposal.status !== status) continue;
-      const view = await enrich(proposal, bundledSet);
-      if (view) items.push(view);
+    const proposals = [];
+    const rows = readProposals(memoryRoot);
+    for (const p of rows) {
+      if (!isPublicProposal(p) || (status !== 'all' && card(p).status !== status && p.state !== status)) continue;
+      const info = visible(p);
+      if (info) proposals.push(enrich(p, info));
     }
-    const pendingCount = items.filter((item) => item.status === 'pending').length;
-    return { isAuthor: author.isAuthor, pendingCount, proposals: items };
+    return { isAuthor: author(), pendingCount: proposals.filter(p => p.state === 'ready_for_user').length,
+      reviewDelayed: reviewDelayed(rows), proposals };
   }
 
   async function summary() {
-    const [raw, bundledSet] = await Promise.all([loadAllRaw(), knownBundledNames()]);
-    const pending = [];
-    for (const proposal of raw) {
-      if (proposal.status !== 'pending') continue;
-      if (await isBundledSkill(proposal, bundledSet) && !author.isAuthor) continue;
-      pending.push({
-        id: proposal.id,
-        kind: proposal.kind,
-        action: proposal.action,
-        skillName: proposal.skillName,
-        title: proposal.title,
-        summary: proposal.summary,
-        store: proposal.store,
-        createdAt: proposal.createdAt,
-        targetScope: proposal.targetScope,
-      });
-    }
+    const rows = readProposals(memoryRoot);
+    const pending = rows.filter(p => p.state === 'ready_for_user' && visible(p));
     return {
-      isAuthor: author.isAuthor,
-      pendingCount: pending.length,
-      newest: pending[0] ?? null,
-      pendingIds: pending.map((p) => p.id),
+      isAuthor: author(), pendingCount: pending.length, pendingIds: pending.map(p => p.id),
+      newest: pending.length ? card(pending[0]) : null,
+      reviewDelayed: reviewDelayed(rows),
     };
   }
 
   async function diff({ id } = {}) {
-    const [{ proposal }, bundledSet] = await Promise.all([loadOne(id), knownBundledNames()]);
-    const view = await enrich(proposal, bundledSet);
-    if (!view) {
-      throw new SkillProposalError(403, 'bundled-forbidden', 'Bundled skill proposals are restricted to Rubato author checkouts.');
-    }
-    return view;
+    const p = readProposals(memoryRoot).find(row => row.id === id);
+    return enrich(p, authorize(p));
   }
 
-  async function approve({ id, forceOverwriteOnConflict = false } = {}) {
-    const [{ proposal, filePath }, bundledSet] = await Promise.all([loadOne(id), knownBundledNames()]);
-    if (proposal.status !== 'pending') {
-      throw new SkillProposalError(409, 'already-decided', `Proposal ${id} is already ${proposal.status}.`);
-    }
-    const bundled = await isBundledSkill(proposal, bundledSet);
-    if (bundled && !author.isAuthor) {
-      throw new SkillProposalError(403, 'bundled-forbidden', 'Bundled skill proposals are restricted to Rubato author checkouts.');
-    }
+  function assertDecidable(p, revision, operation) {
+    const info = authorize(p);
+    const rejectRunning = operation === 'reject' && p.kind === 'structural' && p.state === 'in_progress';
+    if (p.state !== 'ready_for_user' && !rejectRunning) throw new SkillProposalError(409, 'already-decided', 'Proposal is no longer awaiting a decision.');
+    if (rejectRunning && launchInFlight(p)) throw new SkillProposalError(409, 'stale-revision', 'The lead is still starting. Refresh before deciding.');
+    if (revision !== undefined && revision !== p.revision) throw new SkillProposalError(409, 'stale-revision', 'Proposal changed. Refresh before deciding.');
+    return info;
+  }
 
-    const decidedAt = new Date().toISOString();
+  async function approve({ id, revision, requestId } = {}) {
+    const approved = await mutateProposal(memoryRoot, id, p => {
+      const info = assertDecidable(p, revision, 'approve');
+      if (p.kind !== 'skill') throw new SkillProposalError(409, 'not-skill', 'Structural proposals require dispatch or resolution.');
+      if (info.conflict) throw new SkillProposalError(409, 'conflict', 'The target skill changed after drafting.', {
+        ...info, diffLines: buildLineDiff(info.beforeContent, p.details.draft),
+      });
+      const appliedPath = applySkill(p, options);
+      return {
+        ...p, state: 'approved', action: { ...p.action, requestId, result: 'applied' },
+        decision: { kind: 'applied', at: new Date().toISOString(), appliedPath, agySync: 'pending' },
+      };
+    });
 
-    // Structural improvement notes never touch skill files; approving marks them acknowledged.
-    if (proposal.kind === 'structural') {
-      const updated = { ...proposal, status: 'approved', decidedAt };
-      await atomicWrite(filePath, `${JSON.stringify(updated, null, 2)}\n`);
-      return { proposal: updated, appliedPath: null, syncedAgy: false };
-    }
-
-    if (proposal.action !== 'create' && proposal.action !== 'update') {
-      throw new SkillProposalError(403, 'forbidden-action', `Action '${proposal.action}' is not allowed.`);
-    }
-
-    const targetPath = resolveTargetFile(proposal);
-
-    // Protect user scope from ever writing through a symlink or into a Rubato-managed bundled copy.
-    if (proposal.targetScope === 'user') {
-      const entryInfo = await inspectSkillEntry(path.join(agentsSkillsDir, proposal.skillName), author.bundledSourceDir, platform);
-      if (entryInfo.ownership === 'bundled-managed' || entryInfo.ownership === 'bundled-source' || entryInfo.isSymlink) {
-        throw new SkillProposalError(
-          403,
-          'bundled-protected',
-          `Refusing to overwrite managed or symlinked skill directory '${proposal.skillName}'.`,
-        );
-      }
-    }
-
-    const existingContent = await readTextSafe(targetPath);
-    const existsNow = existingContent !== null || existsSync(targetPath);
-    const currentHash = existsNow ? hashContent(existingContent ?? '') : null;
-
-    const hasConflict = (
-      (proposal.action === 'update' && proposal.baseHash !== null && currentHash !== proposal.baseHash)
-      || (proposal.action === 'create' && existsNow)
-    );
-    if (hasConflict && !forceOverwriteOnConflict) {
-      throw new SkillProposalError(
-        409,
-        'conflict',
-        'The target SKILL.md changed after this proposal was drafted. Review the latest diff before applying.',
-        {
-          currentHash,
-          beforeContent: existingContent ?? '',
-          diffLines: buildLineDiff(existingContent ?? '', proposal.draftContent),
-        },
-      );
-    }
-
-    const normalizedDraft = `${normalizeContent(proposal.draftContent).trimEnd()}\n`;
-    await atomicWrite(targetPath, normalizedDraft);
-
+    // A failed mirror is not a failed application. Never hold the store lock during sync.
+    const { appliedPath } = approved.decision;
+    const { skillName } = approved;
     let syncedAgy = false;
     try {
-      if (typeof syncAgySkills === 'function') {
-        await syncAgySkills({ home, skillName: proposal.skillName, targetPath });
-        syncedAgy = true;
+      if (syncAgySkills) {
+        syncedAgy = await syncAgySkills({ home, skillName, targetPath: appliedPath }) !== false;
       } else if (home) {
-        await installLeadSkills(home, { ...(bundledSkillsDir ? { skillsDir: bundledSkillsDir } : {}), platform });
-        syncedAgy = true;
+        const skillsDir = repoRoot ? path.join(repoRoot, 'harness', 'skills') : undefined;
+        const result = await installLeadSkills(home, { skillsDir, platform });
+        const mirror = path.join(home, '.gemini', 'config', 'skills', skillName, 'SKILL.md');
+        syncedAgy = [...result.linked, ...result.updated, ...result.unchanged].includes(skillName)
+          && await realpath(mirror) === await realpath(appliedPath);
       }
-    } catch {
-      syncedAgy = false;
-    }
-
-    const updated = {
-      ...proposal,
-      status: 'approved',
-      decidedAt,
-      appliedPath: targetPath,
-    };
-    await atomicWrite(filePath, `${JSON.stringify(updated, null, 2)}\n`);
-    return { proposal: updated, appliedPath: targetPath, syncedAgy };
+    } catch { /* Recorded separately below. */ }
+    const saved = await mutateProposal(memoryRoot, id, p => ({
+      ...p, decision: { ...p.decision, agySync: syncedAgy ? 'synced' : 'failed' },
+    }));
+    return { proposal: compatible(saved), appliedPath, syncedAgy };
   }
 
-  async function reject({ id, reason } = {}) {
-    const [{ proposal, filePath }, bundledSet] = await Promise.all([loadOne(id), knownBundledNames()]);
-    if (proposal.status !== 'pending') {
-      throw new SkillProposalError(409, 'already-decided', `Proposal ${id} is already ${proposal.status}.`);
-    }
-    if (await isBundledSkill(proposal, bundledSet) && !author.isAuthor) {
-      throw new SkillProposalError(403, 'bundled-forbidden', 'Bundled skill proposals are restricted to Rubato author checkouts.');
-    }
-    const decidedAt = new Date().toISOString();
-    const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : undefined;
-    const updated = {
-      ...proposal,
-      status: 'rejected',
-      decidedAt,
-      ...(cleanReason ? { rejectReason: cleanReason } : {}),
-    };
-    await atomicWrite(filePath, `${JSON.stringify(updated, null, 2)}\n`);
-
-    // Persist rejected fingerprint so future dreams suppress identical proposals.
-    if (typeof proposal.fingerprint === 'string' && proposal.fingerprint) {
-      let listExisting = [];
-      const rawText = await readTextSafe(rejectedFile);
-      if (rawText) {
-        try {
-          const parsed = JSON.parse(rawText);
-          if (Array.isArray(parsed)) listExisting = parsed;
-        } catch { /* reset corrupt */ }
-      }
-      const next = [
-        {
-          fingerprint: proposal.fingerprint,
-          skillName: proposal.skillName,
-          rejectedAt: decidedAt,
-          proposalId: proposal.id,
-        },
-        ...listExisting.filter((entry) => entry?.fingerprint !== proposal.fingerprint),
-      ].slice(0, 500);
-      await atomicWrite(rejectedFile, `${JSON.stringify(next, null, 2)}\n`);
-    }
-    return { proposal: updated };
+  async function reject({ id, revision, reason, requestId } = {}) {
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 500) || undefined : undefined;
+    const saved = await mutateProposal(memoryRoot, id, p => {
+      assertDecidable(p, revision, 'reject');
+      return {
+        ...p, state: 'rejected',
+        // Rejecting a suggestion does not cancel its lead or replace its dispatch receipt.
+        action: p.state === 'in_progress' ? p.action : { ...p.action, requestId, result: 'rejected' },
+        decision: { kind: 'rejected', at: new Date().toISOString(), reason: cleanReason },
+      };
+    });
+    return { proposal: compatible(saved) };
   }
 
-  return { isAuthor: author.isAuthor, list, summary, diff, approve, reject };
+  return { get isAuthor() { return author(); }, list, summary, diff, approve, reject };
 }

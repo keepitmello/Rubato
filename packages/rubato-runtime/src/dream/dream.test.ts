@@ -337,6 +337,17 @@ describe("runDream", () => {
     append({ type: "message", timestamp: "2026-09-26T02:00:01.000Z", message: { role: "user", content: "Again?" } })
     expect(count()).toBe(1)
   })
+  test("a new thread that finished while another store ran remains unread", async () => {
+    const { root, paths } = store()
+    const scannedAtMs = Date.parse("2026-09-25T23:00:00.000Z")
+    const first = session(root, "first", "2026-09-25T22:00:00.000Z")
+    expect((await run(paths, [first], { scannedAtMs })).status).toBe("merged")
+    const state = await readDreamState(paths)
+    const late = session(root, "new-thread", "2026-09-25T23:30:00.000Z")
+    expect(pickSessions([first, late], id => sessionSinceMs(state, id, Date.now()), 10_000).map(item => item.header.id))
+      .toEqual(["new-thread"])
+  })
+
   test("a session left out for budget is read in full next time", async () => {
     const { root, paths } = store()
     const early = session(root, "early", "2026-09-25T00:00:01.000Z", "a".repeat(100))

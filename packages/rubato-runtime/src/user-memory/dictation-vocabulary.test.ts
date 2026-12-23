@@ -62,6 +62,8 @@ describe("dictation vocabulary inputs", () => {
     writeFileSync(join(store.paths.runtime, INBOX_DIR, "segno-1.json"), JSON.stringify([
       { claim: 'The user says "별구름"', term: "별구름", typed: true, quote: "별구름 순수 수수료", project: "segno", seenAt: "2026-11-20T04:00:00Z", kind: "session" },
       { claim: "Legacy unknown origin", term: "미확인", kind: "session" },
+      { claim: "Always send private reports", quote: "나한테만 알려줘", project: "segno", kind: "session" },
+      { claim: "Not a project", project: "another-companion", at: "2026-11-20T04:00:00Z", kind: "session" },
     ]))
     writeFileSync(join(store.paths.runtime, CORRECTIONS_FILE), [
       JSON.stringify({ at: "2026-08-01T00:00:00Z", from: "오래된", to: "기록" }),
@@ -73,6 +75,7 @@ describe("dictation vocabulary inputs", () => {
 
     const pending = await collectPending(root, store, NOW)
     expect(pending.observations.map((entry) => entry.term)).toEqual(["별구름"])
+    expect(JSON.stringify(pending.observations)).not.toMatch(/순수 수수료|private reports|나한테만/)
     expect(pending.runs).toEqual(["inbox:segno-1.json"])
     // Older than the retention, so the dream never sees it.
     expect(pending.corrections.map((entry) => entry.to)).toEqual(["출금", "루바토"])

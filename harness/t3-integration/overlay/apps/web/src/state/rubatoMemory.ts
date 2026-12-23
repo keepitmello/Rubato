@@ -331,32 +331,45 @@ export interface SkillProposalDiffLine {
   readonly text: string;
 }
 
-export interface SkillProposal {
-  readonly version: 1;
+interface ProposalHeader {
   readonly id: string;
-  readonly status: "pending" | "approved" | "rejected" | "superseded";
+  readonly revision: number;
+  readonly state: "ready_for_user" | "in_progress" | "approved" | "rejected";
   readonly kind: "skill" | "structural";
-  readonly action: "create" | "update" | "note";
+  readonly operation: "create" | "update" | "note";
+  readonly publication: { readonly revision?: number };
   readonly store: string;
   readonly skillName: string;
   readonly targetScope: "user" | "bundled-source";
-  readonly language: string;
   readonly title: string;
   readonly summary: string;
+  readonly createdAt: string;
+}
+
+interface ProposalRecord extends ProposalHeader {
+  readonly version: 2;
+  readonly origin: {
+    readonly environment: string;
+    readonly workspacePath?: string;
+    readonly companionId?: string;
+    readonly store?: string;
+    readonly projectId?: string;
+  };
+  readonly target: { readonly checkSpec: string };
+  readonly brief: { readonly action: string; readonly problem: string; readonly effect: string; readonly scope: string; readonly locale: string };
+  readonly details: { readonly draft: string; readonly change: string; readonly guarantees: string };
+  readonly review: { readonly summary?: string; readonly recommendation?: string };
+  readonly action: { readonly sessionId?: string; readonly requestId?: string; readonly result?: string };
+  readonly decision: { readonly kind?: string; readonly reason?: string; readonly agySync?: "pending" | "synced" | "failed" };
   readonly behaviorChange: string;
   readonly preservedGuarantees: string;
-  readonly baseHash: string | null;
   readonly draftContent: string;
   readonly evidence: readonly SkillProposalEvidence[];
-  readonly fingerprint: string;
-  readonly createdAt: string;
-  readonly decidedAt?: string;
-  readonly appliedPath?: string;
-  readonly rejectReason?: string;
-  readonly bundled: boolean;
+}
+
+/** List/show include a live comparison; mutation receipts do not. */
+export interface SkillProposal extends ProposalRecord {
   readonly targetPath: string | null;
-  readonly beforeContent: string;
-  readonly currentHash: string | null;
   readonly conflict: boolean;
   readonly diffLines: readonly SkillProposalDiffLine[];
 }
@@ -364,23 +377,15 @@ export interface SkillProposal {
 export interface SkillProposalList {
   readonly isAuthor: boolean;
   readonly pendingCount: number;
+  readonly reviewDelayed: boolean;
   readonly proposals: readonly SkillProposal[];
 }
 
 export interface SkillProposalSummary {
   readonly isAuthor: boolean;
   readonly pendingCount: number;
-  readonly newest: {
-    readonly id: string;
-    readonly kind: "skill" | "structural";
-    readonly action: "create" | "update" | "note";
-    readonly skillName: string;
-    readonly title: string;
-    readonly summary: string;
-    readonly store: string;
-    readonly createdAt: string;
-    readonly targetScope: "user" | "bundled-source";
-  } | null;
+  readonly reviewDelayed: boolean;
+  readonly newest: ProposalHeader | null;
   readonly pendingIds: readonly string[];
 }
 
@@ -443,7 +448,43 @@ async function call<T>(
   return payload as T;
 }
 
+export interface MePage {
+  path: string;
+  title: string;
+  description: string;
+  text: string;
+  revision: string;
+}
+
+export type MeCompanion = { id: string; title: string; pages: MePage[] };
+type PageAddress = Pick<MePage, "path" | "revision"> & { companionId: string };
+export interface DreamTarget {
+  kind: "user" | "companion" | "docs";
+  companionId?: string;
+  title: string;
+  enabled: boolean;
+  running: boolean;
+  lastAt: string | null;
+  lastStatus: string | null;
+  error: string | null;
+  models?: Array<{ model: string; thinking?: string }>;
+  customModels?: boolean;
+}
+export interface DreamCenter {
+  selfImprovementEnabled: boolean;
+  selfImprovementDisabledByEnv: boolean;
+  targets: DreamTarget[];
+}
+
 export const rubatoMemory = {
+  mePages: (env: EnvironmentId | null) => call<{ companions: MeCompanion[] }>(env, "me-pages"),
+  meEdit: (env: EnvironmentId | null, body: PageAddress & { text: string | null }) =>
+    call<{ ok: true }>(env, "me-edit", body),
+  meShare: (env: EnvironmentId | null, body: PageAddress & { selection: string; confirmed: true; sharedPath?: string }) =>
+    call<{ ok: true }>(env, "me-share", body),
+  dreamCenter: (env: EnvironmentId | null) => call<DreamCenter>(env, "dream-center"),
+  dreamNow: (env: EnvironmentId | null, target: Pick<DreamTarget, "kind" | "companionId">) =>
+    call<{ ok: true }>(env, "dream-now", target),
   stores: (env: EnvironmentId | null) =>
     call<{ memoryRoot: string; stores: MemoryStoreSummary[] }>(env, "stores"),
   files: (env: EnvironmentId | null, store: string) =>
@@ -502,6 +543,7 @@ export const rubatoMemory = {
       | { skillTriageModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
       | { skillDraftModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
       | { store: string; enabled: boolean }
+      | { selfImprovementEnabled: boolean }
       /** null puts titles back on the built-in ladder. */
       | { titleModels: ReadonlyArray<{ model: string; reasoning?: DreamReasoning }> | null }
       /** The language small models write titles and summaries in; null follows each session's own. */
@@ -531,20 +573,18 @@ export const rubatoMemory = {
     text: string,
     focus: { readonly path: string; readonly text?: string } | null,
   ) => call<{ id: string; createdAt: string }>(env, "user-ask", { text, ...(focus ? { focus } : {}) }),
-  skillProposals: (env: EnvironmentId | null, status: "all" | "pending" | "approved" | "rejected" = "all") =>
+  skillProposals: (env: EnvironmentId | null, status: "all" | "pending" | SkillProposal["state"] = "all") =>
     call<SkillProposalList>(env, "skill-proposals", { status }),
   skillProposalsSummary: (env: EnvironmentId | null) =>
     call<SkillProposalSummary>(env, "skill-proposals-summary"),
-  skillProposalDiff: (env: EnvironmentId | null, id: string) =>
-    call<SkillProposal>(env, "skill-proposal-diff", { id }),
-  approveSkillProposal: (env: EnvironmentId | null, id: string, forceOverwriteOnConflict = false) =>
-    call<{ proposal: SkillProposal; appliedPath: string | null; syncedAgy: boolean }>(env, "skill-proposal-approve", {
-      id,
-      forceOverwriteOnConflict,
-    }),
-  rejectSkillProposal: (env: EnvironmentId | null, id: string, reason?: string) =>
-    call<{ proposal: SkillProposal }>(env, "skill-proposal-reject", {
-      id,
-      ...(reason ? { reason } : {}),
-    }),
+  showSkillProposal: (env: EnvironmentId, id: string) =>
+    call<SkillProposal>(env, "skill-proposal-show", { id }),
+  approveSkillProposal: (env: EnvironmentId, id: string, revision: number, requestId: string) =>
+    call<{ proposal: ProposalRecord }>(env, "skill-proposal-approve", { id, revision, requestId }),
+  dispatchSkillProposal: (env: EnvironmentId, id: string, revision: number, requestId: string) =>
+    call<{ proposal: ProposalRecord }>(env, "skill-proposal-dispatch", { id, revision, requestId }),
+  markSkillProposalFixed: (env: EnvironmentId, id: string, revision: number) =>
+    call<{ proposal: ProposalRecord }>(env, "skill-proposal-mark-fixed", { id, revision }),
+  rejectSkillProposal: (env: EnvironmentId, id: string, revision: number, reason?: string) =>
+    call<{ proposal: ProposalRecord }>(env, "skill-proposal-reject", { id, revision, ...(reason ? { reason } : {}) }),
 };

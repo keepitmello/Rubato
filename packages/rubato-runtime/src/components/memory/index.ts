@@ -13,7 +13,6 @@ import { renderMemoryBindingEntry } from "./bindings/entry-renderer"
 import { hasMemoryCapabilities, missingMemoryCapabilities } from "./capabilities"
 import { registerMemoryRepositoryCommand } from "./commands/memory-repository"
 import { createMemoryIdentityContext, type MemoryIdentityContext } from "./context"
-import { createDreamLauncher, type DreamLauncher } from "./dream-launch"
 import { registerMemoryGuard } from "./guard"
 import { registerMemoryFilesystemPolicy } from "./policy-guard"
 import {
@@ -47,8 +46,8 @@ export interface MemoryComponentOptions {
   readonly loadConfig?: (options?: { readonly cwd?: string }) => SenpiRubatoConfigResult
   readonly now?: () => number
   readonly resolveCwd?: () => string
-  /** Starts `rubato dream --due` in the background; tests inject a recorder. */
-  readonly dreamLauncher?: DreamLauncher
+  /** @deprecated Ignored. Only the resident Gardener owns scheduling. */
+  readonly dreamLauncher?: { launch(reason: string): boolean }
   /** Optional authority transport overrides for tests. */
   readonly transport?: AuthorityTransport
 }
@@ -58,7 +57,6 @@ type SessionSurface = {
   readonly entries: readonly SessionEntryLike[]
   readonly id: string
   readonly ui?: SessionUi
-  readonly hasUI: boolean
 }
 type SessionState = {
   context?: MemoryIdentityContext
@@ -100,16 +98,6 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
         return id === undefined ? undefined : sessions.get(id)?.context
       }
       const memoryRoot = resolveMemoryRoot(env, cwd)
-      const dream = options.dreamLauncher ?? createDreamLauncher({
-        env,
-        now,
-        log: (message, details) => ctx.logger.warn(message, details),
-      })
-      // Only a session a person is at asks for the dream: print-mode workers (`rubato dispatch`) and
-      // hosts without a UI would otherwise fire it once per worker.
-      const launchDream = (reason: string, surface: SessionSurface) => {
-        if (surface.hasUI) dream.launch(reason)
-      }
 
       pi.registerEntryRenderer(MEMORY_BINDING_CUSTOM_TYPE, renderMemoryBindingEntry)
       pi.registerEntryRenderer(RESIDENT_ENTRY_TYPE, renderMemoryBindingEntry)
@@ -246,7 +234,6 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
         void ensureSelfRepo(memoryRoot).catch((error: unknown) => {
           ctx.logger.warn("memory self store could not be created", { error: String(error) })
         })
-        launchDream("session_start", surface)
 
         // Named by config, by the git project root, or the home directory; anywhere else there is no
         // store. Binding creates nothing: the store directory appears with the first memory write.
@@ -309,7 +296,6 @@ export function createMemoryComponent(options: MemoryComponentOptions = {}): Rub
 
       pi.on("session_shutdown", (_payload, eventCtx) => {
         const surface = readSessionSurface(eventCtx)
-        if (sessions.has(surface.id)) launchDream("session_end", surface)
         sessions.delete(surface.id)
         if (activeSession === surface.id) activeSession = undefined
       })
@@ -335,7 +321,7 @@ function isMemoryToolName(value: unknown): boolean {
 }
 
 function readSessionSurface(value: unknown, branchOnly = false): SessionSurface {
-  if (!isRecord(value)) return { entries: [], id: "unknown-session", hasUI: false }
+  if (!isRecord(value)) return { entries: [], id: "unknown-session" }
   const manager = isRecord(value.sessionManager) ? value.sessionManager : undefined
   const getEntries = branchOnly ? manager?.getBranch ?? manager?.getEntries : manager?.getEntries
   const entries = typeof getEntries === "function" ? Reflect.apply(getEntries, manager, []) : []
@@ -343,7 +329,6 @@ function readSessionSurface(value: unknown, branchOnly = false): SessionSurface 
   return {
     entries: Array.isArray(entries) ? entries : [],
     id: sessionIdFrom(value) ?? "unknown-session",
-    hasUI: value.hasUI === true,
     ...(ui === undefined ? {} : { ui }),
   }
 }

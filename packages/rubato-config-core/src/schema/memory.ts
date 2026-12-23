@@ -86,6 +86,8 @@ export const RubatoMemoryDreamStoreSchema = z.object({
   enabled: z.boolean().default(true),
 }).strict()
 
+const SelfImprovement = z.object({ enabled: z.boolean().default(true) }).strict()
+
 export const RubatoMemoryDreamSchema = z.preprocess(
   dropLegacyDreamKeys,
   z.object({
@@ -97,6 +99,7 @@ export const RubatoMemoryDreamSchema = z.preprocess(
     // When omitted, both stages fall back to `models` in order.
     skill_triage_models: z.array(RubatoMemoryDreamModelSchema).optional(),
     skill_draft_models: z.array(RubatoMemoryDreamModelSchema).optional(),
+    self_improvement: SelfImprovement.default({ enabled: true }),
     // Per store, keyed by memory store name (memory.agent). Every store dreams unless it is set to false here.
     stores: z.record(z.string(), RubatoMemoryDreamStoreSchema).default({}),
     min_hours_between: z.number().int().min(1).default(20),
@@ -110,6 +113,7 @@ export const RubatoMemoryDreamLayerSchema = z.preprocess(
     models_defaults_version: z.number().int().min(1).optional(),
     skill_triage_models: z.array(RubatoMemoryDreamModelSchema).optional(),
     skill_draft_models: z.array(RubatoMemoryDreamModelSchema).optional(),
+    self_improvement: SelfImprovement.partial().optional(),
     stores: z.record(z.string(), RubatoMemoryDreamStoreSchema.partial()).optional(),
     min_hours_between: z.number().int().min(1).optional(),
   }).strict(),
@@ -130,6 +134,7 @@ export const RubatoMemorySettingsSchema = z.preprocess(
     tool_exposure: z.enum(["direct", "search"]).default("direct"),
     dream: RubatoMemoryDreamSchema.default({
       models: defaultDreamModels(),
+      self_improvement: { enabled: true },
       stores: {},
       min_hours_between: 20,
     }),

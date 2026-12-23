@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { createMemoryService, handleMemoryRequest } from '../src/memory/service.mjs';
-import { hashContent, MANAGED_SKILL_MARKER } from '../src/memory/skill-proposals.mjs';
+import { migrateProposal, readProposals } from '../../companion/proposal-store.mjs';
+import { createSkillProposalsService, hashContent, MANAGED_SKILL_MARKER } from '../src/memory/skill-proposals.mjs';
 
 function makeTemp() {
   return mkdtempSync(path.join(tmpdir(), 'rubato-skill-svc-'));
@@ -18,7 +19,7 @@ function stageProposal(memoryRoot, proposal) {
 }
 
 function makeProposal(overrides = {}) {
-  return {
+  const converted = migrateProposal({
     version: 1,
     id: 'sp-20261210-test01',
     status: 'pending',
@@ -45,7 +46,8 @@ function makeProposal(overrides = {}) {
     fingerprint: 'fp-release-check-1',
     createdAt: '2026-12-10T01:00:00.000Z',
     ...overrides,
-  };
+  });
+  return { ...converted, state: 'ready_for_user', publication: { revision: 1 } };
 }
 
 test('approves new user skill, writes atomically, syncs AGY skills, and blocks duplicate approval', async () => {
@@ -96,7 +98,7 @@ test('approves new user skill, writes atomically, syncs AGY skills, and blocks d
   }
 });
 
-test('detects on-disk conflict (HTTP 409) without overwriting until explicitly re-confirmed', async () => {
+test('detects on-disk conflict (HTTP 409) even on stale force-overwrite requests', async () => {
   const root = makeTemp();
   try {
     const home = path.join(root, 'home');
@@ -135,10 +137,11 @@ test('detects on-disk conflict (HTTP 409) without overwriting until explicitly r
     assert.ok(Array.isArray(body.error.diffLines));
     assert.equal(readFileSync(skillFile, 'utf8'), editedLater);
 
-    // Explicit re-confirmation applies cleanly.
-    const forced = await svc.handle('skill-proposal-approve', { id: 'sp-conflict-1', forceOverwriteOnConflict: true });
-    assert.equal(forced.proposal.status, 'approved');
-    assert.ok(readFileSync(skillFile, 'utf8').includes('# Drafted'));
+    await assert.rejects(
+      () => svc.handle('skill-proposal-approve', { id: 'sp-conflict-1', forceOverwriteOnConflict: true }),
+      { status: 409, code: 'conflict' },
+    );
+    assert.equal(readFileSync(skillFile, 'utf8'), editedLater);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -172,9 +175,11 @@ test('treats deletion after drafting an update as a conflict', async () => {
     );
     assert.equal(existsSync(skillFile), false);
 
-    const approved = await svc.handle('skill-proposal-approve', { id: skill.id, forceOverwriteOnConflict: true });
-    assert.equal(approved.proposal.status, 'approved');
-    assert.equal(readFileSync(skillFile, 'utf8'), skill.draftContent);
+    await assert.rejects(
+      () => svc.handle('skill-proposal-approve', { id: skill.id, forceOverwriteOnConflict: true }),
+      { status: 409, code: 'conflict' },
+    );
+    assert.equal(existsSync(skillFile), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -283,9 +288,8 @@ test('rejects proposal, records fingerprint, and handles structural notes withou
     const fpList = JSON.parse(readFileSync(path.join(memoryRoot, 'skill-proposals', 'rejected-fingerprints.json'), 'utf8'));
     assert.ok(fpList.some((entry) => entry.fingerprint === 'fp-reject-me'));
 
-    const acked = await svc.handle('skill-proposal-approve', { id: 'sp-struct-1' });
-    assert.equal(acked.proposal.status, 'approved');
-    assert.equal(acked.appliedPath, null);
+    assert.equal(rejected.proposal.decision.reason, 'Not needed');
+    await assert.rejects(() => svc.handle('skill-proposal-approve', { id: 'sp-struct-1' }), { code: 'not-skill' });
     assert.equal(existsSync(path.join(agentsSkillsDir, 'tool-guard', 'SKILL.md')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -322,4 +326,141 @@ test('saves and clears configurable 1st/2nd-stage skill proposal models includin
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+function fixture(t, overrides = {}) {
+  const home = makeTemp();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const memoryRoot = path.join(home, 'memory');
+  const repoRoot = path.join(home, 'rubato');
+  const agentsSkillsDir = path.join(home, '.agents', 'skills');
+  const service = createSkillProposalsService({ home, memoryRoot, repoRoot, agentsSkillsDir,
+    syncAgySkills: async () => {}, allowBundledProposals: false, ...overrides });
+  return { home, memoryRoot, repoRoot, agentsSkillsDir, service };
+}
+
+test('private, dismissed, and expired reviews do not expose content or accept direct decisions', async t => {
+  const { memoryRoot, service } = fixture(t);
+  for (const state of ['drafted', 'reviewing', 'auto_resolved', 'auto_dismissed']) {
+    const p = { ...makeProposal({ id: `secret-${state}` }), state, review: { expiresAt: '2001-01-01' } };
+    stageProposal(memoryRoot, p);
+    for (const method of ['diff', 'approve', 'reject']) await assert.rejects(service[method]({ id: p.id }), { status: 404 });
+  }
+  assert.deepEqual((await service.list()).proposals, []);
+  assert.equal((await service.list()).reviewDelayed, true);
+  assert.deepEqual(await service.summary(), { pendingCount: 0, newest: null, pendingIds: [], isAuthor: false, reviewDelayed: true });
+  stageProposal(memoryRoot, { ...makeProposal({ id: 'secret-reviewing' }), state: 'drafted', review: { error: 'private' } });
+  assert.equal((await service.summary()).reviewDelayed, true);
+  const ready = makeProposal();
+  stageProposal(memoryRoot, ready);
+  stageProposal(memoryRoot, { ...ready, id: 'running', state: 'in_progress', action: { sessionId: 's' } });
+  const summary = await service.summary();
+  assert.equal(summary.pendingCount, 1);
+  assert.equal(summary.newest.publication.revision, 1);
+  assert.equal(summary.newest.id, ready.id);
+  assert.equal((await service.list({ status: 'pending' })).proposals.length, 2);
+  assert.equal((await service.diff({ id: 'running' })).action.sessionId, 's');
+  await assert.rejects(service.reject({ id: ready.id, revision: 42 }), { code: 'stale-revision' });
+});
+
+test('a copied proposal from another device cannot reveal a local skill or authorize a decision', async t => {
+  const { memoryRoot, service } = fixture(t, { env: { RUBATO_ENVIRONMENT_ID: 'here' } });
+  const p = makeProposal();
+  p.origin.environment = 'elsewhere';
+  stageProposal(memoryRoot, p);
+  stageProposal(memoryRoot, { ...p, id: 'late', state: 'reviewing', review: { error: 'review-delayed' } });
+  assert.deepEqual((await service.list()).proposals, []);
+  assert.equal((await service.summary()).reviewDelayed, false);
+  for (const method of ['diff', 'approve', 'reject']) {
+    await assert.rejects(service[method]({ id: p.id }), { status: 404 });
+  }
+});
+
+test('a changed rule, missing base, managed marker, or linked skill file blocks apply', async t => {
+  const { memoryRoot, home, agentsSkillsDir, service } = fixture(t);
+  const before = 'Never publish without approval.\n';
+  const p = makeProposal({ action: 'update', baseHash: hashContent(before) });
+  const dir = path.join(agentsSkillsDir, p.skillName);
+  const file = path.join(dir, 'SKILL.md');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, before);
+  stageProposal(memoryRoot, p);
+  await assert.rejects(service.approve(p), { code: 'unsafe-draft' });
+  stageProposal(memoryRoot, { ...p, target: { ...p.target, baseRevision: null } });
+  await assert.rejects(service.approve(p), { code: 'conflict' });
+  stageProposal(memoryRoot, { ...p, details: { ...p.details, draft: p.details.draft + before } });
+  writeFileSync(path.join(dir, MANAGED_SKILL_MARKER), '{}');
+  await assert.rejects(service.approve(p), { status: 403 });
+  rmSync(path.join(dir, MANAGED_SKILL_MARKER));
+  rmSync(file);
+  const outside = path.join(home, 'outside');
+  writeFileSync(outside, before);
+  symlinkSync(outside, file);
+  for (const method of ['diff', 'approve']) await assert.rejects(service[method](p), { status: 403 });
+  assert.equal(readFileSync(outside, 'utf8'), before);
+  rmSync(file);
+  writeFileSync(file, before);
+  const applied = await service.approve(p);
+  assert.equal(applied.proposal.decision.agySync, 'synced');
+  assert.equal(readFileSync(file, 'utf8'), p.details.draft + before);
+});
+
+test('approval persists before AGY sync and concurrent decisions cannot reapply', async t => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const { memoryRoot, service } = fixture(t, { syncAgySkills: async () => { await blocked; throw Error('offline'); } });
+  const p = makeProposal();
+  stageProposal(memoryRoot, p);
+  const pending = service.approve(p);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(readProposals(memoryRoot)[0].decision.agySync, 'pending');
+  await assert.rejects(service.reject(p), { code: 'already-decided' });
+  await assert.rejects(service.approve(p), { code: 'already-decided' });
+  release();
+  const result = await pending;
+  assert.equal(result.syncedAgy, false);
+  assert.equal(result.proposal.state, 'approved');
+  assert.equal(readProposals(memoryRoot)[0].decision.agySync, 'failed');
+});
+
+test('an internal workspace cannot be disguised by changing target type or owner', async t => {
+  const { memoryRoot, repoRoot, service, home } = fixture(t);
+  mkdirSync(repoRoot);
+  const alias = path.join(home, 'alias');
+  symlinkSync(repoRoot, alias, 'junction');
+  const p = makeProposal({ kind: 'structural', action: 'note' });
+  stageProposal(memoryRoot, { ...p, origin: { ...p.origin, workspacePath: alias } });
+  assert.equal((await service.summary()).pendingCount, 0);
+  assert.deepEqual((await service.list()).proposals, []);
+  for (const method of ['approve', 'diff', 'reject']) await assert.rejects(service[method](p), { status: 403 });
+});
+
+test('the stock AGY installer links the applied skill but leaves an independent copy alone', async t => {
+  for (const occupied of [false, true]) {
+    const { home, memoryRoot, service } = fixture(t, { syncAgySkills: undefined });
+    const p = makeProposal();
+    stageProposal(memoryRoot, p);
+    const mirror = path.join(home, '.gemini', 'config', 'skills', p.skillName, 'SKILL.md');
+    if (occupied) {
+      mkdirSync(path.dirname(mirror), { recursive: true });
+      writeFileSync(mirror, 'independent');
+    }
+    const result = await service.approve(p);
+    assert.equal(result.proposal.decision.agySync, occupied ? 'failed' : 'synced');
+    assert.equal(readFileSync(mirror, 'utf8'), occupied ? 'independent' : p.details.draft);
+  }
+});
+
+test('authorization is checked again at apply time, even with an explicit allow flag', async t => {
+  const { repoRoot, memoryRoot, service } = fixture(t, { env: {}, allowBundledProposals: true });
+  const p = makeProposal({ targetScope: 'bundled-source' });
+  stageProposal(memoryRoot, p);
+  const git = path.join(repoRoot, '.git');
+  mkdirSync(git, { recursive: true });
+  mkdirSync(path.join(repoRoot, 'harness', 'skills'), { recursive: true });
+  assert.equal((await service.summary()).pendingCount, 1);
+  rmSync(git, { recursive: true });
+  await assert.rejects(service.approve(p), { code: 'bundled-forbidden' });
+  assert.equal((await service.summary()).pendingCount, 0);
+  assert.equal(existsSync(path.join(repoRoot, 'harness', 'skills', p.skillName)), false);
 });
