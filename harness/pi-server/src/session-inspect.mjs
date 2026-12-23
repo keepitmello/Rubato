@@ -1,12 +1,12 @@
-import { createReadStream, existsSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { open, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { searchIndex } from './session-search.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 // Read-only lookups over what other conversations left on disk: their transcripts, the
 // subagents and team members they started, their context notes and their team boards.
-// Nothing here writes, opens a SessionManager or starts a runtime. The places it reads:
+// Only the derived search index is written. No SessionManager or runtime is started. The places it reads:
 //   conversations   <agentDir>/sessions/**/<time>_<uuid>.jsonl
 //   subagents       <project>/.rubato/{task,senpi-task}/tasks/st_X.json             (record)
 //                   <project>/.rubato/{task,senpi-task}/children/st_X/sessions/st_X/*.jsonl
@@ -17,7 +17,7 @@ import path from 'node:path';
 // A team member is a subagent, so it is addressed by its st_ id like any other.
 
 export const INSPECT_LIMITS = Object.freeze({ searchDefault: 8, searchMax: 30, hitsPerTarget: 3, snippetChars: 240,
-  agentsMax: 40, boardMessages: 20, boardChars: 400, noteListChars: 600, searchBudgetMs: 15000, linesPerFile: 200 });
+  agentsMax: 40, boardMessages: 20, boardChars: 400, noteListChars: 600 });
 
 const STATE_DIR_NAMES = Object.freeze(['task', 'senpi-task']);
 const AGENT_ID = /^st_[0-9a-z]+$/i;
@@ -188,133 +188,52 @@ export function windowTurn(summaries, targetIndex, count) {
   return { messages: [...keep].sort((a, b) => a - b).map((index) => summaries[index]), truncated: true };
 }
 
-function snippet(text, needle) {
-  const flat = oneLine(text);
-  const at = flat.toLowerCase().indexOf(needle);
-  const max = INSPECT_LIMITS.snippetChars;
-  if (at < 0) return clip(flat, max);
-  const start = Math.max(0, at - Math.floor(max / 3));
-  const piece = flat.slice(start, start + max);
-  return (start > 0 ? '…' : '') + piece + (start + max < flat.length ? '…' : '');
-}
-
-/** Search terms: whitespace-separated, all of them must appear in one entry, case-insensitive. */
-export function searchTerms(query) {
-  if (typeof query !== 'string') return [];
-  return [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
-}
-
-/** The entry's hit for `terms`, or undefined. */
-export function matchEntry(entry, terms, { tools = false } = {}) {
-  const found = entryText(entry, { tools });
-  if (!found?.text) return undefined;
-  const lower = found.text.toLowerCase();
-  if (!terms.every((term) => lower.includes(term))) return undefined;
-  const longest = terms.reduce((a, b) => b.length > a.length ? b : a, '');
-  return { entryId: entry.id, role: found.role, ...(found.name ? { name: found.name } : {}), at: ms(timeOf(entry)), snippet: snippet(found.text, longest) };
-}
-
-/** ripgrep from PATH or the runtime's own tool folder (<agentDir>/bin); null when neither has it. */
-export function findRipgrep(agentDir) {
-  const bin = process.platform === 'win32' ? 'rg.exe' : 'rg';
-  const candidates = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, bin)),
-    ...(agentDir ? [path.join(agentDir, 'bin', bin)] : [])];
-  return candidates.find((file) => existsSync(file)) ?? null;
-}
-
-/**
- * `file -> (line number -> byte offset)` of the lines holding `term`, from ripgrep; undefined when
- * ripgrep is missing or fails. The offset lets a reader fetch just that line of a large transcript.
- */
-async function candidateLines(rg, term, roots) {
-  if (!rg || !roots.length) return undefined;
-  const args = ['--with-filename', '--null', '--no-heading', '--line-number', '--byte-offset', '--only-matching', '--ignore-case', '--fixed-strings',
-    '--no-ignore', '--hidden', '--max-count', String(INSPECT_LIMITS.linesPerFile), '--glob', '*.jsonl', '--regexp', term, '--', ...roots];
-  const output = await new Promise((resolve) => {
-    execFile(rg, args, { maxBuffer: 64 * 1024 * 1024, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
-      // 1 = no match, which is an answer; anything else without output is a failure.
-      if (error && error.code !== 1 && !stdout?.length) resolve(undefined);
-      else resolve(stdout ?? Buffer.alloc(0));
-    });
-  });
-  if (output === undefined) return undefined;
-  const found = new Map();
-  for (const record of output.toString('utf8').split('\n')) {
-    const cut = record.indexOf('\0');
-    if (cut < 0) continue;
-    const file = record.slice(0, cut);
-    const [line, offset] = record.slice(cut + 1).split(':', 2).map((value) => Number.parseInt(value, 10));
-    if (!Number.isFinite(line) || !Number.isFinite(offset)) continue;
-    if (!found.has(file)) found.set(file, new Map());
-    const lines = found.get(file);
-    if (!lines.has(line) || lines.get(line) > offset) lines.set(line, offset);
-  }
-  return found;
-}
-
-const CHUNK = 64 * 1024;
-
-/** The whole line that holds byte `offset`, read around it without reading the rest of the file. */
-async function lineAt(handle, size, offset) {
-  let start = offset;
-  while (start > 0) {
-    const from = Math.max(0, start - CHUNK);
-    const buffer = Buffer.alloc(start - from);
-    await handle.read(buffer, 0, buffer.length, from);
-    const newline = buffer.lastIndexOf(10);
-    if (newline >= 0) { start = from + newline + 1; break; }
-    start = from;
-  }
-  let end = offset;
-  while (end < size) {
-    const buffer = Buffer.alloc(Math.min(CHUNK, size - end));
-    await handle.read(buffer, 0, buffer.length, end);
-    const newline = buffer.indexOf(10);
-    if (newline >= 0) { end += newline; break; }
-    end += buffer.length;
-  }
-  const line = Buffer.alloc(end - start);
-  await handle.read(line, 0, line.length, start);
-  return line;
-}
-
-/** Parses the wanted lines of a file (`line -> offset`), or every line when `wanted` is undefined. */
-async function scanLines(file, wanted, visit) {
-  const parse = (buffer) => {
+function readTranscript(file, tools) {
+  const entries = [];
+  let id = SESSION_FILE.exec(file)?.[1], cwd = null, title;
+  function parse(buffer) {
     let entry;
     try { entry = JSON.parse(buffer.toString('utf8')); } catch { return; }
-    if (entry && typeof entry === 'object') visit(entry);
-  };
-  if (wanted) {
-    let handle;
-    try {
-      handle = await open(file, 'r');
-      const { size } = await handle.stat();
-      for (const offset of [...wanted.values()].sort((a, b) => a - b)) parse(await lineAt(handle, size, offset));
-    } catch {} finally { await handle?.close(); }
-    return;
+    if (entry?.type === 'session') { id = entry.id; cwd = entry.cwd ?? null; return; }
+    if (entry?.type === 'session_info') { title = entry.name; return; }
+    if (!entry?.id) return;
+    const item = entryText(entry, { tools });
+    if (!item?.text) return;
+    const text = item.role === 'tool' ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
+    entries.push({ entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
+      calls: tools ? item.text.slice(text.length).trim() : '' });
   }
-  const stream = createReadStream(file);
-  let rest = Buffer.alloc(0);
-  for await (const chunk of stream) {
-    const data = rest.length ? Buffer.concat([rest, chunk]) : chunk;
-    let start = 0;
-    for (let end = data.indexOf(10, start); end >= 0; end = data.indexOf(10, start)) {
-      parse(data.subarray(start, end));
-      start = end + 1;
+  // Runs in the search worker. Avoid an async stream lifecycle per small file,
+  // but never materialize a whole long session or repeatedly copy a large line.
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const chunk = Buffer.allocUnsafe(128 * 1024);
+    let parts = [];
+    for (let n; (n = readSync(fd, chunk));) {
+      const data = chunk.subarray(0, n);
+      let start = 0;
+      for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, start)) {
+        const line = data.subarray(start, end);
+        parse(parts.length ? Buffer.concat([...parts, line]) : line);
+        parts = [];
+        start = end + 1;
+      }
+      if (start < n) parts.push(Buffer.from(data.subarray(start)));
     }
-    rest = data.subarray(start);
-  }
-  if (rest.length) parse(rest);
+    if (parts.length) parse(Buffer.concat(parts));
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'EACCES') throw error;
+    return { entries: [] };
+  } finally { if (fd !== undefined) closeSync(fd); }
+  return { id, cwd, title, entries };
 }
 
 /**
  * The read-only inspector. `cwds()` lists the folders conversations ran in (their task state dirs
  * hold subagents and teams); `titleOf(id)` names a conversation; `locate(id)` finds its transcript.
- * `ripgrepPath` overrides where ripgrep is (null: search without it, every line of every file).
  */
-export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => undefined, locate, appThreads, now = Date.now, ripgrepPath }) {
-  let ripgrep = ripgrepPath;
+export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => undefined, locate, appThreads, client, timeoutMs }) {
   // A folder reached through a symlink holds the same state dir; it is read once, by its real path.
   async function stateDirs() {
     const dirs = new Set();
@@ -497,165 +416,20 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
     return result;
   }
 
-  /**
-   * Full-text search over conversations and their subagents' transcripts. Hits are entries where
-   * every term appears in what was said (tool calls and output only with `tools`), grouped by
-   * conversation or subagent, newest first, a few per target with short snippets.
-   */
-  async function search({ query, cwd, sessionId, tools = false, limit, exclude }) {
-    const terms = searchTerms(query);
-    const max = limit;
-    const started = now();
-    const dirs = await stateDirs();
-    const recordsByDir = new Map();
-    const teamsByDir = new Map();
-    const identify = async (file) => {
-      const relative = path.relative(sessionsDir, file);
-      if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
-        const header = await readHeader(file);
-        const id = header?.id ?? SESSION_FILE.exec(file)?.[1];
-        return id ? { kind: 'conversation', sessionId: id, cwd: header?.cwd ?? null } : undefined;
-      }
-      const match = /[\\/]children[\\/](st_[^\\/]+)[\\/]sessions[\\/]\1[\\/]/.exec(file);
-      if (!match) return undefined;
-      const stateDir = file.slice(0, match.index);
-      if (!recordsByDir.has(stateDir)) { recordsByDir.set(stateDir, await recordsIn(stateDir)); teamsByDir.set(stateDir, await teamsIn(stateDir)); }
-      const record = recordsByDir.get(stateDir).find((item) => item.task_id === match[1]);
-      return { kind: 'subagent', agentId: match[1], cwd: path.dirname(path.dirname(stateDir)), record, teams: teamsByDir.get(stateDir) };
-    };
-
-    // Which files to look in.
-    let roots;
-    let appTarget = null;
-    if (sessionId !== undefined) {
-      if (isAgentId(sessionId)) {
-        const found = await findAgent(sessionId);
-        if (!found) return { results: [], truncated: false, unknown: true };
-        roots = [agentSessionDir(found.stateDir, sessionId)];
-      } else {
-        let file = null;
-        try { file = await locate(sessionId); } catch {}
-        if (file) {
-          const header = await readHeader(file);
-          roots = [file];
-          for (const stateDir of taskStateDirs(header?.cwd)) {
-            for (const record of await recordsIn(stateDir)) {
-              if (record.root_session_id === sessionId || record.parent_session_id === sessionId) roots.push(agentSessionDir(stateDir, record.task_id));
-            }
-          }
-        } else {
-          appTarget = await appThreads?.describe?.(sessionId) ?? null;
-          if (!appTarget) return { results: [], truncated: false, unknown: true };
-          roots = [];
-          for (const stateDir of taskStateDirs(appTarget.cwd)) {
-            for (const record of await recordsIn(stateDir)) {
-              if (record.root_session_id === appTarget.sessionId || record.parent_session_id === appTarget.sessionId)
-                roots.push(agentSessionDir(stateDir, record.task_id));
-            }
-          }
-        }
-      }
-      roots = roots.filter((root) => existsSync(root));
-    } else {
-      roots = [sessionsDir, ...dirs.map((dir) => path.join(dir, 'children'))].filter((root) => existsSync(root));
-    }
-
-    // ripgrep pre-filters on the raw JSON line, where `"` and `\` are escaped: it looks for the
-    // longest term that reads the same there, and a query made only of such terms reads every line.
-    const plain = terms.filter((term) => !/["\\\u0000-\u001f]/.test(term)).sort((a, b) => b.length - a.length)[0];
-    if (ripgrep === undefined) ripgrep = findRipgrep(agentDir);
-    let candidates = !roots.length ? new Map() : plain === undefined ? undefined : await candidateLines(ripgrep, plain, roots);
-    // One entry is one line, so a line missing any other plain term cannot hold a hit.
-    for (const term of terms) {
-      if (!candidates?.size || term === plain || /["\\\u0000-\u001f]/.test(term)) continue;
-      const also = await candidateLines(ripgrep, term, [...candidates.keys()]);
-      if (!also) break;
-      for (const [file, lines] of candidates) {
-        const kept = new Map([...lines].filter(([line]) => also.get(file)?.has(line)));
-        if (kept.size) candidates.set(file, kept); else candidates.delete(file);
-      }
-    }
-    const exhaustive = candidates === undefined;
-    if (exhaustive) {
-      // No ripgrep: every transcript under the roots, every line.
-      candidates = new Map();
-      const collect = async (root) => {
-        const info = await stat(root).catch(() => undefined);
-        if (info?.isFile()) { candidates.set(root, undefined); return; }
-        for (const entry of await list(root)) {
-          const file = path.join(root, entry.name);
-          if (entry.isDirectory()) await collect(file);
-          else if (entry.name.endsWith('.jsonl')) candidates.set(file, undefined);
-        }
-      };
-      for (const root of roots) await collect(root);
-    }
-
-    const ordered = [];
-    for (const file of candidates.keys()) ordered.push({ file, mtime: (await stat(file).catch(() => undefined))?.mtimeMs ?? 0 });
-    ordered.sort((a, b) => b.mtime - a.mtime);
-
-    const results = [];
-    let truncated = false;
-    let budgetHit = false;
-    for (const { file, mtime } of ordered) {
-      if (results.length >= max) { truncated = true; break; }
-      if (now() - started > INSPECT_LIMITS.searchBudgetMs) { truncated = true; budgetHit = true; break; }
-      const who = await identify(file);
-      if (!who) continue;
-      const id = who.sessionId ?? who.agentId;
-      if (exclude && id === exclude) continue;
-      if (cwd && who.cwd !== cwd) continue;
-      const hits = [];
-      await scanLines(file, candidates.get(file), (entry) => {
-        const hit = matchEntry(entry, terms, { tools });
-        if (hit) hits.push(hit);
-      });
-      if (!hits.length) continue;
-      hits.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-      // A subagent's later transcript file repeats the history it continued from.
-      const existing = results.find((item) => (item.sessionId ?? item.agentId) === id);
-      const seenIds = new Set(existing?.seen ?? []);
-      const fresh = hits.filter((hit) => !seenIds.has(hit.entryId) && seenIds.add(hit.entryId));
-      if (existing) {
-        existing.seen = [...seenIds];
-        existing.matches += fresh.length;
-        existing.hits.push(...fresh.slice(0, Math.max(0, INSPECT_LIMITS.hitsPerTarget - existing.hits.length)));
-        continue;
-      }
-      if (!fresh.length) continue;
-      const shown = fresh.slice(0, INSPECT_LIMITS.hitsPerTarget);
-      const hitCount = fresh.length;
-      if (who.kind === 'conversation') {
-        results.push({ kind: 'conversation', sessionId: id, title: titleOf(id) ?? null, cwd: who.cwd, updatedAt: ms(Math.round(mtime)), matches: hitCount, hits: shown, seen: [...seenIds] });
-      } else {
-        const row = who.record ? agentRow(who.record, who.teams) : { agentId: id, name: id };
-        results.push({ kind: who.record && memberOf(who.teams, id) ? 'team-member' : 'subagent', agentId: id, name: row.name,
-          parentSessionId: who.record?.parent_session_id ?? null, ...(row.team ? { team: row.team } : {}), cwd: who.cwd,
-          updatedAt: ms(Math.round(mtime)), matches: hitCount, hits: shown, seen: [...seenIds] });
-      }
-    }
-    for (const item of results) delete item.seen;
-    if (appThreads && (sessionId === undefined || appTarget)) {
-      const appHits = await appThreads.search({
-        query,
-        ...(cwd === undefined ? {} : { cwd }),
-        ...(appTarget ? { sessionId: appTarget.sessionId } : {}),
-        tools,
-        limit: max + 1,
-        exclude,
-      });
-      const knownIds = new Set(results.map((item) => item.sessionId ?? item.agentId));
-      for (const hit of appHits) {
-        if (!knownIds.has(hit.sessionId)) results.push(hit);
-      }
-      results.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-      if (results.length > max) {
-        results.length = max;
-        truncated = true;
-      }
-    }
-    return { results, truncated, ...(budgetHit ? { stoppedEarly: 'time budget reached; narrow with cwd or sessionId' } : {}) };
+  async function search(input) {
+    const teams = new Map();
+    return searchIndex({ agentDir, sessionsDir, titleOf, appThreads, client, timeoutMs,
+      limits: INSPECT_LIMITS, stateDirs: await stateDirs(), readTranscript, readRecord: readJson,
+      async known(id) {
+        if (isAgentId(id)) return Boolean(await findAgent(id));
+        return Boolean(await locate?.(id).catch(() => null) || await appThreads?.resolveId?.(id));
+      },
+      async team(dir, id) {
+        if (!teams.has(dir)) teams.set(dir, await teamsIn(dir));
+        const { team } = agentRow({ task_id: id }, teams.get(dir));
+        return team ? { kind: 'team-member', team } : {};
+      },
+    }, input);
   }
 
   return { stateDirs, findAgent, related, agent, notes, boards, search };

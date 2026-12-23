@@ -425,3 +425,25 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	session.dispose();
 	session = undefined;
 });
+
+test("registerResearchTools exposes browser_agent directly, keeps specialized workers deferred, and frames computer_use broadly", async () => {
+	const { registerResearchTools } = await import("./src/research/index.mjs");
+	const registered = new Map();
+	const fakePi = {
+		on() {},
+		rpc: { handle() {} },
+		registerTool(def) { registered.set(def.name, def); },
+	};
+	registerResearchTools(fakePi, { open() {}, close() {}, active: () => [], undelivered: 0 });
+
+	assert.equal(registered.get("browser_agent")?.exposure, "direct");
+	for (const deferred of ["computer_use", "deep_research", "gemini_task", "worker_stop"]) {
+		assert.equal(registered.get(deferred)?.exposure, "search", `${deferred} should stay deferred`);
+	}
+	const cuDesc = registered.get("computer_use")?.description ?? "";
+	assert.match(cuDesc, /desktop GUI/i);
+	assert.match(cuDesc, /accessibility|screen/i);
+	assert.doesNotMatch(cuDesc, /native desktop app/i);
+	assert.doesNotMatch(cuDesc, /Use only when no dedicated API/i);
+	assert.doesNotMatch(cuDesc, /Prefer APIs/i);
+});

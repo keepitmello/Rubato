@@ -5,16 +5,18 @@ import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
 // `code` (unavailable, invalid, too_long, unknown_session, self_send, self, companion, not_companion,
-// cold_context, busy, duplicate, rate_limited, delivery_failed, unreadable), which the tool surfaces as a tool error. Nothing here declares `exposure`: the tool-search surface
-// policy catalogues undeclared extension tools for tool_search instead of sending them in every
-// request prefix (features/tool-search/patches.mjs, rubatoToolExposure).
+// cold_context, busy, duplicate, rate_limited, delivery_failed, unreadable), which the tool surfaces as a tool error.
+// Daily-driver conversation tools declare `exposure: "direct"`; the remaining tools stay undeclared
+// so the tool-search surface policy catalogues them behind tool_search (features/tool-search/patches.mjs, rubatoToolExposure).
 
 /** A lead's conversation tools. */
 export const SESSION_TOOL_NAMES = Object.freeze(["session_list", "session_read", "session_search", "session_wait", "session_send", "session_create", "session_fork", "session_cache_warming"]);
+/** A lead's daily-driver conversation tools, kept direct; rarer ones go through tool_search. */
+export const LEAD_DIRECT_SESSION_TOOLS = Object.freeze(["session_list", "session_search"]);
 /** What only the companion gets: its hands on the conversations it runs (the engine refuses anyone else). */
 export const COMPANION_ONLY_TOOLS = Object.freeze(["session_stop", "session_rename", "session_delete"]);
 /** The companion's daily-driver conversation tools, kept direct; rarer ones go through tool_search. */
-export const COMPANION_DIRECT_SESSION_TOOLS = Object.freeze(["session_list", "session_read", "session_send", "session_create", "session_stop"]);
+export const COMPANION_DIRECT_SESSION_TOOLS = Object.freeze(["session_list", "session_search", "session_read", "session_send", "session_create", "session_stop"]);
 /** Effort (Pi's thinking level) a created conversation can start at; the engine checks against the same list. */
 export const EFFORT_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
@@ -186,7 +188,7 @@ function formatSessionSearch(result) {
   if (!hits) return json(result);
   if (!hits.length) return "No matching messages.";
   return hits.map((group) => {
-    const head = `- ${group.sessionId ?? group.id} · "${group.title ?? ""}"${group.cwd ? ` · ${group.cwd}` : ""}`;
+    const head = `- ${group.sessionId ?? group.agentId ?? group.id} · "${group.title ?? group.name ?? ""}"${group.cwd ? ` · ${group.cwd}` : ""}${group.updatedAt ? ` · ${new Date(group.updatedAt).toISOString()}` : ""}`;
     const snippets = (group.snippets ?? group.hits ?? group.messages ?? []).map((h) => {
       const id = h.entryId ? `#${h.entryId} ` : "";
       const role = h.role ? `[${h.role}] ` : "";
@@ -266,14 +268,15 @@ export const COMPANION_WITHHELD_TOOLS = Object.freeze(["session_wait"]);
  */
 export function createSessionTools(getLink, { companion = false } = {}) {
   const tools = sessionTools(getLink, { companion });
-  // Keep only the companion's daily-driver conversation tools direct; rarer session operations
-  // (search, fork, cache_warming, rename, delete) stay catalogued behind tool_search so they do
-  // not crowd every request prefix.
+  // Keep daily-driver conversation tools direct so recall and dispatch stay immediately visible;
+  // rarer session operations stay catalogued behind tool_search.
   return companion
     ? tools
       .filter((tool) => !COMPANION_WITHHELD_TOOLS.includes(tool.name))
       .map((tool) => (COMPANION_DIRECT_SESSION_TOOLS.includes(tool.name) ? { ...tool, exposure: "direct" } : tool))
-    : tools.filter((tool) => !COMPANION_ONLY_TOOLS.includes(tool.name));
+    : tools
+      .filter((tool) => !COMPANION_ONLY_TOOLS.includes(tool.name))
+      .map((tool) => (LEAD_DIRECT_SESSION_TOOLS.includes(tool.name) ? { ...tool, exposure: "direct" } : tool));
 }
 
 /** What the recipient did with a sent message, as the result says it. */
@@ -381,16 +384,16 @@ function sessionTools(getLink, { companion }) {
     define({
       name: "session_search",
       label: "Search conversations",
-      description: "Search what was said in other sessions on this Mac: conversations and the transcripts of their subagents and team members. " +
-        "Every whitespace-separated term must appear in one message (case-insensitive). Results are grouped by conversation or subagent, " +
-        "newest first, with a few short snippets each; every hit carries the sessionId or st_ id and an entryId for session_read. " +
-        "Tool calls and tool output are searched only with includeTools. This conversation is left out unless sessionId names it.",
+      description: "Rank local conversations (including archives), subagents and team members by title and message text. Korean spacing can vary. " +
+        "When available, the memory embedding provider receives the query and short conversation samples for English↔Korean and paraphrase matches. " +
+        "Only includeTools searches tool calls and output. This conversation is omitted unless sessionId names it. " +
+        "Returns sessionId or st_ id and up to three snippets with entryId for session_read, or no results for weak or common-only matches.",
       parameters: {
         type: "object",
         additionalProperties: false,
         required: ["query"],
         properties: {
-          query: { type: "string", minLength: 1, description: "Words that must all appear in one message, at most 200 characters." },
+          query: { type: "string", minLength: 1, description: "Words, identifier or topic (prefer the conversation's language, e.g. Korean for Korean chats, for best recall), at most 200 characters." },
           cwd: { type: "string", minLength: 1, description: "Only conversations and subagents of this absolute folder." },
           sessionId: { type: "string", minLength: 1, description: `Only this conversation and its subagents (session id or ${COMPANION_TARGET_HINT}), or only this subagent or team member by its st_ id (the agentId Agent returned).` },
           includeTools: { type: "boolean", description: "Also search tool call inputs and tool output." },

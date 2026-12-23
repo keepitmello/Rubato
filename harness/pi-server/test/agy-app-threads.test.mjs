@@ -407,3 +407,80 @@ test('AGY ACP threads interoperate across session_list, session_read, session_se
   assert.equal(renamed.title, 'AGY OAuth PKCE');
   assert.equal((await threadRequests.pending()).some((r) => r.action === 'rename' && r.sessionId === 'thread-agy-1'), true);
 });
+
+test('statev2 wins over empty legacy DB; archived ACP and Pi share the index; deletes drop out', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-app-search-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sessionsDir = path.join(root, 'sessions');
+  const state = path.join(root, 'userdata');
+  mkdirSync(state);
+  mkdirSync(sessionsDir);
+  writeFileSync(path.join(state, 'state.sqlite'), '');
+  const dbPath = path.join(state, 'statev2.sqlite');
+  makeFixtureDb(dbPath, root);
+  const db = new DatabaseSync(dbPath);
+  t.after(() => db.close());
+  db.exec("UPDATE orchestration_v2_projection_threads SET archived_at='2026-12-01' WHERE thread_id='thread-agy-1'");
+  db.prepare("UPDATE orchestration_v2_projection_messages SET payload_json=? WHERE message_id='msg-2'")
+    .run(JSON.stringify({ content: [{ type: 'toolCall', name: 'edit', arguments: { file: 'inlineCallOnly' } },
+      { type: 'text', text: 'PKCE ready' }] }));
+  const appThreads = createAppThreadStore({ env: { T3CODE_HOME: root } });
+  assert.equal(appThreads.resolveDb(), dbPath);
+  assert.deepEqual(await appThreads.list(), []);
+  writeFileSync(path.join(sessionsDir, 'pi.jsonl'), [
+    { type: 'session', id: 'pi-search', cwd: root },
+    { type: 'message', id: 'first', message: { role: 'user', content: 'PKCE 설계' } },
+  ].map(e => JSON.stringify(e)).join('\n'));
+  const { createInspector } = await import('../src/session-inspect.mjs');
+  const { search } = createInspector({ agentDir: root, sessionsDir, cwds: () => [root], appThreads });
+  const ids = async (query, tools = false) => (await search({ query, tools })).results.map(s => s.sessionId).sort();
+  assert.deepEqual(await ids('PKCE'), ['pi-search', 'thread-agy-1']);
+  assert.deepEqual(await ids('pkceVerifier'), []);
+  assert.deepEqual(await ids('pkceVerifier', true), ['thread-agy-1']);
+  assert.deepEqual(await ids('inlineCallOnly', true), ['thread-agy-1']);
+  assert.deepEqual(await ids('inlineCallOnly'), []);
+  assert.deepEqual(await ids('pkceVerifier'), []);
+  assert.deepEqual(await ids('AGY'), ['thread-agy-1']);
+  const index = new DatabaseSync(path.join(root, 'server', 'session-search.sqlite'));
+  t.after(() => index.close());
+  index.exec('CREATE TABLE writes(key); CREATE TRIGGER watch AFTER INSERT ON sources BEGIN INSERT INTO writes VALUES(new.key); END;');
+  await ids('PKCE');
+  assert.equal(index.prepare('SELECT COUNT(*) n FROM writes').get().n, 0);
+  db.prepare(`INSERT INTO orchestration_v2_projection_messages VALUES ('msg-new','thread-agy-1','run-agy-1','user',0,?,?,?)`)
+    .run('2026-12-02', '2026-12-02', JSON.stringify({ text: '맥 미니' }));
+  const found = await search({ query: '맥미니' });
+  const entryId = found.results[0].hits[0].entryId;
+  assert.equal(entryId, 'msg-new');
+  assert.equal((await appThreads.read('thread-agy-1', { entryId, count: 2, chars: 200 })).around, entryId);
+  assert.equal(index.prepare('SELECT COUNT(*) n FROM writes').get().n, 1);
+  db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at='2026-12-03'");
+  assert.deepEqual(await ids('PKCE'), ['pi-search']);
+  assert.deepEqual(await ids('맥미니'), []);
+});
+
+for (const failure of ['missing table', 'corrupt database', 'missing timeline table', 'locked database']) {
+  test(`native search survives app ${failure}`, async t => {
+    const root = mkdtempSync(path.join(tmpdir(), 'rb-app-failure-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const sessionsDir = path.join(root, 'sessions');
+    mkdirSync(sessionsDir);
+    writeFileSync(path.join(sessionsDir, 'native.jsonl'), [
+      { type: 'session', id: 'native', cwd: root },
+      { type: 'message', id: 'u', message: { role: 'user', content: 'nativeProbe' } },
+    ].map(e => JSON.stringify(e)).join('\n'));
+    const dbPath = path.join(root, 'statev2.sqlite');
+    if (failure === 'corrupt database') writeFileSync(dbPath, 'not a sqlite db');
+    else {
+      makeFixtureDb(dbPath, root);
+      const db = new DatabaseSync(dbPath);
+      t.after(() => db.close());
+      if (failure === 'missing table') db.exec('DROP TABLE projection_projects');
+      if (failure === 'missing timeline table') db.exec('DROP TABLE orchestration_v2_projection_runs');
+      if (failure === 'locked database') db.exec('BEGIN EXCLUSIVE');
+    }
+    const { createInspector } = await import('../src/session-inspect.mjs');
+    const { search } = createInspector({ agentDir: root, sessionsDir, cwds: () => [root], appThreads: createAppThreadStore({ dbPath }) });
+    const { results } = await search({ query: 'nativeProbe', tools: true });
+    assert.deepEqual(results.map(r => r.sessionId), ['native']);
+  });
+}

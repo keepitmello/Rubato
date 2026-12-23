@@ -34,7 +34,7 @@ const webParameters = Type.Object({
 const computerUseParameters = Type.Object({
 	prompt: Type.String({
 		minLength: 1, maxLength: 32_000,
-		description: "Complete native desktop app task (macOS or Windows): target app/window, desired end state, allowed mutations, and what verified state or data to return. Never authorize irreversible actions (purchases, deletions, sending messages) unless the user asked.",
+		description: "Complete desktop GUI task (macOS or Windows): target app, window, or screen area, desired end state, allowed mutations, and what verified state or data to return. Never authorize irreversible actions (purchases, deletions, sending messages) unless the user asked.",
 	}),
 	tier: Type.Optional(choiceDesc(
 		"Legacy option: 'main' and 'light' both use the Browser & Computer Use pool. Omit for new calls.",
@@ -157,8 +157,8 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 	pi.on("session_shutdown", () => jobs.close());
 	pi.rpc?.handle("rubato.research.pending-work", () => ({ active: jobs.active, undelivered: 0 }));
 
-	const tool = (name, label, description, parameters) => defineTool({
-		name, label, description, parameters, exposure: "search",
+	const tool = (name, label, description, parameters, { exposure = "search" } = {}) => defineTool({
+		name, label, description, parameters, exposure,
 		async execute(toolCallId, params, signal, _onUpdate, ctx) {
 			try {
 				signal?.throwIfAborted();
@@ -205,10 +205,11 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		},
 	}));
 	pi.registerTool(tool(BROWSER_AGENT, "Browser Agent",
-		"Run a web research or browser automation task asynchronously on the configured browser backend (built-in ego by default, or Aside). Use it for fresh multi-site research, interactive pages, or signed-in workflows; do not use it for simple static URL fetches (use webfetch) or native desktop apps (use computer_use). Give the full task, scope, allowed actions, and evidence to return. On ego, omit 'tier' for Research or choose 'light' for quick lookups and browser automation. Pass continue_id from a prior ego run for follow-up steps in the same worker session. For a tiny follow-up tweak or stuck page after stopping a worker, you may also take over directly via CLI.",
-		webParameters));
+		"Run web research or browser automation asynchronously on the configured browser backend (built-in ego by default, or Aside) for multi-site research, interactive pages, or signed-in web workflows. Give the goal, scope, allowed actions, and evidence to return. On ego, omit 'tier' for Research or choose 'light' for quick lookups and browser automation. Pass continue_id from a prior ego run for follow-up steps in the same worker session.",
+		webParameters,
+		{ exposure: "direct" }));
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
-		"Run a native desktop app UI task (macOS or Windows) asynchronously in an isolated Cua Driver worker. Use only when no dedicated API, CLI, or file operation solves the task; keep browser work on browser_agent or webfetch. Specify the target app, desired end state, allowed mutations, and what to verify and return. This tool uses the Browser & Computer Use model pool unless you pass an explicit model. Pass continue_id from a completed run to resume worker history and recheck the current desktop. For a small finishing step or recovery after stopping a stuck worker, you may also run cua-driver directly via bash.",
+		"Operate the macOS or Windows desktop GUI asynchronously in an isolated Cua Driver worker via screen observation, accessibility controls, keyboard, and mouse. Specify the goal, target window or screen context, allowed mutations, and what final state to verify and return. Uses the Browser & Computer Use model pool unless an explicit model is passed; pass continue_id from a completed run to resume the worker and recheck the desktop.",
 		computerUseParameters));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",

@@ -177,12 +177,19 @@ test("in the staged candidate the tools are catalogued for tool_search, and a de
   try {
     assert.deepEqual(errors, []);
     const tools = new Map(api.getAllTools().map((tool) => [tool.name, tool]));
+    const directSessionTools = new Set(["session_list", "session_search"]);
     for (const name of SESSION_TOOLS) {
       assert.ok(tools.has(name), name);
-      assert.equal(tools.get(name).exposure, "search", `${name} is catalogued, not in the prefix`);
+      assert.equal(
+        tools.get(name).exposure,
+        directSessionTools.has(name) ? "direct" : "search",
+        `${name} matches the direct-vs-search session tool split`,
+      );
     }
     const active = session.getActiveToolNames();
-    for (const name of SESSION_TOOLS) assert.ok(!active.includes(name), `${name} starts inactive`);
+    for (const name of SESSION_TOOLS) {
+      assert.equal(active.includes(name), directSessionTools.has(name), `${name} initial active state`);
+    }
     const found = assembled.toolSearch.search("send a message to another conversation", 10).map((match) => match.name);
     assert.ok(found.includes("session_send"), found.join(", "));
 

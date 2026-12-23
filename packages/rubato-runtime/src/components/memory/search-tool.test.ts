@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { createMemoryComponent } from "./index"
 import { componentContext, loadedMemoryConfig, memorySettings, MemoryFakeExtensionAPI } from "./memory.test-support"
 import { MSEARCH_CLI_ENV, createMemorySearchTool, type MsearchRun } from "./search-tool"
-import { MEMORY_SEARCH_TOOL_NAME } from "./tool-metadata"
+import { MEMORY_SEARCH_DESCRIPTION, MEMORY_SEARCH_TOOL_NAME } from "./tool-metadata"
 
 type Call = { file: string; args: readonly string[]; cwd: string }
 
@@ -78,5 +78,13 @@ describe("memory_search", () => {
     expect(byName.get(MEMORY_SEARCH_TOOL_NAME)?.exposure).toBe("direct")
     expect(byName.get("memory")?.exposure).toBeUndefined()
     expect(byName.get("memory_apply_patch")?.exposure).toBeUndefined()
+  })
+
+  test("#given the memory_search description #then it distinguishes saved memory from raw transcripts and points to session recall neutrally", () => {
+    expect(MEMORY_SEARCH_DESCRIPTION).toMatch(/organized memory records/i)
+    expect(MEMORY_SEARCH_DESCRIPTION).toMatch(/not raw past conversation transcripts/i)
+    expect(MEMORY_SEARCH_DESCRIPTION).toContain("session_search")
+    expect(MEMORY_SEARCH_DESCRIPTION).toContain("session_list")
+    expect(MEMORY_SEARCH_DESCRIPTION).not.toMatch(/\b(CRITICAL|MUST|NEVER|ALWAYS)\b/)
   })
 })

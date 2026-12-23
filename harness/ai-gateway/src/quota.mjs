@@ -14,8 +14,8 @@ export class QuotaError extends Error {
 }
 
 export const DEFAULT_DAILY_LIMITS = Object.freeze({
-  embeddings_chars: 10_000_000, // >2x a large full-corpus first index (~4.2M chars), ~$0.05/day worst case
-  embeddings_requests: 2_000,
+  embeddings_chars: 100_000_000, // generous for multi-channel memory + session backfills (~$0.50-$1.00/day worst case)
+  embeddings_requests: 10_000,
   translate_requests: 5_000,
   rerank_requests: 2_000,
   voice_transcribe_sec: 14_400, // 4 hours/day combined file + live voice budget (~$1.08 worst case on Scribe v3 Live)
@@ -31,8 +31,8 @@ export const DEFAULT_DAILY_LIMITS = Object.freeze({
 
 // Hard global daily kill-switch caps across all users combined to bound owner API spend.
 export const DEFAULT_GLOBAL_DAILY_LIMITS = Object.freeze({
-  embeddings_chars: 200_000_000,
-  embeddings_requests: 20_000,
+  embeddings_chars: 1_000_000_000,
+  embeddings_requests: 100_000,
   translate_requests: 50_000,
   rerank_requests: 20_000,
   voice_transcribe_sec: 72_000, // 20 hours/day across all users (~$5.40 worst case on Scribe v3 Live)

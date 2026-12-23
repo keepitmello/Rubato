@@ -43,14 +43,16 @@ test('ACP companion and scheduled ACP lead expose full direct tools with deferre
   }
 
   assert.equal(seen.companion.deferredInvoker, true);
-  for (const tool of ['session_read', 'session_stop', 'memory_search', 'session_create', 'session_send', 'session_list', 'reply']) {
+  for (const tool of ['session_read', 'session_stop', 'memory_search', 'companion_search', 'browser_agent', 'session_create', 'session_send', 'session_list', 'session_search', 'reply']) {
     assert.equal(seen.companion.alwaysLoad.includes(tool), true, `ACP companion missing ${tool}`);
   }
+  assert.equal(seen.companion.alwaysLoad.includes('webfetch'), false, 'ACP companion should keep webfetch deferred');
 
   assert.equal(seen.lead.deferredInvoker, true);
-  for (const tool of ['read', 'edit', 'write', 'apply_patch', 'bash', 'memory_search', 'Agent', 'tool_search']) {
+  for (const tool of ['read', 'edit', 'write', 'apply_patch', 'bash', 'memory_search', 'browser_agent', 'session_list', 'session_search', 'Agent', 'tool_search']) {
     assert.equal(seen.lead.alwaysLoad.includes(tool), true, `ACP lead missing ${tool}`);
   }
+  assert.equal(seen.lead.alwaysLoad.includes('webfetch'), false, 'ACP lead should keep webfetch deferred');
 });
 
 test('openCompanionAgy steers mid-turn via chained session/prompt and sends session/cancel on abort', async (t) => {

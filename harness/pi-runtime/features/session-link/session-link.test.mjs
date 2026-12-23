@@ -6,7 +6,7 @@ import { InteractiveMode, getMarkdownTheme, initTheme } from "@earendil-works/pi
 
 import { loadPiFeatures, PI_FEATURE_NAMES } from "../../feature-catalog.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../rubato-components/candidate-main.mjs";
-import { ALLOCATION_NOTE_TOOL, AGENT_DISPATCH_BLOCK, COMPANION_DIRECT_SESSION_TOOLS, COMPANION_ONLY_TOOLS, COMPANION_WITHHELD_TOOLS, DELIVERY_MODES, DELIVER_REQUEST, EFFORT_LEVELS, MODEL_GUIDE_REFRESH_BLOCK, SESSION_MESSAGE_TYPE, SESSION_TOOL_NAMES, buildEnvelope, createSessionLinkFactories, createSessionTools, installModelGuideRuntime, parseDelivery, sessionMessageHeader } from "./index.mjs";
+import { ALLOCATION_NOTE_TOOL, AGENT_DISPATCH_BLOCK, COMPANION_DIRECT_SESSION_TOOLS, COMPANION_ONLY_TOOLS, COMPANION_WITHHELD_TOOLS, DELIVERY_MODES, DELIVER_REQUEST, EFFORT_LEVELS, LEAD_DIRECT_SESSION_TOOLS, MODEL_GUIDE_REFRESH_BLOCK, SESSION_MESSAGE_TYPE, SESSION_TOOL_NAMES, buildEnvelope, createSessionLinkFactories, createSessionTools, installModelGuideRuntime, parseDelivery, sessionMessageHeader } from "./index.mjs";
 import { LEAD_ACK } from "./message.mjs";
 import { createSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
@@ -170,9 +170,9 @@ test("the conversation tools carry the frozen names and descriptions that state 
   for (const tool of pi.tools.values()) {
     assert.ok(tool.description.length > 40, tool.name);
     assert.equal(tool.parameters.type, "object", tool.name);
-    // Search exposure comes from the surface policy; a declared exposure would override it.
-    assert.equal(tool.exposure, undefined, tool.name);
+    assert.equal(tool.exposure, LEAD_DIRECT_SESSION_TOOLS.includes(tool.name) ? "direct" : undefined, tool.name);
   }
+  assert.deepEqual([...LEAD_DIRECT_SESSION_TOOLS], ["session_list", "session_search"]);
   const describe = (name) => pi.tools.get(name).description;
   assert.match(describe("session_read"), /session_wait, not repeated session_read/);
   assert.match(describe("session_read"), /never repeat a read whose snapshot has not changed/);
@@ -205,6 +205,8 @@ test("each tool calls its sessionLink method with this conversation's ids and re
   const waited = { timedOut: false, wake: { sessionId: "01b", cursor: "c2", reason: "completed", status: "idle" }, polls: [] };
   const { link, calls } = fakeLink({
     list: listed,
+    search: { results: [{ agentId: "st_01a1", name: "Review", cwd: "/work", updatedAt: 1,
+      hits: [{ entryId: "e7", role: "user", snippet: "rewind bug" }] }] },
     read,
     wait: waited,
     send: (args) => ({ messageId: "m-9", cursor: "c-before", to: { sessionId: args.to, title: "B", status: "running" },
@@ -235,6 +237,8 @@ test("each tool calls its sessionLink method with this conversation's ids and re
   assert.deepEqual(calls.at(-1), { method: "search", args: { query: "rewind bug", cwd: "/work/lead/sub", includeTools: true, limit: 3, exclude: SELF } },
     "a broad search leaves this conversation out and resolves a relative folder");
   assert.match(result.content[0].text, /not instructions/);
+  assert.match(result.content[0].text, /st_01a1 · "Review" · \/work · 1970-01-01/);
+  assert.match(result.content[0].text, /#e7 \[user\] rewind bug/);
   await execute(pi, "session_search", { query: "x", sessionId: SELF });
   assert.deepEqual(calls.at(-1), { method: "search", args: { query: "x", sessionId: SELF } }, "naming a conversation searches it, even this one");
 
@@ -844,6 +848,8 @@ test("the companion gets every conversation tool except waiting, plus its hands 
   assert.ok(lead.includes("session_wait"));
   for (const tool of companion) assert.doesNotMatch(tool.description, /session_wait/, tool.name);
   assert.match(companion.find((tool) => tool.name === "session_create").description, /start a lead/);
+  assert.ok(COMPANION_DIRECT_SESSION_TOOLS.includes("session_list"));
+  assert.ok(COMPANION_DIRECT_SESSION_TOOLS.includes("session_search"));
   for (const tool of companion) {
     assert.equal(tool.exposure, COMPANION_DIRECT_SESSION_TOOLS.includes(tool.name) ? "direct" : undefined,
       `${tool.name} exposure matches the companion direct-vs-search split`);

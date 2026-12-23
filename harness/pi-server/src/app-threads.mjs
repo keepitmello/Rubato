@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { INSPECT_LIMITS, searchTerms, windowTurn } from './session-inspect.mjs';
+import { windowTurn } from './session-inspect.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 
 const RUBATO_DRIVER = 'rubato-pi';
@@ -22,7 +22,6 @@ export function finalTextOf(content, fallback = textOf(content)) {
   return reply.trim() ? reply : fallback;
 }
 
-const oneLine = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 const ms = (value) => {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
   const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
@@ -46,24 +45,14 @@ export function resolveAppStateDbPath({ env = process.env, home } = {}) {
     const resolved = path.resolve(explicit);
     return existsSync(resolved) ? resolved : null;
   }
-  const candidates = [];
-  const t3Home = typeof env?.T3CODE_HOME === 'string' ? env.T3CODE_HOME.trim() : '';
-  if (t3Home) {
-    candidates.push(
-      path.join(t3Home, 'userdata', 'state.sqlite'),
-      path.join(t3Home, 'dev', 'state.sqlite'),
-      path.join(t3Home, 'state.sqlite'),
-    );
-  }
-  const userHome = home || env?.HOME || homedir();
-  if (userHome) {
-    candidates.push(
-      path.join(userHome, '.rubato', 't3-home', 'userdata', 'state.sqlite'),
-      path.join(userHome, '.rubato', 't3-home', 'dev', 'state.sqlite'),
-    );
-  }
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+  const homeDir = home || env.HOME || homedir();
+  const root = env.RUBATO_T3_HOME || env.T3CODE_HOME || env.RUBATO_GUI_T3_HOME || path.join(homeDir, '.rubato', 't3-home');
+  const dirs = env.RUBATO_T3_STATE_DIR ? [env.RUBATO_T3_STATE_DIR] : [path.join(root, 'userdata'), path.join(root, 'dev'), root];
+  for (const dir of dirs) {
+    for (const name of ['statev2.sqlite', 'state.sqlite']) {
+      const file = path.join(dir, name);
+      if (existsSync(file)) return file;
+    }
   }
   return null;
 }
@@ -188,16 +177,6 @@ function summarizeToolItem(row) {
     default:
       return null;
   }
-}
-
-function snippet(text, needle) {
-  const flat = oneLine(text);
-  const at = flat.toLowerCase().indexOf(needle);
-  const max = INSPECT_LIMITS.snippetChars;
-  if (at < 0) return clip(flat, max);
-  const start = Math.max(0, at - Math.floor(max / 3));
-  const piece = flat.slice(start, start + max);
-  return `${start > 0 ? '…' : ''}${piece}${start + max < flat.length ? '…' : ''}`;
 }
 
 export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
@@ -338,7 +317,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
     };
   }
 
-  function buildThreadTimeline(db, threadId) {
+  function buildThreadTimeline(db, threadId, withTools = true) {
     const messageRows = db.prepare(`
       SELECT message_id, run_id, role, streaming, created_at, updated_at, payload_json
       FROM orchestration_v2_projection_messages
@@ -346,7 +325,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       ORDER BY created_at ASC, rowid ASC
     `).all(threadId);
 
-    const itemRows = db.prepare(`
+    const itemRows = !withTools ? [] : db.prepare(`
       SELECT turn_item_id, run_id, ordinal, type, status, updated_at, payload_json
       FROM orchestration_v2_projection_turn_items
       WHERE thread_id = ?
@@ -354,7 +333,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       ORDER BY ordinal ASC, turn_item_id ASC
     `).all(threadId);
 
-    const runRows = db.prepare(`
+    const runRows = !withTools ? [] : db.prepare(`
       SELECT run_id, ordinal, status, payload_json
       FROM orchestration_v2_projection_runs
       WHERE thread_id = ? AND status != 'rolled_back'
@@ -468,6 +447,9 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           searchableText: rawText,
           at: ms(row.updated_at) ?? at,
           toolCalls: attachToolsHere ? runTools : [],
+          // Some ACP replies carry inline calls without a separate turn-item row.
+          inlineCalls: withTools && Array.isArray(p.content)
+            ? p.content.filter(part => part?.type === 'toolCall').map(part => ({ name: part.name, input: part.arguments ?? part.input })) : [],
           isFinal,
           ...(isFinal && Array.isArray(p.content) && p.content.some((part) => part?.type === 'toolCall')
             ? { finalText: finalTextOf(p.content, rawText), hasInlineTool: true } : {}),
@@ -801,96 +783,56 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       }) ?? 'after';
     },
 
-    async search({ query, cwd, sessionId, tools = false, limit = INSPECT_LIMITS.searchDefault, exclude } = {}) {
-      const terms = searchTerms(query);
-      if (!terms.length) return [];
-      const longest = terms.reduce((a, b) => (b.length > a.length ? b : a), '');
-      let cwds = null;
-      if (cwd !== undefined) {
-        cwds = new Set([path.resolve(cwd), await realpath(cwd).catch(() => path.resolve(cwd))]);
+    resolveDb,
+
+    // Search includes archives. Unlike list(), the warm path needs neither run state nor
+    // message bodies. The final message row also catches appends before the thread clock ticks.
+    async indexThreads(visit, tools) {
+      const file = resolveDb();
+      if (!file) return;
+      const { DatabaseSync } = await import('node:sqlite');
+      let db, rows;
+      try {
+        db = new DatabaseSync(file, { readOnly: true });
+        db.exec('PRAGMA busy_timeout = 3000');
+        if (!hasV2Tables(db)) { db.close(); return; }
+        rows = db.prepare(`
+          SELECT t.thread_id, t.title, t.updated_at, t.payload_json, p.workspace_root,
+            (SELECT MAX(rowid) FROM orchestration_v2_projection_messages WHERE thread_id=t.thread_id) AS last_message
+          FROM orchestration_v2_projection_threads t
+          LEFT JOIN projection_projects p ON p.project_id = t.project_id
+          LEFT JOIN orchestration_v2_projection_provider_threads pt ON pt.provider_thread_id=t.active_provider_thread_id
+          WHERE t.deleted_at IS NULL AND t.thread_id NOT LIKE 'import:%'
+            AND t.default_provider IS NOT ? AND pt.driver IS NOT ?
+            AND (pt.driver IS NOT NULL OR NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_threads prior
+              WHERE prior.thread_id=t.thread_id AND prior.driver=?))
+        `).all(RUBATO_DRIVER, RUBATO_DRIVER, RUBATO_DRIVER);
+      } catch {
+        try { db?.close(); } catch {}
+        return; // Optional app store unavailable. Do not serve its stale hits.
       }
-
-      const found = await withDb((db) => {
-        if (!hasV2Tables(db)) return [];
-        let rows;
-        if (sessionId !== undefined) {
-          const single = findThreadRow(db, sessionId);
-          rows = single ? [single] : [];
-        } else {
-          rows = db.prepare(`
-            SELECT
-              t.thread_id,
-              t.project_id,
-              t.title,
-              t.default_provider,
-              t.provider_instance_id,
-              t.active_provider_thread_id,
-              t.created_at,
-              t.updated_at,
-              t.archived_at,
-              t.payload_json,
-              p.workspace_root AS project_cwd,
-              pt.driver AS active_driver
-            FROM orchestration_v2_projection_threads t
-            LEFT JOIN projection_projects p ON p.project_id = t.project_id
-            LEFT JOIN orchestration_v2_projection_provider_threads pt
-              ON pt.provider_thread_id = t.active_provider_thread_id
-            WHERE t.deleted_at IS NULL
-              AND t.thread_id NOT LIKE 'import:%'
-            ORDER BY t.updated_at DESC
-          `).all();
-        }
-
-        const results = [];
+      // Only isolate errors from the app store. A failure writing the local
+      // search index in visit() must still roll back the refresh transaction.
+      try {
         for (const row of rows) {
-          if (results.length >= limit) break;
-          if (row.active_driver === RUBATO_DRIVER || row.default_provider === RUBATO_DRIVER) continue;
-          if (!row.active_driver) {
-            const piThread = db.prepare(`
-              SELECT 1 AS ok FROM orchestration_v2_projection_provider_threads
-              WHERE thread_id = ? AND driver = ? LIMIT 1
-            `).get(row.thread_id, RUBATO_DRIVER);
-            if (piThread?.ok) continue;
-          }
-          const summary = buildThreadSummary(db, row);
-          if (sessionId === undefined && !summary.listed) continue;
-          if (exclude && summary.sessionId === exclude) continue;
-          if (cwds && !cwds.has(summary.cwd)) continue;
-
-          const { timeline } = buildThreadTimeline(db, row.thread_id);
-          const hits = [];
-          for (const item of timeline) {
-            if (item.syntheticTerminal) continue;
-            if (item.role === 'tool' && !tools) continue;
-            const body = item.role === 'assistant' && tools && item.toolCalls.length
-              ? [item.searchableText, ...item.toolCalls.map((t) => `${t.name} ${JSON.stringify(t.input ?? {})}`)].filter(Boolean).join('\n')
-              : item.searchableText;
-            if (!body) continue;
-            const lower = body.toLowerCase();
-            if (!terms.every((term) => lower.includes(term))) continue;
-            hits.push({
-              entryId: item.entryId,
-              role: item.role,
-              ...(item.role === 'tool' && item.name ? { name: item.name } : {}),
-              at: item.at,
-              snippet: snippet(body, longest),
-            });
-          }
-          if (!hits.length) continue;
-          hits.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-          results.push({
-            kind: 'conversation',
-            sessionId: summary.sessionId,
-            title: summary.title || null,
-            cwd: summary.cwd || null,
-            updatedAt: summary.updatedAt,
-            matches: hits.length,
-            hits: hits.slice(0, INSPECT_LIMITS.hitsPerTarget),
+          const payload = parseJson(row.payload_json);
+          const cwd = (typeof payload?.worktreePath === 'string' && payload.worktreePath.trim()) || row.workspace_root || null;
+          const id = row.thread_id;
+          visit({ key: `app:${id}`, id, cwd, title: row.title, listed: isListedLineage(payload),
+            updatedAt: ms(row.updated_at), stamp: [file, row.updated_at, row.last_message] }, () => {
+            try {
+              const { timeline } = buildThreadTimeline(db, id, tools);
+              return timeline.filter(item => !item.syntheticTerminal).map(item => ({
+                entryId: item.entryId, role: item.role, at: item.at, name: item.name,
+                text: item.role === 'tool' ? '' : item.searchableText,
+                calls: item.role === 'tool' ? item.searchableText : [...item.toolCalls, ...(item.inlineCalls ?? [])]
+                  .map(t => `${t.name} ${JSON.stringify(t.input)}`).join(' '),
+              }));
+            } catch { return null; }
           });
         }
-        return results;
-      });
-      return found ?? [];
+      } finally { db.close(); }
     },
   };
 }

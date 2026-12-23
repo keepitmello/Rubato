@@ -1,13 +1,12 @@
 ---
 name: cua-computer-use
-description: "Drive native desktop app GUIs (macOS and Windows) via Rubato's computer_use tool backed by Cua Driver when no dedicated API or CLI exists."
+description: "Operate the macOS or Windows desktop GUI asynchronously via Rubato's computer_use tool backed by Cua Driver."
 ---
 
 # Cua computer use
 
-Use this for native desktop app UI on **macOS and Windows** when no dedicated API, CLI, or file operation solves the task. Keep browser work on `browser_agent` / `webfetch`.
+Operate the **macOS or Windows** desktop GUI via **Cua Driver** (`cua-driver`) through Rubato's `computer_use` tool.
 
-The backend is **Cua Driver** (`cua-driver`):
 - **macOS**: `/Applications/CuaDriver.app` (Accessibility and Screen Recording permissions managed in Rubato's Settings → macOS Permissions → Computer use).
 - **Windows**: `cua-driver.exe` (installed in `%LOCALAPPDATA%\cua-driver` or on `PATH`). If the target app is closed, launch its known executable with `Start-Process`, then check `list_apps` and `list_windows` again. If it is missing or remains unavailable, report the app name and blocker. Do not install or substitute another app.
 
@@ -15,7 +14,7 @@ Cua Driver's own installed `cua-driver` skill (`~/.cua-driver/skills/cua-driver/
 
 ## Preferred path in Rubato
 
-In Rubato, find `computer_use` with `tool_search` and hand the native app task to it instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back a compact fact card (target app/window, actions performed, verified final state, and paths to any saved logs or screenshots), keeping raw window trees and long dumps out of the main context.
+In Rubato, find `computer_use` with `tool_search` and hand the desktop GUI task to it instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back a compact fact card (target app/window, actions performed, verified final state, and paths to any saved logs or screenshots), keeping raw window trees and long dumps out of the main context.
 
 - Omit `tier`. All desktop tasks use the Browser & Computer Use pool in Settings › Models. For allocation and model overrides, see `model-guide`.
 - Desktop tasks share one lease across apps and conversations. Other tasks wait until the active worker finishes.

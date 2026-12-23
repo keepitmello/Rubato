@@ -22,7 +22,7 @@ import { LEAD_ACK, TEXT_CHARS, WAKES } from '../../pi-runtime/features/session-l
 import { EFFORT_LEVELS } from '../../pi-runtime/features/session-link/tools.mjs';
 import { findRewindTarget } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheSnapshot } from '../../pi-runtime/features/statusline/statusline.mjs';
-import { createInspector, isAgentId, readEntries, searchTerms, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
+import { createInspector, isAgentId, readEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
 
 /** Answered by the session-link extension inside the target runtime. */
 export const DELIVER_REQUEST = 'rubato.session-link.deliver';
@@ -1013,12 +1013,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     },
     /**
      * Full-text search over conversations and the transcripts of their subagents and team members.
-     * Every whitespace-separated term must appear in one message; tool calls and output count only
+     * Rank titles and entries across stores; tool calls and output count only
      * with `includeTools`. `exclude` drops one conversation (the caller's own) from a broad search.
      */
     async search({ query, cwd, sessionId, includeTools, limit, exclude } = {}) {
       const { inspector } = need();
-      if (typeof query !== 'string' || !searchTerms(query).length) throw fail('invalid', 'query must be a non-empty string');
+      if (typeof query !== 'string' || !query.trim()) throw fail('invalid', 'query must be a non-empty string');
       if (query.length > LIMITS.queryChars) throw fail('too_long', `query is ${query.length} characters; the limit is ${LIMITS.queryChars}`);
       if (cwd !== undefined && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw fail('invalid', 'cwd must be an absolute path');
       if (includeTools !== undefined && typeof includeTools !== 'boolean') throw fail('invalid', 'includeTools must be a boolean');
@@ -1465,7 +1465,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         next: 'This client has no app thread bound for automatic completion notices. Use session_wait if the result is needed here.' } : result;
     },
     /** `followStore` keeps the companion's followed handoffs across restarts (harness/companion followingStore). */
-    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor, externalFollowStore, appThreads: boundAppThreads, stateDbPath, env }) {
+    bind({ host, sessionsDir, socketPath, serverId, onError = () => {}, followStore, followStores, followStoreFor, externalFollowStore, appThreads: boundAppThreads, stateDbPath, env, hostedSearch = false }) {
       if (bound) throw new Error('session link is already bound');
       if (!host?.directory || typeof host.getSessionWorker !== 'function') throw new TypeError('session link requires a session host');
       if (!path.isAbsolute(sessionsDir ?? '') || !socketPath || !serverId) throw new TypeError('session link requires sessionsDir, socketPath and serverId');
@@ -1480,6 +1480,27 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       // Context notes and the runtime's own tools live next to the sessions folder (agentDir).
       const inspector = createInspector({ agentDir, sessionsDir,
         cwds: () => rows().map((item) => item.cwd).filter(Boolean), titleOf: (id) => row(id)?.title, locate, appThreads });
+      if (hostedSearch) {
+        // Never parse a cold profile or build FTS segments on the engine event loop.
+        // One writer per profile, including during an embedding request.
+        let tail = Promise.resolve();
+        inspector.search = input => {
+          const run = tail.then(async () => {
+            const { Worker } = await import('node:worker_threads');
+            const sessions = rows().map(({ sessionId, title, cwd }) => ({ sessionId, title: title?.slice(0, 240), cwd }));
+            const worker = new Worker(new URL('./session-search-worker.mjs', import.meta.url), {
+              env: runtimeEnv, workerData: { input, sessions, agentDir, sessionsDir, dbPath: appThreads?.resolveDb?.() ?? null },
+            });
+            return new Promise((resolve, reject) => {
+              worker.once('message', resolve);
+              worker.once('error', reject);
+              worker.once('exit', code => reject(new Error(`Session search exited without results (${code})`)));
+            });
+          });
+          tail = run.catch(() => {});
+          return run;
+        };
+      }
       bound = { host, sessionsDir, socketPath, serverId, onError, inspector, appThreads, env: runtimeEnv };
       bound.follower = createCompanionFollower({ store: followStore, onError });
       bound.externalFollower = createCompanionFollower({ store: externalFollowStore, onError, external: true });

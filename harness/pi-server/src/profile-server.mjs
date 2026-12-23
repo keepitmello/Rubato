@@ -77,7 +77,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       }))),
     });
     hosted?.bindHost(service.host);
-    hosted?.sessionLink.bind({ host: service.host, sessionsDir, socketPath, serverId: service.serverId, onError,
+    hosted?.sessionLink.bind({ hostedSearch: true, host: service.host, sessionsDir, socketPath, serverId: service.serverId, onError,
       externalFollowStore: externalFollowStore(path.join(serverDir, 'external-follow.json')),
       ...(resident ? { followStores: Object.fromEntries(listCompanions().map((profile) =>
         [profile.id, followingStore(companionEnv(profile.id))])),

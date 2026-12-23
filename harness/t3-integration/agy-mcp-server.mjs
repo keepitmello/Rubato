@@ -33,7 +33,7 @@ export const TOOLS = Object.freeze([
   {
     name: "memory_search",
     description:
-      "Search Rubato project and user memory via msearch. Query in English with short anchors (a component, error, or decision).",
+      "Search organized Rubato project and user memory records via msearch (saved memory files, not raw past conversation transcripts). Query in English with short anchors (a component, error, or decision).",
     inputSchema: {
       type: "object",
       properties: {

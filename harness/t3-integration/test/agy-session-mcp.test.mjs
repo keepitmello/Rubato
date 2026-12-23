@@ -1097,6 +1097,38 @@ test('AGY ACP exposes report_broken_environment directly for teammates/unattende
   assert.equal(agyMemberAlwaysLoadTools(makeSession(interactiveTool)).includes(REPORT_BROKEN_ENV_TOOL), true);
 });
 
+test('agyLeadAlwaysLoadTools keeps session_list and session_search direct only when registered directly', () => {
+  const schema = { type: 'object', properties: {} };
+  const withSessionTools = {
+    getCallableToolNames: () => ['read', 'tool_search', 'memory_search', 'session_list', 'session_search'],
+    getAllTools: () => [
+      { name: 'read', description: 'Read.', parameters: schema, exposure: 'direct' },
+      { name: 'tool_search', description: 'Search tools.', parameters: schema, exposure: 'direct' },
+      { name: 'memory_search', description: 'Search memory.', parameters: schema, exposure: 'direct' },
+      { name: 'session_list', description: 'List sessions.', parameters: schema, exposure: 'direct' },
+      { name: 'session_search', description: 'Search sessions.', parameters: schema, exposure: 'direct' },
+      { name: 'session_read', description: 'Read session.', parameters: schema, exposure: 'search' },
+    ],
+    getToolDefinition: () => undefined,
+  };
+  assert.deepEqual(
+    agyLeadAlwaysLoadTools(withSessionTools),
+    ['read', 'tool_search', 'memory_search', 'session_list', 'session_search'],
+  );
+
+  // When externalLeadTools is disabled, sessionLink is absent so session_* tools are not registered.
+  const withoutSessionTools = {
+    getCallableToolNames: () => ['read', 'tool_search', 'memory_search'],
+    getAllTools: () => [
+      { name: 'read', description: 'Read.', parameters: schema, exposure: 'direct' },
+      { name: 'tool_search', description: 'Search tools.', parameters: schema, exposure: 'direct' },
+      { name: 'memory_search', description: 'Search memory.', parameters: schema, exposure: 'direct' },
+    ],
+    getToolDefinition: () => undefined,
+  };
+  assert.deepEqual(agyLeadAlwaysLoadTools(withoutSessionTools), ['read', 'tool_search', 'memory_search']);
+});
+
 test('AGY pins a detached job to the starting run; Stop retires late exits even without a T3 destination', async () => {
   for (const mailbox of [false, true]) {
     const events = new Map(), delivered = [];
