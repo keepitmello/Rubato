@@ -130,6 +130,11 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   configure(config);
   let server, ctx, active, call, starting, closed = false, briefed = false, admission = Promise.resolve();
   let briefTransport = null;
+  const isAgy = () => ctx?.model?.api === "rubato-companion-acp";
+  // MCP can't terminate ACP's prompt. Its final acknowledgement isn't work, but
+  // the next call input must wait for a new run rather than steer that acknowledgement.
+  let closingReply = false;
+  const working = () => !closingReply && ctx?.isIdle?.() === false;
   let aborting = Promise.resolve();
   let abortingGhost = false;
   let pendingGhost = null;
@@ -167,6 +172,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     } catch { return DEFAULT_CALL_EFFORT; }
   }
   function restoreEffort() {
+    if (isAgy()) return;
     let saved;
     try { saved = JSON.parse(readFileSync(safe(effortFile), "utf8")); } catch { return; }
     try {
@@ -177,6 +183,8 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     rmSync(effortFile, { force: true });
   }
   function enterCallEffort() {
+    // Changing Gemini's thought level in either direction invalidates its cached prefix.
+    if (isAgy()) return;
     const level = callEffort();
     if (level === "conversation") return;
     try {
@@ -423,7 +431,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       if (request.method === "GET" && url.pathname === "/call/health") {
         const health = { ok: true, runtime: "pi", sessionId: ctx?.sessionManager?.getSessionId?.(),
           model: ctx?.model?.id, contextTokens: ctx?.getContextUsage?.()?.tokens,
-          busy: Boolean(active) || ctx?.isIdle?.() === false, briefed, briefTransport };
+          busy: Boolean(active) || working(), briefed, briefTransport };
         if (url.searchParams.get("watch") !== "1") return json(response, 200, health);
         const id = url.searchParams.get("callId")?.trim();
         if (!id) return json(response, 422, { error: "callId is required" });
@@ -464,7 +472,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const cut = !opportunity && input.cut && typeof input.cut === "object" ? input.cut : null;
       if (!opportunity && !heard) return json(response, 422, { error: "text is required" });
       await aborting;
-      if (opportunity && (!call || active || ctx?.isIdle?.() === false))
+      if (opportunity && (!call || active || working()))
         return json(response, 409, { error: "no idle active call for an opportunity" });
       const clientId = typeof input.turnId === "string" && input.turnId.trim() ? input.turnId.trim() : randomUUID();
       const file = safe(ledgerFile(clientId));
@@ -494,13 +502,11 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         typeof input.reason === "string" && input.reason.trim() ? `상황: ${input.reason.slice(0, 500)}` : "",
         "할 말이 있으면 call_say, 지금은 조용히 두는 게 맞으면 call_pass. 평문은 소리로 나가지 않아.",
       ].filter(Boolean).join("\n") : voice(heard);
-      const cutNote = cut ? cutNoteFor(cut) : null;
       receipt = { clientId, digest, bootId, status: "running", sessionId: ctx?.sessionManager?.getSessionId?.(), startedAt: Date.now() };
       writeJson(file, receipt, true);
       stream(response);
-      const ownsRun = !opportunity && ctx?.isIdle?.() !== false;
       const turn = { clientId, file, receipt, messageId, prompt, kind: opportunity ? "opportunity" : "reply",
-        ownsRun, startedOwnRun: false, assistantDone: false, response, closed: false, armed: false, said: "", seen: new Map(), toolsBeforeSay: [] };
+        ownsRun: false, startedOwnRun: false, assistantDone: false, response, closed: false, armed: false, said: "", seen: new Map(), toolsBeforeSay: [] };
       active = turn;
       turn.timer = setTimeout(() => { if (active === turn) finish(turn, "call turn timed out", "interrupted"); }, timeoutMs);
       response.on("close", () => {
@@ -509,15 +515,27 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         finish(turn, undefined, "interrupted");
         if (shouldAbort) abortGhost(turn);
       });
-      if (!briefed) { system(brief(transport)); briefed = true; }
-      briefTransport = transport;
-      if (opportunity) system(prompt, { messageId, triggerTurn: true, deliverAs: "steer" });
-      else {
-        if (cutNote) system(cutNote, ctx?.isIdle?.() === false ? { triggerTurn: true, deliverAs: "steer" } : {});
-        noteCompanionActivity({ env });
-        transcript(config.userLabel || "user", heard);
-        pi.sendUserMessage(prompt, { deliverAs: "steer" });
-      }
+      const dispatch = () => {
+        const busy = ctx?.isIdle?.() === false;
+        const live = isAgy() && busy;
+        turn.ownsRun = !opportunity && !busy;
+        const note = (value, steer = false) => {
+          const id = system(value, steer && busy && !live ? { triggerTurn: true, deliverAs: "steer" } : {});
+          if (live) (turn.notes ??= []).push({ text: value, messageId: id });
+        };
+        if (!briefed) { note(brief(transport)); briefed = true; }
+        briefTransport = transport;
+        if (opportunity) system(prompt, { messageId, triggerTurn: true, deliverAs: "steer" });
+        else {
+          const cutNote = cut ? cutNoteFor(cut) : null;
+          if (cutNote) note(cutNote, true);
+          noteCompanionActivity({ env });
+          transcript(config.userLabel || "user", heard);
+          pi.sendUserMessage(prompt, { deliverAs: "steer" });
+        }
+      };
+      if (closingReply) turn.dispatch = dispatch;
+      else dispatch();
     } catch (error) {
       onError(error);
       if (active?.response === response) finish(active, error.message, "interrupted");
@@ -525,15 +543,37 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       else response.end();
     }
   }
+  pi.events?.on("rubato.acp.user-steer", live => {
+    const turn = active;
+    if (turn?.kind !== "reply" || live.text !== turn.prompt || !isAgy()) return;
+    live.notes = turn.notes;
+    live.accepted = async absorbed => {
+      turn.ownsRun = false;
+      const accepted = await absorbed.catch(() => false);
+      if (active !== turn) return;
+      if (accepted) turn.armed = true;
+      else finish(turn, "Call input was not accepted by Antigravity", "interrupted");
+    };
+  });
+  function delivered(name) {
+    const result = name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.";
+    if (isAgy() && !activeTools.size) {
+      closingReply = true;
+      callEvent({ t: "work", busy: false });
+      return { terminate: true, content: [text(`${result} End this turn now without further text or tool calls.`)] };
+    }
+    return { terminate: true, content: [text(result)] };
+  }
   const tools = [];
   function register(name, properties, required, description) {
     tools.push({ name, label: name === CALL_SAY_TOOL ? "Speak on the call" : "Yield the call",
       exposure: "direct", description,
       parameters: { type: "object", additionalProperties: false, properties, required },
       async execute(id, args) {
+        if (closingReply) return { isError: true, content: [text("Call turn already complete. End this turn now.")] };
         if (completed.get(id) === name) {
           completed.delete(id);
-          return { terminate: true, content: [text(name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.")] };
+          return delivered(name);
         }
         const turn = active;
         // The person spoke again while another step was running: their newer line is queued behind
@@ -550,16 +590,16 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
           if (abortingGhost) return { isError: true, content: [text("Not spoken: this voice turn was cancelled.")] };
           if (typeof args?.text !== "string" || !args.text.trim()) return { isError: true, content: [text("Nothing to say.")] };
           if (!sayBetween(`run:${id}`, args.text, true, null)) return { isError: true, content: [text("No call is open, so nothing was spoken.")] };
-          return { terminate: true, content: [text("Delivered on the call.")] };
+          return delivered(name);
         }
         if (!turn && name === CALL_PASS_TOOL) {
           if (!call) return { isError: true, content: [text("No call is open.")] };
-          return { terminate: true, content: [text("Passed silently on the call.")] };
+          return delivered(name);
         }
         if (!turn || !turn.armed || !completeTool(turn, name, args, id))
           return { isError: true, content: [text("No matching call turn is listening for this action.")] };
         completed.delete(id);
-        return { terminate: true, content: [text(name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.")] };
+        return delivered(name);
       } });
   }
   register(CALL_SAY_TOOL, { text: { type: "string", minLength: 1 } }, ["text"],
@@ -662,7 +702,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   async function start(context) {
     ctx = context; briefed = false; briefTransport = null;
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
-    abortingGhost = false; sawBeforeAgentStart = false;
+    abortingGhost = false; sawBeforeAgentStart = false; closingReply = false;
     activeTools.clear();
     // A call that was open when the engine stopped left its lowered level behind.
     if (!call && config.enabled) restoreEffort();
@@ -757,10 +797,25 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   });
   function eventTiming(turn, kind, more = {}) { event(turn, { t: "timing", kind, at: Date.now(), ...more }); }
   // Whether the companion is working, for the call's "still working" cue.
+  function resumeAfterReply() {
+    closingReply = false;
+    const turn = active;
+    if (!turn?.dispatch) return;
+    const dispatch = turn.dispatch;
+    delete turn.dispatch;
+    try { dispatch(); }
+    catch (error) { onError(error); finish(turn, error.message, "interrupted"); }
+  }
   pi.on("agent_start", () => callEvent({ t: "work", busy: true }));
   for (const kind of ["tool_execution_start", "tool_execution_end"]) pi.on(kind, event => {
     if (!CALL_TOOLS.includes(event.toolName)) {
-      if (kind === "tool_execution_start") activeTools.add(event.toolCallId);
+      if (kind === "tool_execution_start") {
+        activeTools.add(event.toolCallId);
+        if (closingReply) {
+          callEvent({ t: "work", busy: true });
+          resumeAfterReply();
+        }
+      }
       else activeTools.delete(event.toolCallId);
     }
     if (kind === "tool_execution_end" && !event.isError && CALL_HANDOFF_TOOLS.includes(event.toolName))
@@ -776,6 +831,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     const waiters = settleWaiters; settleWaiters = [];
     for (const resolve of waiters) resolve();
+    if (closingReply) { resumeAfterReply(); return; }
     const turn = active;
     if (!turn?.armed) return;
     for (const [index, held] of turn.seen) commit(turn, index, held.latest, true);

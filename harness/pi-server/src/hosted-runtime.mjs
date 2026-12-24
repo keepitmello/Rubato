@@ -191,7 +191,14 @@ export function installAgyLiveUserSteer(runtime, getRoute = () => runtime?.[AGY_
     : () => {};
   session._queueSteer = async function agyLiveQueueSteer(text, images, inputId) {
     const route = getRoute();
-    if (route && typeof route.steer === 'function' && route.steer({ text, images })) {
+    const live = { text };
+    if (route) session.resourceLoader?.eventBus?.emit?.('rubato.acp.user-steer', live);
+    const prompt = live.notes?.length ? [...live.notes.map(note => note.text), text].join('\n\n') : text;
+    if (route && typeof route.steer === 'function' && route.steer({ text: prompt, images })) {
+      // Pi's _emit below reaches session listeners, not extension message_start hooks.
+      // The old ACP prompt may still be executing tools until this steer is absorbed.
+      live.accepted?.(route.steerAbsorbed());
+      for (const note of live.notes ?? []) route.markSteered?.(note.messageId);
       const content = [];
       if (typeof text === 'string' && text.length > 0) content.push({ type: 'text', text });
       if (Array.isArray(images)) content.push(...images);

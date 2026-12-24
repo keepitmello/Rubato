@@ -4,11 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { initializeLogger } from '@livekit/agents';
+import { initializeLogger, stt as lkStt } from '@livekit/agents';
+import { AudioFrame } from '@livekit/rtc-node';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_SEGNO_VOICE_ID, DEFAULT_VOICE_MODEL } from '../../messenger/store.mjs';
 import { resolveCompanion } from '../companion.mjs';
 import { createTurnDetector, scribeV3LiveWsConnect, transcriptionEngine, turnDetectorOptions, voiceEngine } from '../agent.mjs';
+import { LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_MODEL } from '../../../t3-integration/src/voice/live.mjs';
 
 initializeLogger({ pretty: false, level: 'silent' });
 
@@ -74,12 +76,55 @@ test('each ElevenLabs socket spends a distinct live token, never an API key', { 
   }
 });
 
-test('gateway OpenAI fallback starts without a personal key', async t => {
-  const { env, companion } = await fixture(t);
-  const engine = await transcriptionEngine(companion, { env, fetchImpl: async () =>
-    Response.json({ provider: 'openai', clientSecret: 'ek_gateway' }) });
-  assert.equal(engine.id, 'openai:gpt-live-transcribe');
-  assert.equal(engine.stt.model, 'gpt-live-transcribe');
+test('the same OpenAI fallback stream transcribes after a lost socket using a fresh gateway token', { timeout: 5000 }, async t => {
+  const { env, server, companion } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const requests = [];
+  const vad = { stream: () => ({ next: () => new Promise(() => {}), pushFrame() {}, close() {} }) };
+  const { stt, id } = await transcriptionEngine(companion, {
+    env, vad, openAiBaseURL: env.RUBATO_AI_GATEWAY_URL,
+    fetchImpl: async (url, init) => {
+      requests.push({ url, ...init });
+      return Response.json({ clientSecret: `ek_gateway_${requests.length}`, expiresAt: Date.now() + LIVE_SECRET_TTL_SECONDS * 1000 });
+    },
+  });
+  assert.equal(id, `openai:${LIVE_TRANSCRIPTION_MODEL}`);
+  assert.equal(stt.model, LIVE_TRANSCRIPTION_MODEL);
+  const stream = stt.stream({ connOptions: { maxRetry: 2, retryIntervalMs: 0, timeoutMs: 1000 } });
+  t.after(() => stream.close());
+  const received = [];
+  server.on('connection', (socket, request) => {
+    socket.once('message', data => {
+      received.push({ auth: request.headers.authorization, session: JSON.parse(data).session });
+      const line = received.length;
+      socket.once('message', audio => {
+        assert.equal(JSON.parse(audio).type, 'input_audio_buffer.append');
+        socket.send(JSON.stringify({
+          type: 'conversation.item.input_audio_transcription.completed',
+          item_id: `item-${line}`,
+          transcript: `line ${line}`,
+        }));
+      });
+      stream.pushFrame(new AudioFrame(new Int16Array(1200), 24000, 1, 1200));
+    });
+  });
+  assert.equal((await stream.next()).value.alternatives[0].text, 'line 1');
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(LIVE_SECRET_TTL_SECONDS * 1000 + 1);
+  [...server.clients][0].terminate();
+  let event;
+  do {
+    const next = await stream.next();
+    assert.equal(next.done, false);
+    event = next.value;
+  } while (event.type !== lkStt.SpeechEventType.FINAL_TRANSCRIPT);
+  assert.equal(event.alternatives[0].text, 'line 2');
+  assert.deepEqual(received.map(({ auth }) => auth), ['Bearer ek_gateway_1', 'Bearer ek_gateway_2']);
+  assert.deepEqual(received.map(({ session }) => session.audio.input.transcription.model),
+    [LIVE_TRANSCRIPTION_MODEL, LIVE_TRANSCRIPTION_MODEL]);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url, `${env.RUBATO_AI_GATEWAY_URL}/v1/voice/live-token`);
+  assert.equal(JSON.parse(requests[1].body).provider, 'openai');
 });
 
 test('personal LiveKit credentials bypass the gateway, with env ahead of the saved pair', async t => {

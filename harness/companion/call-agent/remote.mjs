@@ -1,7 +1,7 @@
-// LiveKit for a phone or another Mac on the person's tailnet. LiveKit's signalling listens on
-// loopback only (livekit.mjs); Tailscale Serve carries one HTTPS port of this Mac's tailnet name to
+// LiveKit for a phone or another computer on the person's tailnet. LiveKit's signalling listens on
+// loopback only (livekit.mjs); Tailscale Serve carries one HTTPS port of this computer's tailnet name to
 // it, so a device on the tailnet joins over wss with a real certificate and nothing is reachable
-// from outside the tailnet (Serve, never Funnel). Media already goes straight to the Mac's
+// from outside the tailnet (Serve, never Funnel). Media already goes straight to the host's
 // interface addresses, the Tailscale one included.
 //
 // The mapping is made once Tailscale runs, retried until then, checked again every minute after, and
@@ -20,15 +20,17 @@ export const RECHECK_MS = 60_000;
 export function tailscalePath(env = process.env, options = {}) {
   const platform = options.platform ?? process.platform;
   const fallback = platform === 'win32'
-    ? [path.win32.join(env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')]
+    ? [env.ProgramFiles || env.PROGRAMFILES || 'C:\\Program Files',
+      env['ProgramFiles(x86)'] || env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)']
+      .map(dir => path.win32.join(dir, 'Tailscale', 'tailscale.exe'))
     : ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'];
   if (platform === 'linux' && (env.WSL_DISTRO_NAME || env.WSL_INTEROP))
     fallback.push('/mnt/c/Program Files/Tailscale/tailscale.exe');
   return findExecutable('tailscale', env, { ...options, override: env.RUBATO_TAILSCALE, fallback });
 }
 
-const runCli = (file, args) => new Promise((resolve, reject) => {
-  execFile(file, args, { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+export const runCli = (file, args, exec = execFile) => new Promise((resolve, reject) => {
+  exec(file, args, { windowsHide: true, timeout: 10_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
     if (error) reject(new Error(String(stderr || error.message).trim().split('\n')[0]));
     else resolve(stdout);
   });
@@ -42,13 +44,23 @@ export async function exposeOnTailnet({ run, localPort, httpsPort = REMOTE_PORT 
   const status = JSON.parse(await run(['status', '--json']));
   if (status.BackendState !== 'Running') return { url: null, reason: `Tailscale is ${status.BackendState ?? 'not running'}` };
   const host = String(status.Self?.DNSName ?? '').replace(/\.$/, '');
-  if (!host) return { url: null, reason: 'this Mac has no tailnet name (MagicDNS off?)' };
+  if (!host) return { url: null, reason: 'this computer has no tailnet name (MagicDNS off?)' };
   const target = `http://127.0.0.1:${localPort}`;
   const serve = JSON.parse((await run(['serve', 'status', '--json'])) || '{}');
-  const held = serve.Web?.[`${host}:${httpsPort}`]?.Handlers?.['/']?.Proxy;
-  if (held && held !== target) return { url: null, reason: `tailnet port ${httpsPort} already serves ${held}` };
-  if (serve.TCP?.[String(httpsPort)] && !serve.TCP[String(httpsPort)].HTTPS) return { url: null, reason: `tailnet port ${httpsPort} is in use` };
-  if (serve.AllowFunnel?.[`${host}:${httpsPort}`]) return { url: null, reason: `tailnet port ${httpsPort} is open to the internet (Funnel)` };
+  const hostPort = `${host.toLowerCase()}:${httpsPort}`;
+  let held = false;
+  for (const config of [...Object.values(serve.Foreground ?? {}), serve]) {
+    const matchesHost = ([key]) => key.toLowerCase() === hostPort;
+    if (Object.entries(config?.AllowFunnel ?? {}).some(entry => matchesHost(entry) && entry[1]))
+      return { url: null, reason: `tailnet port ${httpsPort} is open to the internet (Funnel)` };
+    const port = config?.TCP?.[httpsPort];
+    if (port && !port.HTTPS) return { url: null, reason: `tailnet port ${httpsPort} is in use` };
+    const web = Object.entries(config?.Web ?? {}).find(matchesHost)?.[1];
+    const root = web?.Handlers?.['/'];
+    if (root && root.Proxy !== target)
+      return { url: null, reason: root.Proxy ? `tailnet port ${httpsPort} already serves ${root.Proxy}` : `tailnet port ${httpsPort} is in use` };
+    held ||= root?.Proxy === target;
+  }
   if (!held) await run(['serve', '--bg', `--https=${httpsPort}`, target]);
   return { url: `wss://${host}:${httpsPort}`, reason: null };
 }

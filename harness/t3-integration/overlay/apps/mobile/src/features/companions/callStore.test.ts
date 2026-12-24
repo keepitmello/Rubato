@@ -2,45 +2,121 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 // The call store with LiveKit, CallKit and the Mac faked: what it does to the app around a call.
 const native = vi.hoisted(() => ({
+  os: "ios" as "ios" | "android",
+  hasRubatoCall: true,
   calls: [] as { uuid: string; state: string }[],
   voipToken: "tok-123" as string | null,
   endCall: vi.fn(),
   requestEnd: vi.fn(),
+  setSpeaker: vi.fn(),
   refuseCallKit: true,
   history: vi.fn(),
+  dial: vi.fn(),
+  answer: vi.fn(),
+  live: vi.fn(),
+  events: [] as string[],
+  connectImpl: async () => {},
+  setMicImpl: async () => {},
+  permissionCheck: vi.fn(async (_permission: string) => false),
+  permissionRequest: vi.fn(async (_permission: string) => "granted"),
+  configureAudio: vi.fn(async (_config: unknown) => {}),
+  startAudioSession: vi.fn(async () => {}),
+  stopAudioSession: vi.fn(async () => {}),
+  getAudioOutputs: vi.fn(async () => ["earpiece", "speaker"]),
+  selectAudioOutput: vi.fn(async (_deviceId: string) => {}),
 }));
 
-vi.mock("@livekit/react-native", () => ({ registerGlobals: () => {} }));
-vi.mock("react-native", () => ({ Platform: { OS: "ios" }, Settings: { get: () => undefined } }));
+const ANDROID_COMM_PRESET = {
+  manageAudioFocus: true,
+  audioMode: "inCommunication",
+  audioFocusMode: "gain",
+  audioStreamType: "voiceCall",
+  audioAttributesUsageType: "voiceCommunication",
+  audioAttributesContentType: "speech",
+};
+
+vi.mock("@livekit/react-native", () => ({
+  registerGlobals: () => {},
+  AndroidAudioTypePresets: { communication: ANDROID_COMM_PRESET, media: {} },
+  AudioSession: {
+    configureAudio: (config: unknown) => {
+      native.events.push("configureAudio");
+      return native.configureAudio(config);
+    },
+    startAudioSession: () => {
+      native.events.push("startAudioSession");
+      return native.startAudioSession();
+    },
+    stopAudioSession: () => {
+      native.events.push("stopAudioSession");
+      return native.stopAudioSession();
+    },
+    getAudioOutputs: () => native.getAudioOutputs(),
+    selectAudioOutput: (deviceId: string) => native.selectAudioOutput(deviceId),
+  },
+}));
+vi.mock("react-native", () => ({
+  Platform: {
+    get OS() {
+      return native.os;
+    },
+  },
+  Settings: { get: () => undefined },
+  PermissionsAndroid: {
+    PERMISSIONS: { RECORD_AUDIO: "android.permission.RECORD_AUDIO" },
+    RESULTS: { GRANTED: "granted", DENIED: "denied", NEVER_ASK_AGAIN: "never_ask_again" },
+    check: (permission: string) => native.permissionCheck(permission),
+    request: (permission: string) => native.permissionRequest(permission),
+  },
+}));
 vi.mock("livekit-client", () => {
   class Room {
-    localParticipant = { identity: "me", setMicrophoneEnabled: async () => {} };
+    localParticipant = {
+      identity: "me",
+      setMicrophoneEnabled: async (enabled: boolean) => {
+        native.events.push(`setMic:${enabled}`);
+        return native.setMicImpl();
+      },
+    };
     remoteParticipants = new Map();
     on() { return this; }
     registerTextStreamHandler() {}
-    async connect() {}
-    async disconnect() {}
+    async connect() {
+      native.events.push("connect");
+      return native.connectImpl();
+    }
+    async disconnect() {
+      native.events.push("disconnect");
+    }
   }
   return { Room, RoomEvent: { ParticipantAttributesChanged: "a", ParticipantConnected: "c", Disconnected: "d" } };
 });
 vi.mock("../../../modules/rubato-call", () => ({
-  RubatoCall: {
+  get RubatoCall() {
+    if (!native.hasRubatoCall) return null;
+    return {
     getVoipToken: () => native.voipToken,
     activeCalls: () => native.calls,
     addListener: () => ({ remove() {} }),
     endCall: native.endCall,
     requestEnd: native.requestEnd,
+    setSpeaker: native.setSpeaker,
     reportConnected: () => {},
     startOutgoingCall: async () => { if (native.refuseCallKit) throw new Error("another call is on"); },
     reportIncomingCall: async () => true,
+    };
   },
 }));
 vi.mock("./rubatoHttp", () => ({
   pairedEnvironmentIds: () => ["mac"],
   isRubatoRequestError: () => false,
-  postRubato: async (_env: string, _route: string, action: string, ...args: unknown[]) =>
-    action === "calls" ? native.history(...args) :
-      action === "dial" ? { call: { id: "c1", uuid: "u1", companion: "roo", status: "active" }, url: "wss://mac", token: "t" } : {},
+  postRubato: async (_env: string, _route: string, action: string, ...args: unknown[]) => {
+    if (action === "calls") return native.history(...args);
+    if (action === "dial") return native.dial(...args);
+    if (action === "answer") return native.answer(...args);
+    if (action === "live") return native.live(...args);
+    return {};
+  },
 }));
 
 async function store() {
@@ -51,9 +127,36 @@ async function store() {
 }
 
 beforeEach(() => {
+  native.os = "ios";
+  native.hasRubatoCall = true;
   native.calls = [];
+  native.events = [];
+  native.voipToken = "tok-123";
+  native.refuseCallKit = true;
+  native.connectImpl = async () => {};
+  native.setMicImpl = async () => {};
   native.endCall.mockClear();
   native.requestEnd.mockClear();
+  native.setSpeaker.mockClear();
+  native.history.mockReset();
+  native.dial.mockReset().mockResolvedValue({
+    call: { id: "c1", uuid: "u1", companion: "roo", status: "active" },
+    url: "wss://mac",
+    token: "t",
+  });
+  native.answer.mockReset().mockResolvedValue({
+    call: { id: "r1", companion: "roo", status: "active" },
+    url: "wss://mac",
+    token: "t",
+  });
+  native.live.mockReset().mockResolvedValue([]);
+  native.permissionCheck.mockReset().mockResolvedValue(false);
+  native.permissionRequest.mockReset().mockResolvedValue("granted");
+  native.configureAudio.mockReset().mockResolvedValue(undefined);
+  native.startAudioSession.mockReset().mockResolvedValue(undefined);
+  native.stopAudioSession.mockReset().mockResolvedValue(undefined);
+  native.getAudioOutputs.mockReset().mockResolvedValue(["earpiece", "speaker"]);
+  native.selectAudioOutput.mockReset().mockResolvedValue(undefined);
 });
 
 describe("a call on the phone", () => {
@@ -105,5 +208,175 @@ describe("a call on the phone", () => {
     expect(hasVoipPush()).toBe(true);
     native.voipToken = null;
     expect(hasVoipPush()).toBe(false);
+  });
+
+  it("keeps iOS CallKit speaker delegation and skips Android permission/AudioSession calls", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    callActions.setSpeaker(true);
+    expect(native.setSpeaker).toHaveBeenCalledWith(true);
+    expect(readCallView().current?.speaker).toBe(true);
+    callActions.setSpeaker(false);
+    expect(native.setSpeaker).toHaveBeenCalledWith(false);
+    expect(native.permissionCheck).not.toHaveBeenCalled();
+    expect(native.permissionRequest).not.toHaveBeenCalled();
+    expect(native.configureAudio).not.toHaveBeenCalled();
+    expect(native.startAudioSession).not.toHaveBeenCalled();
+    expect(native.selectAudioOutput).not.toHaveBeenCalled();
+    callActions.hangUp();
+    await vi.waitFor(() => expect(native.events).toContain("disconnect"));
+    await Promise.resolve();
+    expect(native.stopAudioSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("Android calls", () => {
+  beforeEach(() => {
+    native.os = "android";
+    native.hasRubatoCall = false;
+  });
+
+  it("requests RECORD_AUDIO, manages AudioSession around connect/disconnect, and defaults speaker off", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(native.permissionCheck).toHaveBeenCalledWith("android.permission.RECORD_AUDIO");
+    expect(native.permissionRequest).toHaveBeenCalledWith("android.permission.RECORD_AUDIO");
+    expect(native.configureAudio).toHaveBeenCalledWith({
+      android: {
+        preferredOutputList: ["bluetooth", "headset", "earpiece", "speaker"],
+        audioTypeOptions: ANDROID_COMM_PRESET,
+      },
+    });
+    expect(native.events).toEqual(["configureAudio", "startAudioSession", "connect", "setMic:true"]);
+    expect(readCallView().current?.speaker).toBe(false);
+    expect(readCallView().current?.connectedAt).not.toBeNull();
+
+    native.events = [];
+    callActions.hangUp();
+    await vi.waitFor(() => expect(readCallView().current).toBeNull());
+    await vi.waitFor(() => expect(native.events).toEqual(["disconnect", "stopAudioSession"]));
+  });
+
+  it("skips permission prompt when RECORD_AUDIO is already granted", async () => {
+    native.permissionCheck.mockResolvedValue(true);
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(native.permissionRequest).not.toHaveBeenCalled();
+    expect(readCallView().current?.connectedAt).not.toBeNull();
+  });
+
+  it.each(["denied", "never_ask_again"])(
+    "aborts dial with a clear error when RECORD_AUDIO is %s",
+    async (result) => {
+      native.permissionRequest.mockResolvedValue(result);
+      const { callActions, readCallView } = await store();
+      const { copy } = await import("./copy");
+      await callActions.dial("mac" as never, "roo", "Roo");
+      expect(readCallView().current).toBeNull();
+      expect(readCallView().error).toBe(copy.micPermissionDenied);
+      expect(native.dial).not.toHaveBeenCalled();
+      expect(native.startAudioSession).not.toHaveBeenCalled();
+      expect(native.events).toEqual([]);
+    },
+  );
+
+  it("aborts answer without clearing the ring or calling Mac when RECORD_AUDIO is denied", async () => {
+    native.permissionRequest.mockResolvedValue("denied");
+    native.live.mockResolvedValue([
+      { id: "r1", companion: "roo", status: "ringing", direction: "incoming" },
+    ]);
+    const { callActions, pollLiveRings, readCallView } = await store();
+    const { copy } = await import("./copy");
+    await pollLiveRings();
+    expect(readCallView().ringing?.id).toBe("r1");
+
+    await callActions.answer();
+    expect(readCallView().ringing?.id).toBe("r1");
+    expect(readCallView().error).toBe(copy.micPermissionDenied);
+    expect(native.answer).not.toHaveBeenCalled();
+    expect(native.startAudioSession).not.toHaveBeenCalled();
+  });
+
+  it("stops AudioSession when room.connect fails", async () => {
+    native.connectImpl = async () => { throw new Error("ICE failed"); };
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current).toBeNull();
+    expect(readCallView().error).toBe("ICE failed");
+    expect(native.stopAudioSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops AudioSession when setMicrophoneEnabled fails", async () => {
+    native.setMicImpl = async () => { throw new Error("mic unavailable"); };
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current).toBeNull();
+    expect(readCallView().error).toBe("mic unavailable");
+    expect(native.stopAudioSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call stopAudioSession when configureAudio fails before start", async () => {
+    native.configureAudio.mockRejectedValue(new Error("audio config failed"));
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current).toBeNull();
+    expect(readCallView().error).toBe("audio config failed");
+    expect(native.startAudioSession).not.toHaveBeenCalled();
+    expect(native.stopAudioSession).not.toHaveBeenCalled();
+  });
+
+  it("cleans up when startAudioSession rejects", async () => {
+    native.startAudioSession.mockRejectedValue(new Error("focus denied"));
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current).toBeNull();
+    expect(readCallView().error).toBe("focus denied");
+    expect(native.stopAudioSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles speakerphone via AudioSession.selectAudioOutput and prefers headset/bluetooth when turning speaker off", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+
+    callActions.setSpeaker(true);
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenLastCalledWith("speaker"));
+    expect(readCallView().current?.speaker).toBe(true);
+
+    native.getAudioOutputs.mockResolvedValue(["earpiece", "speaker"]);
+    callActions.setSpeaker(false);
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenLastCalledWith("earpiece"));
+    expect(readCallView().current?.speaker).toBe(false);
+
+    native.getAudioOutputs.mockResolvedValue(["earpiece", "headset", "speaker"]);
+    callActions.setSpeaker(false);
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenLastCalledWith("headset"));
+
+    native.getAudioOutputs.mockResolvedValue(["earpiece", "headset", "bluetooth", "speaker"]);
+    callActions.setSpeaker(false);
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenLastCalledWith("bluetooth"));
+  });
+
+  it("reverts speaker state if Android selectAudioOutput fails", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    native.selectAudioOutput.mockRejectedValueOnce(new Error("route failed"));
+    callActions.setSpeaker(true);
+    await vi.waitFor(() => expect(readCallView().current?.speaker).toBe(false));
+  });
+
+  it("applies an early speaker toggle made before AudioSession starts", async () => {
+    let releaseConfigure!: () => void;
+    native.configureAudio.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseConfigure = resolve; }),
+    );
+    const { callActions, readCallView } = await store();
+    const dialPromise = callActions.dial("mac" as never, "roo", "Roo");
+    await vi.waitFor(() => expect(readCallView().current).not.toBeNull());
+    callActions.setSpeaker(true);
+    expect(native.selectAudioOutput).not.toHaveBeenCalled();
+    releaseConfigure();
+    await dialPromise;
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenCalledWith("speaker"));
+    expect(readCallView().current?.speaker).toBe(true);
   });
 });

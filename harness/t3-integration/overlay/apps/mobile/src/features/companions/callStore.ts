@@ -5,10 +5,11 @@
 // VoIP push, or from /live while the app is open, and the system call screen answers it
 // (modules/rubato-call). The first device to answer takes the call; while a ring shows here the phone
 // keeps asking the Mac, and stops ringing once another device took it, it was declined or it ran out.
-import { registerGlobals } from "@livekit/react-native";
+import { AndroidAudioTypePresets, AudioSession, registerGlobals } from "@livekit/react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Room, RoomEvent, type Participant } from "livekit-client";
 import { useSyncExternalStore } from "react";
+import { PermissionsAndroid, Platform } from "react-native";
 
 import { RubatoCall, type RubatoCallEndReason, type RubatoCallInfo } from "../../../modules/rubato-call";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
@@ -30,6 +31,44 @@ export const IDLE_RING_POLL_MS = 15_000;
 export const CONNECT_MS = 20_000;
 /** How long an answer from the lock screen waits for the app to reach a Mac. */
 const ANSWER_WAIT_MS = 12_000;
+/** Android call output order: matches iOS CallKit default (earpiece unless headset/bluetooth). */
+const ANDROID_PREFERRED_OUTPUTS: ("bluetooth" | "headset" | "earpiece" | "speaker")[] = [
+  "bluetooth",
+  "headset",
+  "earpiece",
+  "speaker",
+];
+
+async function ensureAndroidMicPermission(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+  try {
+    if (await PermissionsAndroid.check(permission)) return true;
+    const result = await PermissionsAndroid.request(permission);
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
+
+async function applyAndroidSpeaker(on: boolean): Promise<void> {
+  if (on) {
+    await AudioSession.selectAudioOutput("speaker");
+    return;
+  }
+  let outputs: string[] = [];
+  try {
+    outputs = await AudioSession.getAudioOutputs();
+  } catch {
+    outputs = [];
+  }
+  const target = outputs.includes("bluetooth")
+    ? "bluetooth"
+    : outputs.includes("headset")
+      ? "headset"
+      : "earpiece";
+  await AudioSession.selectAudioOutput(target);
+}
 
 /** PushKit delivers incoming rings even while the app is open, so periodic idle polling is unnecessary. */
 export function hasVoipPush(): boolean {
@@ -119,6 +158,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // ── a live call ──────────────────────────────────────────────────────────────────────────────────
 
 let room: Room | null = null;
+let androidAudioSessionActive = false;
 /**
  * Holds off T3's deferred app-update restart (it waits out foreground handoffs) while a call is on:
  * a restart reloads the JavaScript, which drops the call's audio while CallKit still shows the call.
@@ -175,9 +215,25 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     }
   });
   try {
+    if (Platform.OS === "android") {
+      await AudioSession.configureAudio({
+        android: {
+          preferredOutputList: ANDROID_PREFERRED_OUTPUTS,
+          audioTypeOptions: AndroidAudioTypePresets.communication,
+        },
+      });
+      if (room !== next) return;
+      androidAudioSessionActive = true;
+      await AudioSession.startAudioSession();
+      if (room !== next) return;
+      if (view.current?.speaker) {
+        void applyAndroidSpeaker(true).catch(() => undefined);
+      }
+    }
     await next.connect(joined.url, joined.token);
     if (room !== next) return;
     await next.localParticipant.setMicrophoneEnabled(true);
+    if (room !== next) return;
     for (const participant of next.remoteParticipants.values()) stateOf(participant);
     update(next, { connectedAt: Date.now(), state: view.current?.state === "connecting" ? "listening" : view.current?.state });
     if (joined.call.uuid) RubatoCall?.reportConnected(joined.call.uuid);
@@ -197,11 +253,14 @@ async function fail(text: string) {
 async function finish(reason: RubatoCallEndReason) {
   const current = view.current;
   const ending = room;
+  const stopAndroidAudio = androidAudioSessionActive;
   room = null;
+  androidAudioSessionActive = false;
   releaseUpdateHold?.();
   releaseUpdateHold = null;
   if (current) publish({ current: null, minimized: false, version: view.version + 1 });
   await ending?.disconnect().catch(() => undefined);
+  if (stopAndroidAudio) await AudioSession.stopAudioSession().catch(() => undefined);
   if (!current) return;
   if (current.call.uuid) RubatoCall?.endCall(current.call.uuid, reason);
   await callApi.hangup(current.environmentId, current.call.id).catch(() => undefined);
@@ -420,6 +479,11 @@ export function startCallBridge() {
 export const callActions = {
   async dial(environmentId: EnvironmentId, companion: string, title: string) {
     if (view.current || room) return;
+    if (!(await ensureAndroidMicPermission())) {
+      publish({ error: copy.micPermissionDenied });
+      return;
+    }
+    if (view.current || room) return;
     let joined: Joined;
     try {
       joined = await callApi.dial(environmentId, companion);
@@ -448,6 +512,11 @@ export const callActions = {
   async answer() {
     const ringing = view.ringing;
     if (!ringing) return;
+    if (!(await ensureAndroidMicPermission())) {
+      publish({ error: copy.micPermissionDenied });
+      return;
+    }
+    if (view.current || room || view.ringing?.id !== ringing.id) return;
     publish({ ringing: null });
     try {
       const joined = await callApi.answer(ringing.environmentId, ringing.id);
@@ -484,8 +553,18 @@ export const callActions = {
   },
   setSpeaker(on: boolean) {
     if (!view.current) return;
-    RubatoCall?.setSpeaker(on);
     publish({ current: { ...view.current, speaker: on } });
+    if (Platform.OS === "android" && !RubatoCall) {
+      if (!androidAudioSessionActive) return;
+      const target = room;
+      void applyAndroidSpeaker(on).catch(() => {
+        if (room === target && view.current?.speaker === on) {
+          publish({ current: { ...view.current, speaker: !on } });
+        }
+      });
+      return;
+    }
+    RubatoCall?.setSpeaker(on);
   },
   dismissError: () => publish({ error: null }),
   /** Puts the call screen away; the call goes on. */

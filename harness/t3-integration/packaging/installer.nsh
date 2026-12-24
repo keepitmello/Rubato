@@ -1,3 +1,5 @@
+!include "${__FILEDIR__}/../installer/windows/livekit-firewall.nsh"
+
 !macro customInstall
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
     ${IfNot} ${FileExists} "$newStartMenuLink"
@@ -31,6 +33,35 @@
     ClearErrors
     Pop $1
     Pop $0
+  ${EndIf}
+  ; Allow Tailscale-scoped LiveKit WebRTC media ports without failing non-admin installs.
+  ${IfNot} ${Silent}
+    !insertmacro rubatoInstallLiveKitFirewall 1
+  ${ElseIf} ${isForceRun}
+  ${AndIfNot} ${isUpdated}
+    !insertmacro rubatoInstallLiveKitFirewall 2
+  ${Else}
+    !insertmacro rubatoInstallLiveKitFirewall 0
+  ${EndIf}
+!macroend
+
+!macro customUnInstall
+  ${IfNot} ${isUpdated}
+    Push $R0
+    Push $R1
+    ClearErrors
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/S" $R1
+    ${If} ${Errors}
+      ClearErrors
+      !insertmacro rubatoUninstallLiveKitFirewall 2
+    ${Else}
+      !insertmacro rubatoUninstallLiveKitFirewall 0
+    ${EndIf}
+    ClearErrors
+    Pop $R1
+    Pop $R0
   ${EndIf}
 !macroend
 

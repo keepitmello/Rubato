@@ -1468,7 +1468,8 @@ test('openCompanionAgy content-addresses the full agent file so pre-update legac
   assert.notEqual(spawnedAgent, `rubato-companion-${legacyHash}`);
   const currentFile = path.join(folder, `${spawnedAgent}.md`);
   const currentText = await readFile(currentFile, 'utf8');
-  assert.match(currentText, /Use `reply` for chat and `present` for detailed visual cards\./);
+  assert.match(currentText, /Use `reply` for text chat and `present` for detailed visual cards\./);
+  assert.match(currentText, /only `call_say` speaks; `call_pass` yields silently/);
   assert.equal(await readFile(legacyFile, 'utf8'), 'legacy pre-update companion agent text\n');
 
   // Tampering with the current content-addressed file still fails closed.

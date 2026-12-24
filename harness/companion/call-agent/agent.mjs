@@ -13,11 +13,12 @@ import * as fishaudio from '@livekit/agents-plugin-fishaudio';
 import * as openai from '@livekit/agents-plugin-openai';
 import { WebSocket } from 'ws';
 import { resolveAiGatewayUrl, resolveVoiceDeviceId } from '../../t3-integration/src/voice/gateway.mjs';
-import { ELEVENLABS_LIVE_MODEL, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../../t3-integration/src/voice/live.mjs';
+import { ELEVENLABS_LIVE_MODEL, LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../../t3-integration/src/voice/live.mjs';
 import { createBridge, createSpeechBetween, cutFrom } from './bridge.mjs';
 import { readElevenLabsKey, readLiveKitCloud, readOpenAiKey, readSttProvider, resolveCompanion, voiceChoices } from './companion.mjs';
 import { CUE_SAMPLE_RATE, createCues, cuePcm } from './cues.mjs';
 import { AGENT_NAME } from './livekit.mjs';
+import { GatewayOpenAiStt } from './openai-gateway-stt.mjs';
 
 export function turnDetectorOptions(env = process.env) {
   const personal = readLiveKitCloud(env);
@@ -173,16 +174,21 @@ function tokenConnector(first, mint, connect) {
 }
 
 /** Prefer eligible personal keys, with LiveKit failover when both exist. Otherwise use live dictation's gateway. */
-export async function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect, fetchImpl } = {}) {
+export async function transcriptionEngine(companion, { vad, env = process.env, wsConnect = scribeV3LiveWsConnect, fetchImpl,
+  openAiBaseURL } = {}) {
   const provider = readSttProvider(env);
   let elevenLabsKey = provider !== 'openai' && readElevenLabsKey(env);
-  let openAiKey = provider !== 'elevenlabs' && readOpenAiKey(env);
+  const openAiKey = provider !== 'elevenlabs' && readOpenAiKey(env);
+  const openAiOptions = { model: LIVE_TRANSCRIPTION_MODEL, useRealtime: true, language: 'ko', keywords: companion.keywords,
+    ...(openAiBaseURL ? { baseURL: openAiBaseURL } : {}) };
+  let openAiStt = openAiKey ? new openai.STT({ ...openAiOptions, apiKey: openAiKey }) : null;
   let keyterms = sanitizeElevenLabsKeyterms(companion.keywords);
   if (!elevenLabsKey && !openAiKey) {
     const gatewayUrl = resolveAiGatewayUrl(env);
     if (!gatewayUrl) throw new Error('no ElevenLabs or OpenAI key for transcription and the AI gateway is disabled');
-    const mint = preferred => mintLiveTranscription({
-      fetchImpl, gatewayUrl, deviceId: resolveVoiceDeviceId(env), provider: preferred,
+    const mint = (preferred, signal) => mintLiveTranscription({
+      fetchImpl: signal ? (url, init) => (fetchImpl ?? fetch)(url, { ...init, signal: AbortSignal.any([signal, init.signal]) }) : fetchImpl,
+      gatewayUrl, deviceId: resolveVoiceDeviceId(env), provider: preferred,
       supportedProviders: ['elevenlabs', 'openai'], languages: ['ko', 'en'], hints: keyterms,
     });
     const token = await mint(provider);
@@ -190,7 +196,17 @@ export async function transcriptionEngine(companion, { vad, env = process.env, w
       elevenLabsKey = 'single-use-token'; // required by the SDK, discarded by tokenConnector
       keyterms = sanitizeElevenLabsKeyterms(token.keyterms);
       wsConnect = tokenConnector(token, mint, wsConnect);
-    } else openAiKey = token.clientSecret;
+    } else {
+      let first = token;
+      const firstExpiresAt = token.expiresAt ?? Date.now() + LIVE_SECRET_TTL_SECONDS * 1000;
+      openAiStt = new GatewayOpenAiStt({ ...openAiOptions, vad: vad ?? new inference.VAD() }, async signal => {
+        const cached = first;
+        first = null;
+        const fresh = cached && firstExpiresAt > Date.now() ? cached : await mint('openai', signal);
+        if (fresh.provider === 'elevenlabs') throw new Error('Expected an OpenAI live token');
+        return fresh.clientSecret;
+      });
+    }
   }
 
   const elevenStt = elevenLabsKey
@@ -201,16 +217,6 @@ export async function transcriptionEngine(companion, { vad, env = process.env, w
       ...(vad ? { vad } : {}),
       ...(keyterms.length ? { keyterms } : {}),
       httpSession: { wsConnect },
-    })
-    : null;
-
-  const openAiStt = openAiKey
-    ? new openai.STT({
-      apiKey: openAiKey,
-      model: LIVE_TRANSCRIPTION_MODEL,
-      useRealtime: true,
-      language: 'ko',
-      keywords: companion.keywords,
     })
     : null;
 

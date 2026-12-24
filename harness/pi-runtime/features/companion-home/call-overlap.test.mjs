@@ -14,6 +14,9 @@ import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
 import { CALL_PASS_TOOL, CALL_SAY_TOOL, CALL_USER_TOOL, createCompanionCall, createCompanionCallFactories } from "./call.mjs";
 import { companionEnv } from "./registry.mjs";
+import { COMPANION_AGY_PROVIDER, COMPANION_ALWAYS_LOAD } from "../../../pi-server/src/companion-agy.mjs";
+import { installAgyLiveUserSteer } from "../../../pi-server/src/hosted-runtime.mjs";
+import { createSessionMcpTools, handleSessionMcpRequest, listSessionMcpTools } from "../provider-execution/session-mcp.mjs";
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "rubato-call-overlap-"));
@@ -127,8 +130,118 @@ async function liveCall(t, name, { registry = false } = {}) {
     })();
     return { items, close: () => response.body.cancel().catch(() => {}) };
   };
-  return { session, bridge, configure, looks, requests, step, turn, watch, setScript: (steps) => { script = steps; } };
+  function hold() {
+    const stream = new AssistantMessageEventStream();
+    const done = assistant([{ type: "text", text: "done" }], "stop");
+    stream.push({ type: "start", partial: { ...done, content: [] } });
+    return { stream, settle: () => stream.push({ type: "done", reason: "stop", message: done }) };
+  }
+  return { session, bridge, configure, looks, requests, step, turn, watch, hold, base, setScript: (steps) => { script = steps; } };
 }
+
+async function until(check) {
+  for (let end = Date.now() + 3000; !check();) {
+    if (Date.now() > end) assert.fail(`Timed out waiting for ${check}`);
+    await wait();
+  }
+}
+
+async function acpCall(t, name) {
+  const call = await liveCall(t, name);
+  const { session } = call;
+  session.agent.state.model = { ...session.model, api: COMPANION_AGY_PROVIDER };
+  const mcp = createSessionMcpTools({
+    listTools: () => listSessionMcpTools(session), deferredInvoker: true, alwaysLoad: COMPANION_ALWAYS_LOAD,
+    executeTool: (name, args) => session.agent.state.tools.find(tool => tool.name === name).execute(randomUUID(), args),
+  });
+  const list = async () => (await handleSessionMcpRequest({ method: "tools/list" }, mcp)).result.tools;
+  const post = route => fetch(`${call.base}/call/${route}`, { method: "POST", body: "{}" });
+  return { ...call, mcp, list, post };
+}
+
+test("ACP keeps a fixed call prefix and admits opportunities and speech without steering a closing prompt", async t => {
+  const { hold, list, mcp, session, turn, watch, post, setScript, requests, base } = await acpCall(t, "acp-close");
+  const levels = [];
+  session.agent.state.thinkingLevel = "high";
+  session.setThinkingLevel = level => levels.push(level);
+  const before = await list();
+  for (const name of [CALL_SAY_TOOL, CALL_PASS_TOOL])
+    assert.equal(before.find(tool => tool.name === name)?._meta["antigravity/alwaysLoad"], true);
+  assert.ok(!before.some(tool => tool.name === CALL_USER_TOOL));
+  assert.ok(listSessionMcpTools(session).some(tool => tool.name === CALL_USER_TOOL));
+  const runs = [hold(), hold(), hold()];
+  setScript(runs.map(run => () => run.stream));
+  const open = await watch("acp");
+  const first = await turn("안녕", "first");
+  await until(() => requests.length === 1);
+  assert.deepEqual(await list(), before);
+  const result = await mcp.call(CALL_SAY_TOOL, { text: "안녕!" });
+  assert.match(result.content[0].text, /End this turn/);
+  assert.equal((await eventsOf(first)).at(-1).text, "안녕!");
+  assert.equal(session.isIdle, false);
+  assert.equal((await (await fetch(`${base}/call/health`)).json()).busy, false);
+  await until(() => open.items.filter(item => item.t === "work").at(-1)?.busy === false);
+  const quiet = await post("opportunity");
+  assert.equal(quiet.status, 200);
+  assert.equal((await mcp.call(CALL_SAY_TOOL, { text: "duplicate" })).isError, true);
+  runs[0].settle();
+  await until(() => requests.length === 2);
+  await mcp.call(CALL_PASS_TOOL, {});
+  assert.equal((await eventsOf(quiet)).at(-1).source, CALL_PASS_TOOL);
+  const next = await turn("다음", "next");
+  assert.equal(requests.length, 2);
+  runs[1].settle();
+  await until(() => requests.length === 3);
+  await mcp.call(CALL_SAY_TOOL, { text: "다음!" });
+  assert.equal((await eventsOf(next)).at(-1).text, "다음!");
+  runs[2].settle();
+  await until(() => session.isIdle);
+  await post("end");
+  assert.deepEqual(levels, []);
+  assert.deepEqual(await list(), before);
+});
+
+test("busy ACP absorbs brief and cut notes alongside speech before arming the matching line", async t => {
+  const { hold, session, turn, watch, mcp, setScript, requests, base, bridge } = await acpCall(t, "acp-steer");
+  const run = hold(), steers = [], marked = [];
+  const route = {
+    steer({ text }) { steers.push({ text, ...Promise.withResolvers() }); return true; },
+    steerAbsorbed: () => steers.at(-1).promise,
+    markSteered: id => marked.push(id),
+  };
+  t.after(installAgyLiveUserSteer({ session }, () => route));
+  setScript([() => run.stream]);
+  const started = session.prompt("일하는 중");
+  await until(() => requests.length === 1);
+  await watch("acp");
+  const first = await turn("들려?", "first");
+  await until(() => steers.length === 1);
+  assert.match(steers[0].text, /\[통화 시작\][\s\S]*\[voice\] 들려\?/);
+  assert.equal(bridge.active.armed, false);
+  assert.equal((await mcp.call(CALL_SAY_TOOL, { text: "stale" })).isError, true);
+  steers[0].resolve(true);
+  await until(() => bridge.active.armed);
+  const said = "응 잘 들려. 계속 이야기해 봐.";
+  await mcp.call(CALL_SAY_TOOL, { text: said });
+  assert.equal((await eventsOf(first)).at(-1).text, said);
+  run.settle();
+  await started;
+  const second = hold();
+  setScript([null, () => second.stream]);
+  const work = session.prompt("다른 일");
+  await until(() => requests.length === 2);
+  const next = await fetch(`${base}/call/turn`, { method: "POST", body: JSON.stringify({ text: "잠깐", cut: { said, heardSeconds: 0 } }) });
+  await until(() => steers.length === 2);
+  assert.match(steers[1].text, /끼어들어 끊겼어[\s\S]*\[voice\] 잠깐/);
+  assert.doesNotMatch(steers[1].text, /통화 시작/);
+  assert.equal(marked.length, 4);
+  steers[1].resolve(true);
+  await until(() => bridge.active.armed);
+  await mcp.call(CALL_PASS_TOOL, {});
+  assert.equal((await eventsOf(next)).at(-1).source, CALL_PASS_TOOL);
+  second.settle();
+  await work;
+});
 
 async function freePort() {
   const socket = createServer();

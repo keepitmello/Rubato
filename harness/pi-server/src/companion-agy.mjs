@@ -129,7 +129,7 @@ export const COMPANION_ALWAYS_LOAD = Object.freeze([
   'reply', 'present', 'tool_search', 'memory_search', 'memory_read', 'companion_search', 'read', 'edit', 'write', 'bash',
   'browser_agent',
   'session_create', 'session_send', 'session_list', 'session_search', 'session_read', 'session_stop',
-  'companion_commit', 'companion_settings',
+  'companion_commit', 'companion_settings', 'call_say', 'call_pass',
   ...CONTEXT_NOTES_TOOL_NAMES,
 ]);
 export const SESSION_ALWAYS_LOAD = Object.freeze([
@@ -925,7 +925,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
     ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
     : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
       `Discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`). ` +
-      `Use \`reply\` for chat and \`present\` for detailed visual cards. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`;
+      `Use \`reply\` for text chat and \`present\` for detailed visual cards. On a live call, only \`call_say\` speaks; \`call_pass\` yields silently. Other MCP servers are not part of this companion’s toolset.${nativeReadNote}`;
   // Hash the full generated header template and body so Rubato updates that change
   // wrapper instructions or frontmatter write a new content-addressed agent file
   // instead of colliding with pre-update files on disk.
@@ -1500,6 +1500,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
   };
   return {
     provider,
+    steerAbsorbed() {
+      return connection?.steerAbsorbed?.() ?? Promise.resolve(true);
+    },
     steer({ text, images, messageId, entryId } = {}) {
       if (disposed || !currentTurn || currentTurn.signal?.aborted || !connection || connection.closed) return false;
       const blocks = [];

@@ -4,21 +4,52 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createCallLog, RING_MS } from '../calls.mjs';
-import { exposeOnTailnet, startTailnetExposure } from '../remote.mjs';
+import { exposeOnTailnet, runCli, startTailnetExposure, tailscalePath } from '../remote.mjs';
 
 const HOST = 'mac.tail1234.ts.net';
 // A stand-in for the Tailscale CLI: `status --json`, `serve status --json` and `serve --bg …`.
-function cli({ backend = 'Running', web = {}, tcp = {}, funnel } = {}) {
+function cli({ backend = 'Running', web = {}, tcp = {}, funnel, foreground } = {}) {
   const calls = [];
   const run = async args => {
     calls.push(args.join(' '));
     if (args[0] === 'status') return JSON.stringify({ BackendState: backend, Self: { DNSName: `${HOST}.` } });
-    if (args.join(' ') === 'serve status --json') return JSON.stringify({ TCP: tcp, Web: web, ...(funnel ? { AllowFunnel: funnel } : {}) });
+    if (args.join(' ') === 'serve status --json') return JSON.stringify({ TCP: tcp, Web: web, AllowFunnel: funnel, Foreground: foreground });
     if (args[0] === 'serve' && args[1] === '--bg') return '';
     throw new Error(`unexpected ${args.join(' ')}`);
   };
   return { run, calls };
 }
+
+test('Windows finds 32-bit Tailscale and runs its CLI without a console window', async () => {
+  const file = 'D:\\Apps (x86)\\Tailscale\\tailscale.exe';
+  const options = { platform: 'win32', available: candidate => candidate === file };
+  assert.equal(tailscalePath({ 'ProgramFiles(x86)': 'D:\\Apps (x86)' }, options), file);
+  const defaultPath = 'C:\\Program Files (x86)\\Tailscale\\tailscale.exe';
+  assert.equal(tailscalePath({}, { ...options, available: candidate => candidate === defaultPath }), defaultPath);
+  const args = ['serve', 'status', '--json'];
+  assert.equal(await runCli(file, args, (exe, received, execOptions, callback) => {
+    assert.equal(exe, file);
+    assert.deepEqual(received, args);
+    assert.equal(execOptions.windowsHide, true);
+    callback(null, '{}');
+  }), '{}');
+});
+
+test('Serve reuses case-insensitive foreground and background bindings and never exposes a Funnel', async () => {
+  const key = `${HOST.toUpperCase()}:7443`;
+  const web = { [key]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:7880' } } } };
+  for (const config of [{ web }, { foreground: { 'foreground-1': { Web: web } } }]) {
+    const kept = cli(config);
+    assert.equal((await exposeOnTailnet({ run: kept.run, localPort: 7880, httpsPort: 7443 })).url, `wss://${HOST}:7443`);
+    assert.equal(kept.calls.length, 2);
+  }
+  const conflicting = cli({ foreground: { 'foreground-1': { Web: web } } });
+  assert.match((await exposeOnTailnet({ run: conflicting.run, localPort: 7881, httpsPort: 7443 })).reason, /already serves/);
+  assert.equal(conflicting.calls.length, 2);
+  const open = cli({ web, foreground: { 'foreground-1': { AllowFunnel: { [key]: true } } } });
+  assert.match((await exposeOnTailnet({ run: open.run, localPort: 7880, httpsPort: 7443 })).reason, /Funnel/);
+  assert.equal(open.calls.length, 2);
+});
 
 test('LiveKit gets one tailnet-only HTTPS port, made once and reused', async () => {
   const fresh = cli({ web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:3773' } } } }, tcp: { 443: { HTTPS: true } } });
