@@ -37,3 +37,5 @@ export function isPrimaryAgySlotId(instanceId: string | undefined): boolean
 export function primaryAgyInstance(settings: AgySettings): [string, AgyInstance] | undefined
 export function agyInstanceProfile(id: string, instance: AgyInstance, stateDir: string, home: string): string
 export function primaryAgyProfileArgs(settings: AgySettings, stateDir: string, home: string): readonly string[]
+
+export function findLocalAgySync(env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform): string | undefined

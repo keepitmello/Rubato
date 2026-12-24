@@ -5,11 +5,11 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { agySelectionCases } from "../../../../model-core/src/__fixtures__/agy-accounts"
 import { AgyAccountConfigurationError } from "@rubato/model-core"
-import { AGY_AGENT_MODELS, agyModelSlug, resolveMainAgyProfileArgs } from "./agy-models"
+import { AGY_AGENT_MODELS, findLocalAgySync, agyModelSlug, resolveMainAgyProfileArgs } from "./agy-models"
 // @ts-expect-error Plain JS engine adapter; this test checks cross-caller account parity.
 import { listConfiguredAgyAccounts, resolveCompanionAgy } from "../../../../../harness/pi-server/src/companion-agy.mjs"
 // @ts-expect-error Plain JS research adapter uses the staged shared module.
-import { resolveMainAgyProfile } from "../../../../../harness/pi-runtime/features/media-tools/src/research/worker-models.mjs"
+import { resolveMainAgyProfile, findLocalAgySync as researchLookup } from "../../../../../harness/pi-runtime/features/media-tools/src/research/worker-models.mjs"
 
 const dirs: string[] = []
 function fixture(raw?: string) {
@@ -75,4 +75,27 @@ test("malformed settings fail without echoing their contents", () => {
   const result = resolveMainAgyProfile(env, dir)
   expect(result.ready).toBe(false)
   expect(result.reason).not.toContain("secret-token")
+})
+
+test("Windows AGY hits and misses expire and both callers observe PATH changes", async () => {
+  const { dir } = fixture()
+  const binary = path.join(dir, "agy.exe")
+  const env = { Path: `${dir};${dir}` }
+  const now = Date.now
+  let clock = now()
+  Date.now = () => clock
+  try {
+    expect(findLocalAgySync(env, "win32")).toBeUndefined()
+    writeFileSync(binary, "")
+    expect(researchLookup(env, "win32")).toBeUndefined()
+    clock += 10_000
+    expect(findLocalAgySync(env, "win32")).toBe(binary)
+    rmSync(binary)
+    clock += 59_999
+    expect(researchLookup(env, "win32")).toBe(binary)
+    clock++
+    expect(findLocalAgySync(env, "win32")).toBeUndefined()
+    writeFileSync(binary, "")
+    expect(findLocalAgySync({ Path: dir }, "win32")).toBe(binary)
+  } finally { Date.now = now }
 })

@@ -84,6 +84,7 @@ test(
 	},
 	async (t) => {
 		const native = loadTerminalNative();
+		assert.equal(loadTerminalNative(), native, "subsequent shells reuse the loaded native module");
 		assert.notEqual(native.native, null, native.diagnostic?.cause);
 		assert.equal(native.diagnostic, null);
 		assert.equal(native.native.__senpiPtyAbi1(), "1");

@@ -2377,3 +2377,17 @@ test('auto-compact global switch defaults on, persists partial updates and never
   });
   assert.equal((await settings({ enabled: true })).enabled, true);
 });
+
+test('an inventory mutation is not replayed on a lost response or allowed to abandon a newer pipe', async t => {
+  const { bridge } = await setup(t);
+  let attempts = 0;
+  const newer = { client: { connected: true }, async abandon() { assert.fail('new pipe closed'); }, async close() {} };
+  bridge.connection = async () => (bridge.inventoryClient = { client: { connected: true } });
+  await assert.rejects(bridge.viaInventory(async () => {
+    attempts++;
+    bridge.inventoryClient = newer;
+    throw new Error('read ECONNRESET');
+  }, { replay: false }), /ECONNRESET/);
+  assert.equal(attempts, 1);
+  assert.equal(bridge.inventoryClient, newer);
+});

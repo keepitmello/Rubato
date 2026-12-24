@@ -68,6 +68,7 @@ export async function serveProfile({ agentDir, socketPath, idleMs = 60000, runti
       sessionIndexPath: path.join(serverDir, 'session-index.json'),
       threadRequestsPath: path.join(serverDir, 'thread-requests.json'),
       serverId: previous?.serverId ?? randomUUID(), idleMs, onError, log, sessionLink: hosted?.sessionLink,
+      SessionManager: hosted?.SessionManager, readCatalogue: hosted?.catalogue,
       onBeforeCatalogueProbe: () => {
         if (hosted && !sessionDefaultsLookCurrent(agentDir)) ensureSessionDefaults(agentDir);
       },

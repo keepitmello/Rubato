@@ -66,12 +66,13 @@ export function newCompanionServices(running, env = process.env) {
 export function companionReconciler(residents, env = process.env) {
   let pending;
   async function reconcile() {
-    const desired = residentServices(env).filter(followsRegistry);
+    const profiles = listCompanions(env);
+    const desired = residentServices(env, profiles).filter(followsRegistry);
     const names = new Set(desired.map(spec => spec.name));
     const stale = residents.companionEntries().filter(entry => !names.has(entry.name));
     // The last listener keeps its original settings while its watch stream is open.
     if (!names.has(CALL_SERVICE.name) && residents.has(CALL_SERVICE.name) &&
-        !listCompanions(env).some(profile => capabilityActive('call', { env: { RUBATO_COMPANION_HOME: profile.home } })))
+        !profiles.some(profile => capabilityActive('call', { env: { RUBATO_COMPANION_HOME: profile.home } })))
       stale.push(CALL_SERVICE);
     await Promise.all(stale.map(entry => residents.remove(entry.name)));
     for (const spec of desired) if (!residents.has(spec.name)) residents.add(spec);
@@ -80,12 +81,11 @@ export function companionReconciler(residents, env = process.env) {
 }
 
 /** Each companion capability has its own supervised failure boundary and private environment. */
-export function residentServices(env = process.env) {
-  const companions = listCompanions(env);
+export function residentServices(env = process.env, companions = listCompanions(env)) {
   const shared = [...RESIDENT_SERVICES.filter((item) => !['companion', 'companion-dream', 'messenger'].includes(item.name)),
     ...(companions.some((profile) => profile.call?.enabled) ? [CALL_SERVICE] : [])];
   return [...companions.flatMap((profile) => {
-    const scoped = companionEnv(profile.id, env);
+    const scoped = companionEnv(profile.id, env, companions);
     const enabled = readSettings(scoped).enabled === true;
     const kinds = [...(enabled ? ['companion', 'companion-dream'] : []), ...(profile.telegram || TELEGRAM_ENABLED ? ['messenger'] : [])];
     return kinds.map((kind) => {

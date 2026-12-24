@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { mkdirSync, lstatSync, chmodSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, lstatSync, chmodSync, rmSync } from "node:fs";
+import { readdir, lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { INSTRUCTIONS, ORIGINS, originOf, restoration } from "./continuity.mjs";
 import { CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, SOURCE, branchWindow, codepointSlice, isWindowCompaction,
@@ -17,12 +18,8 @@ export function databasePath(agentDir, sessionId) {
 // 14일 동안 쓰이지 않은 기록은 시작할 때 지운다 (2026-09-30 사용자 결정).
 export const DATABASE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
-const databaseFiles = (path) => [path, `${path}-wal`, `${path}-shm`];
-
-// SQLite 는 같은 프로세스의 다른 연결도, 다른 프로세스의 연결도 잠금으로 안다. 배타 잠금을
-// 얻지 못하면 누군가 이 기록을 열어 둔 것이니 건드리지 않는다. 잠금을 쥔 채로 지워서 검사와
-// 삭제 사이에 다른 세션이 끼어들지 못하게 한다. -wal 이 남아 있는 것만으로는 판단하지 않는다:
-// 닫지 않고 끝난 프로세스도 -wal 을 남긴다.
+// 열린 기록은 SQLite 배타 잠금으로 걸러낸다. Windows 에서는 닫기 전에 본체를
+// 지울 수 없다. WAL 정리가 끝난 뒤 닫고, 파일이 바뀌었으면 다음 정리로 미룬다.
 function discardUnusedDatabase(path, keep = () => false) {
   let db;
   try {
@@ -36,10 +33,19 @@ function discardUnusedDatabase(path, keep = () => false) {
     // WAL 을 본체에 합치고 끈 다음 지운다. 그래야 닫을 때 SQLite 가 -wal 을 이름으로 다시
     // 지우지 않아서, 그 사이 같은 이름으로 새로 생긴 기록을 건드리지 않는다.
     db.exec("COMMIT; PRAGMA journal_mode=DELETE");
-    for (const file of databaseFiles(path)) rmSync(file, { force: true });
+    // Sidecars belong to the locked database, never unlink them after release.
+    for (const file of [`${path}-wal`, `${path}-shm`]) rmSync(file, { force: true });
+    if (process.platform === "win32") {
+      const before = lstatSync(path, { bigint: true });
+      db.close();
+      db = undefined;
+      const after = lstatSync(path, { bigint: true });
+      if (before.ino !== after.ino || before.mtimeNs !== after.mtimeNs || !after.isFile()) return false;
+    }
+    rmSync(path);
     return true;
   } catch { return false; }
-  finally { try { db.close(); } catch {} }
+  finally { try { db?.close(); } catch {} }
 }
 
 function lastUsedMs(path) {
@@ -57,17 +63,20 @@ function lastUsedMs(path) {
  * 시각은 체크포인트 때만 바뀌므로 둘을 함께 본다. 지금 열린 세션의 기록은 잠금으로 걸러 남긴다.
  * 세션 원본이 기준이라 지운 기록은 세션을 다시 열 때 원본에서 새로 만들어진다.
  */
-export function removeStaleDatabases(agentDir, { now = Date.now(), maxAgeMs = DATABASE_RETENTION_MS } = {}) {
+export async function removeStaleDatabases(agentDir, { now = Date.now(), maxAgeMs = DATABASE_RETENTION_MS } = {}) {
   const directory = join(agentDir, "context-notes");
   let names;
-  try { names = readdirSync(directory); }
+  try { names = await readdir(directory); }
   catch (error) { if (error.code === "ENOENT") return []; throw error; }
   const removed = [];
   for (const name of names) {
     if (!/^[0-9a-f]{64}\.sqlite$/.test(name)) continue;
     const path = join(directory, name);
     try {
-      if (!lstatSync(path).isFile() || now - lastUsedMs(path) < maxAgeMs) continue;
+      // Yield between databases, including when most records are fresh. Recheck
+      // both timestamps synchronously immediately before attempting the lock.
+      const info = await lstat(path);
+      if (!info.isFile() || now - info.mtimeMs < maxAgeMs || now - lastUsedMs(path) < maxAgeMs) continue;
     } catch { continue; }
     if (discardUnusedDatabase(path)) removed.push(path);
   }

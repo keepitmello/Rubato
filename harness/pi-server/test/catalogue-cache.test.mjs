@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -129,4 +130,71 @@ test('editing rubato.jsonc reconciles models.json during catalogue reload withou
   assert.ok((await ids()).includes('deepseek/live-custom'));
   assert.equal(reconciles, 1, 'cached post-reconcile stamp must not loop');
   assert.equal(boots, 2);
+});
+
+test('an expired registration is evicted, cannot overwrite its retry, and boots no worker', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-catalogue-deadline-'));
+  const serverId = randomUUID();
+  const socketPath = path.join(root, 'pi.sock');
+  const stale = Promise.withResolvers();
+  let firstSignal, calls = 0;
+  const value = id => ({ model: null, models: [{ provider: 'fixture', id }], commands: [] });
+  const service = await startSessionServer({ sessionsDir: path.join(root, 's'), socketPath, serverId, pollMs: 0,
+    workerFactory() { assert.fail('registration must not start an RPC worker'); },
+    catalogueTimeoutMs: 50,
+    readCatalogue(cwd, signal) {
+      assert.equal(cwd, root);
+      if (++calls === 1) { firstSignal = signal; return stale.promise; }
+      return value('fresh');
+    } });
+  const client = await new SessionClient({ socketPath, serverId }).connect();
+  t.after(async () => { await client.close(); await service.close(); await rm(root, { recursive: true, force: true }); });
+  await assert.rejects(client.catalogue(root), /registration timed out/);
+  assert.ok(firstSignal.aborted);
+  assert.deepEqual(await client.catalogue(root), value('fresh'));
+  stale.resolve(value('expired'));
+  assert.deepEqual(await client.catalogue(root), value('fresh'));
+  assert.equal(calls, 2);
+});
+
+test('standalone probe timeout removes its directory only after the worker releases it', async t => {
+  await import('@earendil-works/pi-coding-agent'); // Exclude cold import from the short deadline.
+  const root = await mkdtemp(path.join(tmpdir(), 'rb-probe-stop-'));
+  const serverId = randomUUID();
+  const socketPath = path.join(root, 'pi.sock');
+  const stopping = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const start = Promise.withResolvers();
+  let file, stops = 0;
+  const service = await startSessionServer({ sessionsDir: path.join(root, 's'), socketPath, serverId, pollMs: 0,
+    catalogueTimeoutMs: 500,
+    workerFactory(metadata) {
+      file = metadata.file;
+      return {
+        start: () => start.promise,
+        async stop() {
+          stops++;
+          start.reject(new Error('stopped'));
+          stopping.resolve();
+          await release.promise;
+        },
+      };
+    } });
+  const client = await new SessionClient({ socketPath, serverId }).connect();
+  t.after(async () => {
+    release.resolve();
+    await client.close(); await service.close(); await rm(root, { recursive: true, force: true });
+  });
+  await assert.rejects(client.catalogue(root), /registration timed out/);
+  assert.ok(file);
+  await stopping.promise;
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.ok(await readFile(file));
+  release.resolve();
+  const directory = path.dirname(file);
+  for (let i = 0; i < 100 && existsSync(directory); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(stops, 1);
+  assert.equal(existsSync(directory), false);
 });

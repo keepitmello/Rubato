@@ -10,7 +10,7 @@ import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './m
 import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
 import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from './commands.mjs';
 import { recordLoadedCode } from './code-fingerprint.mjs';
-import { RubatoRpcConnection, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
+import { RubatoRpcConnection, transportFailure, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
 import { SessionStateFold, readSessionCache } from './session-state.mjs';
 import { resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
 import { normalizeAutoCompactSettings } from '../../pi-runtime/features/compaction/auto-compact.mjs';
@@ -75,10 +75,6 @@ function threadTitleInput(prompt, language) {
   return { picks, current, language };
 }
 
-// 소켓이 끊기면 pi-client 는 이 문구들로 던진다. Windows named pipe 는 서버 전환 중
-// ENOENT/EBUSY 를 던진다. 서버가 다시 떠도 이미 만들어 둔 클라이언트는 되살아나지 않으니,
-// 붙잡고 있던 것을 버리고 새 연결로 다시 친다.
-const TRANSPORT_FAILURE = /transport closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|EBUSY|connect ENOENT|\\\\\.\\pipe\\.*ENOENT|ENOENT.*\\\\\.\\pipe\\|socket (?:closed|hang)|DisconnectedError|Client is disconnected|not supported on Windows/i;
 // How long a failed cache probe waits before the ring's next poll asks again (probeCache).
 const CACHE_PROBE_RETRY_MS = 5 * 60_000;
 // The longest a provider keeps a prompt cache without a refresh (Anthropic's hour; the
@@ -488,16 +484,23 @@ export class RubatoPiBridge {
   // 끊긴 소켓은 첫 요청에서야 드러난다. connected 플래그는 그 시점까지 참이라
   // 요청 하나가 통째로 실패하고, 화면에는 모델 목록이 통째로 빈 채로 남았다.
   // 그 한 번을 새 연결로 되받는다. 서버가 다시 떠야 하면 ensureDescriptor 가 띄운다.
-  async viaInventory(call) {
+  async viaInventory(call, { replay = true } = {}) {
     let lastError;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      try { return await call(await this.connection()); }
+      let client;
+      try {
+        client = await this.connection();
+        return await call(client);
+      }
       catch (error) {
         lastError = error;
-        if (this.closed || attempt >= 2 || !TRANSPORT_FAILURE.test(String(error?.message ?? error))) throw error;
-        const stale = this.inventoryClient;
-        this.inventoryClient = undefined;
-        await stale?.abandon().catch(() => {});
+        if (this.closed || !transportFailure(error)) throw error;
+        // A concurrent request may have replaced the dead socket already.
+        if (client && client === this.inventoryClient) {
+          this.inventoryClient = undefined;
+          await client.abandon().catch(() => {});
+        }
+        if (attempt >= 2 || (client && !replay)) throw error;
         if (attempt > 0) await delay(250 * attempt);
       }
     }
@@ -792,7 +795,7 @@ export class RubatoPiBridge {
   // `side` makes it a side chat (pi-runtime session-link/side-chat.mjs). `at`, the Pi
   // fingerprint of a reply, ends the copy at that reply's turn.
   async forkSession(sessionId, title, { side = false, at } = {}) {
-    return this.viaInventory((client) => client.fork(sessionId, { title, side, ...(at === undefined ? {} : { at }) }));
+    return this.viaInventory((client) => client.fork(sessionId, { title, side, ...(at === undefined ? {} : { at }) }), { replay: false });
   }
   /**
    * T3's thread.fork on V2 (provider-pi adapter forkThread): a new session holding `source`

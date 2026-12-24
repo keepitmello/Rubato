@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const CONFIG_MESSAGES = Object.freeze({
@@ -199,4 +199,34 @@ export function primaryAgyProfileArgs(settings, stateDir, home) {
   return isIsolatedAgyInstance(instance)
     ? ["--gemini-dir", agyInstanceProfile(id, instance, stateDir, home), "--app-data-dir", "antigravity-acp"]
     : [];
+}
+
+// Agent and research model pickers repeatedly ask for this during a turn. On
+// Windows even misses can block on every PATH directory. Keep one short-lived
+// result (including a miss); environment changes take effect immediately.
+let lastLookup;
+export function findLocalAgySync(env = process.env, platform = process.platform) {
+  const windows = platform === "win32";
+  const override = env.RUBATO_AGY_BINARY?.trim();
+  const search = windows ? Object.keys(env).findLast(key => key.toUpperCase() === "PATH") : "PATH";
+  const value = search ? env[search] : undefined;
+  const home = env.HOME || (windows ? env.USERPROFILE : undefined);
+  const key = JSON.stringify([platform, override, value, home]);
+  if (windows && lastLookup?.key === key && Date.now() < lastLookup.until) return lastLookup.binary;
+  const isAbsolute = windows ? path.win32.isAbsolute : path.posix.isAbsolute;
+  const directories = (value ?? "").split(windows ? ";" : ":").filter(entry => isAbsolute(entry));
+  if (home) directories.push(path.join(home, ".local", "bin"));
+  const candidates = override ? (isAbsolute(override) ? [override] : [])
+    : directories.map(dir => path.join(dir, windows ? "agy.exe" : "agy"));
+  let binary;
+  for (const candidate of new Set(candidates)) {
+    try {
+      accessSync(candidate, windows ? constants.F_OK : constants.X_OK);
+      binary = candidate;
+      break;
+    } catch { /* Try the next directory. */ }
+  }
+  // Pick up a newly installed CLI promptly without rescanning PATH for every model.
+  if (windows) lastLookup = { key, binary, until: Date.now() + (binary ? 60_000 : 10_000) };
+  return binary;
 }

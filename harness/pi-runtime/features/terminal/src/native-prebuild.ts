@@ -6,10 +6,18 @@ import { loadPtyNative } from "@code-yeongyu/senpi-pty";
 
 const require = createRequire(import.meta.url);
 
+let loadedNative: ReturnType<typeof loadPtyNative> | undefined;
+
 /** Use Rubato's nonblocking-input build on the qualified host, without modifying npm's prebuild. */
 export function loadTerminalNative(): ReturnType<typeof loadPtyNative> {
+	// One native module per process. Do not scan the vendored tree for every shell.
+	if (loadedNative) return loadedNative;
 	ensureVendoredSenpiPtyPrebuilds();
-	if (process.platform !== "darwin" || process.arch !== "arm64") return loadPtyNative();
+	if (process.platform !== "darwin" || process.arch !== "arm64") {
+		const loaded = loadPtyNative();
+		if (loaded.native) loadedNative = loaded;
+		return loaded;
+	}
 	// The pinned package's public wrapper ignores loader options. Use its underlying
 	// loader so the vendored path still receives the ABI and quarantine checks.
 	const { loadNativePty } = require(join(senpiPtyPackageRoot(), "dist/loader.js"));
@@ -17,6 +25,7 @@ export function loadTerminalNative(): ReturnType<typeof loadPtyNative> {
 	if (!loaded.native) throw new Error(`Rubato PTY prebuild could not load: ${loaded.diagnostic.cause}`);
 	const queued = loaded.native.__rubatoPtyQueuedInput1;
 	if (typeof queued !== "function" || queued() !== true) throw new Error("Rubato PTY is missing its nonblocking-input build");
+	loadedNative = loaded;
 	return loaded;
 }
 

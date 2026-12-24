@@ -147,8 +147,8 @@ export function listCompanions(env = process.env) {
   })];
 }
 
-export function companionProfile(id = DEFAULT_COMPANION_ID, env = process.env) {
-  const profile = listCompanions(env).find((item) => item.id === id);
+export function companionProfile(id = DEFAULT_COMPANION_ID, env = process.env, profiles = listCompanions(env)) {
+  const profile = profiles.find((item) => item.id === id);
   if (!profile) throw new TypeError(`Unknown companion: ${id}`);
   return profile;
 }
@@ -222,11 +222,11 @@ export function clearCompanionEnv(env = process.env) {
     !privateKeys.has(key) && !PRIVATE_ENV.test(key) && !(key === 'RUBATO_PI_ROLE' && value === 'companion')));
 }
 
-export function companionEnv(id = DEFAULT_COMPANION_ID, env = process.env) {
-  const profile = companionProfile(id, env);
+export function companionEnv(id = DEFAULT_COMPANION_ID, env = process.env, profiles = listCompanions(env)) {
+  const profile = companionProfile(id, env, profiles);
   return { ...clearCompanionEnv(env), ...profile.env,
     RUBATO_COMPANIONS_FILE: registryPath(env),
-    RUBATO_DEFAULT_COMPANION_HOME: listCompanions(env)[0].home,
+    RUBATO_DEFAULT_COMPANION_HOME: profiles[0].home,
     RUBATO_COMPANION_ID: profile.id, RUBATO_COMPANION_TITLE: profile.title,
     RUBATO_COMPANION_HOME: profile.home, RUBATO_COMPANION_MEMORY_AGENT: profile.memoryAgent,
     RUBATO_COMPANION_LAYOUT: JSON.stringify(profile.layout ?? {}),

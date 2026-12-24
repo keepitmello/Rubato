@@ -158,6 +158,8 @@ test("startup removes archives unused for 14 days, but keeps recent ones and tho
   const started = await open({ ...ws, sessionManager: sdk.SessionManager.create(ws.cwd, ws.sessionDir) });
   await started.close();
   assert.deepEqual(started.errors, []);
+  // The first real session schedules cleanup but never waits for it.
+  await t.waitFor(() => assert.equal(existsSync(stale), false));
   for (const file of files(stale)) assert.equal(existsSync(file), false, `${file} is removed`);
   assert.equal(existsSync(recent), true, "a 13-day-old archive stays");
   assert.equal(existsSync(openHere), true, "an open session's archive stays even when its files look old");

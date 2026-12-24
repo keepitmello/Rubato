@@ -573,11 +573,15 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     // finishes in the background and publishes the ready snapshot. If an update/cold boot makes
     // the first probe fail transiently, retry with bounded backoff so the provider never stays stuck
     // in `error` with an empty model list.
-    const initialRefresh = yield* Effect.gen(function* () {
-      let snapshot = yield* refreshFor(config.catalogueCwd);
+    const initialRefresh = yield* refreshFor(config.catalogueCwd).pipe(Effect.forkScoped);
+    yield* Effect.gen(function* () {
+      let snapshot = yield* Fiber.join(initialRefresh);
       if (!enabled) return snapshot;
-      for (const waitMs of [1_000, 2_000, 4_000, 8_000, 15_000]) {
-        if (snapshot.status === "ready") return snapshot;
+      // Keep one scoped probe at a time even if the engine spends minutes
+      // rebuilding its index. Scope closure interrupts the sleep or request.
+      const backoff = [1_000, 2_000, 4_000, 8_000, 15_000];
+      for (let attempt = 0; snapshot.status !== "ready"; attempt++) {
+        const waitMs = backoff[attempt] ?? 30_000;
         yield* Effect.sleep(`${waitMs} millis`);
         if (current.status === "ready") return current;
         snapshot = yield* refreshFor(config.catalogueCwd);

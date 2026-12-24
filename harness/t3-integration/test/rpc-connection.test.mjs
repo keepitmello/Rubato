@@ -1019,3 +1019,65 @@ test('V2 refreshCache loads autoCompact, companion, and unsupported warming flag
   });
   await conn.close();
 });
+
+test('a dropped registration pipe rebinds the original session, not a new thread', async () => {
+  for (const method of ['attach', 'subscribeSession']) {
+    const stale = fakeClient();
+    stale[method] = async () => { throw new Error('read ECONNRESET'); };
+    const next = fakeClient({ get_state: { sessionId: 'existing' } });
+    const { conn } = connection(stale, { boundSession: async () => ({ sessionId: 'existing' }),
+      viaInventory: () => assert.fail('must not create a replacement') });
+    conn.connectClient = async () => next;
+    assert.equal((await conn.request({ type: 'get_state' })).sessionId, 'existing');
+    assert.deepEqual(next.attached, ['existing']);
+    await conn.close();
+  }
+});
+
+test('a rejected bound runtime does not silently replace the conversation', async () => {
+  const client = fakeClient();
+  client.attach = async () => { throw new Error('model unavailable'); };
+  const { conn } = connection(client, { boundSession: async () => ({ sessionId: 'existing' }),
+    viaInventory: () => assert.fail('must not create a replacement') });
+  await assert.rejects(conn.request({ type: 'get_state' }), /model unavailable/);
+  assert.equal(conn.sessionId, null);
+});
+
+test('an unannounced pipe failure retries model setup only; never replay an uncertain prompt', async () => {
+  const client = fakeClient({ set_model: new Error('write EPIPE') });
+  const { conn } = connection(client, {}, { restartTimings });
+  await conn.attach('s');
+  const model = { provider: 'agy', id: 'account/test' };
+  const next = fakeClient({ set_model: model, prompt: new Error('read ECONNRESET') });
+  let connects = 0;
+  conn.connectClient = async () => { connects++; return next; };
+  assert.deepEqual(await conn.request({ type: 'set_model', provider: model.provider, modelId: model.id }), model);
+  await assert.rejects(conn.request({ type: 'prompt', message: 'once' }), /ECONNRESET/);
+  assert.equal(connects, 1);
+  assert.deepEqual(next.attached, ['s']);
+  assert.deepEqual(next.commands.map(command => command.type), ['set_model', 'prompt']);
+  await conn.close();
+});
+
+test('close wins over an in-flight registration retry or restart connection', async () => {
+  for (const restart of [false, true]) {
+    const stale = fakeClient();
+    const { conn } = connection(stale, {}, { restartTimings });
+    if (restart) await conn.attach('s');
+    else stale.attach = async () => { throw new Error('read ECONNRESET'); };
+    const next = fakeClient();
+    let closes = 0;
+    next.close = async () => { closes++; };
+    const connecting = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    conn.connectClient = () => { connecting.resolve(); return ready.promise; };
+    const attempt = restart ? conn.reachNextEngine() : assert.rejects(conn.attach('s'), /connection is closed/);
+    await connecting.promise;
+    await conn.close();
+    ready.resolve(next);
+    await attempt;
+    assert.equal(closes, 1);
+    assert.deepEqual(next.attached, []);
+    assert.equal(conn.client, stale);
+  }
+});

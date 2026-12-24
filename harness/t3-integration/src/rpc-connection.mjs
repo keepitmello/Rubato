@@ -163,6 +163,18 @@ export function unshownEvents(events, shownMessages) {
   if (group) kept.push(...group);
   return kept;
 }
+// 소켓이 끊기면 pi-client 는 이 문구들로 던진다. Windows named pipe 는 서버 전환 중
+// ENOENT/EBUSY 를 던진다. 서버가 다시 떠도 이미 만들어 둔 클라이언트는 되살아나지 않으니,
+// 붙잡고 있던 것을 버리고 새 연결로 다시 친다.
+const TRANSPORT_FAILURE = /transport closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|EBUSY|connect ENOENT|\\\\\.\\pipe\\.*ENOENT|ENOENT.*\\\\\.\\pipe\\|socket (?:closed|hang)|DisconnectedError|Client is disconnected|not supported on Windows/i;
+export function transportFailure(error) {
+  // A server-side ENOENT/EBUSY (e.g. opening a file) is not a broken pipe.
+  return error?.name !== 'ServerError' && (error?.name === 'DisconnectedError' ||
+    TRANSPORT_FAILURE.test(String(error?.message ?? error)) || error?.message === 'No session is attached');
+}
+// Never replay input or a service-tier slash prompt: a lost answer does not
+// establish that the engine never received it.
+const SETUP_COMMANDS = new Set(['get_state', 'get_available_models', 'set_model', 'set_thinking_level', 'get_service_tier']);
 /** Inputs that start or extend a run: during a restart they wait for the next engine. */
 const RUN_INPUTS = new Set(['prompt', 'steer', 'follow_up', 'continue', 'compact']);
 const nonempty = (value) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -219,8 +231,8 @@ export class RubatoRpcConnection {
   }
   /** A client on the engine that listens now; the bridge's own connection starts one if none does. */
   async connectClient() {
-    await this.bridge.connection();
-    return new SessionClient({ ...this.bridge.descriptor, onError: (error) => this.log('client error', error) }).connect();
+    return this.bridge.viaInventory(() => new SessionClient({ ...this.bridge.descriptor,
+      onError: (error) => this.log('client error', error) }).connect());
   }
   async open() {
     this.client = await this.connectClient();
@@ -231,7 +243,7 @@ export class RubatoRpcConnection {
     // that turn on a dead stream ("No session is attached"). Only a next engine that never comes
     // closes it.
     this.watchdog = setInterval(() => {
-      if (this.closed || this.reconnecting || !this.client || !this.engineLost()) return;
+      if (this.closed || this.reconnecting || !this.sessionId || this.attaching || !this.engineLost()) return;
       void this.reachNextEngine();
     }, 1000);
     this.watchdog.unref?.();
@@ -239,7 +251,32 @@ export class RubatoRpcConnection {
   }
   async attach(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('A Rubato session id is required');
-    if (this.sessionId === sessionId) return;
+    if (this.sessionId === sessionId && this.unsubscribe) {
+      if (this.engineLost()) await this.reachNextEngine();
+      if (this.closed) throw new Error('Rubato connection is closed');
+      return;
+    }
+    this.attaching = true;
+    try {
+      try { await this.bindSession(sessionId); }
+      catch (error) {
+        if (this.closed || !transportFailure(error)) throw error;
+        // Registration can lose its pipe between open, attach and subscribe.
+        // Repeat only that binding, never create another conversation.
+        await this.client.abandon?.().catch(() => {});
+        this.sessionId = null;
+        this.unsubscribe = undefined;
+        const client = await this.connectClient();
+        if (this.closed) {
+          await client.close().catch(() => {});
+          throw new Error('Rubato connection is closed');
+        }
+        this.client = client;
+        await this.bindSession(sessionId);
+      }
+    } finally { this.attaching = false; }
+  }
+  async bindSession(sessionId) {
     await this.unsubscribe?.();
     this.unsubscribe = undefined;
     if (this.sessionId) await this.client.detach().catch(() => {});
@@ -252,7 +289,6 @@ export class RubatoRpcConnection {
     if (this.companion) this.notePushRoom(sessionId);
     await this.client.attach(sessionId);
     this.sessionId = sessionId;
-    this.bridge.claimed.add(sessionId);
     this.runtimeId = undefined;
     this.sequence = 0;
     // What Pi runs with is the session's: ask again rather than carry the last one over.
@@ -261,7 +297,13 @@ export class RubatoRpcConnection {
     this.compactCommand = undefined;
     this.model = null;
     this.fold = this.bridge.stateFor?.(this.threadId, sessionId);
-    this.unsubscribe = await this.client.subscribeSession((state) => this.onState(state));
+    try { this.unsubscribe = await this.client.subscribeSession((state) => this.onState(state)); }
+    catch (error) {
+      this.sessionId = null;
+      await this.client.detach().catch(() => {});
+      throw error;
+    }
+    this.bridge.claimed.add(sessionId);
     void this.refreshCache();
     // A name given while T3 was away (the CLI, a turn T3 did not watch) shows on attach.
     this.command({ type: 'get_state' }).then((state) => {
@@ -460,6 +502,7 @@ export class RubatoRpcConnection {
         try {
           const client = await this.connectClient();
           try {
+            if (this.closed) throw new Error('Rubato connection is closed');
             await client.attach(this.sessionId);
             // A no from before the restart may have come from an engine too busy to list.
             if (!this.companion && await this.bridge.companionSession?.(this.sessionId, { waitForMark: false }) === true) {
@@ -467,16 +510,19 @@ export class RubatoRpcConnection {
               this.notePushRoom(this.sessionId);
               this.companionStream.attached(false);
             }
+            if (this.closed) throw new Error('Rubato connection is closed');
             // From here on, a run the next engine continued shows itself by its agent_start.
             restart.reattached = true;
             if (restart.inTurn) this.resumeWatch = restart;
+            this.thinkingLevel = undefined;
+            this.fastMode = undefined;
             this.client = client;
             this.unsubscribe = await client.subscribeSession((state) => this.onState(state));
           } catch (error) { await client.close?.().catch(() => {}); throw error; }
           return true;
         } catch (error) {
           failure = error;
-          if (Date.now() >= deadline) break;
+          if (this.closed || Date.now() >= deadline) break;
           await new Promise((resolve) => setTimeout(resolve, this.restartTimings.retryMs));
         }
       }
@@ -778,7 +824,7 @@ export class RubatoRpcConnection {
     if (this.bound !== undefined) return this.bound;
     let bound = null;
     try { bound = (await this.bridge.boundSession?.(this.threadId)) ?? null; }
-    catch (error) { this.log('binding lookup failed', error); }
+    catch (error) { this.log('binding lookup failed', error); throw error; }
     const serverId = this.bridge.descriptor?.serverId;
     // A cursor from another engine profile names a session this engine does not have.
     if (bound && bound.serverId && serverId && bound.serverId !== serverId) {
@@ -791,7 +837,7 @@ export class RubatoRpcConnection {
   async createSession() {
     const systemPrompt = this.bridge.pendingPrompts.get(this.threadId);
     const created = await this.bridge.viaInventory((client) => client.create({
-      cwd: this.cwd, ...(systemPrompt ? { systemPrompt } : {}) }));
+      cwd: this.cwd, ...(systemPrompt ? { systemPrompt } : {}) }), { replay: false });
     this.bridge.pendingPrompts.delete(this.threadId);
     return created.sessionId;
   }
@@ -806,6 +852,7 @@ export class RubatoRpcConnection {
           this.bridge.resumedSessions?.add(bound);
           return;
         } catch (error) {
+          if (error?.code !== 'session_not_found' && !/^(Unknown session|Session was not found)$/i.test(error?.message)) throw error;
           // A conversation the engine no longer has: start over, and T3's handoff
           // carries the history in the first prompt as it does for any provider.
           this.log('bound session unavailable', `${this.threadId} ${bound} ${error?.message ?? error}`);
@@ -814,6 +861,17 @@ export class RubatoRpcConnection {
       await this.attach(await this.createSession());
     })().finally(() => { this.opening = undefined; });
     return this.opening;
+  }
+  async setupCommand(command) {
+    const client = this.client;
+    try { return await client.command(command); }
+    catch (error) {
+      if (this.closed || !this.sessionId || !transportFailure(error)) throw error;
+      if (client === this.client) await this.reachNextEngine();
+      else if (this.reconnecting) await this.reconnecting;
+      if (this.closed) throw error;
+      return this.client.command(command);
+    }
   }
   async command(record) {
     if (this.closed) throw new Error('Rubato connection is closed');
@@ -888,7 +946,7 @@ export class RubatoRpcConnection {
     }
     if (command.type === 'set_model') { this.thinkingLevel = undefined; this.fastMode = undefined; }
     try {
-      const result = await this.client.command(command);
+      const result = await (SETUP_COMMANDS.has(command.type) ? this.setupCommand(command) : this.client.command(command));
       if (command.type === 'get_state' && result?.model) this.model = result.model;
       else if (command.type === 'set_model') {
         this.model = result?.provider ? result : { provider: command.provider, id: command.modelId };
@@ -956,19 +1014,19 @@ export class RubatoRpcConnection {
     let picked = Array.isArray(options) ? options : [];
     if (picked.some((option) => option?.id === ROUTE_EFFORT_OPTION)) {
       if (typeof model !== 'string') {
-        const state = await this.client.command({ type: 'get_state' });
+        const state = await this.setupCommand({ type: 'get_state' });
         model = state?.model?.provider && state?.model?.id ? `${state.model.provider}/${state.model.id}` : undefined;
       }
       picked = piSelectionOptions(model, picked);
     }
     const { thinking, tier } = applySelectionOptions(picked);
     if (thinking !== undefined && thinking !== this.thinkingLevel) {
-      await this.client.command({ type: 'set_thinking_level', level: thinking });
+      await this.setupCommand({ type: 'set_thinking_level', level: thinking });
       this.thinkingLevel = thinking;
     }
     if (tier === undefined) return {};
     let engine;
-    try { engine = await this.client.command({ type: 'get_service_tier' }); } catch { /* an engine without it */ }
+    try { engine = await this.setupCommand({ type: 'get_service_tier' }); } catch { /* an engine without it */ }
     for (const message of serviceTierPrompts(engine, tier, this.fastMode)) {
       await this.client.command({ type: 'prompt', message });
     }
@@ -976,6 +1034,13 @@ export class RubatoRpcConnection {
     return {};
   }
   async request(record) {
+    try { return await this.dispatch(record); }
+    catch (error) {
+      this.log(`request ${record?.type} failed`, error);
+      throw error;
+    }
+  }
+  async dispatch(record) {
     await this.engineReady(record?.type);
     switch (record?.type) {
       case 'new_session':

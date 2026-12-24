@@ -438,13 +438,14 @@ export const CATALOGUE_REFRESH_MS = 60_000;
 
 export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyIdleMs,
   workerFactory = (metadata) => new RpcWorker(metadata), pollMs = 2000, onError = () => {}, sessionIndexPath, threadRequestsPath, sessionLink, log = () => {},
+  SessionManager, readCatalogue, catalogueTimeoutMs = 60_000,
   inputsOf = (cwd) => catalogueInputs(sessionsDir, cwd), now = Date.now,
   onStopCompanionServices = async () => [], onBeforeCatalogueProbe = async () => {} } = {}) {
   if (idleMs !== null && (!Number.isFinite(idleMs) || idleMs < 0)) throw new TypeError('Invalid idleMs');
   const resolvedAgyIdleMs = agyIdleMs !== undefined ? agyIdleMs : (idleMs === null ? null : resolveAgyIdleTimeoutMs());
   if (resolvedAgyIdleMs !== null && (!Number.isFinite(resolvedAgyIdleMs) || resolvedAgyIdleMs < 0)) throw new TypeError('Invalid agyIdleMs');
   // `sessionIndexPath` keeps parsed session metadata across engine restarts (session-files.mjs).
-  const files = new SessionFiles(sessionsDir, { indexPath: sessionIndexPath, onError });
+  const files = new SessionFiles(sessionsDir, { SessionManager, indexPath: sessionIndexPath, onError });
   const directory = replicatedState({ revision: 0, threadRequestsRevision: 0, sessions: [] });
   // What the app should do with a conversation's thread (thread-requests.mjs); kept across restarts
   // in `threadRequestsPath` so a closed app still applies them when it next runs.
@@ -492,7 +493,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
     publish(); return directory.value;
   })()
     .finally(() => { refreshing = undefined; });
-  // Building a list boots a whole session (seconds, up to 36 s logged while the engine was busy), so
+  // Even registration alone can be expensive for a large workspace, so
   // the last list per folder is kept: answered at once while its input files are unchanged and
   // rebuilt behind the answer once a minute old; a sign-in or settings change waits for a new one.
   const catalogues = new Map();
@@ -509,31 +510,59 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
     await onBeforeCatalogueProbe(cwd);
     return probe(cwd, await stampOf(cwd));
   };
+  // Standalone RPC workers lack a hosted SDK. Only that compatibility path
+  // needs a temporary conversation to discover what its CLI registered.
+  const workerCatalogue = async (cwd, signal) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'rubato-pi-catalogue-'));
+    let worker, cleanup;
+    // Abort can leave start/request pending forever. Both exits own the same
+    // cleanup, and Windows needs all worker handles closed before removal.
+    const dispose = () => cleanup ??= (async () => {
+      try { await worker?.stop(); }
+      finally { await rm(root, { force: true, recursive: true }); }
+    })();
+    const abort = () => { void dispose().catch(onError); };
+    try {
+      const metadata = await new SessionFiles(root).create({ cwd });
+      signal.throwIfAborted();
+      worker = workerFactory(metadata);
+      signal.addEventListener('abort', abort, { once: true });
+      const state = await worker.start();
+      const [models, commands] = await Promise.all([
+        worker.request({ type: 'get_available_models' }), worker.request({ type: 'get_commands' }),
+      ]);
+      return { models: models.models ?? [], commands: commands.commands ?? [], model: state.model ?? null,
+        settings: worker.runtime?.session?.settingsManager, thinkingLevel: state.thinkingLevel };
+    } finally {
+      signal.removeEventListener('abort', abort);
+      await dispose();
+    }
+  };
   const probe = (cwd, stamp) => {
     const key = `${cwd}\0${stamp}`;
     const existing = probes.get(key);
     if (existing) return existing;
-    const operation = (async () => {
-      const began = performance.now();
-      const root = await mkdtemp(path.join(tmpdir(), 'rubato-pi-catalogue-'));
-      let worker;
-      try {
-        const metadata = await new SessionFiles(root).create({ cwd });
-        worker = workerFactory(metadata);
-        const state = await worker.start();
-        const [models, commands] = await Promise.all([
-          worker.request({ type: 'get_available_models' }), worker.request({ type: 'get_commands' }),
-        ]);
-        const value = { models: withStartThinkingLevels(models.models ?? [], worker.runtime?.session?.settingsManager, state.thinkingLevel),
-          commands: commands.commands ?? [], model: state.model ?? null };
-        catalogues.set(cwd, { stamp, at: now(), value });
-        return value;
-      } finally {
-        await worker?.stop(); await rm(root, { force: true, recursive: true });
-        const ms = performance.now() - began;
-        if (ms >= SLOW_OPEN_MS) log(`catalogue ${cwd} in ${Math.round(ms)}ms`);
-      }
-    })().finally(() => probes.delete(key));
+    const began = performance.now();
+    const controller = new AbortController();
+    const deadline = Promise.withResolvers();
+    const timer = setTimeout(() => {
+      const error = new Error(`Catalogue registration timed out after ${catalogueTimeoutMs}ms`);
+      deadline.reject(error);
+      controller.abort(error);
+    }, catalogueTimeoutMs);
+    // Only the race winner may publish: a late, expired probe must never
+    // overwrite the result of the retry that replaced it.
+    const read = Promise.resolve().then(() => (readCatalogue ?? workerCatalogue)(cwd, controller.signal));
+    const operation = Promise.race([read, deadline.promise]).then(({ models, commands, model, settings, thinkingLevel }) => {
+      const value = { models: withStartThinkingLevels(models, settings, thinkingLevel), commands, model };
+      catalogues.set(cwd, { stamp, at: now(), value });
+      return value;
+    }).finally(() => {
+      clearTimeout(timer);
+      probes.delete(key);
+      const ms = performance.now() - began;
+      if (ms >= SLOW_OPEN_MS) log(`catalogue ${cwd} in ${Math.round(ms)}ms`);
+    });
     probes.set(key, operation);
     return operation;
   };

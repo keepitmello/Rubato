@@ -1,5 +1,5 @@
-import { parseAgySettings, primaryAgyProfileArgs } from "@rubato/model-core"
-import { accessSync, constants, readFileSync } from "node:fs"
+import { findLocalAgySync, parseAgySettings, primaryAgyProfileArgs } from "@rubato/model-core"
+import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 
@@ -41,46 +41,7 @@ export function resolveAgyUserHome(
  * Locate the official `agy` binary on PATH or under `~/.local/bin` (Windows: `agy.exe`).
  * Returns an absolute path, or undefined when `agy` is not installed.
  */
-export function findLocalAgySync(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined {
-  const override = env.RUBATO_AGY_BINARY?.trim()
-  if (override) {
-    const isAbs = platform === "win32" ? path.win32.isAbsolute(override) : path.posix.isAbsolute(override)
-    if (isAbs) {
-      try {
-        accessSync(override, platform === "win32" ? constants.F_OK : constants.X_OK)
-        return override
-      } catch {
-        return undefined
-      }
-    }
-    return undefined
-  }
-
-  const windows = platform === "win32"
-  const pathValue = windows
-    ? Object.entries(env).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
-    : env.PATH
-  const isAbs = windows ? path.win32.isAbsolute : path.posix.isAbsolute
-  const directories = (pathValue ?? "").split(windows ? ";" : ":").filter((entry) => isAbs(entry))
-  const home = env.HOME || (windows ? env.USERPROFILE : undefined)
-  if (home) directories.push(path.join(home, ".local", "bin"))
-
-  const binaryName = windows ? "agy.exe" : "agy"
-  const mode = windows ? constants.F_OK : constants.X_OK
-  for (const directory of directories) {
-    const candidate = path.join(directory, binaryName)
-    try {
-      accessSync(candidate, mode)
-      return candidate
-    } catch {
-      // try next directory
-    }
-  }
-  return undefined
-}
+export { findLocalAgySync }
 
 /** Returns `agy/*` Agent models only when the official `agy` binary is installed locally. */
 export function availableAgyAgentModels(

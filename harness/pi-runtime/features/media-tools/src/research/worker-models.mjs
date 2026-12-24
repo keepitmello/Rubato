@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { parseAgySettings, primaryAgyProfileArgs } from "../model-core/agy-accounts.mjs";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { findLocalAgySync, parseAgySettings, primaryAgyProfileArgs } from "../model-core/agy-accounts.mjs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,41 +122,7 @@ export function resolveUserHome(env = process.env, platform = process.platform) 
 	return env.HOME || (platform === "win32" ? env.USERPROFILE : undefined) || homedir();
 }
 
-export function findLocalAgySync(env = process.env, platform = process.platform) {
-	const override = env.RUBATO_AGY_BINARY?.trim();
-	if (override) {
-		const isAbs = platform === "win32" ? path.win32.isAbsolute(override) : path.posix.isAbsolute(override);
-		if (!isAbs) return undefined;
-		try {
-			accessSync(override, platform === "win32" ? constants.F_OK : constants.X_OK);
-			return override;
-		} catch {
-			return undefined;
-		}
-	}
-
-	const windows = platform === "win32";
-	const pathValue = windows
-		? Object.entries(env).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
-		: env.PATH;
-	const isAbs = windows ? path.win32.isAbsolute : path.posix.isAbsolute;
-	const directories = String(pathValue ?? "").split(windows ? ";" : ":").filter((entry) => isAbs(entry));
-	const home = env.HOME || (windows ? env.USERPROFILE : undefined);
-	if (home) directories.push(path.join(home, ".local", "bin"));
-
-	const binaryName = windows ? "agy.exe" : "agy";
-	const mode = windows ? constants.F_OK : constants.X_OK;
-	for (const directory of directories) {
-		const candidate = path.join(directory, binaryName);
-		try {
-			accessSync(candidate, mode);
-			return candidate;
-		} catch {
-			// Try next directory.
-		}
-	}
-	return undefined;
-}
+export { findLocalAgySync };
 
 export function resolveMainAgyProfile(env = process.env, home = resolveUserHome(env)) {
 	const stateDir =

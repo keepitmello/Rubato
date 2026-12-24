@@ -90,6 +90,17 @@ export function mergeAvailableAgyModels(baseModels, agyModels) {
   return merged;
 }
 
+// Stock RPC dispatch resolves even on a rejected set_model. Only its response
+// proves that the person selected the fallback model intentionally.
+export function acceptNativeModelResponse(runtime, frame) {
+  if (frame?.type !== 'response' || frame.command !== 'set_model' || !frame.success) return;
+  runtime[AGY_RESTORE_ERROR] = undefined;
+  if (runtime[AGY_ROUTE]) {
+    runtime[AGY_ROUTE].close();
+    runtime[AGY_ROUTE] = undefined;
+  }
+}
+
 /**
  * Wires ordinary mid-thread AGY model switching, `get_available_models` AGY catalog enrichment,
  * and clean route teardown on switch-back to standard Pi models (Claude/Codex/etc.).
@@ -152,15 +163,6 @@ export function createOrdinaryAgyDispatcher({
             });
           }
         }
-        const result = await bound.dispatch(command);
-        if (runtime.session.model?.provider === command.provider && runtime.session.model?.id === command.modelId) {
-          runtime[AGY_RESTORE_ERROR] = undefined;
-        }
-        if (runtime[AGY_ROUTE] && !parseOrdinaryAgyModel(runtime.session.model?.provider, runtime.session.model?.id)) {
-          runtime[AGY_ROUTE].close();
-          runtime[AGY_ROUTE] = undefined;
-        }
-        return result;
       }
     }
     return bound.dispatch(command);
@@ -264,6 +266,21 @@ export function workerEnv(metadata, creation, base = process.env) {
   return metadata?.companion
     ? { ...companionEnv(metadata.companionId, inherited), RUBATO_PI_ROLE: COMPANION_ROLE }
     : clearCompanionEnv(inherited);
+}
+
+/** Mirror Pi RPC get_commands and get_available_models at registration time.
+ * No RPC controller: binding it emits session_start (MCP, notes, terminal, ...).
+ * The canonical CLI factory still resolves providers, user extensions, prompts,
+ * skills, settings and the default model exactly as for a new conversation. */
+export async function registeredCatalogue(session, env) {
+  const commands = [];
+  const add = (source, name, { description, sourceInfo }) => commands.push({ name, description, source, sourceInfo });
+  for (const command of session.extensionRunner.getRegisteredCommands()) add('extension', command.invocationName, command);
+  for (const prompt of session.promptTemplates) add('prompt', prompt.name, prompt);
+  for (const skill of session.resourceLoader.getSkills().skills) add('skill', `skill:${skill.name}`, skill);
+  const accounts = await listConfiguredAgyModels(env).catch(() => []);
+  return { commands, models: mergeAvailableAgyModels(session.modelRuntime.getAvailableSnapshot(), accounts),
+    model: session.model ?? null, settings: session.settingsManager, thinkingLevel: session.thinkingLevel };
 }
 
 export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
@@ -419,6 +436,30 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     try { if (realpathSync(file) === worker.metadata.file) return manager; } catch {}
   };
   const hosted = {
+    SessionManager,
+    async catalogue(folder, signal) {
+      const cwd = await realpath(folder);
+      const api = await hosted.loadTerminalApi();
+      const scope = api.createUiScope({ process: { cwd: () => cwd }, env: { ...workerEnv({ cwd }), RUBATO_SPEED_INDEX: '0' } });
+      return scope.run(async () => {
+        let runtime;
+        try {
+          signal.throwIfAborted();
+          runtime = await hosted.createRuntime({ cwd }, SessionManager.inMemory(cwd));
+          signal.throwIfAborted();
+          return await registeredCatalogue(runtime.session, scope.env);
+        } finally {
+          // Registration itself starts pollers. Run shutdown even without session_start.
+          try {
+            await announceUnloadOnDispose(runtime)?.dispose();
+          } finally {
+            runtime?.services?.modelRuntime?.speedIndexStore?.stop?.();
+            scope.close();
+            await api.releaseHttp?.();
+          }
+        }
+      });
+    },
     bindHost(host) { sessionHost = host; },
     sessionLink,
     runRpcMode,
@@ -443,11 +484,11 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
         createExtensionFactories: ctx => createRubatoExtensionFactories({ ...ctx, env: context.uiProcess.env, hosted: true,
           sessionLink: sessionLink.api }).extensionFactories };
     },
-    async createRuntime(metadata) {
-      runMigrations(metadata.cwd);
+    async createRuntime(metadata, inMemory) {
+      if (!inMemory) runMigrations(metadata.cwd);
       const parsed = parseArgs(buildStockPiArgs(['--mode', 'rpc']));
-      const sessionManager = SessionManager.open(metadata.file, path.dirname(metadata.file));
-      if (sessionManager.getSessionId() !== metadata.id) throw new Error('Persisted session identity changed before open');
+      const sessionManager = inMemory ?? SessionManager.open(metadata.file, path.dirname(metadata.file));
+      if (!inMemory && sessionManager.getSessionId() !== metadata.id) throw new Error('Persisted session identity changed before open');
       assertSessionCwdExists(sessionManager, metadata.cwd);
       const branch = sessionManager.getBranch();
       const saved = { model: branch.findLast(entry => entry.type === 'model_change'),
@@ -457,7 +498,8 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
       const api = await hosted.loadTerminalApi();
       const createRuntime = createCliRuntimeFactory({ cwd, agentDir, parsed, appMode: 'rpc',
         startupSettingsManager: SettingsManager.create(cwd, agentDir),
-        options: { createExtensionFactories: api.createExtensionFactories },
+        options: { createExtensionFactories: !inMemory ? api.createExtensionFactories : (ctx) =>
+          api.createExtensionFactories(ctx).filter(({ name }) => !['mcp', 'terminal', 'codemode'].includes(name)) },
       });
       const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir, sessionManager });
       const errors = runtime.diagnostics.filter(item => item.type === 'error');
@@ -545,6 +587,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           const wrappedTransport = {
             ...transport,
             output: (frame) => {
+              if (!metadata.companion && !scheduled) acceptNativeModelResponse(runtime, frame);
               if (metadata.companion && frame?.type === 'response' && frame.command === 'get_state' && frame.success && (runtime[AGY_RESTORE_ERROR] || companionSelection)) {
                 return transport.output({ ...frame, data: { ...frame.data, companionSelection, companionModelError: runtime[AGY_RESTORE_ERROR] } });
               }

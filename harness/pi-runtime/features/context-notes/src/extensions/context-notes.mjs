@@ -30,7 +30,7 @@ const swept = new Set();
 function sweepStaleDatabases(agentDir) {
   if (typeof agentDir !== "string" || !agentDir || swept.has(agentDir)) return;
   swept.add(agentDir);
-  try { removeStaleDatabases(agentDir); } catch { /* 다음 시작 때 다시 정리한다 */ }
+  void removeStaleDatabases(agentDir).catch(() => { /* 다음 시작 때 다시 정리한다 */ });
 }
 
 async function loadTypebox() {
@@ -53,7 +53,6 @@ function sessionEntries(ctx) {
 
 export async function installContextNotes(pi, options = {}) {
   if (installed.has(pi)) return installed.get(pi);
-  sweepStaleDatabases(options.agentDir);
   const liveSwitch = options.enabled == null;
   const liveEnv = options.env ?? process.env;
   const propagateEnv = options.propagateEnv ?? true;
@@ -138,6 +137,7 @@ export async function installContextNotes(pi, options = {}) {
     else api.close();
   };
   pi.on("session_start", async (_event, ctx) => {
+    sweepStaleDatabases(options.agentDir);
     try { applyResolvedMode(ctx, { persistIfMissing: true }); }
     catch (error) { report(error, ctx, true); throw error; }
   });

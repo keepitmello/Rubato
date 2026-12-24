@@ -33,12 +33,12 @@ test('an error goes out once a day with the version, the OS, a kept install id a
   const installId = (await readFile(path.join(home, '.rubato', 'reports', 'install-id'), 'utf8')).trim();
   const { logs, ...rest } = posted[0].body;
   assert.deepEqual(rest, { installId, appVersion: '0.1.33', platform: 'win32', arch: process.arch, kind: 'error', source: 'rubato', message: 'catalogue: EPERM' });
-  assert.match(logs, /===== engine: ~\/engine\.log\n/);
+  assert.match(logs, /===== engine: ~[\\/]engine\.log\n/);
   assert.match(logs, /auth with sk-ant-api0…\[redacted\]\n/);
   assert.doesNotMatch(logs, /efghijklmnop/);
   assert.match(logs, /path ~\\AppData\\Local\\Rubato\\rt\\x/);
   assert.doesNotMatch(logs, /uri4r/);
-  assert.match(logs, /===== server: ~\/none\.log\n\(missing\)/);
+  assert.match(logs, /===== server: ~[\\/]none\.log\n\(missing\)/);
   assert.ok(posted.every((item) => item.body.installId === installId && typeof item.body.logs === 'string'));
 });
 
@@ -47,8 +47,8 @@ test('an error still sends cleanly when all log files are missing', async (t) =>
   assert.deepEqual(await service.error({ source: 'rubato', message: 'boot failed' }), { sent: true, reportId: 'R1AAAAAA' });
   assert.equal(posted.length, 1);
   assert.equal(posted[0].body.kind, 'error');
-  assert.match(posted[0].body.logs, /===== engine: ~\/engine\.log\n\(missing\)/);
-  assert.match(posted[0].body.logs, /===== server: ~\/none\.log\n\(missing\)/);
+  assert.match(posted[0].body.logs, /===== engine: ~[\\/]engine\.log\n\(missing\)/);
+  assert.match(posted[0].body.logs, /===== server: ~[\\/]none\.log\n\(missing\)/);
 });
 
 test('manual Send logs bypasses the 24-hour error dedupe', async (t) => {
@@ -176,4 +176,31 @@ test('the route answers error and logs, and refuses anything else', async (t) =>
   const missing = await call('error', {});
   assert.equal(missing.status, 400);
   assert.equal((await call('delete', {})).status, 404);
+});
+
+test('default reports retain recent provider and desktop diagnostics without trace payloads or secrets', async t => {
+  const { home } = await setup(t);
+  const dir = path.join(home, 'logs');
+  await mkdir(dir);
+  const bridge = path.join(home, '.rubato-pi', 'logs');
+  await mkdir(bridge, { recursive: true });
+  await writeFile(path.join(bridge, 't3-bridge.log'), 'rpc request set_model failed: Model not found');
+  await writeFile(path.join(dir, 'pi-server.log'), 'C:\\Users\\someone\\engine\n'.repeat(15000));
+  const failure = JSON.stringify({ name: 'PiAdapter.startTurn', durationMs: 59,
+    exit: { _tag: 'Failure', cause: 'read EPIPE C:\\Users\\someone\\path sk-ant-api03-abcdefghijklmnop' },
+    attributes: { prompt: 'private-text' }, events: [{ name: 'ignored-private-event' }] });
+  await writeFile(path.join(dir, 'server.trace.ndjson'), `${failure}\n${'{"name":"poll"}\n'.repeat(6000)}{`);
+  await writeFile(path.join(dir, 'desktop.trace.ndjson'), JSON.stringify({ name: 'RubatoEngineLifecycle.start',
+    events: [{ name: 'child closed', attributes: { 'effect.logLevel': 'Warning', token: 'private-token' } }] }));
+  let body;
+  const service = createReportsService({ home, agentDir: home, env: { RUBATO_T3_STATE_DIR: home },
+    fetch: async (_, init) => { body = init.body; return Response.json({ reportId: 'RTRACE78' }); } });
+  await service.logs({});
+  const { logs } = JSON.parse(body);
+  assert.match(logs, /PiAdapter.startTurn 59ms Failure read EPIPE/);
+  assert.match(logs, /RubatoEngineLifecycle.start child closed/);
+  assert.match(logs, /set_model failed/);
+  assert.doesNotMatch(logs, /someone|efghijklmnop|private-|poll/);
+  assert.ok(Buffer.byteLength(logs) <= MAX_LOGS_BYTES);
+  assert.ok(Buffer.byteLength(body) <= MAX_REPORT_BODY_BYTES);
 });

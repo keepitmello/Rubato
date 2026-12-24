@@ -1,6 +1,6 @@
 // Error reports, the server half of the app's /rubato/reports route (RubatoServiceRoute.ts). When the
 // provider status banner shows an error, the app reports it by itself: the app version, the OS, the
-// error text, and redacted tails of the engine log and the T3 server log, once a day per error.
+// error text, and redacted engine, bridge, server and desktop diagnostics, once a day per error.
 // "Send logs" on the banner sends the same redacted tails on demand, bypassing the once-a-day rule.
 // Both go to the Rubato relay (harness/push-relay, POST /v1/reports), which keeps them in its D1
 // table for 90 days; the answer's report id is what the person can read out.
@@ -28,7 +28,7 @@ export const REPORTS_RELAY = 'https://rubato-push-relay.keepitmello.workers.dev'
 export const RESEND_AFTER_MS = 24 * 60 * 60 * 1000;
 /** How much of each log's end a report carries; the relay keeps 256 KB of logs in a 320 KB body. */
 export const ENGINE_LOG_TAIL = 160 * 1024;
-export const SERVER_LOG_TAIL = 64 * 1024;
+export const SERVER_LOG_TAIL = 16 * 1024;
 export const MAX_LOGS_BYTES = 256 * 1024;
 export const MAX_REPORT_BODY_BYTES = 320 * 1024;
 const SEND_TIMEOUT_MS = 15_000;
@@ -137,6 +137,28 @@ export function tail(file, bytes) {
   } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
+// Trace attributes, links and event payloads can include user content. Keep
+// lifecycle timing and failure reasons only; skip torn lines and polling noise.
+function traceTail(file, bytes) {
+  const text = tail(file, 512 * 1024);
+  if (text === null) return null;
+  const entries = [];
+  for (const line of text.split('\n')) {
+    let span;
+    try { span = JSON.parse(line); } catch { continue; }
+    if (typeof span?.name !== 'string') continue;
+    const failure = span.exit?._tag === 'Failure' || span.status?.code === 2;
+    const warnings = Array.isArray(span.events) ? span.events.filter(event =>
+      /^(warn(ing)?|error|fatal)$/i.test(event?.attributes?.['effect.logLevel'])).map(event => event.name) : [];
+    if (!failure && !warnings.length && !/rubato|provider|engine|catalogue|startturn|backend.*(start|stop|exit|crash)/i.test(span.name)) continue;
+    const cause = span.exit?.cause ?? span.status?.message;
+    entries.push([span.endTimeUnixNano, span.name, span.durationMs != null ? `${span.durationMs}ms` : null,
+      span.exit?._tag ?? span.status?.code, typeof cause === 'string' ? cause : null, ...warnings]
+      .filter(value => typeof value === 'string' || typeof value === 'number').join(' '));
+  }
+  return trimFront(entries.join('\n'), bytes);
+}
+
 function appVersion(env) {
   const bundleDir = findBundleDir({ env });
   if (bundleDir) { try { return readBundleManifest(bundleDir).version; } catch { /* no manifest */ } }
@@ -152,9 +174,13 @@ export function createReportsService(options = {}) {
   const now = options.now ?? Date.now;
   const version = options.version ?? appVersion(env);
   const agentDir = options.agentDir ?? resolveSpeedIndexAgentDir(env, home) ?? path.join(home, '.rubato-pi', 'agent');
+  const logDir = path.join(t3StateDirOf({ ...env, HOME: home }).state, 'logs');
   const logs = options.logs ?? [
     { name: 'engine', file: path.join(agentDir, 'logs', 'pi-server.log'), bytes: ENGINE_LOG_TAIL },
-    { name: 'server', file: path.join(t3StateDirOf({ ...env, HOME: home }).state, 'logs', 'server-child.log'), bytes: SERVER_LOG_TAIL },
+    { name: 'server', file: path.join(logDir, 'server-child.log'), bytes: SERVER_LOG_TAIL },
+    { name: 'bridge', file: path.join(home, '.rubato-pi', 'logs', 't3-bridge.log'), bytes: 16 * 1024 },
+    { name: 'server trace', file: path.join(logDir, 'server.trace.ndjson'), bytes: 40 * 1024, trace: true },
+    { name: 'desktop trace', file: path.join(logDir, 'desktop.trace.ndjson'), bytes: 16 * 1024, trace: true },
   ];
 
   const sentFile = path.join(dir, 'sent.json');
@@ -176,8 +202,8 @@ export function createReportsService(options = {}) {
 
   function collectLogs() {
     if (!logs.length) return null;
-    const parts = logs.map(({ name, file, bytes }) => {
-      const content = tail(file, bytes);
+    const parts = logs.map(({ name, file, bytes, trace }) => {
+      const content = trace ? traceTail(file, bytes) : tail(file, bytes);
       return {
         header: `===== ${name}: ${redact(file, { home })}\n`,
         body: content === null ? '(missing)' : redact(content, { home }),

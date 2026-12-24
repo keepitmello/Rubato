@@ -31,6 +31,7 @@ import {
 } from '../src/companion-agy.mjs';
 import {
   AGY_RESTORE_ERROR,
+  acceptNativeModelResponse,
   createOrdinaryAgyDispatcher,
   mergeAvailableAgyModels,
   normalizeCompanionAgySelection,
@@ -1453,7 +1454,9 @@ test('H1/M3/L5: companion agy/* normalization, failed AGY restore refuses silent
         dispatched.push(cmd.type);
         if (cmd.type === 'set_model') {
           runtime.session.model = { provider: cmd.provider, id: cmd.modelId };
-          outputs.push({ id: cmd.id, type: 'response', command: 'set_model', success: true, data: runtime.session.model });
+          const frame = { id: cmd.id, type: 'response', command: 'set_model', success: cmd.id !== 'rejected', data: runtime.session.model };
+          acceptNativeModelResponse(runtime, frame);
+          outputs.push(frame);
         } else if (cmd.type === 'prompt') {
           outputs.push({ id: cmd.id, type: 'response', command: 'prompt', success: true });
         }
@@ -1467,6 +1470,12 @@ test('H1/M3/L5: companion agy/* normalization, failed AGY restore refuses silent
   assert.equal(outputs[0].success, false);
   assert.match(outputs[0].error, /agy\/deleted\/gemini-4-neon/);
 
+  // A failed selection of the same model as Pi's fallback cannot unlock it.
+  await dispatch({ id: 'rejected', type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
+  await dispatch({ id: 'blocked', type: 'prompt', message: 'still blocked' });
+  assert.deepEqual(dispatched, ['set_model']);
+  assert.equal(outputs.at(-1).success, false);
+  dispatched.length = 0;
   // Switching to an available model clears the restore error and unblocks prompts
   await dispatch({ id: 'm1', type: 'set_model', provider: 'anthropic', modelId: 'claude-opus-5-5' });
   assert.equal(runtime[AGY_RESTORE_ERROR], undefined);

@@ -6,8 +6,11 @@ import { Directory, Management, Control } from './contracts.mjs';
 
 /** One presentation attachment; disconnect never stops the runtime. */
 export class SessionClient {
-  constructor({ socketPath, serverId, timeoutMs = 30000, sessionTimeoutMs = 0, onError = () => {} }) {
-    this.timeoutMs = timeoutMs;
+  constructor({ socketPath, serverId, timeoutMs, sessionTimeoutMs = 0, onError = () => {} }) {
+    this.timeoutMs = timeoutMs ?? 30_000;
+    // Cold Windows engine imports can outlast routine directory calls. Allow
+    // the server's 60s catalogue deadline to report its own failure first.
+    this.startupTimeoutMs = timeoutMs ?? 90_000;
     // Session control waits on the agent. A 30s AbortSignal cancelled in-flight
     // prompt/snapshot, dropped the attachment, and T3 showed both
     // "The operation was aborted due to timeout" and "No session is attached"
@@ -32,7 +35,7 @@ export class SessionClient {
     const signal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
     return this.client.request(target, { serviceId: service.id, member, args: JSON.parse(JSON.stringify(args)) }, signal);
   }
-  list() { return this.call(Directory, 'list', []); }
+  list() { return this.call(Directory, 'list', [], false, this.startupTimeoutMs); }
   /** `{ since }` (epoch ms) asks for only the messages written from then on (session-files.mjs transcript). */
   transcript(id, options) { return this.call(Directory, 'transcript', options ? [id, options] : [id]); }
   /** Only thread-visible fields cross the engine boundary. Pages arrive newest first. */
@@ -49,8 +52,8 @@ export class SessionClient {
     } while (cursor);
     return { sessionId: id, ...(Number.isFinite(since) ? { since } : { model: model ?? null }), messages: pages.reverse().flat() };
   }
-  catalogue(cwd) { return this.call(Directory, 'catalogue', [cwd]); }
-  create(options) { return this.call(Management, 'create', [options]); }
+  catalogue(cwd) { return this.call(Directory, 'catalogue', [cwd], false, this.startupTimeoutMs); }
+  create(options) { return this.call(Management, 'create', [options], false, this.startupTimeoutMs); }
   externalLeadTool(cwd, method, args, timeoutMs = 135000, origin = null, threadId = null) {
     return this.call(Management, 'externalLeadTool', [cwd, method, args, origin, ...(threadId ? [threadId] : [])], false, timeoutMs);
   }

@@ -172,10 +172,11 @@ export class SessionFiles {
   #rootFiles = new Set();
   #recordsByFile = new Map();
   #lastRecords;
-  constructor(root, { indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 600000, onError = () => {} } = {}) {
+  constructor(root, { SessionManager, indexPath, saveIntervalMs = 30000, fullScanIntervalMs = 600000, onError = () => {} } = {}) {
     if (!path.isAbsolute(root)) throw new TypeError('sessionsDir must be absolute');
     if (indexPath !== undefined && !path.isAbsolute(indexPath)) throw new TypeError('indexPath must be absolute');
     this.root = path.resolve(root);
+    this.SessionManager = SessionManager;
     this.#fullScanIntervalMs = fullScanIntervalMs;
     this.#index = indexPath ? { path: indexPath, saveIntervalMs, onError } : undefined;
   }
@@ -519,7 +520,7 @@ export class SessionFiles {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     // Inventory-only servers do not need the agent/TUI/provider module graph.
     // Keep the public Pi writer API, and load it only for an actual write.
-    const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+    const SessionManager = this.SessionManager ?? (await import('@earendil-works/pi-coding-agent')).SessionManager;
     const manager = SessionManager.create(cwd, this.root);
     const file = manager.getSessionFile();
     // Pi deliberately delays initial writes until the first assistant message.

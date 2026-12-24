@@ -46,6 +46,10 @@ test('an ordinary thread keeps its Antigravity model and effort across an engine
     const { sessionId } = await client.create({ cwd: root, title: 'Ordinary AGY' });
     await client.attach(sessionId);
     const modelId = `${instanceId}/${HYDROGEN}`;
+    const catalogue = await client.catalogue(root);
+    const row = catalogue.models.find(model => model.provider === 'agy' && model.id.startsWith(`${instanceId}/`));
+    assert.equal(row?.agyAccount.instanceId, instanceId);
+    assert.equal(typeof row.startThinkingLevel, 'string');
     const chosen = await client.command({ type: 'set_model', provider: 'agy', modelId });
     assert.equal(chosen.provider, 'agy');
     await client.command({ type: 'set_thinking_level', level: 'high' });

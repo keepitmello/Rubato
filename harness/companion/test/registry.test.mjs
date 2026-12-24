@@ -284,3 +284,12 @@ test('first call opt-in starts one shared service; changes and sibling opt-outs 
   assert.deepEqual(changes, [['add', CALL_SERVICE.name], ['remove', CALL_SERVICE.name]]);
   assert.deepEqual(active, initial);
 });
+
+test('a resident reconciliation uses one consistent registry snapshot for all scoped environments', t => {
+  const { env, profile } = box(t);
+  const profiles = listCompanions(env);
+  writeFileSync(env.RUBATO_COMPANIONS_FILE, '{');
+  const specs = residentServices(env, profiles);
+  assert.ok(specs.some(spec => spec.options?.env?.RUBATO_COMPANION_ID === profile.id));
+  assert.throws(() => residentServices(env), SyntaxError, 'the next pass reads the registry again');
+});

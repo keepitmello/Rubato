@@ -111,10 +111,27 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
   const hosted = await loadHostedRuntime({ runtimeRoot, agentDir });
   engine = await serveProfile({ agentDir, runtimeRoot, socketPath, idleMs: 120000 });
   client = await new SessionClient({ socketPath, serverId: engine.serverId, timeoutMs: 60000 }).connect();
+  const marker = path.join(home, 'mcp-started');
+  await mkdir(path.join(home, '.rubato'), { recursive: true });
+  const mcp = path.join(home, '.rubato', 'mcp.json');
+  await writeFile(mcp, JSON.stringify({ mcpServers: { probe: { command: process.execPath,
+    args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'spawned')`] } } }));
+  await mkdir(path.join(agentDir, 'prompts'), { recursive: true });
+  await writeFile(path.join(agentDir, 'prompts', 'fixture.md'), 'A prompt template');
+  const catalogue = await client.catalogue(cwd);
+  assert.equal(catalogue.model.id, settings.defaultModel);
+  assert.ok(catalogue.models.some(model => model.provider === 'fixture' && model.id === settings.defaultModel));
+  assert.ok(catalogue.commands.some(command => command.source === 'prompt' && command.name === 'fixture'));
+  assert.deepEqual(await client.list(), []);
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  await rm(mcp);
   const sender = await client.create({ cwd, title: 'Sender bench' });
   const target = await client.create({ cwd, title: 'Target bench' });
   await client.attach(target.sessionId);
   const session = engine.host.getSessionWorker(target.sessionId).runtime.session;
+  assert.deepEqual(catalogue.commands, (await client.command({ type: 'get_commands' })).commands);
+  assert.deepEqual(catalogue.models.map(m => [m.provider, m.id]),
+    (await client.command({ type: 'get_available_models' })).models.map(m => [m.provider, m.id]));
   const tools = session.getAllTools().filter((tool) => tool.name.startsWith('session_'));
   assert.deepEqual(tools.map((tool) => tool.name), ['session_list', 'session_read', 'session_search', 'session_wait', 'session_send', 'session_create', 'session_fork', 'session_cache_warming']);
   const directSessionTools = new Set(['session_list', 'session_search']);

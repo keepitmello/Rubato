@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -309,7 +310,7 @@ export function createBridge() {
   assert.strictEqual(calls[0]?.operation, "generateThreadTitle");
 }).pipe(Effect.scoped, Effect.provide(layer)));
 
-it.live("recovers from a transient startup catalogue failure via background backoff retry", () => Effect.gen(function* () {
+it.effect("recovers even when the engine fails all six startup attempts", () => Effect.gen(function* () {
   const folder = mkdtempSync(join(tmpdir(), "rubato-driver-recover-"));
   const bridgeModule = join(folder, "bridge.mjs");
   writeFileSync(bridgeModule, `
@@ -320,7 +321,7 @@ export function createBridge() {
     claimed: new Set(), pendingPrompts: new Map(), skillNames: new Set(), resumedSessions: new Set(),
     async catalogue() {
       attempts += 1;
-      if (attempts === 1) throw new Error("The Rubato app's engine did not come up");
+      if (attempts <= 6) throw new Error("The Rubato app's engine did not come up");
       return { models: [model], model, slashCommands: [], skills: [] };
     },
     async close() {},
@@ -334,13 +335,10 @@ export function createBridge() {
     environment: [],
     config: { bridgeModule, descriptorPath: join(folder, "descriptor.json"), catalogueCwd: folder },
   });
-  // Poll snapshot up to 4s until background retry (first backoff = 1s) brings status to ready.
-  let snapshot = yield* instance.snapshot.getSnapshot;
-  const deadline = Date.now() + 4_000;
-  while (snapshot.status !== "ready" && Date.now() < deadline) {
-    yield* Effect.sleep("100 millis");
-    snapshot = yield* instance.snapshot.getSnapshot;
-  }
+  yield* TestClock.adjust("31 seconds");
+  assert.strictEqual((yield* instance.snapshot.getSnapshot).status, "error");
+  yield* TestClock.adjust("30 seconds");
+  const snapshot = yield* instance.snapshot.getSnapshot;
   assert.strictEqual(snapshot.status, "ready");
   assert.strictEqual(snapshot.models.some((m) => m.slug === "stub/recovered-model"), true);
 }).pipe(Effect.scoped, Effect.provide(layer)));
