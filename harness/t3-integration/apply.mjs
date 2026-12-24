@@ -109,12 +109,12 @@ overlays.push('apps/web/src/components/chat/rubatoModelIcons.test.ts');
 // .electron-runtime 번들이라 그 경로로 켜면 맨 T3 가 떴다. 아이콘도 같은 이유로
 // 여기서 경로를 바꾸는 대신, 설치기가 T3 가 읽는 자리에 Rubato 것을 깔아둔다.
 const edits = {
-  // The desktop supervisor allows 60s for a backend restart. A transport failure
+  // Match the pinned DesktopBackendManager readiness budget (3 minutes). A transport failure
   // is wrapped as HTTP 500 by auth.ts, but is not an actual server response.
   'apps/web/src/environments/primary/auth.ts': [
     // auth.recovery.test.ts drives the retry loop directly.
     ['\nasync function retryTransientBootstrap<T>(', '\nexport async function retryTransientBootstrap<T>(', 'replace'],
-    ['  const startedAt = Date.now();\n  while (true) {', '  const startedAt = Date.now();\n  const timeoutMs = window.desktopBridge ? 60_000 : BOOTSTRAP_RETRY_TIMEOUT_MS;\n  while (true) {', 'replace'],
+    ['  const startedAt = Date.now();\n  while (true) {', '  const startedAt = Date.now();\n  const timeoutMs = window.desktopBridge ? 180_000 : BOOTSTRAP_RETRY_TIMEOUT_MS;\n  while (true) {', 'replace'],
     ['Date.now() - startedAt >= BOOTSTRAP_RETRY_TIMEOUT_MS', 'Date.now() - startedAt >= timeoutMs', 'replace'],
   ],
   // SSH 원격 환경. 원본은 원격에 GitHub 의 T3 릴리스를 받아 띄우는데, 그 서버에는

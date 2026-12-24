@@ -395,6 +395,9 @@ export function validateBundleArchiveManifest(manifest) {
   if (typeof manifest.sha256 !== "string" || !SHA256_HEX_RE.test(manifest.sha256)) {
     errors.push(`Manifest field "sha256" must be a 64-char hex digest`);
   }
+  if (manifest.stageSha256 !== undefined && (typeof manifest.stageSha256 !== "string" || !SHA256_HEX_RE.test(manifest.stageSha256))) {
+    errors.push(`Manifest field "stageSha256" must be a 64-char hex digest`);
+  }
   for (const numField of ["archiveBytes", "fileCount", "unpackedBytes"]) {
     if (!Number.isSafeInteger(manifest[numField]) || manifest[numField] < 0) {
       errors.push(`Manifest field "${numField}" must be a non-negative integer`);
@@ -509,11 +512,14 @@ export async function packBundleArchive(
   if (typeof zlibConstants.ZSTD_c_compressionLevel === "number") {
     zstdParams[zlibConstants.ZSTD_c_compressionLevel] = level;
   }
-  const compressor = createZstdCompress({ params: zstdParams });
-
+  // Put stable dependencies and large assets BEFORE volatile source, receipts
+  // and build metadata. A JS edit can only disturb the tail of the stream. Use
+  // one zstd frame: some Node decoders silently stop at the first frame.
+  const stable = (entry) => /(^|\/)node_modules(\/|$)/.test(entry.relPosix) || entry.size > LARGE_FILE_MANIFEST_THRESHOLD;
+  const ordered = [...entries.filter(stable), ...entries.filter((entry) => !stable(entry))];
   await pipeline(
-    Readable.from(generateTarBlocks(entries), { objectMode: false }),
-    compressor,
+    Readable.from(generateTarBlocks(ordered), { objectMode: false }),
+    createZstdCompress({ params: zstdParams }),
     digestAndCount,
     createWriteStream(resolvedArchive),
   );
@@ -533,6 +539,11 @@ export async function packBundleArchive(
     archiveBytes,
     fileCount,
     unpackedBytes,
+    // macOS acceptance can repack an already notarized .app. Code signing
+    // changes native binaries after staging; its receipt is not a Windows seal.
+    ...(merged.platform !== "darwin" && existsSync(path.join(resolvedSource, "engine/pi/rubato-pi-stage.json")) ? {
+      stageSha256: createHash("sha256").update(await readFile(path.join(resolvedSource, "engine/pi/rubato-pi-stage.json"))).digest("hex"),
+    } : {}),
     ...(Object.keys(largeFiles).length > 0 ? { largeFiles } : {}),
   };
 

@@ -4,13 +4,14 @@
 // bundling the ~150-500 MB Linux tarball inside the NSIS installer. Users who never open a WSL
 // environment pay 0 bytes; WSL users download the exact release asset once per SHA-256 and reuse
 // it from `%LOCALAPPDATA%\Rubato\wsl-runtime\`. If a local `resources/wsl-runtime.tar.gz` exists
-// (offline/embedded builds or tests), it is returned immediately without network access.
+// (offline/embedded builds or tests), verify it before use without network access.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 export const WSL_ARCHIVE_FILENAME = "wsl-runtime.tar.gz";
 export const WSL_RELEASE_OWNER = "keepitmello";
@@ -61,9 +62,14 @@ async function pruneOldCachedArchives(cacheDir: string, keepFileName: string): P
   let names: string[];
   try { names = await NodeFSP.readdir(cacheDir); } catch { return; }
   for (const name of names) {
-    if (name === keepFileName) continue;
+    // Do not remove another download's temporary file or a runtime still in use.
+    if (name === keepFileName || inflightDownloads.size > 1) continue;
     if (!/^wsl-runtime-[0-9a-f]+\.tar\.gz(?:\.tmp-.*)?$/i.test(name)) continue;
-    await NodeFSP.rm(NodePath.join(cacheDir, name), { force: true }).catch(() => {});
+    const path = NodePath.join(cacheDir, name);
+    const stat = await NodeFSP.lstat(path).catch(() => null);
+    if (stat?.isFile() && Date.now() - stat.mtimeMs > 24 * 60 * 60_000) {
+      await NodeFSP.rm(path, { force: true }).catch(() => {});
+    }
   }
 }
 
@@ -74,6 +80,7 @@ export async function ensureWslRuntimeArchive(options: EnsureWslArchiveOptions):
   }
   const bundled = NodePath.join(options.resourcesPath, WSL_ARCHIVE_FILENAME);
   if (NodeFS.existsSync(bundled)) {
+    if (await hashFileSha256(bundled) !== expected) throw new Error("Bundled WSL runtime SHA-256 mismatch");
     return { path: bundled, source: "bundled" };
   }
 
@@ -104,7 +111,7 @@ export async function ensureWslRuntimeArchive(options: EnsureWslArchiveOptions):
     const tempPath = NodePath.join(cacheDir, `${fileName}.tmp-${process.pid}-${Date.now()}`);
     log(`rubato wsl: downloading ${WSL_ARCHIVE_FILENAME} from ${url}`);
     try {
-      const response = await fetchImpl(url, { redirect: "follow" });
+      const response = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(30 * 60_000) });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} downloading ${WSL_ARCHIVE_FILENAME}`);
       }
@@ -112,20 +119,17 @@ export async function ensureWslRuntimeArchive(options: EnsureWslArchiveOptions):
         throw new Error(`Empty response body downloading ${WSL_ARCHIVE_FILENAME}`);
       }
       const hash = NodeCrypto.createHash("sha256");
-      const out = NodeFS.createWriteStream(tempPath);
       const source = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: unknown) => {
-          source.destroy();
-          out.destroy();
-          reject(err);
-        };
-        source.on("data", (chunk: Buffer) => { hash.update(chunk); });
-        source.on("error", onError);
-        out.on("error", onError);
-        out.on("finish", resolve);
-        source.pipe(out);
-      });
+      const out = NodeFS.createWriteStream(tempPath);
+      const closed = new Promise<void>((resolve) => out.once("close", resolve));
+      source.on("data", (chunk: Buffer) => { hash.update(chunk); });
+      try {
+        await pipeline(source, out);
+      } finally {
+        // On source failure, pipeline can reject before Windows releases the file.
+        out.destroy();
+        await closed;
+      }
       const digest = hash.digest("hex").toLowerCase();
       if (digest !== expected) {
         throw new Error(`WSL runtime SHA-256 mismatch (downloaded ${digest}, expected ${expected})`);

@@ -110,13 +110,13 @@ export const bundledRuntimeEdits = {
     ['import * as ElectronMenu from "../electron/ElectronMenu.ts";',
       'import { isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
       'import { attachRubatoResidency, rubatoTrayIconPath, runRubatoUpdateCheck, setRubatoUpdateCheck } from "../rubato/RubatoTray.ts";\n' +
-      'import { checkRubatoUpdatesNow } from "../updates/RubatoUpdates.ts";\n'],
+      'import { checkRubatoReleaseFromMenu } from "../updates/RubatoReleaseUpdates.ts";\n'],
     ['    window.on("close", () => {\n      runFork(flushBoundsPersist);\n    });\n',
       [
         '    // Rubato: closing the packaged app\'s window hides it; the menu bar or tray icon keeps the app',
         '    // and its engine running (bundled-runtime-edits.mjs).',
         '    if (isPackagedRubato()) {',
-        '      setRubatoUpdateCheck(() => void checkRubatoUpdatesNow());',
+        '      setRubatoUpdateCheck(() => void checkRubatoReleaseFromMenu(Electron.dialog).catch(console.warn));',
         '      attachRubatoResidency(window, Electron, {',
         '        platform: environment.platform,',
         '        iconPath: rubatoTrayIconPath(environment.platform),',

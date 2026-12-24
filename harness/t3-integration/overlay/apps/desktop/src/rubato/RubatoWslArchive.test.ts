@@ -26,6 +26,28 @@ describe("RubatoWslArchive", () => {
       });
       expect(res).toEqual({ path: bundled, source: "bundled" });
       expect(fetched).toBe(0);
+      await NodeFSP.writeFile(bundled, "corrupt");
+      await expect(ensureWslRuntimeArchive({ resourcesPath: dir, version: "0.2.7", expectedSha256: sha256(payload) }))
+        .rejects.toThrow(/SHA-256 mismatch/);
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the partial archive before rejecting a broken download", async () => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "rubato-wsl-broken-"));
+    try {
+      const fetchImpl = (async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(8192));
+          setImmediate(() => controller.error(new Error("connection interrupted")));
+        },
+      }))) as typeof fetch;
+      await expect(ensureWslRuntimeArchive({
+        resourcesPath: dir, expectedSha256: sha256("broken"), version: "0.2.7",
+        env: { LOCALAPPDATA: dir }, fetchImpl,
+      })).rejects.toThrow(/connection interrupted/);
+      expect((await NodeFSP.readdir(dir, { recursive: true })).filter((name) => name.includes(".tmp-"))).toEqual([]);
     } finally {
       await NodeFSP.rm(dir, { recursive: true, force: true });
     }

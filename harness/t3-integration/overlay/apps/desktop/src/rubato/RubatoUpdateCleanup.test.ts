@@ -84,7 +84,7 @@ describe("cleanupRubatoUpdateLeftovers: runtime folders", () => {
     expect(NodeFS.existsSync(NodePath.join(active, "bundle.json"))).toBe(true);
     expect(NodeFS.existsSync(old)).toBe(false);
     expect(NodeFS.existsSync(deadStaging)).toBe(false);
-    expect(NodeFS.existsSync(oldStaging)).toBe(false);
+    expect(NodeFS.existsSync(oldStaging)).toBe(true);
     expect(NodeFS.existsSync(liveStaging)).toBe(true);
     expect(NodeFS.existsSync(deadLock)).toBe(false);
     expect(NodeFS.existsSync(liveLock)).toBe(true);

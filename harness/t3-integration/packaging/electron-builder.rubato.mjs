@@ -272,6 +272,8 @@ export function createRubatoBuilderConfig({
       oneClick: true,
       perMachine: false,
       differentialPackage: true,
+      // Write zstd directly to resources, not through LZMA + 7z-out + CopyFiles.
+      preCompressedFileExtensions: [".zst"],
       shortcutName: RUBATO_PRODUCT_NAME,
       uninstallDisplayName: RUBATO_PRODUCT_NAME,
       include: path.join(packagingDir, "installer.nsh"),

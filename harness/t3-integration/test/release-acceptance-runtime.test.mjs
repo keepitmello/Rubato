@@ -6,10 +6,8 @@
 // Everything runs in a temporary HOME with a fake launchctl/node on PATH. The live ~/.rubato*,
 // /Applications/Rubato.app and the account's launchd are never reached.
 //
-// Which bundle: RUBATO_ACCEPT_BUNDLE_DIR (a bundle the release staging step already made) or
-// RUBATO_ACCEPT_STAGE_CMD (a shell command that stages one into $OUT). Without either, the engine
-// tests use a mirror copy of the repo paths (bundle root = repo root, runtime-owner's layout), and
-// the import-closure test fails, because only the real staging step can prove what ships.
+// All engine tests use the same staged bundle. Copying workspace directories alone
+// leaves Bun dependency symlinks pointing outside the temporary tree.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -74,13 +72,6 @@ function occupyAppProfile(box) {
 // ---------------------------------------------------------------- the bundle
 
 const STAGER = path.join(integration, 'packaging', 'stage-rubato-bundle.mjs');
-const MIRROR = ['harness/pi-server', 'harness/rubato-pi', 'harness/t3-integration/src', 'harness/prompts', 'harness/skills',
-  'harness/companion', 'harness/pi-runtime', 'harness/scripts', 'harness/push-relay', 'packages',
-  // The whole folder, as the stager ships it (stage-rubato-bundle.mjs): harness/scripts/rubato-auth.mjs imports agyUsage.mjs from it.
-  'harness/t3-integration/overlay/apps/server/src/provider', 'harness/scheduler', 'harness/msearch',
-  // The engine imports top-level integration modules (agy-lead.mjs, agy-acp-approval.mjs, ...) by relative path.
-  ...readdirSync(integration).filter((name) => name.endsWith('.mjs')).map((name) => `harness/t3-integration/${name}`)];
-
 function scratch(prefix) {
   const out = mkdtempSync(path.join(tmpdir(), prefix));
   process.on('exit', () => rmSync(out, { recursive: true, force: true }));
@@ -108,23 +99,6 @@ async function shippedBundle() {
       writeFileSync(path.join(outputRoot, 'rubato-install.json'), JSON.stringify({ standIn: true }));
     } }) });
   return (shipped = { dir: out, engineStub: !engineDir });
-}
-
-/** For the lifecycle mechanics: the shipped bundle when given, else a mirror copy of the repo paths. */
-let mirrored;
-function bundle() {
-  if (process.env.RUBATO_ACCEPT_BUNDLE_DIR) return { dir: path.resolve(process.env.RUBATO_ACCEPT_BUNDLE_DIR), how: 'RUBATO_ACCEPT_BUNDLE_DIR' };
-  if (mirrored) return mirrored;
-  const out = scratch('rb-accept-bundle-');
-  for (const relative of MIRROR) {
-    const target = path.join(out, relative);
-    mkdirSync(path.dirname(target), { recursive: true });
-    // APFS clones: a real copy, so nothing resolves back into this checkout.
-    execFileSync('cp', [...(process.platform === 'darwin' ? ['-c'] : []), '-R', path.join(repo, relative), target]);
-  }
-  writeFileSync(path.join(out, 'bundle.json'), JSON.stringify({ version: '0.1.1', commit: 'mirror', t3Commit: 'mirror',
-    platform: process.platform, arch: process.arch, builtAt: new Date().toISOString() }));
-  return (mirrored = { dir: out, how: 'mirror copy of repo paths' });
 }
 
 function walk(dir, visit) {
@@ -378,10 +352,10 @@ test('the engine boots from the shipped bundle alone', { skip: !posix && 'POSIX'
 test('the bundled engine starts from RUBATO_BUNDLE_DIR with Electron node mode, no system Node and no launchd, and a stop leaves nothing behind',
   { skip: !posix && 'process-tree check is POSIX here; Windows runs it in CI', timeout: 180_000 }, async (t) => {
     const box = sandbox(t);
-    const { dir, how } = bundle();
+    const { dir } = await shippedBundle();
     const engine = startPackagedEngine(t, box, dir);
     const descriptor = await engine.ready;
-    assert.ok(descriptor, `engine (${how}) did not come up\n${engine.output().slice(-4000)}`);
+    assert.ok(descriptor, `engine (${dir}) did not come up\n${engine.output().slice(-4000)}`);
     const described = JSON.stringify(descriptor);
     assert.ok(described.includes(box.home), `profile lives in the sandbox HOME: ${described}`);
     assert.ok(!described.includes(path.join(ACCOUNT_HOME, '.rubato')), 'never the account\'s ~/.rubato*');
@@ -454,7 +428,7 @@ test('Quit stops the app-owned bundled engine through a drain, without killing i
   { skip: !posix && 'POSIX process tree', timeout: 240_000 }, async (t) => {
     const mod = await load(LIFECYCLE, ['createEngineLifecycle', 'killProcessTree']);
     const box = sandbox(t);
-    const { dir } = bundle();
+    const { dir } = await shippedBundle();
     const { deps, lines } = lifecycleDeps(mod, { ...box.env, RUBATO_BUNDLE_DIR: dir }, { stopTimeoutMs: 30_000 });
     const lifecycle = mod.createEngineLifecycle(deps);
     t.after(() => lifecycle.stop({ force: true }).catch(() => {}));

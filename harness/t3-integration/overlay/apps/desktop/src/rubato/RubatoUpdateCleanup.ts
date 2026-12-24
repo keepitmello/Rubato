@@ -123,7 +123,7 @@ export async function cleanupRubatoUpdateLeftovers(options: CleanupOptions): Pro
         try { pid = Number((JSON.parse(await NodeFSP.readFile(path, "utf8")) as { pid?: unknown }).pid) || null; } catch { pid = null; }
       }
       const old = now() - stat.mtimeMs > STALE_LOCK_MS;
-      if (!old && pid !== null && isAlive(pid)) { report.kept.push({ path, reason: `unpack running in pid ${pid}` }); continue; }
+      if (pid !== null && isAlive(pid)) { report.kept.push({ path, reason: `unpack running in pid ${pid}` }); continue; }
       if (!old && pid === null) { report.kept.push({ path, reason: "recent" }); continue; }
       await remove(path);
       continue;

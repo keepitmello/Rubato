@@ -26,7 +26,7 @@ export const ARCHIVE_MANIFEST = "rubato-bundle.json";
 export const READY_MARKER = ".rubato-bundle-ready.json";
 export const FILE_INDEX = ".rubato-bundle-files.json";
 export const BUNDLE_MANIFEST = "bundle.json";
-/** A lock or staging folder older than this belongs to a process that is no longer unpacking. */
+/** Bound a wait without ever stealing a slow, live extractor’s lock. */
 export const STALE_LOCK_MS = 10 * 60_000;
 
 export interface FileDigestMeta {
@@ -46,6 +46,7 @@ export interface ArchivedBundleManifest {
   readonly sha256: string;
   /** Regular files in the archive, when packaging recorded it (progress only). */
   readonly fileCount: number | null;
+  readonly stageSha256?: string;
   /** Bytes of those files unpacked, when packaging recorded it (progress and disk-space message). */
   readonly unpackedBytes: number | null;
   /** Optional SHA-256 index for files > 1 MiB so incremental updates can hardlink them without writing. */
@@ -109,6 +110,9 @@ export function readArchivedBundleManifest(resourcesPath: string): ArchivedBundl
   for (const key of ["version", "commit"]) {
     if (!nonEmpty(value[key])) throw new BundleArchiveError("corrupt", `${file} has no ${key}`);
   }
+  if (value.stageSha256 !== undefined && (typeof value.stageSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(value.stageSha256))) {
+    throw new BundleArchiveError("corrupt", `${file} has an invalid stage digest`);
+  }
   let largeFiles: Record<string, FileDigestMeta> | undefined;
   if (value.largeFiles && typeof value.largeFiles === "object" && !Array.isArray(value.largeFiles)) {
     const parsed: Record<string, FileDigestMeta> = {};
@@ -124,6 +128,7 @@ export function readArchivedBundleManifest(resourcesPath: string): ArchivedBundl
   return {
     schema: 1, archive, version: value.version as string, commit: value.commit as string,
     sha256: value.sha256.toLowerCase(), fileCount: count(value.fileCount), unpackedBytes: count(value.unpackedBytes),
+    ...(value.stageSha256 ? { stageSha256: value.stageSha256.toLowerCase() } : {}),
     ...(largeFiles ? { largeFiles } : {}),
   };
 }
@@ -196,7 +201,7 @@ export async function removeTree(target: string): Promise<void> {
 }
 
 /** A rename that waits out short-lived Windows locks (antivirus scanning fresh files). */
-async function renameWithRetry(from: string, to: string, attempts = 12): Promise<void> {
+async function renameWithRetry(from: string, to: string, attempts = 41): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try { await NodeFSP.rename(from, to); return; } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
@@ -226,13 +231,10 @@ export interface LockDeps {
   readonly isAlive: (pid: number) => boolean;
 }
 
-/** Whether a lock no longer guards a live unpack: its process is gone, or it is older than STALE_LOCK_MS. */
+/** Elapsed time alone says nothing about a live owner on slow disks. */
 export function lockIsStale(lock: { owner: LockOwner | null; mtimeMs: number }, deps: LockDeps): boolean {
-  const age = deps.now() - (lock.owner?.startedAt ?? lock.mtimeMs);
-  if (age > STALE_LOCK_MS) return true;
   // Unreadable: another process may be writing it this instant. Give it a few seconds.
   if (!lock.owner) return deps.now() - lock.mtimeMs > 5_000;
-  if (lock.owner.pid === deps.pid) return true;
   return !deps.isAlive(lock.owner.pid);
 }
 
@@ -326,17 +328,21 @@ const inside = (root: string, target: string): boolean => {
 // Keep in step with validate-stage.mjs. Electron cannot load a validator from the
 // runtime it is still extracting. Signing changes native binary hashes after staging.
 const STAGE_RECEIPT = "engine/pi/rubato-pi-stage.json";
-export async function verifyUnpackedStageIntegrity(bundleDir: string): Promise<void> {
+export async function verifyUnpackedStageIntegrity(bundleDir: string, expectedReceipt?: string): Promise<void> {
   const root = NodePath.join(bundleDir, "engine", "pi");
   let text: string;
   try { text = await NodeFSP.readFile(NodePath.join(bundleDir, STAGE_RECEIPT), "utf8"); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (expectedReceipt) throw new Error(`Candidate stage is missing ${STAGE_RECEIPT}`);
     // Minimal bundles have no stage. A receipt that was unpacked and then lost is corruption.
     if (!NodeFS.existsSync(NodePath.join(bundleDir, FILE_INDEX))) return;
     const index = JSON.parse(await NodeFSP.readFile(NodePath.join(bundleDir, FILE_INDEX), "utf8"));
     if (!index.files?.[STAGE_RECEIPT]) return;
     throw new Error(`Candidate stage is missing ${STAGE_RECEIPT}`);
+  }
+  if (expectedReceipt && NodeCrypto.createHash("sha256").update(text).digest("hex") !== expectedReceipt) {
+    throw new Error(`Candidate stage payload hash mismatch: ${STAGE_RECEIPT}`);
   }
   type Payload = { path: string; sha256: string };
   const receipt = JSON.parse(text) as {
@@ -352,14 +358,16 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string): Promise<v
     if (!file?.patches?.includes(`runtime-factories/${hook}`)) throw new Error(`Candidate stage is missing required factory hook: ${hook}`);
   }
   const canonical = await NodeFSP.realpath(root);
+  if (!inside(await NodeFSP.realpath(bundleDir), canonical)) throw new Error("Candidate stage payload escaped runtime: engine/pi");
   const packaged = NodeFS.existsSync(NodePath.join(canonical, "..", "..", BUNDLE_MANIFEST));
   const seen = new Set<string>();
-  for (const entry of [
+  const entries = [
     { path: "package.json", sha256: receipt.packageSha256 },
     { path: "package-lock.json", sha256: receipt.lockSha256 },
     ...receipt.files.map((file) => ({ path: file?.path, sha256: file?.after })),
     ...receipt.addedFiles, ...receipt.binShims,
-  ]) {
+  ];
+  const verify = async (entry: Payload) => {
     const path = entry?.path;
     if (typeof path !== "string" || !path || NodePath.isAbsolute(path) || path.split(/[\\/]/).includes("..") ||
         seen.has(path) || !/^[a-f0-9]{64}$/.test(entry.sha256)) {
@@ -369,10 +377,16 @@ export async function verifyUnpackedStageIntegrity(bundleDir: string): Promise<v
     const resolved = await NodeFSP.realpath(NodePath.join(canonical, path));
     const stat = await NodeFSP.stat(resolved);
     if (!inside(canonical, resolved) || !stat.isFile()) throw new Error(`Candidate stage payload escaped runtime: ${path}`);
-    if (packaged && /\.(?:node|dylib|dll|exe)$/i.test(path) && stat.size > 0) continue;
+    if (packaged && /\.(?:node|dylib|dll|exe)$/i.test(path) && stat.size > 0 && !expectedReceipt) return;
     if (NodeCrypto.createHash("sha256").update(await NodeFSP.readFile(resolved)).digest("hex") !== entry.sha256) {
       throw new Error(`Candidate stage payload hash mismatch: ${path}`);
     }
+  };
+  // Keep the libuv pool busy without opening hundreds of files at once. Drain
+  // each batch even on failure before Windows attempts to retire the folder.
+  for (let i = 0; i < entries.length; i += 16) {
+    const results = await Promise.allSettled(entries.slice(i, i + 16).map(verify));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 }
 
@@ -384,7 +398,10 @@ async function linkVerifiedDonor(source: string, at: string, meta: FileDigestMet
     if (!st.isFile() || st.size !== meta.size) return false;
     if (meta.mtimeMs !== st.mtimeMs || meta.ctimeMs !== st.ctimeMs) {
       const hash = NodeCrypto.createHash("sha256");
-      for await (const chunk of NodeFS.createReadStream(source)) hash.update(chunk);
+      // Removing the previous runtime changes ctime on every surviving NTFS
+      // hardlink. Do not allocate a ReadStream for each tiny module.
+      if (meta.size <= 1024 * 1024) hash.update(await NodeFSP.readFile(source));
+      else for await (const chunk of NodeFS.createReadStream(source)) hash.update(chunk);
       if (hash.digest("hex") !== meta.sha256) return false;
     }
     await NodeFSP.link(source, at);
@@ -420,7 +437,7 @@ export interface ExtractOptions {
  */
 export async function extractTar(source: AsyncIterable<Buffer>, root: string, options: ExtractOptions = {}): Promise<ExtractStats> {
   const smallFileBytes = options.smallFileBytes ?? 1024 * 1024;
-  const concurrency = options.concurrency ?? 48;
+  const concurrency = options.concurrency ?? 16;
   const posix = process.platform !== "win32";
   const donor = options.donor ?? null;
   const largeFileDigests = options.largeFileDigests;
@@ -654,7 +671,7 @@ export async function extractTar(source: AsyncIterable<Buffer>, root: string, op
       entryFinished("link");
     }
     // A link whose target never appears points nowhere in the bundle either: leave it out.
-    if (next.length === waiting.length) break;
+    if (next.length === waiting.length) throw new BundleArchiveError("corrupt", "unresolved archive links");
     waiting = next;
   }
   return stats;
@@ -667,10 +684,11 @@ export interface UnpackDeps extends LockDeps {
   readonly pollMs: number;
   /** Minimum time between progress calls while extracting. */
   readonly progressEveryMs: number;
+  readonly rename: (from: string, to: string) => Promise<void>;
 }
 
 export const defaultUnpackDeps = (): UnpackDeps => ({
-  pid: process.pid, now: Date.now, isAlive: isProcessAlive, pollMs: 250, progressEveryMs: 80,
+  pid: process.pid, now: Date.now, isAlive: isProcessAlive, rename: renameWithRetry, pollMs: 250, progressEveryMs: 80,
 });
 
 const lockPath = (baseDir: string, hash: string) => NodePath.join(baseDir, `.extract-${hash}.lock`);
@@ -731,6 +749,7 @@ export async function unpackArchivedBundle(
     readonly deps?: Partial<UnpackDeps>;
     readonly skipDonor?: boolean;
     readonly forceFresh?: boolean;
+    readonly retryPublish?: (error: BundleArchiveError) => Promise<boolean>;
   } = {},
 ): Promise<string> {
   const deps: UnpackDeps = { ...defaultUnpackDeps(), ...options.deps };
@@ -742,13 +761,17 @@ export async function unpackArchivedBundle(
 
   // Take the lock, or wait for whoever holds it.
   let announcedWait = false;
+  const waitStarted = deps.now();
   for (;;) {
     if (!options.forceFresh && isReadyBundleDir(bundleDir, manifest.sha256)) return bundleDir;
     if (await tryTakeLock(lock, deps)) break;
     const held = await readLock(lock);
+    if (deps.now() - waitStarted > STALE_LOCK_MS) {
+      throw new BundleArchiveError("access", "Another process still holds the runtime lock");
+    }
     if (held && lockIsStale(held, deps)) {
       // Two processes may both see it stale; only one wins the next `wx` open.
-      await NodeFSP.rm(lock, { force: true }).catch(() => {});
+      await NodeFSP.rm(lock, { force: true });
       continue;
     }
     if (!announcedWait) { announcedWait = true; report({ phase: "waiting", files: 0, totalFiles: manifest.fileCount, bytes: 0, fraction: null }); }
@@ -773,7 +796,7 @@ export async function unpackArchivedBundle(
 
     const input = NodeFS.createReadStream(archivePath, { highWaterMark: 1024 * 1024 });
     input.on("data", (chunk) => { hasher.update(chunk as Buffer); readBytes += (chunk as Buffer).length; });
-    const decompress = NodeZlib.createZstdDecompress();
+    const decompress = NodeZlib.createZstdDecompress({ chunkSize: 512 * 1024 });
     const decompressed = input.pipe(decompress);
     input.once("error", (error) => decompress.destroy(error));
     const fileDigests: Record<string, FileDigestMeta> = {};
@@ -804,10 +827,13 @@ export async function unpackArchivedBundle(
     if (digest !== manifest.sha256) {
       throw new BundleArchiveError("corrupt", `SHA-256 mismatch (archive ${digest}, expected ${manifest.sha256})`);
     }
+    if (manifest.fileCount !== null && stats.files + stats.links !== manifest.fileCount) {
+      throw new BundleArchiveError("corrupt", "Archive file count does not match its manifest");
+    }
     if (!NodeFS.existsSync(NodePath.join(staging, BUNDLE_MANIFEST))) {
       throw new BundleArchiveError("corrupt", "archive has no bundle.json at its root");
     }
-    try { await verifyUnpackedStageIntegrity(staging); }
+    try { await verifyUnpackedStageIntegrity(staging, manifest.stageSha256); }
     catch (error) {
       if (!donor) throw new BundleArchiveError("corrupt", String(error), { cause: error });
       await removeTree(staging);
@@ -828,9 +854,21 @@ export async function unpackArchivedBundle(
       files: stats.files, bytes: stats.bytes, hardlinked: stats.hardlinked ?? 0, unpackedAt: new Date(deps.now()).toISOString(),
     }, null, 2)}\n`);
     const trash = NodeFS.existsSync(bundleDir) ? NodePath.join(baseDir, `.trash-${hash}-${deps.pid}-${deps.now()}`) : null;
-    if (trash) await renameWithRetry(bundleDir, trash);
-    try { await renameWithRetry(staging, bundleDir); } catch (error) {
-      if (!isReadyBundleDir(bundleDir, manifest.sha256)) throw error;
+    for (;;) {
+      let retired = false;
+      try {
+        if (trash) { await deps.rename(bundleDir, trash); retired = true; }
+        await deps.rename(staging, bundleDir);
+        break;
+      } catch (error) {
+        if (retired && trash && !NodeFS.existsSync(bundleDir)) await deps.rename(trash, bundleDir);
+        if (!TRANSIENT.has((error as NodeJS.ErrnoException).code ?? "") || !options.retryPublish) throw error;
+        const failure = new BundleArchiveError("access", (error as Error).message, { cause: error });
+        if (!(await options.retryPublish(failure))) throw failure;
+        // Keep the lock and the completed stage across Try again. Revalidate
+        // the receipt after a potentially long wait before publishing it.
+        await verifyUnpackedStageIntegrity(staging, manifest.stageSha256);
+      }
     }
     if (trash) await removeTree(trash).catch(() => {});
     return bundleDir;
@@ -890,7 +928,7 @@ export async function prepareArchivedBundle(options: {
     if (plan.kind === "none") { ui?.done(); return { status: "none" }; }
     if (plan.kind === "ready") {
       try {
-        await verifyUnpackedStageIntegrity(plan.bundleDir);
+        await verifyUnpackedStageIntegrity(plan.bundleDir, plan.manifest.stageSha256);
         options.env[BUNDLE_DIR_ENV] = plan.bundleDir;
         ui?.done();
         return { status: "ready", bundleDir: plan.bundleDir, unpacked: false };
@@ -903,14 +941,22 @@ export async function prepareArchivedBundle(options: {
     }
     ui ??= options.createUi?.(plan.manifest) ?? null;
     const started = Date.now();
+    let closed = false;
     try {
-      const bundleDir = await unpack(plan, { forceFresh: repair, skipDonor: repair, onProgress: (progress) => ui?.progress(progress) });
+      const bundleDir = await unpack(plan, {
+        forceFresh: repair, skipDonor: repair, onProgress: (progress) => ui?.progress(progress),
+        ...(ui ? { retryPublish: async (error: BundleArchiveError) => {
+          closed = (await ui!.fail(error)) === "close";
+          return !closed;
+        } } : {}),
+      });
       log(`rubato bundle: unpacked ${plan.manifest.version} into ${bundleDir} in ${Date.now() - started} ms`);
       options.env[BUNDLE_DIR_ENV] = bundleDir;
       ui?.done();
       return { status: "ready", bundleDir, unpacked: true };
     } catch (error) {
       const failure = error instanceof BundleArchiveError ? error : new BundleArchiveError(classifyUnpackError(error), String(error), { cause: error });
+      if (closed) return { status: "closed" };
       log(`rubato bundle: unpacking ${plan.archivePath} failed (${failure.kind}): ${failure.message}`);
       if (!ui) throw failure;
       if ((await ui.fail(failure)) === "close") return { status: "closed" };

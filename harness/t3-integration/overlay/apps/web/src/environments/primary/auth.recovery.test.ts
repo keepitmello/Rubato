@@ -38,16 +38,16 @@ describe("primary environment connection recovery", () => {
     vi.stubGlobal("window", { desktopBridge: {} });
     const startedAt = Date.now();
     const run = vi.fn(async () => {
-      if (Date.now() - startedAt < 45_000) throw wrap(transportFailure());
+      if (Date.now() - startedAt < 120_000) throw wrap(transportFailure());
       return "ready";
     });
     const assertion = expect(retryTransientBootstrap(run)).resolves.toBe("ready");
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(120_000);
     await assertion;
-    expect(run).toHaveBeenCalledTimes(91);
+    expect(run).toHaveBeenCalledTimes(241);
   });
 
-  it.each([{ desktop: false, budget: 15_000 }, { desktop: true, budget: 60_000 }])(
+  it.each([{ desktop: false, budget: 15_000 }, { desktop: true, budget: 180_000 }])(
     "stops retrying after $budget ms (desktop=$desktop)",
     async ({ desktop, budget }) => {
       vi.stubGlobal("window", desktop ? { desktopBridge: {} } : {});

@@ -229,7 +229,10 @@ export async function prepareForReleaseUpdateInstall(
     return verdict;
   }
   const stop = hooks?.stopBundledEngine ?? stopBundledEngine;
-  await stop({ drain: true });
+  const stopped = await stop({ drain: true });
+  if (stopped && typeof stopped === "object" && "stopped" in stopped && stopped.stopped === false) {
+    throw new Error("The bundled engine is still shutting down.");
+  }
   const terminateWorkers = hooks?.terminateDetachedWorkers ?? terminateDetachedBundleWorkers;
   await Promise.resolve(terminateWorkers()).catch((error) => {
     console.warn("RubatoReleaseUpdates: failed to terminate detached bundle workers:", error);
@@ -271,9 +274,8 @@ export async function prepareFullReleaseInstall(
   const verdict = await prepareForReleaseUpdateInstall(hooks);
   if (!verdict.allowed) return verdict;
   if (shutdownHook) {
-    await shutdownHook.prepare().catch((error) => {
-      console.warn("RubatoReleaseUpdates: could not stop T3 backends before the install:", error);
-    });
+    // The updater recovers the engine and backends if preparation throws.
+    await shutdownHook.prepare();
   }
   return { allowed: true };
 }

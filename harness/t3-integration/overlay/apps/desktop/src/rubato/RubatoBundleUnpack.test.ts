@@ -136,6 +136,16 @@ describe("planArchivedBundle", () => {
     expect(runtimeBaseDir({}, "/home/u")).toBe(NodePath.join("/home/u", "AppData", "Local", "Rubato", "rt"));
   });
 
+  it("normalizes uppercase stage digests but rejects non-hex digits", () => {
+    const f = fixture();
+    const file = NodePath.join(f.resources, "rubato-bundle.json");
+    const base = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+    NodeFS.writeFileSync(file, JSON.stringify({ ...base, stageSha256: "Ab".repeat(32) }));
+    expect(f.unpackPlan().manifest.stageSha256).toBe("ab".repeat(32));
+    NodeFS.writeFileSync(file, JSON.stringify({ ...base, stageSha256: "zz".repeat(32) }));
+    expect(() => f.plan()).toThrow(BundleArchiveError);
+  });
+
   it("refuses a manifest that names a path instead of a file", () => {
     const f = fixture();
     NodeFS.writeFileSync(NodePath.join(f.resources, "rubato-bundle.json"), JSON.stringify({ schema: 1, archive: "../x.tar.zst", version: "1", commit: "c", sha256: "a".repeat(64) }));
@@ -243,14 +253,45 @@ describe("unpackArchivedBundle", () => {
     expect(leftovers(f.base)).toEqual([]);
   });
 
-  it("takes over a lock whose process is gone or which is older than ten minutes", async () => {
+  it("does not steal an old lock while the extractor is still alive", async () => {
     const f = fixture();
     const lock = NodePath.join(f.base, `.extract-${f.sha256.slice(0, 12)}.lock`);
     NodeFS.mkdirSync(f.base, { recursive: true });
     NodeFS.writeFileSync(lock, JSON.stringify({ pid: 777, startedAt: Date.now() - STALE_LOCK_MS - 1_000 }));
-    // Alive by pid but too old (a reused pid): taken over.
-    expect(await unpackArchivedBundle(f.unpackPlan(), { deps: { isAlive: () => true, pollMs: 5 } })).toBe(f.target);
+    let now = Date.now();
+    await expect(unpackArchivedBundle(f.unpackPlan(), { deps: {
+      isAlive: () => true, now: () => (now += STALE_LOCK_MS + 1),
+    } })).rejects.toMatchObject({ kind: "access" });
+    expect(NodeFS.existsSync(lock)).toBe(true);
+    expect(await unpackArchivedBundle(f.unpackPlan(), { deps: { isAlive: () => false } })).toBe(f.target);
     expect(NodeFS.existsSync(lock)).toBe(false);
+  });
+
+  it("retries publication without extracting twice and restores the old directory while waiting", async () => {
+    const f = fixture();
+    const plan = f.unpackPlan();
+    await unpackArchivedBundle(plan);
+    let extracts = 0;
+    let blocked = true;
+    const dir = await unpackArchivedBundle(plan, {
+      forceFresh: true,
+      onProgress: ({ phase }) => { if (phase === "finishing") extracts++; },
+      deps: { rename: async (from, to) => {
+        if (blocked && NodePath.basename(from).startsWith(".staging-")) {
+          throw Object.assign(new Error("busy"), { code: "EPERM" });
+        }
+        NodeFS.renameSync(from, to);
+      } },
+      retryPublish: async () => {
+        expect(isReadyBundleDir(f.target, f.sha256)).toBe(true);
+        blocked = false;
+        return true;
+      },
+    });
+    expect(dir).toBe(f.target);
+    expect(extracts).toBe(1);
+    expect(blocked).toBe(false);
+    expect(leftovers(f.base)).toEqual([]);
   });
 
   it("reuses unchanged small and large files from an existing ready runtime via hardlinks and survives donor removal", async () => {
@@ -498,6 +539,18 @@ describe("sealed runtime recovery", () => {
     expect(log).toContain("done");
     await verifyUnpackedStageIntegrity(f.target);
     expect(leftovers(f.base)).toEqual([]);
+  });
+
+  it("rejects a replaced stage receipt even when the local index was removed", async () => {
+    const f = fixture(sealedEntries());
+    await unpackArchivedBundle(f.unpackPlan());
+    const receipt = NodePath.join(f.target, "engine/pi/rubato-pi-stage.json");
+    const digest = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(receipt)).digest("hex");
+    NodeFS.unlinkSync(NodePath.join(f.target, FILE_INDEX));
+    NodeFS.appendFileSync(receipt, " ");
+    await expect(verifyUnpackedStageIntegrity(f.target, digest)).rejects.toThrow(/hash mismatch/);
+    NodeFS.unlinkSync(receipt);
+    await expect(verifyUnpackedStageIntegrity(f.target, digest)).rejects.toThrow(/missing/);
   });
 
   it("never publishes fresh bytes that disagree with their receipt", async () => {

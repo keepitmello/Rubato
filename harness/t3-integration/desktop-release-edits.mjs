@@ -68,7 +68,7 @@ export const desktopReleaseEdits = {
         '      { concurrency: "unbounded" },\n' +
         '    );\n' +
         '  }).pipe(\n' +
-        '    Effect.catchCause((cause) =>\n' +
+        '    Effect.tapCause((cause) =>\n' +
         '      logUpdaterError("Rubato release install could not stop every backend.", {\n' +
         '        cause: describeUpdateErrorCause(cause),\n' +
         '      }),\n' +

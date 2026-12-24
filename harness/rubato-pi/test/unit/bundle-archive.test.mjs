@@ -312,3 +312,26 @@ test("bundle-archive: records >1MiB largeFiles digests in manifest and rejects i
   };
   assert.ok(validateBundleArchiveManifest(invalidManifest).length > 0);
 });
+
+test("source edits leave the dependency prefix intact and the manifest seals the stage receipt", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "rubato-blockmap-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const src = path.join(root, "source");
+  await mkdir(path.join(src, "node_modules", "dep"), { recursive: true });
+  await mkdir(path.join(src, "engine", "pi"), { recursive: true });
+  await writeFile(path.join(src, "engine/pi/rubato-pi-stage.json"), "{}");
+  const { randomBytes } = await import("node:crypto");
+  await writeFile(path.join(src, "node_modules/dep/index.js"), randomBytes(768 * 1024));
+  const build = async (v) => {
+    await writeFile(path.join(src, "a.js"), `export default '${v}'`);
+    const archivePath = path.join(root, `${v}.zst`);
+    const { manifest } = await packBundleArchive(src, { archivePath });
+    assert.ok(validateBundleArchiveManifest({ ...manifest, stageSha256: "bad" }).some((error) => error.includes("stageSha256")));
+    assert.equal(manifest.stageSha256, createHash("sha256").update("{}").digest("hex"));
+    await extractBundleArchive(archivePath, path.join(root, v), { expectedSha256: manifest.sha256 });
+    assert.equal(await readFile(path.join(root, v, "a.js"), "utf8"), `export default '${v}'`);
+    return readFile(archivePath);
+  };
+  const a = await build("a"), b = await build("a-longer-edit");
+  assert.deepEqual(a.subarray(0, 512 * 1024), b.subarray(0, 512 * 1024));
+});

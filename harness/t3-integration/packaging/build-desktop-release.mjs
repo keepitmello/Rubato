@@ -233,12 +233,19 @@ export function resolveT3AsarModule(resolvedT3) {
   throw new Error(`Could not resolve @electron/asar from T3 tree at ${resolvedT3}`);
 }
 
+/** Keep stable WASM, fonts and models, then dependencies, before changing JS. */
+export function serverAsarOrder(files) {
+  const stable = files.filter((file) => /\.(?:wasm|zst|glb|woff2?|bcmap|ttf|otf)$/i.test(file));
+  const modules = files.filter((file) => /^node_modules[\\/]/.test(file));
+  return [...new Set([...stable.sort(), ...modules.sort()])];
+}
+
 /**
  * Rewrite any Windows backslash (`\`) symlink targets inside an ASAR header to POSIX `/`.
  * `@electron/asar`'s `resolveLink()` returns `path.relative(...)` verbatim, which embeds
  * backslashes on Windows and causes Electron's POSIX ASAR loader to fail resolving modules.
  */
-export async function normalizeAsarHeaderLinks(asarPath) {
+export async function normalizeAsarHeaderLinks(asarPath, { alignPayload = false } = {}) {
   const fh = await open(asarPath, "r");
   let header;
   let oldPayloadOffset;
@@ -279,12 +286,19 @@ export async function normalizeAsarHeaderLinks(asarPath) {
   };
   walk(header);
 
-  if (fixedLinks === 0) {
+  if (fixedLinks === 0 && !alignPayload) {
     return { fixedLinks: 0 };
   }
 
   const raw = await readFile(asarPath);
-  const newJsonBuf = Buffer.from(JSON.stringify(header), "utf8");
+  let newJsonBuf = Buffer.from(JSON.stringify(header), "utf8");
+  // Keep the stable dependency payload at a fixed offset through header churn.
+  // JSON permits trailing spaces; ASAR still sees an ordinary pickle string.
+  if (alignPayload) {
+    const alignment = 256 * 1024;
+    const spaces = (alignment - ((16 + newJsonBuf.length) % alignment)) % alignment;
+    newJsonBuf = Buffer.concat([newJsonBuf, Buffer.alloc(spaces, 32)]);
+  }
   const padLen = (4 - (newJsonBuf.length % 4)) % 4;
   const alignedStringSize = newJsonBuf.length + padLen;
   const newHeaderBufSize = alignedStringSize + 8;
@@ -513,7 +527,10 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
     serverAsarPath = path.join(path.dirname(appRootDir), "server.asar");
     await rm(`${serverAsarPath}.unpacked`, { recursive: true, force: true });
     const { createPackageWithOptions } = resolveT3AsarModule(resolvedT3);
+    const ordering = path.join(path.dirname(appRootDir), "server-asar-order.txt");
+    await writeFile(ordering, serverAsarOrder(await readdir(serverStageDir, { recursive: true })).join("\n"));
     await createPackageWithOptions(serverStageDir, serverAsarPath, {
+      ordering,
       dot: true,
       unpack: "*.{node,dll,exe}",
       globOptions: {
@@ -521,7 +538,7 @@ async function stageElectronAppRoot({ resolvedT3, appRootDir, version, platform,
         ignore: ["**/node_modules/.bin", "**/node_modules/.bin/**", "**/*.map"],
       },
     });
-    await normalizeAsarHeaderLinks(serverAsarPath);
+    await normalizeAsarHeaderLinks(serverAsarPath, { alignPayload: true });
     if (existsSync(`${serverAsarPath}.unpacked`)) {
       serverAsarUnpackedPath = `${serverAsarPath}.unpacked`;
     }

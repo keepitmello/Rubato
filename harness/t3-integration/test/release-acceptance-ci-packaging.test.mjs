@@ -276,20 +276,17 @@ test('the Windows build is a Rubato NSIS installer on x64 with the same GitHub f
   assert.doesNotMatch(JSON.stringify(config), /T3[ -]?Code|t3code|com\.t3tools/i);
 });
 
-// The old uninstaller moves files 13 characters deeper before deleting them; engine bundle paths
-// past 260 there made every update cancel itself (0.1.18 on Windows), and legacy <=0.1.43 installs
-// had ~28,000 loose files that made synchronous RMDir /r block NSIS for ~5 minutes. The include
-// renames $INSTDIR\resources\rubato out of $INSTDIR in O(1) on the same NTFS volume and falls back
-// to RMDir /r on error.
-test('the Windows installer moves the legacy engine bundle out in O(1) with RMDir fallback before the old uninstaller runs', async (t) => {
+test('Windows builds a sibling slot without running the old uninstaller or touching the active app', async (t) => {
   const { createRubatoBuilderConfig } = await builder();
   const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  assert.deepEqual(config.nsis.preCompressedFileExtensions, ['.zst']);
   const include = readFileSync(config.nsis.include, 'utf8');
-  const macro = (name) => include.match(new RegExp(`!macro ${name}\\n([\\s\\S]*?)!macroend`))?.[1] ?? '';
-  const checkRunning = macro('customCheckAppRunning');
-  assert.match(checkRunning, /!insertmacro _CHECK_APP_RUNNING[\s\S]*Rename "\$INSTDIR\\resources\\rubato" "\$1\\\.rubato-old-bundle-\$0-\$2"/);
-  assert.match(checkRunning, /\$\{If\} \$\{Errors\}[\s\S]*RMDir \/r "\$INSTDIR\\resources\\rubato"/);
-  assert.match(macro('customUnInstallCheck'), /\$R0 != 0[\s\S]*RMDir \/r \$INSTDIR/);
+  assert.match(include, /!macro customInit\s+!cd "\$\{RUBATO_SECTION_DIR\}"/);
+  const section = readFileSync(path.join(path.dirname(config.nsis.include), 'nsis/installSection.nsh'), 'utf8');
+  assert.doesNotMatch(section, /uninstallOldVersion|RMDir \/r|Get-CimInstance|Stop-Process|CHECK_APP_RUNNING/i);
+  assert.match(section, /StrCpy \$previousSlot "\$INSTDIR"[\s\S]*StrCpy \$INSTDIR "\$INSTDIR\.rb"[\s\S]*Rename "\$INSTDIR"/);
+  assert.match(section, /SetCompress off[\s\S]*Nsis7z::Extract[\s\S]*customFiles_x64[\s\S]*server\.asar[\s\S]*rubato-bundle\.tar\.zst[\s\S]*registryAddInstallInfo[\s\S]*customInstall[\s\S]*StartApp/);
+  assert.match(section, /APP_INSTALLER_STORE_FILE/);
 });
 
 test('the Windows archive build ships only rubato-bundle.tar.zst and rubato-bundle.json while macOS stays unpacked', async (t) => {
@@ -308,8 +305,8 @@ test('the Windows installer points an existing Launch-Rubato.vbs at the installe
   const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
   const include = readFileSync(config.nsis.include, 'utf8');
   const install = include.match(/!macro customInstall\n([\s\S]*?)!macroend/)?.[1] ?? '';
-  assert.match(install, /\$\{If\} \$\{FileExists\} "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs"\n\s*Push \$0\n\s*FileOpen \$0 "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs" w/);
-  assert.match(install, /FileWrite \$0 `CreateObject\("WScript\.Shell"\)\.Run """\$appExe""", 1, False\$\\r\$\\n`\n\s*FileClose \$0\n\s*Pop \$0/);
+  assert.match(install, /\$\{If\} \$\{FileExists\} "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs"[\s\S]*GetTempFileName \$1 "\$PROFILE\\\.rubato"[\s\S]*FileOpen \$0 "\$1" w/);
+  assert.match(install, /FileWrite \$0 `CreateObject\("WScript\.Shell"\)\.Run """\$appExe""", 1, False\$\\r\$\\n`\n\s*FileClose \$0[\s\S]*MoveFileExW\(w r1, w "\$PROFILE\\\.rubato\\Launch-Rubato\.vbs", i 9\)/);
 });
 
 // T3's desktop starts its backend from <app>/apps/server/dist/bin.mjs (resources/server.asar on
@@ -643,4 +640,57 @@ esac
     assert.equal(readFileSync(path.join(work, 'calls'), 'utf8'), `create\nupload\nverify\n${lostAsset ? '' : 'publish\n'}`);
     if (lostAsset) assert.ok(result.stdout.includes(`missing required asset: ${lostAsset}`));
   }
+});
+
+
+test('the packaged tray invokes the same interactive release check as the app menu', async () => {
+  const { bundledRuntimeEdits } = await import('../bundled-runtime-edits.mjs');
+  const additions = bundledRuntimeEdits['apps/desktop/src/window/DesktopWindow.ts'].map(([, code]) => code).join('\n');
+  assert.match(additions, /import \{ checkRubatoReleaseFromMenu \} from "..\/updates\/RubatoReleaseUpdates.ts"/);
+  assert.match(additions, /setRubatoUpdateCheck\(\(\) => void checkRubatoReleaseFromMenu\(Electron.dialog\)/);
+  assert.doesNotMatch(additions, /checkRubatoUpdatesNow/);
+});
+
+test('failed shutdown must not hand a live installation to NSIS', async () => {
+  const mod = await releaseUpdates();
+  const failed = hooks(true).hooks;
+  failed.stopBundledEngine = async () => ({ stopped: false, killed: true });
+  await assert.rejects(mod.prepareFullReleaseInstall(failed), /still shutting down/);
+  mod.registerRubatoReleaseShutdown({ prepare: async () => { throw new Error('busy'); }, recover: async () => {} });
+  await assert.rejects(mod.prepareFullReleaseInstall(hooks(true).hooks), /busy/);
+});
+
+test('production release shutdown logs the backend or tunnel cause without consuming it', async () => {
+  const { desktopReleaseEdits } = await import('../desktop-release-edits.mjs');
+  const code = desktopReleaseEdits['apps/desktop/src/updates/DesktopUpdates.ts'].map(([, addition]) => addition).join('\n');
+  const shutdown = code.match(/const rubatoReleaseShutdown = ([\s\S]+?)const rubatoReleaseRecover/)[1];
+  assert.match(shutdown, /instance\.stop\([\s\S]*sshEnvironment\.closeAllTunnels[\s\S]*Effect\.tapCause\(\(cause\) =>\s*logUpdaterError/);
+  assert.doesNotMatch(shutdown, /Effect\.catchCause/);
+  assert.match(code, /prepare: \(\) => Effect\.runPromiseWith\(context\)\(rubatoReleaseShutdown\)/);
+});
+
+test('Windows publishes the canonical slot when possible, rolls back failed publication and tolerates a locked old folder', async (t) => {
+  const { createRubatoBuilderConfig } = await builder();
+  const config = createRubatoBuilderConfig({ target: 'win32-x64', stagedRubatoDir: scratch(t, 'rb-accept-staged-'), outputDir: scratch(t, 'rb-accept-out-'), env: {} });
+  const section = readFileSync(path.join(path.dirname(config.nsis.include), 'nsis/installSection.nsh'), 'utf8');
+  assert.match(section, /!insertmacro x64_app_files\s*IfErrors installFailed/);
+  assert.match(section, /!ifmacrodef customFiles_x64\s*!insertmacro customFiles_x64\s*IfErrors installFailed\s*!endif/);
+  const ordered = (...snippets) => {
+    let offset = 0;
+    for (const snippet of snippets) {
+      const index = section.indexOf(snippet, offset);
+      assert.notEqual(index, -1, `missing or misplaced NSIS step: ${snippet}`);
+      offset = index + snippet.length;
+    }
+  };
+  ordered('CreateFileW(', "?e'", 'Pop $1', '${If} $1 == 2', '${OrIf} $1 == 3', 'Goto previousExited',
+    '${If} ${Silent}', '${If} $3 >= 240', 'Goto installFailed', '${ElseIf} $3 >= 8',
+    'MB_RETRYCANCEL', '$(appCannotBeClosed)', 'IDRETRY waitPrevious IDCANCEL installCancelled');
+  ordered('previousExited:', 'Rename "$previousSlot" "$retiredSlot"', '${IfNot} ${Errors}',
+    '${AndIf} $INSTDIR != $canonicalSlot', 'Rename "$INSTDIR" "$canonicalSlot"', '${If} ${Errors}',
+    'Rename "$retiredSlot" "$previousSlot"', 'Goto installFailed', 'StrCpy $INSTDIR "$canonicalSlot"',
+    'StrCpy $appExe', 'registryAddInstallInfo');
+  ordered('StrCpy $launchLink "$appExe"', '${If} ${FileExists} "$newStartMenuLink"',
+    'StrCpy $launchLink "$newStartMenuLink"', 'installFailed:', '${IfNot} ${Silent}',
+    'MessageBox MB_OK|MB_ICONSTOP', 'installCancelled:', 'SetErrorLevel 2', 'Quit');
 });

@@ -34,6 +34,7 @@ import {
   applyRubatoBuiltClientIcons,
   buildDesktopRelease,
   normalizeAsarHeaderLinks,
+  serverAsarOrder,
   sanitizeBuilderEnv,
   stampReleasePackageJsons,
   wslRuntimeResources,
@@ -1217,7 +1218,7 @@ test("normalizeAsarHeaderLinks rewrites Windows backslash links to POSIX slashes
   const result = await normalizeAsarHeaderLinks(asarPath);
   assert.equal(result.fixedLinks, 1);
 
-  const second = await normalizeAsarHeaderLinks(asarPath);
+  const second = await normalizeAsarHeaderLinks(asarPath, { alignPayload: true });
   assert.equal(second.fixedLinks, 0);
 
   const raw = await readFile(asarPath);
@@ -1226,6 +1227,7 @@ test("normalizeAsarHeaderLinks rewrites Windows backslash links to POSIX slashes
   const parsed = JSON.parse(raw.subarray(16, 16 + stringLen).toString("utf8"));
   assert.equal(parsed.files.node_modules.files["ffi-rs"].link, "node_modules/.pnpm/ffi-rs@1.0.0/node_modules/ffi-rs");
   assert.deepEqual(raw.subarray(8 + headerBufSize), payload);
+  assert.equal((8 + headerBufSize) % (256 * 1024), 0);
 });
 
 test("Windows builder config ships server.asar.unpacked and unpacks .exe binaries", async (t) => {
@@ -1401,4 +1403,11 @@ test("shouldStripPath removes wrong-platform onnxruntime-node binaries, coverage
   assert.equal(shouldStripPath("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll", "linux", "x64"), true);
   assert.equal(shouldStripPath("node_modules/some-pkg/native.dll", "linux", "x64"), true);
   assert.equal(shouldStripPath("node_modules/some-pkg/tool.exe", "linux", "x64"), true);
+});
+
+test("server archive prioritizes stable binaries and dependencies before changing JS", () => {
+  const files = ["app.js", "node_modules/lib/index.js", "assets/font.zst", "assets/doc.wasm", "node_modules/lib/a.wasm"];
+  const expected = ["assets/doc.wasm", "assets/font.zst", "node_modules/lib/a.wasm", "node_modules/lib/index.js"];
+  assert.deepEqual(serverAsarOrder(files), expected);
+  assert.deepEqual(serverAsarOrder(files.reverse().map((file) => file.replaceAll("/", "\\"))), expected.map((file) => file.replaceAll("/", "\\")));
 });
