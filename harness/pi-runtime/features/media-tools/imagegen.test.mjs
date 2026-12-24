@@ -115,6 +115,7 @@ test("image_create sends the prompt unchanged straight to the image endpoint and
 	assert.equal(created.details.path, "art/sign.png");
 	assert.equal(created.details.imageModel, "gpt-image-2.5-flare");
 	assert.equal(created.details.prompt, prompt);
+	assert.equal(created.details.background, "auto");
 	assert.equal("revisedPrompt" in created.details, false);
 	assert.doesNotMatch(textOf(created), /Revised prompt/);
 	assert.deepEqual(created.details.chain, [{ prompt }]);
@@ -122,6 +123,21 @@ test("image_create sends the prompt unchanged straight to the image endpoint and
 	assert.equal(created.usage.input, 5);
 	assert.equal(created.usage.output, 9);
 	assert.equal(created.usage.cost.total, 0);
+});
+
+test("image_create and image_edit forward explicit background transparency and omit auto", async (t) => {
+	const { calls, run } = fixture(t);
+	const cutout = await run(imageCreateTool, { prompt: "isolated earbud cutaway, zero text", background: "transparent", output_path: "cutout.png" });
+	assert.equal(calls.at(-1).body.background, "transparent");
+	assert.equal(cutout.details.background, "transparent");
+
+	const edited = await run(imageEditTool, { prompt: "tint coil blue", background: "transparent", output_path: "cutout-blue.png" });
+	assert.equal(calls.at(-1).body.background, "transparent");
+	assert.equal(edited.details.background, "transparent");
+
+	const opaque = await run(imageEditTool, { prompt: "add white studio ground", background: "opaque", output_path: "cutout-opaque.png" });
+	assert.equal(calls.at(-1).body.background, "opaque");
+	assert.equal(opaque.details.background, "opaque");
 });
 
 test("image_edit continues the session's last image with Sunburst and the earlier requests", async (t) => {

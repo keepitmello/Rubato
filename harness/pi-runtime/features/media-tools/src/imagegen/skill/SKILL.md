@@ -15,6 +15,7 @@ Both tools call the ChatGPT image service on the user's OpenAI ChatGPT login and
 - `image_edit` changes an image. It asks for Sunburst, the precise-editing tier. Pass `images` to edit or reference specific files. Omit `images` to keep editing the last image made in this session; the earlier requests of that chain ride along so the edit keeps their intent.
 
 The backend decides the model, size and quality it actually uses; the requested values are hints. State the framing (portrait, wide, square) in the prompt as well.
+Pass `background: "transparent"` on either tool when you need a native RGBA PNG cutout with no backdrop (hardware cutaways, isolated objects, icons that must sit cleanly on both light and dark canvases), and describe an isolated subject with crisp silhouette edges, zero text, and no floor shadow.
 
 A chain restarts whenever `image_create` runs or `image_edit` gets explicit `images`. If a tool says the ChatGPT login is missing, tell the user to run `/login` and choose OpenAI; there is no other credential path.
 

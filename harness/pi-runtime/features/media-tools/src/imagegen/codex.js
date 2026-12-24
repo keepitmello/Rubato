@@ -58,7 +58,7 @@ export function imageEndpoint(baseUrl, kind) {
 }
 
 /** The request body. `auto` values are left to the backend. */
-export function imageRequestBody({ imageModel, prompt, images, size, quality }) {
+export function imageRequestBody({ imageModel, prompt, images, size, quality, background = "auto" }) {
     return {
         model: imageModel,
         prompt,
@@ -66,6 +66,7 @@ export function imageRequestBody({ imageModel, prompt, images, size, quality }) 
         output_format: "png",
         ...(size === "auto" ? {} : { size }),
         ...(quality === "auto" ? {} : { quality }),
+        ...(background === "auto" ? {} : { background }),
         ...(images.length === 0 ? {} : { images: images.map((image) => ({ image_url: `data:${image.mimeType};base64,${image.data}` })) }),
     };
 }
@@ -119,7 +120,7 @@ function describeFailure(status, body) {
  * Sends one image request on the session's ChatGPT login. The registry owns the OAuth token and
  * its refresh; the account id comes from the token itself, as the Codex provider reads it.
  */
-export async function generateCodexImage({ registry, model, imageModel, prompt, images, size, quality, signal, fetch = globalThis.fetch }) {
+export async function generateCodexImage({ registry, model, imageModel, prompt, images, size, quality, background = "auto", signal, fetch = globalThis.fetch }) {
     const auth = await registry.getApiKeyAndHeaders(model);
     if (!auth.ok || typeof auth.apiKey !== "string" || auth.apiKey.length === 0) {
         return { ok: false, reason: "missing_config", message: auth.ok ? LOGIN_REASON : `${auth.error} ${LOGIN_REASON}` };
@@ -143,7 +144,7 @@ export async function generateCodexImage({ registry, model, imageModel, prompt, 
                 "content-type": "application/json",
                 accept: "application/json",
             },
-            body: JSON.stringify(imageRequestBody({ imageModel, prompt, images, size, quality })),
+            body: JSON.stringify(imageRequestBody({ imageModel, prompt, images, size, quality, background })),
             signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
         });
     }

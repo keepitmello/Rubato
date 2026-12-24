@@ -1,6 +1,6 @@
 ---
 name: visual-delivery
-description: "Single source of truth for visual and structured presentation across both lead threads and companions. Open before drawing any visual, chart, diagram, interactive HTML canvas, presentation overlay, or comparison table."
+description: "Single source of truth for visual and structured presentation across both lead threads and companions. Open before drawing any visual, chart, diagram, illustration, cutaway, research visual, interactive HTML canvas, presentation overlay, or comparison table."
 ---
 
 # Visual & structured delivery
@@ -22,8 +22,8 @@ A graphic should be **seen**, not read as paragraphs stuffed into boxes.
 
 - **Register boundary (all languages):** Keep conversational persona and casual voice in chat prose (`reply` or lead chat). Inside visuals, cards, headings, labels, option summaries, and action buttons, use the active language's clean, neutral brief/UI register—concise noun phrases and scannable statements—reserving conversational tone for quoted outbound drafts.
 - **Takeaway titles:** State the conclusion in the header or caption (`"Changing the prefix invalidates the whole cache"`) rather than a generic topic label (`"Cache comparison"`).
-- **Direct labeling & redundant cues:** Place brief labels directly next to elements instead of remote legends. Pair color with text, shape, or line style so meaning never relies on color (especially red/green) alone.
-- **Restrained hierarchy & honest scales:** Keep surfaces neutral so one focal accent and body text stand out with strong luminance contrast; build hierarchy with spacing, type scale, and `0.5px` dividers rather than left color stripes or heavy boxes. Compare quantities on aligned zero-based baselines (area by area, not radius; no rainbow scales). Split dense systems into focused views instead of cramming one panel.
+- **Direct labeling & redundant cues:** Place brief labels directly next to elements instead of remote legends, with a solid ground halo behind text crossing lines. Pair color with text, shape, or line style so meaning never relies on color (especially red/green) alone.
+- **Restrained hierarchy & honest scales:** Keep surfaces neutral so one focal accent and body text stand out with strong luminance contrast; build hierarchy with spacing, type scale, and `0.5px` dividers rather than left color stripes or heavy boxes. Use tabular numerals (`tabular-nums`), compare quantities on aligned zero-based baselines (area by area, not radius; no rainbow scales), pair raw numbers beside multipliers, prefer aligned small multiples over dual axes, and plot verified points only. Split dense systems into focused views instead of cramming one panel.
 
 ## Medium contracts
 
@@ -34,18 +34,21 @@ Use free-form responsive HTML (`grid-template-columns: repeat(auto-fit, minmax(2
 - **Live theme tokens:** Inherit the app's color scheme and use its injected CSS variables exclusively (`--bg`, `--paper`, `--ink`, `--muted`, `--line`, `--raised`, `--accent`, `--on-accent`, `--gap`, `--radius`, `--hit`). Do not hardcode fixed palettes or override them with `@media (prefers-color-scheme: dark)`—the host theme can differ from the OS setting.
 - **Sandboxed CSP:** The view runs with `default-src 'none'`, inline CSS/JS, `data:` media only, and `form-action 'none'`. Never reference external URLs, CDNs, or local file paths inside HTML; HTML controls only explore the view, while confirmed choices and HTTPS links go in native `actions`.
 
-### Lead inline visuals (`html preview`, tables, `mermaid`, `svg`)
-Use responsive HTML (`html preview`) by default for comparisons, architecture, before/after diffs, and interactive explainers that must read cleanly on both desktop and phone; link a standalone `.html` file only for full-page mockups or downloadable prototypes (`core-lead.pi.md`).
+### Lead inline visuals (`html preview`, tables, `mermaid`, `svg`, generated images)
+Use responsive HTML (`html preview`) by default for comparisons, charts, timelines, architecture, before/after diffs, and interactive explainers that must read cleanly on both desktop and phone; link a standalone `.html` file only for full-page mockups or downloadable prototypes (`core-lead.pi.md`).
 
 - **Inline `html preview`:** Open with ```` ```html preview title="…" ```` (plain ```` ```html ```` renders as code) and keep to 1 visual per reply (at most 2 when truly distinct). Inline all CSS and JS with zero external network requests, and support light and dark cleanly via `:root { color-scheme: light dark; }` and `@media (prefers-color-scheme: dark)` using restrained neutral surfaces and one clear accent.
 - **Tables & tone cells:** Keep tables to 3–5 columns with numbers, names, or short phrases only—never full sentences per cell. Mark rating cells with `<span data-tone="good|warn|bad">…</span>` (colored text in tables; `🟢`/`🟡`/`🔴` dots in phone prose and Telegram). Do not duplicate the same rows in both a table and a chart.
 - **Flowcharts (`mermaid`) & vectors (`svg`):** Simple box-and-arrow flows use ```` ```mermaid ````. Geometry, coordinate curves, or Telegram photo-friendly graphics use ```` ```svg title="…" ```` with `<svg viewBox="…" xmlns="http://www.w3.org/2000/svg">` on the next line, width `420–480` in square-to-portrait proportions (`440×360`–`440×540`), one element stacked per row, `13–15` font size, `currentColor` strokes/text, and muted fills (`fill-opacity` `0.1–0.18`). Strip `<style>`, `<script>`, `<image>`, `<a>`, `<foreignObject>`, and external URLs; only a single `<svg>` renders. Label rough schematics honestly and link real data.
+- **Generated images & hybrid cutaways (`image_create` / `image_edit`):** Keep tables native and keep exact data, quantitative charts, timelines, and software flows in HTML/SVG so numbers stay exact and light/dark responsiveness stays intact. Use `image_create` (following `gpt-image-gen` for prompting) and embed as `![](path)` when illustration explains more than code—natural science, maps, physical scenes, or editorial metaphors—keeping on-image text short and never baking dense prose or exact metrics into raster pixels. For hardware cutaways, assemblies, and labeled anatomy, generate an isolated, text-free cutout with `background: "transparent"`, place it unstretched on a clean HTML canvas with quiet hairline leader lines and unboxed HTML labels in open margins, and deliver the rendered composite image (or standalone HTML) rather than labeling over an opaque raster. For complex flat schematics or taxonomies, you may sketch a quick layout reference with `image_create` and rebuild cleanly in HTML/SVG (omitting the sketch), or render a verified HTML/SVG draft and refine its finish with `image_edit` while keeping every word, unit, arrow, and proportion verbatim (never for quantitative charts).
+- **Inspect before shipping:** Open every generated image or HTML+image composite directly before embedding it to verify spelling, leader-dot targets, arrow directions, units, clipping, and exact agreement with your notes and prose. Fix once with `image_edit` (or code edit); if it still drifts, fall back to HTML/SVG or drop the visual.
 - **Folding & sources:** Fold long evidence in `<details><summary>…</summary>…</details>` while keeping the visible surface light on its own. Collect source links at the end as `[Site name](URL)`.
 
 ## Rendering by client
 
 | Format | macOS app | iPhone app | Telegram |
 |---|---|---|---|
+| `![](path)` image | Inline image | Inline image | Text (use `attach` for photo) |
 | `svg` | Inline, caption, tap to expand | Inline, caption, tap to expand | PNG photo with caption |
 | `mermaid` | Diagram | Diagram | Code text |
 | `html preview` | Live preview, expand | Live preview, expand | Code text |

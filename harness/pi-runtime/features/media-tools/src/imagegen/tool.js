@@ -17,6 +17,7 @@ const shared = {
     prompt: Type.String({ minLength: 1, maxLength: 32_000, description: "Detailed description of the image, or of the change to make." }),
     size: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("1024x1024"), Type.Literal("1024x1536"), Type.Literal("1536x1024")], { default: "auto", description: "Requested resolution. The ChatGPT backend may pick another size; describe the framing (portrait, wide) in the prompt too. Defaults to auto." })),
     quality: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("low"), Type.Literal("medium"), Type.Literal("high")], { default: "auto", description: "Requested rendering quality. The ChatGPT backend may pick another. Defaults to auto." })),
+    background: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("transparent"), Type.Literal("opaque")], { default: "auto", description: "Requested PNG background transparency. Use `transparent` for native RGBA cutouts (hardware cutaways, isolated subjects, icons placed over light or dark canvases). Defaults to auto." })),
     output_path: Type.Optional(Type.String({ minLength: 1, description: "Where to write the PNG, relative to the working directory. Defaults to generated-images/." })),
 };
 const CreateParams = Type.Object(shared, { additionalProperties: false });
@@ -71,7 +72,8 @@ async function runImageTool(kind, toolCallId, params, signal, ctx) {
     const imageModel = IMAGE_MODELS[kind];
     const size = params.size ?? "auto";
     const quality = params.quality ?? "auto";
-    const base = { tool: kind === "create" ? IMAGE_CREATE_TOOL_NAME : IMAGE_EDIT_TOOL_NAME, imageModel, size, quality };
+    const background = params.background ?? "auto";
+    const base = { tool: kind === "create" ? IMAGE_CREATE_TOOL_NAME : IMAGE_EDIT_TOOL_NAME, imageModel, size, quality, background };
     const prompt = params.prompt.trim();
     if (prompt.length === 0)
         return failure("Error: prompt must contain non-whitespace text.", "invalid_params", base);
@@ -95,6 +97,7 @@ async function runImageTool(kind, toolCallId, params, signal, ctx) {
         images: sources.inputs.map((input) => input.image),
         size,
         quality,
+        background,
         signal,
     });
     if (!result.ok)
