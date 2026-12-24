@@ -156,15 +156,13 @@ export function formatSkillsForPrompt(skills) {
   const defaultRoot = count >= 2 ? commonRoot : undefined;
   const lines = [
     "The following skills provide specialized instructions for specific tasks.",
-    "Use the read tool to load a skill's file whenever its description even loosely matches the task - loading an irrelevant skill costs little; missing a relevant one degrades the work.",
-    "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+    "Load a skill's SKILL.md with `read` when its description matches; resolve relative paths inside it against its directory.",
     "",
     "<available_skills>",
-    "Each JSON array is [name, description, full path].",
+    defaultRoot
+      ? `Entries are [name, description] (path: ${JSON.stringify(join(defaultRoot, "<name>", "SKILL.md"))}) or [name, description, path].`
+      : "Entries are [name, description, path].",
   ];
-  if (defaultRoot) {
-    lines.push(`An omitted path means ${JSON.stringify(join(defaultRoot, "<name>", "SKILL.md"))}; substitute the skill name.`);
-  }
   for (const skill of visible) {
     const entry = [skill.name, skill.description];
     if (!defaultRoot || skill.filePath !== join(defaultRoot, skill.name, "SKILL.md")) {

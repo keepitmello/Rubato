@@ -45,8 +45,7 @@ disable-model-invocation: true
 
 const GUIDANCE = [
   "The following skills provide specialized instructions for specific tasks.",
-  "Use the read tool to load a skill's file whenever its description even loosely matches the task - loading an irrelevant skill costs little; missing a relevant one degrades the work.",
-  "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+  "Load a skill's SKILL.md with `read` when its description matches; resolve relative paths inside it against its directory.",
 ].join("\n");
 
 test("compact index preserves all guidance verbatim and round-trips descriptions and paths", () => {
@@ -59,7 +58,7 @@ test("compact index preserves all guidance verbatim and round-trips descriptions
   ];
   const section = formatSkillsForPrompt(skills);
   assert.equal(section.split("\n\n")[0], GUIDANCE);
-  assert.match(section, /An omitted path means "\/skills\/<name>\/SKILL\.md"/);
+  assert.match(section, /path: "\/skills\/<name>\/SKILL\.md"/);
   const records = section.split("\n").filter((line) => line.startsWith("[")).map((line) => JSON.parse(line));
   assert.deepEqual(records.map(([name, description, path]) => ({
     name, description, filePath: path ?? `/skills/${name}/SKILL.md`,
@@ -77,7 +76,7 @@ test("empty lists stay empty; unique roots keep explicit full paths", () => {
     { name: "b", description: "B", filePath: "/two/b/SKILL.md" },
   ];
   const section = formatSkillsForPrompt(skills);
-  assert.doesNotMatch(section, /An omitted path/);
+  assert.doesNotMatch(section, /\(path:/);
   assert.ok(section.includes(JSON.stringify(["a", "A", "/one/a/SKILL.md"])));
   assert.ok(section.includes(JSON.stringify(["b", "B", "/two/b/SKILL.md"])));
 });

@@ -1,7 +1,7 @@
 ---
 name: outpost-playwright
 description: "Aside 주경로가 실패했을 때만 쓰는 ChatGPT Work Playwright/agbrowse 폴백. 평소에는 읽지 않는다."
-
+disable-model-invocation: true
 ---
 
 # Outpost Playwright Fallback

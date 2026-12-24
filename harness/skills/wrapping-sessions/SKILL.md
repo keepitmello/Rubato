@@ -1,7 +1,7 @@
 ---
 name: wrapping-sessions
 description: "Session wrap-up documents. Wrap."
-
+disable-model-invocation: true
 ---
 
 # Wrapping Sessions

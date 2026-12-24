@@ -445,11 +445,14 @@ test('renderLeadAgent includes the active skill catalog with paths and descripti
   const text = await renderLeadAgent(undefined, { home: scratch(t) });
   const skillsIdx = text.indexOf('# Skills');
   assert.ok(skillsIdx > text.indexOf('# Here'), '# Skills follows # Here');
-  for (const name of AGY_SKILLS.filter((name) => name !== 'aside')) {
+  const hiddenFromModel = new Set(['aside', 'outpost', 'wrapping-sessions']);
+  for (const name of AGY_SKILLS.filter((name) => !hiddenFromModel.has(name))) {
     const entry = `- ${name}: `;
     assert.ok(text.includes(entry), `missing skill catalog entry for ${name}`);
   }
-  assert.ok(!text.includes('- aside: '));
+  for (const name of hiddenFromModel) {
+    assert.ok(!text.includes(`- ${name}: `), `${name} must stay hidden from the model catalog`);
+  }
   assert.ok(text.includes('with `read_file`'));
   assert.equal(text.split('~/.gemini/config/skills/').length, 2);
   assert.ok(text.includes('Default path: `~/.gemini/config/skills/<name>/SKILL.md`'));

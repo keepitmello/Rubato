@@ -1,6 +1,7 @@
 ---
 name: "chatgpt-work-outpost"
 description: "Recover a failed deterministic Outpost send by adaptively operating an explicitly pro ChatGPT project conversation. Do not use for the normal fast path."
+disable-model-invocation: true
 ---
 
 # ChatGPT project Chat outpost

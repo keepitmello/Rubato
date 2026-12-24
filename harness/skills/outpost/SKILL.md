@@ -1,6 +1,7 @@
 ---
 name: "outpost"
 description: "Maintain or run Outpost from the terminal: diagnose, rehearse, recover, or use outside Rubato."
+disable-model-invocation: true
 ---
 
 # Outpost
