@@ -673,8 +673,8 @@ export function RubatoOnboardingPage() {
         />
         <StepCard
           index={5}
-          title="Automatic upkeep and titles"
-          summary={auxiliary?.done ? "Memory upkeep and titles both passed." : "Your agent will test both models with sample data."}
+          title="Memory (Dream) and titles"
+          summary={auxiliary?.done ? "Memory (Dream) and titles both passed." : "Your agent will test both models with sample data."}
           done={Boolean(auxiliary?.done)}
           action={<Button size="sm" variant="outline" onClick={() => void navigate({ to: "/settings/models" })}>Open Models</Button>}
         />

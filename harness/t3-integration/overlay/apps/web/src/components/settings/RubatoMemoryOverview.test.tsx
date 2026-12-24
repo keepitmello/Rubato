@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { RubatoMemoryPage } from "./RubatoMemoryPage";
@@ -9,7 +9,9 @@ const api = vi.hoisted(() => ({
   center: vi.fn(), file: vi.fn(), memory: vi.fn(), search: vi.fn(), pages: vi.fn(),
 }));
 vi.mock("gt-react", async (importOriginal) => ({ ...(await importOriginal<typeof import("gt-react")>()), useGT: () => (text: string) => text }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => api.navigate, useSearch: () => api.route }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => api.navigate, useSearch: () => useSyncExternalStore((notify) => { window.addEventListener("test-route", notify); return () => window.removeEventListener("test-route", notify); }, () => api.route) }));
+vi.mock("../../state/rubatoCompanion", () => ({ useRubatoCompanion: () => ({ companions: [] }) }));
+vi.mock("../ui/input", () => ({ Input: ({ onChange }: { onChange: (event: unknown) => void }) => <button data-search-trigger="" onClick={() => onChange({target:{value:"tea"}})}>Search</button> }));
 vi.mock("../../state/rubatoWorkMemory", () => ({ useWorkMemoryLinks: () => [] }));
 vi.mock("../../rubatoI18n", () => ({ uiText: (text: string) => text, uiLanguage: () => "en", subscribeUiLanguage: () => () => {} }));
 vi.mock("../../state/rubatoMemory", () => ({
@@ -32,12 +34,12 @@ vi.mock("../../state/rubatoSegnoMemory", () => ({
 }));
 vi.mock("./RubatoSkillProposals", () => ({ useSkillProposalSummary: api.summary }));
 vi.mock("./RubatoMemorySettings", () => ({ useReadyEnvironmentId: () => "local" }));
-vi.mock("./RubatoMemoryDream", () => ({ DreamView: () => <div>Upkeep opened</div> }));
+vi.mock("./RubatoMemoryDream", () => ({ DreamView: () => <div>Dream opened</div>, ProposalsView: () => <div>Proposals opened</div> }));
 vi.mock("./RubatoMemoryProjects", () => ({}));
 vi.mock("./RubatoUserMemory", () => ({
   overlapKey: () => "kept-overlap",
   UserMemoryPanel: ({ highlight, companion }: { highlight: string; companion: { onKeep: () => void } }) =>
-    <div>Selected: {highlight}<button onClick={companion.onKeep}>Keep both</button></div>,
+    <div>Selected: {highlight}<button onClick={companion?.onKeep}>Keep both</button></div>,
   PersonalitySection: () => null,
 }));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <article>{text}</article> }));
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   api.route = {};
+  api.navigate.mockImplementation(({ search }) => { api.route = search; window.dispatchEvent(new Event("test-route")); });
   api.summary.mockReturnValue({ pendingCount: 2 });
   api.memory.mockImplementation(async (_, id = "segno") => ({
     id, title: id === "segno" ? "Segno" : "Roo", records: [], weekly: [], entities: [],
@@ -74,8 +77,8 @@ beforeEach(() => {
     { kind: "companion", companionId: "segno", title: "Segno", lastStatus: "failed" },
     { kind: "docs", companionId: "roo", title: "Roo", lastStatus: "crashed", lastAt: new Date().toISOString() },
   ] });
-  api.pages.mockResolvedValue({ companions: ["segno", "roo"].map((id) => ({ id, pages: [
-    { path, title: `${id} topic`, description: "Brewing tea" }, { path: "memory/work/rules.md", title: "Rules" },
+  api.pages.mockResolvedValue({ companions: ["segno", "roo"].map((id) => ({ id, title: id, pages: [
+    { path, title: `${id} topic`, text: "tea", description: "Brewing tea" }, { path: "memory/work/rules.md", title: "Rules", text: "work" },
   ] })) });
   api.file.mockImplementation(async (_, _path, id) => ({ content: `---\nprivate: true\n---\n# ${id} topic\n${id} body` }));
   api.search.mockImplementation(async (_, _query, id) => ({ results: [{ path, line: 1, text: `${id} tea` }] }));
@@ -90,47 +93,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("combines all failures with suggestions, a question and an overlap; opens upkeep", async () => {
+it("opens each subject from a single rail and counts only unanswered questions", async () => {
   await mount();
-  expect(host.querySelector("#memory-needs-review")).toBeTruthy();
-  expect(host.querySelector('[data-memory-summary="me"]')?.textContent).toContain("2");
-  const companionsCard = host.querySelector('[data-memory-summary="companions"]');
-  expect(companionsCard?.textContent).toContain("2");
-  expect(companionsCard?.textContent).toContain("Segno, Roo");
-  expect(host.querySelector('[data-memory-summary="upkeep"] [data-upkeep-state="failed"]')?.textContent).toContain("4");
+  expect(find("About me").getAttribute("aria-current")).toBe("page");
+  expect(find("Segno").textContent).toContain("1");
+  expect(find("Improvement proposals").textContent).toContain("2");
+  expect(host.querySelector('[aria-label="Dream failed"]')).toBeTruthy();
   expect(host.textContent).not.toContain("host unavailable");
-  expect(host.querySelector("[data-needs-expand]")?.textContent).toContain("7");
-  await clickEl("[data-needs-expand]");
-  for (const text of ["Studio", "Shared memory", "Segno", "Roo · Documents"]) expect(find(text, "[data-opens]")?.textContent).toBeTruthy();
-  await click("Roo · Documents");
-  expect(host.textContent).toContain("Upkeep opened");
-  await clickEl('[data-nav-value="home"]');
-  await clickEl('[data-need-kind="improvements"]');
-  expect(host.textContent).toContain("Upkeep opened");
-});
-it("opens the answer field and sends an overlap to its exact shared item", async () => {
-  await mount();
-  await clickEl("[data-need-answer]");
+  await click("Memory (Dream)");
+  expect(host.textContent).toContain("Dream opened");
+  await click("Improvement proposals");
+  expect(host.textContent).toContain("Proposals opened");
+  await click("Segno");
+  await click("Answer");
   expect(document.activeElement).toBe(host.querySelector("textarea"));
-  await clickEl('[data-need-kind="overlap"][data-overlap-relation="conflict"]');
-  expect(host.textContent).toContain("Selected: shared.md");
-  await click("Keep both");
-  await clickEl('[data-nav-value="home"]');
-  expect(host.querySelector('[data-need-kind="overlap"]')).toBeNull();
 });
 it("keeps the selected companion through topic detail and keyboard return, without exposing work pages", async () => {
   api.route = { view: "segno" };
   api.file.mockResolvedValueOnce({ content: "# roo topic\r\nroo body", updatedAt: null });
   await mount();
-  await clickEl('[data-nav-value="roo"]');
+  await click("Roo");
   expect(host.textContent).not.toContain("segno topic");
-  expect(host.textContent).not.toContain("Rules");
-  await act(async () => { find("roo topic").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
+  expect(host.querySelector('[data-topic="memory/work/rules.md"]')).toBeNull();
+  await act(async () => { find("roo topic", "[data-topic]").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
   expect(host.querySelector("article")?.textContent).toBe("roo body");
   expect(host.textContent).not.toContain(path);
   expect(host.textContent).not.toContain("Topics·");
-  await click("Roo");
-  expect(document.activeElement).toBe(find("roo topic"));
+  await click("Roo", "[data-rubato-memory-page] nav + div button");
+  expect(document.activeElement).toBe(find("roo topic", "[data-topic]"));
 });
 it("searches all companions, distinguishes equal paths and restores the right record", async () => {
   vi.useFakeTimers();
@@ -160,16 +150,4 @@ it("keeps partial search results and retries a failed source", async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
   expect(host.textContent).toContain("segno tea");
   expect(host.querySelector("p button")).toBeNull();
-});
-
-it("does not present busy or not-due as failures and retries an unreadable overview", async () => {
-  api.center.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ targets: [
-    { kind: "user", lastStatus: "busy", error: "busy", running: true },
-    { kind: "docs", companionId: "roo", lastStatus: "not-due", error: "not-due" },
-  ] });
-  await mount();
-  await clickEl("p button");
-  expect(host.querySelector('[data-memory-summary="upkeep"] [data-upkeep-state="running"]')).toBeTruthy();
-  expect(host.querySelector("p button")).toBeNull();
-  expect(host.querySelectorAll('[data-need-kind="upkeep-failed"]')).toHaveLength(1);
 });

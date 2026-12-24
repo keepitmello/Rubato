@@ -27,6 +27,12 @@ Apple uses a different layout for each kind of screen — Messages is a stream, 
 - **Leading visuals only when they identify something.** Avatars for companions, provider/model logos in their own colours, and a plain symbol for the kind of action in an activity log. No generic outline icons in grey rounded boxes, no decorative status dots before titles.
 - **Direct copy, one language.** Every label follows the active UI language with no Korean/English mixing; proper nouns (`Anthropic`, `Claude`, `OAuth`, `AGENTS.md`) carry `translate="no"`. No explanatory banner when the controls already say it.
 
+### One subject at a time
+
+- Organize a workspace around things people already know by name, not a diagram of the internal pipeline. For many subjects, prefer a searchable list beside one selected detail (Notes, Mail) to stacked dashboards or overlapping tabs. At narrow widths, move between the same list and detail with a way back.
+- Put controls beside the thing they change. If Settings and a workspace both own a preference, share the live editor in both places; a link is not a substitute. Fold rare options into one quiet disclosure line.
+- Make browse rows easy to scan: one useful summary in the interface language, quiet metadata, and tags only for meaningful states. Reveal original text and actions on selection instead of repeating buttons or bilingual paragraphs on every row.
+
 ## 2. Pick the Kind
 
 Ask what the person does on the screen. A screen can hold more than one kind (a profile is a detail with a settings group at the bottom); each part follows its own kind.

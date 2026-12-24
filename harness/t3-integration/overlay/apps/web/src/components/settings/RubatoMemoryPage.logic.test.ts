@@ -8,7 +8,7 @@ import {
   filterQuestions,
   foldNeeds,
   insightLanguage,
-  listedStores,
+  listedStores, projectStores,
   memoryAddress,
   memorySearch,
   memorySearchFor,
@@ -213,8 +213,8 @@ describe("memory page address", () => {
     expect(memorySearch({ view: "projects", store: 2026 })).toEqual({ view: "projects", store: "2026" });
   });
 
-  it("opens at a glance with no address", () => {
-    expect(memoryAddress({})).toEqual({ view: "home", project: null, segno: null });
+  it("opens About me with no address", () => {
+    expect(memoryAddress({})).toEqual({ view: "me", project: null, segno: null });
   });
 
   it("writes only the open view's target", () => {
@@ -289,4 +289,17 @@ describe("a companion's notes read as text", () => {
     expect(leadAndRest("코드스미스 확인이 **필요**하다.")).toEqual({ lead: null, rest: "코드스미스 확인이 **필요**하다." });
     expect(leadAndRest("**굵은 줄만**")).toEqual({ lead: null, rest: "**굵은 줄만**" });
   });
+});
+
+it("keeps project names independent of companion identity and excludes only home roots", () => {
+  expect(projectStores([
+    store("renamed", { roots: ["/home/app/"] }), store("other", { roots: ["c:/Home/Work"] }),
+    store("segno", { roots: ["/home/applications"] }), store("linked", { shared: true, roots: ["/home/app", "/repo"] }),
+    store("empty", { empty: true }), store("home", { home: true }),
+  ], ["/home/app", "C:\\Home\\Work"]).map((item) => item.store)).toEqual(["segno", "linked"]);
+});
+it("round trips proposal and companion dream links", () => {
+  for (const url of [{ view: "proposals" }, { view: "segno", companion: "roo", settings: "dream" }]) {
+    expect(memorySearchFor(memoryAddress(memorySearch(url)))).toEqual(url);
+  }
 });

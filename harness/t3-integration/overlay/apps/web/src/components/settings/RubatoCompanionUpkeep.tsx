@@ -6,18 +6,18 @@ import {
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { DreamModelsEditor } from "./RubatoMemorySettings";
+import { DreamModelsEditor, useRubatoModels } from "./RubatoMemorySettings";
 import { MemoryRow, Muted, reportError } from "./RubatoMemoryParts";
-import { DOCS_CADENCE_LABELS } from "./RubatoDreamLink";
+import { DOCS_CADENCE_LABELS, upkeepModelName } from "./RubatoDreamLink";
 import type { DocsCadence } from "../../state/rubatoCompanion";
-import type { DreamTarget } from "../../state/rubatoMemory";
+import { DreamNow, type useDreamCenter } from "./RubatoDreamControls";
 
-export function CompanionUpkeep({ target, companion, models, onSaved }: {
-  target: DreamTarget;
+export function CompanionUpkeep({ companion, state }: {
   companion: CompanionChoice;
-  models?: boolean;
-  onSaved: () => void;
+  state: ReturnType<typeof useDreamCenter>;
 }) {
+  const catalogue = useRubatoModels();
+  const target = state.center?.targets.find((item) => item.kind === "companion" && item.companionId === companion.id);
   const environmentId = useReadyEnvironmentId();
   const [busy, setBusy] = useState(false);
   const save = async (id: string, patch: CompanionSettingsPatch) => {
@@ -25,7 +25,7 @@ export function CompanionUpkeep({ target, companion, models, onSaved }: {
     try {
       const result = await rubatoCompanion.saveSettings(environmentId, patch, id);
       acceptCompanionStatus({ ...result, id });
-      onSaved();
+      await state.reloadCenter();
       return true;
     } catch (error) {
       reportError("Could not save the setting", error);
@@ -37,11 +37,14 @@ export function CompanionUpkeep({ target, companion, models, onSaved }: {
   const dream = companion.settings.dream;
   if (!dream || environmentId === null) return null;
   const persist = (patch: CompanionSettingsPatch) => save(companion.id, patch);
-  return models ? (
-    <DreamSection id={companion.id} title={target.title} dream={dream} busy={busy} save={persist} />
-  ) : (
+  const inherited = target?.models?.map(({ model }) => upkeepModelName(catalogue, model)).join(" → ");
+  return <>
+    <DreamSection id={companion.id} inherited={inherited} dream={dream} busy={busy} save={persist} />
     <DocsUpkeep docs={dream.docs} busy={busy} save={persist} />
-  );
+    <div className="px-3 py-1">
+      <DreamNow docs environmentId={environmentId} state={state} companionId={companion.id} disabled={busy || !dream.docs.roots.length} />
+    </div>
+  </>;
 }
 
 const DOCS_MODE_LABELS: Record<DocsRoot["mode"], string> = {
@@ -51,7 +54,7 @@ const DOCS_MODE_LABELS: Record<DocsRoot["mode"], string> = {
 };
 
 /**
- * This companion's own dream ladder (companion.mjs dream.models), with Settings › Memory's editor.
+ * This companion's own dream ladder (companion.mjs dream.models), with the shared editor.
  * Empty follows the global dream models, then connected providers; the companion can set
  * the same list in conversation.
  */
@@ -76,12 +79,12 @@ function useCompanionDreamModels(
 const NO_MODELS: readonly CompanionDreamModel[] = [];
 
 function DreamSection({
-  id, title, dream,
+  id, inherited, dream,
   busy,
   save,
 }: {
   id: string;
-  title: string;
+  inherited: string | undefined;
   dream: NonNullable<CompanionChoice["settings"]["dream"]>;
   busy: boolean;
   save: (patch: CompanionSettingsPatch) => Promise<boolean>;
@@ -89,24 +92,22 @@ function DreamSection({
   const { local, store } = useCompanionDreamModels(dream.models ?? NO_MODELS, busy, save);
   return (
     <div id={`rubato-companion-dream-${id}`}>
-      <MemoryRow actions={local.length > 0 ? (
-        <Button size="xs" variant="ghost" data-companion-clear-models={id} disabled={busy} onClick={() => void store([])}>
-          Use default models
-        </Button>
-      ) : null}>
-        <span translate="no" className="break-all font-medium">{title}</span>
-      </MemoryRow>
       <div data-rubato-companion-dream-models="" inert={busy}>
         <DreamModelsEditor
           models={local.map(({ model, reasoning }) => ({ model, reasoning: reasoning ?? null }))}
           onChange={(next) => void store(next)}
-          title="Upkeep models"
+          title="Dream models"
           description={
             local.length === 0
-              ? "Uses the default models above. Add models here for this companion only."
+              ? <><span>Using default dream models.</span> <span translate="no" className="wrap-anywhere">{inherited}</span></>
               : "Memory and documents use the first model that responds."
           }
         />
+        {local.length > 0 ? <div className="flex justify-end px-3 pb-2">
+          <Button size="xs" variant="ghost" data-companion-clear-models={id} disabled={busy} onClick={() => void store([])}>
+            Use default dream models
+          </Button>
+        </div> : null}
       </div>
     </div>
   );
@@ -150,7 +151,7 @@ function DocsUpkeep({
   );
   return (
     <>
-      <MemoryRow
+      <MemoryRow className="flex-wrap [&>div:first-child]:basis-32"
         actions={
           <Select
             value={docs.cadence}
@@ -172,12 +173,12 @@ function DocsUpkeep({
         }
       >
         <span>Document cleanup</span>
-        <Muted>{docs.roots.length === 0 ? "No folders added yet." : "Documents are cleaned up after memory upkeep."}</Muted>
+        <Muted>{docs.roots.length === 0 ? "No folders added yet." : "Documents are cleaned up after a dream."}</Muted>
       </MemoryRow>
       {docs.roots.map((root, index) => (
         <MemoryRow
           key={root.path}
-          className="flex-wrap [&>div:first-child]:basis-28"
+          className="flex-wrap [&>div:first-child]:basis-40"
           data-rubato-companion-docs-root=""
           actions={
             <>
@@ -188,14 +189,14 @@ function DocsUpkeep({
             </>
           }
         >
-          <span className="block truncate" translate="no" title={root.path}>{root.path}</span>
+          <span className="block wrap-anywhere" translate="no" title={root.path}>{root.path}</span>
         </MemoryRow>
       ))}
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
         <Input
           aria-label="Folder or file to clean up"
           className="h-8 min-w-36 flex-1"
-          placeholder="~/Github-repos/project/docs"
+          placeholder="~/Documents"
           value={path}
           disabled={busy}
           onChange={(event) => setPath(event.target.value)}

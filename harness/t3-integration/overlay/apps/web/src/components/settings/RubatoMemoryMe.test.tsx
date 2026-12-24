@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { MePages } from "./RubatoMePages";
 import { PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
 import type { rubatoMemory } from "../../state/rubatoMemory";
 
@@ -23,7 +24,7 @@ const env = "local" as NonNullable<Parameters<typeof rubatoMemory.userView>[0]>;
 const address = { path: "memory/areas/habits.md", revision: "v1", companionId: "roo" };
 const page = { ...address, title: "Habits", description: "", text: "secret\r\njust this\r\nline\r\nsecret" };
 const path = "preferences/short.md";
-const fact = { path, text: "Brief replies", evidence: [], scope: [], summarized: true };
+const fact = { path, text: "Brief replies", evidence: [], scope: [], conclusion: ["Raw conclusion"], summarized: true };
 const view = (state: string) => ({
   asks: [], dream: { running: false, waiting: 0 }, updatedAt: new Date().toISOString(),
   topics: [{ title: "Preferences", id: "preferences", items: [
@@ -72,7 +73,11 @@ it("keeps each rule on its own row and saves the reviewed version both ways", as
   api.userView.mockResolvedValue(view("changed"));
   await mount();
   expect(host.textContent).not.toContain("Conversation rules");
-  expect(host.querySelectorAll("[data-rule-path]")).toHaveLength(1);
+  expect(host.querySelectorAll("[data-rule-path]")).toHaveLength(0);
+  expect(host.textContent).not.toContain("Raw conclusion");
+  expect(host.textContent).not.toContain("Answer in one line");
+  await clickSelector("[data-memory-path] button");
+  expect(host.textContent).toContain("Raw conclusion");
   const ruleBtn = () => bySelector(`[data-rule-path="${path}"]`);
   expect(ruleBtn().closest("[data-memory-path]")?.querySelector('[data-rule-state="changed"]')).toBeTruthy();
   expect(host.textContent).toContain("Answer in one line");
@@ -93,6 +98,7 @@ it("lets people leave out a changed rule and reports a failed write", async () =
   api.userView.mockResolvedValue(view("changed"));
   api.userRule.mockRejectedValueOnce(new Error());
   await mount();
+  await clickSelector("[data-memory-path] button");
   await clickSelector("[data-rule-leave-out]");
   expect(api.userRule).toHaveBeenCalledWith(env, path, "revision", false);
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
@@ -117,7 +123,7 @@ it("retains a failed question, then shows the answer and last update", async () 
   expect(host.textContent).toContain("A short answer.");
 });
 async function openPage() {
-  await mount();
+  await act(async () => root.render(<MePages environmentId={env} shared={[]} refresh={vi.fn()} />));
   expect(host.textContent).not.toContain(address.path);
   await clickSelector('[data-me-companion="segno"]');
   expect(bySelector('[data-me-companion="segno"]').getAttribute("aria-expanded")).toBe("true");
@@ -175,8 +181,18 @@ it("keeps conflicts beside the fact without automatically sharing the companionâ
     title: "Segno", id: "segno", canAsk: true, overlapStatus: "ready", kept: new Set(), onKeep,
     onAsk: vi.fn(), reload: vi.fn(), placed: { besideShared: new Map([[path, [{ line, overlap }]]]), alone: [] },
   }} />));
+  expect(host.textContent).not.toContain(overlap.note);
+  await clickSelector("[data-overlap-notice] button");
+  expect(host.querySelectorAll("[data-memory-path]")).toHaveLength(1);
   expect(host.querySelector("[data-memory-path]")?.nextElementSibling?.querySelector('[role="note"]')?.textContent).toContain(overlap.note);
   await clickSelector("[data-overlap-keep]");
   expect(onKeep).toHaveBeenCalledWith(overlap);
   expect(api.meShare).not.toHaveBeenCalled();
+});
+
+it("tags only active rules without per-row actions or an empty overlap notice", async () => {
+  api.userView.mockResolvedValue(view("on"));
+  await mount();
+  expect(host.textContent).toContain("Always applied");
+  expect(host.querySelector("[data-rule-path], [data-overlap-notice]")).toBeNull();
 });

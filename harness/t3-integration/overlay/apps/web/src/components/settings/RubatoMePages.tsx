@@ -15,6 +15,7 @@ type Props = {
 };
 
 type PagesProps = Props & {
+  companionId?: string;
   version?: number;
   lines?: { id: string; title: string; content: ReactNode } | undefined;
 };
@@ -24,7 +25,7 @@ export function MePages(props: PagesProps) {
   return <ConnectedPages key={props.environmentId} {...props} />;
 }
 
-function ConnectedPages({ environmentId, shared, refresh, version, lines }: PagesProps) {
+function ConnectedPages({ environmentId, shared, refresh, version, lines, companionId }: PagesProps) {
   const [companions, setCompanions] = useState<MeCompanion[] | null>(null);
   const [error, setError] = useState(false);
   const request = useRef(0);
@@ -41,12 +42,12 @@ function ConnectedPages({ environmentId, shared, refresh, version, lines }: Page
   }, [environmentId]);
   useEffect(() => { void load(); }, [load, version]);
   if (!companions && !error) return <Quiet>Reading private memories…</Quiet>;
-  const groups = companions ?? [];
+  const groups = (companions ?? []).filter((entry) => !companionId || entry.id === companionId);
   const missing = lines && !groups.some((group) => group.id === lines.id);
   if (!groups.length && !missing && !error) return null;
   const reload = async () => { await Promise.all([load(), refresh()]); };
   return (
-    <MemorySection title="Private companion notes" footer="These memories stay with that companion unless you share them with other agents.">
+    <MemorySection title={companionId ? "Private memories about me" : "Private companion notes"} footer="These memories stay with that companion unless you share them with other agents.">
       {error ? (
         <Quiet error>
           <span>Could not load private memories</span>

@@ -117,21 +117,25 @@ test('no new settings overlay paints rounded-full status tag spans', async () =>
   assert.deepEqual(badPills, []);
 });
 
-test('private pages stay a browse list; only Memory edits automatic upkeep', async () => {
+test('private pages stay a browse list; Memory and Settings share dream editors', async () => {
   const source = name => readFile(path.join(settingsDir, `Rubato${name}.tsx`), 'utf8');
   const me = await source('MePages');
   assert.match(me, /<MemorySection[\s\S]*?<MemoryList>[\s\S]*?<ListRow>/);
   const dashboard = await source('MemoryDream');
-  assert.match(dashboard, /<MemoryCard>[\s\S]*?<Switch aria-label=\{improvementLabel\}[\s\S]*?<\/MemoryCard>/);
-  assert.match(dashboard, /<FoldedSettingsSection id="rubato-upkeep-targets"[\s\S]*?<FoldedSettingsSection id="rubato-upkeep-advanced"[\s\S]*?<DreamModelsEditor/);
-  assert.match(dashboard, /<CompanionUpkeep/);
+  assert.match(dashboard, /<Switch aria-label=\{improvementLabel\}/);
+  assert.match(dashboard, /<DefaultDreamModels[\s\S]*?<FoldedSettingsSection id="rubato-upkeep-advanced"[\s\S]*?<DreamModelsEditor/);
+  assert.doesNotMatch(dashboard, /rubato-upkeep-targets/);
+  assert.match(await source('ModelsPage'), /<DefaultDreamModels/);
+  for (const name of ['CompanionSettings', 'MemorySegno']) {
+    assert.match(await source(name), /<CompanionUpkeep/);
+    assert.match(await source(name), /<DreamNow/);
+  }
   const proposals = await source('SkillProposals');
   assert.match(proposals, /<ChatMarkdown /);
   assert.doesNotMatch(proposals, /<pre\b/);
   assert.doesNotMatch(await source('UserMemory'), /<SessionRules\b/);
   for (const file of ['ModelsPage', 'CompanionSettings', 'MemoryIntro']) {
     const page = await source(file);
-    assert.doesNotMatch(page, /DreamModelsEditor|<DocsUpkeep/);
     assert.match(page, /<DreamLink/);
   }
 });

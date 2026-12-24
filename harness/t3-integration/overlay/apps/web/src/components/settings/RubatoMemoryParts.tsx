@@ -17,6 +17,16 @@ import { toastManager } from "../ui/toast";
 import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 import { RubatoSettingsGroupSection } from "./RubatoSettingsPatterns";
 
+export function MemoryHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
+  return <header className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-4">
+    <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
+      <h1 className="text-[21px] font-semibold tracking-tight">{title}</h1>
+      {subtitle ? <div className="mt-1 text-xs text-muted-foreground tabular-nums">{subtitle}</div> : null}
+    </div>
+    {actions ? <div className="flex flex-wrap items-center gap-2 text-xs">{actions}</div> : null}
+  </header>;
+}
+
 // --- Settings & forms (DESIGN.md 2.1): only where the person changes values.
 
 export function MemoryCard({

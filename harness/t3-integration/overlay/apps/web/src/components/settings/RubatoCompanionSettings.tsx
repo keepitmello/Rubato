@@ -81,9 +81,9 @@ import { RubatoCompanionFace, useOpenCompanionRoom } from "../chat/RubatoCompani
 import { RubatoCompanionModelSwitchHost } from "../chat/RubatoCompanionModelSwitchDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { useRubatoModels } from "./RubatoMemorySettings";
-import { DOCS_CADENCE_LABELS, DreamLink, upkeepModelName } from "./RubatoDreamLink";
-import { rubatoMemory } from "../../state/rubatoMemory";
+import { DreamLink } from "./RubatoDreamLink";
+import { CompanionUpkeep } from "./RubatoCompanionUpkeep";
+import { DreamNow, DreamStamp, useDreamCenter } from "./RubatoDreamControls";
 import {
   Select,
   SelectGroup,
@@ -1424,32 +1424,17 @@ function DeleteCompanionCard({ companion, name }: { companion: CompanionChoice; 
   );
 }
 
-function DreamSummary({ companion }: { companion: CompanionChoice }) {
+export function CompanionDreamSettings({ companion }: { companion: CompanionChoice }) {
   const environmentId = useReadyEnvironmentId();
-  const [inherited, setInherited] = useState<string[]>([]);
-  const catalogue = useRubatoModels();
-  const nameOf = (slug: string) => upkeepModelName(catalogue, slug);
-  const dream = companion.settings.dream!;
-  useEffect(() => {
-    let live = true;
-    setInherited([]);
-    if (!dream.models?.length && environmentId) {
-      void rubatoMemory.dreamCenter(environmentId).then(({ targets }) => {
-        const target = targets.find((row) => row.kind === "companion" && row.companionId === companion.id);
-        if (live) setInherited(target?.models?.map(({ model }) => model) ?? []);
-      }).catch(() => {});
-    }
-    return () => { live = false; };
-  }, [environmentId, companion.id, dream.models?.length]);
-  const models = dream.models?.length ? dream.models.map(({ model }) => model) : inherited;
+  const state = useDreamCenter(environmentId);
+  const target = state.center?.targets.find((item) => item.kind === "companion" && item.companionId === companion.id);
   return (
-    <Section id="rubato-companion-dream" title="Automatic upkeep">
-      <Row title="Upkeep models" control={<DreamLink />} description={
-        <span data-rubato-companion-dream-models="" className="block break-all">
-          {models.length ? <span translate="no">{models.map(nameOf).join(" → ")}</span> : <span>Use default models</span>}
-          <span className="block"><span>Tidying documents</span> · <span>{DOCS_CADENCE_LABELS[dream.docs.cadence]}</span></span>
-        </span>
-      } />
+    <Section id="rubato-companion-dream" title="Memory (Dream)" aside={<DreamLink />}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+        {state.centerFailed ? <span>Could not read dream status</span> : <DreamStamp target={target} />}
+        <DreamNow environmentId={environmentId} state={state} companionId={companion.id} />
+      </div>
+      <CompanionUpkeep key={companion.id} companion={companion} state={state} />
     </Section>
   );
 }
@@ -1696,7 +1681,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <ConnectionsSection companion={companion} title={name} />
 
-      {settings.dream ? <DreamSummary companion={companion} /> : null}
+      {settings.dream ? <CompanionDreamSettings key={companion.id} companion={companion} /> : null}
 
       <section data-rubato-companion-advanced="">
         <RubatoInactiveSection

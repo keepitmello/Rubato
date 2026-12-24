@@ -1,6 +1,6 @@
 // Settings > Models: unified home for all role-based model assignments. New conversations (default
 // model and thinking effort) opens the page; then agent allocation with an on-demand model
-// comparison sheet, titles and the effective upkeep models, with links to Companions
+// comparison sheet, titles and the default dream models, with links to Companions
 // and Voice transcription.
 import { useAtomValue } from "@effect/atom-react";
 import type { ModelSelection, ProviderInstanceId } from "@t3tools/contracts";
@@ -15,7 +15,7 @@ import {
   resolveDefaultProviderModelSelection,
 } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
-import { rubatoMemory, type DreamModel } from "../../state/rubatoMemory";
+import { DefaultDreamModels, useDreamStatus } from "./RubatoDreamControls";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { ALLOCATION_DEFAULTS_HANDLED_EVENT } from "../desktop/RubatoAllocationDefaultsNotice";
@@ -25,7 +25,6 @@ import { Button } from "../ui/button";
 import { RubatoAgentAllocationSection } from "./RubatoAgentAllocation";
 import { EffortDefaultRow, useEffortSettings } from "./RubatoEffortSettings";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
-import { filterDefaultLadderToCatalogue } from "./RubatoMemorySettings.logic";
 import { RubatoGroupedCard } from "./RubatoSettingsPatterns";
 import { RubatoTitleModelsSection } from "./RubatoTitleModels";
 import { RubatoWorkerModelCompare } from "./RubatoWorkerModelCompare";
@@ -38,7 +37,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { DreamLink, upkeepModelName } from "./RubatoDreamLink";
+import { DreamLink } from "./RubatoDreamLink";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -97,35 +96,7 @@ export function RubatoModelsPage() {
     [providers],
   );
 
-  const [dreamModels, setDreamModels] = useState<readonly DreamModel[] | null>(null);
-  const [dreamModelsCustom, setDreamModelsCustom] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
-
-  const loadAll = useCallback(async () => {
-    if (environmentId === null) return;
-    const m = await rubatoMemory.status(environmentId).catch(() => null);
-    if (m?.models) {
-      setDreamModels(m.models);
-      setDreamModelsCustom(Boolean(m.customModels));
-    }
-  }, [environmentId]);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
-
-  useEffect(() => {
-    const refreshDreamModels = () => void loadAll();
-    window.addEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, refreshDreamModels);
-    return () => window.removeEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, refreshDreamModels);
-  }, [loadAll]);
-  const effectiveDreamModels = useMemo(() => {
-    if (!dreamModels) return null;
-    return dreamModelsCustom ? dreamModels : filterDefaultLadderToCatalogue(dreamModels, catalogue);
-  }, [dreamModels, dreamModelsCustom, catalogue]);
-
-  const nameOf = (slug: string) => upkeepModelName(catalogue, slug);
-
   const modelDisabledReason = useScopedModelDisabledReason(scopedSettings, providerEntries, false);
 
   const setDefaultModel = (value: ModelSelection | null) => {
@@ -246,11 +217,7 @@ export function RubatoModelsPage() {
 
       <RubatoTitleModelsSection />
 
-      <SettingsSection id="rubato-dream-models" title="Automatic upkeep">
-        <SettingsRow title="Upkeep models" description={effectiveDreamModels?.length
-          ? <span translate="no" className="break-words">{effectiveDreamModels.map((entry) => nameOf(entry.model)).join(" → ")}</span>
-          : "Use default models"} control={<DreamLink />} />
-      </SettingsSection>
+      <DefaultDreamSettings />
 
       <SettingsSection
         id="rubato-other-models"
@@ -276,5 +243,21 @@ export function RubatoModelsPage() {
         />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+export function DefaultDreamSettings() {
+  const environmentId = useReadyEnvironmentId();
+  const dream = useDreamStatus(environmentId);
+  useEffect(() => {
+    window.addEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, dream.reloadStatus);
+    return () => window.removeEventListener(ALLOCATION_DEFAULTS_HANDLED_EVENT, dream.reloadStatus);
+  }, [dream.reloadStatus]);
+
+  return (
+      <SettingsSection id="rubato-dream-models" title="Memory (Dream)">
+        <DefaultDreamModels data={dream} />
+        <div className="px-3 py-1"><DreamLink /></div>
+      </SettingsSection>
   );
 }

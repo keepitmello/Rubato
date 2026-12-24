@@ -21,7 +21,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { isMemoryTopic, oldestRef, recordName } from "./RubatoMemoryPage.logic";
+import { isMemoryTopic, recordName } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import {
   ActivityList,
@@ -38,15 +38,19 @@ import {
   MemorySection,
   monthDay,
   Muted,
-  namedInInterface,
+  MemoryCard, MemoryHeader, MemoryFold,
   NoteLines,
   Quiet,
   RowTitle,
 } from "./RubatoMemoryParts";
+import { MePages } from "./RubatoMePages";
+import { CompanionUpkeep } from "./RubatoCompanionUpkeep";
+import { DreamNow, DreamStamp } from "./RubatoDreamControls";
+import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import { DiffView } from "./RubatoMemorySettings";
 import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 
-export type SegnoTarget = { readonly path: string; readonly companionId?: string };
+export type SegnoTarget = { readonly path: string; readonly companionId?: string; readonly settings?: "dream" };
 
 type Topic = Pick<MePage, "path" | "title" | "description">;
 
@@ -62,9 +66,8 @@ export function SegnoView({
   onTarget: (target: SegnoTarget | null) => void;
 }) {
   const companionId = target?.companionId ?? "segno";
-  const { companions, environmentId } = data;
-  const [other, setOther] = useState<SegnoMemoryView | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { environmentId } = data;
+  const companion = useRubatoCompanion().companions.find((entry) => entry.id === companionId);
   const [retry, setRetry] = useState(0);
   const [topics, setTopics] = useState<ReadonlyMap<string, Topic[]> | null>(null);
   const [topicsFailed, setTopicsFailed] = useState(false);
@@ -83,27 +86,15 @@ export function SegnoView({
     return () => { cancelled = true; };
   }, [environmentId, retry]);
   useEffect(() => {
-    setOther(null);
-    setFailed(false);
-    if (companionId === "segno" || environmentId === null) return;
-    let cancelled = false;
-    void rubatoSegnoMemory.memory(environmentId, companionId).then(
-      (view) => { if (!cancelled) setOther(namedInInterface(view)); },
-      () => { if (!cancelled) setFailed(true); },
-    );
-    return () => { cancelled = true; };
-  }, [companionId, environmentId, retry]);
-  useEffect(() => {
     if (target?.path || !returning.current || !topicList.current) return;
     const row = [...topicList.current.querySelectorAll<HTMLElement>("[data-topic]")].find((item) => item.dataset.topic === returning.current);
     row?.focus();
     returning.current = null;
   }, [target, topics]);
-  const view = companionId === "segno" ? data.segno : other?.id === companionId ? other : null;
-  const reload = companionId === "segno" ? data.reloadSegno : () => {
-    setRetry((value) => value + 1);
-    return Promise.resolve();
-  };
+  const view = data.records.get(companionId);
+  const reload = () => data.reloadRecord(companionId);
+  const profile = data.center?.targets.find((entry) => entry.kind === "companion" && entry.companionId === companionId);
+  const name = view?.title ?? uiText(companion?.title ?? profile?.title ?? companionId);
   const selected = topics?.get(companionId) ?? [];
   const back = () => onTarget(companionId === "segno" ? null : { companionId, path: "" });
   if (target?.path && view) return (
@@ -144,26 +135,22 @@ export function SegnoView({
   );
   return (
     <>
-      {data.companionsFailed ? (
-        <Quiet error>
-          <span>Could not load companions.</span>
-          <Button size="xs" variant="outline" onClick={() => void data.reloadCompanions()}>Try again</Button>
-        </Quiet>
-      ) : null}
-      {companions && companions.length > 1 ? (
-        <div className="px-4">
-          <RubatoFilterBar
-            className="[&_[data-slot=toggle-group]]:max-w-full [&_[data-slot=toggle-group]]:overflow-x-auto"
-            ariaLabel="Companion"
-            options={companions.map((entry) => ({ value: entry.id, label: uiText(entry.title) }))}
-            value={companionId}
-            onValueChange={(id) => onTarget({ companionId: id, path: "" })}
-          />
-        </div>
-      ) : null}
-      {view ? (
+      <MemoryHeader title={<span translate="no">{name}</span>}
+        subtitle={data.centerFailed ? "Could not read dream status" : <DreamStamp target={profile} />}
+        actions={<DreamNow environmentId={environmentId} state={data} companionId={companionId} />} />
+      <div className="px-4">
+        <RubatoFilterBar<"memory" | "dream">
+          ariaLabel="Companion"
+          options={[{ value: "memory", label: uiText("Memory notes") }, { value: "dream", label: "Dream settings" }]}
+          value={target?.settings ?? "memory"}
+          onValueChange={(value) => onTarget({ companionId, path: "", ...(value === "dream" ? { settings: "dream" } : {}) })}
+        />
+      </div>
+      {target?.settings === "dream" ? companion?.settings.dream ? (
+        <MemoryCard><CompanionUpkeep companion={companion} state={data} /></MemoryCard>
+      ) : <Quiet>Could not load dream settings</Quiet> : view ? (
         <SegnoBody key={view.id} data={data} view={view} topics={topicsSection} onRead={(path) => onTarget({ companionId, path })} onChanged={reload} />
-      ) : (companionId === "segno" ? data.segnoError : failed) ? (
+      ) : data.failedRecords.has(companionId) ? (
         <Quiet error>
           <span>Could not load this companion’s memory.</span>
           <Button size="xs" variant="outline" onClick={() => void reload()}>Try again</Button>
@@ -171,6 +158,14 @@ export function SegnoView({
       ) : <Loading />}
     </>
   );
+}
+
+// The section labels come from each companion’s own Markdown; keep custom headings intact.
+function statusHeading(title: string, index: number) {
+  if (/^(열린 것|open( items)?|진행 중인 일)$/i.test(title.trim())) return "Ongoing work";
+  if (/^(지금 이 순간|지금|now|current|right now|현재 상태)$/i.test(title.trim())) return "Current status";
+  if (/^(이야기|stories)$/i.test(title.trim())) return "Topics";
+  return title || (index ? "Current status" : "Ongoing work");
 }
 
 function SegnoBody({
@@ -188,7 +183,10 @@ function SegnoBody({
 }) {
   const sender = useCompanionSender(data.environmentId, view.id);
   const [showAll, setShowAll] = useState(false);
-  const questions = view.questions?.items ?? [];
+  const all = view.questions?.items ?? [];
+  const questions = all.filter((item) => !item.sent && !item.proposal);
+  const proposals = all.filter((item) => !item.sent && item.proposal);
+  const answered = all.filter((item) => item.sent);
   const us = view.about.filter((line) => line.kind === "us");
   const diaries = view.records.filter((day) => day.diary).length;
   const records = showAll ? view.records : view.records.slice(0, RECORDS_SHOWN);
@@ -205,12 +203,22 @@ function SegnoBody({
         </p>
       ) : null}
 
+      {[{ title: "Unanswered questions", items: questions }, { title: "Prompt suggestions", items: proposals }].map(({ title, items }) => items.length ? (
+        <MemorySection key={title} title={title} aside={items.length}>
+          <MemoryList>
+            {items.map((item) => <LineRow key={item.id} view={view} item={item} mode="answer" proposal={item.proposal} canSend={sender.ready} onSend={send} />)}
+          </MemoryList>
+        </MemorySection>
+      ) : null)}
+      {answered.length > 0 ? (
+        <MemoryFold title="Answered questions" count={answered.length}>
+          <MemoryList>{answered.map((item) => <LineRow key={item.id} view={view} item={item} mode="answer" proposal={item.proposal} canSend={sender.ready} onSend={send} />)}</MemoryList>
+        </MemoryFold>
+      ) : null}
+      <MePages environmentId={data.environmentId} companionId={view.id} shared={data.user?.topics.flatMap((topic) => topic.items) ?? []}
+        refresh={async () => { await Promise.all([onChanged(), data.reloadUser()]); }} />
       {view.status?.sections.map((section, index) => (
-        <MemorySection
-          key={section.title}
-          title={section.title ? <span translate="no">{section.title}</span> : "Overview"}
-          aside={index === 0 && view.status?.updatedAt ? <span>{`Updated ${ago(view.status.updatedAt)}`}</span> : undefined}
-        >
+        <MemorySection key={section.title || index} title={statusHeading(section.title, index)} aside={section.items.length}>
           <MemoryList>
             {section.items.map((item) => (
               <LineRow key={item.id} view={view} item={item} mode="change" canSend={sender.ready} onSend={send} />
@@ -218,21 +226,6 @@ function SegnoBody({
           </MemoryList>
         </MemorySection>
       ))}
-
-      <MemorySection
-        title="Questions for you"
-        aside={<Dots parts={[questions.length === 1 ? "1 item" : `${questions.length} items`, oldestRef(questions) ? `Oldest from ${oldestRef(questions)}` : null]} />}
-        footer={questions.length > 0 ? `Answers go to ${view.title}'s conversation as your message.` : undefined}
-      >
-        {questions.length === 0 ? <Quiet>{`${view.title} has nothing to ask.`}</Quiet> : null}
-        {questions.length > 0 ? (
-          <MemoryList>
-            {questions.map((item) => (
-              <LineRow key={item.id} view={view} item={item} mode="answer" proposal={item.proposal} canSend={sender.ready} onSend={send} />
-            ))}
-          </MemoryList>
-        ) : null}
-      </MemorySection>
 
       {us.length > 0 ? (
         <MemorySection title="Between the two of you">

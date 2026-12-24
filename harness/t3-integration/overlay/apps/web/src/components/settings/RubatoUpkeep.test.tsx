@@ -3,7 +3,10 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { MePages } from "./RubatoMePages";
-import { DreamView } from "./RubatoMemoryDream";
+import { CompanionUpkeep } from "./RubatoCompanionUpkeep";
+import { useRubatoCompanion } from "../../state/rubatoCompanion";
+import { useDreamCenter, DreamNow } from "./RubatoDreamControls";
+import { DreamView, ProposalsView } from "./RubatoMemoryDream";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import type { UserMemoryItem } from "../../state/rubatoMemory";
 
@@ -22,10 +25,11 @@ vi.mock("./RubatoSkillProposals", () => ({ SkillProposalsSection: () => null, us
 vi.mock("./settingsLayout", () => ({ useSettingsSearchTarget: () => null, useSettingsSearchTargetId: () => null }));
 vi.mock("./RubatoMemorySettings", () => ({ DreamModelsEditor: () => null, useRubatoModels: () => [] }));
 vi.mock("./RubatoMemoryParts", () => {
-  const Part = ({ title, children, actions, aside }: { title?: ReactNode; children?: ReactNode; actions?: ReactNode; aside?: ReactNode }) =>
-    <div>{title}{aside}{children}{actions}</div>;
-  return { MemorySection: Part, MemoryList: Part, ListRow: Part, Muted: Part, Quiet: Part, RowTitle: Part,
-    Dots: Part, MemoryCard: Part, MemoryRow: Part, reportError: vi.fn(), shortStamp: (stamp: string) => stamp };
+  const Part = ({ title, children, actions, aside, subtitle }: { subtitle?: ReactNode; title?: ReactNode; children?: ReactNode; actions?: ReactNode; aside?: ReactNode }) =>
+    <div>{title}{subtitle}{aside}{children}{actions}</div>;
+  const Row = ({ onClick, value, ...props }: { onClick?: () => void; value?: ReactNode }) => <div><button onClick={onClick}>{value}</button><Part {...props} /></div>;
+  return { MemoryHeader: Part, Loading: () => null, BackLink: Part, MemorySection: Part, MemoryList: Part, ListRow: Part, Muted: Part, Quiet: Part, RowTitle: Part,
+    Dots: Part, MemoryCard: Part, MemoryRow: Row, reportError: vi.fn(), shortStamp: (stamp: string) => stamp };
 });
 
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
@@ -119,10 +123,21 @@ it("keeps a stale draft visible and does not share on edit or forget", async () 
   expect(api.meEdit).toHaveBeenLastCalledWith(env, { ...address, text: null });
   expect(api.meShare).not.toHaveBeenCalled();
 });
-function dashboard(environmentId: MemoryPageData["environmentId"] = env, stores: unknown[] = []) {
-  const data = { environmentId, stores, status: null, searchConfig: null, setStores: vi.fn(), reloadStores: vi.fn() } as unknown as MemoryPageData;
-  return <DreamView data={data} onTop={vi.fn()} onOpenStore={vi.fn()} />;
+const openCompanion = vi.fn();
+function Dashboard({ supplied }: { supplied: MemoryPageData }) {
+  const state = useDreamCenter(supplied.environmentId);
+  const data = { ...supplied, ...state };
+  if (!data.environmentId) return null;
+  return <>
+    <DreamView data={data} onTop={vi.fn()} onOpenStore={vi.fn()} onCompanion={openCompanion} />
+    <ProposalsView data={data} summary={{ reviewDelayed: api.delayed } as never} />
+  </>;
 }
+function dashboard(environmentId: MemoryPageData["environmentId"] = env, stores: unknown[] = []) {
+  const data = { environmentId, stores, records: new Map(), status: null, searchConfig: null, setStores: vi.fn(), reloadStores: vi.fn() } as unknown as MemoryPageData;
+  return <Dashboard supplied={data} key={environmentId} />;
+}
+const byText = (text: string) => [...host.querySelectorAll("button")].find((item) => item.textContent === text)!;
 const fold = (section: string) => host.querySelector<HTMLButtonElement>(`#rubato-upkeep-${section} button`)!;
 it("shows failure scope but not paths, then routes individual runs and toggles suggestions", async () => {
   api.delayed = true;
@@ -133,13 +148,12 @@ it("shows failure scope but not paths, then routes individual runs and toggles s
   expect(host.querySelector('[data-improvement-state="segno-first"]')).toBeTruthy();
   expect(host.querySelector("[data-improvement-delayed]")).toBeTruthy();
   expect(bySelector("[data-upkeep-run-all]").disabled).toBe(true);
-  expect(fold("targets").getAttribute("aria-expanded")).toBe("false");
+  expect(fold("targets")).toBeNull();
   expect(fold("advanced").getAttribute("aria-expanded")).toBe("false");
-  await click(fold("targets"));
+  await click(byText("Run history"));
   expect(host.textContent).toContain("No folder");
-  await click(bySelector('[data-upkeep-run-target="user:"]'));
-  await click(bySelector('[data-upkeep-run-target="docs:roo"]'));
-  expect(api.dreamNow.mock.calls).toEqual([[env, { kind: "user" }], [env, { kind: "docs", companionId: "roo" }]]);
+  await click(byText("Dream now"));
+  expect(api.dreamNow).toHaveBeenCalledWith(env, { kind: "user" });
   api.dreamCenter.mockResolvedValue({ ...center, selfImprovementEnabled: false });
   await click(host.querySelector<HTMLElement>("[role=switch]")!);
   expect(api.config).toHaveBeenCalledWith(env, { selfImprovementEnabled: false });
@@ -152,19 +166,29 @@ it("respects the environment lock", async () => {
   await click(host.querySelector<HTMLElement>("[role=switch]")!);
   expect(api.config).not.toHaveBeenCalled();
 });
-it("uses the dashboard name even for a nameless profile and targets its ID in both drawers", async () => {
+it("uses the dashboard name even for a nameless profile and targets its ID in the shared editor", async () => {
   api.dreamCenter.mockResolvedValue({
     ...center,
     targets: [center.targets[1], { kind: "companion", companionId: "roo", title: "라임", enabled: true }],
   });
   await mount(dashboard());
-  expect(fold("targets").textContent).toContain("라임");
-  await click(fold("targets"));
-  await click(fold("advanced"));
+  expect(host.textContent).toContain("라임");
   expect(host.textContent).not.toContain("New companion");
-  expect([...host.querySelectorAll('[translate="no"]')].filter((el) => el.textContent === "라임")).toHaveLength(2);
+  const label = [...host.querySelectorAll('[translate="no"]')].find((el) => el.textContent === "라임")!;
+  await click(label.parentElement!.parentElement!.querySelector("button")!);
+  expect(openCompanion).toHaveBeenCalledWith("roo");
+  dispose();
+  function Editor() {
+    const state = useDreamCenter(env);
+    const profile = useRubatoCompanion().companions[1]!;
+    return <><CompanionUpkeep companion={profile} state={state} /><DreamNow environmentId={env} state={state} companionId={profile.id} /></>;
+  }
+  await mount(<Editor />);
+  await click(byText("Run document cleanup"));
+  await click(byText("Dream now"));
+  expect(api.dreamNow.mock.calls).toEqual([[env, { kind: "docs", companionId: "roo" }], [env, { kind: "companion", companionId: "roo" }]]);
   await click(bySelector('[data-companion-clear-models="roo"]'));
-  await click(host.querySelectorAll<HTMLButtonElement>('[data-companion-remove-root="/docs"]')[1]!);
+  await click(bySelector('[data-companion-remove-root="/docs"]'));
   expect(api.saveSettings.mock.calls).toEqual([
     [env, { dream: { models: [] } }, "roo"],
     [env, { dream: { docs: { roots: [] } } }, "roo"],
@@ -188,18 +212,14 @@ it("tidies enabled stores and shared memory once, then docs after the same compa
     expect(api.dreamNow).toHaveBeenLastCalledWith(env, { kind: "docs", companionId: "segno" });
   } finally { vi.useRealTimers(); }
 });
-it("keeps failed projects, shared and companion runs visible with Segno off and supports project controls", async () => {
+it("keeps failed projects, shared and companion runs visible with Segno off without exposing private paths", async () => {
   api.dreamCenter.mockResolvedValue({ ...center, targets: [{ kind: "user", enabled: true, lastStatus: "failed" },
     { ...center.targets[1], running: false, enabled: false, lastStatus: "crashed" }] });
   await mount(dashboard(env, [{ store: "alpha", enabled: false, lastRun: { status: "failed", reason: "/private" } }]));
   expect(host.querySelector('[data-improvement-state="self-review"]')).toBeTruthy();
   expect(host.querySelector("[role=alert]")?.textContent).toContain("alpha, Shared memory, Segno · Memory");
   expect(host.textContent).not.toContain("/private");
-  await click(fold("targets"));
-  await click(bySelector('[data-upkeep-toggle-store="alpha"]'));
-  expect(api.config).toHaveBeenCalledWith(env, { store: "alpha", enabled: true });
-  await click(bySelector('[data-upkeep-run-store="alpha"]'));
-  expect(api.dream).toHaveBeenCalledWith(env, "alpha");
+  expect(fold("targets")).toBeNull();
 });
 
 it("waits for a connection, then ignores late replies from the previous environment", async () => {
@@ -237,7 +257,7 @@ it("recovers status failures in place and keeps the advanced search switch conne
     searchConfig: { route: "gateway", effectiveRoute: "gateway", rerank: false },
     setSearchConfig: vi.fn(), reloadSearchConfig: vi.fn(),
   } as unknown as MemoryPageData;
-  await mount(<DreamView data={data} onOpenStore={vi.fn()} onTop={vi.fn()} />);
+  await mount(<Dashboard supplied={data} />);
   expect(host.querySelector("[role=alert]")).toBeTruthy();
   await click(bySelector("[data-upkeep-retry]"));
   expect(data.reloadStores).toHaveBeenCalledOnce();

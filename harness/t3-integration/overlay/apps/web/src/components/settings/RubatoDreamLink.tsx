@@ -13,10 +13,10 @@ export const DOCS_CADENCE_LABELS: Record<DocsCadence, string> = {
 export function DreamLink({ onOpen }: { onOpen?: () => void }) {
   const navigate = useNavigate();
   return (
-    <Button size="sm" variant="outline" onClick={() => {
+    <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => {
       onOpen?.();
       void navigate({ to: "/memory", search: { view: "dream" } });
-    }}>Open automatic upkeep</Button>
+    }}>Open Memory (Dream)</Button>
   );
 }
 

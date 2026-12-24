@@ -11,8 +11,8 @@ import type {
 } from "../../state/rubatoMemory";
 import type { SegnoAboutLine, SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 
-export type MemoryView = "home" | "me" | "projects" | "segno" | "dream";
-export const MEMORY_VIEWS: readonly MemoryView[] = ["home", "me", "projects", "segno", "dream"];
+export type MemoryView = "home" | "me" | "projects" | "segno" | "dream" | "proposals";
+export const MEMORY_VIEWS: readonly MemoryView[] = ["home", "me", "projects", "segno", "dream", "proposals"];
 
 /**
  * What /memory keeps in its address, so a link or a reload lands on the same place:
@@ -25,12 +25,13 @@ export interface MemorySearch {
   readonly file?: string;
   readonly record?: string;
   readonly companion?: string;
+  readonly settings?: "dream";
 }
 
 export interface MemoryAddress {
   readonly view: MemoryView;
   readonly project: { readonly store: string; readonly file?: string } | null;
-  readonly segno: { readonly path: string; readonly companionId?: string } | null;
+  readonly segno: { readonly path: string; readonly companionId?: string; readonly settings?: "dream" } | null;
 }
 
 // The router parses search values as JSON, so a store named "2026" arrives as a number.
@@ -52,14 +53,15 @@ export function memorySearch(raw: Record<string, unknown>): MemorySearch {
     ...(file ? { file } : {}),
     ...(record ? { record } : {}),
     ...(companion ? { companion } : {}),
+    ...(raw.settings === "dream" ? { settings: "dream" } : {}),
   };
 }
 
 export function memoryAddress(search: MemorySearch): MemoryAddress {
   return {
-    view: search.view ?? "home",
+    view: search.view ?? (search.store ? "projects" : search.companion || search.record ? "segno" : "me"),
     project: search.store ? { store: search.store, ...(search.file ? { file: search.file } : {}) } : null,
-    segno: search.record || search.companion ? { path: search.record ?? "", ...(search.companion ? { companionId: search.companion } : {}) } : null,
+    segno: search.record || search.companion || search.settings ? { path: search.record ?? "", ...(search.settings ? { settings: search.settings } : {}), ...(search.companion ? { companionId: search.companion } : {}) } : null,
   };
 }
 
@@ -71,6 +73,7 @@ export function memorySearchFor(address: MemoryAddress): MemorySearch {
     ...(view === "projects" && project
       ? { store: project.store, ...(project.file ? { file: project.file } : {}) }
       : {}),
+    ...(view === "segno" && segno?.settings ? { settings: segno.settings } : {}),
     ...(view === "segno" && segno?.path ? { record: segno.path } : {}),
     ...(view === "segno" && segno?.companionId ? { companion: segno.companionId } : {}),
   };
@@ -107,6 +110,17 @@ export function insightLanguage(uiLanguage: string | null): string {
 /** Stores that hold memory; an empty one is not memory and is not listed. */
 export function listedStores<S extends Pick<MemoryStoreSummary, "empty" | "files">>(stores: readonly S[]): S[] {
   return stores.filter((store) => !(store.empty ?? store.files === 0));
+}
+
+/** A store can have multiple working roots. Only hide it if all its roots are companion homes. */
+export function projectStores(stores: readonly MemoryStoreSummary[], homes: readonly string[]) {
+  const canonical = (path: string) => {
+    const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
+    return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;
+  };
+  const excluded = new Set(homes.filter(Boolean).map(canonical));
+  return listedStores(stores).filter((store) => !store.home &&
+    !(store.roots?.length && store.roots.every((root) => excluded.has(canonical(root)))));
 }
 
 export type NeedsYou =

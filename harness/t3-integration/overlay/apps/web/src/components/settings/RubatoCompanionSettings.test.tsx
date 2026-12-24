@@ -42,6 +42,7 @@ vi.mock("./settingsLayout", () => ({
 }));
 vi.mock("./RubatoCompanionPicture", () => ({ RubatoCompanionPicture: () => <div data-testid="picture" /> }));
 vi.mock("./RubatoMemorySettings", () => ({
+  DreamModelsEditor: ({ title, models, description }: { title: string; models: unknown[]; description: ReactNode }) => <div>{title}{models.length ? "Personal model" : description}</div>,
   useRubatoModels: () => [{ slug: "fixture/global", name: "Shared model" }, { slug: "fixture/local", name: "Personal model" }],
 }));
 vi.mock("../../state/rubatoMemory", () => ({
@@ -171,17 +172,17 @@ it("lists a single companion too, with its card in its own words and a way to ch
   expect(fake.calls.some((call) => call.action === "save-piece")).toBe(false);
 });
 
-it.each([false, true])("describes Dream selection with a companion override: %s", async (override) => {
+it.each([false, true])("edits Dream selection with a companion override: %s", async (override) => {
   const dream = { models: override ? [{ model: "fixture/local" }] : [], docs: { cadence: "weekly", roots: [] } };
   fake.companions = [row("segno", "Segno", { settings: { ...settings, dream } })];
   const host = await mount();
   const text = () => host.querySelector("[data-rubato-companion-dream-models]")?.textContent;
   await vi.waitFor(() => expect(text()).toContain(override ? "Personal model" : "Shared model"));
   expect(text()).not.toContain("fixture/");
-  expect(host.textContent).toContain("Upkeep models");
-  expect(text()).toContain("Every week");
-  expect(host.querySelector("#rubato-companion-dream [role=combobox]")).toBeNull();
-  await act(async () => button(host, "Open automatic upkeep")!.click());
+  expect(host.textContent).toContain("Dream models");
+  expect(host.textContent).toContain("Every week");
+  expect(host.querySelector("#rubato-companion-dream [role=combobox]")).toBeTruthy();
+  await act(async () => button(host, "Open Memory (Dream)")!.click());
   expect(fake.navigate).toHaveBeenCalledWith({ to: "/memory", search: { view: "dream" } });
 });
 

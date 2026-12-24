@@ -70,7 +70,7 @@ function ManualSetup({ environmentId }: {
     browser: text("Setting up the browser…", "브라우저를 준비하는 중입니다…"),
     computerUse: text("Checking computer control…", "컴퓨터 제어 권한을 확인하는 중입니다…"),
     segno: text("Starting Segno…", "세뇨를 켜는 중입니다…"),
-    auxiliary: text("Testing automatic upkeep and titles…", "메모리 자동 정리와 제목 생성을 테스트하는 중입니다…"),
+    auxiliary: text("Testing Memory (Dream) and titles…", "메모리 (꿈)과 제목 생성을 테스트하는 중입니다…"),
     phone: text("Preparing your phone connection…", "휴대폰 연결을 준비하는 중입니다…"),
   };
 
@@ -130,7 +130,7 @@ function ManualSetup({ environmentId }: {
   const pending = Object.entries(status.steps).filter(([, step]) => !step.done).map(([name]) => name);
   const firstError = pending.map(key => job?.results[key]?.error).find(Boolean);
   const modelErrors: Record<string, string> = {
-    "dream-failed": text("Memory upkeep check failed. Check the model connection and try again.", "메모리 자동 정리 테스트를 완료할 수 없습니다. 모델 연결을 확인하고 다시 시도하세요."),
+    "dream-failed": text("Memory (Dream) check failed. Check the model connection and try again.", "메모리 (꿈) 테스트를 완료할 수 없습니다. 모델 연결을 확인하고 다시 시도하세요."),
     "title-failed": text("Title generation check failed. Check the model connection and try again.", "제목 생성 테스트를 완료할 수 없습니다. 모델 연결을 확인하고 다시 시도하세요."),
     "missing-usable-model": text("Connect a provider for the models you’ve chosen.", "선택한 모델을 쓸 수 있는 계정을 연결하세요."),
   };
@@ -153,8 +153,8 @@ function ManualSetup({ environmentId }: {
         {choosing && !running ? (
           <>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {text("Install the browser and computer controls, start Segno, and test automatic upkeep and titles. Your existing settings stay in place.",
-                "브라우저와 컴퓨터 제어 도구를 설치하고 세뇨를 켭니다. 메모리 자동 정리와 제목 생성도 테스트합니다. 기존 설정은 그대로 유지됩니다.")}
+              {text("Install the browser and computer controls, start Segno, and test Memory (Dream) and titles. Your existing settings stay in place.",
+                "브라우저와 컴퓨터 제어 도구를 설치하고 세뇨를 켭니다. 메모리 (꿈)과 제목 생성도 테스트합니다. 기존 설정은 그대로 유지됩니다.")}
             </p>
             <p className="text-[13px] text-foreground">{text("Connect your phone with Tailscale too?", "Tailscale로 휴대폰도 연결할까요?")}</p>
             <div className="flex flex-wrap gap-2">

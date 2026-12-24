@@ -213,7 +213,7 @@ export function RunView({
       ) : null}
 
       {detail.report ? (
-        <MemoryFold title="Upkeep report">
+        <MemoryFold title="The dream's report">
           <div className="px-4 pt-1 text-[13px]">
             <ChatMarkdown text={detail.report} cwd={undefined} />
           </div>
@@ -543,14 +543,14 @@ export function DreamModelsEditor({
   models,
   onChange,
   title = "Models",
-  description = "Automatic upkeep uses the first available model in this list.",
-  subject = "automatic upkeep",
+  description = "Memory (Dream) uses the first available model in this list.",
+  subject = "Memory (Dream)",
 }: {
   models: readonly DreamModel[];
   onChange: (next: readonly DreamModel[]) => void;
   title?: string;
   description?: ReactNode;
-  /** Which task uses these models, for labels such as “Add a model to automatic upkeep”. */
+  /** Which task uses these models, for labels such as “Add a model to Memory (Dream)”. */
   subject?: string;
 }) {
   const catalogue = useRubatoModels();
@@ -582,7 +582,7 @@ export function DreamModelsEditor({
           >
             <span className="w-4 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
             <ModelIcon slug={entry.model} />
-            <span className="min-w-24 flex-1 basis-24">
+            <span className="min-w-0 flex-1 basis-28">
               <span className="block truncate text-[13px]" translate="no">{nameOf(entry.model)}</span>
               {catalogue.length > 0 && !resolvedCatalogueMatch(entry.model) ? (
                 <span className="block text-xs text-warning-foreground">Not in the current model list</span>
@@ -595,7 +595,7 @@ export function DreamModelsEditor({
                 update(index, next === DEFAULT_REASONING ? null : (next as DreamReasoning));
               }}
             >
-              <SelectTrigger size="sm" className="w-44 max-w-full" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
+              <SelectTrigger size="sm" className="w-28 max-w-full" aria-label={`Reasoning for ${nameOf(entry.model)}`}>
                 <SelectValue>{entry.reasoning ? REASONING_LABELS[entry.reasoning] : "Default"}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>

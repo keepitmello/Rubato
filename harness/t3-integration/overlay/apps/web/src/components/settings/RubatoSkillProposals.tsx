@@ -23,7 +23,7 @@ import { Dialog, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTit
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { ago, MemorySection } from "./RubatoMemoryParts";
+import { ago } from "./RubatoMemoryParts";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { RubatoStatusTag } from "./RubatoSettingsPatterns";
 
@@ -445,18 +445,17 @@ export function SkillProposalsSection({ environmentId }: { environmentId: Enviro
   if (!snapshot.value) return <LoadError />;
   const pending = snapshot.value.proposals.filter((p) => p.state === "ready_for_user" || p.state === "in_progress");
   const history = snapshot.value.proposals.filter((p) => p.state === "approved" || p.state === "rejected").slice(0, 10);
-  if (!pending.length && !history.length) return null;
   return (
-    <MemorySection title={uiText("Improvement proposals")}>
+    <>
       <div className="min-w-0 px-4">
-        <ProposalList environmentId={environmentId} rows={pending} />
+        {pending.length ? <ProposalList environmentId={environmentId} rows={pending} /> : <p className="text-[13px] text-muted-foreground">No pending suggestions.</p>}
         {history.length > 0 && (
           <Disclosure kind="history" open={historyOpen} onOpenChange={setHistoryOpen} label={uiText("Recent decisions")}>
             <ProposalList environmentId={environmentId} rows={history} />
           </Disclosure>
         )}
       </div>
-    </MemorySection>
+    </>
   );
 }
 

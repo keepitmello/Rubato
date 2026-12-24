@@ -42,7 +42,7 @@ export function RubatoMemoryIntro() {
         <DialogHeader>
           <DialogTitle>Rubato remembers your projects</DialogTitle>
           <DialogDescription>
-            Rubato organizes new conversations daily. Review them anytime in Memory.
+            Memory (Dream) organizes new conversations daily. Review them anytime in Memory.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

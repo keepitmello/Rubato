@@ -1,13 +1,9 @@
-// Projects: a browse list of stores. Opening one is a detail (DESIGN.md 2.6): its name and actions
-// lead, its questions follow as a list (one file = one question's current answer) with the open
-// question beside it, and the switches it has sit in one grouped card at the bottom. A question's
-// history is an activity log, commit by commit, each opening its diff in place.
+// One selected project. A note or a run replaces the list rather than opening a third pane.
 import {
   ArrowRightIcon,
   DownloadIcon,
   MessageSquareIcon,
   PencilIcon,
-  PlayIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -18,7 +14,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { filterQuestions, listedStores, questionTitle, type QuestionFilter } from "./RubatoMemoryPage.logic";
+import { filterQuestions, questionTitle, type QuestionFilter } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import {
   ActivityList,
@@ -31,8 +27,7 @@ import {
   Dots,
   ListRow,
   Loading,
-  MemoryCard,
-  MemoryFold,
+  MemoryCard, MemoryHeader,
   MemoryList,
   MemoryRow,
   MemorySection,
@@ -41,7 +36,8 @@ import {
   reportError,
   RowTitle,
 } from "./RubatoMemoryParts";
-import { DiffView, FileViewer, tildePath, useAskInChat } from "./RubatoMemorySettings";
+import { lastResult } from "./RubatoDreamControls";
+import { RunView, DiffView, FileViewer, tildePath, useAskInChat } from "./RubatoMemorySettings";
 import { RubatoFilterBar } from "./RubatoSettingsPatterns";
 
 export type ProjectTarget = { readonly store: string; readonly file?: string };
@@ -55,13 +51,6 @@ const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly 
 };
 
 const WRITER_LABEL = { dream: "Automatic", session: "Session", you: "You" } as const;
-
-/** Where a store is used, as line parts: the words translate, the folders stay as they are. */
-function where(store: MemoryStoreSummary, home: string | null): Array<string | { readonly keep: string; readonly lead: string }> {
-  if (store.home) return ["Used in your home folder"];
-  if (store.roots && store.roots.length > 0) return [{ lead: "Used in", keep: store.roots.map((root) => tildePath(root, home)).join(", ") }];
-  return ["No project folder recorded yet"];
-}
 
 function homeOf(memoryRoot: string | null): string | null {
   return memoryRoot?.endsWith("/.rubato/memory") ? memoryRoot.slice(0, -"/.rubato/memory".length) : null;
@@ -81,47 +70,7 @@ export function ProjectsView({
   if (data.stores === null) return <Loading />;
   const store = target ? data.stores.find((entry) => entry.store === target.store) : undefined;
   if (target && store) return <StoreDetail key={store.store} data={data} store={store} home={home} file={target.file ?? null} onTarget={onTarget} />;
-  const listed = listedStores(data.stores).toSorted((a, b) => String(b.lastChangeAt ?? "").localeCompare(String(a.lastChangeAt ?? "")));
-  const empty = data.stores.filter((entry) => !listed.includes(entry)).toSorted((a, b) => a.store.localeCompare(b.store));
-  return (
-    <MemorySection
-      title="Projects"
-      aside={<span>{listed.length === 1 ? "1 project" : `${listed.length} projects`}</span>}
-      footer="Each project keeps its own memory; only that project's lead reads it."
-    >
-      {listed.length === 0 ? <Quiet>A project's memory appears the first time an agent saves something in it.</Quiet> : null}
-      {listed.length > 0 ? (
-        <MemoryList>
-          {listed.map((entry) => (
-            <ListRow key={entry.store} onClick={() => onTarget({ store: entry.store })} trailing={entry.lastChangeAt ? ago(entry.lastChangeAt) : undefined}>
-              <RowTitle className="font-medium">
-                <span translate="no">{entry.store}</span>
-              </RowTitle>
-              <Muted className="truncate text-[13px] leading-[18px]">
-                <Dots parts={[entry.files === 1 ? "1 note" : `${entry.files} notes`, ...where(entry, home), entry.enabled ? null : "Auto-upkeep off"]} />
-              </Muted>
-            </ListRow>
-          ))}
-        </MemoryList>
-      ) : null}
-      {empty.length > 0 ? (
-        <MemoryFold title="Empty project memory" count={empty.length}>
-          <MemoryList>
-            {empty.map((entry) => (
-              <ListRow key={entry.store} trailing="Nothing saved yet">
-                <RowTitle className="text-muted-foreground">
-                  <span translate="no">{entry.store}</span>
-                </RowTitle>
-                <Muted className="truncate">
-                  <Dots parts={where(entry, home)} />
-                </Muted>
-              </ListRow>
-            ))}
-          </MemoryList>
-        </MemoryFold>
-      ) : null}
-    </MemorySection>
-  );
+  return <Quiet>{target ? "Could not open this memory." : "A project's memory appears the first time an agent saves something in it."}</Quiet>;
 }
 
 function StoreDetail({
@@ -168,11 +117,13 @@ function StoreDetail({
     }),
     [files],
   );
-  // The question open beside the list: the one asked for, else the newest.
-  const open = file && files?.some((entry) => entry.path === file) ? file : (shown[0]?.path ?? null);
-  const openEntry = files?.find((entry) => entry.path === open) ?? null;
+  const openEntry = files?.find((entry) => entry.path === file);
+  const [run, setRun] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const last = store.lastRun;
 
   const setEnabled = async (enabled: boolean) => {
+    setBusy(true);
     const previous = data.stores;
     data.setStores(previous?.map((entry) => (entry.store === store.store ? { ...entry, enabled } : entry)) ?? null);
     try {
@@ -181,15 +132,18 @@ function StoreDetail({
       data.setStores(previous ? [...previous] : null);
       reportError("Could not save the setting", cause);
     }
+    setBusy(false);
   };
   const runNow = async () => {
+    setBusy(true);
     try {
       await rubatoMemory.dream(environmentId, store.store);
-      toastManager.add({ type: "info", title: `Upkeep started for ${store.store}`, description: "This can take several minutes." });
+      toastManager.add({ type: "info", title: `Dream started for ${store.store}`, description: "This can take several minutes." });
       await data.reloadStores();
     } catch (cause) {
-      reportError("Could not start upkeep", cause);
+      reportError("Could not start the dream", cause);
     }
+    setBusy(false);
   };
   const removeStore = async () => {
     const ok = await confirmAction(
@@ -207,32 +161,51 @@ function StoreDetail({
     }
   };
 
+  if (run) return <>
+    <BackLink label={<span translate="no">{store.store}</span>} onClick={() => setRun(null)} />
+    <RunView environmentId={environmentId} store={store} runId={run} hero={(detail) => <MemoryHeader title="What it changed"
+      subtitle={<span translate="no">{store.store}</span>}
+      actions={<Button variant="outline" size="sm" disabled={!detail} onClick={() => detail && void ask({ run: detail })}>Ask in chat</Button>} />} />
+  </>;
+  if (file) return <>
+    <BackLink label={<span translate="no">{store.store}</span>} onClick={() => onTarget({ store: store.store })} />
+    {openEntry ? (
+              <QuestionDetail
+                key={`${openEntry.path}:${signal}`}
+                data={data}
+                store={store}
+                entry={openEntry}
+                onAsk={() => void ask({ file: openEntry.path })}
+                onChanged={() => {
+                  setSignal((value) => value + 1);
+                  void data.reloadStores();
+                }}
+                onDeleted={() => {
+                  onTarget({ store: store.store });
+                  setSignal((value) => value + 1);
+                  void data.reloadStores();
+                }}
+              />
+    ) : files || error ? <Quiet error>Could not open this memory.</Quiet> : <Loading />}
+  </>;
   return (
     <>
-      <BackLink label="Projects" onClick={() => onTarget(null)} />
-      <DetailHero
-        title={<span translate="no">{store.store}</span>}
-        line={<Dots parts={[store.files === 1 ? "1 note" : `${store.files} notes`, ...where(store, home), store.lastChangeAt ? `Updated ${ago(store.lastChangeAt)}` : null]} />}
-        note="Each entry holds the current answer for one topic."
-        actions={
-          <DetailActions
-            actions={[
-              { label: "Ask in chat", icon: MessageSquareIcon, onClick: () => void ask() },
-              {
-                label: store.running ? "Running" : "Run now",
-                icon: PlayIcon,
-                busy: store.running !== null,
-                disabled: store.running !== null,
-                onClick: () => void runNow(),
-              },
-            ]}
-          />
-        }
-      />
-
+      <MemoryHeader title={<span translate="no">{store.store}</span>}
+        subtitle={<Dots parts={[store.files === 1 ? "1 note" : `${store.files} notes`,
+          store.running ? "Dreaming" : last ? "Last dream" : "No dream has run yet",
+          last && !store.running ? ago(last.finishedAt ?? last.startedAt) : null,
+          last && !store.running ? lastResult(last.status) : null]} />}
+        actions={<>
+          <span>Daily dream</span>
+          <Switch aria-label={`Daily dream for ${store.store}`} checked={store.enabled} disabled={busy} onCheckedChange={(enabled) => void setEnabled(enabled)} />
+          <Button size="sm" variant="outline" disabled={busy || Boolean(store.running)} onClick={() => void runNow()}>Dream now</Button>
+          {last?.landed && last.changed ? <Button size="sm" variant="ghost" onClick={() => setRun(last.runId)}>What it changed</Button> : null}
+        </>} />
       <div className="space-y-3">
-        <div className="px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4">
+          <Button size="xs" variant="ghost" onClick={() => void ask()}><MessageSquareIcon className="size-3" />Ask in chat</Button>
           <RubatoFilterBar<QuestionFilter>
+            className="max-w-full flex-wrap [&>div:last-child]:min-w-44 [&_[data-slot=toggle-group]]:flex-wrap"
             ariaLabel="Filter notes"
             options={[
               { value: "all", label: `All ${files?.length ?? ""}`.trim() },
@@ -251,8 +224,7 @@ function StoreDetail({
         {error ? <Quiet error>{error}</Quiet> : null}
         {files === null && !error ? <Loading /> : null}
         {files ? (
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:gap-0">
-            <div className="min-w-0 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-9rem)] lg:overflow-y-auto lg:pe-3">
+          <div className="min-w-0">
               {shown.length === 0 ? <Quiet>No matching notes.</Quiet> : null}
               <MemoryList label={shown.length === 1 ? "1 note" : `${shown.length} notes`}>
                 {shown.map((entry) => {
@@ -261,7 +233,6 @@ function StoreDetail({
                     <ListRow
                       key={entry.path}
                       data-file={entry.path}
-                      selected={entry.path === open}
                       onClick={() => onTarget({ store: store.store, file: entry.path })}
                     >
                       <RowTitle clamp={2}>
@@ -275,34 +246,11 @@ function StoreDetail({
                 })}
               </MemoryList>
             </div>
-            {openEntry ? (
-              <QuestionDetail
-                key={`${openEntry.path}:${signal}`}
-                data={data}
-                store={store}
-                entry={openEntry}
-                onAsk={() => void ask({ file: openEntry.path })}
-                onChanged={() => {
-                  setSignal((value) => value + 1);
-                  void data.reloadStores();
-                }}
-                onDeleted={() => {
-                  onTarget({ store: store.store });
-                  setSignal((value) => value + 1);
-                  void data.reloadStores();
-                }}
-              />
-            ) : null}
-          </div>
         ) : null}
       </div>
 
-      <MemoryCard title="This memory">
-        <MemoryRow actions={<Switch aria-label={`Daily upkeep for ${store.store}`} checked={store.enabled} onCheckedChange={(enabled) => void setEnabled(enabled)} />}>
-          <span>Daily upkeep</span>
-          <Muted>Runs daily on new chats to organize this memory.</Muted>
-        </MemoryRow>
-        {!store.shared && <MemoryRow
+      {!store.shared && <MemoryCard title="This memory">
+        <MemoryRow
           actions={
             <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
               <Trash2Icon className="size-3" />
@@ -312,8 +260,8 @@ function StoreDetail({
         >
           <span>Delete this memory</span>
           <Muted>A backup copy is saved before deleting.</Muted>
-        </MemoryRow>}
-      </MemoryCard>
+        </MemoryRow>
+      </MemoryCard>}
     </>
   );
 }
@@ -349,7 +297,7 @@ function QuestionDetail({
     }
   };
   return (
-    <article data-question-detail="" className="min-w-0 space-y-5 lg:border-s lg:border-[var(--rb-hairline)] lg:ps-4">
+    <article data-question-detail="" className="min-w-0 space-y-5 wrap-anywhere">
       <DetailHero
         size="pane"
         title={<span translate="no">{questionTitle(entry)}</span>}

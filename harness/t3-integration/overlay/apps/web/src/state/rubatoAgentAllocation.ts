@@ -56,8 +56,8 @@ export interface DefaultsUpdateInfo {
 
 export function defaultsUpdateImpact({ targets }: DefaultsUpdateInfo): string {
   if (!targets?.dream) return "Resets your model lists. Rules and notes stay.";
-  if (!targets.allocation) return "Resets your automatic upkeep models. Other settings stay.";
-  return "Resets your model lists and automatic upkeep models. Rules and notes stay.";
+  if (!targets.allocation) return "Resets your Memory (Dream) models. Other settings stay.";
+  return "Resets your model lists and Memory (Dream) models. Rules and notes stay.";
 }
 
 export interface AgentAllocationStatus {
