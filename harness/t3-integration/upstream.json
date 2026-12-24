@@ -169,6 +169,7 @@
     "packages/shared/src/themePalettes.ts": "853e4b681ef024f949a8294df13e90b4009e1ce048b5c96d698b4f551bd7309d",
     "apps/web/src/components/settings/ThemeSettings.tsx": "1445ce25bc05fcf22fa854f44e6164185bd9850dde196a337a0d3f221e5f7883",
     "apps/web/src/themeBoot.test.ts": "1f8e95ade344af1307e0910362c4d98ba8e727f67aa1693dd6fa5f4c7011b838",
+    "apps/web/src/hooks/useTheme.ts": "e4672316fad53ec5c6b3cf03dd9ce850dd656c800f36d2adeeb296fb91954ac8",
     "apps/web/src/components/chat/ThreadDetailsCard.tsx": "acea281853a20b46922737c2130b26a878b73f260e144d22405bb8d5045be306",
     "apps/web/src/components/chat/PanelLayoutControls.tsx": "c46ef988f3957df5f32a97e7386d967bdf7c155af2b7e7448b14f91a15c416bf",
     "apps/web/src/components/chat/ThreadDetailsBlocks.tsx": "b8d354bf0ec2420cd91b032ed83b2e660f5142ab72a9f354369dc485bcd8019a",

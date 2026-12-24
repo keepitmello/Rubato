@@ -1,5 +1,5 @@
 // The phone's themes: the Rubato library themes the desktop offers (packages/shared
-// rubatoThemes.ts through theme-edits.mjs), Ocean first and by default.
+// rubatoThemes.ts through theme-edits.mjs), Nocturne in dark mode by default.
 //
 // T3's mobile theme tests name T3's palettes (grove, iris, t3-chat), which the Rubato library
 // replaced; theme-tests.json moves them onto Rubato's library. Generated with lock-diff.mjs from
@@ -13,15 +13,17 @@ export const mobileThemeOverlays = [];
 export const mobileThemeEdits = {
   ...themeTests,
   // Themes: the Rubato library themes the desktop offers (packages/shared rubatoThemes.ts,
-  // reached through BUILT_IN_THEMES), Ocean first and by default; T3's standard palette is not offered.
+  // reached through BUILT_IN_THEMES), Nocturne in dark mode by default; T3's standard palette is not offered.
   'packages/shared/src/mobileTheme.ts': [
     ['export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n',
-      'export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n/** Rubato: a fresh install, or a saved theme this build lacks, shows Ocean, as the desktop does. */\nexport const RUBATO_DEFAULT_MOBILE_THEME_ID = "ocean" as const;\n', 'replace'],
+      'export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;\n/** Rubato: a fresh install, or a saved theme this build lacks, shows Nocturne, as the desktop does. */\nexport const RUBATO_DEFAULT_MOBILE_THEME_ID = "nocturne" as const;\n/** Rubato: a fresh install, or an invalid saved mode, defaults to dark mode, as the desktop does. */\nexport const RUBATO_DEFAULT_MOBILE_THEME_MODE = "dark" as const;\n', 'replace'],
     ['  { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },\n  { id: "material-you", label: "Material You" },',
       '  // Rubato: no "T3 Code" card; the desktop offers only its library themes.\n  { id: "material-you", label: "Material You" },', 'replace'],
     ['    ? (value as MobileThemeId)\n    : DEFAULT_MOBILE_THEME_ID;',
       '    ? (value as MobileThemeId)\n    : RUBATO_DEFAULT_MOBILE_THEME_ID;', 'replace'],
-    // Rubato: a saved "t3-code" (T3's standard palette, no longer offered) falls back to Ocean too.
+    ['export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {\n  return value === "light" || value === "dark" || value === "system" ? value : "system";\n}',
+      'export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {\n  return value === "light" || value === "dark" || value === "system"\n    ? value\n    : RUBATO_DEFAULT_MOBILE_THEME_MODE;\n}', 'replace'],
+    // Rubato: a saved "t3-code" (T3's standard palette, no longer offered) falls back to Nocturne too.
     ['(MOBILE_THEME_IDS as readonly string[]).includes(value)',
       '([...BUILT_IN_THEME_IDS, "material-you"] as readonly string[]).includes(value)', 'replace'],
     ['import {\n  BUILT_IN_THEMES,\n', 'import {\n  BUILT_IN_THEME_IDS,\n  BUILT_IN_THEMES,\n', 'replace'],

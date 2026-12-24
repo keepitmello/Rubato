@@ -139,3 +139,29 @@ test("T3's stock themes are gone from every list the app reads", { skip: !proces
   const toolbar = await read('apps/mobile/src/components/ComposerToolbar.tsx');
   assert.match(toolbar, /\? "bg-primary\/20"/);
 });
+
+test('fresh installs default to Nocturne in dark mode on web and mobile', { skip: !process.env.T3_SOURCE }, async () => {
+  const read = (relative) => readFile(path.join(process.env.T3_SOURCE, relative), 'utf8');
+
+  const palette = await read('apps/web/src/themePalette.ts');
+  assert.match(palette, /const NOCTURNE_THEME_ID = "nocturne" as const;/);
+  assert.match(palette, /if \(theme === "system" \|\| theme === "light" \|\| theme === "dark"\) return NOCTURNE_THEME_ID;/);
+
+  const useTheme = await read('apps/web/src/hooks/useTheme.ts');
+  assert.match(
+    useTheme,
+    /const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = \{\s*theme: "dark",\s*resolvedTheme: "dark",\s*systemDark: false,\s*followSystem: false,\s*appearanceMode: "dark",\s*themeHalves: null,\s*\};/,
+  );
+
+  const html = await read('apps/web/index.html');
+  assert.match(html, /const isBareOrUnknown =[\s\S]*?!isKnownTheme;/);
+  assert.match(html, /const themeId = isBareOrUnknown \? "nocturne" : rawThemeId;/);
+  assert.match(html, /const theme = isKnownTheme && storedTheme \? storedTheme : "dark";/);
+  assert.match(html, /const hasSelection = halfThemeId !== null \|\| isThemed;/);
+  assert.match(html, /const splashColors = BUILT_IN_THEME_PALETTES\.nocturne\.dark;/);
+
+  const mobile = await read('packages/shared/src/mobileTheme.ts');
+  assert.match(mobile, /export const RUBATO_DEFAULT_MOBILE_THEME_ID = "nocturne" as const;/);
+  assert.match(mobile, /export const RUBATO_DEFAULT_MOBILE_THEME_MODE = "dark" as const;/);
+  assert.match(mobile, /:\s*RUBATO_DEFAULT_MOBILE_THEME_MODE;/);
+});
