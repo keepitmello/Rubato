@@ -180,10 +180,18 @@ export type CompanionPieceId =
   | "identity"
   | "user"
   | "companion"
+  | "work"
   | "tools"
   | "delivery"
   | "memory"
   | "coda";
+
+export interface PendingPieceUpdate {
+  readonly id: string;
+  readonly kind: "major" | "minor";
+  readonly version?: string;
+  readonly note: string;
+}
 
 export interface CompanionPiece {
   readonly id: CompanionPieceId;
@@ -192,15 +200,23 @@ export interface CompanionPiece {
   readonly description: string;
   /** False for the tools piece: it describes the real tools and follows the product. */
   readonly editable: boolean;
+  /** True for additive personal pieces that default to empty. */
+  readonly optional?: boolean;
   readonly defaultText: string;
   /** The person's own version; absent while the piece follows the default. */
   readonly personalText?: string;
+  /** True when a personal `companion.md` replaces Rubato's built-in operational rules. */
+  readonly overridesDefault?: boolean;
   /** The product default that version was seeded from; absent when the base is unknown. */
   readonly baseText?: string;
   /** True for a copy that predates seeding: Rubato has no record of the default it came from. */
   readonly baseUnknown?: boolean;
   /** Rubato's default moved since this copy was made. */
   readonly defaultChanged?: boolean;
+  /** True when any unresolved update for this piece is labeled `major`. */
+  readonly majorUpdate?: boolean;
+  /** Unresolved upstream updates accumulated for this piece. */
+  readonly pendingUpdates?: readonly PendingPieceUpdate[];
 }
 
 export interface CompanionSettingsPatch {
@@ -330,10 +346,13 @@ export const rubatoCompanion = {
   status: (env: EnvironmentId | null) => call<CompanionStatus>(env, "status"),
   saveSettings: (env: EnvironmentId | null, patch: CompanionSettingsPatch, companionId = selectedCompanionId) =>
     call<CompanionStatus>(env, "save-settings", { patch, companionId }),
-  pieces: (env: EnvironmentId | null) => call<{ pieces: CompanionPiece[] }>(env, "pieces"),
+  pieces: (env: EnvironmentId | null) => call<{ pieces: CompanionPiece[]; reviewSupported?: boolean; reviewRequested?: string | null }>(env, "pieces"),
   /** An empty text, or the default itself, returns the piece to the default. */
   savePiece: (env: EnvironmentId | null, id: CompanionPieceId, text: string) =>
     call<{ pieces: CompanionPiece[] }>(env, "save-piece", { id, text }),
+  /** Keeps the person's current piece and marks pending default updates resolved. */
+  acknowledgeUpdate: (env: EnvironmentId | null, id: CompanionPieceId) =>
+    call<{ pieces: CompanionPiece[] }>(env, "acknowledge-update", { id }),
   /** Asks Segno to review the defaults that moved; the engine's control tower wakes it. */
   reviewPersona: (env: EnvironmentId | null) =>
     call<{ pieces: CompanionPiece[]; reviewRequested: string | null }>(env, "review-persona"),

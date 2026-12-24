@@ -14,6 +14,11 @@ export type Proposal =
       readonly after?: string;
       readonly items?: readonly ProposalEdit[];
       readonly reason?: string;
+      readonly mode?: "patch" | "rewrite";
+      readonly summary?: string;
+      readonly updateIds?: readonly string[];
+      readonly resetCompanion?: boolean;
+      readonly companionBefore?: string;
     }
   | {
       readonly kind: "avatar" | "icon";
@@ -27,6 +32,23 @@ export type Proposal =
     };
 
 const STATUSES: readonly ProposalStatus[] = ["open", "applied", "declined", "superseded", "stale"];
+
+function optionalEditMeta(raw: Record<string, unknown>) {
+  const mode: "patch" | "rewrite" | undefined = raw.mode === "patch" || raw.mode === "rewrite" ? raw.mode : undefined;
+  const summary = typeof raw.summary === "string" && raw.summary.trim() ? raw.summary : undefined;
+  const updateIds = Array.isArray(raw.updateIds) && raw.updateIds.every((uid) => typeof uid === "string")
+    ? (raw.updateIds as string[])
+    : undefined;
+  const resetCompanion = raw.resetCompanion === true ? true : undefined;
+  const companionBefore = typeof raw.companionBefore === "string" ? raw.companionBefore : undefined;
+  return {
+    ...(mode ? { mode } : {}),
+    ...(summary ? { summary } : {}),
+    ...(updateIds ? { updateIds } : {}),
+    ...(resetCompanion ? { resetCompanion } : {}),
+    ...(companionBefore !== undefined ? { companionBefore } : {}),
+  };
+}
 
 /**
  * One proposal from the Mac, or null for anything that does not read as one. A status this phone
@@ -54,7 +76,26 @@ export function decodeProposal(value: unknown): Proposal | null {
       typeof edit.after === "string" && (edit.reason === undefined || typeof edit.reason === "string") &&
       (status === "open" ? edit.status === "open" : status === "superseded" || ["applied", "declined", "stale"].includes(edit.status))) ||
       new Set(items.map(edit => edit.id)).size !== items.length) return null;
-    return { kind: "piece", id: item.id, createdAt, status, label, items };
+    return {
+      kind: "piece",
+      id: item.id,
+      createdAt,
+      status,
+      label,
+      items: items.map((edit) => {
+        const meta = optionalEditMeta(edit as Record<string, unknown>);
+        return {
+          id: edit.id,
+          status: edit.status,
+          piece: edit.piece,
+          label: edit.label,
+          before: edit.before,
+          after: edit.after,
+          ...(edit.reason !== undefined ? { reason: edit.reason } : {}),
+          ...meta,
+        };
+      }),
+    };
   }
   if (typeof item.before !== "string" || typeof item.after !== "string") return null;
   return {
@@ -67,6 +108,7 @@ export function decodeProposal(value: unknown): Proposal | null {
     before: item.before,
     after: item.after,
     ...note,
+    ...optionalEditMeta(item),
   };
 }
 

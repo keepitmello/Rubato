@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { chooseAll, chooseEdit, compareProposal, inlineProposal, proposalMarkup, reviewCopy, reviewDecision, reviewGroups, reviewItems } from "./rubatoProposal.ts";
+import { chooseAll, chooseEdit, compareProposal, inlineProposal, proposalMarkup, reviewCopy, reviewDecision, reviewGroups, reviewItems, shouldUseBlockDiff } from "./rubatoProposal.ts";
 
 describe("proposal review", () => {
   it("aligns Markdown blocks and folds consecutive matches, including repeated paragraphs", () => {
@@ -64,5 +64,17 @@ describe("persona bundle", () => {
     expect(words.selection(all)).toBe("3건 모두 선택됨");
     expect(words.reason).toBe("루에게 남길 이유 (선택)");
     expect(reviewCopy("ko").reason).toBe("이유 남기기 (선택)");
+  });
+  it("routes rewrites, migrations, empty creates, and multi-block edits to block diff", () => {
+    expect(shouldUseBlockDiff({ before: "short", after: "changed" })).toBe(false);
+    expect(shouldUseBlockDiff({ before: "short", after: "changed", mode: "rewrite" })).toBe(true);
+    expect(shouldUseBlockDiff({ before: "", after: "## Work rules" })).toBe(true);
+    expect(shouldUseBlockDiff({ before: "a", after: "b", resetCompanion: true })).toBe(true);
+    expect(shouldUseBlockDiff({ before: "line1\nline2", after: "line1\nline3" })).toBe(true);
+  });
+  it("includes confirmResetCompanionIds only for checked resetCompanion items", () => {
+    const mig = { ...one, id: "m1", piece: "work", resetCompanion: true };
+    expect(reviewDecision([mig], {})).toEqual({ applyIds: ["m1"], declineIds: [], reasons: {}, confirmResetCompanionIds: ["m1"] });
+    expect(reviewDecision([mig], { m1: { checked: false, reason: "wait" } })).toEqual({ applyIds: [], declineIds: ["m1"], reasons: { m1: "wait" } });
   });
 });

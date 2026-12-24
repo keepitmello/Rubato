@@ -25,6 +25,7 @@ import { MessageCircleIcon, PlugIcon, PlusIcon, RotateCcwIcon } from "lucide-rea
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ComponentPropsWithoutRef,
@@ -35,6 +36,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   companionModelAccounts, companionGeminiStart, isCompanionEngineModel, signedOutCompanionAccounts,
 } from "@t3tools/shared/rubatoCompanionModelChoice";
+import { compareProposal } from "@t3tools/shared/rubatoProposal";
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
 
 import { cn } from "../../lib/utils";
@@ -132,83 +134,69 @@ function useLanguage(): "en" | "ko" {
 }
 
 
-interface DiffRow {
-  readonly kind: "same" | "removed" | "added";
-  readonly text: string;
-}
-
-/** The lines Rubato removed and added, in order; unchanged lines are left out of the compare view. */
-function lineDiff(before: string, after: string): DiffRow[] {
-  const a = before.split("\n");
-  const b = after.split("\n");
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const A = a.slice(start, endA);
-  const B = b.slice(start, endB);
-  // Longest common subsequence, in one flat table (row-major), so the walk picks removed and added
-  // lines in the order they read. Unchanged lines are not part of what this view shows.
-  const width = B.length + 1;
-  const table = new Array<number>((A.length + 1) * width).fill(0);
-  const at = (i: number, j: number): number => table[i * width + j] ?? 0;
-  for (let i = A.length - 1; i >= 0; i -= 1) {
-    for (let j = B.length - 1; j >= 0; j -= 1) {
-      table[i * width + j] =
-        (A[i] ?? "") === (B[j] ?? "") ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
-    }
-  }
-  const rows: DiffRow[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < A.length && j < B.length) {
-    const lineA = A[i] ?? "";
-    const lineB = B[j] ?? "";
-    if (lineA === lineB) {
-      i += 1;
-      j += 1;
-    } else if (at(i + 1, j) >= at(i, j + 1)) {
-      rows.push({ kind: "removed", text: lineA });
-      i += 1;
-    } else {
-      rows.push({ kind: "added", text: lineB });
-      j += 1;
-    }
-  }
-  while (i < A.length) rows.push({ kind: "removed", text: A[i++] ?? "" });
-  while (j < B.length) rows.push({ kind: "added", text: B[j++] ?? "" });
-  return rows;
-}
-
 /** Rubato's changes base → new, and the person's copy beside the new default. Nothing merges here. */
-function PieceCompare({ piece }: { piece: CompanionPiece }) {
-  const changes = piece.baseText === undefined ? [] : lineDiff(piece.baseText, piece.defaultText);
+function PieceCompare({ piece, busy, onAcknowledge }: { piece: CompanionPiece; busy: boolean; onAcknowledge?: (() => void) | undefined }) {
+  const comparison = piece.baseText === undefined ? null : compareProposal(piece.baseText, piece.defaultText);
+  const diffRows = comparison?.changes.filter((row) => row.kind !== "unchanged") ?? [];
+  const updates = piece.pendingUpdates ?? [];
   return (
     <div className="mt-3 flex flex-col gap-3 rounded-md border border-border/60 p-3">
+      {piece.overridesDefault ? (
+        <p data-rubato-companion-override="" className="rounded bg-muted/60 px-2.5 py-2 text-xs text-foreground">
+          This file overrides Rubato&apos;s built-in operational rules, so automatic product updates are paused. Move personal rules into work and reset this piece to resume automatic updates.
+        </p>
+      ) : null}
+      {updates.length > 0 ? (
+        <div data-rubato-companion-updates="" className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Pending upstream updates</span>
+          <ul className="flex flex-col gap-1 text-xs text-foreground">
+            {updates.map((update) => (
+              <li key={update.id} className="flex flex-wrap items-baseline gap-1.5">
+                <RubatoStatusTag tone={update.kind === "major" ? "warning" : "outline"}>
+                  <span>{update.kind === "major" ? "Major" : "Minor"}</span>
+                  {update.version ? <span translate="no">{` v${update.version}`}</span> : null}
+                </RubatoStatusTag>
+                <span>{update.note}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">What Rubato changed</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">What Rubato changed</span>
+          {onAcknowledge && (piece.defaultChanged || piece.majorUpdate) ? (
+            <Button size="xs" variant="outline" data-rubato-companion-ack={piece.id} disabled={busy} onClick={onAcknowledge}>
+              Keep mine
+            </Button>
+          ) : null}
+        </div>
         {piece.baseUnknown ? (
           <p className="text-xs text-muted-foreground">
             Rubato has no record of the default this copy came from, so only your version and the current
             default are compared.
           </p>
-        ) : changes.length === 0 ? (
+        ) : diffRows.length === 0 ? (
           <p className="text-xs text-muted-foreground">Rubato&apos;s default has not changed since this copy.</p>
         ) : (
           <pre className="max-h-48 overflow-auto rounded bg-muted/40 p-2 text-xs whitespace-pre-wrap">
-            {changes.map((row, index) => (
-              <div
-                key={`${row.kind}-${index}`}
-                className={row.kind === "added" ? "text-success-foreground" : "text-destructive-foreground"}
-              >
-                {row.kind === "added" ? "+ " : "− "}
-                {row.text}
-              </div>
-            ))}
+            {diffRows.map((row, index) => {
+              if (row.kind === "removed") {
+                return <div key={`r-${index}`} className="text-destructive-foreground">− {row.before.source}</div>;
+              }
+              if (row.kind === "added") {
+                return <div key={`a-${index}`} className="text-success-foreground">+ {row.after.source}</div>;
+              }
+              if (row.kind === "modified") {
+                return (
+                  <div key={`m-${index}`}>
+                    <div className="text-destructive-foreground">− {row.before.source}</div>
+                    <div className="text-success-foreground">+ {row.after.source}</div>
+                  </div>
+                );
+              }
+              return null;
+            })}
           </pre>
         )}
       </div>
@@ -235,12 +223,14 @@ function PieceEditor({
   busy,
   initiallyOpen = false,
   onSave,
+  onAcknowledge,
 }: {
   piece: CompanionPiece;
   busy: boolean;
   /** "Full text" on a summary card opens its piece here. */
   initiallyOpen?: boolean;
   onSave: (text: string) => Promise<void>;
+  onAcknowledge?: () => Promise<void>;
 }) {
   const current = piece.personalText ?? piece.defaultText;
   const [open, setOpen] = useState(initiallyOpen);
@@ -254,7 +244,12 @@ function PieceEditor({
       description={piece.description}
       status={
         <span className="flex items-center gap-1">
-          {piece.defaultChanged ? <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag> : null}
+          {piece.overridesDefault ? <RubatoStatusTag tone="warning">Overrides defaults</RubatoStatusTag> : null}
+          {piece.majorUpdate ? (
+            <RubatoStatusTag tone="warning">Major update</RubatoStatusTag>
+          ) : piece.defaultChanged ? (
+            <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
+          ) : null}
           {piece.personalText !== undefined ? <RubatoStatusTag tone="outline">Yours</RubatoStatusTag> : null}
         </span>
       }
@@ -266,8 +261,8 @@ function PieceEditor({
     >
       {open ? (
         <div className="mt-3 flex flex-col gap-2">
-          {piece.personalText !== undefined && (piece.defaultChanged === true || piece.baseUnknown === true) ? (
-            <PieceCompare piece={piece} />
+          {piece.personalText !== undefined && (piece.defaultChanged === true || piece.baseUnknown === true || piece.overridesDefault === true || (piece.pendingUpdates?.length ?? 0) > 0) ? (
+            <PieceCompare piece={piece} busy={busy} onAcknowledge={onAcknowledge ? () => void onAcknowledge() : undefined} />
           ) : null}
           <Textarea
             className="min-h-48"
@@ -1467,9 +1462,12 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   const name = useUiText(companion.title);
   const threadId = companion.threadId;
   const [pieces, setPieces] = useState<CompanionPiece[] | null>(null);
+  const [reviewSupported, setReviewSupported] = useState<boolean>(companion.id === DEFAULT_COMPANION_ID || companion.madeInApp === true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reviewPending, setReviewPending] = useState(false);
+  const reviewPollsRef = useRef(0);
+  const [hasServerReviewStatus, setHasServerReviewStatus] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   // "Full text" opens Advanced at the card's piece.
   const [focusPiece, setFocusPiece] = useState<{ id: CompanionPieceId; at: number } | null>(null);
@@ -1478,7 +1476,16 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   const loadPieces = useCallback(async () => {
     if (environmentId === null) return;
     try {
-      setPieces((await rubatoCompanion.pieces(environmentId)).pieces);
+      const response = await rubatoCompanion.pieces(environmentId);
+      setPieces(response.pieces);
+      if (typeof response.reviewSupported === "boolean") {
+        setReviewSupported(response.reviewSupported);
+      }
+      if (response.reviewRequested !== undefined) {
+        setHasServerReviewStatus(true);
+        setReviewPending(response.reviewRequested !== null);
+        if (response.reviewRequested === null) reviewPollsRef.current = 0;
+      }
       setError(null);
     } catch (cause) {
       console.error("[RubatoCompanionSettings] load companion notes failed", cause);
@@ -1511,12 +1518,22 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
     }
     setBusy(false);
   };
+  const acknowledgePiece = async (id: CompanionPieceId) => {
+    setBusy(true);
+    try {
+      setPieces((await rubatoCompanion.acknowledgeUpdate(environmentId, id)).pieces);
+    } catch (cause) {
+      reportError("Could not keep the current piece", cause);
+    }
+    setBusy(false);
+  };
   const reviewPersona = async () => {
     setBusy(true);
     try {
       const next = await rubatoCompanion.reviewPersona(environmentId);
       setPieces(next.pieces);
       setReviewPending(true);
+      reviewPollsRef.current = 0;
       toastManager.add({
         type: "info",
         title: `${name} will look at it`,
@@ -1531,12 +1548,16 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
   // While a review is on its way, read the pieces again until the companion has seen the new default.
   useEffect(() => {
     if (!reviewPending) return;
-    const timer = window.setInterval(() => void loadPieces(), 3_000);
+    const timer = window.setInterval(() => {
+      reviewPollsRef.current += 1;
+      if (!hasServerReviewStatus && reviewPollsRef.current >= 10) {
+        setReviewPending(false);
+        return;
+      }
+      void loadPieces();
+    }, 3_000);
     return () => window.clearInterval(timer);
-  }, [reviewPending, loadPieces]);
-  useEffect(() => {
-    if (reviewPending && pieces !== null && !pieces.some((piece) => piece.defaultChanged)) setReviewPending(false);
-  }, [pieces, reviewPending]);
+  }, [reviewPending, hasServerReviewStatus, loadPieces]);
   useEffect(() => {
     if (focusPiece === null) return;
     const frame = window.requestAnimationFrame(() =>
@@ -1690,23 +1711,27 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
             {pieces === null && !error ? (
               <SettingsRow title="Reading the prompt" control={<Spinner className="size-4" />} />
             ) : null}
-            <SettingsRow
-              id="rubato-companion-review"
-              title="Rubato's defaults"
-              description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
-              status={
-                pieces?.some((piece) => piece.defaultChanged) ? (
-                  <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
-                ) : reviewPending ? (
-                  <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
-                ) : null
-              }
-              control={
-                <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
-                  {`Have ${name} review it`}
-                </Button>
-              }
-            />
+            {reviewSupported ? (
+              <SettingsRow
+                id="rubato-companion-review"
+                title="Rubato's defaults"
+                description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
+                status={
+                  pieces?.some((piece) => piece.majorUpdate) ? (
+                    <RubatoStatusTag tone="warning">Major update</RubatoStatusTag>
+                  ) : pieces?.some((piece) => piece.defaultChanged) ? (
+                    <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
+                  ) : reviewPending ? (
+                    <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
+                  ) : null
+                }
+                control={
+                  <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
+                    {`Have ${name} review it`}
+                  </Button>
+                }
+              />
+            ) : null}
             {pieces?.map((piece) => (
               <PieceEditor
                 key={`${piece.id}:${piece.personalText ?? ""}:${focusPiece?.id === piece.id ? focusPiece.at : 0}`}
@@ -1714,6 +1739,7 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
                 busy={busy}
                 initiallyOpen={focusPiece?.id === piece.id}
                 onSave={(text) => savePiece(piece.id, text)}
+                onAcknowledge={() => acknowledgePiece(piece.id)}
               />
             ))}
           </div>

@@ -13,13 +13,13 @@
 // Everything here takes a companion's scoped environment (registry companionEnv), like companion.mjs.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { CARD_KEYS, CARD_LIMIT, FACT_LIMIT, ONBOARDING_CORE, ONBOARDING_ITEMS, PICTURE_TYPES, PIECES, PIECE_LIMIT,
-  companionPaths, iconSourcePicture, memoryPiecePath, onboardingActive, personalPiecePath, pictureDir, pictureFile,
-  readPieces, readProfile, seedPromptPieces, writePiece, writeProfile, writeSettings } from './companion.mjs';
+  basePiecePath, commitFileOps, companionPaths, defaultPiecePath, defaultTextHash, iconSourcePicture, memoryPiecePath, notesForPiece,
+  onboardingActive, personalPiecePath, pictureDir, pictureFile, planResolveUpdate, readDefaultUpdateNotes, readPieces, readProfile,
+  readUpdatesState, seedPromptPieces, updatesStatePath, withPromptLock, writePiece, writeProfile, writeSettings } from './companion.mjs';
 import { SvgRefused, sanitizeSvg } from './line-icon/line-icon.mjs';
-import { DEFAULT_COMPANION_ID, appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, unregisterCompanion, validModelSelection } from './registry.mjs';
+import { DEFAULT_COMPANION_ID, appHomesDir, companionEnv, newCompanionId, registerCompanion, retitleCompanion, unregisterCompanion, usesProductTexts, validModelSelection } from './registry.mjs';
 
 export class ManageError extends Error {
   constructor(code, message, status = 400) { super(message); this.name = 'ManageError'; this.code = code; this.status = status; }
@@ -344,21 +344,14 @@ export function setPicture(image, { env = process.env, slot = 'avatar' } = {}) {
 // ---- proposals ------------------------------------------------------------------------------
 
 const LABEL_LIMIT = 120;
+const SUMMARY_LIMIT = 400;
+const UPDATE_ID_LIMIT = 120;
+const MAX_UPDATE_IDS = 32;
 const KEEP_PROPOSALS = 50;
 const STATUSES = new Set(['open', 'applied', 'declined', 'superseded', 'stale']);
 
 const proposalFile = (env, id) => path.join(companionPaths(env).proposals, `${id}.json`);
-// The engine can revise a card while the app server decides it. Serialize the entire
-// read/check/write, not just each atomic rename. A crashed process releases its lock.
-function editProposals(env, work) {
-  const dir = companionPaths(env).proposals;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const lock = new DatabaseSync(path.join(dir, 'lock.sqlite'));
-  try {
-    lock.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE;');
-    return work();
-  } finally { lock.close(); }
-}
+const editProposals = withPromptLock;
 
 function readProposal(env, id) {
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw new ManageError('invalid', 'proposalId is missing');
@@ -415,6 +408,12 @@ function title(request) {
 }
 
 function span(text, item) {
+  if (item.before === '') {
+    if (text.trim() !== '') {
+      throw new ManageError('invalid', 'before is empty, but the piece is not empty: read it with show and copy the excerpt exactly');
+    }
+    return { start: 0, end: 0, item };
+  }
   const start = text.indexOf(item.before);
   if (start < 0) throw new ManageError('invalid', 'before is not in the piece as it is now: read it with show and copy the excerpt exactly');
   if (text.indexOf(item.before, start + 1) !== -1) throw new ManageError('invalid', 'before appears more than once: take a longer excerpt so it is found exactly once');
@@ -425,6 +424,9 @@ function span(text, item) {
 // another item's original text, and one deletion can make room for another insertion.
 function rewrite(text, items) {
   const spans = items.map(item => span(text, item)).sort((a, b) => a.start - b.start);
+  if (spans.length > 1 && spans.some((next) => next.item.before === '')) {
+    throw new ManageError('invalid', 'Proposed excerpts overlap; combine them or use disjoint excerpts');
+  }
   let end = 0;
   let result = '';
   for (const next of spans) {
@@ -437,32 +439,127 @@ function rewrite(text, items) {
   return result;
 }
 
+function defaultHashFor(defaultsDir, piece, env) {
+  if (!defaultsDir || !usesProductTexts(env)) return undefined;
+  const file = defaultPiecePath(defaultsDir, piece, env);
+  if (!existsSync(file)) return undefined;
+  return defaultTextHash(readFileSync(file, 'utf8'));
+}
+
 function proposeText(request, { env, defaultsDir, now, reviewId }) {
   const input = request.items === undefined ? [request] : request.items;
   if (!Array.isArray(input) || !input.length) throw new ManageError('invalid', 'items needs at least one edit');
+  const notes = defaultsDir && usesProductTexts(env) ? readDefaultUpdateNotes(defaultsDir) : { pieces: {} };
   const incoming = input.map(item => {
     const label = title(item);
-    const { piece, before, after } = item;
+    const { piece, before, after, mode, summary, updateIds, resetCompanion } = item;
     if (!PIECES.some(value => value.id === piece)) throw new ManageError('invalid', `piece is one of ${PIECES.map(value => value.id).join(', ')}`);
-    if (typeof before !== 'string' || !before.trim()) throw new ManageError('invalid', 'before is the exact excerpt of the piece being rewritten');
+    if (typeof before !== 'string') throw new ManageError('invalid', 'before is the exact excerpt of the piece being rewritten');
+    if (!before.trim() && before !== '') throw new ManageError('invalid', 'before is the exact excerpt of the piece being rewritten');
     if (typeof after !== 'string' || before === after) throw new ManageError('invalid', 'after must be a different string');
-    return { id: randomUUID(), piece, label, before, after, status: 'open' };
+    if (before === '' && !after.trim()) throw new ManageError('invalid', 'after must be non-empty when creating a piece');
+    if (mode !== undefined && mode !== 'patch' && mode !== 'rewrite') {
+      throw new ManageError('invalid', "mode is 'patch' or 'rewrite'");
+    }
+    let cleanSummary;
+    if (summary !== undefined) {
+      if (typeof summary !== 'string' || summary.trim().length > SUMMARY_LIMIT) {
+        throw new ManageError('invalid', `summary is text of at most ${SUMMARY_LIMIT} characters`);
+      }
+      cleanSummary = summary.trim() || undefined;
+    }
+    let cleanUpdateIds;
+    if (updateIds !== undefined) {
+      if (!Array.isArray(updateIds) || updateIds.length > MAX_UPDATE_IDS ||
+          updateIds.some((uid) => typeof uid !== 'string' || !uid.trim() || uid.trim().length > UPDATE_ID_LIMIT)) {
+        throw new ManageError('invalid', `updateIds is an array of up to ${MAX_UPDATE_IDS} non-empty ids`);
+      }
+      cleanUpdateIds = [...new Set(updateIds.map((uid) => uid.trim()))];
+    }
+    if (resetCompanion !== undefined && typeof resetCompanion !== 'boolean') {
+      throw new ManageError('invalid', 'resetCompanion is a boolean');
+    }
+    let companionBefore;
+    if (resetCompanion === true) {
+      if (!usesProductTexts(env)) {
+        throw new ManageError('invalid', 'resetCompanion is only available for product companions');
+      }
+      if (piece !== 'work') {
+        throw new ManageError('invalid', 'resetCompanion is only supported on the work piece');
+      }
+      const companionFile = personalPiecePath(env, 'companion');
+      if (!existsSync(companionFile)) {
+        throw new ManageError('invalid', 'prompt/companion.md does not exist to reset');
+      }
+      companionBefore = readFileSync(companionFile, 'utf8').trim();
+    }
+    if (cleanUpdateIds?.length) {
+      const ownerPiece = resetCompanion === true ? 'companion' : piece;
+      const known = new Set(notesForPiece(notes, ownerPiece, env).map((entry) => entry.id));
+      const unknown = cleanUpdateIds.filter((uid) => !known.has(uid));
+      if (unknown.length) {
+        throw new ManageError('invalid', `Unknown updateIds for ${ownerPiece}: ${unknown.join(', ')}`);
+      }
+    }
+    const reviewedDefaultHash = resetCompanion === true
+      ? defaultHashFor(defaultsDir, 'companion', env)
+      : defaultHashFor(defaultsDir, piece, env);
+    const reviewedCompanionDefaultHash = resetCompanion === true
+      ? defaultHashFor(defaultsDir, 'companion', env)
+      : undefined;
+    return {
+      id: randomUUID(),
+      piece,
+      label,
+      before,
+      after,
+      status: 'open',
+      ...(mode !== undefined ? { mode } : {}),
+      ...(cleanSummary !== undefined ? { summary: cleanSummary } : {}),
+      ...(cleanUpdateIds?.length ? { updateIds: cleanUpdateIds } : {}),
+      ...(reviewedDefaultHash !== undefined ? { reviewedDefaultHash } : {}),
+      ...(resetCompanion === true ? { resetCompanion: true, companionBefore, ...(reviewedCompanionDefaultHash !== undefined ? { reviewedCompanionDefaultHash } : {}) } : {}),
+    };
   });
   const open = listProposals({ env }).filter(item => item.kind === 'piece' && item.status === 'open');
   const active = reviewId && open.find(item => item.reviewId === reviewId);
   const changed = new Map();
   for (const [piece, edits] of Map.groupBy(incoming, item => item.piece)) {
     const text = currentPieceText(piece, { env, defaultsDir });
+    const hasRewrite = edits.some((item) => item.mode === 'rewrite');
+    if (hasRewrite) {
+      if (edits.length > 1) {
+        throw new ManageError('invalid', `A rewrite edit for ${piece} cannot be combined with other edits on ${piece}`);
+      }
+      if (edits[0].before.trim() !== text.trim()) {
+        throw new ManageError('invalid', `A rewrite edit for ${piece} must match the entire current piece text`);
+      }
+    }
     const spans = edits.map(item => span(text, item));
     changed.set(piece, { text, spans });
   }
+  const incomingHasMigration = incoming.some((item) => item.resetCompanion === true);
+  if (incomingHasMigration) {
+    if (incoming.filter((item) => item.resetCompanion === true).length > 1 ||
+        incoming.some((item) => !item.resetCompanion && (item.piece === 'work' || item.piece === 'companion'))) {
+      throw new ManageError('invalid', 'A companion migration cannot be combined with other work or companion edits');
+    }
+    const migration = incoming.find((item) => item.resetCompanion === true);
+    const nextWork = rewrite(changed.get('work').text, [migration]);
+    if (!nextWork.trim()) {
+      throw new ManageError('invalid', 'A companion migration must leave non-empty working rules in work.md');
+    }
+  }
   const keep = item => {
+    if (incomingHasMigration && (item.piece === 'work' || item.piece === 'companion')) return false;
+    if (item.resetCompanion === true && (changed.has('work') || changed.has('companion'))) return false;
     const current = changed.get(item.piece);
     if (!current) return true;
+    if (item.mode === 'rewrite' || current.spans.some((next) => next.item.mode === 'rewrite')) return false;
     let old;
     try { old = span(current.text, item); }
     catch (error) { if (error instanceof ManageError) return false; throw error; }
-    return !current.spans.some(next => next.start < old.end && old.start < next.end);
+    return !current.spans.some(next => (next.item.before === '' && item.before === '') || (next.start < old.end && old.start < next.end));
   };
   const items = [...(active?.items ?? []).filter(keep), ...incoming];
   // Validate the entire revision before retiring any previous excerpt.
@@ -519,11 +616,11 @@ function decline(item, reason) {
 }
 
 /** Each check belongs to the immutable ID of the exact excerpt the person saw. */
-export function decideProposal(id, decision, { env = process.env, defaultsDir, now = Date.now } = {}) {
+export function decideProposal(id, decision, { env = process.env, defaultsDir, now = Date.now, io } = {}) {
   return editProposals(env, () => {
     const proposal = readProposal(env, id);
     if (proposal.status !== 'open') throw new ManageError('closed', `This proposal is ${proposal.status}`, 409);
-    const { applyIds, declineIds, reasons, reason } = decision;
+    const { applyIds, declineIds, reasons, reason, confirmResetCompanionIds } = decision;
     const all = proposal.items ?? [proposal];
     if (!Array.isArray(applyIds) || !Array.isArray(declineIds)) throw new ManageError('invalid', 'Supply both applyIds and declineIds');
     const ids = [...applyIds, ...declineIds];
@@ -531,6 +628,20 @@ export function decideProposal(id, decision, { env = process.env, defaultsDir, n
     if (ids.length !== decided.size || ids.length !== all.length || !all.every(item => decided.has(item.id)))
       throw new ManageError('changed', 'This proposal changed. Review the updated items before deciding.', 409);
     const apply = new Set(applyIds);
+    const appliedMigrations = all.filter((item) => apply.has(item.id) && item.resetCompanion === true);
+    if (appliedMigrations.length > 0) {
+      if (!usesProductTexts(env)) {
+        throw new ManageError('invalid', 'resetCompanion is only available for product companions');
+      }
+      const confirmed = new Set(Array.isArray(confirmResetCompanionIds) ? confirmResetCompanionIds : []);
+      if (!appliedMigrations.every((item) => confirmed.has(item.id))) {
+        throw new ManageError('confirm-reset-required', 'Review and confirm the companion.md reset before applying this migration.', 409);
+      }
+      if (appliedMigrations.length > 1 ||
+          all.some((item) => apply.has(item.id) && !item.resetCompanion && (item.piece === 'work' || item.piece === 'companion'))) {
+        throw new ManageError('invalid', 'A companion migration cannot be combined with other work or companion edits');
+      }
+    }
     const closedAt = now();
     if (proposal.kind !== 'piece') {
       if (!apply.size) return saveProposal(env, { ...decline(proposal, reason ?? reasons?.[id]), closedAt });
@@ -541,27 +652,136 @@ export function decideProposal(id, decision, { env = process.env, defaultsDir, n
     }
     const items = all.map(item => apply.has(item.id) ? { ...item }
       : decline(item, reasons?.[item.id] ?? (all.length === 1 ? reason : undefined)));
+    const plans = [];
+    const stalePieces = new Set();
     for (const [piece, edits] of Map.groupBy(items.filter(item => apply.has(item.id)), item => item.piece)) {
       let result;
-      try { result = rewrite(currentPieceText(piece, { env, defaultsDir }), edits); }
+      const migration = edits.find(item => item.resetCompanion === true);
+      try {
+        const currentText = currentPieceText(piece, { env, defaultsDir });
+        const hasRewrite = edits.some((item) => item.mode === 'rewrite');
+        if (hasRewrite && (edits.length > 1 || edits[0].before.trim() !== currentText.trim())) {
+          throw new ManageError('stale', `The ${piece} piece changed since this rewrite was proposed`, 409);
+        }
+        if (migration) {
+          const companionFile = personalPiecePath(env, 'companion');
+          if (!existsSync(companionFile)) throw new ManageError('stale', 'prompt/companion.md no longer exists', 409);
+          if (typeof migration.companionBefore === 'string' &&
+              readFileSync(companionFile, 'utf8').trim() !== migration.companionBefore.trim()) {
+            throw new ManageError('stale', 'prompt/companion.md changed since this proposal was written', 409);
+          }
+          const expectedCompanionHash = migration.reviewedCompanionDefaultHash ?? migration.reviewedDefaultHash;
+          if (expectedCompanionHash !== undefined) {
+            const liveCompanionHash = defaultHashFor(defaultsDir, 'companion', env);
+            if (liveCompanionHash !== expectedCompanionHash) {
+              throw new ManageError('stale', 'Bundled companion.pi.md changed since this migration was proposed', 409);
+            }
+          }
+        }
+        result = rewrite(currentText, edits);
+        if (migration && !result.trim()) {
+          throw new ManageError('stale', 'A companion migration must leave non-empty working rules in work.md', 409);
+        }
+      }
       catch (error) {
         if (!(error instanceof ManageError)) throw error;
         for (const item of edits) item.status = 'stale';
+        stalePieces.add(piece);
         continue;
       }
-      writePiece(piece, result, { defaultsDir, env });
+      plans.push({ piece, edits, result, migration });
+    }
+    // Build every file write/delete and updates.json mutation in memory first,
+    // then commit them together via two-phase ENOSPC-safe `commitFileOps`.
+    const ops = [];
+    let nextState = readUpdatesState(env);
+    let stateDirty = false;
+    const baseOps = new Map();
+    const recordPlan = (targetPiece, outcome, { updateIds, expectedDefaultHash, advanceBase }) => {
+      const planned = planResolveUpdate(nextState, targetPiece, outcome, {
+        defaultsDir,
+        env,
+        updateIds,
+        expectedDefaultHash,
+        advanceBase,
+      });
+      nextState = planned.state;
+      stateDirty = true;
+      if (planned.baseFile && planned.baseContent !== null && !baseOps.has(planned.baseFile)) {
+        baseOps.set(planned.baseFile, planned.baseContent);
+      }
+    };
+    for (const { piece, edits, result, migration } of plans) {
+      const targetFile = personalPiecePath(env, piece);
+      const defaultText = defaultsDir && existsSync(defaultPiecePath(defaultsDir, piece, env))
+        ? readFileSync(defaultPiecePath(defaultsDir, piece, env), 'utf8').trim() : undefined;
+      const product = usesProductTexts(env);
+      const pieceInfo = PIECES.find((value) => value.id === piece);
+      if (!product && !pieceInfo?.optional && !result.trim()) {
+        throw new ManageError('invalid', `Companion ${env.RUBATO_COMPANION_ID} requires a non-empty ${piece} piece`);
+      }
+      const shouldRemoveTarget = !result.trim() || (product && result.trim() === defaultText);
+      ops.push({ file: targetFile, content: shouldRemoveTarget ? null : result.trim() + '\n' });
+      if (shouldRemoveTarget) ops.push({ file: basePiecePath(env, piece), content: null });
+      if (migration) {
+        ops.push({ file: personalPiecePath(env, 'companion'), content: null });
+        ops.push({ file: basePiecePath(env, 'companion'), content: null });
+        const expectedCompanionHash = migration.reviewedCompanionDefaultHash ?? migration.reviewedDefaultHash;
+        if (migration.updateIds?.length || expectedCompanionHash !== undefined) {
+          recordPlan('companion', 'applied', {
+            updateIds: migration.updateIds ?? [],
+            expectedDefaultHash: expectedCompanionHash,
+            advanceBase: false,
+          });
+        }
+      } else {
+        for (const edit of edits) {
+          if (!edit.updateIds?.length && edit.reviewedDefaultHash === undefined) continue;
+          const hasSamePieceDeclined = items.some((other) => other.piece === piece && other.status === 'declined');
+          recordPlan(piece, 'applied', {
+            updateIds: edit.updateIds ?? [],
+            expectedDefaultHash: edit.reviewedDefaultHash,
+            advanceBase: edit.reviewedDefaultHash !== undefined && !shouldRemoveTarget && !hasSamePieceDeclined,
+          });
+        }
+      }
       for (const item of edits) item.status = 'applied';
     }
-    if (!proposal.items) return saveProposal(env, { ...items[0], closedAt });
-    const status = items.some(item => item.status === 'stale') ? 'stale' : apply.size ? 'applied' : 'declined';
-    return saveProposal(env, { ...proposal, items, status, closedAt });
+    // Declined items always record their own pinned updateIds (partial adoption stays `applied`),
+    // and unannotated minor updates advance `.base/` when `reviewedDefaultHash` matches.
+    for (const item of items) {
+      if (item.status !== 'declined') continue;
+      const ownerPiece = item.resetCompanion === true ? 'companion' : item.piece;
+      const expectedHash = item.resetCompanion === true
+        ? (item.reviewedCompanionDefaultHash ?? item.reviewedDefaultHash)
+        : item.reviewedDefaultHash;
+      if (!item.updateIds?.length && expectedHash === undefined) continue;
+      if (stalePieces.has(item.piece)) continue;
+      recordPlan(ownerPiece, 'declined', {
+        updateIds: item.updateIds ?? [],
+        expectedDefaultHash: expectedHash,
+        advanceBase: expectedHash !== undefined && !items.some((other) => other.piece === ownerPiece && other.status === 'stale'),
+      });
+    }
+    for (const [baseFile, baseContent] of baseOps) {
+      ops.push({ file: baseFile, content: baseContent });
+    }
+    if (stateDirty) {
+      ops.push({ file: updatesStatePath(env), content: JSON.stringify(nextState, null, 2) + '\n' });
+    }
+    const nextProposal = !proposal.items
+      ? { ...items[0], closedAt }
+      : { ...proposal, items, status: items.some(item => item.status === 'stale') ? 'stale' : apply.size ? 'applied' : 'declined', closedAt };
+    ops.push({ file: proposalFile(env, id), content: JSON.stringify(nextProposal, null, 2) + '\n' });
+    commitFileOps(ops, io, { env });
+    return nextProposal;
   });
 }
 
 // Flat records use the proposal ID as the item ID. An old client cannot implicitly
 // approve newly added edits it has never seen.
 export function applyProposal(id, options) {
-  const result = decideProposal(id, { applyIds: [id], declineIds: [] }, options);
+  const result = decideProposal(id, { applyIds: [id], declineIds: [], confirmResetCompanionIds: options?.confirmResetCompanionIds }, options);
   if (result.status === 'stale') throw new ManageError('stale', 'The piece changed since this was proposed; ask for it again', 409);
   return result;
 }

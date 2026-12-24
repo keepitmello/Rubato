@@ -92,8 +92,9 @@ test('additional companions have separately selected app settings without changi
 test('pieces list every piece with its default, and a saved piece is the person\'s until cleared', async (t) => {
   const { post } = await setup(t);
   const { body } = await post('pieces');
-  assert.deepEqual(body.pieces.map((piece) => piece.id), ['preamble', 'soul', 'identity', 'user', 'companion', 'tools', 'delivery', 'memory', 'coda']);
-  assert.ok(body.pieces.every((piece) => piece.defaultText.length > 0));
+  assert.deepEqual(body.pieces.map((piece) => piece.id), ['preamble', 'soul', 'identity', 'user', 'companion', 'work', 'tools', 'delivery', 'memory', 'coda']);
+  assert.ok(body.pieces.every((piece) => piece.optional || piece.defaultText.length > 0));
+  assert.equal(body.pieces.find((piece) => piece.id === 'work').defaultText, '');
   const saved = await post('save-piece', { id: 'user', text: 'I sell shoes.' });
   assert.equal(saved.body.pieces.find((piece) => piece.id === 'user').personalText, 'I sell shoes.');
   const cleared = await post('save-piece', { id: 'user', text: '' });
@@ -302,6 +303,41 @@ test('the page marks a default that moved and asks Segno to look at it', async (
   assert.equal(readPersonaReviewRequest(env), asked.body.reviewRequested);
   assert.equal(asked.body.pieces.find((piece) => piece.id === 'soul').defaultChanged, true,
     'the mark stays until the engine moves the base under it');
+  const acked = await ask('acknowledge-update', { id: 'soul' });
+  assert.equal(acked.status, 200);
+  assert.equal(acked.body.acknowledged.outcome, 'acknowledged');
+  assert.equal(acked.body.pieces.find((piece) => piece.id === 'soul').defaultChanged, undefined);
+});
+
+test('service rejects review-persona/acknowledge for private companions and passes defaultsDir on decline-proposal', async (t) => {
+  const { env } = await setup(t);
+  const privateEnv = { ...env, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_RECORDS_ONLY: '1' };
+  const privateService = createCompanionService({ env: privateEnv, defaultsDir });
+  const call = async (svc, action, body = {}) => {
+    const res = await handleCompanionRequest(svc, new Request(`http://local/rubato/companion/${action}`,
+      { method: 'POST', body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+  };
+  const rev = await call(privateService, 'review-persona');
+  assert.equal(rev.status, 400);
+  assert.equal(readPersonaReviewRequest(privateEnv), undefined);
+  const ack = await call(privateService, 'acknowledge-update', { id: 'soul' });
+  assert.equal(ack.status, 400);
+
+  // #9: decline-proposal passes defaultsDir so .base/ advances when all pending updates are declined.
+  const prodService = createCompanionService({ env, defaultsDir });
+  const { mkdirSync: mk, writeFileSync: wf, readFileSync: rf } = await import('node:fs');
+  const { companionPaths, personalPiecePath, basePiecePath, readDefaultUpdateNotes } = await import('../../companion/companion.mjs');
+  const { propose: createFlatProposal } = await import('../../companion/manage.mjs');
+  const noteId = readDefaultUpdateNotes(defaultsDir).pieces.soul[0].id;
+  mk(path.dirname(basePiecePath(env, 'soul')), { recursive: true });
+  wf(personalPiecePath(env, 'soul'), 'Personal soul text\n');
+  wf(basePiecePath(env, 'soul'), 'Old soul base\n');
+  const flat = createFlatProposal({ piece: 'soul', label: 'soul review', before: 'Personal soul text', after: 'New soul text', updateIds: [noteId] }, { env, defaultsDir });
+  const declined = await call(prodService, 'decline-proposal', { proposalId: flat.id, reason: 'keep' });
+  assert.equal(declined.status, 200);
+  assert.equal(rf(basePiecePath(env, 'soul'), 'utf8').trim(), rf(path.join(defaultsDir, 'soul.pi.md'), 'utf8').trim());
+  void companionPaths;
 });
 
 test('the Fish Audio key is kept 0600 and shown as it is, like the bot token', async (t) => {

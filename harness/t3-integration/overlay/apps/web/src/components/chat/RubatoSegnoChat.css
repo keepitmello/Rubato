@@ -1010,7 +1010,9 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   transform: translateY(-1px) rotate(-45deg);
 }
 [data-rubato-proposal-change] { display: grid; gap: 3px; margin-top: 6px; }
-[data-rubato-proposal-change] > p { display: flex; align-items: baseline; gap: 8px; white-space: pre-wrap; }
+[data-rubato-proposal-change] p { display: flex; align-items: baseline; gap: 8px; white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
+[data-rubato-proposal-change] p > span { min-width: 0; }
+[data-rubato-proposal-change="block"] pre { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 [data-rubato-proposal-removed], [data-rubato-proposal-item][data-checked="false"] [data-rubato-proposal-added] { color: var(--muted-foreground); }
 [data-rubato-proposal-item][data-checked="false"] [data-rubato-proposal-removed] { color: var(--foreground); }
 [data-rubato-proposal-change] ins, [data-rubato-proposal-item][data-checked="false"] del { text-decoration: none; }

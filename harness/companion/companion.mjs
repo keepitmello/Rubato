@@ -24,14 +24,18 @@
 // the prompt; it lets a later compare tell what Rubato changed from what the person changed.
 // The companion and tools pieces are Rubato's work rules and are never copied: they keep following
 // updates. A personal file without a base was not seeded (an older home), so its base is unknown.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { canonicalDirectory } from './canonicals.mjs';
 import { accountHome, companionHomeFor, DEFAULT_QUIET_HOURS, DEFAULT_PROACTIVE_CAP, MAX_PROACTIVE_CAP } from './home.mjs';
+import { PIECES } from './pieces.mjs';
 import { SCHEDULE_SOURCE_LIMIT, normalizeSource } from './schedule.mjs';
 import { appDataDir, DEFAULT_COMPANION_ID, listCompanions, registryPath, usesGardener, usesProductTexts } from './registry.mjs';
 import { normalizeReplyTargets, validateReplyTargetsPatch } from './reply-targets.mjs';
+
+export { PIECES };
 
 /** The session entry that marks a conversation as the companion (pi-server session-files create). */
 export const COMPANION_ENTRY = 'rubato.companion';
@@ -39,18 +43,6 @@ export const COMPANION_ENTRY = 'rubato.companion';
 export const COMPANION_ROLE = 'companion';
 export const COMPANION_TITLE = 'Segno';
 
-export const PIECES = Object.freeze([
-  Object.freeze({ id: 'preamble', editable: true }),
-  Object.freeze({ id: 'soul', editable: true }),
-  Object.freeze({ id: 'identity', editable: true }),
-  Object.freeze({ id: 'user', editable: true }),
-  Object.freeze({ id: 'companion', editable: true }),
-  Object.freeze({ id: 'tools', editable: false }),
-  // Shared across companion personas, not with leads: chat has its own delivery channels.
-  Object.freeze({ id: 'delivery', editable: false, shared: true }),
-  Object.freeze({ id: 'memory', editable: true }),
-  Object.freeze({ id: 'coda', editable: true }),
-]);
 /** The pieces a home starts with as the person's own copy: who Segno is, and who they are. */
 export const SEEDED_PIECES = Object.freeze(['preamble', 'soul', 'identity', 'user']);
 const PIECE_IDS = new Set(PIECES.map((piece) => piece.id));
@@ -861,8 +853,240 @@ export const personalPiecePath = (env, id) => {
 };
 /** Where the default text a personal copy was seeded from is kept; never read by the composer. */
 export const basePiecePath = (env, id) => path.join(companionPaths(env).prompt, '.base', `${pieceOf(id).id}.md`);
+/** Tracks which upstream prompt update IDs were woken for and resolved per device. */
+export const updatesStatePath = (env) => path.join(companionPaths(env).prompt, '.base', 'updates.json');
+/** Crash-recovery journal for active multi-file commits (removed before `.bak` cleanup). */
+export const commitJournalPath = (env) => path.join(companionPaths(env).proposals, 'commit-journal.json');
 /** The settings page's "have Segno look at it" request; the control tower reads it and wakes Segno. */
 const reviewRequestPath = (env) => path.join(companionPaths(env).home, 'persona-review.json');
+const TRACKED_DEFAULT_IDS = new Set([...SEEDED_PIECES, 'companion']);
+const activePromptLocks = new Set();
+const activeRecoveryLocks = new Set();
+
+function recoverPendingCommitLocked(env) {
+  const journalFile = path.resolve(commitJournalPath(env));
+  if (activeRecoveryLocks.has(journalFile) || !existsSync(journalFile)) return false;
+  activeRecoveryLocks.add(journalFile);
+  try {
+    let parsed;
+    try { parsed = JSON.parse(readFileSync(journalFile, 'utf8')); }
+    catch (error) {
+      if (error?.code === 'ENOENT') return false;
+      rmSync(journalFile, { force: true });
+      return false;
+    }
+    const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+    const restoreErrors = [];
+    for (const entry of [...entries].reverse()) {
+      if (!entry || typeof entry.file !== 'string') continue;
+      try {
+        if (entry.bak && existsSync(entry.bak)) {
+          renameSync(entry.bak, entry.file);
+        } else if (!entry.existed && !entry.isDelete && existsSync(entry.file)) {
+          rmSync(entry.file, { force: true });
+        }
+      } catch (error) {
+        restoreErrors.push(error);
+      }
+      if (entry.tmp) {
+        try { rmSync(entry.tmp, { force: true }); } catch {}
+      }
+    }
+    if (restoreErrors.length > 0) {
+      throw new AggregateError(restoreErrors, `Crash recovery encountered ${restoreErrors.length} restore error(s)`);
+    }
+    rmSync(journalFile, { force: true });
+    return true;
+  } finally {
+    activeRecoveryLocks.delete(journalFile);
+  }
+}
+
+/** Recovers any interrupted multi-file commit under the home's shared lock. */
+export function recoverPendingCommit(env = process.env) {
+  if (!existsSync(commitJournalPath(env))) return false;
+  return withPromptLock(env, () => recoverPendingCommitLocked(env), { skipRecovery: true });
+}
+
+function ensureRecovered(env) {
+  try {
+    if (existsSync(commitJournalPath(env))) recoverPendingCommit(env);
+  } catch (error) {
+    if (error instanceof AggregateError) throw error;
+    /* ignore nonexistent/unreadable companion homes in read-only lookups */
+  }
+}
+
+/**
+ * Serializes prompt pieces, `.base/`, `updates.json`, and proposal commits per companion home.
+ * Reentrant within the same call stack so nested helpers share one transaction boundary.
+ * Stored under `proposals/lock.sqlite` (outside `prompt/.base` so read-only base dirs cannot stall it).
+ */
+export function withPromptLock(env, work, { skipRecovery = false } = {}) {
+  const dir = companionPaths(env).proposals;
+  const lockFile = path.resolve(dir, 'lock.sqlite');
+  if (activePromptLocks.has(lockFile)) return work();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lock = new DatabaseSync(lockFile);
+  activePromptLocks.add(lockFile);
+  try {
+    lock.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE;');
+    if (!skipRecovery) recoverPendingCommitLocked(env);
+    return work();
+  } finally {
+    activePromptLocks.delete(lockFile);
+    lock.close();
+  }
+}
+
+/**
+ * Two-phase atomic commit across multiple files in the same home (ENOSPC-safe):
+ * 1. Write ALL new `.tmp` files first (before touching or deleting any existing file).
+ *    If `env` or `journalFile` is provided, persist `commit-journal.json` before any live mutation.
+ *    If any write fails, unlink the `.tmp` files and rethrow — live files stay untouched.
+ * 2. Overwrites back up via same-directory `linkSync` (falling back to `renameSync` on EXDEV/EPERM/ENOTSUP)
+ *    and replace atomically via `renameSync` so existing files never temporarily disappear.
+ * 3. Deletions run AFTER all writes/replacements via `renameSync(file, bak)`.
+ *    On any error, restore every `.bak` via `renameSync`, remove newly created targets, and surface
+ *    an AggregateError if a restore itself fails instead of swallowing it.
+ * 4. Unlink `commit-journal.json` immediately after all commits succeed, then unlink `.bak` files.
+ *
+ * Optional `io` overrides are for fault-injection tests only.
+ */
+export function commitFileOps(ops, io = {}, { env, journalFile } = {}) {
+  const fs = {
+    existsSync: io.existsSync ?? existsSync,
+    mkdirSync: io.mkdirSync ?? mkdirSync,
+    writeFileSync: io.writeFileSync ?? writeFileSync,
+    renameSync: io.renameSync ?? renameSync,
+    linkSync: io.linkSync ?? linkSync,
+    rmSync: io.rmSync ?? rmSync,
+  };
+  const deduped = [...new Map(ops.map((op) => [path.resolve(op.file), { file: path.resolve(op.file), content: op.content }])).values()];
+  if (!deduped.length) return;
+  const journalPath = journalFile ?? (env ? commitJournalPath(env) : null);
+  const tag = randomUUID();
+  const staged = [];
+  let journalTmp = null;
+  // Phase 1: write every temp file before altering any live path.
+  try {
+    for (const op of deduped) {
+      const existed = fs.existsSync(op.file);
+      const bak = existed ? `${op.file}.${tag}.bak` : null;
+      if (op.content === null) {
+        staged.push({ file: op.file, tmp: null, bak, existed, isDelete: true });
+        continue;
+      }
+      fs.mkdirSync(path.dirname(op.file), { recursive: true, mode: 0o700 });
+      const tmp = `${op.file}.${tag}.tmp`;
+      try {
+        fs.writeFileSync(tmp, op.content, { mode: 0o600 });
+      } catch (error) {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        throw error;
+      }
+      staged.push({ file: op.file, tmp, bak, existed, isDelete: false });
+    }
+    if (journalPath) {
+      fs.mkdirSync(path.dirname(journalPath), { recursive: true, mode: 0o700 });
+      journalTmp = `${journalPath}.${tag}.tmp`;
+      try {
+        fs.writeFileSync(journalTmp, JSON.stringify({ tag, entries: staged }, null, 2) + '\n', { mode: 0o600 });
+      } catch (error) {
+        try { fs.rmSync(journalTmp, { force: true }); } catch {}
+        journalTmp = null;
+        throw error;
+      }
+      fs.renameSync(journalTmp, journalPath);
+      journalTmp = null;
+    }
+  } catch (error) {
+    if (journalTmp) try { fs.rmSync(journalTmp, { force: true }); } catch {}
+    for (const entry of staged) {
+      if (entry.tmp) try { fs.rmSync(entry.tmp, { force: true }); } catch {}
+    }
+    throw error;
+  }
+  // Phase 2: writes/replacements first (hardlink backup so existing files never vanish).
+  // Phase 3: deletions last (rename to .bak).
+  const backedUp = [];
+  const placed = [];
+  const writes = staged.filter((entry) => !entry.isDelete);
+  const deletes = staged.filter((entry) => entry.isDelete);
+  try {
+    for (const entry of writes) {
+      if (entry.existed) {
+        try {
+          fs.linkSync(entry.file, entry.bak);
+        } catch (error) {
+          if (!['EXDEV', 'EPERM', 'ENOTSUP'].includes(error?.code)) throw error;
+          fs.renameSync(entry.file, entry.bak);
+        }
+        backedUp.push(entry);
+      }
+      fs.renameSync(entry.tmp, entry.file);
+      placed.push(entry);
+    }
+    for (const entry of deletes) {
+      if (entry.existed) {
+        fs.renameSync(entry.file, entry.bak);
+        backedUp.push(entry);
+      }
+    }
+    // Commit point: removing the journal finalizes the commit. If journal removal
+    // fails, roll back while backups are still intact instead of unlinking backups.
+    if (journalPath) {
+      fs.rmSync(journalPath, { force: true });
+    }
+  } catch (error) {
+    const restoreErrors = [];
+    for (const entry of [...placed].reverse()) {
+      if (!entry.existed) {
+        try { fs.rmSync(entry.file, { force: true }); } catch (restoreErr) { restoreErrors.push(restoreErr); }
+      }
+    }
+    for (const entry of [...backedUp].reverse()) {
+      try { fs.renameSync(entry.bak, entry.file); } catch (restoreErr) { restoreErrors.push(restoreErr); }
+    }
+    for (const entry of staged) {
+      if (entry.tmp) try { fs.rmSync(entry.tmp, { force: true }); } catch {}
+    }
+    if (journalPath && restoreErrors.length === 0) {
+      try { fs.rmSync(journalPath, { force: true }); } catch {}
+    }
+    if (restoreErrors.length > 0) {
+      throw new AggregateError([error, ...restoreErrors], `Commit failed and rollback encountered ${restoreErrors.length} restore error(s)`);
+    }
+    throw error;
+  }
+  // Phase 4: unlink backups only after the journal has been removed.
+  for (const entry of backedUp) {
+    try {
+      fs.rmSync(entry.bak, { force: true });
+    } catch {
+      /* committed data is live; leftover .bak is harmless cleanup */
+    }
+  }
+}
+
+/** Stable hash of trimmed default text for comparing against woken/resolved markers. */
+export const defaultTextHash = (text) => createHash('sha256').update(String(text ?? '').trim()).digest('hex');
+
+export function readUpdatesState(env = process.env) {
+  ensureRecovered(env);
+  const parsed = readJson(updatesStatePath(env));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  return parsed;
+}
+
+function writeUpdatesState(state, env = process.env) {
+  const file = updatesStatePath(env);
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+  renameSync(temporary, file);
+  return state;
+}
 
 /** Writes text as a new file, refusing to replace one already there. */
 function writeTextNew(file, text) {
@@ -892,28 +1116,36 @@ function writeTextNew(file, text) {
  */
 export function seedPromptPieces({ defaultsDir, env = process.env } = {}) {
   if (!defaultsDir) throw new TypeError('seeding needs the folder the default pieces live in');
-  const seeded = [];
-  const kept = [];
-  for (const id of SEEDED_PIECES) {
-    if (existsSync(personalPiecePath(env, id))) { kept.push(id); continue; }
-    let text;
-    try { text = readFileSync(defaultPiecePath(defaultsDir, id, env), 'utf8').trim(); }
-    catch (error) { if (error?.code === 'ENOENT') { kept.push(id); continue; } throw error; }
-    if (!text) { kept.push(id); continue; }
-    if (!writeTextNew(personalPiecePath(env, id), text + '\n')) { kept.push(id); continue; }
-    // The base follows the copy that was just made, so it always names the default this version
-    // started from even when an older base was left behind by a deleted copy.
-    mkdirSync(path.dirname(basePiecePath(env, id)), { recursive: true, mode: 0o700 });
-    writeFileSync(basePiecePath(env, id), text + '\n', { mode: 0o600 });
-    seeded.push(id);
-  }
-  return { seeded, kept };
+  return withPromptLock(env, () => {
+    const seeded = [];
+    const kept = [];
+    const notes = usesProductTexts(env) ? readDefaultUpdateNotes(defaultsDir) : { pieces: {} };
+    for (const id of SEEDED_PIECES) {
+      if (existsSync(personalPiecePath(env, id))) { kept.push(id); continue; }
+      let text;
+      try { text = readFileSync(defaultPiecePath(defaultsDir, id, env), 'utf8').trim(); }
+      catch (error) { if (error?.code === 'ENOENT') { kept.push(id); continue; } throw error; }
+      if (!text) { kept.push(id); continue; }
+      if (!writeTextNew(personalPiecePath(env, id), text + '\n')) { kept.push(id); continue; }
+      // The base follows the copy that was just made, so it always names the default this version
+      // started from even when an older base was left behind by a deleted copy.
+      mkdirSync(path.dirname(basePiecePath(env, id)), { recursive: true, mode: 0o700 });
+      writeFileSync(basePiecePath(env, id), text + '\n', { mode: 0o600 });
+      if (usesProductTexts(env)) {
+        const includedIds = notesForPiece(notes, id, env).map((entry) => entry.id);
+        recordResolvedUpdates(id, 'seeded', { defaultsDir, env, updateIds: includedIds, defaultText: text });
+      }
+      seeded.push(id);
+    }
+    return { seeded, kept };
+  });
 }
 
 /**
  * Optional upstream release notes shipped alongside bundled prompt defaults
- * (`default-update-notes.json`) so existing companions on other machines learn
- * *why* a default changed and whether upstream recommends adopting it.
+ * (`default-update-notes.json`). Supports cumulative append-only per-piece arrays
+ * (`{ pieces: { [id]: [{ id, kind: 'major' | 'minor', version?, note }] } }`) as well
+ * as legacy flat `{ version, pieces: { [id]: { recommended, note } } }` fixtures.
  */
 export function readDefaultUpdateNotes(defaultsDir) {
   if (!defaultsDir) return { version: undefined, pieces: {} };
@@ -922,87 +1154,268 @@ export function readDefaultUpdateNotes(defaultsDir) {
   if (!raw) return { version: undefined, pieces: {} };
   try {
     const parsed = JSON.parse(raw);
-    const version = typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
+    const topVersion = typeof parsed?.version === 'string' && parsed.version.trim() ? parsed.version.trim() : undefined;
     const pieces = {};
     if (parsed?.pieces && typeof parsed.pieces === 'object') {
       for (const [id, entry] of Object.entries(parsed.pieces)) {
-        if (typeof entry?.note === 'string' && entry.note.trim()) {
-          pieces[id] = {
+        if (Array.isArray(entry)) {
+          const list = entry.flatMap((item) => {
+            if (!item || typeof item !== 'object') return [];
+            const note = typeof item.note === 'string' ? item.note.trim() : '';
+            const updateId = typeof item.id === 'string' ? item.id.trim() : '';
+            if (!note || !updateId) return [];
+            const kind = item.kind === 'major' ? 'major' : 'minor';
+            const version = typeof item.version === 'string' && item.version.trim() ? item.version.trim() : topVersion;
+            const defaultHash = typeof item.defaultHash === 'string' && item.defaultHash.trim() ? item.defaultHash.trim() : undefined;
+            return [{ id: updateId, kind, ...(version ? { version } : {}), ...(defaultHash ? { defaultHash } : {}), note }];
+          });
+          if (list.length) pieces[id] = list;
+        } else if (typeof entry?.note === 'string' && entry.note.trim()) {
+          const kind = entry.kind === 'major' || entry.recommended === true ? 'major' : 'minor';
+          const updateId = typeof entry.id === 'string' && entry.id.trim()
+            ? entry.id.trim()
+            : `${id}-legacy-${topVersion || 'unversioned'}`;
+          const defaultHash = typeof entry.defaultHash === 'string' && entry.defaultHash.trim() ? entry.defaultHash.trim() : undefined;
+          pieces[id] = [{
+            id: updateId,
+            kind,
+            ...(topVersion ? { version: topVersion } : {}),
+            ...(defaultHash ? { defaultHash } : {}),
             note: entry.note.trim(),
-            recommended: entry.recommended === true,
-            ...(version ? { version } : {}),
-          };
+          }];
         }
       }
     }
-    return { version, pieces };
+    return { version: topVersion, pieces };
   } catch {
     return { version: undefined, pieces: {} };
   }
 }
 
 /**
- * The product defaults that moved away from the base a person's copy was seeded from. A copy with no
- * base (an older home predating `.base/` seeding) is not reviewed on routine updates, except when
- * upstream explicitly marks a piece `recommended: true` in `default-update-notes.json` for Segno's
- * own defaults—waking once with `baseUnknown: true` so the review lands and `.base/` is healed for
- * future updates.
+ * Upstream notes applicable to `id` in this companion environment:
+ * - Private/hand-registered companions receive none.
+ * - `companion.pi.md` is shared across product companions (Segno and app-made).
+ * - `SEEDED_PIECES` notes apply only to default Segno (app-made companions use `new/`).
  */
-export function pendingDefaultChanges({ defaultsDir, env = process.env } = {}) {
+export function notesForPiece(notes, id, env = process.env) {
+  if (!usesProductTexts(env)) return [];
+  const isDefaultSegno = env.RUBATO_COMPANION_MADE_IN_APP !== '1';
+  if (id === 'companion' || isDefaultSegno) return notes.pieces[id] ?? [];
+  return [];
+}
+
+function unresolvedEntries(notes, id, state, env, baseText) {
+  const resolved = state[id]?.resolved ?? {};
+  const all = notesForPiece(notes, id, env);
+  // For pre-ledger homes whose `.base/<id>.md` matches a release's known defaultHash,
+  // skip that release and everything earlier in the cumulative list.
+  let coveredThrough = -1;
+  if (typeof baseText === 'string') {
+    const baseHash = defaultTextHash(baseText);
+    for (let i = 0; i < all.length; i += 1) {
+      if (all[i].defaultHash && all[i].defaultHash === baseHash) coveredThrough = i;
+    }
+  }
+  return all.filter((entry, index) => index > coveredThrough && !(entry.id in resolved));
+}
+
+function alreadyWoken(pieceState, pendingUpdates, hash) {
+  if (!pieceState || typeof pieceState !== 'object') return false;
+  const woken = new Set(Array.isArray(pieceState.wokenFor) ? pieceState.wokenFor : []);
+  if (pendingUpdates.length > 0) {
+    return pendingUpdates.every((entry) => woken.has(entry.id)) && pieceState.wokenHash === hash;
+  }
+  return pieceState.wokenHash === hash;
+}
+
+function primaryNote(updates, hasMajor) {
+  if (!updates.length) return undefined;
+  const latest = hasMajor ? [...updates].reverse().find((u) => u.kind === 'major') ?? updates.at(-1) : updates.at(-1);
+  return { ...latest, recommended: hasMajor };
+}
+
+/**
+ * The product defaults that moved away from the base a person's copy was seeded from, or carry
+ * unresolved upstream updates. Private/hand-registered companions are excluded completely.
+ * A copy with no `.base/` wakes once when an unresolved `major` entry exists (or for a shadowed
+ * `prompt/companion.md` differing from the bundled default) so `.base/` is healed on resolution.
+ */
+export function pendingDefaultChanges({ defaultsDir, env = process.env, includeWoken = false } = {}) {
   if (!defaultsDir) throw new TypeError('a review needs the folder the default pieces live in');
+  if (!usesProductTexts(env)) return [];
   const notes = readDefaultUpdateNotes(defaultsDir);
-  const isDefaultSegno = usesProductTexts(env) && env.RUBATO_COMPANION_MADE_IN_APP !== '1';
+  const state = readUpdatesState(env);
   const pending = [];
-  for (const id of SEEDED_PIECES) {
+  for (const id of [...SEEDED_PIECES, 'companion']) {
+    const personal = readOptional(personalPiecePath(env, id), (file) => readFileSync(file, 'utf8'));
+    if (id === 'companion' && personal === undefined) continue;
     const defaultPath = defaultPiecePath(defaultsDir, id, env);
+    if (!existsSync(defaultPath)) continue;
+    const defaultText = readFileSync(defaultPath, 'utf8').trim();
+    const defaultHash = defaultTextHash(defaultText);
     const base = readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
-    const updateNote = isDefaultSegno ? notes.pieces[id] : undefined;
+    const updates = unresolvedEntries(notes, id, state, env, base);
+    const hasMajor = updates.some((entry) => entry.kind === 'major');
     if (base === undefined) {
-      if (!updateNote?.recommended) continue;
-      const personal = readOptional(personalPiecePath(env, id), (file) => readFileSync(file, 'utf8'));
       if (personal === undefined) continue;
-      const defaultText = readFileSync(defaultPath, 'utf8').trim();
+      if (id !== 'companion' && !hasMajor) continue;
       if (personal === defaultText) continue;
-      pending.push({
-        id,
-        baseUnknown: true,
-        defaultText,
-        defaultPath,
-        updateNote,
-      });
+    } else if (defaultText === base) {
       continue;
     }
-    const defaultText = readFileSync(defaultPath, 'utf8').trim();
-    if (defaultText === base) continue;
+    if (!includeWoken && alreadyWoken(state[id], updates, defaultHash)) continue;
+    const updateNote = primaryNote(updates, hasMajor);
     pending.push({
       id,
-      baseText: base,
+      ...(base === undefined ? { baseUnknown: true } : { baseText: base }),
       defaultText,
       defaultPath,
+      defaultHash,
+      kind: hasMajor ? 'major' : 'minor',
+      updates,
       ...(updateNote ? { updateNote } : {}),
+      ...(id === 'companion' ? { overridesDefault: true } : {}),
     });
   }
-  // Homes carrying a personalized `prompt/companion.md` also receive a review card when the bundled
-  // `companion.pi.md` moves, without overwriting the personal file.
-  const personalCompanion = readOptional(personalPiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
-  if (personalCompanion !== undefined) {
-    const defaultPath = defaultPiecePath(defaultsDir, 'companion', env);
-    if (existsSync(defaultPath)) {
-      const defaultText = readFileSync(defaultPath, 'utf8').trim();
-      const base = readOptional(basePiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
-      if (base !== undefined ? defaultText !== base : personalCompanion !== defaultText) {
-        const updateNote = notes.pieces.companion;
-        pending.push({
-          id: 'companion',
-          ...(base === undefined ? { baseUnknown: true } : { baseText: base }),
-          defaultText,
-          defaultPath,
-          ...(updateNote ? { updateNote } : {}),
-        });
+  return pending;
+}
+
+/** Marks pending updates as notified without advancing `.base/<id>.md`. */
+export function markPieceUpdatesWoken(changes, { env = process.env } = {}) {
+  if (!Array.isArray(changes) || !changes.length) return;
+  withPromptLock(env, () => {
+    const state = readUpdatesState(env);
+    let dirty = false;
+    for (const change of changes) {
+      if (!change?.id || !PIECE_IDS.has(change.id)) continue;
+      const entry = { ...(state[change.id] ?? {}) };
+      const woken = new Set(Array.isArray(entry.wokenFor) ? entry.wokenFor : []);
+      for (const update of change.updates ?? []) {
+        if (typeof update?.id === 'string' && update.id) woken.add(update.id);
       }
+      entry.wokenFor = [...woken];
+      if (typeof change.defaultHash === 'string' && change.defaultHash) entry.wokenHash = change.defaultHash;
+      state[change.id] = entry;
+      dirty = true;
+    }
+    if (dirty) writeUpdatesState(state, env);
+  });
+}
+
+export function applyResolvedUpdatesToState(state, id, outcome, { defaultsDir, env = process.env, updateIds, defaultText, baseText, recordHash = true } = {}) {
+  if (!TRACKED_DEFAULT_IDS.has(id) || !usesProductTexts(env)) return { state, resolvedIds: [] };
+  const nextState = { ...state };
+  const entry = { ...(nextState[id] ?? {}) };
+  const resolved = { ...(entry.resolved && typeof entry.resolved === 'object' ? entry.resolved : {}) };
+  const base = baseText !== undefined ? baseText : readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
+  const ids = Array.isArray(updateIds)
+    ? updateIds.filter((item) => typeof item === 'string' && item.trim())
+    : unresolvedEntries(readDefaultUpdateNotes(defaultsDir), id, nextState, env, base).map((item) => item.id);
+  const resolvedIds = [];
+  for (const uid of ids) {
+    // Partial adoption counts as `applied`; never downgrade an already-applied ID to `declined`.
+    if (outcome === 'declined' && resolved[uid] === 'applied') continue;
+    if (!(uid in resolved) || resolved[uid] !== outcome) {
+      resolved[uid] = outcome;
+      resolvedIds.push(uid);
     }
   }
-  return pending;
+  entry.resolved = resolved;
+  if (recordHash && typeof defaultText === 'string') {
+    const hash = defaultTextHash(defaultText);
+    entry.resolvedHash = hash;
+    entry.wokenHash = hash;
+  }
+  if (ids.length > 0) {
+    const woken = new Set(Array.isArray(entry.wokenFor) ? entry.wokenFor : []);
+    for (const uid of ids) woken.add(uid);
+    entry.wokenFor = [...woken];
+  }
+  nextState[id] = entry;
+  return { state: nextState, resolvedIds };
+}
+
+export function planResolveUpdate(state, id, outcome, { defaultsDir, env = process.env, updateIds, expectedDefaultHash, advanceBase = true, baseText } = {}) {
+  pieceOf(id);
+  if (!['applied', 'declined', 'acknowledged', 'seeded'].includes(outcome)) {
+    throw new TypeError(`Unknown update outcome: ${outcome}`);
+  }
+  if (!TRACKED_DEFAULT_IDS.has(id) || !usesProductTexts(env)) {
+    return { state, resolvedIds: [], advancedBase: false, baseFile: null, baseContent: null };
+  }
+  const defaultPath = defaultsDir ? defaultPiecePath(defaultsDir, id, env) : undefined;
+  const defaultText = defaultPath && existsSync(defaultPath) ? readFileSync(defaultPath, 'utf8').trim() : undefined;
+  const currentHash = defaultText !== undefined ? defaultTextHash(defaultText) : undefined;
+  const hashMatches = expectedDefaultHash === undefined || (currentHash !== undefined && currentHash === expectedDefaultHash);
+  const baseNow = baseText !== undefined ? baseText : readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
+  const { state: nextState, resolvedIds } = applyResolvedUpdatesToState(state, id, outcome, {
+    defaultsDir,
+    env,
+    updateIds,
+    defaultText,
+    baseText: baseNow,
+    recordHash: false,
+  });
+  const stillUnresolved = defaultsDir
+    ? unresolvedEntries(readDefaultUpdateNotes(defaultsDir), id, nextState, env, baseNow)
+    : [];
+  const canAdvance = advanceBase && hashMatches && stillUnresolved.length === 0 && defaultText !== undefined &&
+    (SEEDED_PIECES.includes(id) || existsSync(personalPiecePath(env, id)));
+  if (canAdvance && defaultText !== undefined) {
+    nextState[id] = { ...(nextState[id] ?? {}), resolvedHash: currentHash, wokenHash: currentHash };
+  }
+  return {
+    state: nextState,
+    resolvedIds,
+    advancedBase: canAdvance,
+    baseFile: canAdvance ? basePiecePath(env, id) : null,
+    baseContent: canAdvance ? defaultText + '\n' : null,
+  };
+}
+
+export function recordResolvedUpdates(id, outcome, options = {}) {
+  const { env = process.env } = options;
+  if (!TRACKED_DEFAULT_IDS.has(id) || !usesProductTexts(env)) return [];
+  const { state: nextState, resolvedIds } = applyResolvedUpdatesToState(readUpdatesState(env), id, outcome, options);
+  writeUpdatesState(nextState, env);
+  return resolvedIds;
+}
+
+/**
+ * Records that a piece's pending upstream update was resolved (`applied`, `declined`, or
+ * `acknowledged`) and advances `.base/<id>.md` when a personal copy still exists and the
+ * current default matches `expectedDefaultHash` (when supplied).
+ */
+export function resolvePieceUpdate(id, outcome, { defaultsDir, env = process.env, updateIds, expectedDefaultHash, advanceBase = true } = {}) {
+  pieceOf(id);
+  if (!['applied', 'declined', 'acknowledged', 'seeded'].includes(outcome)) {
+    throw new TypeError(`Unknown update outcome: ${outcome}`);
+  }
+  if (!TRACKED_DEFAULT_IDS.has(id) || !usesProductTexts(env)) return { id, outcome, resolvedIds: [] };
+  return withPromptLock(env, () => {
+    const planned = planResolveUpdate(readUpdatesState(env), id, outcome, {
+      defaultsDir,
+      env,
+      updateIds,
+      expectedDefaultHash,
+      advanceBase,
+    });
+    const ops = [{ file: updatesStatePath(env), content: JSON.stringify(planned.state, null, 2) + '\n' }];
+    if (planned.baseFile && planned.baseContent !== null) {
+      ops.push({ file: planned.baseFile, content: planned.baseContent });
+    }
+    commitFileOps(ops, {}, { env });
+    return { id, outcome, resolvedIds: planned.resolvedIds, advancedBase: planned.advancedBase };
+  });
+}
+
+/** Explicitly acknowledges ("keep mine") a pending default update without editing the file. */
+export function acknowledgePieceUpdate(id, { defaultsDir, env = process.env } = {}) {
+  const piece = pieceOf(id);
+  if (!piece.editable) throw new TypeError(`The ${id} piece follows the product and has no personal version`);
+  if (!usesProductTexts(env)) throw new TypeError(`Default update acknowledgment is only available for product companions`);
+  return resolvePieceUpdate(id, 'acknowledged', { defaultsDir, env });
 }
 
 /**
@@ -1036,20 +1449,48 @@ export function clearPersonaReviewRequest(env = process.env) {
  * have one, and for a copy that exists, the default it was seeded from (`baseText`) or
  * `baseUnknown` when the file predates seeding.
  */
-export function readPieces({ defaultsDir, env = process.env, readFile = (file) => readFileSync(file, 'utf8') } = {}) {
-  return PIECES.map(({ id, editable, shared }) => {
-    const defaultText = readFile(defaultPiecePath(defaultsDir, id, env)).trim();
+export function readPieces({ defaultsDir, env = process.env, readFile = (file) => readFileSync(file, 'utf8'), includeUpdates = true } = {}) {
+  ensureRecovered(env);
+  const product = usesProductTexts(env);
+  const notes = includeUpdates && product ? readDefaultUpdateNotes(defaultsDir) : { pieces: {} };
+  const updatesState = includeUpdates && product ? readUpdatesState(env) : {};
+  return PIECES.map(({ id, editable, shared, optional }) => {
     const mapped = JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES || '{}')[id];
     const personal = editable || mapped ? readOptional(personalPiecePath(env, id), readFile) : undefined;
     // A shared piece is Rubato's own wording for every companion, a private persona's too.
-    if (!usesProductTexts(env) && personal === undefined && !shared)
+    if (!product && personal === undefined && !shared) {
+      if (optional) return { id, editable, optional: true, defaultText: '' };
       throw new TypeError(`Companion ${env.RUBATO_COMPANION_ID} has no private ${id} piece; refusing another persona's default`);
-    if (personal === undefined) return { id, editable, defaultText };
+    }
+    const defaultText = optional
+      ? (readOptional(defaultPiecePath(defaultsDir, id, env), readFile) ?? '')
+      : readFile(defaultPiecePath(defaultsDir, id, env)).trim();
+    if (personal === undefined) return { id, editable, ...(optional ? { optional: true } : {}), defaultText };
     const base = readOptional(basePiecePath(env, id), readFile);
-    const changed = base !== undefined && base !== defaultText;
-    return { id, editable, defaultText, personalText: personal,
+    const overridesDefault = product && id === 'companion';
+    const defaultHash = includeUpdates && product && TRACKED_DEFAULT_IDS.has(id) ? defaultTextHash(defaultText) : undefined;
+    const rawPending = includeUpdates && product && TRACKED_DEFAULT_IDS.has(id)
+      ? unresolvedEntries(notes, id, updatesState, env, base)
+      : [];
+    const baseDiffers = base !== undefined && base !== defaultText;
+    const legacyMajor = base === undefined && rawPending.some((entry) => entry.kind === 'major') && personal !== defaultText;
+    const legacyCompanionDrift = base === undefined && id === 'companion' && product && personal !== defaultText &&
+      updatesState[id]?.resolvedHash !== defaultHash;
+    const changed = baseDiffers || legacyMajor || legacyCompanionDrift;
+    const pendingUpdates = changed ? rawPending : [];
+    const majorUpdate = pendingUpdates.some((entry) => entry.kind === 'major');
+    return {
+      id,
+      editable,
+      ...(optional ? { optional: true } : {}),
+      defaultText,
+      personalText: personal,
+      ...(overridesDefault ? { overridesDefault: true } : {}),
       ...(base === undefined ? { baseUnknown: true } : { baseText: base }),
-      ...(changed ? { defaultChanged: true } : {}) };
+      ...(changed ? { defaultChanged: true } : {}),
+      ...(majorUpdate ? { majorUpdate: true } : {}),
+      ...(pendingUpdates.length ? { pendingUpdates } : {}),
+    };
   });
 }
 
@@ -1059,34 +1500,60 @@ function readOptional(file, readFile) {
 }
 
 /** Saves the person's version of one piece; an empty text or the default itself removes it. */
-export function writePiece(id, text, { defaultsDir, env = process.env } = {}) {
+export function writePiece(id, text, { defaultsDir, env = process.env, resolveUpdates = true, io } = {}) {
   const piece = pieceOf(id);
   if (!piece.editable) throw new TypeError(`The ${id} piece follows the product and has no personal version`);
   if (typeof text !== 'string') throw new TypeError('text must be a string');
   if (text.length > PIECE_LIMIT) throw new TypeError(`A piece holds at most ${PIECE_LIMIT} characters`);
+  const product = usesProductTexts(env);
   const file = personalPiecePath(env, id);
   const trimmed = text.trim();
   const defaultText = defaultsDir && existsSync(defaultPiecePath(defaultsDir, id, env))
     ? readFileSync(defaultPiecePath(defaultsDir, id, env), 'utf8').trim() : undefined;
-  if (!trimmed || trimmed === defaultText) {
-    // One step: the copy is set aside, its base removed, then the copy dropped. A base that cannot be
-    // removed puts the copy back, so a failed reset leaves the person's file as it was.
-    const aside = existsSync(file) ? `${file}.${randomUUID()}.removing` : undefined;
-    if (aside) renameSync(file, aside);
-    try { rmSync(basePiecePath(env, id), { force: true }); }
-    catch (error) { if (aside) renameSync(aside, file); throw error; }
-    if (aside) rmSync(aside, { force: true });
-    return { personal: false };
+  // Never delete a required private companion file because it is empty or matches a product default.
+  if (!product && !piece.optional && !trimmed) {
+    throw new TypeError(`Companion ${env.RUBATO_COMPANION_ID} requires a non-empty ${id} piece`);
   }
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, trimmed + '\n', { mode: 0o600 });
-  renameSync(temporary, file);
-  if (id === 'companion' && defaultText !== undefined && !existsSync(basePiecePath(env, id))) {
-    mkdirSync(path.dirname(basePiecePath(env, id)), { recursive: true, mode: 0o700 });
-    writeFileSync(basePiecePath(env, id), defaultText + '\n', { mode: 0o600 });
-  }
-  return { personal: true };
+  const shouldRemove = !trimmed || (product && trimmed === defaultText);
+  return withPromptLock(env, () => {
+    const baseFile = basePiecePath(env, id);
+    const baseBefore = readOptional(baseFile, (target) => readFileSync(target, 'utf8'));
+    const updateTracked = resolveUpdates && defaultsDir && defaultText !== undefined && TRACKED_DEFAULT_IDS.has(id) && product;
+    if (shouldRemove) {
+      const ops = [
+        { file, content: null },
+        { file: baseFile, content: null },
+      ];
+      if (updateTracked) {
+        // Compute resolved IDs against the pre-removal base BEFORE touching any file.
+        const { state: nextState } = applyResolvedUpdatesToState(readUpdatesState(env), id, 'acknowledged', {
+          defaultsDir,
+          env,
+          defaultText,
+          baseText: baseBefore,
+          recordHash: true,
+        });
+        ops.push({ file: updatesStatePath(env), content: JSON.stringify(nextState, null, 2) + '\n' });
+      }
+      commitFileOps(ops, io, { env });
+      return { personal: false };
+    }
+    const ops = [{ file, content: trimmed + '\n' }];
+    if (updateTracked) {
+      // Compute resolved IDs against the pre-save base BEFORE updating `.base/` or the personal file.
+      const { state: nextState } = applyResolvedUpdatesToState(readUpdatesState(env), id, 'applied', {
+        defaultsDir,
+        env,
+        defaultText,
+        baseText: baseBefore,
+        recordHash: true,
+      });
+      ops.push({ file: baseFile, content: defaultText + '\n' });
+      ops.push({ file: updatesStatePath(env), content: JSON.stringify(nextState, null, 2) + '\n' });
+    }
+    commitFileOps(ops, io, { env });
+    return { personal: true };
+  });
 }
 
 /**
@@ -1103,7 +1570,7 @@ export const CODA_CLOSE = '<!-- /segno:coda -->';
 export function composeCompanionPrompt({ defaultsDir, env = process.env, pinResident = read => read(),
   readFile = (file) => readFileSync(file, 'utf8') } = {}) {
   const profile = readProfile(env);
-  const pieces = readPieces({ defaultsDir, env, readFile })
+  const pieces = readPieces({ defaultsDir, env, readFile, includeUpdates: false })
     .map((piece) => ({ id: piece.id, text: renderProfile(piece.personalText ?? piece.defaultText, profile, env, piece.id) }));
   const memory = pieces.find(piece => piece.id === 'memory');
   if (memory && (usesProductTexts(env) || usesGardener(env))) {

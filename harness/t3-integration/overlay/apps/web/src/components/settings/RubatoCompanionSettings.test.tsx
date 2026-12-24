@@ -37,8 +37,8 @@ vi.mock("gt-react", async (importOriginal) => ({
 }));
 vi.mock("./settingsLayout", () => ({
   SettingsSection: ({ title, children }: { title: string; children: ReactNode }) => <section><h2>{title}</h2>{children}</section>,
-  SettingsRow: ({ id, title, control, children }: { id?: string; title: string; control?: ReactNode; children?: ReactNode }) =>
-    <div id={id}><span>{title}</span>{control}{children}</div>,
+  SettingsRow: ({ id, title, status, control, children }: { id?: string; title: string; status?: ReactNode; control?: ReactNode; children?: ReactNode }) =>
+    <div id={id}><span>{title}</span>{status}{control}{children}</div>,
 }));
 vi.mock("./RubatoCompanionPicture", () => ({ RubatoCompanionPicture: () => <div data-testid="picture" /> }));
 vi.mock("./RubatoMemorySettings", () => ({
@@ -68,7 +68,37 @@ vi.mock("../../state/rubatoHttp", () => ({
         ? { who: { rows: [{ key: "line", text: "겉은 늑대, 속은 강아지" }] }, me: null, updatedAt: null }
         : { who: null, me: null, updatedAt: null };
     if (action === "pieces")
-      return { pieces: ["soul", "user", "tools"].map((id) => ({ id, title: `Piece ${id}`, description: "", editable: id !== "tools", defaultText: `${id} text` })) };
+      return {
+        pieces: ["soul", "user", "companion", "work", "tools"].map((id) => ({
+          id,
+          title: `Piece ${id}`,
+          description: "",
+          editable: id !== "tools",
+          defaultText: id === "work" ? "" : `${id} text`,
+          ...(id === "companion" ? {
+            personalText: "override text",
+            overridesDefault: true,
+            defaultChanged: true,
+            majorUpdate: true,
+            baseText: "old default",
+            pendingUpdates: [{ id: "comp-v2", kind: "major", version: "0.2.24", note: "Gardener Dream alignment" }],
+          } : {}),
+        })),
+        reviewRequested: null,
+      };
+    if (action === "acknowledge-update") {
+      return {
+        pieces: ["soul", "user", "companion", "work", "tools"].map((id) => ({
+          id,
+          title: `Piece ${id}`,
+          description: "",
+          editable: id !== "tools",
+          defaultText: id === "work" ? "" : `${id} text`,
+          ...(id === "companion" ? { personalText: "override text", overridesDefault: true } : {}),
+        })),
+        acknowledged: { id: body.id, outcome: "acknowledged", resolvedIds: ["comp-v2"] },
+      };
+    }
     if (action === "telegram")
       return { telegram: { settings: { enabled: false, approvalRequired: true }, bot: { token: null }, pairing: { status: "unpaired" },
         handoff: {}, home: "/h", waiting: [], recent: [] } };
@@ -214,4 +244,20 @@ it("deletes a companion only after the person confirms, and never offers it for 
   expect(fake.confirm).toHaveBeenLastCalledWith(expect.stringContaining("app folder is deleted"));
   await vi.waitFor(() => expect(fake.calls.find((call) => call.action === "delete")?.body).toEqual({ companionId: "c-x" }));
   await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-item="c-x"]')).toBeNull());
+});
+
+it("shows major update badges, companion override warning, cumulative notes, and Keep mine acknowledge action", async () => {
+  fake.companions = [row("segno", "Segno")];
+  const host = await mount();
+  await vi.waitFor(() => expect(host.querySelector("[data-rubato-companion-advanced]")).not.toBeNull());
+  await act(async () => button(host.querySelector<HTMLElement>("[data-rubato-companion-advanced]")!, "Advanced")!.click());
+  await vi.waitFor(() => expect(host.querySelector("#rubato-companion-piece-companion")).not.toBeNull());
+  const rowEl = host.querySelector<HTMLElement>("#rubato-companion-piece-companion")!;
+  expect(rowEl.textContent).toContain("Overrides defaults");
+  expect(rowEl.textContent).toContain("Major update");
+  await act(async () => button(rowEl, "Edit")!.click());
+  expect(rowEl.querySelector("[data-rubato-companion-override]")).not.toBeNull();
+  expect(rowEl.querySelector("[data-rubato-companion-updates]")?.textContent).toContain("Gardener Dream alignment");
+  await act(async () => rowEl.querySelector<HTMLButtonElement>('[data-rubato-companion-ack="companion"]')!.click());
+  expect(fake.calls.find((call) => call.action === "acknowledge-update")?.body).toEqual({ companionId: "segno", id: "companion" });
 });

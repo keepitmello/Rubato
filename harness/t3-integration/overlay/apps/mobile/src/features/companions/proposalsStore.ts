@@ -67,7 +67,7 @@ export const proposalActions = {
   decline: (environmentId: EnvironmentId, companionId: string, proposalId: string, reason = "") =>
     decide(environmentId, companionId, proposalId, "decline-proposal", { reason }),
   review: (environmentId: EnvironmentId, companionId: string, proposalId: string, decision: ProposalDecision, bundle: boolean) => {
-    if (bundle) return decide(environmentId, companionId, proposalId, "decide-proposal", decision);
+    if (bundle || decision.confirmResetCompanionIds?.length) return decide(environmentId, companionId, proposalId, "decide-proposal", decision);
     return decision.applyIds.length ? decide(environmentId, companionId, proposalId, "apply-proposal")
       : decide(environmentId, companionId, proposalId, "decline-proposal", { reason: decision.reasons[proposalId] ?? "" });
   },

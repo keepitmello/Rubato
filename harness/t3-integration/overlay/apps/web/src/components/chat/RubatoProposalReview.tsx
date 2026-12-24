@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import {
-  chooseAll, chooseEdit, inlineProposal, reviewCopy, reviewDecision, reviewGroups, reviewItems,
+  chooseAll, chooseEdit, compareProposal, inlineProposal, reviewCopy, reviewDecision, reviewGroups, reviewItems, shouldUseBlockDiff,
   type ProposalDecision, type ProposalDraft, type ProposalEdit,
 } from "@t3tools/shared/rubatoProposal";
 import { ChevronRightIcon, XIcon } from "lucide-react";
@@ -16,6 +16,70 @@ function InlineDiff({ item }: { item: ProposalEdit }) {
     <div data-rubato-proposal-change="modified" translate="no">
       <p data-rubato-proposal-removed=""><span aria-label={t("Before")}>−</span><span>{prefix}<del>{removed}</del>{suffix}</span></p>
       <p data-rubato-proposal-added=""><span aria-label={t("After")}>+</span><span>{prefix}<ins>{added}</ins>{suffix}</span></p>
+    </div>
+  );
+}
+
+function BlockDiff({ item, words }: { item: ProposalEdit; words: ReturnType<typeof reviewCopy> }) {
+  const [showFull, setShowFull] = useState(false);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const comparison = useMemo(() => compareProposal(item.before, item.after), [item.before, item.after]);
+  const isWhole = item.mode === "rewrite" || item.before === "";
+  const toggleLabel = showFull ? words.showDiff : isWhole ? words.showFull : words.showExcerpt;
+  return (
+    <div data-rubato-proposal-change="block" translate="no">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-muted-foreground">
+          {item.mode === "rewrite" ? words.rewriteBadge : item.before === "" ? words.emptyPiece : ""}
+        </span>
+        <button
+          type="button"
+          data-rubato-proposal-full-toggle=""
+          className="text-xs font-medium text-primary hover:underline"
+          onClick={() => setShowFull((value) => !value)}
+        >
+          {toggleLabel}
+        </button>
+      </div>
+      {showFull ? (
+        <pre data-rubato-proposal-full="" className="max-h-72 overflow-auto rounded bg-muted/40 p-2.5 text-xs whitespace-pre-wrap">{item.after}</pre>
+      ) : (
+        <div className="grid gap-1.5">
+          {comparison.changes.map((change, index) => {
+            if (change.kind === "unchanged") {
+              const isOpen = expanded[index] === true;
+              return (
+                <div key={`u-${index}`} data-rubato-proposal-unchanged="">
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setExpanded((prev) => ({ ...prev, [index]: !isOpen }))}
+                  >
+                    {isOpen ? words.hideUnchanged(change.blocks.length) : words.unchangedBlocks(change.blocks.length)}
+                  </button>
+                  {isOpen && (
+                    <pre className="mt-1 rounded bg-muted/30 p-2 text-xs whitespace-pre-wrap text-muted-foreground">
+                      {change.blocks.map((block) => block.source).join("\n\n")}
+                    </pre>
+                  )}
+                </div>
+              );
+            }
+            if (change.kind === "removed") {
+              return <p key={`r-${index}`} data-rubato-proposal-removed=""><span aria-label={t("Before")}>−</span><span><del>{change.before.source}</del></span></p>;
+            }
+            if (change.kind === "added") {
+              return <p key={`a-${index}`} data-rubato-proposal-added=""><span aria-label={t("After")}>+</span><span><ins>{change.after.source}</ins></span></p>;
+            }
+            return (
+              <div key={`m-${index}`} className="grid gap-1">
+                <p data-rubato-proposal-removed=""><span aria-label={t("Before")}>−</span><span><del>{change.before.source}</del></span></p>
+                <p data-rubato-proposal-added=""><span aria-label={t("After")}>+</span><span><ins>{change.after.source}</ins></span></p>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -79,7 +143,28 @@ export function RubatoProposalReview({ proposal, words, busy, disabled, failure,
                       onChange={() => setDraft(chooseEdit(draft, item.id, !checked))} />
                     <strong className="font-semibold" translate="no">{item.label}</strong>
                   </label>
-                  <InlineDiff item={item} />
+                  {item.resetCompanion && (
+                    <div data-rubato-proposal-migration="" className="mt-1.5 grid gap-1.5 rounded bg-muted/60 px-2.5 py-1.5 text-xs text-foreground">
+                      <p>{words.migrationNote}</p>
+                      {item.companionBefore ? (
+                        <details>
+                          <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                            {words.companionRemovedLabel}
+                          </summary>
+                          <pre translate="no" className="mt-1 max-h-40 overflow-auto rounded bg-background/60 p-2 text-xs whitespace-pre-wrap text-muted-foreground">
+                            {item.companionBefore}
+                          </pre>
+                        </details>
+                      ) : null}
+                    </div>
+                  )}
+                  {item.summary && (
+                    <p data-rubato-proposal-summary="" className="mt-1.5 text-xs text-muted-foreground">
+                      <strong className="font-medium text-foreground">{words.summaryLabel}: </strong>
+                      <span translate="no">{item.summary}</span>
+                    </p>
+                  )}
+                  {shouldUseBlockDiff(item) ? <BlockDiff item={item} words={words} /> : <InlineDiff item={item} />}
                   {pending && !checked && <textarea data-rubato-proposal-reason="" rows={1} disabled={busy || disabled}
                     aria-label={`${item.label} · ${words.reason}`} placeholder={words.reason} value={draft[item.id]?.reason ?? ""}
                     onChange={event => setDraft(chooseEdit(draft, item.id, false, event.target.value))} />}

@@ -469,7 +469,16 @@ export function createCompanionService(options = {}) {
         } finally { box.close(); }
       }
       case 'pieces':
-        return { pieces: pieces() };
+        {
+          const { usesProductTexts } = await import(pathToFileURL(registryFile).href);
+          const reviewSupported = usesProductTexts(env);
+          if (!reviewSupported) companion.clearPersonaReviewRequest(env);
+          return {
+            pieces: pieces(),
+            reviewSupported,
+            reviewRequested: reviewSupported ? (companion.readPersonaReviewRequest(env) ?? null) : null,
+          };
+        }
       // The list row's profile part (the `companions` action): how it calls the person and since when,
       // the first meeting's chips while it lasts, and which picture version to fetch.
       case 'about': {
@@ -509,8 +518,8 @@ export function createCompanionService(options = {}) {
         const { proposalId, reason } = input;
         const result = await managed(() => action === 'decide-proposal'
           ? manage.decideProposal(proposalId, input, { env, defaultsDir })
-          : action === 'decline-proposal' ? manage.declineProposal(proposalId, { env, reason })
-          : manage.applyProposal(proposalId, { env, defaultsDir }));
+          : action === 'decline-proposal' ? manage.declineProposal(proposalId, { env, defaultsDir, reason })
+          : manage.applyProposal(proposalId, { env, defaultsDir, confirmResetCompanionIds: input.confirmResetCompanionIds }));
         const proposal = manage.proposalView(result, { env });
         const message = keptMessage(result, input.language);
         if (!message) return { proposal };
@@ -601,9 +610,27 @@ export function createCompanionService(options = {}) {
         if (typeof input.id !== 'string') throw new CompanionRequestError(400, 'invalid', 'id is missing.');
         invalid(() => companion.writePiece(input.id, input.text, { defaultsDir, env }));
         return { pieces: pieces() };
+      case 'acknowledge-update':
+        if (typeof input.id !== 'string') throw new CompanionRequestError(400, 'invalid', 'id is missing.');
+        {
+          const { usesProductTexts } = await import(pathToFileURL(registryFile).href);
+          if (!usesProductTexts(env)) {
+            companion.clearPersonaReviewRequest(env);
+            throw new CompanionRequestError(400, 'invalid', 'Manual default review is only available for product companions.');
+          }
+        }
+        const acknowledged = invalid(() => companion.acknowledgePieceUpdate(input.id, { defaultsDir, env }));
+        return { pieces: pieces(), acknowledged };
       // "Have Segno review it": a request file the engine's control tower wakes Segno for. The page never
       // wakes a conversation itself, and it never merges a default into the person's file.
       case 'review-persona':
+        {
+          const { usesProductTexts } = await import(pathToFileURL(registryFile).href);
+          if (!usesProductTexts(env)) {
+            companion.clearPersonaReviewRequest(env);
+            throw new CompanionRequestError(400, 'invalid', 'Manual default review is only available for product companions.');
+          }
+        }
         invalid(() => companion.requestPersonaReview(env));
         return { pieces: pieces(), reviewRequested: companion.readPersonaReviewRequest(env) ?? null };
       default:

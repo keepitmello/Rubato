@@ -1,5 +1,5 @@
 import {
-  chooseAll, chooseEdit, inlineProposal, reviewCopy, reviewDecision, reviewGroups, reviewItems,
+  chooseAll, chooseEdit, compareProposal, inlineProposal, reviewCopy, reviewDecision, reviewGroups, reviewItems, shouldUseBlockDiff,
   type ProposalDecision, type ProposalDraft, type ProposalEdit,
 } from "@t3tools/shared/rubatoProposal";
 import { Image } from "expo-image";
@@ -101,6 +101,87 @@ function Diff({ item, checked }: { item: ProposalEdit; checked: boolean }) {
   );
 }
 
+function BlockDiff({ item, checked, words }: { item: ProposalEdit; checked: boolean; words: ReturnType<typeof reviewCopy> }) {
+  const [showFull, setShowFull] = useState(false);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const comparison = useMemo(() => compareProposal(item.before, item.after), [item.before, item.after]);
+  const isWhole = item.mode === "rewrite" || item.before === "";
+  const toggleLabel = showFull ? words.showDiff : isWhole ? words.showFull : words.showExcerpt;
+  return (
+    <View className="gap-2">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-[12px] font-medium text-foreground-muted">
+          {item.mode === "rewrite" ? words.rewriteBadge : item.before === "" ? words.emptyPiece : ""}
+        </Text>
+        <Pressable accessibilityRole="button" onPress={() => setShowFull((value) => !value)}>
+          <Text className="text-[13px] font-medium text-primary-text">{toggleLabel}</Text>
+        </Pressable>
+      </View>
+      {showFull ? (
+        <Text className="rounded-xl bg-secondary p-3 text-[15px] leading-[22px] text-foreground">{item.after}</Text>
+      ) : (
+        <View className="gap-1.5">
+          {comparison.changes.map((change, index) => {
+            if (change.kind === "unchanged") {
+              const isOpen = expanded[index] === true;
+              return (
+                <View key={`u-${index}`} className="gap-1">
+                  <Pressable accessibilityRole="button" onPress={() => setExpanded((prev) => ({ ...prev, [index]: !isOpen }))}>
+                    <Text className="text-[13px] text-foreground-muted">
+                      {isOpen ? words.hideUnchanged(change.blocks.length) : words.unchangedBlocks(change.blocks.length)}
+                    </Text>
+                  </Pressable>
+                  {isOpen && (
+                    <Text className="rounded-lg bg-secondary p-2 text-[14px] leading-[20px] text-foreground-muted">
+                      {change.blocks.map((block) => block.source).join("\n\n")}
+                    </Text>
+                  )}
+                </View>
+              );
+            }
+            if (change.kind === "removed") {
+              return (
+                <View key={`r-${index}`} className="flex-row gap-2">
+                  <Text className="text-foreground-muted">−</Text>
+                  <Text className={checked ? "flex-1 text-[15px] leading-[22px] line-through text-foreground-muted" : "flex-1 text-[15px] leading-[22px] text-foreground"}>
+                    {change.before.source}
+                  </Text>
+                </View>
+              );
+            }
+            if (change.kind === "added") {
+              return (
+                <View key={`a-${index}`} className="flex-row gap-2">
+                  <Text className={checked ? "text-primary-text" : "text-foreground-muted"}>+</Text>
+                  <Text className={checked ? "flex-1 text-[15px] leading-[22px] font-medium text-primary-text" : "flex-1 text-[15px] leading-[22px] text-foreground-muted"}>
+                    {change.after.source}
+                  </Text>
+                </View>
+              );
+            }
+            return (
+              <View key={`m-${index}`} className="gap-1">
+                <View className="flex-row gap-2">
+                  <Text className="text-foreground-muted">−</Text>
+                  <Text className={checked ? "flex-1 text-[15px] leading-[22px] line-through text-foreground-muted" : "flex-1 text-[15px] leading-[22px] text-foreground"}>
+                    {change.before.source}
+                  </Text>
+                </View>
+                <View className="flex-row gap-2">
+                  <Text className={checked ? "text-primary-text" : "text-foreground-muted"}>+</Text>
+                  <Text className={checked ? "flex-1 text-[15px] leading-[22px] font-medium text-primary-text" : "flex-1 text-[15px] leading-[22px] text-foreground-muted"}>
+                    {change.after.source}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
 // Mounted above the recycled timeline. Drafts belong to the room, not the row or native Modal.
 export function ProposalReview(props: {
   proposal: TextProposal; name?: string | undefined; busy: boolean; initialDraft?: ProposalDraft | undefined;
@@ -158,7 +239,23 @@ export function ProposalReview(props: {
                   <Text className="flex-1 font-semibold text-[17px] leading-[24px] text-foreground">{item.label}</Text>
                 </Pressable>
                 <View className="ml-[35px]">
-                  <Diff item={item} checked={checked} />
+                  {item.resetCompanion && (
+                    <View className="mb-2 gap-1.5 rounded-lg bg-secondary px-2.5 py-2">
+                      <Text className="text-[13px] leading-[18px] text-foreground">{words.migrationNote}</Text>
+                      {item.companionBefore ? (
+                        <View className="gap-1">
+                          <Text className="text-[12px] font-medium text-foreground-muted">{words.companionRemovedLabel}</Text>
+                          <Text className="text-[12px] leading-[17px] text-foreground-muted">{item.companionBefore}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  )}
+                  {item.summary && (
+                    <Text className="mb-2 text-[13px] leading-[18px] text-foreground-muted">
+                      {`${words.summaryLabel}: ${item.summary}`}
+                    </Text>
+                  )}
+                  {shouldUseBlockDiff(item) ? <BlockDiff item={item} checked={checked} words={words} /> : <Diff item={item} checked={checked} />}
                   {open && !checked && <Reason label={item.label} hint={words.reason} value={draft[item.id]?.reason ?? ""}
                     change={text => change(chooseEdit(draft, item.id, false, text))} busy={busy} />}
                   {!open && <Text className="mt-2 text-[13px] text-foreground-muted">

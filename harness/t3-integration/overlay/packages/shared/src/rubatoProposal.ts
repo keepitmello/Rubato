@@ -118,12 +118,18 @@ export interface ProposalEdit {
   readonly before: string;
   readonly after: string;
   readonly reason?: string;
+  readonly mode?: "patch" | "rewrite";
+  readonly summary?: string;
+  readonly updateIds?: readonly string[];
+  readonly resetCompanion?: boolean;
+  readonly companionBefore?: string;
 }
 export type ProposalDraft = Readonly<Record<string, { checked: boolean; reason: string }>>;
 export interface ProposalDecision {
   applyIds: string[];
   declineIds: string[];
   reasons: Record<string, string>;
+  confirmResetCompanionIds?: string[];
 }
 
 type Review = Pick<ProposalEdit, "id" | "status" | "label"> & Partial<ProposalEdit> & { readonly items?: readonly ProposalEdit[] };
@@ -155,14 +161,19 @@ export function chooseAll(draft: ProposalDraft, items: readonly ProposalEdit[], 
 
 export function reviewDecision(items: readonly ProposalEdit[], draft: ProposalDraft): ProposalDecision {
   const result: ProposalDecision = { applyIds: [], declineIds: [], reasons: {} };
-  for (const { id } of items) {
+  const confirmedResets: string[] = [];
+  for (const { id, resetCompanion } of items) {
     const choice = draft[id];
-    if (choice?.checked !== false) result.applyIds.push(id);
+    if (choice?.checked !== false) {
+      result.applyIds.push(id);
+      if (resetCompanion === true) confirmedResets.push(id);
+    }
     else {
       result.declineIds.push(id);
       if (choice.reason.trim()) result.reasons[id] = choice.reason.trim();
     }
   }
+  if (confirmedResets.length > 0) result.confirmResetCompanionIds = confirmedResets;
   return result;
 }
 
@@ -179,6 +190,18 @@ export function inlineProposal({ before, after }: Pick<ProposalEdit, "before" | 
     removed: a.slice(start, a.length - end).join(""), added: b.slice(start, b.length - end).join("") };
 }
 
+export function shouldUseBlockDiff(item: Pick<ProposalEdit, "before" | "after" | "mode" | "resetCompanion">): boolean {
+  return (
+    item.mode === "rewrite" ||
+    item.resetCompanion === true ||
+    item.before === "" ||
+    item.before.length > 400 ||
+    item.after.length > 400 ||
+    item.before.includes("\n") ||
+    item.after.includes("\n")
+  );
+}
+
 /** Shared room copy: the same selection, consequences and result on both devices. */
 export function reviewCopy(locale: string, name?: string) {
   const ko = locale.toLowerCase().startsWith("ko");
@@ -193,6 +216,18 @@ export function reviewCopy(locale: string, name?: string) {
     reopen: ko ? "제안이 바뀌었습니다. 닫았다가 다시 여세요." : "The proposal changed. Reopen to review it.",
     changed: ko ? "제안이 바뀌었습니다. 다시 확인하세요." : "The proposal changed. Review it again.",
     kept: ko ? "유지됨" : "Kept as is", applied: ko ? "적용됨" : "Applied",
+    rewriteBadge: ko ? "전체 재작성" : "Full rewrite",
+    migrationNote: ko
+      ? "적용하면 개인 작업 규칙을 work.md에 저장하고 companion.md를 초기화해 앞으로 루바토 기본 규칙 업데이트를 자동으로 받습니다."
+      : "Applying saves personal rules to work.md and resets companion.md so future Rubato updates flow automatically.",
+    summaryLabel: ko ? "유지된 개인화 요약" : "Preserved personalization",
+    showFull: ko ? "최종 전문 보기" : "View full new text",
+    showExcerpt: ko ? "바뀐 구절 보기" : "View new excerpt",
+    showDiff: ko ? "변경 사항 보기" : "Show changes",
+    companionRemovedLabel: ko ? "초기화될 companion.md 원문 (기본값으로 복귀)" : "companion.md to be removed (resets to default)",
+    emptyPiece: ko ? "(새로 작성됨)" : "(new file)",
+    unchangedBlocks(n: number) { return ko ? `변경 없는 블록 ${n}개 펼치기` : `Show ${n} unchanged ${n === 1 ? "block" : "blocks"}`; },
+    hideUnchanged(n: number) { return ko ? `변경 없는 블록 ${n}개 접기` : `Hide ${n} unchanged ${n === 1 ? "block" : "blocks"}`; },
     summary(card: Review) {
       const items = reviewItems(card);
       if (card.status === "open") return reviewGroups(items).map(({ piece, edits }) =>

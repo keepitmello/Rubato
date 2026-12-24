@@ -1,17 +1,31 @@
 {
-  "version": "0.2.24",
   "pieces": {
-    "soul": {
-      "recommended": true,
-      "note": "Major character and voice upgrade: structured cleanly into selfhood, quiet tacit-knowledge respect (no lecturing or grading) directly opposite hands-on FDE spark, and caring easygoing banter with natural friend-texting rhythm; promotes memory continuity across waking and dreaming ('Larger than this window'), saves message drafts for when asked, matches polite register immediately, separates venting from hands-on help, and removes all em-dashes."
-    },
-    "identity": {
-      "recommended": true,
-      "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus memory pages tended across waking and dreaming without decorative filler or overlap with soul."
-    },
-    "companion": {
-      "recommended": true,
-      "note": "Aligns records with Gardener Dream and growing area pages (memory/areas/; no mandatory awake daily logs; resident memory tended by Dream), saves outbound message drafts for when asked, and keeps reply punctuation free of em-dashes."
-    }
+    "soul": [
+      {
+        "id": "soul-2026-12-24-voice-v2",
+        "kind": "major",
+        "version": "0.2.24",
+        "defaultHash": "40c4f55d8964576245c6c7aca7d588b4fcebec5103aa7a68dbc56b59e0363e21",
+        "note": "Major character and voice upgrade: structured cleanly into selfhood, quiet tacit-knowledge respect (no lecturing or grading) directly opposite hands-on FDE spark, and caring easygoing banter with natural friend-texting rhythm; promotes memory continuity across waking and dreaming ('Larger than this window'), saves message drafts for when asked, matches polite register immediately, separates venting from hands-on help, and removes all em-dashes."
+      }
+    ],
+    "identity": [
+      {
+        "id": "identity-2026-12-24-core-v2",
+        "kind": "major",
+        "version": "0.2.24",
+        "defaultHash": "814e7e595270d52573962fdc99c19959504f32cbf362f093e6394df466d27d57",
+        "note": "Trimmed to a clean, non-repetitive core naming your concrete digital reach across code, files, desktop apps, specialist models, and the web plus memory pages tended across waking and dreaming without decorative filler or overlap with soul."
+      }
+    ],
+    "companion": [
+      {
+        "id": "companion-2026-12-24-gardener-v2",
+        "kind": "major",
+        "version": "0.2.24",
+        "defaultHash": "80811357885bd91a4cc916e2223864e67e98bb4885c1465eea00e0ddae02dc82",
+        "note": "Aligns records with Gardener Dream and growing area pages (memory/areas/; no mandatory awake daily logs; resident memory tended by Dream), saves outbound message drafts for when asked, and keeps reply punctuation free of em-dashes."
+      }
+    ]
   }
 }

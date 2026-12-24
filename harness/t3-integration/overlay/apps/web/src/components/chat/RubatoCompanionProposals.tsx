@@ -88,7 +88,8 @@ export function RubatoProposalCard({
     setError(null);
     try {
       const args = [environmentId, companionId, proposal.id] as const;
-      const answer = proposal.items ? await rubatoCompanion.decideProposal(...args, decision)
+      const needsConfirm = Boolean(decision.confirmResetCompanionIds?.length) || Boolean(proposal.items);
+      const answer = needsConfirm ? await rubatoCompanion.decideProposal(...args, decision)
         : decision.applyIds.length ? await rubatoCompanion.applyProposal(...args)
         : await rubatoCompanion.declineProposal(...args, decision.reasons[proposal.id]);
       const next = answer.proposal;

@@ -22,6 +22,7 @@ import { ManageError, cardsView, changeOnboarding, iconSourceKey, iconState, onb
 import { prepareLineIcon, traceLineIcon } from './line-icon/line-icon.mjs';
 import { TELEGRAM_ENABLED, messengerPaths, readMessengerSettings } from './messenger/store.mjs';
 import { locateTranscript } from './messenger/sync.mjs';
+import { usesProductTexts } from './registry.mjs';
 import { proactivePreferences, writeProactivePreferences, segnoPaths, MAX_PROACTIVE_CAP } from './home.mjs';
 import { settlementRow } from './presentations.mjs';
 import { originAt, userOrigin } from './origin.mjs';
@@ -29,7 +30,7 @@ import { originAt, userOrigin } from './origin.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceFile = path.resolve(here, '..', 't3-integration', 'src', 'companion', 'service.mjs');
 
-export const SETTINGS_ACTIONS = Object.freeze(['show', 'settlement', 'change', 'propose', 'proposals', 'summary', 'onboarding', 'icon']);
+export const SETTINGS_ACTIONS = Object.freeze(['show', 'settlement', 'change', 'propose', 'proposals', 'acknowledge', 'summary', 'onboarding', 'icon']);
 const PAIRING = new Set(['pair', 'unpair']);
 
 export class SettingsRefused extends Error {
@@ -63,9 +64,19 @@ export async function settingsView(service, { env = process.env, showPairingCode
     choices: { heartbeatEveryMinutes: HEARTBEAT_MINUTES, heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES,
       maxDailyCap: MAX_PROACTIVE_CAP, steerAllow: status.steerAllow },
     ...(withTelegram ? { telegram: await telegramView(service, { showPairingCode }) } : {}),
-    pieces: pieces.map((piece) => ({ id: piece.id, title: piece.title, purpose: piece.description, editable: piece.editable,
+    pieces: pieces.map((piece) => ({
+      id: piece.id,
+      title: piece.title,
+      purpose: piece.description,
+      editable: piece.editable,
       personal: piece.personalText !== undefined,
-      ...(piece.defaultChanged ? { defaultChanged: true } : {}) })),
+      ...(piece.optional ? { optional: true } : {}),
+      ...(piece.overridesDefault ? { overridesDefault: true } : {}),
+      ...(piece.baseUnknown ? { baseUnknown: true } : {}),
+      ...(piece.defaultChanged ? { defaultChanged: true } : {}),
+      ...(piece.majorUpdate ? { majorUpdate: true } : {}),
+      ...(piece.pendingUpdates?.length ? { pendingUpdates: piece.pendingUpdates } : {}),
+    })),
   };
 }
 
@@ -89,7 +100,19 @@ async function pieceText(service, id) {
   const { pieces } = await service.handle('pieces', {});
   const piece = pieces.find((item) => item.id === id);
   if (!piece) throw new SettingsRefused('invalid', `No prompt piece is called ${id}`);
-  return { id, editable: piece.editable, personal: piece.personalText !== undefined, text: piece.personalText ?? piece.defaultText };
+  return {
+    id,
+    editable: piece.editable,
+    personal: piece.personalText !== undefined,
+    text: piece.personalText ?? piece.defaultText,
+    defaultText: piece.defaultText,
+    ...(piece.optional ? { optional: true } : {}),
+    ...(piece.overridesDefault ? { overridesDefault: true } : {}),
+    ...(piece.baseUnknown ? { baseUnknown: true } : (piece.baseText !== undefined ? { baseText: piece.baseText } : {})),
+    ...(piece.defaultChanged ? { defaultChanged: true } : {}),
+    ...(piece.majorUpdate ? { majorUpdate: true } : {}),
+    ...(piece.pendingUpdates?.length ? { pendingUpdates: piece.pendingUpdates } : {}),
+  };
 }
 
 /**
@@ -176,6 +199,10 @@ async function applyChange(service, change, env, { telegram = TELEGRAM_ENABLED }
   if (change.piece !== undefined)
     throw new SettingsRefused('invalid', 'A prompt piece is not changed directly: propose the rewrite (action "propose") and the user applies it');
   if (change.personaReview !== undefined && change.personaReview !== true) throw new SettingsRefused('invalid', 'personaReview is true');
+  if (change.personaReview === true && !usesProductTexts(env)) {
+    clearPersonaReviewRequest(env);
+    throw new SettingsRefused('invalid', 'Manual default review is only available for product companions.');
+  }
 
   const applied = [];
   const undo = undoLog(env);
@@ -272,9 +299,25 @@ export async function companionSettings({ sessionId, sessionsDir, reviewId, requ
   if (action === 'propose') {
     const proposal = manage(() => propose(request.proposal, { env, defaultsDir: dir, reviewId: reviewId ?? sessionId }));
     const { id, kind, label, status, items } = proposal;
-    return { proposal: { id, kind, label, status, ...(items && { items: items.map(({ id, piece, label }) => ({ id, piece, label })) }) },
+    return { proposal: { id, kind, label, status, ...(items && { items: items.map(({ id, piece, label, mode, resetCompanion }) => ({ id, piece, label, ...(mode ? { mode } : {}), ...(resetCompanion ? { resetCompanion: true } : {}) })) }) },
       shown: items ? 'One review card. Only the edits the user selects and confirms will be applied.'
         : 'One picture card. Only the user can apply it.' };
+  }
+  if (action === 'acknowledge') {
+    if (!byUser) {
+      throw new SettingsRefused('not-the-user', telegram
+        ? 'Only the user acknowledges prompt updates: this turn was not opened by their message in the app or their Telegram chat'
+        : 'Only the user acknowledges prompt updates: this turn was not opened by their message in the app');
+    }
+    if (typeof request.piece !== 'string' || !request.piece.trim()) {
+      throw new SettingsRefused('invalid', 'acknowledge needs piece=<id>');
+    }
+    try {
+      return await settings.handle('acknowledge-update', { id: request.piece.trim() });
+    } catch (error) {
+      if (error instanceof TypeError || error?.code === 'invalid') throw new SettingsRefused('invalid', error.message);
+      throw error;
+    }
   }
   // The sidebar line icon (line-icon/), in two calls around the image model, which only the tool can
   // reach (it runs on the session's ChatGPT login): first what to draw from, then the drawn strip to

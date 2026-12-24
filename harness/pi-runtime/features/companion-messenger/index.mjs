@@ -142,7 +142,12 @@ function registerSettingsTool(pi, sessionLink, telegram) {
   const edit = {
     piece: { type: "string" }, label: { type: "string", maxLength: 120 },
     before: { type: "string" }, after: { type: "string" },
+    mode: { type: "string", enum: ["patch", "rewrite"] },
+    summary: { type: "string", maxLength: 400 },
+    updateIds: { type: "array", items: { type: "string", maxLength: 120 }, maxItems: 32 },
+    resetCompanion: { type: "boolean" },
   };
+  const editRequired = ["piece", "label", "before", "after"];
   pi.registerTool({
     name: COMPANION_SETTINGS_TOOL,
     label: "Companion settings",
@@ -155,17 +160,18 @@ function registerSettingsTool(pi, sessionLink, telegram) {
       "it says what each one does. action \"show\" gives the current values, your two profile cards and your first meeting if it is still on " +
       "(or one prompt piece's text with piece=<id>); action \"change\" applies a settings patch, checked by the same rules as the Settings page. " +
       "action \"propose\" puts all edits from one review in one card (proposal.items), or proposes one picture. " +
-      "Only the user can apply edits. Use action \"proposals\" to read cards and outcomes. action \"summary\" writes your two profile cards. action \"onboarding\" records your first meeting. " +
+      "Only the user can apply edits. Use action \"proposals\" to read cards and outcomes. action \"acknowledge\" with piece=<id> keeps the current piece and marks pending default updates resolved. " +
+      "action \"summary\" writes your two profile cards. action \"onboarding\" records your first meeting. " +
       "action \"icon\" draws your sidebar icon from your picture as a line drawing; it takes no other field. " +
-      "Only a user turn permits settings changes or onboarding. Action \"settlement\" updates first-week bookkeeping on any turn." +
+      "Only a user turn permits settings changes, acknowledge, or onboarding. Action \"settlement\" updates first-week bookkeeping on any turn." +
       (telegram ? " The bot token and the Fish Audio key are set here too (botToken, fishKey)." : ""),
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["action"],
       properties: {
-        action: { type: "string", enum: ["show", "change", "propose", "proposals", "summary", "onboarding", "settlement", "icon"] },
-        piece: { type: "string", description: "With show: the id of one prompt piece whose text to read." },
+        action: { type: "string", enum: ["show", "change", "propose", "proposals", "acknowledge", "summary", "onboarding", "settlement", "icon"] },
+        piece: { type: "string", description: "With show or acknowledge: the id of one prompt piece." },
         change: {
           type: "object",
           description: telegram
@@ -176,12 +182,14 @@ function registerSettingsTool(pi, sessionLink, telegram) {
         proposal: {
           type: "object",
           properties: {
-            items: { type: "array", minItems: 1, items: { type: "object", properties: edit, required: Object.keys(edit), additionalProperties: false } },
+            items: { type: "array", minItems: 1, items: { type: "object", properties: edit, required: editRequired, additionalProperties: false } },
             ...edit, image: { type: "string" }, target: { type: "string", enum: ["avatar", "icon"] },
           },
           description: "With propose: { items: [{ piece, label, before, after }, ...] } across any editable pieces. " +
             "Use disjoint excerpts in the same piece. A single edit also works. before is an exact excerpt of the piece now (found once) " +
-            "and after its rewrite; or { image: <absolute path of a picture you made>, label } for your profile picture. " +
+            "or \"\" when initializing an empty optional piece (work). Optional: mode ('patch'|'rewrite'), summary (what personalization was kept), " +
+            "updateIds (upstream update IDs resolved by this edit), resetCompanion: true (on work only, atomically writes work.md and resets companion.md). " +
+            "Or { image: <absolute path of a picture you made>, label } for your profile picture. " +
             "A sidebar icon comes from action \"icon\"; an icon you made yourself is { target: 'icon', image: <absolute path of the SVG or PNG>, label }. " +
             "label is a short title in the user's language, e.g. \"말투\".",
         },

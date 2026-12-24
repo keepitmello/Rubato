@@ -14,12 +14,13 @@ import path from "node:path";
 
 import { activeSkillReads, opensSkillCall } from "../session-link/model-guide-runtime.mjs";
 import { segnoPaths } from "./home.mjs";
+import { PIECES } from "./pieces.mjs";
 
 export const PIECE_SKILL = "prompting-principles";
 export const PIECE_REMINDER = `I am editing my own prompt. Open the ${PIECE_SKILL} skill first. ` +
   "Rewrite the section in my own words, the way I want to be, rather than adding a patch or pasting the user's words verbatim.";
 
-const PIECE_NAMES = Object.freeze(["preamble", "soul", "identity", "user", "companion", "coda"]);
+const PIECE_NAMES = Object.freeze(PIECES.filter((piece) => piece.editable && piece.id !== "memory").map((piece) => piece.id));
 const WRITING_TOOLS = Object.freeze({ write: "path", edit: "path" });
 
 /** The files that are the companion's own pieces: absolute paths, and the folder of lead-role pieces. */

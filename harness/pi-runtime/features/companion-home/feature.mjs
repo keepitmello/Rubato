@@ -16,6 +16,7 @@ const LOCAL_RUNTIME_FILES = Object.freeze([
 const COMPANION_RUNTIME_FILES = Object.freeze([
   "registry.mjs",
   "home.mjs",
+  "pieces.mjs",
   "presentations.mjs",
   "settlement.mjs",
   "inbox.mjs",

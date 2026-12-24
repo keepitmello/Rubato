@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SETTINGS, COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
-  readState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
+  readState, readUpdatesState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
 import { RECALL_DELAY_MS, SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, sleepText, startControlTower } from '../control-tower.mjs';
 import { SOURCE as NOTES_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
@@ -552,10 +552,11 @@ test('lastUserMessageAt reads the newest user message, in the app or from Telegr
   assert.equal(await lastUserMessageAt(file), 7000, 'restart continuations do not count as an answer');
 });
 
-test('a default that moved wakes Segno once at engine start, with where to look, and the base moves', async (t) => {
+test('a default that moved wakes Segno once at engine start, recording wokenFor without moving the base', async (t) => {
   const env = sandbox(t);
   writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
   seedPromptPieces({ defaultsDir, env });
+  const initialBase = readFileSync(basePiecePath(env, 'soul'), 'utf8');
   const moved = defaultsCopy(t, { soul: '# I am Segno\n\nA new default voice.\n' });
   const engine = fakeEngine();
   engine.existing(env);
@@ -571,10 +572,18 @@ test('a default that moved wakes Segno once at engine start, with where to look,
   assert.match(notices[0].text, /prompt\/\.base\/soul\.md/);
   assert.doesNotMatch(notices[0].text, /identity/, 'only the piece that moved');
   assert.doesNotMatch(notices[0].text, /A new default voice/, 'the wake does not carry the default text');
-  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# I am Segno\n\nA new default voice.',
-    'the base moved to the default Segno was told about');
+  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8'), initialBase,
+    'the base must NOT move on wake before resolution');
+  assert.ok(readUpdatesState(env).soul?.wokenHash, 'wokenHash prevents duplicate boot wakes');
   await tower.poke();
   assert.equal(notices.length, 1, 'the same default does not wake it twice');
+  // Restarting against the same defaults must not spam a second wake either.
+  const same = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: moved,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => same.close());
+  await same.ready;
+  await same.poke();
+  assert.equal(notices.length, 1);
   const again = defaultsCopy(t, { soul: '# I am Segno\n\nA third default voice.\n' });
   const next = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: again,
     notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
@@ -627,7 +636,7 @@ test('the page can ask Segno to review even when no default moved', async (t) =>
   assert.equal(notices.length, 1, 'a request does not repeat by itself');
 });
 
-test('persona review carries upstream default-update-notes and adoption nudge for recommended pieces', async (t) => {
+test('persona review carries cumulative major/minor notes and rebase instructions for major updates', async (t) => {
   const env = sandbox(t);
   writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
   const first = defaultsCopy(t);
@@ -637,10 +646,14 @@ test('persona review carries upstream default-update-notes and adoption nudge fo
     identity: '# Identity\n\nMinor wording tweak.\n',
   });
   writeFileSync(path.join(moved, 'default-update-notes.json'), JSON.stringify({
-    version: '0.2.22',
     pieces: {
-      soul: { recommended: true, note: 'Overhauled selfhood and memory continuity.' },
-      identity: { recommended: false, note: 'Minor punctuation cleanup.' },
+      soul: [
+        { id: 'soul-v22', kind: 'major', version: '0.2.22', note: 'Overhauled selfhood and memory continuity.' },
+        { id: 'soul-v23', kind: 'minor', version: '0.2.23', note: 'Removed em-dashes.' },
+      ],
+      identity: [
+        { id: 'id-v22', kind: 'minor', version: '0.2.22', note: 'Minor punctuation cleanup.' },
+      ],
     },
   }));
   const engine = fakeEngine();
@@ -652,20 +665,22 @@ test('persona review carries upstream default-update-notes and adoption nudge fo
   await tower.ready;
   await tower.poke();
   assert.equal(notices.length, 1);
-  assert.match(notices[0].text, /Upstream update note \(v0\.2\.22\): Overhauled selfhood and memory continuity\./);
-  assert.match(notices[0].text, /Upstream recommends adopting or weaving these improvements into your prompt\/soul\.md/);
-  assert.match(notices[0].text, /Upstream update note \(v0\.2\.22\): Minor punctuation cleanup\./);
-  assert.doesNotMatch(notices[0].text, /recommends adopting.*prompt\/identity\.md/);
+  assert.match(notices[0].text, /soul changed \(major\)/);
+  assert.match(notices[0].text, /\[major v0\.2\.22 · soul-v22\] Overhauled selfhood and memory continuity\./);
+  assert.match(notices[0].text, /\[minor v0\.2\.23 · soul-v23\] Removed em-dashes\./);
+  assert.match(notices[0].text, /mode: "rewrite"/);
+  assert.match(notices[0].text, /identity changed \(minor\)/);
+  assert.match(notices[0].text, /\[minor v0\.2\.22 · id-v22\] Minor punctuation cleanup\./);
   // On-demand Settings review also surfaces the upstream notes for older homes without .base copies.
   requestPersonaReview(env);
   await tower.poke();
   assert.equal(notices.length, 2);
-  assert.match(notices[1].text, /Upstream update notes \(v0\.2\.22\):/);
-  assert.match(notices[1].text, /- soul \(recommended to adopt or weave in while keeping personal traits\): Overhauled selfhood/);
-  assert.match(notices[1].text, /- identity: Minor punctuation cleanup\./);
+  assert.match(notices[1].text, /Unresolved upstream updates:/);
+  assert.match(notices[1].text, /- soul \[major v0\.2\.22 · soul-v22\] \(rebase from new default skeleton\): Overhauled selfhood/);
+  assert.match(notices[1].text, /- identity \[minor v0\.2\.22 · id-v22\]: Minor punctuation cleanup\./);
 });
 
-test('legacy Segno home missing .base/soul.md still wakes for recommended updates and heals its base', async (t) => {
+test('legacy Segno home missing .base/soul.md wakes once for major updates and migrates companion override', async (t) => {
   const env = sandbox(t);
   writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
   const moved = defaultsCopy(t, {
@@ -695,19 +710,62 @@ test('legacy Segno home missing .base/soul.md still wakes for recommended update
 
   assert.equal(notices.length, 1);
   assert.equal(notices[0].what, 'persona-review');
-  assert.match(notices[0].text, /Rubato's default soul changed/);
-  assert.match(notices[0].text, /no prior base copy existed before this check \(prompt\/\.base\/soul\.md will track from this default\)/);
-  assert.match(notices[0].text, /Upstream recommends adopting or weaving these improvements into your prompt\/soul\.md/);
+  assert.match(notices[0].text, /Rubato's default soul changed \(major\)/);
+  assert.match(notices[0].text, /no prior base copy existed \(prompt\/\.base\/soul\.md will be written when this review resolves\)/);
+  assert.match(notices[0].text, /MAJOR update/);
   assert.match(notices[0].text, /Rubato's default companion changed/);
-  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# I am Segno\n\nMajor voice overhaul.');
+  assert.match(notices[0].text, /resetCompanion: true/);
+  assert.equal(existsSync(basePiecePath(env, 'soul')), false, 'base stays absent until resolved');
 
-  // Restarting against the same defaults must not wake again now that .base/soul.md is healed.
+  // Restarting against the same defaults must not wake again thanks to wokenFor / wokenHash.
   const again = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir: moved,
     notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
   t.after(() => again.close());
   await again.ready;
   await again.poke();
   assert.equal(notices.length, 1);
+});
+
+test('private hand-registered companions are excluded from personaReviewDue auto-wakes', async (t) => {
+  const env = { ...sandbox(t), RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_RECORDS_ONLY: '1' };
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  mkdirSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt'), { recursive: true });
+  writeFileSync(path.join(env.RUBATO_COMPANION_HOME, 'prompt', 'companion.md'), 'private roo rules\n');
+  requestPersonaReview(env);
+  const engine = fakeEngine();
+  const sessionId = engine.existing(env);
+  engine.sessions.get(sessionId).companionId = 'roo';
+  const notices = [];
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => tower.close());
+  await tower.ready;
+  await tower.poke();
+  assert.deepEqual(notices, []);
+  assert.equal(readPersonaReviewRequest(env), undefined, 'stray manual request cleared on private companion');
+});
+
+test('app-made companion manual review points to new/ defaults and excludes resolved past majors', async (t) => {
+  const env = { ...sandbox(t), RUBATO_COMPANION_ID: 'milo', RUBATO_COMPANION_MADE_IN_APP: '1' };
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false } }, env);
+  seedPromptPieces({ defaultsDir, env });
+  // Add an overridden companion.md whose base is already up to date — manual review still mentions migration.
+  writeFileSync(personalPiecePath(env, 'companion'), '# Custom rules\n');
+  writeFileSync(basePiecePath(env, 'companion'), readFileSync(defaultPiecePath(defaultsDir, 'companion', env), 'utf8'));
+  requestPersonaReview(env);
+  const engine = fakeEngine();
+  const sessionId = engine.existing(env);
+  engine.sessions.get(sessionId).companionId = 'milo';
+  const notices = [];
+  const tower = startTower({ connect: engine.connect, env, pollMs: 60_000, defaultsDir,
+    notify: async (_sessionId, text, what) => { notices.push({ text, what }); } });
+  t.after(() => tower.close());
+  await tower.ready;
+  await tower.poke();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].text, /prompts\/companion\/new|new \(and/);
+  assert.doesNotMatch(notices[0].text, /soul-2026-12-24-voice-v2/, 'already-seeded/Segno major must not appear');
+  assert.match(notices[0].text, /resetCompanion: true/, 'overridden companion still gets migration note');
 });
 
 // ── heartbeat: Roo's tick, ported ───────────────────────────────────────────────────────────

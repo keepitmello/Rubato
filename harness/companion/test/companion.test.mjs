@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  ASK_FIRST_LIMIT, DEFAULT_ASK_FIRST, DEFAULT_SETTINGS, HEARTBEAT_MINUTES, askFirstText, PIECES, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
+  ASK_FIRST_LIMIT, DEFAULT_ASK_FIRST, DEFAULT_SETTINGS, HEARTBEAT_MINUTES, askFirstText, PIECES, acknowledgePieceUpdate, commitFileOps, commitJournalPath, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
   companionPaths, dismissWorkingLeads, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, promoteThreadToOrdinary,
-  readPersonaReviewRequest, readPieces, readSettings, readThreadPlacements, readWorkingDismissed, requestPersonaReview,
+  readDefaultUpdateNotes, readPersonaReviewRequest, readPieces, readSettings, readThreadPlacements, readUpdatesState, readWorkingDismissed, recoverPendingCommit, requestPersonaReview,
   restoreWorkingLeads, seedPromptPieces, writePiece, writeSettings,
 } from '../companion.mjs';
 
@@ -416,6 +416,248 @@ test('a legacy Segno copy with no base still gets a one-time review when upstrea
   moveBaseToDefault('soul', { defaultsDir: updated, env });
   assert.deepEqual(pendingDefaultChanges({ defaultsDir: updated, env }), []);
   assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# I am Segno\n\nMajor voice overhaul.');
+});
+
+test('work piece is optional and additive: unmapped private companions stay intact with zero extra tokens', (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'rubato-private-opt-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const promptFiles = {};
+  for (const { id } of PIECES.filter((piece) => !piece.shared && !piece.optional)) {
+    promptFiles[id] = path.join(home, `${id}.md`);
+    writeFileSync(promptFiles[id], `private-${id}`);
+  }
+  const env = { RUBATO_COMPANION_HOME: home, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(promptFiles) };
+  const pieces = readPieces({ defaultsDir, env });
+  const work = pieces.find((piece) => piece.id === 'work');
+  assert.equal(work.optional, true);
+  assert.equal(work.defaultText, '');
+  assert.equal(work.personalText, undefined);
+  const prompt = composeCompanionPrompt({ defaultsDir, env });
+  assert.ok(prompt.includes('private-companion'));
+  assert.ok(prompt.includes('private-tools'));
+  // Private companions are excluded from pendingDefaultChanges even when companion.md exists.
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir, env }), []);
+  // Writing personal work rules adds them right after companion / Ask first.
+  writePiece('work', '## My team habit\nKeep PRs tiny.', { defaultsDir, env });
+  const updatedPrompt = composeCompanionPrompt({ defaultsDir, env });
+  assert.match(updatedPrompt, /## Ask first[\s\S]*## My team habit\nKeep PRs tiny\./);
+  // #2: Private companion required pieces are never marked overridesDefault or deleted when emptied.
+  assert.equal(readPieces({ defaultsDir, env }).find((p) => p.id === 'companion').overridesDefault, undefined);
+  assert.throws(() => writePiece('companion', '', { defaultsDir, env }), /requires a non-empty companion piece/);
+  assert.equal(readFileSync(promptFiles.companion, 'utf8'), 'private-companion');
+});
+
+test('fresh home seeded at A then bumped to minor B receives only minor B; pre-ledger home at A receives only B', (t) => {
+  const realHashA = readDefaultUpdateNotes(defaultsDir).pieces.soul[0].defaultHash;
+  const notesA = {
+    pieces: { soul: [{ id: 'soul-A', kind: 'major', version: '0.2.24', defaultHash: realHashA, note: 'Major A' }] },
+  };
+  const notesAB = {
+    pieces: {
+      soul: [
+        { id: 'soul-A', kind: 'major', version: '0.2.24', defaultHash: realHashA, note: 'Major A' },
+        { id: 'soul-B', kind: 'minor', version: '0.2.25', note: 'Minor B' },
+      ],
+    },
+  };
+  const shipA = defaultsSandbox(t);
+  writeFileSync(path.join(shipA, 'default-update-notes.json'), JSON.stringify(notesA));
+  const shipB = defaultsSandbox(t, { soul: readFileSync(path.join(defaultsDir, 'soul.pi.md'), 'utf8') + '\nMinor tweak B.\n' });
+  writeFileSync(path.join(shipB, 'default-update-notes.json'), JSON.stringify(notesAB));
+
+  // (a) Fresh home seeded at A then bumped to minor B receives ONLY minor B.
+  const freshEnv = sandbox(t);
+  seedPromptPieces({ defaultsDir: shipA, env: freshEnv });
+  assert.equal(readUpdatesState(freshEnv).soul.resolved['soul-A'], 'seeded');
+  const freshPending = pendingDefaultChanges({ defaultsDir: shipB, env: freshEnv });
+  assert.equal(freshPending.find((c) => c.id === 'soul').kind, 'minor');
+  assert.deepEqual(freshPending.find((c) => c.id === 'soul').updates.map((u) => u.id), ['soul-B']);
+
+  // (b) Pre-ledger home whose .base/soul.md matches A's defaultHash receives ONLY minor B.
+  const preLedgerEnv = sandbox(t);
+  mkdirSync(path.dirname(basePiecePath(preLedgerEnv, 'soul')), { recursive: true });
+  writeFileSync(personalPiecePath(preLedgerEnv, 'soul'), 'my soul\n');
+  writeFileSync(basePiecePath(preLedgerEnv, 'soul'), readFileSync(path.join(defaultsDir, 'soul.pi.md'), 'utf8'));
+  const preLedgerPending = pendingDefaultChanges({ defaultsDir: shipB, env: preLedgerEnv });
+  assert.equal(preLedgerPending.find((c) => c.id === 'soul').kind, 'minor');
+  assert.deepEqual(preLedgerPending.find((c) => c.id === 'soul').updates.map((u) => u.id), ['soul-B']);
+
+  // (c) Old home jumping across both A+B gets major A+B.
+  const oldEnv = sandbox(t);
+  mkdirSync(path.dirname(basePiecePath(oldEnv, 'soul')), { recursive: true });
+  writeFileSync(personalPiecePath(oldEnv, 'soul'), 'my old soul\n');
+  writeFileSync(basePiecePath(oldEnv, 'soul'), '# Ancient soul before A\n');
+  const oldPending = pendingDefaultChanges({ defaultsDir: shipB, env: oldEnv });
+  assert.equal(oldPending.find((c) => c.id === 'soul').kind, 'major');
+  assert.deepEqual(oldPending.find((c) => c.id === 'soul').updates.map((u) => u.id), ['soul-A', 'soul-B']);
+
+  // #4: Direct writePiece records pending update IDs BEFORE moving .base/, and rolls back personal + base if updates.json fails.
+  assert.throws(() => writePiece('soul', 'should not land', {
+    defaultsDir: shipB,
+    env: oldEnv,
+    io: {
+      writeFileSync(file, data, opts) {
+        if (String(file).includes('updates.json')) {
+          const err = new Error('No space left on device');
+          err.code = 'ENOSPC';
+          throw err;
+        }
+        return writeFileSync(file, data, opts);
+      },
+    },
+  }), { code: 'ENOSPC' });
+  assert.equal(readFileSync(personalPiecePath(oldEnv, 'soul'), 'utf8'), 'my old soul\n', 'personal file untouched when updates.json fails');
+  assert.equal(readFileSync(basePiecePath(oldEnv, 'soul'), 'utf8'), '# Ancient soul before A\n', 'base untouched when updates.json fails');
+
+  writePiece('soul', 'my saved soul', { defaultsDir: shipB, env: oldEnv });
+  assert.equal(readUpdatesState(oldEnv).soul.resolved['soul-A'], 'applied');
+  assert.equal(readUpdatesState(oldEnv).soul.resolved['soul-B'], 'applied');
+  assert.equal(pendingDefaultChanges({ defaultsDir: shipB, env: oldEnv }).some((c) => c.id === 'soul'), false);
+});
+
+test('commitFileOps keeps overwritten files continuously readable via hardlink and recovers interrupted journals', (t) => {
+  const env = sandbox(t);
+  const promptDir = companionPaths(env).prompt;
+  const proposalsDir = companionPaths(env).proposals;
+  mkdirSync(promptDir, { recursive: true });
+  mkdirSync(proposalsDir, { recursive: true });
+  const soulFile = personalPiecePath(env, 'soul');
+  writeFileSync(soulFile, 'original soul\n');
+
+  // During overwrite, inspecting soulFile between backup and renameSync replacement must still see original content.
+  let observedDuringReplace = null;
+  let observedExists = false;
+  commitFileOps(
+    [{ file: soulFile, content: 'updated soul\n' }],
+    {
+      renameSync(from, to) {
+        if (to === soulFile) {
+          observedExists = existsSync(soulFile);
+          observedDuringReplace = observedExists ? readFileSync(soulFile, 'utf8') : null;
+        }
+        return renameSync(from, to);
+      },
+    },
+    { env },
+  );
+  assert.equal(observedExists, true, 'overwritten file must never disappear');
+  assert.equal(observedDuringReplace, 'original soul\n', 'old content stays readable until atomic replacement');
+  assert.equal(readFileSync(soulFile, 'utf8'), 'updated soul\n');
+  assert.equal(existsSync(commitJournalPath(env)), false, 'journal cleaned up after commit');
+
+  // Simulated SIGKILL mid-commit: journal + .bak + newly created work.md + leftover .tmp.
+  const workFile = personalPiecePath(env, 'work');
+  const compFile = personalPiecePath(env, 'companion');
+  const compBak = `${compFile}.dead.bak`;
+  const tmpFile = `${workFile}.dead.tmp`;
+  writeFileSync(workFile, 'half-committed work\n');
+  writeFileSync(compBak, 'preserved companion\n');
+  writeFileSync(tmpFile, 'stray tmp\n');
+  writeFileSync(commitJournalPath(env), JSON.stringify({
+    tag: 'dead',
+    entries: [
+      { file: workFile, tmp: tmpFile, bak: null, existed: false, isDelete: false },
+      { file: compFile, tmp: null, bak: compBak, existed: true, isDelete: true },
+    ],
+  }));
+
+  // Calling readPieces triggers automatic crash recovery under the lock.
+  const pieces = readPieces({ defaultsDir, env });
+  assert.equal(existsSync(workFile), false, 'newly placed file rolled back');
+  assert.equal(readFileSync(compFile, 'utf8'), 'preserved companion\n', 'deleted file restored from .bak');
+  assert.equal(existsSync(compBak), false);
+  assert.equal(existsSync(tmpFile), false);
+  assert.equal(existsSync(commitJournalPath(env)), false);
+  assert.equal(pieces.find((p) => p.id === 'companion').personalText, 'preserved companion');
+
+  // Also verify readUpdatesState triggers recovery on an interrupted journal.
+  const updatesFile = path.join(promptDir, '.base', 'updates.json');
+  mkdirSync(path.dirname(updatesFile), { recursive: true });
+  const updatesBak = `${updatesFile}.dead2.bak`;
+  writeFileSync(updatesFile, JSON.stringify({ soul: { resolved: { bad: 'applied' } } }));
+  writeFileSync(updatesBak, JSON.stringify({ soul: { resolved: { good: 'acknowledged' } } }));
+  writeFileSync(commitJournalPath(env), JSON.stringify({
+    tag: 'dead2',
+    entries: [{ file: updatesFile, tmp: null, bak: updatesBak, existed: true, isDelete: false }],
+  }));
+  assert.equal(readUpdatesState(env).soul.resolved.good, 'acknowledged');
+  assert.equal(existsSync(commitJournalPath(env)), false);
+  assert.equal(recoverPendingCommit(env), false, 'no-op when clean');
+
+  // Failing to remove the journal must roll back while backups are intact so next read never drops both files.
+  let blockJournalDelete = true;
+  assert.throws(() => commitFileOps(
+    [
+      { file: workFile, content: 'migrated work\n' },
+      { file: compFile, content: null },
+    ],
+    {
+      rmSync(target, opts) {
+        if (blockJournalDelete && path.resolve(String(target)) === path.resolve(commitJournalPath(env))) {
+          throw Object.assign(new Error('journal busy'), { code: 'EBUSY' });
+        }
+        return rmSync(target, opts);
+      },
+    },
+    { env },
+  ), { code: 'EBUSY' });
+  blockJournalDelete = false;
+  assert.equal(existsSync(workFile), false, 'new work file rolled back when journal unlink fails');
+  assert.equal(readFileSync(compFile, 'utf8'), 'preserved companion\n', 'original companion restored before cleanup');
+  assert.equal(readPieces({ defaultsDir, env }).find((p) => p.id === 'companion').personalText, 'preserved companion');
+});
+
+test('cumulative update ledger preserves major updates across skipped minor releases and scopes notes properly', (t) => {
+  const env = sandbox(t);
+  const v1 = defaultsSandbox(t, { soul: '# Soul v1\n', companion: '# Companion v1\n' });
+  seedPromptPieces({ defaultsDir: v1, env });
+  writeFileSync(personalPiecePath(env, 'companion'), '# My overridden companion\n');
+  writeFileSync(basePiecePath(env, 'companion'), '# Companion v1\n');
+  const v3 = defaultsSandbox(t, { soul: '# Soul v3\n', companion: '# Companion v3\n' });
+  writeFileSync(path.join(v3, 'default-update-notes.json'), JSON.stringify({
+    pieces: {
+      soul: [
+        { id: 'soul-v2-major', kind: 'major', version: '0.2.24', note: 'Major voice overhaul.' },
+        { id: 'soul-v3-minor', kind: 'minor', version: '0.2.26', note: 'Small punctuation fix.' },
+      ],
+      companion: [
+        { id: 'comp-v2-major', kind: 'major', version: '0.2.24', note: 'Gardener Dream alignment.' },
+      ],
+    },
+  }));
+  const notes = readDefaultUpdateNotes(v3);
+  assert.equal(notes.pieces.soul.length, 2);
+  assert.equal(notes.pieces.soul[0].kind, 'major');
+  assert.equal(notes.pieces.soul[1].kind, 'minor');
+
+  const pending = pendingDefaultChanges({ defaultsDir: v3, env });
+  const soul = pending.find((change) => change.id === 'soul');
+  assert.equal(soul.kind, 'major', 'skipped major stays major even after later minor');
+  assert.deepEqual(soul.updates.map((u) => u.id), ['soul-v2-major', 'soul-v3-minor']);
+
+  const comp = pending.find((change) => change.id === 'companion');
+  assert.equal(comp.overridesDefault, true);
+  assert.equal(comp.kind, 'major');
+
+  // App-made companion skips Segno's soul note but keeps product-wide companion note.
+  const appEnv = sandbox(t);
+  const appMade = { ...appEnv, RUBATO_COMPANION_ID: 'milo', RUBATO_COMPANION_MADE_IN_APP: '1' };
+  mkdirSync(path.dirname(basePiecePath(appMade, 'companion')), { recursive: true });
+  writeFileSync(personalPiecePath(appMade, 'companion'), '# Custom app companion\n');
+  writeFileSync(basePiecePath(appMade, 'companion'), '# Companion v1\n');
+  const appPending = pendingDefaultChanges({ defaultsDir: v3, env: appMade });
+  assert.deepEqual(appPending.map((c) => c.id), ['companion']);
+  assert.equal(appPending[0].updates[0].id, 'comp-v2-major');
+
+  // Explicit acknowledge resolves pending updates and advances .base/ without editing personal text.
+  const personalBefore = readFileSync(personalPiecePath(env, 'soul'), 'utf8');
+  const ack = acknowledgePieceUpdate('soul', { defaultsDir: v3, env });
+  assert.equal(ack.outcome, 'acknowledged');
+  assert.deepEqual(ack.resolvedIds, ['soul-v2-major', 'soul-v3-minor']);
+  assert.equal(readFileSync(personalPiecePath(env, 'soul'), 'utf8'), personalBefore);
+  assert.equal(readFileSync(basePiecePath(env, 'soul'), 'utf8').trim(), '# Soul v3');
+  assert.equal(readUpdatesState(env).soul.resolved['soul-v2-major'], 'acknowledged');
+  assert.equal(pendingDefaultChanges({ defaultsDir: v3, env }).some((c) => c.id === 'soul'), false);
 });
 
 test('a copy the person already edited is still reviewed from the base it was seeded from', (t) => {

@@ -123,3 +123,26 @@ it("keeps picture previews inline", () => {
   act(() => [...host.querySelectorAll("button")].find(item => item.textContent === copy.keepAsIs)!.click());
   expect(actions.onDecline).toHaveBeenCalledWith("keep");
 });
+
+it("renders block diff, migration note, summary, and full text toggle for whole-piece rewrites", () => {
+  const rewrite = {
+    kind: "piece" as const,
+    id: "rw1",
+    piece: "work",
+    label: "작업 규칙 이동",
+    createdAt: 1,
+    status: "open" as const,
+    before: "같은 줄\n\n이전 규칙",
+    after: "같은 줄\n\n새 규칙",
+    mode: "rewrite" as const,
+    summary: "개인 말투 유지",
+    resetCompanion: true,
+  };
+  const { host, press } = mount(<ProposalReview {...actions} proposal={rewrite} />);
+  expect(host.textContent).toContain(words.migrationNote);
+  expect(host.textContent).toContain("개인 말투 유지");
+  expect(host.textContent).toContain(words.unchangedBlocks(1));
+  press(words.showFull);
+  expect(host.textContent).toContain("같은 줄\n\n새 규칙");
+  expect(host.textContent).toContain(words.showDiff);
+});

@@ -250,3 +250,40 @@ it("onboarding chips check the settled topics and mark the ones left for later",
   dispose?.();
   expect(mount(<RubatoOnboardingChips onboarding={null} />).childElementCount).toBe(0);
 });
+
+it("renders block diff, unchanged collapse, summary, migration note, and full new text toggle for rewrites", async () => {
+  const host = mount(
+    <RubatoProposalCard
+      proposal={{
+        id: "m1",
+        kind: "piece",
+        createdAt: 1,
+        status: "open",
+        label: "Migrate work rules",
+        items: [{
+          id: "i1",
+          piece: "work",
+          status: "open",
+          label: "Move personal rules",
+          before: "Keep line\n\nOld rule",
+          after: "Keep line\n\nNew rule\n\nAdded rule",
+          mode: "rewrite",
+          summary: "Kept personal formatting habit",
+          resetCompanion: true,
+        }],
+      }}
+      companionId="segno"
+      environmentId={"env" as never}
+      threadId="t1"
+      onUpdate={vi.fn()}
+      onRefresh={vi.fn()}
+    />,
+  );
+  const dialog = await openReview(host);
+  expect(dialog.querySelector("[data-rubato-proposal-migration]")).not.toBeNull();
+  expect(dialog.querySelector("[data-rubato-proposal-summary]")?.textContent).toContain("Kept personal formatting habit");
+  expect(dialog.querySelector("[data-rubato-proposal-unchanged]")?.textContent).toContain("1 unchanged block");
+  expect(dialog.querySelector("[data-rubato-proposal-full]")).toBeNull();
+  await act(async () => dialog.querySelector<HTMLButtonElement>("[data-rubato-proposal-full-toggle]")!.click());
+  expect(dialog.querySelector("[data-rubato-proposal-full]")?.textContent).toContain("Added rule");
+});

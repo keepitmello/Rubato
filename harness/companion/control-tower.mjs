@@ -32,10 +32,10 @@ import { flushSwitch } from './model-switch.mjs';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { activateSettlement, settlementRow } from './presentations.mjs';
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
-  pendingDefaultChanges, readDefaultUpdateNotes, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
+  defaultPiecePath, markPieceUpdatesWoken, pendingDefaultChanges, personalPiecePath, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
 import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, landsInside, readMood, readWakeWish, segnoPaths, wakeWishState, writeFileAtomic,
   inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
@@ -417,41 +417,66 @@ export function refreshLiveStatus(panel, env) {
   if (after !== before) writeFileAtomic(status, after, env);
 }
 const REVIEW_CARD = 'If you recommend edits, use companion_settings action "propose" once for the whole review, ' +
-  'with proposal.items across all pieces. Give each independently selectable change its own non-overlapping excerpt. ' +
-  'Leave application to the user in the review card.';
+  'with proposal.items across all pieces. For minor tweaks give each independently selectable change its own ' +
+  'non-overlapping excerpt. For major updates submit a whole-piece rewrite (mode: "rewrite", summary of kept ' +
+  'personalization, updateIds) built from the new default skeleton. Leave application to the user in the review card.';
+
+function formatUpdateNotes(updates = []) {
+  if (!updates.length) return '';
+  const lines = updates.map(({ id, kind, version, note }) =>
+    `- [${kind}${version ? ` v${version}` : ''}${id ? ` · ${id}` : ''}] ${note}`);
+  return `Upstream updates:\n${lines.join('\n')}`;
+}
 
 /**
  * The review wake for a default that moved: where the new default is and where the copy came from, so
  * Segno reads both with its ordinary file tools. What changed is for Segno to find and report.
  */
 export function changedDefaultsText(pending) {
-  return pending.map(({ id, defaultPath, baseUnknown, updateNote }) => `Rubato's default ${id} changed. The new default is at ${defaultPath}; ` +
-    (baseUnknown
-      ? `no prior base copy existed before this check (prompt/.base/${id}.md will track from this default). `
-      : `the one your file was copied from is prompt/.base/${id}.md in your home. `) +
-    (updateNote?.note
-      ? `Upstream update note${updateNote.version ? ` (v${updateNote.version})` : ''}: ${updateNote.note} ` +
-        (updateNote.recommended
-          ? `Upstream recommends adopting or weaving these improvements into your prompt/${id}.md while keeping the personal traits, tone preferences, and memories you and the user care about. `
-          : '')
-      : '') +
-    `Compare them with your own ` +
-    `prompt/${id}.md and tell the user briefly what changed, whether it clashes with yours, and what you ` +
-    'recommend, with the reason.').join('\n\n') + `\n\n${REVIEW_CARD}`;
+  return pending.map(({ id, defaultPath, baseUnknown, kind, updates = [], updateNote, overridesDefault }) => {
+    const isMajor = kind === 'major' || updateNote?.recommended === true;
+    const noteList = updates.length ? updates : updateNote?.note ? [updateNote] : [];
+    const noteBlock = noteList.length ? `\n${formatUpdateNotes(noteList)}\n` : '';
+    const baseLine = baseUnknown
+      ? `no prior base copy existed (prompt/.base/${id}.md will be written when this review resolves). `
+      : `the one your file was copied from is prompt/.base/${id}.md in your home. `;
+    const actionLine = id === 'companion' && overridesDefault
+      ? `Your prompt/companion.md currently overrides Rubato's built-in operational rules, pausing automatic updates. ` +
+        `Read the new default, your prompt/companion.md, and prompt/work.md (if any). Propose moving only personal ` +
+        `operational/work rules into prompt/work.md with resetCompanion: true (before: "" if work.md is empty) so applying ` +
+        `atomically saves work.md and resets companion.md to follow future Rubato updates.`
+      : isMajor
+        ? `This is a MAJOR update. Use the new default at ${defaultPath} as the fresh skeleton, read your current ` +
+          `prompt/${id}.md (and prompt/.base/${id}.md if present), and transplant only the personal traits, tone preferences, ` +
+          `and memories you and the user care about into a whole-piece rewrite proposal (mode: "rewrite", concise summary of ` +
+          `preserved personalization, updateIds) instead of patching excerpts onto the old file.`
+        : `Compare them with your own prompt/${id}.md and tell the user briefly what changed, whether it clashes with yours, ` +
+          `and what you recommend, with the reason.`;
+    return `Rubato's default ${id} changed (${isMajor ? 'major' : 'minor'}). The new default is at ${defaultPath}; ${baseLine}${noteBlock}${actionLine}`;
+  }).join('\n\n') + `\n\n${REVIEW_CARD}`;
 }
 
 /** The review the Settings button asks for: the four files against the defaults folder, no change needed. */
-export function requestedReviewText(defaultsDir) {
-  const notes = readDefaultUpdateNotes(defaultsDir);
-  const entries = Object.entries(notes.pieces);
-  const noteBlock = entries.length
-    ? `\n\nUpstream update notes${notes.version ? ` (v${notes.version})` : ''}:\n` +
-      entries.map(([id, { note, recommended }]) =>
-        `- ${id}${recommended ? ' (recommended to adopt or weave in while keeping personal traits)' : ''}: ${note}`).join('\n')
+export function requestedReviewText(defaultsDir, pending = [], { env = process.env } = {}) {
+  const isAppMade = env.RUBATO_COMPANION_MADE_IN_APP === '1';
+  const effectiveRoot = isAppMade ? path.dirname(defaultPiecePath(defaultsDir, 'soul', env)) : defaultsDir;
+  const overriddenCompanion = usesProductTexts(env) && existsSync(personalPiecePath(env, 'companion'));
+  const unresolved = pending.flatMap((item) => (item.updates ?? []).map((u) => ({ piece: item.id, ...u })));
+  const noteBlock = unresolved.length
+    ? `\n\nUnresolved upstream updates:\n` +
+      unresolved.map(({ piece, id: uid, kind, version, note }) =>
+        `- ${piece} [${kind}${version ? ` v${version}` : ''}${uid ? ` · ${uid}` : ''}]${kind === 'major' ? ' (rebase from new default skeleton)' : ''}: ${note}`).join('\n')
     : '';
-  return `The user asked you to look over who you are against Rubato's defaults, which are in ${defaultsDir}. ` +
+  const migrationLine = overriddenCompanion
+    ? '\n\nNote: prompt/companion.md overrides Rubato defaults and pauses automatic updates. Propose migrating personal ' +
+      'operational rules into prompt/work.md with resetCompanion: true so applying restores automatic upstream updates.'
+    : '';
+  const where = isAppMade
+    ? `${effectiveRoot} (and ${defaultsDir} for shared companion rules)`
+    : defaultsDir;
+  return `The user asked you to look over who you are against Rubato's defaults, which are in ${where}. ` +
     'Compare them with your own files in prompt/ and tell the user briefly where they differ and what you would ' +
-    'take, with the reason. ' + REVIEW_CARD + noteBlock;
+    'take, with the reason. ' + REVIEW_CARD + noteBlock + migrationLine;
 }
 
 /**
@@ -992,15 +1017,21 @@ export function startControlTower({ connect, notify, env = process.env, onError 
 
   /**
    * Whether Rubato should hand Segno its own prompt files to review. The page's request comes first
-   * (the user pressed the button). Otherwise a default that moved is checked once per engine start:
-   * defaults only change with an update, and an update restarts the engine. Either way the base moves
-   * to the default Segno was just told about, so the same change never wakes it twice.
+   * (the user pressed the button). Otherwise a default that moved is checked once per engine start.
+   * Waking records `wokenFor` / `wokenHash` in `prompt/.base/updates.json` without advancing
+   * `prompt/.base/<id>.md`, so pending updates remain visible until applied, declined, saved, or acknowledged.
    */
   async function personaReviewDue(sessionId) {
+    if (!usesProductTexts(env)) {
+      clearPersonaReviewRequest(env);
+      reviewChecked = true;
+      return false;
+    }
     const requested = readPersonaReviewRequest(env);
     if (requested !== undefined) {
-      await notify(sessionId, requestedReviewText(defaultsDir), 'persona-review');
-      for (const change of pendingDefaultChanges({ defaultsDir, env })) moveBaseToDefault(change.id, { defaultsDir, env });
+      const pending = pendingDefaultChanges({ defaultsDir, env, includeWoken: true });
+      await notify(sessionId, requestedReviewText(defaultsDir, pending, { env }), 'persona-review');
+      markPieceUpdatesWoken(pending, { env });
       clearPersonaReviewRequest(env);
       reviewChecked = true;
       return true;
@@ -1009,7 +1040,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
     const pending = pendingDefaultChanges({ defaultsDir, env });
     if (!pending.length) { reviewChecked = true; return false; }
     await notify(sessionId, changedDefaultsText(pending), 'persona-review');
-    for (const change of pending) moveBaseToDefault(change.id, { defaultsDir, env });
+    markPieceUpdatesWoken(pending, { env });
     reviewChecked = true;
     return true;
   }

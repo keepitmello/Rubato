@@ -327,3 +327,32 @@ test('only the user sets Own Time, individual greetings and one plain-language p
   assert.equal(readSettings(box.env).heartbeat.enabled, true, 'invalid combined change rolled back');
   assert.equal(readFileSync(file, 'utf8').trim(), preferences);
 });
+
+test('show exposes update metadata and overridesDefault; acknowledge requires a user turn', async (t) => {
+  const box = setup(t);
+  const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs');
+  mkdirSync(path.join(box.env.RUBATO_COMPANION_HOME, 'prompt'), { recursive: true });
+  writeFileSync(path.join(box.env.RUBATO_COMPANION_HOME, 'prompt', 'companion.md'), '# Legacy override\n');
+  const shown = (await box.call({ action: 'show' })).settings.pieces;
+  const companionPiece = shown.find((piece) => piece.id === 'companion');
+  assert.equal(companionPiece.overridesDefault, true);
+  assert.equal(companionPiece.defaultChanged, true);
+  assert.equal(companionPiece.majorUpdate, true);
+  assert.ok(companionPiece.pendingUpdates.length > 0);
+
+  const detail = (await box.call({ action: 'show', piece: 'companion' })).piece;
+  assert.equal(detail.overridesDefault, true);
+  assert.ok(detail.defaultText.length > 0);
+  assert.equal(detail.baseUnknown, true);
+
+  // Non-user turn cannot acknowledge updates.
+  box.transcript([wakeEntry('w', 'heartbeat', 'own time')]);
+  await assert.rejects(box.call({ action: 'acknowledge', piece: 'companion' }), { code: 'not-the-user' });
+
+  // User turn acknowledges and clears pending update without overwriting companion.md.
+  box.transcript([appEntry('u', '내 규칙 유지해')]);
+  const ack = await box.call({ action: 'acknowledge', piece: 'companion' });
+  assert.equal(ack.acknowledged.outcome, 'acknowledged');
+  assert.equal(ack.pieces.find((p) => p.id === 'companion').defaultChanged, undefined);
+  assert.equal(readFileSync(path.join(box.env.RUBATO_COMPANION_HOME, 'prompt', 'companion.md'), 'utf8'), '# Legacy override\n');
+});

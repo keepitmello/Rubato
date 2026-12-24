@@ -1,11 +1,11 @@
 // Adding, shaping and picturing a companion from the app (intent companion-manage rev 1).
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { avatarFile, composeCompanionPrompt, companionPaths, personalPiecePath, PIECES, readProfile, readSettings, writeSettings, writeState } from '../companion.mjs';
-import { applyProposal, changeOnboarding, createCompanion, declineProposal, deleteCompanion, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
+import { avatarFile, basePiecePath, composeCompanionPrompt, companionPaths, personalPiecePath, PIECES, readProfile, readSettings, readUpdatesState, writeSettings, writeState } from '../companion.mjs';
+import { applyProposal, changeOnboarding, createCompanion, decideProposal, declineProposal, deleteCompanion, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
 import { companionEnv, listCompanions } from '../registry.mjs';
 import { companionSettings } from '../settings.mjs';
 import { wakeSeedText } from '../control-tower.mjs';
@@ -276,4 +276,365 @@ test('a built-in rename follows the user-opened turn into live title, registry, 
   assert.doesNotMatch(prompt, /Name: Segno|Welcome, Segno/);
   assert.equal(existsSync(personalPiecePath(own, 'identity')), false);
   assert.equal(listCompanions(env)[1].title, 'Roo');
+});
+
+test('proposals: initialize empty work.md, migrate companion.md atomically, and resolve updates on decide', (t) => {
+  const { env } = machine(t);
+  const own = companionEnv('segno', env);
+  mkdirSync(companionPaths(own).prompt, { recursive: true });
+  const compFile = personalPiecePath(own, 'companion');
+  const workFile = personalPiecePath(own, 'work');
+  writeFileSync(compFile, '# Old Segno companion\n\n- Personal rule: always use tabs.\n');
+
+  // Non-empty piece still refuses empty before.
+  assert.throws(() => propose({ piece: 'companion', label: 'bad', before: '', after: 'x' }, { env: own, defaultsDir }), /not empty/);
+  // resetCompanion is rejected outside work.
+  assert.throws(() => propose({ piece: 'soul', label: 'bad', before: 'a', after: 'b', resetCompanion: true }, { env: own, defaultsDir }), /only supported on the work piece/);
+
+  // Empty work.md allows before: "" with mode: 'rewrite', summary, updateIds, and resetCompanion.
+  const staleCard = propose({
+    items: [{
+      piece: 'work',
+      label: '작업 규칙 분리',
+      before: '',
+      after: '## Personal rules\n- Always use tabs.\n',
+      mode: 'rewrite',
+      summary: 'Moved personal tab rule out of companion.md',
+      updateIds: ['companion-2026-12-24-gardener-v2'],
+      resetCompanion: true,
+    }],
+  }, { env: own, defaultsDir });
+
+  // If companion.md drifts before apply, neither work.md nor companion.md is modified.
+  writeFileSync(compFile, '# Old Segno companion\n\n- Personal rule: always use spaces.\n');
+  const staleItemId = staleCard.items[0].id;
+  // Legacy clients omitting confirmResetCompanionIds are rejected with 409 without mutating files.
+  assert.throws(
+    () => decideProposal(staleCard.id, { applyIds: [staleItemId], declineIds: [] }, { env: own, defaultsDir }),
+    (error) => error.code === 'confirm-reset-required' && error.status === 409,
+  );
+  assert.equal(existsSync(workFile), false);
+  assert.equal(existsSync(compFile), true);
+
+  const staleResult = decideProposal(staleCard.id, {
+    applyIds: [staleItemId],
+    declineIds: [],
+    confirmResetCompanionIds: [staleItemId],
+  }, { env: own, defaultsDir });
+  assert.equal(staleResult.status, 'stale');
+  assert.equal(existsSync(workFile), false, 'stale migration must not create work.md');
+  assert.match(readFileSync(compFile, 'utf8'), /spaces/);
+
+  // Propose fresh and decline: both files untouched, companion update recorded declined.
+  const declinedCard = propose({
+    items: [{
+      piece: 'work',
+      label: '작업 규칙 분리',
+      before: '',
+      after: '## Personal rules\n- Always use spaces.\n',
+      mode: 'rewrite',
+      summary: 'Moved personal spaces rule',
+      updateIds: ['companion-2026-12-24-gardener-v2'],
+      resetCompanion: true,
+    }],
+  }, { env: own, defaultsDir });
+  const declinedResult = decideProposal(declinedCard.id, { applyIds: [], declineIds: [declinedCard.items[0].id] }, { env: own, defaultsDir });
+  assert.equal(declinedResult.status, 'declined');
+  assert.equal(existsSync(workFile), false);
+  assert.equal(existsSync(compFile), true);
+  assert.equal(readUpdatesState(own).companion.resolved['companion-2026-12-24-gardener-v2'], 'declined');
+
+  // Propose again and apply: work.md is written and companion.md is reset atomically.
+  const applyCard = propose({
+    items: [{
+      piece: 'work',
+      label: '작업 규칙 분리',
+      before: '',
+      after: '## Personal rules\n- Always use spaces.\n',
+      mode: 'rewrite',
+      summary: 'Moved personal spaces rule',
+      updateIds: ['companion-2026-12-24-gardener-v2'],
+      resetCompanion: true,
+    }],
+  }, { env: own, defaultsDir });
+  const applyItemId = applyCard.items[0].id;
+  const appliedResult = decideProposal(applyCard.id, {
+    applyIds: [applyItemId],
+    declineIds: [],
+    confirmResetCompanionIds: [applyItemId],
+  }, { env: own, defaultsDir });
+  assert.equal(appliedResult.status, 'applied');
+  assert.equal(readFileSync(workFile, 'utf8'), '## Personal rules\n- Always use spaces.\n');
+  assert.equal(existsSync(compFile), false, 'companion.md removed so bundled updates resume');
+  assert.equal(existsSync(basePiecePath(own, 'companion')), false);
+  assert.equal(readUpdatesState(own).companion.resolved['companion-2026-12-24-gardener-v2'], 'applied');
+});
+
+test('review regressions: private migration block, empty/mixed migration reject, rewrite exactness, pinned scope, mixed outcomes, and rollback', (t) => {
+  const { env, roo } = machine(t);
+  const rooEnv = companionEnv('roo', env);
+  // #2: Private companion cannot propose or apply resetCompanion migration.
+  assert.throws(
+    () => propose({ items: [{ piece: 'work', label: 'bad', before: '', after: 'x', resetCompanion: true }] }, { env: rooEnv, defaultsDir }),
+    /only available for product companions/,
+  );
+  // #2: Even a pre-existing migration proposal file cannot execute on a private companion.
+  const fakeId = '11111111-1111-1111-1111-111111111111';
+  mkdirSync(companionPaths(rooEnv).proposals, { recursive: true });
+  writeFileSync(path.join(companionPaths(rooEnv).proposals, `${fakeId}.json`), JSON.stringify({
+    id: fakeId, kind: 'piece', createdAt: 1, status: 'open', label: 'old',
+    items: [{ id: 'm1', piece: 'work', status: 'open', label: 'm', before: '', after: 'x', resetCompanion: true }],
+  }));
+  assert.throws(
+    () => decideProposal(fakeId, { applyIds: ['m1'], declineIds: [], confirmResetCompanionIds: ['m1'] }, { env: rooEnv, defaultsDir }),
+    /only available for product companions/,
+  );
+  assert.equal(existsSync(roo.promptFiles.companion), true);
+
+  // #3: Empty resulting work.md and combining migration with companion/work edits are rejected.
+  const own = companionEnv('segno', env);
+  mkdirSync(companionPaths(own).prompt, { recursive: true });
+  writeFileSync(personalPiecePath(own, 'companion'), '# Legacy companion\n');
+  writeFileSync(personalPiecePath(own, 'work'), 'Old rule\n');
+  assert.throws(
+    () => propose({ items: [{ piece: 'work', label: 'empty', before: 'Old rule', after: '', resetCompanion: true }] }, { env: own, defaultsDir }),
+    /non-empty working rules/,
+  );
+  assert.throws(
+    () => propose({
+      items: [
+        { piece: 'work', label: 'mig', before: 'Old rule', after: 'New rule', resetCompanion: true },
+        { piece: 'companion', label: 'edit', before: '# Legacy companion', after: '# Edited companion' },
+      ],
+    }, { env: own, defaultsDir }),
+    /cannot be combined/,
+  );
+
+  // #4 & #5: Pinned updateIds, unseen newer update stays pending, mixed apply/decline records accurately.
+  const vA = mkdtempSync(path.join(tmpdir(), 'rb-va-'));
+  const vB = mkdtempSync(path.join(tmpdir(), 'rb-vb-'));
+  t.after(() => { rmSync(vA, { recursive: true, force: true }); rmSync(vB, { recursive: true, force: true }); });
+  for (const { id } of PIECES) {
+    writeFileSync(path.join(vA, `${id}.pi.md`), readFileSync(path.join(defaultsDir, `${id}.pi.md`), 'utf8'));
+    writeFileSync(path.join(vB, `${id}.pi.md`), readFileSync(path.join(defaultsDir, `${id}.pi.md`), 'utf8'));
+  }
+  writeFileSync(path.join(vA, 'soul.pi.md'), 'Soul A line 1\n\nSoul A line 2\n');
+  writeFileSync(path.join(vA, 'default-update-notes.json'), JSON.stringify({
+    pieces: {
+      soul: [
+        { id: 'upd-A1', kind: 'major', note: 'Update A1' },
+        { id: 'upd-A2', kind: 'minor', note: 'Update A2' },
+      ],
+    },
+  }));
+  writeFileSync(personalPiecePath(own, 'soul'), 'Personal 1\n\nPersonal 2\n');
+  mkdirSync(path.dirname(basePiecePath(own, 'soul')), { recursive: true });
+  writeFileSync(basePiecePath(own, 'soul'), 'Soul old\n');
+
+  // Unknown updateId rejected.
+  assert.throws(
+    () => propose({ items: [{ piece: 'soul', label: 'bad', before: 'Personal 1', after: 'New 1', updateIds: ['nonexistent'] }] }, { env: own, defaultsDir: vA }),
+    /Unknown updateIds/,
+  );
+  // #8: mode: 'rewrite' rejects partial excerpt and multiple edits on same piece.
+  assert.throws(
+    () => propose({ items: [{ piece: 'soul', label: 'partial', before: 'Personal 1', after: 'New 1', mode: 'rewrite' }] }, { env: own, defaultsDir: vA }),
+    /entire current piece/,
+  );
+  const card = propose({
+    items: [
+      { piece: 'soul', label: 'part 1', before: 'Personal 1', after: 'New 1', updateIds: ['upd-A1'] },
+      { piece: 'soul', label: 'part 2', before: 'Personal 2', after: 'New 2', updateIds: ['upd-A2'] },
+    ],
+  }, { env: own, defaultsDir: vA });
+  // Simulate upstream moving to B before user decides card from A.
+  writeFileSync(path.join(vB, 'soul.pi.md'), 'Soul B\n');
+  writeFileSync(path.join(vB, 'default-update-notes.json'), JSON.stringify({
+    pieces: {
+      soul: [
+        { id: 'upd-A1', kind: 'major', note: 'Update A1' },
+        { id: 'upd-A2', kind: 'minor', note: 'Update A2' },
+        { id: 'upd-B', kind: 'minor', note: 'Unseen update B' },
+      ],
+    },
+  }));
+  decideProposal(card.id, { applyIds: [card.items[0].id], declineIds: [card.items[1].id] }, { env: own, defaultsDir: vB });
+  const soulState = readUpdatesState(own).soul;
+  assert.equal(soulState.resolved['upd-A1'], 'applied');
+  assert.equal(soulState.resolved['upd-A2'], 'declined');
+  assert.equal(soulState.resolved['upd-B'], undefined, 'unseen B must stay unresolved');
+  assert.equal(readFileSync(basePiecePath(own, 'soul'), 'utf8').trim(), 'Soul old', '.base/ must not advance to unseen B');
+
+  // #1: ENOSPC-safe two-phase rollback (Phase 1 write failure AND Phase 3 rename failure with zero writes allowed during rollback).
+  const fEnv = machine(t).env;
+  const fOwn = companionEnv('segno', fEnv);
+  mkdirSync(path.join(companionPaths(fOwn).prompt, '.base'), { recursive: true });
+  const fComp = personalPiecePath(fOwn, 'companion');
+  const fCompBase = basePiecePath(fOwn, 'companion');
+  const fWork = personalPiecePath(fOwn, 'work');
+  writeFileSync(fComp, '# Keep me safe\n');
+  writeFileSync(fCompBase, '# Old default\n');
+  const fCard = propose({
+    items: [{
+      piece: 'work',
+      label: 'mig',
+      before: '',
+      after: '## Migrated\n- Keep me.\n',
+      mode: 'rewrite',
+      updateIds: ['companion-2026-12-24-gardener-v2'],
+      resetCompanion: true,
+    }],
+  }, { env: fOwn, defaultsDir });
+  // Phase 1 ENOSPC on updates.json.*.tmp: zero live files touched, zero .tmp left behind.
+  assert.throws(() => decideProposal(fCard.id, {
+    applyIds: [fCard.items[0].id],
+    declineIds: [],
+    confirmResetCompanionIds: [fCard.items[0].id],
+  }, {
+    env: fOwn,
+    defaultsDir,
+    io: {
+      writeFileSync(file, data, opts) {
+        if (String(file).includes('updates.json')) {
+          const err = new Error('No space left on device');
+          err.code = 'ENOSPC';
+          throw err;
+        }
+        return writeFileSync(file, data, opts);
+      },
+    },
+  }), { code: 'ENOSPC' });
+  assert.equal(existsSync(fWork), false, 'work.md never created when Phase 1 fails');
+  assert.equal(readFileSync(fComp, 'utf8'), '# Keep me safe\n');
+  assert.equal(readFileSync(fCompBase, 'utf8'), '# Old default\n');
+  assert.equal(listProposals({ env: fOwn }).find((p) => p.id === fCard.id).status, 'open');
+  assert.deepEqual(readdirSync(companionPaths(fOwn).prompt).filter((n) => n.endsWith('.tmp')), []);
+
+  // Phase 3 rename failure AFTER work.md was placed and companion.md was staged to .bak:
+  // rollback uses ONLY renameSync (writeFileSync throws ENOSPC) and restores both files cleanly.
+  let blockWrites = false;
+  assert.throws(() => decideProposal(fCard.id, {
+    applyIds: [fCard.items[0].id],
+    declineIds: [],
+    confirmResetCompanionIds: [fCard.items[0].id],
+  }, {
+    env: fOwn,
+    defaultsDir,
+    io: {
+      writeFileSync(file, data, opts) {
+        if (blockWrites) {
+          const err = new Error('No space left on device');
+          err.code = 'ENOSPC';
+          throw err;
+        }
+        return writeFileSync(file, data, opts);
+      },
+      renameSync(from, to) {
+        if (String(to).endsWith('updates.json')) {
+          blockWrites = true;
+          const err = new Error('Injected Phase 3 rename failure');
+          err.code = 'EIO';
+          throw err;
+        }
+        return renameSync(from, to);
+      },
+    },
+  }), { code: 'EIO' });
+  assert.equal(existsSync(fWork), false, 'newly created work.md removed on Phase 3 rollback');
+  assert.equal(readFileSync(fComp, 'utf8'), '# Keep me safe\n', 'companion.md restored via rename-only backup');
+  assert.equal(readFileSync(fCompBase, 'utf8'), '# Old default\n', '.base/companion.md restored via rename-only backup');
+  assert.equal(listProposals({ env: fOwn }).find((p) => p.id === fCard.id).status, 'open', 'proposal stays open');
+  assert.deepEqual(readdirSync(companionPaths(fOwn).prompt).filter((n) => n.includes('.bak') || n.includes('.tmp')), []);
+
+  // Unrecoverable restore error surfaces AggregateError instead of silently swallowing.
+  assert.throws(() => decideProposal(fCard.id, {
+    applyIds: [fCard.items[0].id],
+    declineIds: [],
+    confirmResetCompanionIds: [fCard.items[0].id],
+  }, {
+    env: fOwn,
+    defaultsDir,
+    io: {
+      renameSync(from, to) {
+        if ((String(from).includes('.base/companion.md') && String(to).includes('.bak')) ||
+            (String(from).includes('.bak') && String(to).endsWith('/companion.md'))) {
+          throw new Error('Rename boom');
+        }
+        return renameSync(from, to);
+      },
+    },
+  }), (err) => err instanceof AggregateError);
+});
+
+test('migration detects companion.pi.md drift and unannotated minor updates resolve cleanly', (t) => {
+  const { env } = machine(t);
+  const own = companionEnv('segno', env);
+  const d1 = mkdtempSync(path.join(tmpdir(), 'rb-d1-'));
+  const d2 = mkdtempSync(path.join(tmpdir(), 'rb-d2-'));
+  t.after(() => { rmSync(d1, { recursive: true, force: true }); rmSync(d2, { recursive: true, force: true }); });
+  for (const { id } of PIECES) {
+    writeFileSync(path.join(d1, `${id}.pi.md`), readFileSync(path.join(defaultsDir, `${id}.pi.md`), 'utf8'));
+    writeFileSync(path.join(d2, `${id}.pi.md`), readFileSync(path.join(defaultsDir, `${id}.pi.md`), 'utf8'));
+  }
+  writeFileSync(path.join(d1, 'companion.pi.md'), '# Companion v1\n');
+  writeFileSync(path.join(d2, 'companion.pi.md'), '# Companion v2\n');
+  mkdirSync(path.join(companionPaths(own).prompt, '.base'), { recursive: true });
+  writeFileSync(personalPiecePath(own, 'companion'), '# Custom companion\n');
+  writeFileSync(basePiecePath(own, 'companion'), '# Companion v0\n');
+
+  // #2: Migration proposed against d1 goes stale if bundled companion.pi.md moves to d2 before decision.
+  const mig = propose({
+    items: [{
+      piece: 'work',
+      label: 'Migrate rules',
+      before: '',
+      after: '## Work\n- Keep rule.\n',
+      mode: 'rewrite',
+      resetCompanion: true,
+    }],
+  }, { env: own, defaultsDir: d1 });
+  assert.ok(mig.items[0].reviewedCompanionDefaultHash);
+  const staleMig = decideProposal(mig.id, {
+    applyIds: [mig.items[0].id],
+    declineIds: [],
+    confirmResetCompanionIds: [mig.items[0].id],
+  }, { env: own, defaultsDir: d2 });
+  assert.equal(staleMig.status, 'stale');
+  assert.equal(existsSync(personalPiecePath(own, 'work')), false);
+  assert.equal(readFileSync(personalPiecePath(own, 'companion'), 'utf8'), '# Custom companion\n');
+
+  // #3: Unannotated minor update (no default-update-notes.json, empty updateIds) resolves on BOTH apply and decline.
+  writeFileSync(path.join(d2, 'soul.pi.md'), '# Soul minor tweak\n');
+  writeFileSync(path.join(d2, 'identity.pi.md'), '# Identity minor tweak\n');
+  writeFileSync(personalPiecePath(own, 'soul'), 'My soul text\n');
+  writeFileSync(basePiecePath(own, 'soul'), '# Soul old\n');
+  writeFileSync(personalPiecePath(own, 'identity'), 'My identity text\n');
+  writeFileSync(basePiecePath(own, 'identity'), '# Identity old\n');
+
+  const unannotated = propose({
+    items: [
+      { piece: 'soul', label: 'soul tweak', before: 'My soul text', after: 'My soul updated' },
+      { piece: 'identity', label: 'identity tweak', before: 'My identity text', after: 'My identity updated' },
+    ],
+  }, { env: own, defaultsDir: d2 });
+  decideProposal(unannotated.id, {
+    applyIds: [unannotated.items[0].id],
+    declineIds: [unannotated.items[1].id],
+  }, { env: own, defaultsDir: d2 });
+  assert.equal(readFileSync(basePiecePath(own, 'soul'), 'utf8').trim(), '# Soul minor tweak', 'applied unannotated minor advances .base/');
+  assert.equal(readFileSync(basePiecePath(own, 'identity'), 'utf8').trim(), '# Identity minor tweak', 'declined unannotated minor advances .base/');
+
+  // Legacy card lacking reviewedDefaultHash & updateIds must NOT advance .base/.
+  const d3 = mkdtempSync(path.join(tmpdir(), 'rb-d3-'));
+  t.after(() => rmSync(d3, { recursive: true, force: true }));
+  for (const { id } of PIECES) writeFileSync(path.join(d3, `${id}.pi.md`), readFileSync(path.join(d2, `${id}.pi.md`), 'utf8'));
+  writeFileSync(path.join(d3, 'identity.pi.md'), '# Identity v3 unseen\n');
+  const legacyId = '22222222-2222-2222-2222-222222222222';
+  mkdirSync(companionPaths(own).proposals, { recursive: true });
+  writeFileSync(path.join(companionPaths(own).proposals, `${legacyId}.json`), JSON.stringify({
+    id: legacyId, kind: 'piece', createdAt: 1, status: 'open', label: 'legacy',
+    piece: 'identity', before: 'My identity text', after: 'My legacy identity',
+  }));
+  decideProposal(legacyId, { applyIds: [legacyId], declineIds: [] }, { env: own, defaultsDir: d3 });
+  assert.equal(readFileSync(basePiecePath(own, 'identity'), 'utf8').trim(), '# Identity minor tweak', 'legacy card without hash must not advance .base/');
 });
