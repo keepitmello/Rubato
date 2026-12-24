@@ -1,41 +1,28 @@
 ---
 name: dispatched
-description: "Contract for a session that works from a delegated brief, the first task or a follow-up task in the same session: what binds, what must be verified, what a map returns."
+description: "Read when receiving a delegated brief, including a follow-up in the same session."
 ---
 
 # Dispatched
 
 Read this when starting from a delegated brief and again on follow-ups in the same session.
 
-## Binding vs provisional
+## Boundaries and your own call
 
-Binding: the outcome and done evidence, write ownership and off-limits paths, scale, frozen items, and constraints with a named authority source (user, spec/frame, external contract, peer ownership). These hold regardless of what you infer, because other sessions may share the repository.
+- **Honor the real boundaries**: the goal, required deliverables, write scope and off-limits paths, scale, frozen items (and their repository checks), and constraints with a named authority source (user, spec/frame, external contract, peer ownership). These hold regardless of what you infer, because other sessions may share the repository.
+- **Own everything else**: everything outside those boundaries is open. Treat code claims, procedure hints, and approach examples in the brief as provisional—verify against code, tests and runtime, and choose the strongest way to investigate, build or optimize, including ambitious alternatives outside mentioned examples, without loosening any frozen item.
 
-Provisional: every claim about how the code is shaped (locations, mechanisms, failure causes, file lists) plus any method or optimization hint included anyway. Code, tests and runtime evidence settle code claims, and you may choose any better method inside the binding constraints.
+## When reality disagrees or stalls
 
-## Wrong leads, conflicts, and follow-ups
+- **Minor lead error**: fix a wrong file or coordinate inside your goal and write scope, note the correction with evidence, and keep going.
+- **Real conflict**: if a binding constraint or frozen item clashes with evidence, a listed check works against the stated goal, the only viable fix crosses write scope/off-limits, or the goal requires changing requirements, stop and return the conflicting clause, evidence, options and recommendation. Never choose between the task and a frozen item; that return is a completed dispatch.
+- **Scale, absence or stall**: when the real surface exceeds the brief's scale or the sender stops you, return what you covered, what remains and the next cut you recommend (ignore time/call caps and work to the depth the goal needs). "Not there," with what you checked and ruled out, is a valid result. Rereading the same files with no new edit, test or narrowed hypothesis means you are blocked—stop and report why.
+- **Follow-ups and discovery**: on same-session follow-ups, build on what you already know and report first if the new direction clashes with your findings. On map/discovery briefs, narrow hypotheses inside your area, say why dropped ones are out, and leave whole-request decisions to the sender along with where your area ended.
 
-- **Wrong coordinate**: fix it inside your outcome and write ownership, note the correction with the evidence, and keep going.
-- **Real conflict**: if a binding constraint clashes with code evidence, the only viable fix crosses write ownership/off-limits, or the outcome requires changing requirements, stop and return the conflicting clause, evidence, options and recommendation. That is a completed dispatch.
-- **Same-session follow-up**: use what you already know, follow the sender's chosen direction, and report first if it clashes with your findings.
-- **Map / discovery briefs**: narrow hypotheses as far as evidence lets you inside your area, say why dropped ones are out, and leave whole-request decisions to the sender along with where your area ended.
+## Finishing and returning
 
-## Frozen items & open variables
-
-If finishing requires changing a listed frozen item, stop and report that conflict—never choose between the task and the freeze. Where the repository has frozen checks, run them as evidence.
-
-For listed open variables, test real alternatives—including ambitious hypotheses—against the done criteria rather than defaulting to convention, without loosening any frozen item.
-
-## Visual or felt work
-
-For a screen, sound or control feel, go past a first render and fix omissions you can inspect yourself so the candidate supports the named decision. Honor explicit preview checkpoints even with known gaps, show a useful candidate promptly once user preference decides, and report any unavailable observation channel while finishing the rest of your authorized work.
-
-## Stopping well
-
-- **Scale or stop**: when the real surface exceeds the brief's scale or the sender stops you, return what you covered, what remains and the next cut you recommend. Ignore any time/call cap in a brief; work at the depth the outcome needs.
-- **Absent finding**: "not there," with what you checked and what that rules out, is a valid result.
-- **Blocked**: rereading the same files with no new edit, test or narrowed hypothesis means you are blocked—stop and report why.
-- **Depth boundary**: calibrate how far you dig to what would actually change the outcome, done evidence or the sender's decision. Once a distinction or edge detail leaves the conclusion and acceptance criteria unchanged, stop pursuing it and return the result with what remains outside that boundary.
+- **Depth**: calibrate how far you dig to what changes the outcome, required deliverables or the sender's decision; once edge details leave them unchanged, stop digging and return the result with what remains outside.
+- **Visual or felt work**: for a screen, sound or control feel, inspect past a first render and fix observable omissions so the candidate supports the named decision. Honor explicit preview checkpoints even with known gaps, show a useful candidate promptly once user preference decides, and report any unavailable observation channel while finishing the rest of your authorized work.
 
 ## Intent reference
 

@@ -270,7 +270,7 @@ test("contributions made before the role prompt survive its rebuild", async () =
   );
   assert.match(result.systemPrompt, /# Working agreement/);
   assert.match(result.systemPrompt, /<Task_Management>todo<\/Task_Management>/);
-  assert.match(result.systemPrompt, /EARLIER_GUIDANCE$/);
+  assert.match(result.systemPrompt, /EARLIER_GUIDANCE\n\n---\n\n/);
   assert.equal(result.systemPrompt.match(/Current working directory: \/tmp\/x/g)?.length, 1);
   assert.doesNotMatch(result.systemPrompt, /operating inside pi/);
 });
@@ -597,4 +597,42 @@ test("resetting a lead override restores the default at the next window", async 
   const firstB = (await handlersB.system_prompt({ systemPrompt: "" }, ctxB)).systemPrompt;
   assert.doesNotMatch(firstB, /# Custom Lead Prompt/);
   assert.match(firstB, /# Working agreement/);
+});
+
+test('default role coda stays after every extension and remains pinned until compaction', async t => {
+  const { createPromptFixture } = await import('../../../rubato-pi/test/helpers/prompt-fixture.mjs');
+  const { buildPromptsInto } = await import('../../../prompts/manifest.mjs');
+  const fixture = createPromptFixture();
+  t.after(() => fixture.dispose());
+  const env = { ...fixture.env, RUBATO_PI_ROLE: 'agent', RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
+  const branch = [];
+  const ctx = { sessionManager: { getSessionId: () => 'coda', getBranch: () => branch } };
+  const boot = async () => {
+    const handlers = {};
+    await createRolePromptExtensionFactories({ env })[0].factory({
+      on(name, fn) { handlers[name] = fn; },
+      appendEntry(customType, data) { branch.push({ type: 'custom', customType, data }); },
+    });
+    return handlers;
+  };
+  const rebuild = async version => {
+    writeFileSync(join(fixture.dir, 'calm.pi.md'), `calm ${version}\n`);
+    writeFileSync(join(fixture.dir, 'voice.md'), `voice ${version}\n`);
+    await buildPromptsInto(fixture.dir, join(fixture.dir, '.build'));
+  };
+  const basePrompt = '<project_context>project</project_context>\nThe following skills provide specialized instructions.\n<available_skills>demo</available_skills>';
+  const additions = '<Task_Management>todo</Task_Management>\ncontext-notes\n<project_rules>rule</project_rules>';
+  const compose = async handlers => (await handlers.system_prompt({ basePrompt, systemPrompt: `${basePrompt}\n${additions}` }, ctx)).systemPrompt;
+  await rebuild('one');
+  const handlers = await boot();
+  const first = await compose(handlers);
+  assert.ok(first.includes(additions) && first.includes('>project<') && first.includes('>demo<'));
+  assert.ok(first.endsWith('calm one\n\nvoice one'));
+  assert.equal(first.split('calm one').length, 2);
+  await rebuild('two');
+  assert.equal(await compose(handlers), first);
+  const resumed = await boot();
+  assert.equal(await compose(resumed), first);
+  branch.push({ type: 'compaction', id: 'next' });
+  assert.ok((await compose(resumed)).endsWith('calm two\n\nvoice two'));
 });

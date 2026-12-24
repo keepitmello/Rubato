@@ -1,6 +1,6 @@
 ---
 name: visual-delivery
-description: "Single source of truth for visual and structured presentation across both lead threads and companions. Open before drawing any visual, chart, diagram, illustration, cutaway, research visual, interactive HTML canvas, presentation overlay, or comparison table."
+description: "Open before drawing any visual, chart, diagram, illustration, interactive HTML canvas, presentation overlay, or comparison table."
 ---
 
 # Visual & structured delivery

@@ -12,7 +12,8 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { loadSkillEntries } from '../rubato-pi/src/skills-section.mjs';
+import { ROLE_PIECES, CODA_PIECES } from '../prompts/manifest.mjs';
+import { loadSkillEntries, parseSkillFrontmatter, roleAllowsSkill } from '../rubato-pi/src/skills-section.mjs';
 import { BROWSER_SKILL_NAMES, browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { fileURLToPath } from 'node:url';
 import { agentHeader, GENERATED_MARK } from './overlay/apps/server/src/provider/agyPrompt.mjs';
@@ -148,7 +149,7 @@ export async function leadSkillSources(home, { skillsDir = SKILLS, skills = AGY_
   return sources;
 }
 
-export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, { home } = {}) {
+export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, { home, role = 'lead' } = {}) {
   const entries = [];
   const sources = await leadSkillSources(home, { skillsDir, skills });
   for (const [name, dir] of sources) {
@@ -158,9 +159,10 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
     } catch {
       continue;
     }
+    const fields = parseSkillFrontmatter(content);
+    if (fields['disable-model-invocation'] || !roleAllowsSkill(role, name) || !roleAllowsSkill(role, fields.name)) continue;
     const description = parseSkillDescription(content);
-    const skillPath = `~/.gemini/config/skills/${name}/SKILL.md`;
-    entries.push(description ? `- ${name} (\`${skillPath}\`): ${description}` : `- ${name} (\`${skillPath}\`)`);
+    entries.push(description ? `- ${name}: ${description}` : `- ${name}`);
   }
   // Pi-only imports stay in Rubato's own directory. Advertise their real
   // paths without feeding them into installLeadSkills or writing to Gemini.
@@ -168,7 +170,7 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
     const dir = path.join(home, '.rubato-pi', 'agent', 'skills');
     const taken = new Set(sources.map(([name]) => name.toLowerCase()));
     for (const skill of loadSkillEntries([{ dir, source: 'pi' }], { env: { HOME: home } })) {
-      if (skill.disableModelInvocation || taken.has(skill.name.toLowerCase())) continue;
+      if (skill.disableModelInvocation || !roleAllowsSkill(role, skill.name) || taken.has(skill.name.toLowerCase())) continue;
       const marker = path.join(path.dirname(skill.filePath), '.rubato-import');
       if (!await lstat(marker).then(stat => stat.isFile(), () => false)) continue;
       entries.push(`- ${skill.name} (\`${skill.filePath}\`): ${skill.description}`);
@@ -177,19 +179,13 @@ export async function renderLeadSkills(skillsDir = SKILLS, skills = AGY_SKILLS, 
   if (entries.length === 0) return '';
   return [
     '# Skills',
-    'The following skills provide specialized instructions for specific tasks. When a task matches a skill\'s description, read its `SKILL.md` with `read` before proceeding (skip only if delegating that task to a subagent that will read it itself). Relative paths inside a skill file resolve from that skill\'s directory.',
+    'The following skills provide specialized instructions for specific tasks. When a task matches a skill\'s description, read its `SKILL.md` with `read_file` before proceeding (skip only if delegating that task to a subagent that will read it itself). Relative paths inside a skill file resolve from that skill\'s directory.',
+    'Default path: `~/.gemini/config/skills/<name>/SKILL.md` unless listed otherwise.',
     entries.join('\n'),
   ].join('\n\n');
 }
 
-// 정본 build.sh 의 순서 그대로, 역할 조각을 공통 계약보다 먼저 두고 브리프 교환 뒤에 agy 문단과
-// 스킬 목록을 끼운다. 말투가 마지막인 이유도 build.sh 와 같다.
-export const LEAD_PIECES = Object.freeze(['preamble.pi.md', 'core-lead.pi.md', 'base.pi.md',
-  'brief-exchange.pi.md', 'delivery.pi.md', 'calm.pi.md', 'voice.md']);
-export const TEAMMATE_PIECES = Object.freeze(['preamble.pi.md', 'core-teammate.pi.md', 'base.pi.md',
-  'brief-exchange.pi.md', 'calm.pi.md', 'voice.md']);
-export const WORKER_PIECES = Object.freeze(['preamble.pi.md', 'core-agent.pi.md', 'base.pi.md',
-  'brief-exchange.pi.md', 'calm.pi.md', 'voice.md']);
+export const { lead: LEAD_PIECES, teammate: TEAMMATE_PIECES, agent: WORKER_PIECES } = ROLE_PIECES;
 
 export function formatUserAgentsBlock(text) {
   const trimmed = typeof text === 'string' ? text.trim() : '';
@@ -213,53 +209,22 @@ export async function renderLeadAgent(promptsDir = PROMPTS, {
   userAgents = '',
   home,
 } = {}) {
-  const skillsSection = await renderLeadSkills(skillsDir, AGY_SKILLS, { home });
-  const customLead = typeof leadOverride === 'string' ? leadOverride.trim() : '';
-  const pieces = customLead
-    ? [
-        customLead,
-        AGY_ENVIRONMENT,
-        ...(skillsSection ? [skillsSection] : []),
-      ]
-    : [
-        ...LEAD_PIECES.slice(0, 4),
-        AGY_ENVIRONMENT,
-        ...(skillsSection ? [skillsSection] : []),
-        ...LEAD_PIECES.slice(4),
-      ];
-  const sections = [];
-  for (const piece of pieces) {
-    const text = LEAD_PIECES.includes(piece) ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
-    sections.push(text.trim());
-  }
-  const agentsBlock = formatUserAgentsBlock(userAgents);
-  if (agentsBlock) sections.push(agentsBlock);
-  return `${FRONTMATTER}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
+  return renderRoleAgent(promptsDir, {
+    role: 'lead', frontmatter: FRONTMATTER, environmentSection: AGY_ENVIRONMENT,
+    skillsDir, userAgents, home, leadOverride,
+  });
 }
 
 async function renderRoleAgent(promptsDir, {
-  frontmatter,
-  pieceList,
-  environmentSection,
-  skillsDir = SKILLS,
-  userAgents = '',
-  home,
+  role, frontmatter, environmentSection, skillsDir, userAgents, home, leadOverride,
 }) {
-  const skillsSection = await renderLeadSkills(skillsDir, AGY_SKILLS, { home });
-  const pieces = [
-    ...pieceList.slice(0, 4),
-    environmentSection,
-    ...(skillsSection ? [skillsSection] : []),
-    ...pieceList.slice(4),
-  ];
-  const sections = [];
-  for (const piece of pieces) {
-    const text = pieceList.includes(piece) ? await readFile(path.join(promptsDir, piece), 'utf8') : piece;
-    sections.push(text.trim());
-  }
-  const agentsBlock = formatUserAgentsBlock(userAgents);
-  if (agentsBlock) sections.push(agentsBlock);
-  return `${frontmatter}\n\n${GENERATED_MARK}\n\n${sections.join('\n\n')}\n`;
+  const skillsSection = await renderLeadSkills(skillsDir, AGY_SKILLS, { home, role });
+  const custom = typeof leadOverride === 'string' ? leadOverride.trim() : '';
+  const pieces = custom ? [] : await Promise.all(ROLE_PIECES[role].map(async file =>
+    (await readFile(path.join(promptsDir, file), 'utf8')).trim()));
+  const coda = pieces.splice(-CODA_PIECES.length);
+  const sections = [custom, ...pieces, environmentSection, skillsSection, formatUserAgentsBlock(userAgents), ...coda];
+  return `${frontmatter}\n\n${GENERATED_MARK}\n\n${sections.filter(Boolean).join('\n\n')}\n`;
 }
 
 export async function renderTeammateAgent(promptsDir = PROMPTS, {
@@ -269,7 +234,7 @@ export async function renderTeammateAgent(promptsDir = PROMPTS, {
 } = {}) {
   return renderRoleAgent(promptsDir, {
     frontmatter: TEAMMATE_FRONTMATTER,
-    pieceList: TEAMMATE_PIECES,
+    role: 'teammate',
     environmentSection: AGY_TEAMMATE_ENVIRONMENT,
     skillsDir,
     userAgents,
@@ -284,7 +249,7 @@ export async function renderWorkerAgent(promptsDir = PROMPTS, {
 } = {}) {
   return renderRoleAgent(promptsDir, {
     frontmatter: WORKER_FRONTMATTER,
-    pieceList: WORKER_PIECES,
+    role: 'agent',
     environmentSection: AGY_WORKER_ENVIRONMENT,
     skillsDir,
     userAgents,

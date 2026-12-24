@@ -1,6 +1,6 @@
 ---
 name: work-intent
-description: "Resolve and preserve the user's intended result: investigate available evidence first (via parallel Agent workers or a discovery team when helpful), recommend a direction, and confirm open human decisions before dependent build work. Read before starting whenever you would have to decide what to make or how far to go, or for durable cross-session intent. A request that already says what to make and how far stays inline."
+description: "Read before deciding what to make or how far to go, or when preserving user intent across sessions."
 ---
 
 # Work intent

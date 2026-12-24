@@ -1,6 +1,6 @@
 ---
 name: metaframe
-description: "When observations contradict the current explanation, local fixes keep breaking each other, or applying review findings literally would blunt the work, decide whether to patch or reframe the approach. Not a procedure for diverging on every new task or for widening authority."
+description: "When observations contradict the model, fixes keep breaking each other, or literal review blunts the work, decide patch vs reframe."
 argument-hint: "[current work or the question to reconsider]"
 ---
 

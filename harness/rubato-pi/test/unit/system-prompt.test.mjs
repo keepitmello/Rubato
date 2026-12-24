@@ -291,7 +291,7 @@ test("the bundled dispatched skill body is what print sessions receive", () => {
     dispatchedPath: fileURLToPath(new URL("../../../skills/dispatched/SKILL.md", import.meta.url)),
   });
   assert.match(body, /# Dispatched/);
-  assert.match(body, /Provisional:/);
+  assert.match(body, /## Boundaries and your own call/);
   assert.doesNotMatch(body, /^---/);
   assert.equal(skillMarkdownBody("---\nname: x\n---\n\n# Hello\n"), "# Hello");
 });

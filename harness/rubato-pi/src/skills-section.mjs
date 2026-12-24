@@ -14,6 +14,22 @@ export const SKILL_DIRS = Object.freeze([
   { dir: join(homedir(), ".rubato-pi", "agent", "skills"), source: "pi" },
 ]);
 
+// Shared by Pi (owner/verifier) and AGY (teammate). Keep brief exchange skills on RPC children.
+const TEAMMATE_EXCLUDED = new Set([
+  "rubato-onboarding", "wrapping-sessions", "context-handoff", "find-skills", "work-intent",
+  "product-framing", "product-reframing", "interview", "ouroboros-interview", "discuss-blind", "codex-discusser",
+]);
+const AGENT_EXCLUDED = new Set([
+  ...TEAMMATE_EXCLUDED, "agent-taskforce", "model-guide", "memory-discipline", "gemini-task",
+  "artifact-publish", "outpost", "chatgpt-work-outpost", "outpost-playwright",
+]);
+
+export function roleAllowsSkill(role, name) {
+  if (role === "agent") return !AGENT_EXCLUDED.has(name);
+  if (role === "owner" || role === "verifier" || role === "teammate") return !TEAMMATE_EXCLUDED.has(name);
+  return true;
+}
+
 function unescapeQuoted(value) {
   if (
     (value.startsWith('"') && value.endsWith('"')) ||

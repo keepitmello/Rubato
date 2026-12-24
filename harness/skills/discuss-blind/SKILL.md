@@ -1,6 +1,6 @@
 ---
 name: discuss-blind
-description: "Run an independent blind-first design or trade-off discussion with one or more peer models before revealing your own proposal. Use when an open architectural, product, or root-cause decision benefits from unanchored alternatives before comparison, rather than editing an existing draft."
+description: "Blind-first design or trade-off discussion with peer models before revealing your own proposal."
 argument-hint: "[topic, question, or peer model(s)]"
 ---
 

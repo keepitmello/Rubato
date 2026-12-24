@@ -1,6 +1,6 @@
 ---
 name: dispatching
-description: "Handing work to another session, or sending the next task to an existing one: decide continue-versus-fresh, separate binding from hints, carry scale and return contract, handle blocks and short returns. Read before every Agent spawn, AgentSend, or team_create; read agent-taskforce when using teams."
+description: "Read before every Agent spawn, AgentSend, or team_create, including follow-up briefs."
 ---
 
 # Dispatching
@@ -13,21 +13,19 @@ Name what separation adds—complementary model strengths (direction/framing vs 
 
 Spinning up one or multiple parallel `Agent` workers (and reusing them via `AgentSend`), or a team owner fanning out parallel `Agent` slices inside its accepted boundary, needs no extra team ceremony. Read Skill(agent-taskforce) when spinning up or operating a team (`team_create`) for its shared board, direct peer messaging, owner-level subagent fan-out, or batch completion.
 
-## What binds, and what is a lead
+## What goes in the brief
 
-Force comes from content kind and authority source, never from tone.
+A brief holds three things—and leaves everything else to the worker. Force comes from content kind and authority source, never from tone.
 
-Binding (what you are the canon of—keep it minimal: only real user commitments, safety limits and write fences belong here, while existing code habits and past failure lessons stay provisional context to weigh, because unnecessary locks narrow what the worker discovers):
+1. **Goal**: the concrete, ambitious outcome and why it matters. When the assignment informs a decision or explores an open space, state what would change your decision so the worker calibrates depth to what moves the call.
+2. **Real boundaries** (include only what actually binds):
+   - **Write scope & off-limits**: a bounded area sufficient to finish (code, tests, docs, local migrations) plus explicit off-limits paths and shared-writer handoffs. Separate read leads from write fences; a narrow grant does not expand implicitly, and authoring a local migration does not authorize applying it to production.
+   - **Authority-backed constraints & frozen items**: user commitments, specs, active frames, external contracts, safety/cost limits, and locked values, behaviors, feels, layouts or copy—each with its named source (and date for freezes). Note any prior convention explicitly lifted for this run here too. An unlisted freeze does not exist for the worker, and leaving a frozen value in a comment while replacing what uses it does not satisfy a freeze.
+   - **Deliverables & checks**: genuine contracts, tests or artifacts that count as done, plus separate files for bulky schemas, comparisons or inventories (the final reply stays a plain-language fact card per Brief exchange). For a trade-off concern, ask for that measurement to be reported rather than forbidding a mechanism or turning a heuristic into a gate.
+   - **Scale**: the surface area the assignment is scoped for, noting that returning early when the real surface is larger is valid (not proof of completion). Omit time, spend or tool-call limits—a clock trades depth for speed.
+3. **Optional context** (only when it saves a real cold read): verified facts, file coordinates or prior findings, always provisional so the worker verifies and may overrule them against code, tests and runtime. Quoting a line still does not upgrade an interpretation into a constraint.
 
-- **Outcome & why it matters**: concrete and ambitious where quality or performance matters. When the assignment informs a decision or explores an open space, state what would change your decision so the worker calibrates depth to what moves the call rather than chasing side details. Omit how to build or optimize unless the method is itself an authority-backed constraint.
-- **Done evidence**: observable checks or artifacts that count as done. State your own quality concerns as observable checks, not mechanism prohibitions. Ask for exact schemas, comparisons or inventories as separate files the worker can write and you can read. Reserve the final reply for the plain-language fact card in Brief exchange.
-- **Write ownership & off-limits**: a bounded area sufficient to finish (code, tests, docs, local migrations) plus explicit off-limits paths and shared-writer handoffs. Keep read hints separate from write fences; a narrow grant does not expand implicitly, and authoring a local migration does not authorize applying it to production.
-- **Scale**: the size the assignment is scoped for (areas, investigation vs implementation), noting that returning early when the real surface is larger is valid (not proof of completion). Do not put time, spend or tool-call limits in the brief—a clock trades depth for speed.
-- **Authority-backed constraints**: user requests, specs, active frames, external contracts or peer ownership, each with its named source.
-- **Frozen items**: values, behaviors, feels, layouts or copy the user locked, listed with source and date (an unlisted freeze does not exist for the worker). If finishing requires changing one, the worker stops and reports the conflict rather than choosing between the task and the freeze; leaving the old value in a comment while replacing what uses it does not satisfy a freeze.
-- **Open variables**: dimensions opened for exploration right after Frozen items (user-opened with source/date, plus approach or hypothesis axes you proactively open to look past defaults toward the done criteria). They never override a frozen item or closed user choice.
-
-Provisional (code claims): file coordinates, call paths, causal guesses and prior findings. Omit method recipes and candidate designs—they anchor the worker and cap what it finds. Share factual context only when it saves a real cold read, marked provisional so the worker verifies and may overrule it against code, tests and runtime. Being able to quote a line does not upgrade a lead: a correctly quoted line can still be a wrong interpretation.
+Everything outside the goal and real boundaries belongs to the worker: how to investigate, design, build, optimize, and what drives open-ended quality. Keep those open by leaving procedures, invented sub-criteria, candidate designs, and sample approach lists out of the brief.
 
 Read `references/constraints-and-leads.md` when comparing variants against a baseline or when a line blurs lead, fence and constraint.
 Read `references/assignment-extras.md` when working in another root/worktree, doing integration/verification/pre-decision discovery, carrying prior failures, briefing a teammate, doing visual/felt work, or when Skill(dispatched) cannot reach the worker's harness.

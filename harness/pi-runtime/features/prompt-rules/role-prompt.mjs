@@ -125,7 +125,7 @@ export function createRolePromptExtension({ env = process.env } = {}) {
         const pinResident = read => pin(id, ctx, RESIDENT_ENTRY_TYPE, read,
           ctx.sessionManager?.getBranch?.()?.findLast(isCompanionWindowBoundary)?.id ?? null);
         if (loadRolePrompt) hooks.loadRolePrompt = () => pin(id, ctx, ROLE_PROMPT_ENTRY_TYPE,
-          () => [loadRolePrompt(role, { env, pinResident }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
+          () => [loadRolePrompt(role, { env, pinResident, markCoda: true }), role === "lead" && recordedEntry(ctx, LEAD_ROLE_ENTRY_TYPE)].filter(Boolean).join("\n\n"),
           boundary);
         hooks.pinSkills = (read) => pin(id, ctx, SKILLS_LISTING_ENTRY_TYPE, read, boundary);
         const context = input.match(PROJECT_CONTEXT)?.[0] ?? "";
@@ -147,9 +147,9 @@ export function createRolePromptExtension({ env = process.env } = {}) {
         const block = userInstructions(id, ctx, boundary);
         if (block) composed = `${composed}\n\n${block}`;
       }
-      // The companion's closing piece is the last thing in the prompt, after the additions too
+      // The closing piece is the last thing in the prompt, after the additions too
       // (Roo build.sh: "마지막 토큰 슬롯을 루 목소리로 점유").
-      if (typeof filterBrowserSkills === "function") composed = filterBrowserSkills(composed);
+      if (typeof filterBrowserSkills === "function") composed = filterBrowserSkills(composed, env, role);
       if (typeof codaLast === "function") composed = codaLast(composed);
       return { systemPrompt: composed };
     });

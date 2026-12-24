@@ -383,6 +383,7 @@ test("packaged role prompts match the shell build and the ACP fragment order", a
   for (const [role, parts] of [["lead", LEAD_PIECES], ["teammate", TEAMMATE_PIECES], ["agent", WORKER_PIECES]]) {
     const file = `${role}.pi.md`;
     const packaged = await readFile(path.join(dest, file), "utf8");
+    assert.equal(parts.includes("delivery.pi.md"), role === "lead", `${role}: delivery belongs only to the lead`);
     const fragments = await Promise.all(parts.map(part => readFile(path.join(promptSourceRoot, part), "utf8")));
     assert.ok(packaged.endsWith(fragments.map(text => `${text}\n`).join("")), `${role} must match the ACP role order`);
     if (shell) assert.equal(packaged, shell.read(file), `${role} must match build.sh byte for byte`);

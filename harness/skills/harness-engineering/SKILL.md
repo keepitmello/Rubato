@@ -1,6 +1,6 @@
 ---
 name: harness-engineering
-description: "Design or revise prompts, skills, rule files, tools, and agent workflows, or diagnose recurring agent failures, using actual behavior, clear authority, and representative evaluations."
+description: "Design or revise prompts, skills, rules, tools, and agent workflows, or diagnose recurring agent failures."
 ---
 
 # Improve the decisions the instructions support
@@ -33,7 +33,7 @@ Use the current capable model as a baseline, not every workaround accumulated fo
 
 ## Open the thinking space: purpose, reasons, and real boundaries
 
-State the target outcome—concrete and ambitious where quality or performance matters—why important constraints exist, what done looks like, and the difference that changes the next action (for example: missing facts call for targeted research; existing facts that do not support a claim call for a different interpretation). Leave how to build or optimize to the model; prescribing the method caps what a capable model finds on its own. Write principles and selection criteria in plain prose—avoid both mechanical `if/else` branch chains and hedged phrasing ("try to", "if advantageous") that blurs a real reason into an optional suggestion. Avoid universal step sequences, quotas and anti-pattern catalogs where judgment is needed. Write at normal volume: capitals and "be extra careful" are an uncalibrated effort signal that buys extra work, so name the real risk and its reason, and use the effort setting for how hard the model works.
+State the target outcome—concrete and ambitious where quality or performance matters—the real boundaries that must hold (contracts, safety limits, deliverables), why they exist, and the difference that changes the next action (for example: missing facts call for targeted research; existing facts that do not support a claim call for a different interpretation). Leave how to investigate, build, and optimize to the model; when the goal itself is open-ended quality, state the real standard directly instead of substituting invented sub-metrics or sample method lists, which anchor the model and cap what it finds on its own. Write principles and selection criteria in plain prose—avoid both mechanical `if/else` branch chains and hedged phrasing ("try to", "if advantageous") that blurs a real reason into an optional suggestion. Avoid universal step sequences, quotas and anti-pattern catalogs where judgment is needed. Write at normal volume: capitals and "be extra careful" are an uncalibrated effort signal that buys extra work, so name the real risk and its reason, and use the effort setting for how hard the model works.
 
 Before keeping any new wording, check whether it **opens or narrows the model's thinking space**. Avoid the recency trap (turning one session's stumble into a universal rule) and opposite-bias overcorrection (patching one failure in a way that tilts toward the opposite extreme, adds role cages, or mandates delegation). Do not label a model or role with deficit stereotypes ("X is narrow / weak at Y"): that becomes a self-fulfilling constraint that makes callers shrink X's scope—describe the enabling conditions that bring out its best work instead.
 

@@ -1,6 +1,6 @@
 ---
 name: product-reframing
-description: "When polishing the implementation still does not explain the user value, or candidates are tied to the same premise, compare a different product concept against real evidence. Do not redefine the product for every small code defect."
+description: "Compare a different product concept against evidence when implementation polish still misses user value."
 ---
 
 # Check whether the product concept has to change

@@ -23,16 +23,15 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CALL_VENDOR, callAssets } from "./call-runtime.mjs";
+import { buildPromptsInto } from "../../prompts/manifest.mjs";
 import { buildLibrary } from "../../scripts/library.mjs";
+
+export { buildPromptsInto };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = path.resolve(HERE, "../../..");
 
 export const SUPPORTED_TARGETS = new Set(["darwin-arm64", "win32-x64"]);
-
-const PROMPT_ROLES = ["lead", "teammate", "agent"];
-const PROMPT_BANNER =
-  "<!-- 생성물입니다. 고치지 마세요. 정본은 harness/prompts 의 조각들이고 build.sh 로 다시 만듭니다. -->\n\n";
 
 /**
  * Normalize target strings like "mac-arm64", "darwin-arm64", "win-x64", "win32-x64"
@@ -490,36 +489,6 @@ async function copyFilteredTree(srcDir, destDir, { targetPlatform, targetArch, s
       stats.bytes += info.size;
     }
   }
-}
-
-/**
- * Pure-Node equivalent of harness/prompts/build.sh so prompts build identically
- * on macOS, Linux, and Windows without requiring bash.
- */
-export async function buildPromptsInto(promptsSrcDir, destBuildDir) {
-  await mkdir(destBuildDir, { recursive: true });
-  const written = [];
-  for (const role of PROMPT_ROLES) {
-    const parts = [
-      "preamble.pi.md",
-      `core-${role}.pi.md`,
-      "base.pi.md",
-      "brief-exchange.pi.md",
-      ...(role === "agent" ? [] : ["delivery.pi.md"]),
-      "calm.pi.md",
-      "voice.md",
-    ];
-    const chunks = [PROMPT_BANNER];
-    for (const part of parts) {
-      const partPath = path.join(promptsSrcDir, part);
-      const content = await readFile(partPath, "utf8");
-      chunks.push(`${content}\n`); // build.sh: cat "$part"; echo
-    }
-    const outPath = path.join(destBuildDir, `${role}.pi.md`);
-    await writeFile(outPath, chunks.join(""), "utf8");
-    written.push(outPath);
-  }
-  return written;
 }
 
 function readGitCommit(repoRoot) {

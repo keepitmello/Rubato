@@ -14,7 +14,7 @@ export const promptFragments = [
 export function createPromptFixture() {
   const dir = mkdtempSync(join(tmpdir(), "rubato-role-contract-"));
   try {
-    for (const file of ["build.sh", ...promptFragments]) {
+    for (const file of ["build.sh", "manifest.mjs", ...promptFragments]) {
       copyFileSync(join(promptSourceRoot, file), join(dir, file));
     }
     const result = spawnSync("bash", [join(dir, "build.sh")], { encoding: "utf8" });

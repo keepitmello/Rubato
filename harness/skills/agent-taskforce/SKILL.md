@@ -1,6 +1,6 @@
 ---
 name: agent-taskforce
-description: "Read when spinning up or operating a team (`team_create`) for a shared board, owner-level subagent fan-out, direct peer coordination, independent standing verification, or when the user asks for 클롱이 (a continuing companion reviewer). Chooses the leanest shape (direct work, Agent workers, owner-only team, or team with a verifier) and keeps active teams clean."
+description: "Read before creating or running a team (team_create) for shared work, peer coordination, independent verification, or 클롱이."
 ---
 
 # Agent Taskforce

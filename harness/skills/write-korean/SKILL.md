@@ -1,6 +1,6 @@
 ---
 name: write-korean
-description: "한국어 글의 소재를 작성자와 인터뷰로 끌어내 초안을 함께 쓰거나, 이미 쓴 초안의 논지·내용·구조를 적대적으로 리뷰·재구성한다. 에세이, 칼럼, 블로그, 기술 글, 뉴스레터, 발표, 문서 등 '내 경험과 관점이 살아 있는 글'을 만들 때 쓴다. 이미 내용과 구조가 확정된 글의 의미 불변 한국어 윤문·AI 티 제거만 필요할 때는 쓰지 말고 humanize-korean을 쓴다."
+description: "한국어 글(에세이·칼럼·블로그·기술글·문서)을 인터뷰로 공동 집필하거나 논지·구조를 리뷰·재구성할 때 쓴다. 단순 윤문은 humanize-korean."
 metadata:
   version: "0.1.0"
   inspired_by: "addyosmani/clarity (MIT)"

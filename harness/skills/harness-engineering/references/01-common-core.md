@@ -24,10 +24,10 @@ Tell the model what the finished state looks like. Include concrete checks where
 - a browser path was exercised;
 - cited claims are supported by the cited text;
 - the database reflects the intended transaction;
-- a rubric reaches a threshold;
+- an agreed rubric reaches a threshold;
 - unresolved items are explicitly listed.
 
-Do not substitute “be thorough” for a completion condition.
+Match checks to the kind of goal: use explicit checks for real contracts, safety limits, and deliverables, and state the real standard directly for open-ended quality goals so the model optimizes the aim rather than an invented checklist. Do not substitute “be thorough” for a completion condition.
 
 ## Be clear, direct, and contextual
 
@@ -167,7 +167,7 @@ Before finishing, verify [criteria] using [tests/tools/evidence]. Report unresol
 </input>
 ```
 
-Leave how to build or optimize to the model. Add `<role>` only when a narrow lens truly helps, and `<workflow>` only when a real sequence constraint (auth, destructive order, audited gate) requires it.
+Leave how to investigate, build, or optimize to the model. Add `<role>` only when a narrow lens truly helps, and `<workflow>` only when a real sequence constraint (auth, destructive order, audited gate) requires it.
 
 For Opus 5, consult the model delta before adding explicit self-verification; redundant verification can cause excess work.
 

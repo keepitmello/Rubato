@@ -1,6 +1,6 @@
 ---
 name: gemini-task
-description: Delegate asynchronous tasks to macOS Gemini.app Task mode via Rubato's `gemini_task` tool, using the user's Google AI Ultra (Gemini Apps) quota separately from Antigravity.
+description: "Delegate async tasks to macOS Gemini.app Task mode via gemini_task (Google AI Ultra quota)."
 ---
 
 # Gemini Task (`gemini_task`)

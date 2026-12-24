@@ -1,6 +1,6 @@
 ---
 name: rubato-onboarding
-description: Diagnose and finish Rubato setup after the first provider connects, import projects, skills, instructions or MCP from Claude Code, Codex and Antigravity, and complete setup (install or update provider tools, Aside, computer use, Segno, Dream and title checks), connect an External Companion (Meta Muse, GrokBot, or any MCP agent) without opening Settings, or help a user get the Rubato mobile app (Android APK / TestFlight) and pair their phone over Tailscale. Use when setting up Rubato, linking an external companion, or connecting a phone on Windows, macOS, or Linux.
+description: "Set up Rubato, import projects/skills/rules/MCP from Claude Code, Codex or Antigravity, connect an external companion, or pair the mobile app."
 ---
 
 # Get ready in one conversation

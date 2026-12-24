@@ -1,6 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   assignedRoleSection, loadOpeningTurn, loadRolePrompt, promptNameForRole, replaceSystemPrompt,
@@ -65,4 +65,43 @@ test("runtime assignment is stable, specific, idempotent and independent of mode
 test("the opening turn is read as written, and a custom prompt file has none", () => {
   assert.equal(loadOpeningTurn({ env: fixture.env }), source("opening-turn.pi.md").trim());
   assert.equal(loadOpeningTurn({ env: { ...fixture.env, RUBATO_SYSTEM_PROMPT_FILE: "/tmp/own.md" } }), "");
+});
+
+test('Pi filters shared skills during discovery and from stock XML and compact listings', () => {
+  const names = ['work-intent', 'interview', 'model-guide', 'agent-taskforce', 'dispatched', 'return', 'dispatching', 'visual-delivery', 'wy-server'];
+  const listing = rows => `The following skills provide specialized instructions.\n<available_skills>\n${rows.join('\n')}\n</available_skills>`;
+  const json = name => JSON.stringify([name, 'demo']);
+  const xml = name => `<skill><name>${name}</name><description>demo</description></skill>`;
+  for (const role of allRoles) {
+    const expected = names.filter(name => {
+      if (['work-intent', 'interview'].includes(name)) return role === 'lead';
+      if (['agent-taskforce', 'model-guide'].includes(name)) return role !== 'agent';
+      return true;
+    });
+    for (const render of [null, json, xml]) {
+      const out = replaceSystemPrompt(render ? listing(names.map(render)) : '', role, {
+        env: fixture.env, argv: ['--mode', 'rpc'],
+        skillsSection: (_, { filter }) => {
+          assert.equal(render, null);
+          const kept = names.filter(name => filter({ name }));
+          assert.deepEqual(kept, expected);
+          return listing(kept.map(json));
+        },
+      });
+      for (const name of names) assert.equal(out.includes((render ?? json)(name)), expected.includes(name), `${role}: ${name}`);
+      assert.ok(out.endsWith(`${source('calm.pi.md').trim()}\n\n${source('voice.md').trim()}`));
+    }
+  }
+});
+
+test("older bundles move only a matching coda from the same build", t => {
+  const old = createPromptFixture();
+  t.after(() => old.dispose());
+  const file = join(old.dir, ".build", "agent.pi.md");
+  writeFileSync(file, old.read("agent.pi.md").replace(/ coda=\d+/, ""));
+  const compose = () => replaceSystemPrompt("", "agent", { env: old.env, skillsSection: () => "END" });
+  assert.ok(compose().endsWith(source("voice.md").trim()));
+  writeFileSync(join(old.dir, "voice.md"), "a later revision");
+  assert.ok(compose().endsWith("END"));
+  assert.doesNotMatch(compose(), /a later revision/);
 });

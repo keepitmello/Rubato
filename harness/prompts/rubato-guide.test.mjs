@@ -39,9 +39,10 @@ test("native and ACP prompts keep one Guide pointer and a common visual skill, b
 	const agent = await renderLeadAgent(prompts, { home });
 	checkRole(agent, "lead");
 	await installLeadSkills(home, { skills: ["visual-delivery"] });
-	const link = agent.match(/- visual-delivery \(`~\/([^`]+)`\)/);
+	assert.match(agent, /^- visual-delivery: .+/m);
+	const link = agent.match(/Default path: `~\/([^`]+)`/);
 	assert.ok(link);
-	assert.equal(readFileSync(join(home, link[1]), "utf8"), source);
+	assert.equal(readFileSync(join(home, link[1].replace("<name>", "visual-delivery")), "utf8"), source);
 	for (const role of ["lead", "companion"]) {
 		const systemPrompt = replaceSystemPrompt("", role, { env, skillDirs: [{ dir: skills, source: "agents" }] });
 		function checkPrompt(prompt) {

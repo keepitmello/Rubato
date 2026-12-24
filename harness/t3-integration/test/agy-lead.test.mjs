@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   AGY_SKILLS, GENERATED_MARK, LEAD_AGENT, LEAD_INSTANCE_ID, LEAD_PIECES, MCP_SERVER_NAME,
-  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderLeadSkills, resolvePlainNodeExecutable,
+  agyHome, findAgy, installLeadAgent, installLeadMcp, installLeadSkills, leadInstance, renderLeadAgent, renderTeammateAgent, renderWorkerAgent, renderLeadSkills, resolvePlainNodeExecutable,
 } from '../agy-lead.mjs';
 import { eligibleAgyInstances, resolveAgyBinaryPath, resolveManagedAgyBinary } from '../../../packages/model-core/src/agy-accounts.mjs';
 
@@ -50,13 +50,12 @@ test('the lead agent comes from the canonical lead prompt and inherits the insta
   assert.ok(text.trimEnd().endsWith(voice), 'the voice stays last, as in the canonical build');
 });
 
-test('the agy lead follows the canonical lead build order', () => {
-  const build = readFileSync(fileURLToPath(new URL('../../prompts/build.sh', import.meta.url)), 'utf8');
-  const parts = build.match(/^\s*parts=\((.+)\)$/m)[1]
-    .replace('"core-$role.pi.md"', 'core-lead.pi.md')
-    .replace('${delivery[@]+"${delivery[@]}"}', 'delivery.pi.md')
-    .split(/\s+/);
-  assert.deepEqual([...LEAD_PIECES], parts);
+test('all AGY roles close with calm and voice even with user instructions', async () => {
+  const tail = ['calm.pi.md', 'voice.md'].map(file => readFileSync(new URL(`../../prompts/${file}`, import.meta.url), 'utf8').trim()).join('\n\n');
+  for (const render of [renderLeadAgent, renderTeammateAgent, renderWorkerAgent]) {
+    const text = await render(undefined, { userAgents: 'USER-RULE' });
+    assert.ok(text.includes('USER-RULE') && text.trimEnd().endsWith(tail));
+  }
 });
 
 test('the agy lead names the Rubato route for browser, delegation and computer use', async () => {
@@ -358,9 +357,9 @@ test('the agy lead reads the user\'s ~/.agents/skills copy first, like the Pi le
 
   assert.equal(await installLeadAgent(home), 'written');
   const text = readFileSync(agentFile(home), 'utf8');
-  assert.ok(text.includes('- interview-me (`~/.gemini/config/skills/interview-me/SKILL.md`): Ask one question at a time.'));
-  assert.ok(text.includes('- aside (`~/.gemini/config/skills/aside/SKILL.md`): User copy of a skill Rubato ships.'));
-  assert.ok(text.includes('- metaframe (`~/.gemini/config/skills/metaframe/SKILL.md`): User copy under a different letter case.'));
+  assert.ok(text.includes('- interview-me: Ask one question at a time.'));
+  assert.ok(text.includes('- aside: User copy of a skill Rubato ships.'));
+  assert.ok(text.includes('- metaframe: User copy under a different letter case.'));
   assert.equal(text.includes('- metaFrame'), false);
 });
 
@@ -447,19 +446,24 @@ test('renderLeadAgent includes the active skill catalog with paths and descripti
   const skillsIdx = text.indexOf('# Skills');
   assert.ok(skillsIdx > text.indexOf('# Here'), '# Skills follows # Here');
   for (const name of AGY_SKILLS.filter((name) => name !== 'aside')) {
-    const entry = `- ${name} (\`~/.gemini/config/skills/${name}/SKILL.md\`): `;
+    const entry = `- ${name}: `;
     assert.ok(text.includes(entry), `missing skill catalog entry for ${name}`);
   }
-  assert.ok(!text.includes('- aside (`~/.gemini/config/skills/aside/SKILL.md`)'));
-  assert.ok(text.includes('Resolve and preserve the user\'s intended result'), 'includes work-intent description');
-  assert.ok(text.includes('Chooses the leanest shape (direct work, Agent workers, owner-only team, or team with a verifier)'), 'includes agent-taskforce description');
+  assert.ok(!text.includes('- aside: '));
+  assert.ok(text.includes('with `read_file`'));
+  assert.equal(text.split('~/.gemini/config/skills/').length, 2);
+  assert.ok(text.includes('Default path: `~/.gemini/config/skills/<name>/SKILL.md`'));
+  for (const name of ['work-intent', 'agent-taskforce']) {
+    const raw = readFileSync(new URL(`../../skills/${name}/SKILL.md`, import.meta.url), 'utf8');
+    assert.ok(text.includes(`- ${name}: ${JSON.parse(raw.match(/^description: (.*)$/m)[1])}`));
+  }
 });
 
 test('a fresh install offers Clarity alongside the Korean writing skill', async (t) => {
   const home = scratch(t);
   const catalog = await renderLeadAgent(undefined, { home });
   for (const name of ['clarity', 'write-korean']) {
-    assert.ok(catalog.includes(`~/.gemini/config/skills/${name}/SKILL.md`));
+    assert.ok(catalog.includes(`- ${name}: `));
   }
 });
 
@@ -476,7 +480,7 @@ test('renderLeadSkills parses folded descriptions and skips missing skills', asy
     '# Folded',
   ].join('\n'));
   const rendered = await renderLeadSkills(root, ['folded', 'missing']);
-  assert.ok(rendered.includes('- folded (`~/.gemini/config/skills/folded/SKILL.md`): First line second line.'));
+  assert.ok(rendered.includes('- folded: First line second line.'));
   assert.equal(rendered.includes('missing'), false);
   assert.equal(await renderLeadSkills(root, ['missing']), '');
 });
@@ -515,7 +519,7 @@ test('installLeadAgent also installs non-lead rubato-teammate and rubato-agent f
     assert.ok(prompt.includes(fragment('brief-exchange.pi.md')));
     assert.ok(prompt.trimEnd().endsWith(fragment('voice.md')));
     assert.ok(!prompt.includes(fragment('delivery.pi.md')));
-    for (const skill of ['dispatched', 'return']) assert.ok(prompt.includes(`- ${skill} (\``));
+    for (const skill of ['dispatched', 'return']) assert.ok(prompt.includes(`- ${skill}: `));
   }
   assert.ok(teammate.includes('name: rubato-teammate'));
   assert.ok(teammate.includes('team_send'));
@@ -523,4 +527,32 @@ test('installLeadAgent also installs non-lead rubato-teammate and rubato-agent f
   assert.equal(teammate.includes('<Lead>'), false);
   assert.ok(worker.includes('name: rubato-agent'));
   assert.equal(worker.includes('<Lead>'), false);
+});
+
+test('AGY applies role and invocation settings to bundled, user and Pi-only skills', async t => {
+  const home = scratch(t);
+  const skillsDir = path.join(home, 'bundle');
+  const user = path.join(home, '.agents', 'skills');
+  const imported = path.join(home, '.rubato-pi', 'agent', 'skills');
+  function skill(root, name, disabled = false) {
+    const dir = path.join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: desc\ndisable-model-invocation: ${disabled}\n---\n`);
+    if (root === imported) writeFileSync(path.join(dir, '.rubato-import'), '');
+  }
+  for (const name of ['agent-taskforce', 'work-intent', 'dispatched', 'dispatching', 'return', 'visual-delivery']) skill(skillsDir, name);
+  skill(skillsDir, 'laws', true);
+  skill(user, 'hidden-user', true);
+  skill(user, 'ouroboros-interview');
+  skill(imported, 'hidden-import', true);
+  skill(imported, 'gemini-task');
+  skill(imported, 'visible-import');
+  for (const render of [renderLeadAgent, renderTeammateAgent, renderWorkerAgent]) {
+    const text = await render(undefined, { skillsDir, home });
+    assert.doesNotMatch(text, /^- (laws|hidden-user|hidden-import)\b/m);
+    assert.ok(text.includes(path.join(imported, 'visible-import', 'SKILL.md')));
+    for (const name of ['work-intent', 'ouroboros-interview']) assert.equal(text.includes(`- ${name}: desc`), render === renderLeadAgent);
+    for (const name of ['agent-taskforce', 'gemini-task']) assert.equal(text.includes(`- ${name}`), render !== renderWorkerAgent);
+    for (const name of ['dispatching', 'dispatched', 'return', 'visual-delivery']) assert.ok(text.includes(`- ${name}: desc`));
+  }
 });

@@ -3,10 +3,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { skillsSection, SKILL_DIRS } from "./skills-section.mjs";
+import { CODA_PIECES } from "../../prompts/manifest.mjs";
+import { roleAllowsSkill, skillsSection, SKILL_DIRS } from "./skills-section.mjs";
 import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
 import { resolveRole } from "./role-contract.mjs";
-import { codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
+import { CODA_OPEN, CODA_CLOSE, codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
 export { isCompanionWindowBoundary } from "./context-notes/protocol.mjs";
 import { settlementRow } from "../../companion/presentations.mjs";
 import { usesProductTexts } from "../../companion/registry.mjs";
@@ -85,6 +86,7 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "keep-simple",
   "laws",
   "cua-computer-use",
+  "cua-driver",
   "memory-discipline",
   "operate-duo-windows",
   "outpost",
@@ -186,6 +188,7 @@ export function companionDefaultsDir(env = process.env) {
 }
 
 export function loadDefaultRolePrompt(role, {
+  markCoda = false,
   env = process.env,
   readFile = readFileSync,
   materialize = materializeLocalFile,
@@ -197,7 +200,20 @@ export function loadDefaultRolePrompt(role, {
   const text = readPromptFile(path, { readFile, materialize });
   // build.sh heads each build with a do-not-edit comment for people opening the file. The
   // model does not need it, and the preamble has to be the first thing it reads.
-  return text.replace(BUILD_HEADER, "");
+  const body = text.replace(BUILD_HEADER, "");
+  if (!markCoda) return body;
+  let tail = Number(text.match(/^<!--[^\n]* coda=(\d+) -->/)?.[1]);
+  // An installed bundle can predate the split metadata. Never guess from prose or
+  // mix versions: only move a byte-for-byte matching suffix from that same bundle.
+  if (!tail && text.startsWith("<!-- 생성물입니다.")) {
+    const files = CODA_PIECES.map(name => join(rolePromptsRoot(env), name));
+    if (files.every(existsSync)) {
+      const suffix = files.map(file => `${readPromptFile(file, { readFile, materialize })}\n`).join("");
+      if (body.endsWith(suffix)) tail = suffix.length;
+    }
+  }
+  if (!tail || tail >= body.length) return body;
+  return `${body.slice(0, -tail)}${CODA_OPEN}${body.slice(-tail)}${CODA_CLOSE}`;
 }
 
 export function loadUserLeadPrompt({
@@ -229,6 +245,7 @@ export function formatUserAgentsBlock(text) {
 }
 
 export function loadRolePrompt(role, {
+  markCoda = false,
   env = process.env,
   readFile = readFileSync,
   materialize = materializeLocalFile,
@@ -251,7 +268,7 @@ export function loadRolePrompt(role, {
     const userLead = loadUserLeadPrompt({ env, readFile, materialize });
     if (userLead !== null) return userLead;
   }
-  return loadDefaultRolePrompt(role, { env, readFile, materialize });
+  return loadDefaultRolePrompt(role, { env, readFile, materialize, markCoda });
 }
 
 const BUILD_HEADER = /^<!--[^\n]*-->\s*/;
@@ -474,9 +491,10 @@ export function extractHarnessExtras(existing) {
   return extras;
 }
 
-export function filterBrowserSkills(prompt, env = process.env) {
+export function filterBrowserSkills(prompt, env = process.env, role) {
   if (!prompt.includes("<available_skills>")) return prompt;
-  const selected = browserSkillSelector(env);
+  const browser = browserSkillSelector(env);
+  const selected = name => browser(name) && roleAllowsSkill(role, name);
   return prompt.replace(/<available_skills>[\s\S]*?<\/available_skills>/g, list =>
     list.replace(/<skill>\s*<name>([^<]+)<\/name>[\s\S]*?<\/skill>/g,
       (entry, name) => selected(name.trim()) ? entry : "")
@@ -484,7 +502,7 @@ export function filterBrowserSkills(prompt, env = process.env) {
 }
 
 export function replaceSystemPrompt(existing, role, hooks = {}) {
-  const load = hooks.loadRolePrompt ?? ((nextRole) => loadRolePrompt(nextRole, hooks));
+  const load = hooks.loadRolePrompt ?? ((nextRole) => loadRolePrompt(nextRole, { ...hooks, markCoda: true }));
   // Tool usage lives in each tool's schema description; the prompt carries only role and identity.
   const parts = [load(role).trim(), assignedRoleSection(role), modelIdentityLine(hooks.model)];
   // The companion's listing is always Rubato's own, with its own skills added: the engine's
@@ -517,7 +535,7 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
       parts.push(listing.includes('"companion-first-week"') && !settlementRow(env)
         ? listing.replace(/^\["companion-first-week",.*\n/gm, "") : listing);
     } else {
-      parts.push(takeListing(() => listSkills(hooks.skillDirs, { env })));
+      parts.push(takeListing(() => listSkills(hooks.skillDirs, { env, filter: skill => roleAllowsSkill(role, skill.name) })));
     }
   }
   // Print/json sessions start from a brief. Inline the dispatched and return
@@ -529,8 +547,8 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
   if (hooks.includeReturn ?? nonInteractive) {
     parts.push((hooks.returnSkillSection ?? returnSkillSection)(hooks));
   }
-  const prompt = filterBrowserSkills(parts.filter((part) => part.length > 0).join("\n\n"), hooks.env);
-  // The companion's coda ends the prompt. A caller that appends more after this (the role-prompt
+  const prompt = filterBrowserSkills(parts.filter((part) => part.length > 0).join("\n\n"), hooks.env, role);
+  // The coda ends the prompt. A caller that appends more after this (the role-prompt
   // extension) asks for it still marked and moves it last itself.
   return hooks.renderCoda === false ? prompt : codaLast(prompt);
 }

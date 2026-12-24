@@ -1,6 +1,6 @@
 ---
 name: product-framing
-description: "Decide the next investment or build scope for a product, hackathon or contest entry: user, current alternative, value, experiment and approval. Owns product kickoff, value drift and changes to a frozen frame. Does not turn open discussion or everyday choices into a product checklist."
+description: "Decide product, hackathon, or contest scope at kickoff, when value drifts, or when changing an agreed direction."
 ---
 
 # Decide the product's next investment and approval scope

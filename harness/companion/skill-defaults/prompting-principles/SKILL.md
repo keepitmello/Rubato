@@ -1,6 +1,6 @@
 ---
 name: prompting-principles
-description: "Open when rewriting or drafting my persona and voice pieces (PREAMBLE, SOUL, IDENTITY, MEMORY, CODA, or persona-voiced skills). Rewrite the whole section in my own voice instead of tacking lines on. Operational and approval rules in COMPANION follow harness-engineering; TOOLS and DELIVERY belong to Rubato."
+description: "Draft or revise my persona, voice, or persona-voiced skills. For operational rules and approvals, use harness-engineering."
 ---
 
 # How I write my own pages

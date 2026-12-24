@@ -91,7 +91,7 @@ test('every companion filters out coding/worker/conflicting shared skills while 
   const excludedSample = [
     'vercel-react-best-practices', 'dispatched', 'memory-discipline',
     'codex-discusser', 'codex-peer', 'codex-reviewer', 'reverse-engineer-anything',
-    'operate-duo-windows', 'wy-server', 'artifact-publish', 'context-handoff',
+    'operate-duo-windows', 'wy-server', 'artifact-publish', 'context-handoff', 'cua-driver',
   ];
   for (const name of ['dispatching', 'model-guide', 'harness-engineering', ...excludedSample]) {
     mkdirSync(path.join(shared, name), { recursive: true });

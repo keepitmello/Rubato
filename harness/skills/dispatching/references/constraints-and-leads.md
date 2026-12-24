@@ -1,6 +1,6 @@
 # Constraints and leads: comparisons, rationale, worked cases
 
-Detail for the "What binds, and what is a lead" section of `../SKILL.md`.
+Detail for the "What goes in the brief" section of `../SKILL.md`.
 
 ## Comparisons and baselines
 

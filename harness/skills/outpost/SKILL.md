@@ -1,6 +1,6 @@
 ---
 name: "outpost"
-description: "Maintenance and terminal-only operation for the Outpost sender: diagnosing failures, rehearsing, recovering existing submissions, or using Outpost outside Rubato."
+description: "Maintain or run Outpost from the terminal: diagnose, rehearse, recover, or use outside Rubato."
 ---
 
 # Outpost
