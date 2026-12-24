@@ -2,12 +2,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { MePages } from "./RubatoMePages";
+import { CompanionNote } from "./RubatoMePages";
 import { PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
 import type { rubatoMemory } from "../../state/rubatoMemory";
 
 const api = vi.hoisted(() => ({
-  userView: vi.fn(), userRule: vi.fn(), userAsk: vi.fn(), mePages: vi.fn(), meEdit: vi.fn(), meShare: vi.fn(),
+  userView: vi.fn(), userRule: vi.fn(), userAsk: vi.fn(), meEdit: vi.fn(), meShare: vi.fn(),
   self: vi.fn(), saveSoul: vi.fn(),
 }));
 vi.mock("../../state/rubatoMemory", () => ({ rubatoMemory: api }));
@@ -41,9 +41,6 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   api.userView.mockResolvedValue(view("off"));
-  api.mePages.mockResolvedValue({ companions: [
-    { title: "Segno", id: "segno", pages: [] }, { title: "Roo", id: "roo", pages: [page] },
-  ] });
   api.self.mockResolvedValue({ soul: "Kind" });
   api.saveSoul.mockResolvedValue({ commit: "saved" });
 });
@@ -123,16 +120,16 @@ it("retains a failed question, then shows the answer and last update", async () 
   expect(host.textContent).toContain("A short answer.");
 });
 async function openPage() {
-  await act(async () => root.render(<MePages environmentId={env} shared={[]} refresh={vi.fn()} />));
+  await act(async () => root.render(<CompanionNote environmentId={env} companionId={address.companionId} page={page}
+    shared={[]} refresh={vi.fn()} onDeleted={vi.fn()}>{page.text}</CompanionNote>));
   expect(host.textContent).not.toContain(address.path);
-  await clickSelector('[data-me-companion="segno"]');
-  expect(bySelector('[data-me-companion="segno"]').getAttribute("aria-expanded")).toBe("true");
-  await clickSelector('[data-me-companion="roo"]');
-  await clickSelector(`[data-me-page="${address.path}"]`);
-  return host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Habits"]')!;
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.textContent).not.toContain("Select the exact words");
 }
 it("does not promote ambiguous or unconfirmed text; sends only the original selected bytes", async () => {
-  const field = await openPage();
+  await openPage();
+  await clickSelector('[data-me-action="select"]');
+  const field = bySelector<HTMLTextAreaElement>("textarea");
   const select = async (start: number, end: number) => act(async () => {
     field.focus();
     field.setSelectionRange(start, end);
@@ -148,8 +145,9 @@ it("does not promote ambiguous or unconfirmed text; sends only the original sele
   expect(api.meShare).toHaveBeenCalledWith(env, { ...address, selection: "just this\r\nline", confirmed: true });
 });
 it("keeps the draft after a revision conflict, then forgets only on confirmation", async () => {
-  const field = await openPage();
+  await openPage();
   await clickSelector('[data-me-action="edit"]');
+  const field = bySelector<HTMLTextAreaElement>("textarea");
   expect(document.activeElement).toBe(field);
   await type(field, "private draft");
   api.meEdit.mockRejectedValueOnce(new Error("memory-conflict"));
@@ -157,7 +155,7 @@ it("keeps the draft after a revision conflict, then forgets only on confirmation
   expect(field.value).toBe("private draft");
   expect(api.meEdit).toHaveBeenCalledWith(env, { ...address, text: "private draft" });
   await clickSelector('[data-me-action="cancel"]');
-  const row = bySelector(`[data-me-page="${address.path}"]`).closest('[role="listitem"]')!;
+  const row = bySelector("[data-note-detail]");
   await clickSelector('[data-me-action="forget"]', row);
   expect(api.meEdit).toHaveBeenCalledTimes(1);
   await clickSelector('[data-me-action="confirm"]', row);
@@ -173,26 +171,13 @@ it("folds the personality editor and saves the exact words", async () => {
   await clickSelector("[data-personality-save]");
   expect(api.saveSoul).toHaveBeenCalledWith(env, "Brief and warm");
 });
-it("keeps conflicts beside the fact without automatically sharing the companion’s words", async () => {
-  const line = { id: "private", text: "Long replies", refs: null, updatedAt: null, kind: "user", file: "memory/user.md" } as const;
-  const overlap = { line: line.id, shared: path, relation: "conflict", note: "Check reply length" } as const;
-  const onKeep = vi.fn();
-  await act(async () => root.render(<UserMemoryPanel environmentId={env} highlight={null} companion={{
-    title: "Segno", id: "segno", canAsk: true, overlapStatus: "ready", kept: new Set(), onKeep,
-    onAsk: vi.fn(), reload: vi.fn(), placed: { besideShared: new Map([[path, [{ line, overlap }]]]), alone: [] },
-  }} />));
-  expect(host.textContent).not.toContain(overlap.note);
-  await clickSelector("[data-overlap-notice] button");
-  expect(host.querySelectorAll("[data-memory-path]")).toHaveLength(1);
-  expect(host.querySelector("[data-memory-path]")?.nextElementSibling?.querySelector('[role="note"]')?.textContent).toContain(overlap.note);
-  await clickSelector("[data-overlap-keep]");
-  expect(onKeep).toHaveBeenCalledWith(overlap);
-  expect(api.meShare).not.toHaveBeenCalled();
-});
-
-it("tags only active rules without per-row actions or an empty overlap notice", async () => {
+it("keeps a memory scannable and reveals the active preference only when opened", async () => {
   api.userView.mockResolvedValue(view("on"));
   await mount();
-  expect(host.textContent).toContain("Always applied");
+  expect(host.textContent).toContain("2 memories");
+  expect(host.textContent).not.toMatch(/Always appl|shared with|overlap/i);
   expect(host.querySelector("[data-rule-path], [data-overlap-notice]")).toBeNull();
+  await clickSelector("[data-memory-path] button");
+  expect(bySelector("[data-rule-path]").getAttribute("aria-pressed")).toBe("true");
+  for (const action of ["Why?", "Correct", "Forget", "Always apply"]) expect(host.textContent).toContain(action);
 });

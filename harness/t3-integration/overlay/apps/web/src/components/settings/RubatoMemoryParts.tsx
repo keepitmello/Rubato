@@ -1,9 +1,9 @@
 // Small pieces the memory page's views share, one set per kind of screen (DESIGN.md section 2):
 // grouped cards and rows where the person changes values, summary cards, browse lists on the plain
 // background, a detail's hero and actions, and an activity log; plus relative times in the
-// interface language and what the person put away on this device.
+// interface language.
 import { ChevronLeftIcon, ChevronRightIcon, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { uiLanguage, uiText } from "../../rubatoI18n";
@@ -393,7 +393,7 @@ export function SummaryCard({
 
 export function BackLink({ label, onClick }: { label: ReactNode; onClick: () => void }) {
   return (
-    <div className="-mb-3">
+    <div>
       <Button size="xs" variant="ghost" className="ms-2.5 text-muted-foreground" onClick={onClick}>
         <ChevronLeftIcon className="size-3.5" />
         {label}
@@ -563,32 +563,6 @@ export function reportError(title: string, error: unknown) {
 export async function confirmAction(message: string, destructive = false): Promise<boolean> {
   const answer = requestConfirmDialog(message, { variant: destructive ? "destructive" : "default" });
   return answer ? await answer : window.confirm(message);
-}
-
-const DISMISSED_KEY = "rubato:memory-page:dismissed";
-
-/** Ids the person put away on this device (a "needs you" item, an overlap kept as it is). */
-export function useDismissed(): { readonly dismissed: ReadonlySet<string>; readonly dismiss: (id: string) => void } {
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => {
-    try {
-      const stored = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? "[]") as unknown;
-      return new Set(Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string") : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const dismiss = useCallback((id: string) => {
-    setDismissed((current) => {
-      const next = new Set([...current, id]);
-      try {
-        window.localStorage.setItem(DISMISSED_KEY, JSON.stringify([...next].slice(-500)));
-      } catch {
-        // Storage refused (a private window): it holds for this visit.
-      }
-      return next;
-    });
-  }, []);
-  return { dismissed, dismiss };
 }
 
 /** Where the person writes an answer for the companion; it is sent as their message in its conversation. */

@@ -117,10 +117,13 @@ test('no new settings overlay paints rounded-full status tag spans', async () =>
   assert.deepEqual(badPills, []);
 });
 
-test('private pages stay a browse list; Memory and Settings share dream editors', async () => {
+test('memory hides implementation details without losing note and dream controls', async () => {
   const source = name => readFile(path.join(settingsDir, `Rubato${name}.tsx`), 'utf8');
-  const me = await source('MePages');
-  assert.match(me, /<MemorySection[\s\S]*?<MemoryList>[\s\S]*?<ListRow>/);
+  const companion = await source('MemorySegno');
+  assert.match(companion, /<MemorySection title="What it remembers"[\s\S]*?<MemoryFold title="Past records"/);
+  assert.match(companion, /<CompanionNote/);
+  assert.doesNotMatch(await source('UserMemory'), /data-overlap-notice|<CompanionLine/);
+  assert.doesNotMatch(await source('MemoryProjects'), /<RubatoFilterBar|KIND_TAG/);
   const dashboard = await source('MemoryDream');
   assert.match(dashboard, /<Switch aria-label=\{improvementLabel\}/);
   assert.match(dashboard, /<DefaultDreamModels[\s\S]*?<FoldedSettingsSection id="rubato-upkeep-advanced"[\s\S]*?<DreamModelsEditor/);

@@ -37,9 +37,7 @@ vi.mock("./RubatoMemorySettings", () => ({ useReadyEnvironmentId: () => "local" 
 vi.mock("./RubatoMemoryDream", () => ({ DreamView: () => <div>Dream opened</div>, ProposalsView: () => <div>Proposals opened</div> }));
 vi.mock("./RubatoMemoryProjects", () => ({}));
 vi.mock("./RubatoUserMemory", () => ({
-  overlapKey: () => "kept-overlap",
-  UserMemoryPanel: ({ highlight, companion }: { highlight: string; companion: { onKeep: () => void } }) =>
-    <div>Selected: {highlight}<button onClick={companion?.onKeep}>Keep both</button></div>,
+  UserMemoryPanel: ({ highlight }: { highlight: string }) => <div>Selected: {highlight}</div>,
   PersonalitySection: () => null,
 }));
 vi.mock("../ChatMarkdown", () => ({ default: ({ text }: { text: string }) => <article>{text}</article> }));
@@ -68,16 +66,17 @@ beforeEach(() => {
   api.summary.mockReturnValue({ pendingCount: 2 });
   api.memory.mockImplementation(async (_, id = "segno") => ({
     id, title: id === "segno" ? "Segno" : "Roo", records: [], weekly: [], entities: [],
-    about: [{ id: "note", kind: "user", text: "Private note" }],
+    about: [{ id: "note", kind: "user", text: "A memory" }],
     status: { sections: [{ title: "Work", items: [{ id: "item", text: "Open task" }] }] },
     questions: { items: id === "segno" ? [{ id: "ask", text: "Tea?" }] : [] },
   }));
   api.center.mockResolvedValue({ targets: [
-    { kind: "user", title: "Shared memory", error: "host unavailable" },
+    { kind: "user", title: "Me", error: "host unavailable" },
     { kind: "companion", companionId: "segno", title: "Segno", lastStatus: "failed" },
     { kind: "docs", companionId: "roo", title: "Roo", lastStatus: "crashed", lastAt: new Date().toISOString() },
   ] });
   api.pages.mockResolvedValue({ companions: ["segno", "roo"].map((id) => ({ id, title: id, pages: [
+    { path: "memory/user.md", title: `${id} bio`, text: "Biography", revision: "1" },
     { path, title: `${id} topic`, text: "tea", description: "Brewing tea" }, { path: "memory/work/rules.md", title: "Rules", text: "work" },
   ] })) });
   api.file.mockImplementation(async (_, _path, id) => ({ content: `---\nprivate: true\n---\n# ${id} topic\n${id} body` }));
@@ -114,6 +113,11 @@ it("keeps the selected companion through topic detail and keyboard return, witho
   await mount();
   await click("Roo");
   expect(host.textContent).not.toContain("segno topic");
+  expect(host.textContent).not.toContain("Needs your reply");
+  expect(host.textContent).toContain("What it remembers");
+  expect(host.textContent).toContain("roo bio");
+  expect(host.textContent).not.toContain("Between the two of you");
+  expect(host.querySelectorAll("[data-topic]")).toHaveLength(1);
   expect(host.querySelector('[data-topic="memory/work/rules.md"]')).toBeNull();
   await act(async () => { find("roo topic", "[data-topic]").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
   expect(host.querySelector("article")?.textContent).toBe("roo body");

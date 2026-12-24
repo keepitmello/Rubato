@@ -14,7 +14,6 @@ import {
   memorySearchFor,
   needsYou,
   oldestRef,
-  placeCompanionLines,
   projectLine,
   questionTitle,
   relativeTime, dreamGlance, inlineMarkdown, leadAndRest, recordName, weekTotals } from "./RubatoMemoryPage.logic";
@@ -133,37 +132,15 @@ describe("a project's week", () => {
   });
 });
 
-describe("placeCompanionLines", () => {
-  it("puts a line that overlaps a shared one right after it, once, and keeps the rest apart", () => {
-    const lines = [line("user-a", "a"), line("user-b", "b")];
-    const placed = placeCompanionLines(
-      lines,
-      [
-        { line: "user-a", shared: "constraints/approve-paid-runs.md", relation: "overlap", note: "" },
-        { line: "user-a", shared: "preferences/other.md", relation: "same", note: "" },
-        { line: "user-b", shared: "gone.md", relation: "same", note: "" },
-      ],
-      new Set(["constraints/approve-paid-runs.md", "preferences/other.md"]),
-    );
-    expect([...placed.besideShared.entries()].map(([path, entries]) => [path, entries.map((entry) => entry.line.id)])).toEqual([
-      ["constraints/approve-paid-runs.md", ["user-a"]],
-    ]);
-    expect(placed.alone.map((entry) => entry.id)).toEqual(["user-b"]);
-  });
-});
-
 describe("questions", () => {
-  const now = Date.parse("2026-11-09T12:00:00Z");
   const files: MemoryFileEntry[] = [
     { path: "decisions/app-rewind.md", description: "How rewind works", title: "App rewind does not change the session", kind: "decision", changedAt: "2026-11-09T03:00:00Z", writer: "session" },
     { path: "reference/cua.md", description: "Computer use backend", title: null, kind: "reference", changedAt: "2026-10-01T00:00:00Z", writer: "dream" },
     { path: "decisions/old-thing.md", description: null, title: null, kind: "decision", changedAt: null, writer: null },
   ];
-  it("filter by kind, by recent change and by words, newest first", () => {
-    expect(filterQuestions(files, "all", "", now).map((file) => file.path)).toEqual(["decisions/app-rewind.md", "reference/cua.md", "decisions/old-thing.md"]);
-    expect(filterQuestions(files, "decision", "", now).map((file) => file.path)).toEqual(["decisions/app-rewind.md", "decisions/old-thing.md"]);
-    expect(filterQuestions(files, "recent", "", now).map((file) => file.path)).toEqual(["decisions/app-rewind.md"]);
-    expect(filterQuestions(files, "all", "computer BACKEND", now).map((file) => file.path)).toEqual(["reference/cua.md"]);
+  it("search across all folders by words, newest first", () => {
+    expect(filterQuestions(files, "").map((file) => file.path)).toEqual(["decisions/app-rewind.md", "reference/cua.md", "decisions/old-thing.md"]);
+    expect(filterQuestions(files, "computer BACKEND").map((file) => file.path)).toEqual(["reference/cua.md"]);
   });
   it("read as their question", () => {
     expect(files.map(questionTitle)).toEqual(["App rewind does not change the session", "Computer use backend", "old thing"]);

@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { MePages } from "./RubatoMePages";
+import { CompanionNote, useCompanionNotes } from "./RubatoMePages";
 import { CompanionUpkeep } from "./RubatoCompanionUpkeep";
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import { useDreamCenter, DreamNow } from "./RubatoDreamControls";
@@ -29,7 +29,7 @@ vi.mock("./RubatoMemoryParts", () => {
     <div>{title}{subtitle}{aside}{children}{actions}</div>;
   const Row = ({ onClick, value, ...props }: { onClick?: () => void; value?: ReactNode }) => <div><button onClick={onClick}>{value}</button><Part {...props} /></div>;
   return { MemoryHeader: Part, Loading: () => null, BackLink: Part, MemorySection: Part, MemoryList: Part, ListRow: Part, Muted: Part, Quiet: Part, RowTitle: Part,
-    Dots: Part, MemoryCard: Part, MemoryRow: Row, reportError: vi.fn(), shortStamp: (stamp: string) => stamp };
+    Dots: ({ parts }: { parts: unknown[] }) => <span>{parts.filter((v) => typeof v === "string").join(" · ")}</span>, MemoryCard: Part, MemoryRow: Row, reportError: vi.fn(), shortStamp: (stamp: string) => stamp };
 });
 
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
@@ -81,16 +81,22 @@ async function mount(content: ReactNode) {
 }
 const bySelector = <T extends HTMLElement = HTMLButtonElement>(selector: string) => host.querySelector<T>(selector)!;
 const click = async (button: HTMLElement) => { await act(async () => button.click()); };
+function Note({ environmentId }: { environmentId: MemoryPageData["environmentId"] }) {
+  const { notes, reload } = useCompanionNotes(environmentId, address.companionId);
+  const note = notes?.[0];
+  return note ? <CompanionNote page={note} environmentId={environmentId} companionId={address.companionId}
+    shared={[{ path: "notes/one.md", text: "Example" } as UserMemoryItem]} refresh={reload} onDeleted={vi.fn()}>{note.title}</CompanionNote> : null;
+}
 async function openPage() {
-  await mount(<MePages environmentId={env} shared={[{ path: "notes/one.md", text: "Shared" } as UserMemoryItem]} refresh={vi.fn()} />);
+  await mount(<Note environmentId={env} />);
   expect(host.textContent).not.toContain("memory/user.md");
   expect(host.textContent).not.toContain(address.path);
-  await click(bySelector('[data-me-companion="roo"]'));
-  await click(bySelector(`[data-me-page="${address.path}"]`));
-  return host.querySelector("textarea")!;
+  expect(host.querySelector("textarea")).toBeNull();
 }
 it.each([false, true])("shares only the confirmed text, link existing: %s", async (link) => {
-  const field = await openPage();
+  await openPage();
+  await click(bySelector('[data-me-action="select"]'));
+  const field = bySelector<HTMLTextAreaElement>("textarea");
   expect(bySelector('[data-me-action="share"]').disabled).toBe(true);
   await act(async () => {
     field.focus();
@@ -105,8 +111,9 @@ it.each([false, true])("shares only the confirmed text, link existing: %s", asyn
   expect(api.mePages).toHaveBeenCalledTimes(2);
 });
 it("keeps a stale draft visible and does not share on edit or forget", async () => {
-  const field = await openPage();
+  await openPage();
   await click(bySelector('[data-me-action="edit"]'));
+  const field = bySelector<HTMLTextAreaElement>("textarea");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "draft");
     field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -173,6 +180,8 @@ it("uses the dashboard name even for a nameless profile and targets its ID in th
   });
   await mount(dashboard());
   expect(host.textContent).toContain("라임");
+  expect(host.textContent).toContain("1 folder");
+  expect(host.textContent).not.toContain("1 folders");
   expect(host.textContent).not.toContain("New companion");
   const label = [...host.querySelectorAll('[translate="no"]')].find((el) => el.textContent === "라임")!;
   await click(label.parentElement!.parentElement!.querySelector("button")!);
@@ -194,13 +203,25 @@ it("uses the dashboard name even for a nameless profile and targets its ID in th
     [env, { dream: { docs: { roots: [] } } }, "roo"],
   ]);
 });
-it("tidies enabled stores and shared memory once, then docs after the same companion releases its lock", async () => {
+it("omits companion homes known only from the memory records when counting projects", async () => {
+  const lastRun = { status: "done", finishedAt: "2026-12-23T12:00:00Z" };
+  const data = {
+    environmentId: env, stores: [
+      { store: "app", roots: ["/work/app"], files: 3, lastRun },
+      { store: "notes", roots: ["/work/notes/"], files: 2, lastRun },
+    ], records: new Map([["roo", { home: "/work/notes" }]]), status: null, searchConfig: null,
+  } as unknown as MemoryPageData;
+  api.dreamCenter.mockResolvedValue({ ...center, targets: [center.targets[0]] });
+  await mount(<Dashboard supplied={data} />);
+  expect(host.textContent).toContain("Projects 1 · Me");
+});
+it("runs enabled stores and personal memory once, then docs after the same companion releases its lock", async () => {
   const targets = [{ ...center.targets[0], lastAt: "2026-12-23T12:00:00Z" },
     { ...center.targets[1], running: false }, { kind: "docs", enabled: true, companionId: "segno" }, center.targets[2]];
   api.dreamCenter.mockResolvedValue({ ...center, targets });
   await mount(dashboard(env, [{ store: "alpha", enabled: true }, { store: "beta", enabled: false }, { store: "user.shared", enabled: true }]));
   expect(host.querySelector('[data-upkeep-health="healthy"]')).toBeTruthy();
-  expect(host.textContent).toContain("2026-12-23T12:00:00Z · Shared memory");
+  expect(host.textContent).toContain("2026-12-23T12:00:00Z · Me");
   expect(host.querySelector("[role=alert]")).toBeNull();
   vi.useFakeTimers();
   try {
@@ -217,7 +238,7 @@ it("keeps failed projects, shared and companion runs visible with Segno off with
     { ...center.targets[1], running: false, enabled: false, lastStatus: "crashed" }] });
   await mount(dashboard(env, [{ store: "alpha", enabled: false, lastRun: { status: "failed", reason: "/private" } }]));
   expect(host.querySelector('[data-improvement-state="self-review"]')).toBeTruthy();
-  expect(host.querySelector("[role=alert]")?.textContent).toContain("alpha, Shared memory, Segno · Memory");
+  expect(host.querySelector("[role=alert]")?.textContent).toContain("alpha, Me, Segno · Memory");
   expect(host.textContent).not.toContain("/private");
   expect(fold("targets")).toBeNull();
 });
@@ -226,7 +247,7 @@ it("waits for a connection, then ignores late replies from the previous environm
   const screen = (environmentId: MemoryPageData["environmentId"]) => (
     <>
       {dashboard(environmentId)}
-      <MePages environmentId={environmentId} shared={[]} refresh={vi.fn()} />
+      <Note environmentId={environmentId} />
     </>
   );
   const rerender = await mount(screen(null));
@@ -253,7 +274,7 @@ it("waits for a connection, then ignores late replies from the previous environm
 it("recovers status failures in place and keeps the advanced search switch connected", async () => {
   api.dreamCenter.mockRejectedValueOnce(new Error("offline"));
   const data = {
-    environmentId: env, stores: [], reloadStores: vi.fn(), status: null,
+    environmentId: env, stores: [], records: new Map(), reloadStores: vi.fn(), status: null,
     searchConfig: { route: "gateway", effectiveRoute: "gateway", rerank: false },
     setSearchConfig: vi.fn(), reloadSearchConfig: vi.fn(),
   } as unknown as MemoryPageData;

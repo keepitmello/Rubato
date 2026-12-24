@@ -9,7 +9,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { uiText } from "../../rubatoI18n";
@@ -19,9 +19,7 @@ import {
   type UserMemoryChange,
   type UserMemoryItem,
   type UserMemoryView,
-  type MemoryOverlap,
 } from "../../state/rubatoMemory";
-import type { SegnoAboutLine } from "../../state/rubatoSegnoMemory";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
@@ -44,41 +42,17 @@ import {
 } from "./RubatoUserMemory.logic";
 import { SettingsRow } from "./settingsLayout";
 import { RubatoStatusTag } from "./RubatoSettingsPatterns";
-import type { PlacedLines } from "./RubatoMemoryPage.logic";
 import { MemoryHeader, ago, InlineText, ListRow, MemoryList, MemorySection, Muted, Quiet, RowTitle } from "./RubatoMemoryParts";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 
 
-// Shared lines and companion pages are browse lists. Only the personality editor is a settings group.
 type EnvironmentId = Parameters<typeof rubatoMemory.userView>[0];
 type Focus = { readonly path: string; readonly text: string };
 
-/**
- * A companion's own lines about the person, shown beside the shared memory on the Me view.
- * Keep those excerpts in sync after editing their source pages.
- */
-export interface CompanionLinesForMe {
-  readonly id: string;
-  readonly title: string;
-  readonly placed: PlacedLines;
-  /** Whether the overlap check is still being written ("working") or could not run. */
-  readonly overlapStatus: "ready" | "working" | "failed" | "idle" | null;
-  /** False while the companion's conversation is not in the app: asking it is not possible. */
-  readonly canAsk: boolean;
-  /** Sends the person's request about one line to the companion; true once it is in its conversation. */
-  readonly onAsk: (line: SegnoAboutLine, request: string) => Promise<boolean>;
-  /** Overlaps the person chose to keep as they are, on this device. */
-  readonly kept: ReadonlySet<string>;
-  readonly onKeep: (overlap: MemoryOverlap) => void;
-  readonly reload: () => Promise<void>;
-}
-
 type PanelProps = {
   environmentId: EnvironmentId;
-  /** A remembered line to bring into view (a search result opened from the overview). */
+  /** A remembered line to bring into view (a search result). */
   highlight: string | null;
-  companion?: CompanionLinesForMe | null;
-  /** The companion's lines are being compared with the shared memory. */
   onLoaded?: (view: UserMemoryView) => void;
   footer?: ReactNode;
 };
@@ -87,12 +61,11 @@ export function UserMemoryPanel(props: PanelProps) {
   return <MemoryForEnvironment key={props.environmentId} {...props} />;
 }
 
-function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, footer }: PanelProps) {
+function MemoryForEnvironment({ environmentId, highlight, onLoaded, footer }: PanelProps) {
   const [savingRule, setSavingRule] = useState<string | null>(null);
   const [ruleError, setRuleError] = useState<string | null>(null);
   const requestId = useRef(0);
   const [view, setView] = useState<UserMemoryView | null>(null);
-  const [onlyOverlaps, setOnlyOverlaps] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -202,27 +175,10 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
     row?.scrollIntoView({ block: "center" });
   }, [highlight, view]);
 
-  const shareLine = async (line: SegnoAboutLine) => {
-    if (!companion) return false;
-    try {
-      const { companions } = await rubatoMemory.mePages(environmentId);
-      const page = companions.find((group) => group.id === companion.id)?.pages.find((item) => item.path === line.file);
-      if (!page || !page.text.includes(line.text)) throw new Error();
-      await rubatoMemory.meShare(environmentId, {
-        companionId: companion.id, path: page.path, revision: page.revision, selection: line.text, confirmed: true,
-      });
-      await Promise.all([load(), companion.reload()]);
-      return true;
-    } catch {
-      toastManager.add({ type: "error", title: "Could not share this line. Select the words on the private page instead." });
-      return false;
-    }
-  };
-
   if (view === null) {
     return (
       <section id="memory-you" className="space-y-3">
-        <h2 className="px-4 text-[15px] font-semibold">Shared with all agents</h2>
+        <h2 className="px-4 text-[15px] font-semibold">About me</h2>
         {loadError ? (
           <div className="space-y-2 px-4">
             <p className="text-[13px] text-foreground">Could not load what Rubato remembers</p>
@@ -244,7 +200,7 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
     );
   }
 
-  const shared = view.topics.flatMap((topic) => topic.items);
+  const count = view.topics.reduce((total, topic) => total + topic.items.length, 0);
   const changed = justChanged(asks, sentHere);
   const paths = new Set(view.topics.flatMap((topic) => topic.items.map((item) => item.path)));
   // A request sent here about one line answers on that line; a forgotten line stays as a crossed-out
@@ -263,15 +219,10 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
   };
   const shownInline = new Set(asks.filter((ask) => sentHere.has(ask.id) && ask.focus !== null).map((ask) => ask.id));
   const topicIds = [...new Set([...view.topics.map((topic) => topic.id), ...forgottenHere.map((ask) => topicOf(ask.focus!.path))])];
-  const overlaps = new Map([...(companion?.placed.besideShared ?? [])].flatMap(([path, lines]) => {
-    const pending = lines.filter(({ overlap }) => !companion?.kept.has(overlapKey(overlap)));
-    return pending.length && paths.has(path) ? [[path, pending] as const] : [];
-  }));
-  const filtered = onlyOverlaps && overlaps.size > 0;
   return (
     <>
       <MemoryHeader title="About me" subtitle={<div className="flex flex-wrap items-center gap-x-2">
-        <span>{`${shared.length} memories shared with all agents`}</span>
+        <span>{count === 1 ? "1 memory" : `${count} memories`}</span>
         <DreamState view={view} />
       </div>} />
       <section id="memory-you" className="space-y-4">
@@ -326,24 +277,17 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
         </div>
       </section>
 
-      {companion && overlaps.size > 0 ? (
-        <div className="mx-4 flex items-center justify-between gap-2 rounded-[var(--rb-radius-control)] bg-warning/10 px-3 py-2 text-xs" data-overlap-notice="">
-          <span>{`${overlaps.size} memories overlap with ${companion.title}’s private notes.`}</span>
-          <Button size="xs" variant="outline" aria-pressed={filtered} onClick={() => setOnlyOverlaps(!filtered)}>{filtered ? "Show all memories" : "Show overlaps only"}</Button>
-        </div>
-      ) : null}
       <div className="space-y-5">
-        {topicIds.length === 0 ? <Quiet>No shared memories yet</Quiet> : null}
+        {topicIds.length === 0 ? <Quiet>No memories yet</Quiet> : null}
         {topicIds.map((id) => {
           const topic = view.topics.find((entry) => entry.id === id) ?? { id, title: null, items: [] };
-          const items = filtered ? topic.items.filter((item) => overlaps.has(item.path)) : topic.items;
-          if (filtered && !items.length) return null;
+          const { items } = topic;
           return (
             <MemorySection key={id} id={`memory-you-${id || "other"}`} title={topicTitle(topic)} aside={items.length}>
               <MemoryList>
                 {items.map((item) => (
-                  <Fragment key={item.path}>
                     <RememberedItem
+                      key={item.path}
                       item={item}
                       savingRule={savingRule}
                       ruleError={ruleError === item.path}
@@ -355,17 +299,6 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
                       onSend={(request) => send(request, { path: item.path, text: item.text }, { fromComposer: false })}
                       onEdit={editAgain}
                     />
-                    {(filtered ? overlaps.get(item.path) ?? [] : []).map(({ line, overlap }) => (
-                      <CompanionLine
-                        key={line.id}
-                        companion={companion!}
-                        line={line}
-                        overlap={companion!.kept.has(overlapKey(overlap)) ? null : overlap}
-                        busy={busy}
-                        onShare={() => shareLine(line)}
-                      />
-                    ))}
-                  </Fragment>
                 ))}
                 {forgottenHere
                   .filter((ask) => topicOf(ask.focus!.path) === id)
@@ -379,177 +312,6 @@ function MemoryForEnvironment({ environmentId, highlight, companion, onLoaded, f
       </div>
       {footer}
     </>
-  );
-}
-
-export const overlapKey = (overlap: MemoryOverlap) => `${overlap.line}:${overlap.shared}`;
-
-const RELATION_TEXT: Record<MemoryOverlap["relation"], string> = {
-  same: "Says the same as the line above.",
-  overlap: "Overlaps the line above.",
-  conflict: "Seems to contradict the line above.",
-};
-
-/**
- * One of the companion's lines about the person: who reads it, where the companion noted it from,
- * how it relates to the shared line above it, and what the person can do.
- */
-function CompanionLine({
-  companion,
-  line,
-  overlap,
-  busy,
-  onShare,
-  alone = false,
-}: {
-  companion: CompanionLinesForMe;
-  line: SegnoAboutLine;
-  overlap: MemoryOverlap | null;
-  busy: boolean;
-  onShare: () => Promise<boolean>;
-  /** In its own list rather than under the shared line it touches. */
-  alone?: boolean;
-}) {
-  const [mode, setMode] = useState<"idle" | "ask" | "share">("idle");
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [shared, setShared] = useState(false);
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  useEffect(() => {
-    if (mode === "ask") editorRef.current?.focus();
-  }, [mode]);
-  const ask = async () => {
-    if (draft.trim() === "" || sending) return;
-    setSending(true);
-    try {
-      if (await companion.onAsk(line, draft)) {
-        setDraft("");
-        setMode("idle");
-      }
-    } finally {
-      setSending(false);
-    }
-  };
-  const share = async () => {
-    setSending(true);
-    try {
-      if (await onShare()) {
-        setShared(true);
-        setMode("idle");
-      }
-    } finally {
-      setSending(false);
-    }
-  };
-  const sent = line.sent && Date.parse(line.sent) > Date.parse(line.updatedAt ?? "1970-01-01") ? line.sent : null;
-  return (
-    <ListRow
-      data-companion-line={line.id}
-      className={cn(!alone && "ps-9", overlap && "rounded-[var(--rb-radius-menu)] bg-muted/40")}
-    >
-      <div className="wrap-anywhere">
-        <RubatoStatusTag>{`${companion.title} only`}</RubatoStatusTag>{" "}
-        <InlineText text={line.text} />
-      </div>
-      <span className="flex flex-wrap gap-0.5" data-row-hover-action={overlap || mode !== "idle" ? undefined : ""}>
-        <Button size="xs" variant={overlap ? "default" : "ghost"} disabled={busy || sending || shared} onClick={() => setMode(mode === "share" ? "idle" : "share")}>
-          <ArrowRightIcon className="size-3" />
-          Share with all agents
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={!companion.canAsk || sending}
-          title={companion.canAsk ? undefined : `${companion.title} is not in the app right now.`}
-          aria-expanded={mode === "ask"}
-          onClick={() => setMode(mode === "ask" ? "idle" : "ask")}
-        >
-          <PencilIcon className="size-3" />
-          {`Ask ${companion.title} to change`}
-        </Button>
-        {overlap ? (
-          <Button size="xs" variant="ghost" data-overlap-keep="" onClick={() => companion.onKeep(overlap)}>
-            Keep both
-          </Button>
-        ) : null}
-      </span>
-      <Muted className="wrap-anywhere">
-        <span className="block space-y-1.5">
-          <span className="block">
-            {`${companion.title} noticed`}
-            {line.refs ? <span translate="no">{` · ${line.refs}`}</span> : null}
-          </span>
-          {overlap ? (
-            <span
-              role="note"
-              className={cn(
-                "block rounded-md px-2.5 py-1.5 text-xs",
-                overlap.relation === "conflict" ? "bg-warning/10 text-warning-foreground" : "bg-muted text-foreground/80",
-              )}
-            >
-              <span className="font-medium">{RELATION_TEXT[overlap.relation]}</span>{" "}
-              {overlap.note ? <span translate="no">{overlap.note}</span> : null}
-            </span>
-          ) : null}
-          {sent ? (
-            <span className="block text-xs text-muted-foreground">
-              <span>{`Sent to ${companion.title}`}</span>
-              {" · "}
-              <span>{ago(sent)}</span>
-            </span>
-          ) : null}
-          {shared ? <span className="block text-xs text-success-foreground">Shared with all agents</span> : null}
-        </span>
-      </Muted>
-      {mode === "share" ? (
-        <div role="group" aria-label="Confirm sharing" className="mt-2 flex flex-wrap items-center gap-2 rounded-md border-[0.5px] border-border bg-muted/30 px-2.5 py-2 text-xs">
-          <span className="min-w-0 flex-1">
-            All agents will see these words. A link will replace them on this private page.
-          </span>
-          <Button size="xs" disabled={busy || sending} onClick={() => void share()}>
-            {sending ? <Spinner className="size-3" /> : <SendIcon className="size-3" />}
-            Share
-          </Button>
-          <Button size="xs" variant="ghost" disabled={sending} onClick={() => setMode("idle")}>
-            Cancel
-          </Button>
-        </div>
-      ) : null}
-      {mode === "ask" ? (
-        <form
-          className="mt-2 space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void ask();
-          }}
-        >
-          <Textarea
-            ref={editorRef}
-            aria-label={uiText(`What should ${companion.title} change?`)}
-            rows={2}
-            value={draft}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (!event.nativeEvent.isComposing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                void ask();
-              }
-              if (event.key === "Escape") setMode("idle");
-            }}
-            placeholder={uiText(`Tell ${companion.title} what is true instead, or to forget it. It goes to ${companion.title}'s conversation.`)}
-          />
-          <div className="flex items-center justify-end gap-2">
-            <Button type="button" size="xs" variant="ghost" disabled={sending} onClick={() => setMode("idle")}>
-              Cancel
-            </Button>
-            <Button type="submit" size="xs" disabled={sending || draft.trim() === ""}>
-              {sending ? <Spinner className="size-3" /> : <SendIcon className="size-3" />}
-              {`Send to ${companion.title}`}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-    </ListRow>
   );
 }
 
@@ -901,27 +663,13 @@ function RememberedItem({
           <InlineText className={cn("block", expanded ? "wrap-anywhere" : "truncate")} text={item.text} />
           {basis ? <span className="mt-0.5 block truncate text-xs text-muted-foreground tabular-nums">{basis}</span> : null}
         </span>
-        {applying ? <RubatoStatusTag tone="success">Always applied</RubatoStatusTag> : null}
-        {changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
+        {expanded && changed && ask?.state !== "working" ? <RubatoStatusTag tone="success">Just changed</RubatoStatusTag> : null}
       </button>
       {expanded ? <div className="mt-2 space-y-2 wrap-anywhere">
         {item.conclusion.filter((line) => line !== item.text && line !== rule?.description).map((line, index) => (
           <p key={index} translate="no" className="text-xs text-muted-foreground">{line}</p>
         ))}
-        <div>
-        {rule ? (
-          <Button size="xs" variant={applying ? "default" : "outline"} aria-pressed={applying}
-            aria-label={`${uiText("Always apply")}: ${item.text}`} data-rule-path={item.path}
-            disabled={savingRule !== null || (!applying && !rule.description)} onClick={() => onRule(!applying)}>
-            {savingRule === item.path ? <Spinner className="size-3" /> : applying ? <CheckIcon className="size-3" /> : null}
-            Always apply
-          </Button>
-        ) : null}
-      </div>
-      {rule && !rule.description ? <Muted>No instruction to include yet.</Muted> : null}
-      {rule?.description && rule.description !== item.text ? (
-        <Muted><span translate="no">{rule.description}</span></Muted>
-      ) : null}
+      {rule?.description && rule.description !== item.text ? <Muted><span translate="no">{rule.description}</span></Muted> : null}
       {rule?.state === "changed" ? (
         <div data-rule-state="changed" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
           <span>Changed since you chose it. Paused for review.</span>
@@ -929,7 +677,15 @@ function RememberedItem({
         </div>
       ) : null}
       {ruleError ? <p role="alert" className="text-xs text-destructive-foreground">Could not save. Check the current wording and try again.</p> : null}
-      <span className="flex flex-wrap -mb-1 -ms-1 gap-0.5" >
+      <span className="-mb-1 -ms-1 flex flex-wrap gap-0.5">
+        {rule && (applying || rule.description) ? (
+          <Button size="xs" variant="ghost" className="aria-pressed:bg-accent" aria-pressed={applying}
+            aria-label={`${uiText("Always apply")}: ${item.text}`} data-rule-path={item.path}
+            disabled={savingRule !== null} onClick={() => onRule(!applying)}>
+            {savingRule === item.path ? <Spinner className="size-3" /> : applying ? <CheckIcon className="size-3" /> : null}
+            Always apply
+          </Button>
+        ) : null}
         <Button size="xs" variant="ghost" aria-expanded={why} onClick={() => setWhy(!why)}>
           <MessageCircleQuestionIcon className="size-3" />
           Why?

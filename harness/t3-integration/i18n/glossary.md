@@ -37,8 +37,10 @@ Product names: T3 Code, T3 Connect, Rubato, GitHub, ChatGPT, Codex, Cursor, WSL,
 | context window | 컨텍스트 윈도우 |
 | memory | 메모리 |
 | dream | 꿈 |
+| Memory (Dream) | 메모리 (꿈) — never use `자동 정리` or `Automatic upkeep` |
 | skill / lead | 스킬 / 리드 |
 | settle | 완료 |
+| Auto-settle | 자동 보관 (never `자동 정리`) |
 | archive | 아카이브 |
 | queue | 큐 |
 | snooze / wake | 다시 알림 / 깨우기 |

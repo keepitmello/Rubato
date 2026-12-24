@@ -8,7 +8,6 @@ import { useDreamCenter, useDreamStatus } from "./RubatoDreamControls";
 import { subscribeUiLanguage, uiLanguage, uiText } from "../../rubatoI18n";
 import {
   rubatoMemory,
-  type MemoryInsights,
   type MemorySearchConfig,
   type MemorySearchHit,
   type MemoryStoreSummary,
@@ -16,23 +15,22 @@ import {
   USER_STORE,
 } from "../../state/rubatoMemory";
 import { useWorkMemoryLinks } from "../../state/rubatoWorkMemory";
-import { changeRequestText, rubatoSegnoMemory, useCompanionSender, type SegnoMemoryView } from "../../state/rubatoSegnoMemory";
+import { rubatoSegnoMemory, type SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { useReadyEnvironmentId } from "./RubatoMemorySettings";
 import { DreamView, ProposalsView } from "./RubatoMemoryDream";
 import {
-  dreamGlance, insightLanguage, isMemoryTopic, memoryAddress, memorySearch, memorySearchFor,
-  recordName, placeCompanionLines, projectStores, type MemoryView,
+  dreamGlance, isMemoryTopic, memoryAddress, memorySearch, memorySearchFor,
+  recordName, projectStores, type MemoryView,
 } from "./RubatoMemoryPage.logic";
 import {
   ago, BackLink, InlineText, ListRow, Loading, MemoryList, MemorySection, Muted, namedInInterface,
-  Quiet, reportError, RowTitle, useDismissed,
+  Quiet, RowTitle,
 } from "./RubatoMemoryParts";
 import { ProjectsView, type ProjectTarget } from "./RubatoMemoryProjects";
 import { SegnoView, type SegnoTarget } from "./RubatoMemorySegno";
 import { useSkillProposalSummary } from "./RubatoSkillProposals";
-import { overlapKey, PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
+import { PersonalitySection, UserMemoryPanel } from "./RubatoUserMemory";
 
 type EnvironmentId = ReturnType<typeof useReadyEnvironmentId>;
 
@@ -46,17 +44,12 @@ export interface MemoryPageData extends ReturnType<typeof useDreamStatus>, Retur
   readonly memoryRoot: string | null;
   readonly user: UserMemoryView | null;
   readonly setUser: (next: UserMemoryView) => void;
-  readonly userFailed: boolean;
   readonly reloadUser: () => Promise<void>;
   readonly companions: Awaited<ReturnType<typeof rubatoSegnoMemory.companions>>["companions"] | null;
   readonly companionsFailed: boolean;
   readonly reloadCompanions: () => Promise<void>;
-  readonly segno: SegnoMemoryView | null;
-  readonly segnoError: string | null;
-  readonly insights: MemoryInsights | null;
   readonly searchConfig: MemorySearchConfig | null;
   readonly reloadStores: () => Promise<void>;
-  readonly reloadSegno: () => Promise<void>;
   readonly reloadSearchConfig: () => Promise<void>;
   readonly setStores: (next: MemoryStoreSummary[] | null) => void;
   readonly setSearchConfig: (next: MemorySearchConfig | null) => void;
@@ -70,17 +63,15 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   const { reloadStatus } = dreamStatus;
   const dream = useDreamCenter(environmentId);
   const [user, setUser] = useState<UserMemoryView | null>(null);
-  const [userFailed, setUserFailed] = useState(false);
   const userRequest = useRef(0);
   const reloadUser = useCallback(async () => {
     if (environmentId === null) return;
     const request = ++userRequest.current;
-    setUserFailed(false);
     try {
       const next = await rubatoMemory.userView(environmentId);
       if (request === userRequest.current) setUser(next);
     } catch {
-      if (request === userRequest.current) setUserFailed(true);
+      // The list can omit its count; the detail handles a failed read and retry.
     }
   }, [environmentId]);
   const [companions, setCompanions] = useState<MemoryPageData["companions"]>(null);
@@ -96,9 +87,7 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   }, [environmentId]);
   const [records, setRecords] = useState(new Map<string, SegnoMemoryView>());
   const [failedRecords, setFailedRecords] = useState(new Set<string>());
-  const [insights, setInsights] = useState<MemoryInsights | null>(null);
   const [searchConfig, setSearchConfig] = useState<MemorySearchConfig | null>(null);
-  const language = insightLanguage(uiLanguage());
 
   const reloadStores = useCallback(async () => {
     if (environmentId === null) return;
@@ -125,14 +114,6 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   useEffect(() => {
     for (const entry of companions ?? []) if (entry.id !== "segno") void reloadRecord(entry.id);
   }, [companions, reloadRecord]);
-  const reloadInsights = useCallback(async () => {
-    if (environmentId === null) return;
-    try {
-      setInsights(await rubatoMemory.insights(environmentId, language));
-    } catch {
-      // The page reads fine without them: counts and titles stand in.
-    }
-  }, [environmentId, language]);
   const reloadSearchConfig = useCallback(async () => {
     if (environmentId === null) return;
     try {
@@ -147,19 +128,9 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
     void reloadStores();
     void reloadSegno();
     void reloadCompanions();
-    void reloadInsights();
     void reloadSearchConfig();
     void reloadUser();
-  }, [environmentId, reloadStores, reloadSegno, reloadInsights, reloadSearchConfig, reloadCompanions, reloadUser]);
-
-  // A model call writes the overlaps and the week's lines in the background; look again until it is done.
-  const insightsWorking =
-    insights !== null && (insights.projects.status === "working" || Object.values(insights.overlaps).some((entry) => entry.status === "working"));
-  useEffect(() => {
-    if (!insightsWorking) return;
-    const timer = window.setTimeout(() => void reloadInsights(), 4_000);
-    return () => window.clearTimeout(timer);
-  }, [insightsWorking, insights, reloadInsights]);
+  }, [environmentId, reloadStores, reloadSegno, reloadSearchConfig, reloadCompanions, reloadUser]);
 
   // A dream runs for minutes; while one is going, look again every 15 seconds.
   const dreaming = stores?.some((store) => store.running !== null) ?? false;
@@ -173,10 +144,10 @@ function useMemoryPageData(environmentId: EnvironmentId): MemoryPageData {
   }, [dreaming, reloadStores, reloadStatus]);
 
   return {
-    companions, companionsFailed, reloadCompanions, reloadUser, userFailed,
+    companions, companionsFailed, reloadCompanions, reloadUser,
     ...dreamStatus, ...dream, stores, storesError, memoryRoot, records, failedRecords, reloadRecord,
-    user, setUser, segno: records.get("segno") ?? null, segnoError: failedRecords.has("segno") ? "Failed" : null,
-    insights, searchConfig, reloadStores, reloadSegno, reloadSearchConfig, setStores, setSearchConfig,
+    user, setUser,
+    searchConfig, reloadStores, reloadSearchConfig, setStores, setSearchConfig,
   };
 }
 
@@ -198,7 +169,6 @@ function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
   const [query, setQuery] = useState("");
   const data = useMemoryPageData(environmentId);
   const { companions } = useRubatoCompanion();
-  const { dismissed, dismiss } = useDismissed();
   const proposals = useSkillProposalSummary(environmentId);
   const scroll = useRef<HTMLDivElement>(null);
   const toTop = useCallback(() => { if (scroll.current) scroll.current.scrollTop = 0; }, []);
@@ -224,6 +194,7 @@ function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
   const searching = Boolean(query.trim());
   const detail = Boolean(address.view || address.store || address.companion || address.record);
   const roster = data.companions ?? companions;
+  const hasNoteBackLink = view === "segno" && segno?.path && data.records.has(selectedId);
   return (
     <div data-rubato-memory-page="" className="@container/memory flex min-h-0 min-w-0 flex-1 text-[13px]">
       <div className="flex min-w-0 flex-1 flex-col @min-[710px]/memory:flex-row">
@@ -261,13 +232,14 @@ function MemoryPage({ environmentId }: { environmentId: EnvironmentId }) {
       </nav>
       <div ref={scroll} className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto @min-[710px]/memory:block",!detail && !searching && "hidden")}>
         <div className="mx-auto w-full max-w-[760px] space-y-5 px-1 py-4 @min-[710px]/memory:px-5 @min-[710px]/memory:py-6">
-          {detail && !searching && <div className="@min-[710px]/memory:hidden"><BackLink label="Back to memory" onClick={() => go("home")} /></div>}
+          {detail && !searching && !hasNoteBackLink && <div className="@min-[710px]/memory:hidden"><BackLink label="Back to memory" onClick={() => go("home")} /></div>}
           {searching ? <MemorySearchResults data={data} query={query} onGo={go} />
             : view === "projects" ? <ProjectsView data={data} target={project ?? (projects[0] ? { store: projects[0].store } : null)} onTarget={(next) => go("projects", { project: next })} />
             : view === "segno" ? <SegnoView key={selectedId} data={data} target={segno} onTarget={(next) => go("segno", { segno: next })} />
             : view === "dream" ? <DreamView data={data} onOpenStore={openStore} onTop={toTop} onCompanion={(id) => openCompanion(id, true)} />
             : view === "proposals" ? <ProposalsView data={data} summary={proposals} />
-            : <MeView data={data} highlight={address.file ?? null} dismissed={dismissed} onDismiss={dismiss} />}
+            : <UserMemoryPanel environmentId={environmentId} highlight={address.file ?? null} onLoaded={data.setUser}
+                footer={<PersonalitySection environmentId={environmentId} />} />}
         </div>
       </div>
       </div>
@@ -372,67 +344,12 @@ function MemorySearchResults({ data, query, onGo }: { data: MemoryPageData; quer
                 <InlineText text={hit.text} />
               </RowTitle>
               <Muted className="truncate">
-                {isMemoryTopic(hit.path) ? "Topics" : <span translate="no">{recordName(hit.path).label}</span>}
+                {isMemoryTopic(hit.path) ? "Memory notes" : <span translate="no">{recordName(hit.path).label}</span>}
               </Muted>
             </ListRow>
           ))}
         </MemoryList>
       ) : null}
     </MemorySection>
-  );
-}
-
-// --- Me: a detail about the person (DESIGN.md 2.6), its settings at the bottom.
-
-function MeView({
-  data,
-  highlight,
-  dismissed,
-  onDismiss,
-}: {
-  data: MemoryPageData;
-  highlight: string | null;
-  dismissed: ReadonlySet<string>;
-  onDismiss: (id: string) => void;
-}) {
-  const { segno } = data;
-  const sender = useCompanionSender(data.environmentId, segno?.id ?? "segno");
-  const overlapState = segno ? (data.insights?.overlaps[segno.id] ?? null) : null;
-  const overlaps = overlapState?.value?.pairs ?? [];
-  const sharedPaths = new Set((data.user?.topics ?? []).flatMap((topic) => topic.items.map((item) => item.path)));
-  const lines = (segno?.about ?? []).filter((line) => line.kind === "user");
-  const placed = placeCompanionLines(lines, overlaps, sharedPaths);
-  return (
-    <UserMemoryPanel
-      environmentId={data.environmentId}
-      highlight={highlight}
-      onLoaded={data.setUser}
-      companion={
-        segno
-          ? {
-              id: segno.id,
-              title: segno.title,
-              placed,
-              overlapStatus: overlapState?.status ?? null,
-              canAsk: sender.ready,
-              kept: dismissed,
-              onKeep: (overlap) => onDismiss(overlapKey(overlap)),
-              reload: data.reloadSegno,
-              onAsk: async (line, request) => {
-                try {
-                  await sender.send(changeRequestText(line.text, request), line.id);
-                  toastManager.add({ type: "success", title: `Sent to ${segno.title}`, description: uiText(`${segno.title} changes its own notes when it reads it.`) });
-                  await data.reloadSegno();
-                  return true;
-                } catch (error) {
-                  reportError(`Could not send to ${segno.title}`, error);
-                  return false;
-                }
-              },
-            }
-          : null
-      }
-      footer={<PersonalitySection environmentId={data.environmentId} />}
-    />
   );
 }

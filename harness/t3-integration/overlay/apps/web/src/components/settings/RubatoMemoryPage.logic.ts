@@ -9,7 +9,7 @@ import type {
   ProjectChanges,
   UserMemoryView,
 } from "../../state/rubatoMemory";
-import type { SegnoAboutLine, SegnoMemoryView } from "../../state/rubatoSegnoMemory";
+import type { SegnoMemoryView } from "../../state/rubatoSegnoMemory";
 
 export type MemoryView = "home" | "me" | "projects" | "segno" | "dream" | "proposals";
 export const MEMORY_VIEWS: readonly MemoryView[] = ["home", "me", "projects", "segno", "dream", "proposals"];
@@ -260,37 +260,11 @@ export function projectLine(insights: Pick<MemoryInsights, "projects"> | null, s
   return lines[store] ?? null;
 }
 
-export interface PlacedLines {
-  /** Companion lines that sit right after a shared line, by the shared record's path. */
-  readonly besideShared: ReadonlyMap<string, ReadonlyArray<{ readonly line: SegnoAboutLine; readonly overlap: MemoryOverlap }>>;
-  /** Companion lines with no shared counterpart. */
-  readonly alone: readonly SegnoAboutLine[];
-}
-
-/** Where each of a companion's lines about the person shows on the Me view. */
-export function placeCompanionLines(lines: readonly SegnoAboutLine[], overlaps: readonly MemoryOverlap[], sharedPaths: ReadonlySet<string>): PlacedLines {
-  const besideShared = new Map<string, Array<{ line: SegnoAboutLine; overlap: MemoryOverlap }>>();
-  const placed = new Set<string>();
-  for (const overlap of overlaps) {
-    const line = lines.find((entry) => entry.id === overlap.line);
-    if (!line || !sharedPaths.has(overlap.shared) || placed.has(line.id)) continue;
-    placed.add(line.id);
-    besideShared.set(overlap.shared, [...(besideShared.get(overlap.shared) ?? []), { line, overlap }]);
-  }
-  return { besideShared, alone: lines.filter((line) => !placed.has(line.id)) };
-}
-
-export type QuestionFilter = "all" | "decision" | "reference" | "recent";
-const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** A store's files as questions: filtered by kind or by recent change and by the search words, newest change first. */
-export function filterQuestions(files: readonly MemoryFileEntry[], filter: QuestionFilter, query: string, now = Date.now()): MemoryFileEntry[] {
+/** Search note titles, descriptions and paths together, newest change first. */
+export function filterQuestions(files: readonly MemoryFileEntry[], query: string): MemoryFileEntry[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return files
     .filter((file) => {
-      if (filter === "decision" && file.kind !== "decision") return false;
-      if (filter === "reference" && file.kind !== "reference") return false;
-      if (filter === "recent" && !(file.changedAt && now - Date.parse(file.changedAt) < RECENT_MS)) return false;
       const haystack = `${file.path} ${file.title ?? ""} ${file.description ?? ""}`.toLowerCase();
       return words.every((word) => haystack.includes(word));
     })

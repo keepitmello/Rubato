@@ -65,7 +65,7 @@ export function ProposalsView({ data, summary }: { data: MemoryPageData; summary
 }
 
 const targetKey = (target: DreamTarget) => `${target.kind}:${target.companionId ?? ""}`;
-const targetLabel = (target: DreamTarget) => target.kind === "user" ? uiText("Shared memory")
+const targetLabel = (target: DreamTarget) => target.kind === "user" ? uiText("Me")
   : `${uiText(target.title)} · ${uiText(target.kind === "docs" ? "Documents" : "Memory")}`;
 const runTarget = (env: MemoryPageData["environmentId"], { kind, companionId }: DreamTarget) =>
   rubatoMemory.dreamNow(env, { kind, ...(companionId ? { companionId } : {}) });
@@ -137,10 +137,10 @@ export function DreamView({ data, onOpenStore, onTop, onCompanion }: ViewProps) 
     ...targetRuns.map((item) => item.lastAt),
   ].filter((stamp): stamp is string => Boolean(stamp && Number.isFinite(Date.parse(stamp))))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-  const projectCount = projectStores(projectRuns, companions.map((entry) => entry.home)).length;
+  const projectCount = projectStores(projectRuns, [...companions.map((entry) => entry.home), ...[...data.records.values()].map((entry) => entry.home)]).length;
   const covered = [
     projectCount ? `${uiText("Projects")} ${projectCount}` : null,
-    targetRuns.some((item) => item.kind === "user") ? uiText("Shared memory") : null,
+    targetRuns.some((item) => item.kind === "user") ? uiText("Me") : null,
     ...profiles.filter((profile) => targetRuns.some((item) => item.kind === "companion" && item.companionId === profile.companionId)).map((item) => item.title),
     targetRuns.some((item) => item.kind === "docs") ? uiText("Documents") : null,
   ].filter(Boolean).join(" · ");
@@ -179,7 +179,6 @@ export function DreamView({ data, onOpenStore, onTop, onCompanion }: ViewProps) 
 
   if (history) return <RunHistory data={data} stores={stores} targets={targets} onOpenStore={onOpenStore} onTop={onTop}
     onClose={() => { setHistory(false); onTop(); }} />;
-  const route = data.searchConfig?.effectiveRoute;
   return (
     <>
       <MemoryHeader title="Memory (Dream)" subtitle="Organizes new conversations daily to keep memory up to date."
@@ -221,14 +220,13 @@ export function DreamView({ data, onOpenStore, onTop, onCompanion }: ViewProps) 
             <Muted className="truncate"><Dots parts={[
               { keep: name + (model?.thinking ? ` (${uiText(model.thinking[0]!.toUpperCase() + model.thinking.slice(1))})` : "") },
               docs ? "Document cleanup" : null, docs ? DOCS_CADENCE_LABELS[docs.cadence] : null,
-              docs?.roots.length ? `${docs.roots.length} folders` : null,
+              docs?.roots.length === 1 ? "1 folder" : docs?.roots.length ? `${docs.roots.length} folders` : null,
             ]} /></Muted>
           </MemoryRow>;
         })}
       </MemoryCard>}
       <div className="[&_button>span:first-of-type]:shrink" >
-        <FoldedSettingsSection id="rubato-upkeep-advanced" title="Advanced · Proposal models & memory search"
-          summary={route ? uiText(route === "none" ? "Offline" : SEARCH_ROUTE_LABEL[route]) : null}>
+        <FoldedSettingsSection id="rubato-upkeep-advanced" title="Advanced settings">
           {data.status ? (
             <>
                 {data.status.skillTriageModels ? (

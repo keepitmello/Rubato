@@ -14,7 +14,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
-import { filterQuestions, questionTitle, type QuestionFilter } from "./RubatoMemoryPage.logic";
+import { filterQuestions, questionTitle } from "./RubatoMemoryPage.logic";
 import type { MemoryPageData } from "./RubatoMemoryPage";
 import {
   ActivityList,
@@ -27,10 +27,9 @@ import {
   Dots,
   ListRow,
   Loading,
-  MemoryCard, MemoryHeader,
+  MemoryFold, MemoryHeader,
   MemoryList,
   MemoryRow,
-  MemorySection,
   Muted,
   Quiet,
   reportError,
@@ -38,17 +37,10 @@ import {
 } from "./RubatoMemoryParts";
 import { lastResult } from "./RubatoDreamControls";
 import { RunView, DiffView, FileViewer, tildePath, useAskInChat } from "./RubatoMemorySettings";
-import { RubatoFilterBar } from "./RubatoSettingsPatterns";
+import { Input } from "../ui/input";
+import { uiText } from "../../rubatoI18n";
 
 export type ProjectTarget = { readonly store: string; readonly file?: string };
-
-// Kinds are plain words in the secondary text, not coloured tags.
-const KIND_TAG: Record<"decision" | "reference" | "skill" | "other", { readonly label: string }> = {
-  decision: { label: "Decision" },
-  reference: { label: "Fact" },
-  skill: { label: "Skill" },
-  other: { label: "Note" },
-};
 
 const WRITER_LABEL = { dream: "Automatic", session: "Session", you: "You" } as const;
 
@@ -89,7 +81,6 @@ function StoreDetail({
   const environmentId = data.environmentId;
   const [files, setFiles] = useState<MemoryFileEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<QuestionFilter>("all");
   const [query, setQuery] = useState("");
   const [signal, setSignal] = useState(0);
   const ask = useAskInChat(environmentId, store, home);
@@ -109,14 +100,7 @@ function StoreDetail({
     };
   }, [environmentId, store.store, signal]);
 
-  const shown = useMemo(() => (files ? filterQuestions(files, filter, query) : []), [files, filter, query]);
-  const counts = useMemo(
-    () => ({
-      decision: files?.filter((entry) => entry.kind === "decision").length ?? 0,
-      reference: files?.filter((entry) => entry.kind === "reference").length ?? 0,
-    }),
-    [files],
-  );
+  const shown = useMemo(() => (files ? filterQuestions(files, query) : []), [files, query]);
   const openEntry = files?.find((entry) => entry.path === file);
   const [run, setRun] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -204,21 +188,8 @@ function StoreDetail({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4">
           <Button size="xs" variant="ghost" onClick={() => void ask()}><MessageSquareIcon className="size-3" />Ask in chat</Button>
-          <RubatoFilterBar<QuestionFilter>
-            className="max-w-full flex-wrap [&>div:last-child]:min-w-44 [&_[data-slot=toggle-group]]:flex-wrap"
-            ariaLabel="Filter notes"
-            options={[
-              { value: "all", label: `All ${files?.length ?? ""}`.trim() },
-              { value: "decision", label: `Decisions ${counts.decision}` },
-              { value: "reference", label: `Facts ${counts.reference}` },
-              { value: "recent", label: "Changed this week" },
-            ]}
-            value={filter}
-            onValueChange={setFilter}
-            search={query}
-            onSearchChange={setQuery}
-            searchPlaceholder="Find in this project"
-          />
+          <Input size="compact" type="search" aria-label={uiText("Find in this project")} placeholder={uiText("Find in this project")}
+            className="min-w-36 flex-1 sm:max-w-64" data-project-search="" value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
 
         {error ? <Quiet error>{error}</Quiet> : null}
@@ -227,29 +198,18 @@ function StoreDetail({
           <div className="min-w-0">
               {shown.length === 0 ? <Quiet>No matching notes.</Quiet> : null}
               <MemoryList label={shown.length === 1 ? "1 note" : `${shown.length} notes`}>
-                {shown.map((entry) => {
-                  const kind = KIND_TAG[entry.kind ?? "other"];
-                  return (
-                    <ListRow
-                      key={entry.path}
-                      data-file={entry.path}
-                      onClick={() => onTarget({ store: store.store, file: entry.path })}
-                    >
-                      <RowTitle clamp={2}>
-                        <span translate="no">{questionTitle(entry)}</span>
-                      </RowTitle>
-                      <Muted className="truncate">
-                        <Dots parts={[kind.label, entry.changedAt ? ago(entry.changedAt) : null, entry.writer ? WRITER_LABEL[entry.writer] : null]} />
-                      </Muted>
-                    </ListRow>
-                  );
-                })}
+                {shown.map((entry) => (
+                  <ListRow key={entry.path} data-file={entry.path} onClick={() => onTarget({ store: store.store, file: entry.path })}
+                    trailing={entry.changedAt ? ago(entry.changedAt) : null}>
+                    <RowTitle clamp={2}><span translate="no">{questionTitle(entry)}</span></RowTitle>
+                  </ListRow>
+                ))}
               </MemoryList>
             </div>
         ) : null}
       </div>
 
-      {!store.shared && <MemoryCard title="This memory">
+      {!store.shared && <MemoryFold title="More options">
         <MemoryRow
           actions={
             <Button size="xs" variant="ghost" className="text-destructive-foreground" aria-label={`Delete the memory of ${store.store}`} disabled={store.running !== null} onClick={() => void removeStore()}>
@@ -261,7 +221,7 @@ function StoreDetail({
           <span>Delete this memory</span>
           <Muted>A backup copy is saved before deleting.</Muted>
         </MemoryRow>
-      </MemoryCard>}
+      </MemoryFold>}
     </>
   );
 }
@@ -282,7 +242,6 @@ function QuestionDetail({
   onChanged: () => void;
   onDeleted: () => void;
 }) {
-  const kind = KIND_TAG[entry.kind ?? "other"];
   const [editing, setEditing] = useState(false);
   const [editable, setEditable] = useState<boolean | null>(null);
   const remove = async () => {
@@ -301,15 +260,7 @@ function QuestionDetail({
       <DetailHero
         size="pane"
         title={<span translate="no">{questionTitle(entry)}</span>}
-        line={
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            <span>{kind.label}</span>
-            <span aria-hidden>·</span>
-            <span translate="no" className="truncate font-mono text-[11px]">
-              {entry.path}
-            </span>
-          </span>
-        }
+        line={entry.changedAt ? ago(entry.changedAt) : null}
         note={entry.description && entry.title ? <span translate="no">{entry.description}</span> : undefined}
         actions={
           <DetailActions

@@ -34,7 +34,7 @@ const fixture = vi.hoisted(() => {
     action: {}, decision: {}, targetScope: "user", skillName: "preview", createdAt: at, evidence: [],
     behaviorChange: "", preservedGuarantees: "", draftContent: "", conflict: false, targetPath: null, diffLines: [] };
   const save = vi.fn(async (_environment, { models: next }) => { if (next) models.splice(0, models.length, ...next); });
-  return { at, models, companions, topics, proposal, save, run: vi.fn(), saveCompanion: vi.fn(async () => ({})) };
+  return { at, models, companions, topics, proposal, save, editNote: vi.fn(), run: vi.fn(), saveCompanion: vi.fn(async () => ({})) };
 });
 vi.mock("../../state/rubatoWorkMemory", () => ({ useWorkMemoryLinks: () => [] }));
 vi.mock("../../state/rubatoCompanion", async (original) => ({ ...await original<Record<string, unknown>>(),
@@ -45,8 +45,13 @@ vi.mock("../../state/rubatoSegnoMemory", async (original) => ({ ...await origina
   useCompanionSender: () => ({ ready: true, threadId: "test" }),
   rubatoSegnoMemory: {
     companions: async () => ({ companions: fixture.companions }),
+    file: async () => ({ content: "시안을 먼저 확인해요.", updatedAt: fixture.at }),
+    history: async () => ({ commits: [] }),
     memory: async (_: unknown, id: string) => ({ ...fixture.companions.find((entry) => entry.id === id),
-      about: [{ id: "private", kind: "user", text: "시안을 먼저 봅니다." }], records: [], weekly: [], entities: [],
+      about: [{ id: "us", kind: "us", text: "매주 월요일에 이번 주 일정을 같이 확인해요." }],
+      records: [{ date: "2026-12-20", daily: "memory/2026-12-20.md", diary: "diary/2026-12-20.md", headline: "연말 회의 정리" }],
+      weekly: [{ week: "2026-51", headline: "지난주 요약", path: "memory/weekly/51.md" }],
+      entities: [{ name: "기획팀", path: "memory/entities/team.md", summary: "일정 조율" }],
       questions: { items: id === "roo" ? [] : [{ id: "q1", text: "회의 자료를 언제까지 정리할까요?" }, { id: "q2", text: "다음 주에도 같은 일정으로 진행할까요?" }] },
       status: { sections: [{ title: "Open items", items: [{ id: "task", text: "**자료 정리** 회의 일정을 확인하고 있어요." }] },
         { title: "지금", items: [{ id: "now", text: "지난 회의 자료를 모두 반영했어요." }] }] },
@@ -62,7 +67,11 @@ vi.mock("../../state/rubatoMemory", async (original) => ({ ...await original<Rec
   })) }),
   files: async () => ({ files: ["프로젝트별 메모리 관리 방식", "기본 모델과 추론 수준", "테마별 화면 확인 절차", "테스트 환경 구성", "문서 작성 기준", "작업 기록 관리"].map((title, i) => ({ title, path: `${i}.md`, kind: i < 2 ? "decision" : "reference", changedAt: fixture.at })) }),
   userView: async () => ({ topics: fixture.topics, asks: [], count: 6, dream: { waiting: 0, running: false }, updatedAt: fixture.at }),
-  mePages: async () => ({ companions: fixture.companions.map((entry) => ({ ...entry, pages: [{ path: "memory/areas/work.md", title: "프로젝트 기록", text: "내용", revision: "a" }] })) }),
+  meEdit: fixture.editNote,
+  mePages: async () => ({ companions: fixture.companions.map((entry) => ({ ...entry, pages: [
+    { path: "memory/user.md", title: "작업할 때 선호하는 방식", text: "시안을 먼저 확인해요.", revision: "u" },
+    { path: "memory/areas/work.md", title: "프로젝트 기록", text: "내용", revision: "a" },
+  ] })) }),
   insights: async () => ({ projects: {}, overlaps: { segno: { value: { pairs: [{ line: "private", shared: "1/0.md", relation: "same" }] } } } }),
   self: async () => ({ soul: "" }), searchConfig: async () => ({ effectiveRoute: "gateway", route: "gateway" }),
   dreamCenter: async () => ({ selfImprovementEnabled: true, targets: [
@@ -101,7 +110,8 @@ it("renders Korean memory and the same editable settings at desktop and phone wi
     applyThemePalette(theme, appearance);
     await page.viewport(width, width < 500 ? 815 : 728);
     for (const [view, query, label] of [
-      ["rail", "", "메모리 (꿈)"], ["me", "view=me", "답변 방식"], ["segno", "view=segno", "답변을 기다리는 질문"],
+      ["rail", "", "메모리 (꿈)"], ["me", "view=me", "답변 방식"], ["segno", "view=segno", "확인이 필요한 것"],
+      ["note", "view=segno&companion=segno&record=memory%2Fuser.md", "편집하기"],
       ["editor", "view=segno&companion=segno&settings=dream", "문서 정리"], ["project", "view=projects&store=rubato", "매일 꿈"],
       ["proposals", "view=proposals", "제안 받기"], ["dream", "view=dream", "기본 꿈 모델"],
       ["companion", "", "문서 정리"], ["models", "", "기본 꿈 모델"],
@@ -111,12 +121,29 @@ it("renders Korean memory and the same editable settings at desktop and phone wi
       await using screen = await render(<Surface view={view} />, { router: route });
       await expect.element(screen.getByText(label, { exact: true }).first()).toBeVisible();
       await expect.poll(() => screen.container.innerText.includes("hidden-home")).toBe(false);
+      if (view === "note") {
+        const title = screen.container.querySelector("header h2")!.getBoundingClientRect();
+        const back = screen.container.querySelector("nav + div button")!.getBoundingClientRect();
+        expect(title.top).toBeGreaterThanOrEqual(back.bottom);
+        expect(screen.container.innerText).not.toContain("메모리 목록으로");
+      }
       if (view === "project") {
         await expect.element(screen.getByText("프로젝트별 메모리 관리 방식")).toBeVisible();
-        const bar = screen.container.querySelector("[data-rubato-filter-bar]")!;
-        const toggle = bar.firstElementChild!.getBoundingClientRect();
-        const input = bar.querySelector("input")!.getBoundingClientRect();
-        expect(input.left >= toggle.right || input.top >= toggle.bottom).toBe(true);
+        expect(screen.container.querySelector("[data-rubato-filter-bar]")).toBeNull();
+        expect(screen.container.innerText).not.toMatch(/메모리 항목 삭제하기|이번 주 변경|판단|사실/);
+      }
+      if (view === "me") {
+        expect(screen.container.innerText).not.toMatch(/항상 적용|겹침|공유|Original English/);
+        expect(screen.container.innerText).toContain("루바토가 기억하는 내용 6개");
+      }
+      if (view === "segno") {
+        await expect.element(screen.getByText("작업할 때 선호하는 방식")).toBeVisible();
+        expect(screen.container.innerText).toContain("기억하고 있는 것");
+        expect(screen.container.innerText).not.toMatch(/진행 중인 일|현재 상태|주제별 기억|지난주 요약|연말 회의 정리|기획팀/);
+      }
+      if (view === "dream") {
+        expect(screen.container.innerText).toContain("프로젝트 5 · 나");
+        expect(screen.container.innerText).not.toMatch(/스킬 후보 선별|스킬 초안 작성|메모리 검색/);
       }
       if (capture) {
         await document.fonts.ready;
@@ -126,6 +153,37 @@ it("renders Korean memory and the same editable settings at desktop and phone wi
       const overflow = [...screen.container.querySelectorAll<HTMLElement>("nav, nav + div, [data-rubato-memory-page], [data-default-dream-models], [data-rubato-companion-dream-models]")]
         .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map((el) => el.outerHTML.slice(0, 100));
       expect(overflow, route).toEqual([]);
+      if (width === 390) {
+        if (view === "note") {
+          await screen.getByText("편집하기", { exact: true }).click();
+          await screen.getByRole("textbox", { name: "작업할 때 선호하는 방식" }).fill("화면부터 확인해요.");
+          await screen.getByText("저장하기", { exact: true }).click();
+          expect(fixture.editNote).toHaveBeenCalledWith("local", { companionId: "segno", revision: "u", path: "memory/user.md", text: "화면부터 확인해요." });
+        }
+        if (view === "project") {
+          await screen.getByPlaceholder("이 프로젝트에서 찾기").fill("테마");
+          await expect.poll(() => screen.container.querySelectorAll("[data-file]").length).toBe(1);
+          await screen.getByText("추가 옵션").click();
+          await expect.element(screen.getByText("메모리 항목 삭제하기")).toBeVisible();
+        }
+        if (view === "segno") {
+          await screen.getByText("지난 기록").click();
+          for (const text of ["연말 회의 정리", "지난주 요약", "기획팀"]) await expect.element(screen.getByText(text)).toBeVisible();
+        }
+        if (view === "me") {
+          await screen.getByText("답변은 확인한 결과부터 짧게 시작해요.").click();
+          await expect.element(screen.getByText("항상 적용")).toBeVisible();
+        }
+        if (view === "dream") {
+          await screen.getByText("고급 설정", { exact: true }).click();
+          for (const text of ["스킬 후보 선별", "스킬 초안 작성", "메모리 검색"]) await expect.element(screen.getByText(text)).toBeVisible();
+          for (const field of ["skillTriageModels", "skillDraftModels"]) {
+            await screen.getByText("모델 선택하기", { exact: true }).first().click();
+            expect(fixture.save).toHaveBeenLastCalledWith("local", { [field]: fixture.models });
+          }
+          expect(screen.container.querySelector("[data-rubato-memory-page]")!.scrollWidth).toBeLessThanOrEqual(width);
+        }
+      }
       if (theme === "ocean" && appearance === "light") {
         if (view === "dream" || view === "models") {
           const first = screen.container.querySelector("[data-default-dream-models] li")!;

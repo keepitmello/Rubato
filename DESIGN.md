@@ -29,6 +29,7 @@ Apple uses a different layout for each kind of screen — Messages is a stream, 
 
 ### One subject at a time
 
+- Keep every capability, but hide the mechanics. People should never have to learn storage boundaries, retrieval modes, folder taxonomies or model stages to read a note or change how the app works.
 - Organize a workspace around things people already know by name, not a diagram of the internal pipeline. For many subjects, prefer a searchable list beside one selected detail (Notes, Mail) to stacked dashboards or overlapping tabs. At narrow widths, move between the same list and detail with a way back.
 - Put controls beside the thing they change. If Settings and a workspace both own a preference, share the live editor in both places; a link is not a substitute. Fold rare options into one quiet disclosure line.
 - Make browse rows easy to scan: one useful summary in the interface language, quiet metadata, and tags only for meaningful states. Reveal original text and actions on selection instead of repeating buttons or bilingual paragraphs on every row.
