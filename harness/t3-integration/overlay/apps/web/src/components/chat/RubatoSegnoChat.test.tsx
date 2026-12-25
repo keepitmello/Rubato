@@ -343,6 +343,24 @@ it("opens each room fresh at its end, so a room left scrolled up does not hold t
   expect(host.querySelector("button[aria-label='Scroll to end']")).toBeNull();
 });
 
+it("opens the single live line to steps and elapsed time, then replaces it with a reply", () => {
+  act(() => root.render(<RubatoSegnoChat entries={entries} working cwd={undefined} bottomInset={80} />));
+  const line = host.querySelector<HTMLButtonElement>("[data-rubato-segno-writing] > button")!;
+  expect(line.textContent).toBe("Thinking…");
+  expect(line.closest("[data-rubato-segno-bubble]")).toBeNull();
+  expect(host.querySelectorAll("[data-rubato-live-status]")).toHaveLength(1);
+  act(() => line.click());
+  expect(line.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelector("[data-rubato-segno-line]")).not.toBeNull();
+  expect(host.querySelector("[data-rubato-segno-elapsed]")?.textContent).toBeTruthy();
+  act(() => line.click());
+  expect(line.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector("[data-rubato-segno-lines]")).toBeNull();
+  render([...entries, entry("answer", "assistant", 6, "완료")]);
+  expect(host.querySelector("[data-rubato-live-status]")).toBeNull();
+  expect(host.textContent).toContain("완료");
+});
+
 it("keeps structured replies intact and only types out a short conversational pair", () => {
   vi.setSystemTime(new Date(2026, 10, 2, 9, 10));
   const code = "응, 봤어.\n\n이렇게 하면 돼.\n\n```\na\n\nb\n```";
@@ -499,12 +517,13 @@ it("keeps the stage intact behind a modal, without a second progress board over 
   }
 });
 
-it("never hides turn-start user bubbles behind the orbit work-mark CSS selector", async () => {
+it("keeps live status CSS separate from turn-start user bubbles", async () => {
   const { readFileSync } = await import("node:fs");
   const { resolve } = await import("node:path");
   const css = readFileSync(resolve(process.cwd(), "src/components/chat/RubatoSegnoChat.css"), "utf8");
   expect(css).not.toContain("[data-rubato-segno-mark]");
-  expect(css).toContain("[data-rubato-segno-work-mark]");
+  expect(css).toContain("[data-rubato-segno-writing] > button");
+  expect(css).not.toContain("[data-rubato-segno-work-mark]");
 });
 
 it("snaps instantly instead of gliding when bottomInset changes after open", () => {

@@ -1296,6 +1296,11 @@ overlays.push(...clientSettingsOverlays);
 for (const [relative, changes] of Object.entries(clientSettingsEdits)) {
   edits[relative] = [...(edits[relative] ?? []), ...changes];
 }
+import { liveStatusEdits, liveStatusOverlays } from './live-status-edits.mjs';
+overlays.push(...liveStatusOverlays);
+for (const [relative, changes] of Object.entries(liveStatusEdits)) {
+  edits[relative] = [...(edits[relative] ?? []), ...changes];
+}
 /** The full edit and overlay tables, for checks that apply part of them. */
 export { edits as integrationEdits, overlays as integrationOverlays };
 function transform(text, changes) {

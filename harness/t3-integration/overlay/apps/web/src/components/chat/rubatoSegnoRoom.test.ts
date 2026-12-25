@@ -16,6 +16,7 @@ import {
   segnoDrawStart,
   segnoIsWriting,
   segnoLive,
+  segnoLiveLabel,
   sameSegnoLive,
   segnoSpans,
   segnoTurnMarks,
@@ -111,6 +112,17 @@ describe("Segno's chat room", () => {
     expect(segnoIsWriting(asked, false)).toBe(false);
     expect(segnoIsWriting(answered, true)).toBe(true);
     expect(segnoIsWriting([], true)).toBe(false);
+  });
+
+  it("shows the latest running target, never the last completed target", () => {
+    const ko = (text: string) => (dictionary.exact as Record<string, string>)[text] ?? text;
+    const file = { kind: "file", act: "read", label: "정산_12월.csv", running: true, at: 1 };
+    const search = { kind: "search", act: "search", label: "threads.com", running: true, at: 2 };
+    expect(segnoLiveLabel(segnoLive({ work: null, steps: [file] }), ko)).toBeUndefined();
+    expect(segnoLiveLabel(segnoLive({ work: "file", steps: [file, { ...search, running: false }] }), ko)).toBe("정산_12월.csv 읽는 중");
+    expect(segnoLiveLabel(segnoLive({ work: "search", steps: [file, search] }), ko)).toBe("threads.com 찾는 중");
+    expect(segnoLiveLabel(segnoLive({ work: "search", steps: [search] }), (text) => text)).toBe("Searching threads.com");
+    expect(segnoLiveLabel(segnoLive({ work: "file" }), ko)).toBe("작업 중…");
   });
 
   it("opens the typing bubble to the turn's latest steps, a thinking line last while no tool runs", () => {

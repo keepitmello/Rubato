@@ -1,6 +1,6 @@
 // A companion's room, made after Messages (user 76b939e4): measures in roomLayout.ts, colors in
 // roomColors.ts, motion in RoomMotion.tsx. It is the companion's T3 thread; what the person sends
-// while the companion works steers into that work (user item 6b6a88c5), and the typing bubble
+// while the companion works steers into that work (user item 6b6a88c5), and the live line
 // stands while the person's turn runs (roomLive.ts). A change the companion proposes to itself
 // shows as a card to apply, a new companion's first conversation shows its progress as chips under
 // the header, and the face or name at the top opens its profile to change its picture or model.
@@ -122,7 +122,7 @@ import { useRoomLiveWork } from "./roomLive";
 import { useRoomMedia, type RoomMedia } from "./roomMedia";
 import { companionTyping, roomItems, roomLaunchAfter, separatorParts, turnStartedAt, typedSoFar, type RoomItem, type RoomMessageInput } from "./roomModel";
 import {
-  CompanionTypingBubble,
+  CompanionLiveStatus,
   hapticReceive,
   hapticSend,
   receivedEntering,
@@ -926,7 +926,7 @@ function RoomBody(props: {
       after === undefined ? cards : cards.filter((card) => card.updatedAt > after));
   }, [messages, calls, proposals, launches, cards, after]);
   // A reply that arrives while the room is open comes in one bubble after another, as if typed, with
-  // the typing bubble until its last bubble is in.
+  // the live line until its last bubble is in.
   const [clock, setClock] = useState(() => Date.now());
   const typed = useMemo(() => typedSoFar(allItems, clock), [allItems, clock]);
   const items = typed.shown;
@@ -1149,8 +1149,13 @@ function RoomBody(props: {
             ) : undefined}
             ListHeaderComponent={
               <View style={{ paddingBottom: composerHeight + 8 }}>
-                {writing ? <CompanionTypingBubble work={liveWork} startedAt={turnStart} bubbleColor={colors.received} dotColor={theme["--color-foreground-muted"]} penColor={theme["--color-foreground"]} moonColor={theme["--color-primary"]} /> : null}
-                <RoomSpanLine place={spans.tail} summary={spanSummaries[spans.tail.index]} onOpen={openSpan} />
+                {writing ? (
+                  <CompanionLiveStatus work={liveWork} startedAt={turnStart}>
+                    <RoomSpanLine place={spans.tail} summary={spanSummaries[spans.tail.index]} onOpen={openSpan} />
+                  </CompanionLiveStatus>
+                ) : (
+                  <RoomSpanLine place={spans.tail} summary={spanSummaries[spans.tail.index]} onOpen={openSpan} />
+                )}
               </View>
             }
             ListFooterComponent={

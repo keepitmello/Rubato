@@ -173,6 +173,18 @@ function entryItems(entry) {
   return [];
 }
 
+function attachToolResult(item, result) {
+  const tool = { ...item, output: result.output, done: result.at, ...(result.isError ? { isError: true } : {}) };
+  if (item.launch) Object.defineProperty(tool, 'launch', {
+    value: { ...item.launch, ...(result.isError ? {} : result.launch) },
+  });
+  if (item.commit) Object.defineProperty(tool, 'commit', {
+    value: { ...item.commit, sha: result.isError ? null : result.sha },
+  });
+  if (item.step) Object.defineProperty(tool, 'step', { value: item.step });
+  return tool;
+}
+
 /**
  * One session file, read as it grows. `items()` answers the items on the live branch, oldest first.
  */
@@ -188,7 +200,8 @@ export function createSessionReader(file) {
   let identity = '';
   let stamp = '';
   let liveStamp = '';
-  let liveRows = [];
+  let liveBranchLeafId;
+  let liveEntries = [];
   const liveFile = `${file}.live.json`;
   const LIVE_MAX_AGE_MS = 20 * 60_000;
   let cachedItems = null;
@@ -221,7 +234,10 @@ export function createSessionReader(file) {
             let entry;
             try { entry = JSON.parse(line); } catch { continue; }
             if (typeof entry?.id !== 'string') continue;
-            entries.set(entry.id, { parentId: entry.parentId ?? null, items: entryItems(entry) });
+            const assistantAt = entry?.type === 'message' && entry.message?.role === 'assistant'
+              ? (atOf(entry.message.timestamp) ?? atOf(entry.timestamp))
+              : undefined;
+            entries.set(entry.id, { parentId: entry.parentId ?? null, items: entryItems(entry), assistantAt });
             lastId = entry.id;
           }
         }
@@ -236,12 +252,19 @@ export function createSessionReader(file) {
     const nextLiveStamp = liveInfo ? `${liveInfo.size}:${liveInfo.mtimeMs}:${liveInfo.ctimeMs}` : '';
     if (nextLiveStamp !== liveStamp) {
       liveStamp = nextLiveStamp;
-      liveRows = [];
+      liveBranchLeafId = undefined;
+      liveEntries = [];
       if (liveInfo) {
         try {
           const parsed = JSON.parse(await readFile(liveFile, 'utf8'));
           if (Array.isArray(parsed?.entries) && (!parsed.updatedAt || Date.now() - Number(parsed.updatedAt) < LIVE_MAX_AGE_MS)) {
-            liveRows = parsed.entries.flatMap(entryItems);
+            if (Object.hasOwn(parsed, 'branchLeafId')) liveBranchLeafId = parsed.branchLeafId ?? null;
+            liveEntries = parsed.entries.map((entry) => ({
+              assistantAt: entry?.type === 'message' && entry.message?.role === 'assistant'
+                ? (atOf(entry.message.timestamp) ?? atOf(entry.timestamp))
+                : undefined,
+              items: entryItems(entry),
+            }));
           }
         } catch {}
       }
@@ -256,10 +279,13 @@ export function createSessionReader(file) {
     const seen = new Set();
     const results = new Map();
     const committedTools = new Set();
+    const committedAssistantAt = new Set();
     for (let id = lastId; id !== null && entries.has(id) && !seen.has(id); id = entries.get(id).parentId) {
       seen.add(id);
+      const entry = entries.get(id);
+      if (entry.assistantAt !== undefined) committedAssistantAt.add(entry.assistantAt);
       // Walk backwards so a result can only be joined to a call earlier on this branch.
-      const rows = entries.get(id).items;
+      const rows = entry.items;
       for (let i = rows.length - 1; i >= 0; i--) {
         const item = rows[i];
         if (item.kind === 'tool-result') {
@@ -270,42 +296,44 @@ export function createSessionReader(file) {
         const result = item.kind === 'tool' ? results.get(item.id) : undefined;
         if (!result) { branch.push(item); continue; }
         results.delete(item.id);
-        const tool = { ...item, output: result.output, done: result.at, ...(result.isError ? { isError: true } : {}) };
-        if (item.launch) Object.defineProperty(tool, 'launch', {
-          value: { ...item.launch, ...(result.isError ? {} : result.launch) },
-        });
-        if (item.commit) Object.defineProperty(tool, 'commit', {
-          value: { ...item.commit, sha: result.isError ? null : result.sha },
-        });
-        if (item.step) Object.defineProperty(tool, 'step', { value: item.step });
-        branch.push(tool);
+        branch.push(attachToolResult(item, result));
       }
     }
     const merged = branch.reverse();
-    if (liveRows.length) {
+    if (liveEntries.length && (!liveBranchLeafId || entries.size === 0 || seen.has(liveBranchLeafId))) {
       const liveResults = new Map();
-      const liveItems = [];
-      for (let i = liveRows.length - 1; i >= 0; i--) {
-        const item = liveRows[i];
-        if (item.kind === 'tool-result') {
-          if (!liveResults.has(item.id)) liveResults.set(item.id, item);
-          continue;
+      for (let i = liveEntries.length - 1; i >= 0; i--) {
+        const rows = liveEntries[i].items;
+        for (let j = rows.length - 1; j >= 0; j--) {
+          const item = rows[j];
+          if (item.kind === 'tool-result' && !liveResults.has(item.id)) liveResults.set(item.id, item);
         }
-        if (item.kind === 'tool' && item.id && committedTools.has(item.id)) continue;
-        const result = item.kind === 'tool' ? liveResults.get(item.id) : undefined;
-        if (!result) { liveItems.push(item); continue; }
-        liveResults.delete(item.id);
-        const tool = { ...item, output: result.output, done: result.at, ...(result.isError ? { isError: true } : {}) };
-        if (item.launch) Object.defineProperty(tool, 'launch', {
-          value: { ...item.launch, ...(result.isError ? {} : result.launch) },
-        });
-        if (item.commit) Object.defineProperty(tool, 'commit', {
-          value: { ...item.commit, sha: result.isError ? null : result.sha },
-        });
-        if (item.step) Object.defineProperty(tool, 'step', { value: item.step });
-        liveItems.push(tool);
       }
-      merged.push(...liveItems.reverse());
+      // Join in-flight tool results onto committed tool calls whose results have not yet been written to .jsonl.
+      if (liveResults.size > 0) {
+        for (let i = merged.length - 1; i >= 0; i--) {
+          const item = merged[i];
+          if (item.kind !== 'tool' || item.done !== undefined || !item.id) continue;
+          const result = liveResults.get(item.id);
+          if (!result) continue;
+          liveResults.delete(item.id);
+          merged[i] = attachToolResult(item, result);
+        }
+      }
+      const liveItems = [];
+      for (const liveEntry of liveEntries) {
+        const committedAssistant = liveEntry.assistantAt !== undefined && committedAssistantAt.has(liveEntry.assistantAt);
+        for (const item of liveEntry.items) {
+          if (item.kind === 'tool-result') continue;
+          if (item.kind === 'tool' && item.id && committedTools.has(item.id)) continue;
+          if (committedAssistant && item.kind !== 'tool') continue;
+          const result = item.kind === 'tool' ? liveResults.get(item.id) : undefined;
+          if (!result) { liveItems.push(item); continue; }
+          liveResults.delete(item.id);
+          liveItems.push(attachToolResult(item, result));
+        }
+      }
+      merged.push(...liveItems);
     }
     return cachedItems = merged;
   }

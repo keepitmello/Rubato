@@ -332,3 +332,103 @@ test('a turn Antigravity writes as one message splits at a message the person st
   assert.deepEqual([after.thinking, after.tools, after.from], [1, 1, 5200]);
   assert.deepEqual(liveSteps(items, 5000).map((step) => step.label), ['ls']);
 });
+
+test('createSessionReader deduplicates committed native assistant blocks and joins in-flight live toolResults onto committed tools', async (t) => {
+  const dir = sessionDir(t);
+  const sessionId = 'S10';
+  const file = path.join(dir, 'agent', 'sessions', `2026-12-25T00-00-00-000Z_${sessionId}.jsonl`);
+  const liveFile = `${file}.live.json`;
+  const now = Date.now();
+  const u1 = person(null, 'check files and run tests', now - 4000);
+  const a1 = said(u1.id, now - 3000, [
+    { type: 'thinking', thinking: 'Checking config and running tests' },
+    { type: 'toolCall', id: 'tc-1', name: 'read', arguments: { path: 'src/config.mjs' } },
+    { type: 'toolCall', id: 'tc-2', name: 'bash', arguments: { command: 'npm test', description: 'Run unit tests' } },
+  ]);
+  writeFileSync(file, [u1, a1].map(line).join(''));
+
+  // Race window: assistant message already committed to .jsonl while Stage-1 thinking sidecar is still on disk.
+  writeFileSync(liveFile, JSON.stringify({
+    updatedAt: now,
+    branchLeafId: u1.id,
+    entries: [{
+      id: 'live-abcd1234-a',
+      type: 'message',
+      timestamp: now - 3000,
+      message: {
+        role: 'assistant',
+        timestamp: now - 3000,
+        content: [{ type: 'thinking', thinking: 'Checking config and running tests' }],
+      },
+    }],
+  }));
+  const inner = createInnerReader({ env: { RUBATO_PI_CODING_AGENT_DIR: path.join(dir, 'agent') } });
+  const raceLive = await inner.live(sessionId, now - 4000);
+  assert.equal(raceLive.work, 'terminal', 'committed assistant thinking in stale .live.json must not hide running committed tools');
+  assert.deepEqual(
+    raceLive.steps.map(({ label, running }) => [label, running]),
+    [['config.mjs', true], ['Run unit tests', true]],
+  );
+
+  // Parallel execution: tc-1 finishes in .live.json while tc-2 is still running (neither toolResult is in .jsonl yet).
+  writeFileSync(liveFile, JSON.stringify({
+    updatedAt: now + 100,
+    branchLeafId: a1.id,
+    entries: [
+      {
+        id: 'live-abcd1234-a',
+        type: 'message',
+        timestamp: now - 3000,
+        message: {
+          role: 'assistant',
+          timestamp: now - 3000,
+          content: [
+            { type: 'thinking', thinking: 'Checking config and running tests' },
+            { type: 'toolCall', id: 'tc-1', name: 'read', arguments: { path: 'src/config.mjs' } },
+            { type: 'toolCall', id: 'tc-2', name: 'bash', arguments: { command: 'npm test', description: 'Run unit tests' } },
+          ],
+        },
+      },
+      {
+        id: 'live-abcd1234-t0',
+        type: 'message',
+        timestamp: now - 2500,
+        message: {
+          role: 'toolResult',
+          toolCallId: 'tc-1',
+          toolName: 'read',
+          content: [{ type: 'text', text: 'export default {};' }],
+          isError: false,
+          timestamp: now - 2500,
+        },
+      },
+    ],
+  }));
+  const midLive = await inner.live(sessionId, now - 4000);
+  assert.equal(midLive.work, 'terminal');
+  assert.deepEqual(
+    midLive.steps.map(({ kind, act, label, running }) => ({ kind, act, label, running })),
+    [
+      { kind: 'file', act: 'read', label: 'config.mjs', running: false },
+      { kind: 'terminal', act: 'run', label: 'Run unit tests', running: true },
+    ],
+  );
+
+  // Stale sidecar from a rewound branch (branchLeafId not on active branch) is ignored.
+  writeFileSync(liveFile, JSON.stringify({
+    updatedAt: now + 200,
+    branchLeafId: 'rewound-old-leaf',
+    entries: [{
+      id: 'live-old-a',
+      type: 'message',
+      timestamp: now - 1000,
+      message: {
+        role: 'assistant',
+        timestamp: now - 1000,
+        content: [{ type: 'toolCall', id: 'tc-ghost', name: 'web_search', arguments: { query: 'ghost' } }],
+      },
+    }],
+  }));
+  const afterRewind = await inner.live(sessionId, now - 4000);
+  assert.equal(afterRewind.steps.some((step) => step.label === 'ghost'), false);
+});

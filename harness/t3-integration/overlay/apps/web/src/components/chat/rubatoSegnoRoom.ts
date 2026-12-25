@@ -212,7 +212,7 @@ export function segnoChatItems(messages: ReadonlyArray<SegnoChatMessageInput>, c
 }
 
 /**
- * The typing bubble stands the whole time the turn the person opened runs, answered or not: the
+ * The status line stands the whole time the turn the person opened runs, answered or not: the
  * companion often answers first and works after, and that work never showed (user a9b0890f). A
  * turn of its own (a clock, another conversation) is not the person's and does not run here.
  */
@@ -220,9 +220,9 @@ export function segnoIsWriting(items: ReadonlyArray<SegnoChatItem>, working: boo
   return working && items.some((item) => item.kind === "bubble");
 }
 
-// ── The typing bubble's live work (user 975dcb0f: the orbit, opened to the turn's steps) ───────────
+// ── The status line's live work (user 975dcb0f: opened to the turn's steps) ───────────
 
-/** What kind of work the typing bubble marks (bridge companion/inner.mjs workKind). */
+/** What kind of work the status line marks (bridge companion/inner.mjs workKind). */
 export type SegnoLiveWork = "search" | "file" | "terminal" | "other";
 const LIVE_WORKS: ReadonlySet<string> = new Set(["search", "file", "terminal", "other"]);
 /** What one step does (bridge companion/inner.mjs workStep). */
@@ -279,7 +279,7 @@ export function segnoTurnStart(items: ReadonlyArray<SegnoChatItem>): number | nu
   return null;
 }
 
-/** One line of the opened typing bubble. */
+/** One line of the opened status line. */
 export interface SegnoTypingLine {
   readonly key: string;
   readonly mark: SegnoLiveWork | "think";
@@ -297,8 +297,16 @@ const STEP_VERBS: Record<SegnoStepAct, readonly [now: string, done: string]> = {
   other: ["Working on", "Finished"],
 };
 
+/** A completed step is never the current activity, even if it was the last one reported. */
+export function segnoLiveLabel(live: SegnoLive, translate: (text: string) => string): string | undefined {
+  if (!live.work) return undefined;
+  const step = live.steps.findLast((candidate) => candidate.running);
+  if (!step?.label.trim()) return translate("Working…");
+  return translate(`${STEP_VERBS[step.act][0]} <0/>`).replace("<0/>", () => step.label.trim());
+}
+
 /**
- * The opened typing bubble's lines, at most four (user: "누르면 펴져서 뭐하는지 보이게(근데 좀
+ * The opened status line's lines, at most four (user: "누르면 펴져서 뭐하는지 보이게(근데 좀
  * 심플하게)"): the latest steps, and a thinking line last while no tool runs.
  */
 export function segnoTypingLines(live: SegnoLive): SegnoTypingLine[] {

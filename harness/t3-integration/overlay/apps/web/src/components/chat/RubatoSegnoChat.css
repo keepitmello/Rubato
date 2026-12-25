@@ -225,7 +225,7 @@
   border: 1px solid var(--input, var(--border));
   background: var(--card);
   color: var(--foreground);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+  box-shadow: var(--rb-shadow-float);
   transition: border-color 120ms ease;
 }
 [data-rubato-segno-editor]:focus-within {
@@ -385,144 +385,34 @@
   color: var(--foreground);
 }
 
-/* ---- The typing bubble, Messages' shape with an orbit in it (user 975dcb0f chose the orbit and
-   asked it tighter): three dots circle while the companion thinks, the near one bigger and brighter;
-   while a tool runs they gather into the kind of work and a small moon circles it. A click opens the
-   bubble to the turn's latest steps (RubatoSegnoChat.tsx Writing; the phone draws the same) ---- */
 [data-rubato-segno-writing] {
-  position: relative;
-  display: block;
-  width: 52px;
-  height: 38px;
-  padding: 0;
+  flex-direction: column;
+  min-width: 0;
+}
+[data-rubato-segno-writing] > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  cursor: pointer;
+  background: none;
   border: 0;
+  padding: 4px 0;
   font: inherit;
   color: inherit;
   text-align: left;
-  cursor: pointer;
-  overflow: visible;
-  transition:
-    width 420ms cubic-bezier(0.25, 1.2, 0.5, 1),
-    height 420ms cubic-bezier(0.25, 1.1, 0.5, 1);
-}
-[data-rubato-segno-writing][data-open] {
-  width: 264px;
-  height: calc(38px + var(--rubato-segno-lines, 1) * 26px + 8px);
-}
-[data-rubato-segno-writing]:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--rubato-segno-text) 40%, transparent);
-  outline-offset: 2px;
-}
-[data-rubato-segno-orbit] {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 52px;
-  height: 38px;
-  transition:
-    transform 380ms cubic-bezier(0.25, 1, 0.5, 1),
-    opacity 300ms ease;
-}
-[data-rubato-segno-writing][data-working] > [data-rubato-segno-orbit] {
-  transform: scale(0.15);
-  opacity: 0;
-}
-[data-rubato-segno-orbit] > i {
-  position: absolute;
-  left: 23px;
-  top: 16px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--rubato-segno-text);
-  animation: rubato-segno-orbit 3s linear infinite;
-}
-[data-rubato-segno-orbit] > i:nth-child(2) { animation-delay: -1s; }
-[data-rubato-segno-orbit] > i:nth-child(3) { animation-delay: -2s; }
-@keyframes rubato-segno-orbit {
-  0.00% { transform: translate(7.00px, 0.00px) scale(0.850); opacity: 0.69; }
-  8.33% { transform: translate(6.06px, 1.30px) scale(0.925); opacity: 0.84; }
-  16.67% { transform: translate(3.50px, 2.25px) scale(0.980); opacity: 0.96; }
-  25.00% { transform: translate(0.00px, 2.60px) scale(1.000); opacity: 1.00; }
-  33.33% { transform: translate(-3.50px, 2.25px) scale(0.980); opacity: 0.96; }
-  41.67% { transform: translate(-6.06px, 1.30px) scale(0.925); opacity: 0.84; }
-  50.00% { transform: translate(-7.00px, 0.00px) scale(0.850); opacity: 0.69; }
-  58.33% { transform: translate(-6.06px, -1.30px) scale(0.775); opacity: 0.53; }
-  66.67% { transform: translate(-3.50px, -2.25px) scale(0.720); opacity: 0.42; }
-  75.00% { transform: translate(-0.00px, -2.60px) scale(0.700); opacity: 0.38; }
-  83.33% { transform: translate(3.50px, -2.25px) scale(0.720); opacity: 0.42; }
-  91.67% { transform: translate(6.06px, -1.30px) scale(0.775); opacity: 0.53; }
-  100.00% { transform: translate(7.00px, -0.00px) scale(0.850); opacity: 0.69; }
-}
-[data-rubato-segno-work-mark] {
-  position: absolute;
-  left: 17px;
-  top: 10px;
-  fill: none;
-  stroke: var(--rubato-segno-text);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0;
-  transform: scale(0.3);
-  transition:
-    transform 380ms cubic-bezier(0.25, 1.3, 0.5, 1),
-    opacity 240ms ease;
-}
-[data-rubato-segno-writing][data-working] > [data-rubato-segno-work-mark] {
-  opacity: 1;
-  transform: none;
-  animation: rubato-segno-mark-pop 280ms cubic-bezier(0.25, 1.4, 0.5, 1);
-}
-@keyframes rubato-segno-mark-pop {
-  from { transform: scale(0.3); }
-  to { transform: none; }
-}
-[data-rubato-segno-moon] {
-  position: absolute;
-  left: 24.1px;
-  top: 17.1px;
-  width: 3.8px;
-  height: 3.8px;
-  border-radius: 999px;
-  background: #9d82c6;
-  opacity: 0;
-  transition: opacity 240ms ease;
-}
-[data-rubato-segno-writing][data-working] > [data-rubato-segno-moon] {
-  animation: rubato-segno-moon 2.1s linear infinite;
-}
-@keyframes rubato-segno-moon {
-  0.00% { transform: translate(11.50px, 0.00px); opacity: 0.75; }
-  8.33% { transform: translate(9.96px, 3.50px); opacity: 0.88; }
-  16.67% { transform: translate(5.75px, 6.06px); opacity: 0.97; }
-  25.00% { transform: translate(0.00px, 7.00px); opacity: 1.00; }
-  33.33% { transform: translate(-5.75px, 6.06px); opacity: 0.97; }
-  41.67% { transform: translate(-9.96px, 3.50px); opacity: 0.88; }
-  50.00% { transform: translate(-11.50px, 0.00px); opacity: 0.75; }
-  58.33% { transform: translate(-9.96px, -3.50px); opacity: 0.62; }
-  66.67% { transform: translate(-5.75px, -6.06px); opacity: 0.53; }
-  75.00% { transform: translate(-0.00px, -7.00px); opacity: 0.50; }
-  83.33% { transform: translate(5.75px, -6.06px); opacity: 0.53; }
-  91.67% { transform: translate(9.96px, -3.50px); opacity: 0.62; }
-  100.00% { transform: translate(11.50px, -0.00px); opacity: 0.75; }
+  border-radius: var(--rb-radius-control);
 }
 [data-rubato-segno-elapsed] {
-  position: absolute;
-  right: 14px;
-  top: 11px;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: color-mix(in oklab, var(--rubato-segno-text) 55%, transparent);
+  flex: none;
+  font-size: 12px;
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
-  animation: rubato-segno-lines-in 200ms ease 120ms both;
 }
 [data-rubato-segno-lines] {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  top: 34px;
-  animation: rubato-segno-lines-in 200ms ease 120ms both;
+  margin: 4px 0 0 8px;
+  padding-left: 12px;
+  border-left: 0.5px solid var(--border);
 }
 [data-rubato-segno-line] {
   display: flex;
@@ -530,9 +420,8 @@
   gap: 9px;
   height: 26px;
   font-size: 0.84rem;
-  color: color-mix(in oklab, var(--rubato-segno-text) 55%, transparent);
+  color: var(--muted-foreground);
   white-space: nowrap;
-  animation: rubato-segno-lines-in 220ms ease both;
 }
 [data-rubato-segno-line] > svg {
   flex: none;
@@ -550,28 +439,12 @@
 [data-rubato-segno-line][data-now] {
   color: var(--rubato-segno-text);
 }
+@media (prefers-reduced-motion: no-preference) {
+  [data-rubato-segno-lines] { animation: rubato-segno-lines-in 200ms ease-out; }
+}
 @keyframes rubato-segno-lines-in {
-  from { opacity: 0; transform: translateY(3px); }
+  from { opacity: 0; transform: translateY(-3px); }
   to { opacity: 1; transform: none; }
-}
-[data-rubato-segno-typing-tail],
-[data-rubato-segno-typing-tail]::after {
-  position: absolute;
-  border-radius: 999px;
-  background: var(--rubato-bubble);
-}
-[data-rubato-segno-typing-tail] {
-  left: -0.18rem;
-  bottom: -0.12rem;
-  width: 0.8rem;
-  height: 0.8rem;
-}
-[data-rubato-segno-typing-tail]::after {
-  content: "";
-  left: -0.4rem;
-  bottom: -0.42rem;
-  width: 0.4rem;
-  height: 0.4rem;
 }
 
 /* ---- Arrivals: the person's bubble springs up from the composer, Segno's pops in ---- */
@@ -588,20 +461,12 @@
   to { transform: none; opacity: 1; }
 }
 @keyframes rubato-segno-arrive {
-  from { transform: scale(0.55); opacity: 0; }
+  from { transform: scale(0.95) translateY(3px); opacity: 0; filter: blur(2px); }
   to { transform: none; opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-rubato-segno-row][data-enter] > [data-rubato-segno-bubble],
-  [data-rubato-segno-orbit] > i,
-  [data-rubato-segno-writing][data-working] > [data-rubato-segno-moon] {
-    animation: none;
-  }
-  /* Still, the three dots stand where the orbit would have them. */
-  [data-rubato-segno-orbit] > i:nth-child(1) { transform: translate(7px, 0) scale(0.85); opacity: 0.69; }
-  [data-rubato-segno-orbit] > i:nth-child(2) { transform: translate(-3.5px, 2.25px) scale(0.96); opacity: 0.95; }
-  [data-rubato-segno-orbit] > i:nth-child(3) { transform: translate(-3.5px, -2.25px) scale(0.74); opacity: 0.42; }
+  [data-rubato-segno-row][data-enter] > [data-rubato-segno-bubble] { animation: none; }
 }
 
 /* ---- The composer is a rounded pill ---- */
@@ -873,7 +738,7 @@
   border: 1px solid var(--border);
   background: var(--popover, var(--card));
   color: var(--popover-foreground, var(--foreground));
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  box-shadow: var(--rb-shadow-pop);
   font-size: 0.85rem;
   animation: rubato-segno-arrive 160ms ease-out both;
 }
@@ -1097,8 +962,8 @@ section[data-rubato-proposal] > [data-rubato-proposal-label] {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent);
 }
 [data-rubato-onboarding-chip][data-state="set"] {
-  background: color-mix(in oklab, var(--success, #3fb68b) 18%, transparent);
-  color: color-mix(in oklab, var(--success, #3fb68b) 75%, var(--foreground));
+  background: color-mix(in oklab, var(--success) 18%, transparent);
+  color: color-mix(in oklab, var(--success) 75%, var(--foreground));
 }
 [data-rubato-onboarding-chip][data-state="deferred"] {
   opacity: 0.75;

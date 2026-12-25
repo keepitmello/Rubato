@@ -19,12 +19,14 @@ import {
 } from './companion-agy.mjs';
 import { VOICE_FRONT_OPEN_EVENT, openCompanionVoiceFront } from './companion-voice-front.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
+import { installNativeLiveProgress } from './native-live-progress.mjs';
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
 const VOICE_FRONT_SUB = Symbol('rubato.hosted.voice-front-sub');
+const NATIVE_LIVE_PROGRESS = Symbol('rubato.hosted.native-live-progress');
 export const AGY_RESTORE_ERROR = Symbol('rubato.hosted.agy-restore-error');
 /**
  * The model and thinking level the branch held before the runtime opened. Opening resolves the
@@ -361,6 +363,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
   function attachAgyRuntimeLifecycle(runtime, nextRoute) {
     runtime[AGY_ROUTE]?.close();
     runtime[AGY_ROUTE] = nextRoute;
+    if (nextRoute) runtime[NATIVE_LIVE_PROGRESS]?.cancelPending?.();
     if (nextRoute && !runtime[AGY_STEER_SUB]) {
       runtime[AGY_STEER_SUB] = runtime.session.resourceLoader?.eventBus?.on?.('rubato.acp.steer', (req) => {
         if (req && runtime[AGY_ROUTE]?.steer?.(req)) req.accepted = true;
@@ -579,6 +582,9 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           try { runtime = await (creation?.createRuntime ? creation.createRuntime() : hosted.createRuntime(metadata)); }
           finally { creation = undefined; } // Startup's UI/trust callback must not pin a detached terminal.
           announceUnloadOnDispose(runtime);
+          runtime[NATIVE_LIVE_PROGRESS] = installNativeLiveProgress(runtime, {
+            isManagedExternally: () => Boolean(runtime[AGY_ROUTE]),
+          });
           // The live branch, as set_companion_model reads it: a rewound branch keeps its own model.
           const entries = runtime.session.sessionManager.getBranch();
           const routeEntry = entries.findLast(entry => entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY);
