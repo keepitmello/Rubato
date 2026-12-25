@@ -167,3 +167,51 @@ test('everyMinutes, conditions, and test-condition work through the schedule ser
   assert.equal(noCond.status, 400);
   assert.equal(noCond.body.error.field, 'condition');
 });
+
+test('systemPrompt round-trips through the schedule service and surfaces field errors', async (t) => {
+  const { root, call } = await fixture(t);
+  const created = await call('create', {
+    task: {
+      name: 'Prompted Digest',
+      cwd: root,
+      prompt: 'Summarize changes',
+      systemPrompt: { id: 'file:/Users/wy/.rubato/prompts/helena.md' },
+      schedule: daily,
+    },
+  });
+  assert.equal(created.status, 200);
+  assert.deepEqual(created.body.systemPrompt, { id: 'file:/Users/wy/.rubato/prompts/helena.md' });
+
+  const inline = await call('update', {
+    taskId: created.body.id,
+    patch: { systemPrompt: { text: 'Be brief.', label: 'Brief' } },
+  });
+  assert.equal(inline.status, 200);
+  assert.deepEqual(inline.body.systemPrompt, { text: 'Be brief.', label: 'Brief' });
+
+  const cleared = await call('update', {
+    taskId: created.body.id,
+    patch: { systemPrompt: null },
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.systemPrompt, null);
+
+  const badEmpty = await call('update', {
+    taskId: created.body.id,
+    patch: { systemPrompt: { text: '   ' } },
+  });
+  assert.equal(badEmpty.status, 400);
+  assert.equal(badEmpty.body.error.field, 'systemPrompt.text');
+
+  const badMsg = await call('create', {
+    task: {
+      name: 'Bad Msg',
+      sendTo: 'companion',
+      prompt: 'Hi',
+      systemPrompt: { text: 'Not allowed on message tasks' },
+      schedule: daily,
+    },
+  });
+  assert.equal(badMsg.status, 400);
+  assert.equal(badMsg.body.error.field, 'systemPrompt');
+});

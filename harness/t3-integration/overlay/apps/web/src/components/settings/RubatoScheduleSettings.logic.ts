@@ -11,6 +11,8 @@ import type {
   ScheduleRun,
   TaskConditionInput,
   TaskInput,
+  TaskSystemPrompt,
+  TaskSystemPromptInput,
   Weekday,
 } from "../../state/rubatoSchedule";
 
@@ -118,6 +120,21 @@ export const COPY = {
     defaultModel: "Default model",
     thinking: "Reasoning",
     defaultThinking: "Model default",
+    systemPrompt: "System prompt",
+    systemPromptHint: "Optional. Replaces Rubato’s default system prompt for each run’s session.",
+    systemPromptDefault: "Rubato default",
+    systemPromptCustom: "Custom text…",
+    systemPromptCustomFallback: "Custom prompt",
+    systemPromptLabel: "Label (optional)",
+    systemPromptLabelPlaceholder: "Security reviewer",
+    systemPromptText: "Prompt text",
+    systemPromptTextPlaceholder: "Write the full system prompt for each run’s session.",
+    systemPromptMissingWarning:
+      "This registered prompt is missing or was removed in Settings › Prompts. Runs will fail until you restore it or choose another prompt.",
+    systemPromptMissingBadge: "Missing",
+    systemPromptUnregisteredBadge: "Removed",
+    systemPromptLoadError:
+      "Could not load registered prompts from Settings › Prompts. Your saved selection is kept, and you can still choose Rubato default or enter custom text.",
     schedule: "Schedule",
     time: "Time",
     days: "Days",
@@ -211,6 +228,7 @@ export const COPY = {
     interrupted: "Interrupted",
     "no-target": "No conversation to send to",
     "delivery-failed": "The conversation did not take the message",
+    "system-prompt": "System prompt could not be loaded",
   } as Record<string, string>,
   errors: {
     name: "Give the task a name.",
@@ -219,6 +237,10 @@ export const COPY = {
     prompt: "Write what the session should do.",
     message: "Write the message to send.",
     conversation: "Paste the conversation’s id.",
+    systemPromptChoice: "Choose a system prompt.",
+    systemPromptText: "Write the system prompt text.",
+    systemPromptLabel: "Keep the label under 200 characters.",
+    systemPromptTooLong: "Keep the system prompt under 524,288 characters.",
     days: "Pick at least one day.",
     time: "Pick a time.",
     date: "Pick a date.",
@@ -340,6 +362,21 @@ export const COPY_KO: ScheduleCopy = {
     defaultModel: "기본 모델",
     thinking: "추론 수준",
     defaultThinking: "모델 기본값",
+    systemPrompt: "시스템 프롬프트",
+    systemPromptHint: "선택 사항입니다. 실행될 때마다 Rubato 기본 시스템 프롬프트 대신 사용됩니다.",
+    systemPromptDefault: "Rubato 기본값",
+    systemPromptCustom: "직접 입력…",
+    systemPromptCustomFallback: "직접 쓴 프롬프트",
+    systemPromptLabel: "이름 (선택)",
+    systemPromptLabelPlaceholder: "보안 리뷰어",
+    systemPromptText: "프롬프트 내용",
+    systemPromptTextPlaceholder: "각 실행 세션에 적용할 전체 시스템 프롬프트를 입력하세요.",
+    systemPromptMissingWarning:
+      "등록된 프롬프트를 찾을 수 없거나 설정 › 프롬프트에서 제거되었습니다. 파일을 복구하거나 다른 프롬프트를 선택하지 않으면 실행이 실패합니다.",
+    systemPromptMissingBadge: "파일 없음",
+    systemPromptUnregisteredBadge: "등록 해제됨",
+    systemPromptLoadError:
+      "설정 › 프롬프트에서 등록된 프롬프트를 불러올 수 없습니다. 저장된 선택은 유지되며, Rubato 기본값이나 직접 입력은 그대로 사용할 수 있습니다.",
     schedule: "실행 주기",
     time: "시각",
     days: "요일",
@@ -433,6 +470,7 @@ export const COPY_KO: ScheduleCopy = {
     interrupted: "중간에 끊김",
     "no-target": "전달할 대화가 없습니다",
     "delivery-failed": "대화로 메시지를 전달할 수 없습니다",
+    "system-prompt": "시스템 프롬프트를 불러올 수 없습니다",
   },
   errors: {
     name: "작업 이름을 입력하세요.",
@@ -441,6 +479,10 @@ export const COPY_KO: ScheduleCopy = {
     prompt: "세션이 수행할 프롬프트를 입력하세요.",
     message: "보낼 메시지를 입력하세요.",
     conversation: "대화 ID를 붙여 넣으세요.",
+    systemPromptChoice: "시스템 프롬프트를 선택하세요.",
+    systemPromptText: "시스템 프롬프트 내용을 입력하세요.",
+    systemPromptLabel: "이름은 200자 이내로 입력하세요.",
+    systemPromptTooLong: "시스템 프롬프트는 524,288자 이내로 입력하세요.",
     days: "요일을 하나 이상 선택하세요.",
     time: "시각을 선택하세요.",
     date: "날짜를 선택하세요.",
@@ -458,6 +500,66 @@ export const COPY_KO: ScheduleCopy = {
 
 export function copyFor(lang: ScheduleLang): ScheduleCopy {
   return lang === "ko" ? COPY_KO : COPY;
+}
+
+export const SYSTEM_PROMPT_LIMIT = 512 * 1024;
+export const SYSTEM_PROMPT_LABEL_LIMIT = 200;
+
+export type SystemPromptMode = "default" | "registered" | "inline";
+export type SystemPromptLibraryStatus = "loading" | "ready" | "error";
+
+export interface SystemPromptLibraryEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly source: string;
+  readonly missing?: true;
+}
+
+export interface SystemPromptDisplay {
+  readonly kind: "registered" | "inline";
+  readonly label: string;
+  readonly source?: string;
+  readonly status: "ok" | "missing" | "unregistered";
+}
+
+function promptStemFromId(id: string): string {
+  const raw = id.startsWith("file:") ? id.slice("file:".length) : id;
+  const trimmed = raw.replace(/\/+$/, "");
+  const slash = trimmed.lastIndexOf("/");
+  const base = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  return base.replace(/\.(md|markdown|txt)$/i, "") || id;
+}
+
+/** Quiet display metadata for a task's non-default system prompt; null when using Rubato's default. */
+export function systemPromptDisplay(
+  systemPrompt: TaskSystemPrompt | null | undefined,
+  library: readonly SystemPromptLibraryEntry[],
+  lang: ScheduleLang = "en",
+  libraryState: SystemPromptLibraryStatus | boolean = "ready",
+): SystemPromptDisplay | null {
+  if (!systemPrompt) return null;
+  const copy = copyFor(lang);
+  if ("id" in systemPrompt) {
+    const entry = library.find((item) => item.id === systemPrompt.id);
+    if (entry) {
+      return {
+        kind: "registered",
+        label: entry.label,
+        source: entry.source,
+        status: entry.missing ? "missing" : "ok",
+      };
+    }
+    const source = systemPrompt.id.startsWith("file:") ? systemPrompt.id.slice("file:".length) : undefined;
+    const confirmedLoaded = libraryState === "ready" || libraryState === true;
+    return {
+      kind: "registered",
+      label: promptStemFromId(systemPrompt.id),
+      ...(source ? { source } : {}),
+      status: confirmedLoaded ? "unregistered" : "ok",
+    };
+  }
+  const label = systemPrompt.label?.trim() || copy.fields.systemPromptCustomFallback;
+  return { kind: "inline", label, status: "ok" };
 }
 
 export const EVERY_HOURS = [1, 2, 3, 4, 6, 12] as const;
@@ -585,7 +687,12 @@ export function folderBasename(cwd: string | null): string {
 export function matchesSearch(
   task: ScheduledTask,
   query: string,
-  options: { readonly modelName: string; readonly home: string | null; readonly lang?: ScheduleLang | undefined },
+  options: {
+    readonly modelName: string;
+    readonly home: string | null;
+    readonly lang?: ScheduleLang | undefined;
+    readonly systemPromptLabel?: string | null | undefined;
+  },
 ): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
@@ -600,6 +707,9 @@ export function matchesSearch(
     task.sendTo ? targetLabel(task.sendTo, "en") : "",
     task.model ?? "",
     options.modelName,
+    options.systemPromptLabel ?? "",
+    task.systemPrompt && "text" in task.systemPrompt ? (task.systemPrompt.label ?? "") : "",
+    task.systemPrompt && "id" in task.systemPrompt ? promptStemFromId(task.systemPrompt.id) : "",
     task.condition?.summary ?? "",
   ];
   return haystacks.some((value) => value.toLowerCase().includes(needle));
@@ -636,6 +746,7 @@ export function filterTasks(
     readonly status: AutomationStatusFilter;
     readonly search: string;
     readonly modelNameOf: (slug: string | null) => string;
+    readonly systemPromptLabelOf?: ((task: ScheduledTask) => string | null) | undefined;
     readonly home: string | null;
     readonly lang?: ScheduleLang | undefined;
   },
@@ -644,6 +755,7 @@ export function filterTasks(
     if (options.scope !== "all" && classifyTask(task) !== options.scope) return false;
     return matchesSearch(task, options.search, {
       modelName: options.modelNameOf(task.model),
+      systemPromptLabel: options.systemPromptLabelOf?.(task),
       home: options.home,
       lang: options.lang,
     });
@@ -775,6 +887,10 @@ export interface TaskForm {
   readonly prompt: string;
   readonly model: string | null;
   readonly thinking: string | null;
+  readonly systemPromptMode: SystemPromptMode;
+  readonly systemPromptId: string;
+  readonly systemPromptLabel: string;
+  readonly systemPromptText: string;
   readonly kind: ScheduleKind;
   readonly time: string;
   readonly days: readonly Weekday[];
@@ -799,6 +915,9 @@ export type FormField =
   | "prompt"
   | "model"
   | "thinking"
+  | "systemPrompt"
+  | "systemPromptLabel"
+  | "systemPromptText"
   | "days"
   | "time"
   | "date"
@@ -823,6 +942,10 @@ export function emptyForm(now: Date, cwd = ""): TaskForm {
     prompt: "",
     model: null,
     thinking: null,
+    systemPromptMode: "default",
+    systemPromptId: "",
+    systemPromptLabel: "",
+    systemPromptText: "",
     kind: "daily",
     time: "09:00",
     days: [JS_DAY[now.getDay()]!],
@@ -843,6 +966,12 @@ export function emptyForm(now: Date, cwd = ""): TaskForm {
 
 /** The form for an existing task; inputs its schedule kind does not use keep their defaults. */
 export function formFromTask(task: ScheduledTask, now: Date): TaskForm {
+  const sp = task.systemPrompt ?? null;
+  const systemPromptFields = sp === null
+    ? { systemPromptMode: "default" as const, systemPromptId: "", systemPromptLabel: "", systemPromptText: "" }
+    : "id" in sp
+      ? { systemPromptMode: "registered" as const, systemPromptId: sp.id, systemPromptLabel: "", systemPromptText: "" }
+      : { systemPromptMode: "inline" as const, systemPromptId: "", systemPromptLabel: sp.label ?? "", systemPromptText: sp.text };
   const base: TaskForm = {
     ...emptyForm(now, task.cwd ?? ""),
     name: task.name,
@@ -851,6 +980,7 @@ export function formFromTask(task: ScheduledTask, now: Date): TaskForm {
     prompt: task.prompt,
     model: task.model,
     thinking: task.thinking,
+    ...systemPromptFields,
     conditionOn: Boolean(task.condition),
     conditionSummary: task.condition?.summary ?? "",
     conditionCommand: task.condition?.command ?? "",
@@ -943,6 +1073,18 @@ export function conditionInputFromForm(form: TaskForm): TaskConditionInput | nul
   };
 }
 
+export function systemPromptInputFromForm(form: TaskForm): TaskSystemPromptInput | null {
+  if (form.destination !== "session" || form.systemPromptMode === "default") return null;
+  if (form.systemPromptMode === "registered") {
+    const id = form.systemPromptId.trim();
+    return id ? { id } : null;
+  }
+  if (!form.systemPromptText.trim() || form.systemPromptText.length > SYSTEM_PROMPT_LIMIT) return null;
+  const label = form.systemPromptLabel.trim();
+  if (label.length > SYSTEM_PROMPT_LABEL_LIMIT) return null;
+  return label ? { text: form.systemPromptText, label } : { text: form.systemPromptText };
+}
+
 /** What the page can tell before asking the service; the service checks the rest (folder exists, time not past). */
 export function validateForm(form: TaskForm, lang: ScheduleLang = "en"): FormErrors {
   const copy = copyFor(lang);
@@ -952,6 +1094,16 @@ export function validateForm(form: TaskForm, lang: ScheduleLang = "en"): FormErr
     const cwd = form.cwd.trim();
     if (!cwd) errors.cwd = copy.errors.cwd;
     else if (!cwd.startsWith("/")) errors.cwd = copy.errors.cwdAbsolute;
+    if (form.systemPromptMode === "registered" && !form.systemPromptId.trim()) {
+      errors.systemPrompt = copy.errors.systemPromptChoice;
+    }
+    if (form.systemPromptMode === "inline") {
+      if (!form.systemPromptText.trim()) errors.systemPromptText = copy.errors.systemPromptText;
+      else if (form.systemPromptText.length > SYSTEM_PROMPT_LIMIT) errors.systemPromptText = copy.errors.systemPromptTooLong;
+      if (form.systemPromptLabel.trim().length > SYSTEM_PROMPT_LABEL_LIMIT) {
+        errors.systemPromptLabel = copy.errors.systemPromptLabel;
+      }
+    }
   }
   if (form.destination === "conversation" && !form.conversation.trim()) errors.conversation = copy.errors.conversation;
   if (!form.prompt.trim()) errors.prompt = form.destination === "session" ? copy.errors.prompt : copy.errors.message;
@@ -984,6 +1136,7 @@ export function inputFromForm(form: TaskForm): TaskInput | null {
       prompt: form.prompt.trim(),
       model: null,
       thinking: null,
+      systemPrompt: null,
       schedule,
       condition,
     };
@@ -995,6 +1148,7 @@ export function inputFromForm(form: TaskForm): TaskInput | null {
     prompt: form.prompt.trim(),
     model: form.model,
     thinking: form.model ? form.thinking : null,
+    systemPrompt: systemPromptInputFromForm(form),
     schedule,
     condition,
   };
@@ -1003,6 +1157,9 @@ export function inputFromForm(form: TaskForm): TaskInput | null {
 /** The service names fields like `schedule.time`; the form shows them under its own inputs. */
 export function formFieldOf(field: string | undefined): FormField | null {
   if (!field) return null;
+  if (field === "systemPrompt" || field === "systemPrompt.id") return "systemPrompt";
+  if (field === "systemPrompt.text") return "systemPromptText";
+  if (field === "systemPrompt.label") return "systemPromptLabel";
   if (field === "condition" || field === "condition.command" || field === "condition.mode" || field === "condition.passOutput") {
     return "conditionCommand";
   }

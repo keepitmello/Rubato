@@ -32,6 +32,14 @@ export type Schedule =
 export type RunStatus = "running" | "success" | "failed" | "skipped";
 export type ConditionMode = "on_change" | "every_match";
 
+export type TaskSystemPrompt =
+  | { readonly id: string }
+  | { readonly text: string; readonly label?: string };
+
+export type TaskSystemPromptInput =
+  | { readonly id: string }
+  | { readonly text: string; readonly label?: string | null };
+
 export interface TaskCondition {
   readonly command: string;
   readonly summary: string | null;
@@ -85,7 +93,7 @@ export interface ScheduleRun {
   /** How many slots a skip row covers; 0 otherwise. */
   readonly skipCount: number;
   readonly status: RunStatus;
-  /** A code. Skips: sleep | not-running | overlap. Failures: cwd-missing | engine-unavailable | start-failed | model | turn-error | aborted | interrupted | no-target | delivery-failed. */
+  /** A code. Skips: sleep | not-running | overlap | condition-unmet | condition-unchanged. Failures: cwd-missing | engine-unavailable | start-failed | model | turn-error | aborted | interrupted | no-target | delivery-failed | condition-error | system-prompt. */
   readonly reason: string | null;
   /** The failure's own short text. */
   readonly detail: string | null;
@@ -118,6 +126,8 @@ export interface ScheduledTask {
   /** "provider/id" as T3 lists Rubato models; null: the user's default model when it runs. */
   readonly model: string | null;
   readonly thinking: string | null;
+  /** Null: Rubato's default system prompt. Set: registered prompt `{ id }` or inline `{ text, label? }`. Null for message tasks. */
+  readonly systemPrompt?: TaskSystemPrompt | null;
   readonly schedule: Schedule;
   readonly condition: TaskCondition | null;
   readonly conditionState: ConditionState | null;
@@ -144,6 +154,7 @@ export interface TaskInput {
   readonly prompt: string;
   readonly model: string | null;
   readonly thinking: string | null;
+  readonly systemPrompt?: TaskSystemPromptInput | null;
   readonly schedule: Schedule;
   readonly condition?: TaskConditionInput | null;
   readonly enabled?: boolean;

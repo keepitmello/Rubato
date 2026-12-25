@@ -1,9 +1,11 @@
 import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
 import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { COMPANION_TARGET, appendConditionOutput, evaluateCondition } from '../../../packages/schedule-core/src/index.mjs';
 import { readState as readCompanionState } from '../../companion/companion.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
+import { resolveSessionPrompt, sessionPromptPlaces } from '../../t3-integration/src/session-prompts.mjs';
 
 export { evaluateCondition };
 
@@ -151,13 +153,22 @@ export async function waitForTurn(client, { startedSequence = 0, quietMs = 5000,
  * Starts and watches one run. `update(patch)` persists fields onto the run row and must not
  * throw when the task was deleted meanwhile. Always resolves; the verdict is on the row.
  */
-export async function executeRun({ task, row, engine, update, log = () => {}, signal, quietMs, pollMs }) {
+export async function executeRun({ task, row, engine, update, log = () => {}, signal, quietMs, pollMs, env = process.env }) {
   const finish = (patch) => {
     log('run finished', { runId: row.id, status: patch.status, reason: patch.reason, ...(patch.detail ? { detail: patch.detail } : {}) });
     return update({ ...patch, finishedAt: new Date().toISOString() });
   };
   try { if (!statSync(task.cwd).isDirectory()) throw new Error('not a folder'); }
   catch { return finish(failure('cwd-missing', `Folder not found: ${task.cwd}`)); }
+  let resolvedSystemPrompt;
+  if (task.systemPrompt != null) {
+    const home = env?.HOME ?? env?.USERPROFILE ?? homedir();
+    try {
+      resolvedSystemPrompt = await resolveSessionPrompt(task.systemPrompt, sessionPromptPlaces({ home }), { initialize: false });
+    } catch (error) {
+      return finish(failure('system-prompt', message(error)));
+    }
+  }
   let client;
   try { client = await engine.connect(); }
   catch (error) { return finish(failure('engine-unavailable', message(error))); }
@@ -165,6 +176,7 @@ export async function executeRun({ task, row, engine, update, log = () => {}, si
     let created;
     const selection = scheduledAgy(task.model, task.thinking);
     try { created = await client.create({ cwd: task.cwd, title: row.title, titleLocked: true,
+      ...(resolvedSystemPrompt && { systemPrompt: resolvedSystemPrompt }),
       ...(selection && { agy: { model: task.model, thinking: task.thinking } }) }); }
     catch (error) { return await finish(failure('start-failed', message(error))); }
     await update({ sessionId: created.sessionId, serverId: client.serverId ?? created.serverId ?? null });

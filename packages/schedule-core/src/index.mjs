@@ -7,6 +7,6 @@ export {
   appendConditionOutput, conditionSpawnSpec, evaluateCondition, fingerprintConditionOutput, previewConditionOutput, validateCondition,
 } from './condition.mjs';
 export { GRACE_MS, RUNS_KEPT_PER_TASK, judgeTask, pruneRuns, recordSkip } from './judge.mjs';
-export { COMPANION_TARGET, MESSAGE_CHARS, THINKING_LEVELS, createScheduleStore, findTask, scheduleHome, validateMessageText, validateSendTo,
-  validateTaskFields } from './store.mjs';
+export { COMPANION_TARGET, MESSAGE_CHARS, SYSTEM_PROMPT_LABEL_LIMIT, SYSTEM_PROMPT_LIMIT, THINKING_LEVELS, createScheduleStore, findTask,
+  scheduleHome, validateMessageText, validateSendTo, validateSystemPrompt, validateTaskFields } from './store.mjs';
 

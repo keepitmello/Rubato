@@ -17,6 +17,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
+  SparklesIcon,
   TerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -58,6 +59,11 @@ import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../sta
 import { usePreparedConnection } from "../../state/session";
 import { cn } from "../../lib/utils";
 import { iconForProviderModel } from "../chat/rubatoModelIcons";
+import {
+  loadRubatoSessionPrompts,
+  useRubatoSessionPromptLibrary,
+  type SessionPromptEntry,
+} from "../chat/RubatoSessionPrompt";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -97,6 +103,7 @@ import {
   scheduleModels,
   scopeCounts,
   statusLabel,
+  systemPromptDisplay,
   targetLabel,
   taskHasRecentFailure,
   taskNextLabel,
@@ -110,6 +117,8 @@ import {
   type FormErrors,
   type RubatoModel,
   type ScheduleLang,
+  type SystemPromptDisplay,
+  type SystemPromptLibraryStatus,
   type TaskForm,
   type TaskGroup,
 } from "./RubatoScheduleSettings.logic";
@@ -249,6 +258,10 @@ export function RubatoScheduleSettingsPanel() {
   const [signal, setSignal] = useState(0);
   const revision = useRef<number | null>(null);
   const models = useRubatoModels();
+  const promptLibrary = useRubatoSessionPromptLibrary(environmentId);
+  const [promptLibraryStates, setPromptLibraryStates] = useState<Readonly<Record<string, SystemPromptLibraryStatus>>>({});
+  const promptLibraryStatus: SystemPromptLibraryStatus =
+    environmentId === null ? "loading" : (promptLibraryStates[environmentId] ?? "loading");
   const allProjects = useProjects();
   const now = new Date(useRelativeTimeTick(30_000));
 
@@ -287,6 +300,32 @@ export function RubatoScheduleSettingsPanel() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (environmentId === null) return;
+    const targetEnv = environmentId;
+    let cancelled = false;
+    setPromptLibraryStates((current) =>
+      current[targetEnv] === "loading" ? current : { ...current, [targetEnv]: "loading" },
+    );
+    void loadRubatoSessionPrompts(targetEnv).then(
+      () => {
+        if (!cancelled) {
+          setPromptLibraryStates((current) =>
+            current[targetEnv] === "ready" ? current : { ...current, [targetEnv]: "ready" },
+          );
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setPromptLibraryStates((current) =>
+            current[targetEnv] === "error" ? current : { ...current, [targetEnv]: "error" },
+          );
+        }
+      },
+    );
+    return () => { cancelled = true; };
+  }, [environmentId, view.mode]);
 
   // A cheap revision read; the list is fetched again only when something changed.
   useEffect(() => {
@@ -353,6 +392,15 @@ export function RubatoScheduleSettingsPanel() {
       slug === null ? copy.fields.defaultModel : (models.find((model) => model.slug === slug)?.name ?? slug),
     [copy.fields.defaultModel, models],
   );
+  const systemPromptOf = useCallback(
+    (task: ScheduledTask) =>
+      task.sendTo ? null : systemPromptDisplay(task.systemPrompt, promptLibrary, lang, promptLibraryStatus),
+    [promptLibrary, lang, promptLibraryStatus],
+  );
+  const systemPromptLabelOf = useCallback(
+    (task: ScheduledTask) => systemPromptOf(task)?.label ?? null,
+    [systemPromptOf],
+  );
   const projectTitleOf = useCallback((cwd: string) => projectTitles.get(cwd), [projectTitles]);
 
   const tasks = list?.tasks ?? null;
@@ -366,10 +414,11 @@ export function RubatoScheduleSettingsPanel() {
         status: statusFilter,
         search,
         modelNameOf: nameOf,
+        systemPromptLabelOf,
         home,
         lang,
       }),
-    [tasks, scope, statusFilter, search, nameOf, home, lang],
+    [tasks, scope, statusFilter, search, nameOf, systemPromptLabelOf, home, lang],
   );
   const primaryPartition = useMemo(
     () => partitionAndGroup(filtered.primary, { groupMode, home, projectTitleOf, lang }),
@@ -387,6 +436,8 @@ export function RubatoScheduleSettingsPanel() {
           environmentId={environmentId}
           task={view.task}
           models={models}
+          promptLibrary={promptLibrary}
+          promptLibraryStatus={promptLibraryStatus}
           home={home}
           lang={lang}
           onDone={(saved) => {
@@ -572,6 +623,7 @@ export function RubatoScheduleSettingsPanel() {
             onRunNow={runNow}
             onDelete={remove}
             modelNameOf={nameOf}
+            systemPromptOf={systemPromptOf}
           />
         ) : null}
 
@@ -612,6 +664,7 @@ export function RubatoScheduleSettingsPanel() {
                   onRunNow={runNow}
                   onDelete={remove}
                   modelNameOf={nameOf}
+                  systemPromptOf={systemPromptOf}
                 />
               </div>
             ) : null}
@@ -638,6 +691,7 @@ function TaskSections({
   onRunNow,
   onDelete,
   modelNameOf,
+  systemPromptOf,
 }: {
   partition: ReturnType<typeof partitionAndGroup>;
   showSectionHeadings: boolean;
@@ -654,6 +708,7 @@ function TaskSections({
   onRunNow: (task: ScheduledTask, fromRunId?: string) => void;
   onDelete: (task: ScheduledTask) => void;
   modelNameOf: (slug: string | null) => string;
+  systemPromptOf: (task: ScheduledTask) => SystemPromptDisplay | null;
 }) {
   const copy = copyFor(lang);
   const renderGroups = (groups: readonly TaskGroup[]) => (
@@ -699,6 +754,7 @@ function TaskSections({
               lang={lang}
               showProjectInline={groupMode === "list"}
               modelName={modelNameOf(task.model)}
+              promptDisplay={systemPromptOf(task)}
               expanded={expanded === task.id}
               signal={signal}
               onToggleExpanded={() => onToggleExpanded(task.id)}
@@ -879,6 +935,7 @@ function TaskRow({
   lang,
   showProjectInline,
   modelName,
+  promptDisplay,
   expanded,
   signal,
   onToggleExpanded,
@@ -895,6 +952,7 @@ function TaskRow({
   lang: ScheduleLang;
   showProjectInline: boolean;
   modelName: string;
+  promptDisplay: SystemPromptDisplay | null;
   expanded: boolean;
   signal: number;
   onToggleExpanded: () => void;
@@ -1037,6 +1095,26 @@ function TaskRow({
                 {task.model ? <ModelIcon slug={task.model} /> : null}
                 <span>{modelName}</span>
               </span>
+              {promptDisplay ? (
+                <>
+                  <span aria-hidden>·</span>
+                  <span
+                    className={cn(
+                      "inline-flex max-w-44 items-center gap-1",
+                      promptDisplay.status !== "ok" && "text-destructive-foreground",
+                    )}
+                    title={promptDisplay.source ? tildePath(promptDisplay.source, home) : promptDisplay.label}
+                  >
+                    <SparklesIcon className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">{promptDisplay.label}</span>
+                    {promptDisplay.status === "missing" ? (
+                      <span className="shrink-0">({copy.fields.systemPromptMissingBadge})</span>
+                    ) : promptDisplay.status === "unregistered" ? (
+                      <span className="shrink-0">({copy.fields.systemPromptUnregisteredBadge})</span>
+                    ) : null}
+                  </span>
+                </>
+              ) : null}
               {showProjectInline && task.cwd ? (
                 <>
                   <span aria-hidden>·</span>
@@ -1112,6 +1190,13 @@ function TaskRow({
               {copy.editModelAndSettings}
             </Button>
           </div>
+
+          {promptDisplay && promptDisplay.status !== "ok" ? (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
+              <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{copy.fields.systemPromptMissingWarning}</span>
+            </div>
+          ) : null}
 
           {/* Conditional info box */}
           {task.condition ? (
@@ -1295,6 +1380,7 @@ function RunHistory({
 
 const OTHER_FOLDER = "__other__";
 const DEFAULT = "__default__";
+const CUSTOM_SYSTEM_PROMPT = "__custom__";
 const KINDS: readonly ScheduleKind[] = ["daily", "weekdays", "weekly", "interval", "once"];
 const DESTINATIONS: readonly Destination[] = ["session", "companion", "conversation"];
 
@@ -1306,6 +1392,8 @@ function TaskFormView({
   environmentId,
   task,
   models,
+  promptLibrary,
+  promptLibraryStatus,
   home,
   lang,
   onDone,
@@ -1313,6 +1401,8 @@ function TaskFormView({
   environmentId: EnvironmentId;
   task: ScheduledTask | null;
   models: readonly RubatoModel[];
+  promptLibrary: readonly SessionPromptEntry[];
+  promptLibraryStatus: SystemPromptLibraryStatus;
   home: string | null;
   lang: ScheduleLang;
   onDone: (saved: ScheduledTask | null) => void;
@@ -1336,6 +1426,11 @@ function TaskFormView({
       for (const key of Object.keys(patch)) delete next[key as keyof FormErrors];
       if ("kind" in patch || "everyHours" in patch || "everyMinutes" in patch || "windowOn" in patch) delete next.schedule;
       if ("windowStart" in patch || "windowEnd" in patch) delete next.window;
+      if ("systemPromptMode" in patch || "systemPromptId" in patch) {
+        delete next.systemPrompt;
+        delete next.systemPromptText;
+        delete next.systemPromptLabel;
+      }
       return next;
     });
     if ("conditionCommand" in patch || "conditionMode" in patch || "conditionTimeoutSec" in patch || "conditionOn" in patch) {
@@ -1393,6 +1488,30 @@ function TaskFormView({
   const message = form.destination !== "session";
   const destinations: readonly Destination[] =
     task && destinationOf(task.sendTo) === "conversation" ? DESTINATIONS : ["session", "companion"];
+  const availablePrompts = useMemo(
+    () => promptLibrary.filter((entry) => !entry.missing),
+    [promptLibrary],
+  );
+  const selectedPromptDisplay = useMemo(
+    () =>
+      form.systemPromptMode === "registered" && form.systemPromptId
+        ? systemPromptDisplay({ id: form.systemPromptId }, promptLibrary, lang, promptLibraryStatus)
+        : null,
+    [form.systemPromptMode, form.systemPromptId, promptLibrary, lang, promptLibraryStatus],
+  );
+  const missingSelectedPrompt = Boolean(selectedPromptDisplay && selectedPromptDisplay.status !== "ok");
+  const systemPromptSelectValue =
+    form.systemPromptMode === "default"
+      ? DEFAULT
+      : form.systemPromptMode === "inline"
+        ? CUSTOM_SYSTEM_PROMPT
+        : form.systemPromptId || DEFAULT;
+  const systemPromptTriggerLabel =
+    form.systemPromptMode === "default"
+      ? copy.fields.systemPromptDefault
+      : form.systemPromptMode === "inline"
+        ? copy.fields.systemPromptCustom
+        : (selectedPromptDisplay?.label ?? copy.fields.systemPromptDefault);
 
   const pickFolder = async () => {
     const picked = await readLocalApi()?.dialogs.pickFolder(form.cwd ? { initialPath: form.cwd } : undefined);
@@ -1766,6 +1885,129 @@ function TaskFormView({
               ) : null}
             </div>
             <FieldError message={errors.model ?? errors.thinking} />
+          </SettingsRow>
+        )}
+
+        {message ? null : (
+          <SettingsRow title={copy.fields.systemPrompt} description={copy.fields.systemPromptHint}>
+            <div className="mt-2 space-y-2.5">
+              <Select
+                value={systemPromptSelectValue}
+                onValueChange={(next) => {
+                  if (typeof next !== "string") return;
+                  if (next === DEFAULT) {
+                    set({ systemPromptMode: "default" });
+                    return;
+                  }
+                  if (next === CUSTOM_SYSTEM_PROMPT) {
+                    set({ systemPromptMode: "inline" });
+                    return;
+                  }
+                  set({ systemPromptMode: "registered", systemPromptId: next });
+                }}
+              >
+                <SelectTrigger size="sm" className="min-w-56" aria-label={copy.fields.systemPrompt}>
+                  <SelectValue>
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      {form.systemPromptMode !== "default" ? (
+                        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      ) : null}
+                      <span className="truncate">{systemPromptTriggerLabel}</span>
+                      {selectedPromptDisplay?.status === "missing" ? (
+                        <span className="shrink-0 text-xs text-destructive-foreground">
+                          ({copy.fields.systemPromptMissingBadge})
+                        </span>
+                      ) : selectedPromptDisplay?.status === "unregistered" ? (
+                        <span className="shrink-0 text-xs text-destructive-foreground">
+                          ({copy.fields.systemPromptUnregisteredBadge})
+                        </span>
+                      ) : null}
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="start" alignItemWithTrigger={false}>
+                  <SelectItem value={DEFAULT}>{copy.fields.systemPromptDefault}</SelectItem>
+                  {availablePrompts.map((entry) => (
+                    <SelectItem key={entry.id} value={entry.id}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">{entry.label}</span>
+                        <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
+                          {tildePath(entry.source, home)}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                  {form.systemPromptMode === "registered" &&
+                  form.systemPromptId &&
+                  !availablePrompts.some((entry) => entry.id === form.systemPromptId) ? (
+                    <SelectItem value={form.systemPromptId}>
+                      <span className="flex min-w-0 flex-col">
+                        <span className={cn("truncate", selectedPromptDisplay?.status !== "ok" && "text-destructive-foreground")}>
+                          {selectedPromptDisplay?.label ?? form.systemPromptId}
+                          {selectedPromptDisplay?.status === "missing"
+                            ? ` (${copy.fields.systemPromptMissingBadge})`
+                            : selectedPromptDisplay?.status === "unregistered"
+                              ? ` (${copy.fields.systemPromptUnregisteredBadge})`
+                              : ""}
+                        </span>
+                        {selectedPromptDisplay?.source ? (
+                          <span className="truncate font-mono text-xs text-muted-foreground" translate="no">
+                            {tildePath(selectedPromptDisplay.source, home)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </SelectItem>
+                  ) : null}
+                  <SelectItem value={CUSTOM_SYSTEM_PROMPT}>{copy.fields.systemPromptCustom}</SelectItem>
+                </SelectPopup>
+              </Select>
+              <FieldError message={errors.systemPrompt} />
+
+              {promptLibraryStatus === "error" ? (
+                <p className="text-xs text-muted-foreground">{copy.fields.systemPromptLoadError}</p>
+              ) : null}
+
+              {missingSelectedPrompt ? (
+                <Alert variant="warning">
+                  <TriangleAlertIcon />
+                  <AlertDescription>{copy.fields.systemPromptMissingWarning}</AlertDescription>
+                </Alert>
+              ) : null}
+
+              {form.systemPromptMode === "inline" ? (
+                <div className="space-y-3 rounded-lg border border-border/60 bg-background/30 p-3">
+                  <div>
+                    <label htmlFor={`${id}-sp-label`} className="block text-xs font-medium text-muted-foreground">
+                      {copy.fields.systemPromptLabel}
+                    </label>
+                    <Input
+                      id={`${id}-sp-label`}
+                      className="mt-1.5"
+                      placeholder={copy.fields.systemPromptLabelPlaceholder}
+                      maxLength={200}
+                      value={form.systemPromptLabel}
+                      aria-invalid={Boolean(errors.systemPromptLabel) || undefined}
+                      onChange={(event) => set({ systemPromptLabel: event.target.value })}
+                    />
+                    <FieldError message={errors.systemPromptLabel} />
+                  </div>
+                  <div>
+                    <label htmlFor={`${id}-sp-text`} className="block text-xs font-medium text-muted-foreground">
+                      {copy.fields.systemPromptText}
+                    </label>
+                    <Textarea
+                      id={`${id}-sp-text`}
+                      className="mt-1.5 min-h-28"
+                      placeholder={copy.fields.systemPromptTextPlaceholder}
+                      value={form.systemPromptText}
+                      aria-invalid={Boolean(errors.systemPromptText) || undefined}
+                      onChange={(event) => set({ systemPromptText: event.target.value })}
+                    />
+                    <FieldError message={errors.systemPromptText} />
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </SettingsRow>
         )}
 

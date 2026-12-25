@@ -249,6 +249,7 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
           update: update(row.id),
           log,
           signal: controller.signal,
+          env,
           ...runOptions,
         });
       }
@@ -328,7 +329,7 @@ export function createScheduler({ store, engine, now = () => new Date(), tickMs 
       log('run due', { runId: row.id, taskId: task.id, trigger: row.trigger, scheduledFor: row.scheduledFor });
       launch(task, row, task.sendTo
         ? () => executeMessageRun({ task, row, engine, update: update(row.id), log, env })
-        : () => executeRun({ task, row, engine, update: update(row.id), log, signal: controller.signal, ...runOptions }));
+        : () => executeRun({ task, row, engine, update: update(row.id), log, signal: controller.signal, env, ...runOptions }));
     }
     for (const check of conditionChecks) {
       launch(check.task, { id: check.id, taskId: check.task.id }, () => executeConditionThenRun(check), {

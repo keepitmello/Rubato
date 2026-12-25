@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { MESSAGE_CHARS, createScheduleStore } from '../src/index.mjs';
+import { MESSAGE_CHARS, SYSTEM_PROMPT_LABEL_LIMIT, SYSTEM_PROMPT_LIMIT, createScheduleStore, validateSystemPrompt } from '../src/index.mjs';
 
 let root;
 let project;
@@ -215,19 +215,22 @@ describe('message tasks', () => {
     expect((await refusal(store().create(message({ cwd: project })))).field).toBe('cwd');
     expect((await refusal(store().create(message({ model: 'xai/grok-4.7' })))).field).toBe('model');
     expect((await refusal(store().create(message({ thinking: 'high' })))).field).toBe('thinking');
+    expect((await refusal(store().create(message({ systemPrompt: { id: 'file:/tmp/p.md' } })))).field).toBe('systemPrompt');
+    expect((await refusal(store().create(message({ systemPrompt: { text: 'Be brief.' } })))).field).toBe('systemPrompt');
     expect((await refusal(store().create(message({ sendTo: 'not a session' })))).field).toBe('sendTo');
     expect((await refusal(store().create(message({ prompt: 'x'.repeat(MESSAGE_CHARS + 1) })))).field).toBe('prompt');
     // Empty folder and model fields, as a form sends them, are not a folder or a model.
-    expect((await store().create(message({ cwd: '', model: null, thinking: null }))).cwd).toBeNull();
+    const cleanMessage = await store().create(message({ cwd: '', model: null, thinking: null, systemPrompt: null }));
+    expect(cleanMessage).toMatchObject({ cwd: null, systemPrompt: null });
   });
 
   test('switching a session task to a message drops its folder and model; switching back needs a folder', async () => {
-    const task = await store().create(input({ model: 'xai/grok-4.7', thinking: 'high' }));
+    const task = await store().create(input({ model: 'xai/grok-4.7', thinking: 'high', systemPrompt: { text: 'Act as a reviewer.', label: 'Reviewer' } }));
     const toMessage = await store().update(task.id, { sendTo: 'companion' });
-    expect(toMessage).toMatchObject({ sendTo: 'companion', cwd: null, model: null, thinking: null });
+    expect(toMessage).toMatchObject({ sendTo: 'companion', cwd: null, model: null, thinking: null, systemPrompt: null });
     expect((await refusal(store().update(task.id, { sendTo: null }))).field).toBe('cwd');
     const back = await store().update(task.id, { sendTo: null, cwd: project });
-    expect(back).toMatchObject({ sendTo: null, cwd: project, model: null });
+    expect(back).toMatchObject({ sendTo: null, cwd: project, model: null, systemPrompt: null });
     // Renaming a message task touches nothing else.
     await store().update(task.id, { sendTo: SESSION, cwd: null });
     expect(await store().update(task.id, { name: 'Renamed' })).toMatchObject({ name: 'Renamed', sendTo: SESSION, cwd: null });
@@ -236,6 +239,50 @@ describe('message tasks', () => {
   test('a session prompt too long for a message cannot become one', async () => {
     const task = await store().create(input({ prompt: 'x'.repeat(MESSAGE_CHARS + 1) }));
     expect((await refusal(store().update(task.id, { sendTo: 'companion' }))).field).toBe('prompt');
+  });
+});
+
+describe('systemPrompt', () => {
+  test('supports registered id, inline text with optional label, clearing, and backward compatibility', async () => {
+    const defaultTask = await store().create(input());
+    expect(defaultTask.systemPrompt).toBeNull();
+
+    const registered = await store().create(input({ systemPrompt: { id: '  file:/Users/wy/.rubato/prompts/helena.md  ' } }));
+    expect(registered.systemPrompt).toEqual({ id: 'file:/Users/wy/.rubato/prompts/helena.md' });
+
+    const inlineWithLabel = await store().update(registered.id, { systemPrompt: { text: 'Be concise.\nUse bullets.', label: '  Concise  ' } });
+    expect(inlineWithLabel.systemPrompt).toEqual({ text: 'Be concise.\nUse bullets.', label: 'Concise' });
+
+    const inlinePlain = await store().update(registered.id, { systemPrompt: 'Just raw text.' });
+    expect(inlinePlain.systemPrompt).toEqual({ text: 'Just raw text.' });
+
+    const blankLabel = await store().update(registered.id, { systemPrompt: { text: 'No label.', label: '   ' } });
+    expect(blankLabel.systemPrompt).toEqual({ text: 'No label.' });
+
+    const clearedByNull = await store().update(registered.id, { systemPrompt: null });
+    expect(clearedByNull.systemPrompt).toBeNull();
+
+    await store().update(registered.id, { systemPrompt: { text: 'Temp' } });
+    const clearedByEmpty = await store().update(registered.id, { systemPrompt: '' });
+    expect(clearedByEmpty.systemPrompt).toBeNull();
+
+    // Legacy state.json without systemPrompt reads cleanly as null.
+    await store().mutate((state) => { delete state.tasks[0].systemPrompt; });
+    expect((await store().get(defaultTask.id)).systemPrompt).toBeNull();
+  });
+
+  test('rejects invalid systemPrompt shapes and oversize text or labels', async () => {
+    expect(validateSystemPrompt(null)).toBeNull();
+    expect(validateSystemPrompt(undefined)).toBeNull();
+    expect(validateSystemPrompt('')).toBeNull();
+    expect((await refusal(store().create(input({ systemPrompt: '   ' })))).field).toBe('systemPrompt.text');
+    expect((await refusal(store().create(input({ systemPrompt: { id: 'file:/a.md', text: 'both' } })))).field).toBe('systemPrompt');
+    expect((await refusal(store().create(input({ systemPrompt: { id: '  ' } })))).field).toBe('systemPrompt.id');
+    expect((await refusal(store().create(input({ systemPrompt: { text: '  ' } })))).field).toBe('systemPrompt.text');
+    expect((await refusal(store().create(input({ systemPrompt: { text: 'x'.repeat(SYSTEM_PROMPT_LIMIT + 1) } })))).field).toBe('systemPrompt.text');
+    expect((await refusal(store().create(input({ systemPrompt: { text: 'ok', label: 'a'.repeat(SYSTEM_PROMPT_LABEL_LIMIT + 1) } })))).field).toBe('systemPrompt.label');
+    expect((await refusal(store().create(input({ systemPrompt: {} })))).field).toBe('systemPrompt');
+    expect((await refusal(store().create(input({ systemPrompt: 123 })))).field).toBe('systemPrompt');
   });
 });
 

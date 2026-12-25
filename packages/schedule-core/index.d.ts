@@ -12,7 +12,16 @@ export type Schedule =
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
 export type SkipReason = "sleep" | "not-running" | "overlap" | "condition-unmet" | "condition-unchanged"
 export type FailureReason = "cwd-missing" | "engine-unavailable" | "start-failed" | "model" | "turn-error" | "aborted" | "interrupted"
-  | "no-target" | "delivery-failed" | "condition-error"
+  | "no-target" | "delivery-failed" | "condition-error" | "system-prompt"
+
+export type TaskSystemPrompt =
+  | { readonly id: string }
+  | { readonly text: string; readonly label?: string }
+
+export type TaskSystemPromptInput =
+  | string
+  | { readonly id: string }
+  | { readonly text: string; readonly label?: string | null }
 
 export type ConditionMode = "on_change" | "every_match"
 
@@ -71,6 +80,8 @@ export interface Task {
   prompt: string
   model: string | null
   thinking: ThinkingLevel | null
+  /** Null: Rubato's default system prompt. Set: registered prompt `{ id }` or inline `{ text, label? }`. Null for message tasks. */
+  systemPrompt: TaskSystemPrompt | null
   schedule: Schedule
   condition: TaskCondition | null
   conditionState: ConditionState | null
@@ -126,6 +137,7 @@ export interface TaskInput {
   condition?: TaskConditionInput | null
   model?: string | null
   thinking?: ThinkingLevel | null
+  systemPrompt?: TaskSystemPromptInput | null
   enabled?: boolean
 }
 
@@ -177,6 +189,8 @@ export declare const CONDITION_PREVIEW_CHARS: number
 export declare const EMPTY_CONDITION_FINGERPRINT: string
 export declare const COMPANION_TARGET: "companion"
 export declare const MESSAGE_CHARS: number
+export declare const SYSTEM_PROMPT_LIMIT: number
+export declare const SYSTEM_PROMPT_LABEL_LIMIT: number
 export declare function validateCondition(value: unknown): TaskCondition | null
 export declare function conditionSpawnSpec(command: string, options?: {
   platform?: NodeJS.Platform; env?: Record<string, string | undefined>
@@ -193,6 +207,7 @@ export declare function evaluateCondition(condition: TaskConditionInput, options
 }): Promise<ConditionEvaluation>
 export declare function validateSendTo(value: unknown): SendTo | null
 export declare function validateMessageText(value: unknown): string
+export declare function validateSystemPrompt(value: unknown): TaskSystemPrompt | null
 export declare const GRACE_MS: number
 export declare const RUNS_KEPT_PER_TASK: number
 export declare function createScheduleStore(options?: { env?: Record<string, string | undefined>; now?: () => Date; root?: string }): ScheduleStore

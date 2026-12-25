@@ -21,6 +21,10 @@ export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium',
 export const COMPANION_TARGET = 'companion';
 /** A scheduled message's own cap; it rides one session-link delivery with a short header. */
 export const MESSAGE_CHARS = 7000;
+/** Aligns with pi-server's replacement system prompt limit (session-files.mjs SYSTEM_PROMPT_LIMIT). */
+export const SYSTEM_PROMPT_LIMIT = 512 * 1024;
+export const SYSTEM_PROMPT_LABEL_LIMIT = 200;
+const SYSTEM_PROMPT_ID_LIMIT = 4096;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,99}$/;
 // The id after the provider may itself hold slashes (opengateway/deepseek/deepseek-v4.1-flash-ultrafast).
 const MODEL_ID = /^[a-z0-9][a-z0-9-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}){1,3}$/;
@@ -87,6 +91,55 @@ export function validateMessageText(value) {
 }
 
 /**
+ * A session task's custom system prompt: null (Rubato default), a registered prompt `{ id }`
+ * from ~/.rubato/session-prompts.json, or inline `{ text, label? }` text.
+ */
+export function validateSystemPrompt(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'string') {
+    if (!value.trim()) throw invalid('Write the system prompt text.', 'systemPrompt.text');
+    if (value.length > SYSTEM_PROMPT_LIMIT) {
+      throw invalid(`Keep the system prompt under ${SYSTEM_PROMPT_LIMIT.toLocaleString('en-US')} characters.`, 'systemPrompt.text');
+    }
+    return { text: value };
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw invalid('System prompt must be a registered prompt id, inline text, or null.', 'systemPrompt');
+  }
+  const hasId = value.id !== undefined && value.id !== null;
+  const hasText = value.text !== undefined && value.text !== null;
+  if (hasId && hasText) {
+    throw invalid('Choose either a registered prompt id or inline system prompt text, not both.', 'systemPrompt');
+  }
+  if (hasId) {
+    const id = typeof value.id === 'string' ? value.id.trim() : '';
+    if (!id) throw invalid('Choose a registered system prompt.', 'systemPrompt.id');
+    if (id.length > SYSTEM_PROMPT_ID_LIMIT) {
+      throw invalid(`Keep the system prompt id under ${SYSTEM_PROMPT_ID_LIMIT.toLocaleString('en-US')} characters.`, 'systemPrompt.id');
+    }
+    return { id };
+  }
+  if (hasText) {
+    if (typeof value.text !== 'string' || !value.text.trim()) {
+      throw invalid('Write the system prompt text.', 'systemPrompt.text');
+    }
+    if (value.text.length > SYSTEM_PROMPT_LIMIT) {
+      throw invalid(`Keep the system prompt under ${SYSTEM_PROMPT_LIMIT.toLocaleString('en-US')} characters.`, 'systemPrompt.text');
+    }
+    if (value.label !== undefined && value.label !== null) {
+      if (typeof value.label !== 'string') throw invalid('System prompt label must be a string.', 'systemPrompt.label');
+      const label = value.label.trim();
+      if (label.length > SYSTEM_PROMPT_LABEL_LIMIT) {
+        throw invalid(`Keep the system prompt label under ${SYSTEM_PROMPT_LABEL_LIMIT} characters.`, 'systemPrompt.label');
+      }
+      return label ? { text: value.text, label } : { text: value.text };
+    }
+    return { text: value.text };
+  }
+  throw invalid('System prompt must specify either a registered prompt id or inline text.', 'systemPrompt');
+}
+
+/**
  * Validates the user-editable fields present in `input`; `partial` allows missing ones. `current`
  * is the task an update changes: whether it sends a message decides which fields it needs.
  */
@@ -106,10 +159,10 @@ export function validateTaskFields(input, { partial = false, now = new Date(), c
   }
   if (sendTo !== null) {
     // A message reaches a conversation that already exists: no folder, no model, no session.
-    for (const [key, what] of [['cwd', 'folder'], ['model', 'model'], ['thinking', 'thinking level']]) {
+    for (const [key, what] of [['cwd', 'folder'], ['model', 'model'], ['thinking', 'thinking level'], ['systemPrompt', 'system prompt']]) {
       if (given(key)) throw invalid(`A message task starts no session, so it has no ${what}.`, key);
     }
-    if (!partial || switched) Object.assign(out, { cwd: null, model: null, thinking: null });
+    if (!partial || switched) Object.assign(out, { cwd: null, model: null, thinking: null, systemPrompt: null });
     if (has('prompt') || !partial) out.prompt = validateMessageText(input.prompt);
     else if (switched) validateMessageText(current?.prompt);
   } else {
@@ -134,6 +187,8 @@ export function validateTaskFields(input, { partial = false, now = new Date(), c
       }
       out.thinking = thinking;
     } else if (!partial) out.thinking = null;
+    if (has('systemPrompt')) out.systemPrompt = validateSystemPrompt(input.systemPrompt);
+    else if (!partial) out.systemPrompt = null;
   }
   if (has('schedule') || !partial) out.schedule = validateSchedule(input.schedule, { now });
   if (has('condition')) out.condition = validateCondition(input.condition);
@@ -244,7 +299,8 @@ export function createScheduleStore(options = {}) {
     const { evaluatedThrough: _cursor, ...fields } = task;
     const next = task.enabled ? nextRunAfter(task.schedule, now) : null;
     const lastRun = state.runs.findLast((run) => run.taskId === task.id) ?? null;
-    return { ...fields, sendTo: task.sendTo ?? null, condition: task.condition ?? null, conditionState: task.conditionState ?? null,
+    return { ...fields, sendTo: task.sendTo ?? null, systemPrompt: task.systemPrompt ?? null,
+      condition: task.condition ?? null, conditionState: task.conditionState ?? null,
       summary: describeSchedule(task.schedule, { now }), nextRunAt: next?.toISOString() ?? null,
       nextRunLabel: formatNextRun(next, now), lastRun, running: isRunning(state, task.id) };
   }
@@ -279,7 +335,8 @@ export function createScheduleStore(options = {}) {
       return mutate((state) => {
         const at = now.toISOString();
         const task = { id: randomUUID(), name: fields.name, sendTo: fields.sendTo, cwd: fields.cwd, prompt: fields.prompt,
-          model: fields.model, thinking: fields.thinking, schedule: fields.schedule, condition: fields.condition ?? null,
+          model: fields.model, thinking: fields.thinking, systemPrompt: fields.systemPrompt ?? null,
+          schedule: fields.schedule, condition: fields.condition ?? null,
           conditionState: null, enabled: fields.enabled ?? true,
           createdAt: at, updatedAt: at, evaluatedThrough: at };
         state.tasks.push(task);

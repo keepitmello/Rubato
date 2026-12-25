@@ -55,6 +55,55 @@ test('scheduler maps presented catalog aliases like cursor/grok-4.7 to their liv
   assert.equal(row.status, 'success');
 });
 
+test('scheduled AGY run forwards resolved systemPrompt alongside agy selection to client.create', async () => {
+  const createdArgs = [];
+  const row = { id: 'run-agy-sp', title: 'Scheduled AGY prompt test' };
+  await executeRun({
+    engine: {
+      connect: async () => ({
+        create: async (opts) => { createdArgs.push(opts); return { sessionId: 'agy-sp-session' }; },
+        attach: async () => {},
+        detach: async () => {},
+        close: async () => {},
+        subscribeSession: async () => async () => {},
+        snapshot: async () => ({ sequence: 0 }),
+        command: async (cmd) => {
+          if (cmd.type === 'get_state') {
+            return {
+              isStreaming: false,
+              isCompacting: false,
+              pendingMessageCount: 0,
+              model: { provider: 'rubato-agy-cli', id: `login/${HYDROGEN}` },
+            };
+          }
+          if (cmd.type === 'get_messages') {
+            return { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'ok' }] }] };
+          }
+          return {};
+        },
+      }),
+    },
+    row,
+    task: {
+      cwd: import.meta.dirname,
+      model,
+      thinking: null,
+      prompt: 'hi',
+      systemPrompt: { text: 'You are an Antigravity research assistant.', label: 'AGY Research' },
+    },
+    update: (patch) => Object.assign(row, patch),
+    quietMs: 1,
+    pollMs: 1,
+  });
+  assert.equal(row.status, 'success', JSON.stringify(row));
+  assert.equal(createdArgs.length, 1);
+  assert.deepEqual(createdArgs[0].agy, { model, thinking: null });
+  assert.deepEqual(createdArgs[0].systemPrompt, {
+    text: 'You are an Antigravity research assistant.',
+    label: 'AGY Research',
+  });
+});
+
 test('scheduled model replay, explicit switch refusal and missing login reach the RPC caller',
   { skip: !process.env.RUBATO_TEST_CANDIDATE }, async t => {
     const root = await mkdtemp('/tmp/rb-agy-control-');

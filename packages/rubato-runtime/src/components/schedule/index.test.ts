@@ -1,7 +1,7 @@
 /// <reference types="bun-types" />
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { access, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -220,6 +220,391 @@ describe("schedule tool", () => {
     expect(SCHEDULE_TOOL_DESCRIPTION).toContain("test_condition")
     expect(SCHEDULE_TOOL_DESCRIPTION).toContain("ego-browser")
     expect(SCHEDULE_TOOL_DESCRIPTION).toContain("osascript")
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("system_prompt")
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("list_prompts")
+    expect(SCHEDULE_TOOL_DESCRIPTION).toContain("plain strings are always treated as inline text")
+  })
+
+  it("#given registered prompts and inline text #when creating, inspecting, updating, and clearing system_prompt #then all forms round-trip cleanly with helpful errors", async () => {
+    const home = join(root, "home")
+    const promptsDir = join(home, ".rubato", "prompts")
+    await mkdir(promptsDir, { recursive: true })
+    const helenaFile = join(promptsDir, "helena.md")
+    const reviewerA = join(promptsDir, "reviewer-a.md")
+    const reviewerB = join(promptsDir, "reviewer-b.md")
+    const missingFile = join(promptsDir, "missing.md")
+    await writeFile(helenaFile, "You are Helena.")
+    await writeFile(reviewerA, "Reviewer A")
+    await writeFile(reviewerB, "Reviewer B")
+    await writeFile(
+      join(home, ".rubato", "session-prompts.json"),
+      JSON.stringify({
+        version: 1,
+        prompts: [
+          { path: helenaFile, label: "헬레나" },
+          { path: reviewerA, label: "Reviewer" },
+          { path: reviewerB, label: "Reviewer" },
+          { path: missingFile, label: "Ghost" },
+        ],
+      }),
+    )
+    const env = { HOME: home }
+
+    // list_prompts discovers registered prompts and flags missing files.
+    const listedPrompts = await runScheduleTool(store, { action: "list_prompts" }, session, undefined, undefined, env)
+    expect(listedPrompts.isError).toBeUndefined()
+    expect(text(listedPrompts)).toContain(`헬레나 [id file:${helenaFile}]`)
+    expect(text(listedPrompts)).toContain("Ghost")
+    expect(text(listedPrompts)).toContain("(missing on disk)")
+
+    // Create by registered label via { id }.
+    const longPrompt = "A".repeat(350)
+    const created = await runScheduleTool(store, {
+      action: "create",
+      name: "Helena Briefing",
+      prompt: longPrompt,
+      system_prompt: { id: "헬레나" },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(created.isError).toBeUndefined()
+    expect(text(created)).toContain(`system prompt: 헬레나 (file:${helenaFile})`)
+    const [saved] = (await store.list()).tasks
+    expect(saved?.systemPrompt).toEqual({ id: `file:${helenaFile}` })
+
+    // action: "get" returns full untruncated prompt and registered prompt metadata.
+    const gotReg = await runScheduleTool(store, { action: "get", task: "Helena Briefing" }, session, undefined, undefined, env)
+    expect(gotReg.isError).toBeUndefined()
+    expect(text(gotReg)).toContain(longPrompt)
+    expect(text(gotReg)).toContain(`registered "헬레나" (file:${helenaFile}, source: ${helenaFile})`)
+
+    // Update with inline { text, label } and inspect full untruncated inline text via "get".
+    const longSystemPrompt = `Line 1: strict audit\n${"B".repeat(400)}`
+    const updatedInline = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: { text: longSystemPrompt, label: "Strict auditor" },
+    }, session, undefined, undefined, env)
+    expect(updatedInline.isError).toBeUndefined()
+    expect(text(updatedInline)).toContain('system prompt: Strict auditor (421 chars; use action "get" to read full text)')
+
+    const gotInline = await runScheduleTool(store, { action: "get", task: "Helena Briefing" }, session, undefined, undefined, env)
+    expect(gotInline.isError).toBeUndefined()
+    expect(text(gotInline)).toContain('system prompt: custom inline "Strict auditor" (421 chars)')
+    expect(text(gotInline)).toContain(longSystemPrompt)
+
+    // Plain string is always inline text, even when it matches a registered prompt label or starts with file:.
+    const byPlainLabel = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: "헬레나",
+    }, session, undefined, undefined, env)
+    expect(byPlainLabel.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toEqual({ text: "헬레나" })
+
+    const byPlainFilePrefix = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: "file:/nope.md",
+    }, session, undefined, undefined, env)
+    expect(byPlainFilePrefix.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toEqual({ text: "file:/nope.md" })
+
+    // Plain string freeform text saves as inline { text }.
+    const byPlainText = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: "You are a concise release engineer.",
+    }, session, undefined, undefined, env)
+    expect(byPlainText.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toEqual({ text: "You are a concise release engineer." })
+
+    // Clear back to Rubato default via null and "".
+    const clearedNull = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: null,
+    }, session, undefined, undefined, env)
+    expect(clearedNull.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toBeNull()
+    expect(text(await runScheduleTool(store, { action: "get", task: "Helena Briefing" }, session, undefined, undefined, env))).toContain("system prompt: Rubato default")
+
+    await runScheduleTool(store, { action: "update", task: "Helena Briefing", system_prompt: { id: `file:${helenaFile}` } }, session, undefined, undefined, env)
+    const clearedEmpty = await runScheduleTool(store, { action: "update", task: "Helena Briefing", system_prompt: "" }, session, undefined, undefined, env)
+    expect(clearedEmpty.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toBeNull()
+
+    // Helpful validation errors: unknown registered prompt names available ones; ambiguous names ids; missing says missing on disk.
+    const unknown = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: { id: "Nonexistent" },
+    }, session, undefined, undefined, env)
+    expect(unknown.isError).toBe(true)
+    expect(text(unknown)).toContain('Registered prompt "Nonexistent" was not found.')
+    expect(text(unknown)).toContain(`헬레나 (file:${helenaFile})`)
+
+    const unknownFile = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: { id: "file:/nope.md" },
+    }, session, undefined, undefined, env)
+    expect(unknownFile.isError).toBe(true)
+    expect(text(unknownFile)).toContain("Available registered prompts:")
+
+    const ambiguous = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: { id: "Reviewer" },
+    }, session, undefined, undefined, env)
+    expect(ambiguous.isError).toBe(true)
+    expect(text(ambiguous)).toContain(`file:${reviewerA}`)
+    expect(text(ambiguous)).toContain(`file:${reviewerB}`)
+
+    const missing = await runScheduleTool(store, {
+      action: "update",
+      task: "Helena Briefing",
+      system_prompt: { id: "Ghost" },
+    }, session, undefined, undefined, env)
+    expect(missing.isError).toBe(true)
+    expect(text(missing)).toContain("missing on disk")
+
+    // send_to tasks reject system_prompt, and switching a session task to send_to clears systemPrompt.
+    const msgRefused = await runScheduleTool(store, {
+      action: "create",
+      name: "Bad Msg",
+      prompt: "hi",
+      send_to: "companion",
+      system_prompt: { text: "Nope" },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(msgRefused.isError).toBe(true)
+    expect(text(msgRefused)).toContain("system prompt")
+
+    await runScheduleTool(store, { action: "update", task: "Helena Briefing", system_prompt: { id: "헬레나" } }, session, undefined, undefined, env)
+    const switchedToMsg = await runScheduleTool(store, { action: "update", task: "Helena Briefing", send_to: "companion", prompt: "Short reminder" }, session, undefined, undefined, env)
+    expect(switchedToMsg.isError).toBeUndefined()
+    expect((await store.get(saved!.id)).systemPrompt).toBeNull()
+  })
+
+  it("#given no registry file yet #when listing or resolving prompts #then it discovers seed candidates read-only without writing session-prompts.json", async () => {
+    const home = join(root, "seed-home")
+    const promptsDir = join(home, ".rubato", "prompts")
+    const docsDir = join(home, "Documents")
+    const agentsDir = join(home, ".gemini", "config", "agents")
+    await mkdir(promptsDir, { recursive: true })
+    await mkdir(docsDir, { recursive: true })
+    await mkdir(agentsDir, { recursive: true })
+
+    const personaFile = join(promptsDir, "persona.md")
+    const plainTxt = join(promptsDir, "notes.txt")
+    const hiddenFile = join(promptsDir, ".secret.md")
+    const soulFile = join(docsDir, "SOUL.md")
+    const userAgent = join(agentsDir, "helena.md")
+    await writeFile(personaFile, "---\nname: Persona\n---\nYou are Persona.")
+    await writeFile(plainTxt, "Plain prompt")
+    await writeFile(hiddenFile, "Hidden")
+    await writeFile(soulFile, "# Soul\nBe kind.")
+    await writeFile(userAgent, "---\nname: '헬레나'\n---\nYou are Helena.")
+    for (const internal of [
+      "rubato-lead.md",
+      "rubato-lead-deadbeef.md",
+      "rubato-teammate.md",
+      "rubato-agent.md",
+      "rubato-companion-abcd1234.md",
+      "rubato-prompt-abcd1234.md",
+    ]) {
+      await writeFile(join(agentsDir, internal), "---\nname: Internal\n---\nIgnore me.")
+    }
+    const env = { HOME: home }
+    const registryFile = join(home, ".rubato", "session-prompts.json")
+
+    const listed = await runScheduleTool(store, { action: "list_prompts" }, session, undefined, undefined, env)
+    expect(listed.isError).toBeUndefined()
+    const prompts = listed.details.prompts as Array<{ id: string; label: string; source: string }>
+    expect(prompts).toEqual([
+      { id: `file:${plainTxt}`, label: "notes", source: plainTxt },
+      { id: `file:${personaFile}`, label: "Persona", source: personaFile },
+      { id: `file:${soulFile}`, label: "SOUL", source: soulFile },
+      { id: `file:${userAgent}`, label: "헬레나", source: userAgent },
+    ])
+    expect(text(listed)).not.toContain("Internal")
+    expect(text(listed)).not.toContain(".secret.md")
+    // Read-only: registry file must not be created.
+    await expect(access(registryFile)).rejects.toThrow()
+
+    const created = await runScheduleTool(store, {
+      action: "create",
+      name: "Persona Brief",
+      prompt: "Summarize",
+      system_prompt: { id: "Persona" },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(created.isError).toBeUndefined()
+    expect((await store.list()).tasks[0]!.systemPrompt).toEqual({ id: `file:${personaFile}` })
+    await expect(access(registryFile)).rejects.toThrow()
+  })
+
+  it("#given a malformed or unreadable prompt registry #when using the tool #then registry actions error clearly while inline edits and task listing stay resilient", async () => {
+    const home = join(root, "broken-home")
+    const rubatoDir = join(home, ".rubato")
+    const promptsDir = join(rubatoDir, "prompts")
+    await mkdir(promptsDir, { recursive: true })
+    const personaFile = join(promptsDir, "persona.md")
+    await writeFile(personaFile, "Persona body")
+    const env = { HOME: home }
+
+    // First create a task referencing a valid registered prompt.
+    await writeFile(
+      join(rubatoDir, "session-prompts.json"),
+      JSON.stringify({ version: 1, prompts: [{ path: personaFile, label: "Persona" }] }),
+    )
+    const created = await runScheduleTool(store, {
+      action: "create",
+      name: "Registered Task",
+      prompt: "Run",
+      system_prompt: { id: `file:${personaFile}` },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(created.isError).toBeUndefined()
+    const taskId = (await store.list()).tasks[0]!.id
+
+    // Corrupt the registry file.
+    await writeFile(join(rubatoDir, "session-prompts.json"), "{ not valid json")
+
+    const listPrompts = await runScheduleTool(store, { action: "list_prompts" }, session, undefined, undefined, env)
+    expect(listPrompts.isError).toBe(true)
+    expect(text(listPrompts)).toContain("not valid JSON")
+    expect(text(listPrompts)).not.toContain("No registered system prompts found")
+
+    const createWithId = await runScheduleTool(store, {
+      action: "create",
+      name: "Should Fail",
+      prompt: "Run",
+      system_prompt: { id: `file:${personaFile}` },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(createWithId.isError).toBe(true)
+    expect(text(createWithId)).toContain("not valid JSON")
+
+    // Listing and getting tasks do not crash and report unreadable registry instead of "not registered".
+    const listedTasks = await runScheduleTool(store, { action: "list" }, session, undefined, undefined, env)
+    expect(listedTasks.isError).toBeUndefined()
+    expect(text(listedTasks)).toContain("prompt registry unreadable")
+    expect(text(listedTasks)).not.toContain("not registered")
+
+    const gotTask = await runScheduleTool(store, { action: "get", task: taskId }, session, undefined, undefined, env)
+    expect(gotTask.isError).toBeUndefined()
+    expect(text(gotTask)).toContain("prompt registry unreadable")
+    expect(text(gotTask)).not.toContain("NOT FOUND")
+    expect(gotTask.details.promptRegistryError).toBeDefined()
+    expect(gotTask.details.registeredPrompt).toBeUndefined()
+
+    // Inline object, plain string, null, and "" still work cleanly despite the malformed registry.
+    const updatedInlineObj = await runScheduleTool(store, {
+      action: "update",
+      task: taskId,
+      system_prompt: { text: "Inline override", label: "Override" },
+    }, session, undefined, undefined, env)
+    expect(updatedInlineObj.isError).toBeUndefined()
+    expect((await store.get(taskId)).systemPrompt).toEqual({ text: "Inline override", label: "Override" })
+
+    const updatedPlain = await runScheduleTool(store, {
+      action: "update",
+      task: taskId,
+      system_prompt: "Plain inline",
+    }, session, undefined, undefined, env)
+    expect(updatedPlain.isError).toBeUndefined()
+    expect((await store.get(taskId)).systemPrompt).toEqual({ text: "Plain inline" })
+
+    const clearedNull = await runScheduleTool(store, {
+      action: "update",
+      task: taskId,
+      system_prompt: null,
+    }, session, undefined, undefined, env)
+    expect(clearedNull.isError).toBeUndefined()
+    expect((await store.get(taskId)).systemPrompt).toBeNull()
+
+    const clearedEmpty = await runScheduleTool(store, {
+      action: "update",
+      task: taskId,
+      system_prompt: "",
+    }, session, undefined, undefined, env)
+    expect(clearedEmpty.isError).toBeUndefined()
+    expect((await store.get(taskId)).systemPrompt).toBeNull()
+
+    // Injected throwing listPrompts is also surfaced rather than silently turned into [].
+    const injectedFail = await runScheduleTool(
+      store,
+      { action: "list_prompts" },
+      session,
+      undefined,
+      undefined,
+      env,
+      undefined,
+      async () => { throw new Error("EACCES: permission denied") },
+    )
+    expect(injectedFail.isError).toBe(true)
+    expect(text(injectedFail)).toContain("EACCES: permission denied")
+  })
+
+  it("#given mixed { id, text } or empty/unknown system_prompt objects #when creating or updating #then the tool refuses cleanly", async () => {
+    const home = join(root, "mixed-home")
+    const promptsDir = join(home, ".rubato", "prompts")
+    await mkdir(promptsDir, { recursive: true })
+    const personaFile = join(promptsDir, "persona.md")
+    await writeFile(personaFile, "Persona body")
+    await writeFile(
+      join(home, ".rubato", "session-prompts.json"),
+      JSON.stringify({ version: 1, prompts: [{ path: personaFile, label: "Persona" }] }),
+    )
+    const env = { HOME: home }
+
+    const createMixed = await runScheduleTool(store, {
+      action: "create",
+      name: "Mixed Create",
+      prompt: "Run",
+      system_prompt: { id: `file:${personaFile}`, text: "Inline text" } as never,
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(createMixed.isError).toBe(true)
+    expect(text(createMixed)).toContain("Choose either a registered prompt id or inline system prompt text, not both.")
+    expect((await store.list()).tasks).toEqual([])
+
+    const valid = await runScheduleTool(store, {
+      action: "create",
+      name: "Existing",
+      prompt: "Run",
+      system_prompt: { id: `file:${personaFile}` },
+      schedule: { kind: "daily", time: "09:00" },
+    }, session, undefined, undefined, env)
+    expect(valid.isError).toBeUndefined()
+    const taskId = (await store.list()).tasks[0]!.id
+
+    for (const bad of [
+      { id: `file:${personaFile}`, text: "Inline text" },
+      { id: `file:${personaFile}`, text: "" },
+      { id: "", text: "Inline text" },
+    ]) {
+      const res = await runScheduleTool(store, {
+        action: "update",
+        task: taskId,
+        system_prompt: bad as never,
+      }, session, undefined, undefined, env)
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain("Choose either a registered prompt id or inline system prompt text, not both.")
+    }
+
+    for (const bad of [{}, { label: "Only label" }, { id: null, text: null }]) {
+      const res = await runScheduleTool(store, {
+        action: "update",
+        task: taskId,
+        system_prompt: bad as never,
+      }, session, undefined, undefined, env)
+      expect(res.isError).toBe(true)
+      expect(text(res)).toContain("System prompt must specify either a registered prompt id or inline text.")
+    }
+    // Original task selection remains intact after refused updates.
+    expect((await store.get(taskId)).systemPrompt).toEqual({ id: `file:${personaFile}` })
   })
 })
 

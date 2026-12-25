@@ -30,11 +30,14 @@ import {
   scheduleModels,
   scopeCounts,
   statusLabel,
+  systemPromptDisplay,
+  systemPromptInputFromForm,
   targetLabel,
   taskHasRecentFailure,
   taskNextLabel,
   validateForm,
   whenLabel,
+  type SystemPromptLibraryEntry,
   type TaskForm,
 } from "./RubatoScheduleSettings.logic";
 
@@ -145,6 +148,7 @@ describe("schedule form", () => {
       prompt: "Summarize",
       model: null,
       thinking: null,
+      systemPrompt: null,
       schedule: { kind: "daily", time: "09:00" },
       condition: null,
     });
@@ -187,6 +191,10 @@ describe("schedule form", () => {
     expect(formFieldOf("condition.command")).toBe("conditionCommand");
     expect(formFieldOf("condition.summary")).toBe("conditionSummary");
     expect(formFieldOf("condition.timeoutSec")).toBe("conditionTimeout");
+    expect(formFieldOf("systemPrompt")).toBe("systemPrompt");
+    expect(formFieldOf("systemPrompt.id")).toBe("systemPrompt");
+    expect(formFieldOf("systemPrompt.text")).toBe("systemPromptText");
+    expect(formFieldOf("systemPrompt.label")).toBe("systemPromptLabel");
     expect(formFieldOf("cwd")).toBe("cwd");
     expect(formFieldOf("sendTo")).toBe("conversation");
     expect(formFieldOf(undefined)).toBeNull();
@@ -196,7 +204,14 @@ describe("schedule form", () => {
 
 describe("message tasks", () => {
   it("sends a message to Segno with no folder or model, whatever the hidden inputs still hold", () => {
-    const form = filled({ destination: "companion", model: "xai/grok-4.7", thinking: "high", prompt: " Report time " });
+    const form = filled({
+      destination: "companion",
+      model: "xai/grok-4.7",
+      thinking: "high",
+      systemPromptMode: "inline",
+      systemPromptText: "Hidden prompt",
+      prompt: " Report time ",
+    });
     expect(inputFromForm(form)).toEqual({
       name: "Morning digest",
       sendTo: "companion",
@@ -204,6 +219,7 @@ describe("message tasks", () => {
       prompt: "Report time",
       model: null,
       thinking: null,
+      systemPrompt: null,
       schedule: { kind: "daily", time: "09:00" },
       condition: null,
     });
@@ -654,5 +670,153 @@ describe("Korean and English localization with zero mixed copy", () => {
       ),
     ).toEqual({ label: `${COPY_KO.conditionChecked} 오늘 오전 10:00 · ${COPY_KO.conditionUnmet} ×3`, tone: "muted" });
     expect(runTimeLabel(run({ scheduledFor: dec1At8pm }), now, "ko")).toBe("12월 1일(화) 오후 8:00");
+  });
+});
+
+describe("system prompt form, display, search, and failure reason", () => {
+  const library: readonly SystemPromptLibraryEntry[] = [
+    { id: "file:/Users/wy/.rubato/prompts/helena.md", label: "헬레나", source: "/Users/wy/.rubato/prompts/helena.md" },
+    {
+      id: "file:/Users/wy/.rubato/prompts/gone.md",
+      label: "Ghost",
+      source: "/Users/wy/.rubato/prompts/gone.md",
+      missing: true,
+    },
+  ];
+
+  it("round-trips registered and inline system prompts and validates inputs", () => {
+    const regTask = makeTask({ systemPrompt: { id: "file:/Users/wy/.rubato/prompts/helena.md" } });
+    const regForm = formFromTask(regTask, now);
+    expect(regForm).toMatchObject({
+      systemPromptMode: "registered",
+      systemPromptId: "file:/Users/wy/.rubato/prompts/helena.md",
+    });
+    expect(inputFromForm(regForm)?.systemPrompt).toEqual({ id: "file:/Users/wy/.rubato/prompts/helena.md" });
+
+    const inlineTask = makeTask({ systemPrompt: { text: "Be concise.", label: "Auditor" } });
+    const inlineForm = formFromTask(inlineTask, now);
+    expect(inlineForm).toMatchObject({
+      systemPromptMode: "inline",
+      systemPromptLabel: "Auditor",
+      systemPromptText: "Be concise.",
+    });
+    expect(inputFromForm(inlineForm)?.systemPrompt).toEqual({ text: "Be concise.", label: "Auditor" });
+
+    // Blank label omits label; default mode sends null.
+    expect(systemPromptInputFromForm(filled({ systemPromptMode: "inline", systemPromptText: "Raw", systemPromptLabel: "  " }))).toEqual({
+      text: "Raw",
+    });
+    expect(systemPromptInputFromForm(filled({ systemPromptMode: "default", systemPromptText: "Ignored" }))).toBeNull();
+
+    // Validation checks empty text, empty registered selection, and oversize label.
+    expect(validateForm(filled({ systemPromptMode: "inline", systemPromptText: "   " }), "ko").systemPromptText).toBe(
+      COPY_KO.errors.systemPromptText,
+    );
+    expect(validateForm(filled({ systemPromptMode: "registered", systemPromptId: "" })).systemPrompt).toBe(
+      COPY.errors.systemPromptChoice,
+    );
+    expect(
+      validateForm(filled({ systemPromptMode: "inline", systemPromptText: "ok", systemPromptLabel: "a".repeat(201) }))
+        .systemPromptLabel,
+    ).toBe(COPY.errors.systemPromptLabel);
+  });
+
+  it("computes quiet card display metadata including missing and unregistered registered prompts", () => {
+    expect(systemPromptDisplay(null, library, "en")).toBeNull();
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/helena.md" }, library, "ko")).toEqual({
+      kind: "registered",
+      label: "헬레나",
+      source: "/Users/wy/.rubato/prompts/helena.md",
+      status: "ok",
+    });
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/gone.md" }, library, "en")).toEqual({
+      kind: "registered",
+      label: "Ghost",
+      source: "/Users/wy/.rubato/prompts/gone.md",
+      status: "missing",
+    });
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/removed.md" }, library, "en", true)).toEqual({
+      kind: "registered",
+      label: "removed",
+      source: "/Users/wy/.rubato/prompts/removed.md",
+      status: "unregistered",
+    });
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/removed.md" }, library, "en", "ready")).toEqual({
+      kind: "registered",
+      label: "removed",
+      source: "/Users/wy/.rubato/prompts/removed.md",
+      status: "unregistered",
+    });
+    // Loading or error states must never falsely mark an absent id as unregistered/removed.
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/helena.md" }, [], "en", "loading")).toEqual({
+      kind: "registered",
+      label: "helena",
+      source: "/Users/wy/.rubato/prompts/helena.md",
+      status: "ok",
+    });
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/helena.md" }, [], "ko", "error")).toEqual({
+      kind: "registered",
+      label: "helena",
+      source: "/Users/wy/.rubato/prompts/helena.md",
+      status: "ok",
+    });
+    // Stale cached entries still show their label during an error without flagging absent ids as removed.
+    expect(systemPromptDisplay({ id: "file:/Users/wy/.rubato/prompts/helena.md" }, library, "ko", "error")).toEqual({
+      kind: "registered",
+      label: "헬레나",
+      source: "/Users/wy/.rubato/prompts/helena.md",
+      status: "ok",
+    });
+    expect(COPY.fields.systemPromptLoadError).toBeTruthy();
+    expect(COPY_KO.fields.systemPromptLoadError).toContain("불러올 수 없습니다");
+    // Unrelated edits preserve the stored registered id even when library loading failed.
+    const regTask = makeTask({ systemPrompt: { id: "file:/Users/wy/.rubato/prompts/helena.md" } });
+    const renamed = { ...formFromTask(regTask, now), name: "Renamed digest" };
+    expect(inputFromForm(renamed)?.systemPrompt).toEqual({ id: "file:/Users/wy/.rubato/prompts/helena.md" });
+    expect(systemPromptDisplay({ text: "Custom body" }, library, "ko")).toEqual({
+      kind: "inline",
+      label: COPY_KO.fields.systemPromptCustomFallback,
+      status: "ok",
+    });
+    expect(systemPromptDisplay({ text: "Custom body", label: "Security reviewer" }, library, "en")).toEqual({
+      kind: "inline",
+      label: "Security reviewer",
+      status: "ok",
+    });
+  });
+
+  it("matches search by system prompt label and localizes system-prompt failure reason", () => {
+    const helenaTask = makeTask({ id: "sp-reg", systemPrompt: { id: "file:/Users/wy/.rubato/prompts/helena.md" } });
+    const inlineTask = makeTask({ id: "sp-inline", systemPrompt: { text: "Review", label: "Security reviewer" } });
+    const plainTask = makeTask({ id: "sp-plain", systemPrompt: null });
+    const modelNameOf = () => "Default model";
+    const systemPromptLabelOf = (task: ScheduledTask) => systemPromptDisplay(task.systemPrompt, library, "ko")?.label ?? null;
+
+    expect(
+      filterTasks([helenaTask, inlineTask, plainTask], {
+        scope: "all",
+        status: "all",
+        search: "헬레나",
+        modelNameOf,
+        systemPromptLabelOf,
+        home: "/Users/wy",
+        lang: "ko",
+      }).primary.map((t) => t.id),
+    ).toEqual(["sp-reg"]);
+
+    expect(
+      filterTasks([helenaTask, inlineTask, plainTask], {
+        scope: "all",
+        status: "all",
+        search: "security reviewer",
+        modelNameOf,
+        systemPromptLabelOf,
+        home: "/Users/wy",
+        lang: "en",
+      }).primary.map((t) => t.id),
+    ).toEqual(["sp-inline"]);
+
+    expect(reasonLabel(run({ status: "failed", reason: "system-prompt" }), "en")).toBe(COPY.reasons["system-prompt"]);
+    expect(reasonLabel(run({ status: "failed", reason: "system-prompt" }), "ko")).toBe(COPY_KO.reasons["system-prompt"]);
   });
 });

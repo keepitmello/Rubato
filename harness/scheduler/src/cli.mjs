@@ -4,7 +4,10 @@
 // scheduler runs (inside the profile engine, which launchd keeps). `send` is for scripts: one
 // message into a conversation now (an alert, a finished job), delivered by the scheduler with no
 // session started.
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { COMPANION_TARGET, createScheduleStore, findTask, formatNextRun, ScheduleError } from '../../../packages/schedule-core/src/index.mjs';
+import { listSessionPrompts, sessionPromptPlaces } from '../../t3-integration/src/session-prompts.mjs';
 import { engineLaunchAgentLoaded, startScheduler } from './launchd.mjs';
 import { testTaskCondition } from './service.mjs';
 
@@ -40,6 +43,18 @@ export function describeRun(run) {
 const targetLabel = (sendTo) => (sendTo === COMPANION_TARGET ? 'companion segno (the default)'
   : sendTo.startsWith(`${COMPANION_TARGET}:`) ? `companion ${sendTo.slice(COMPANION_TARGET.length + 1)}` : `conversation ${sendTo}`);
 
+function describeSystemPrompt(systemPrompt, promptsById) {
+  if (!systemPrompt) return null;
+  if ('id' in systemPrompt) {
+    const entry = promptsById.get(systemPrompt.id);
+    if (entry) return `${entry.label} (${systemPrompt.id}${entry.missing ? ', missing' : ''})`;
+    const raw = systemPrompt.id.startsWith('file:') ? systemPrompt.id.slice('file:'.length) : systemPrompt.id;
+    const stem = path.basename(raw).replace(/\.(md|markdown|txt)$/i, '');
+    return `${stem || systemPrompt.id} (${systemPrompt.id}, unregistered)`;
+  }
+  return `${systemPrompt.label ?? 'custom inline'} (${systemPrompt.text.length} chars)`;
+}
+
 export async function main(argv, { env = process.env, out = (text) => process.stdout.write(text), store = createScheduleStore({ env }) } = {}) {
   const args = argv.filter((arg) => arg !== '--json');
   const json = argv.includes('--json');
@@ -48,10 +63,17 @@ export async function main(argv, { env = process.env, out = (text) => process.st
   switch (command) {
     case 'list': {
       const listing = await store.list();
+      const promptsById = new Map();
+      if (listing.tasks.some((task) => !task.sendTo && task.systemPrompt && 'id' in task.systemPrompt)) {
+        const home = env?.HOME ?? env?.USERPROFILE ?? homedir();
+        const prompts = await listSessionPrompts(sessionPromptPlaces({ home }), { initialize: false }).catch(() => []);
+        for (const entry of prompts) promptsById.set(entry.id, entry);
+      }
       const lines = listing.tasks.map((task) => [
         `${task.enabled ? '●' : '○'} ${task.name}  [${task.id.slice(0, 8)}]`,
         `    ${task.summary} · ${task.enabled ? `next: ${task.nextRunLabel ?? '—'}` : 'off'} · ${task.sendTo ? 'message, no session' : task.model ?? 'default model'}`,
         `    ${task.sendTo ? `→ ${targetLabel(task.sendTo)}` : task.cwd}`,
+        ...(!task.sendTo && task.systemPrompt ? [`    system prompt: ${describeSystemPrompt(task.systemPrompt, promptsById)}`] : []),
         ...(task.condition ? [`    condition: ${task.condition.summary ?? task.condition.command} (${task.condition.mode}${task.conditionState?.lastCheckedAt ? `, checked ${stamp(task.conditionState.lastCheckedAt)}: ${task.conditionState.lastError ? `error: ${task.conditionState.lastError}` : task.conditionState.lastMatched ? 'matched' : 'unmet'}` : ''})`] : []),
         `    last: ${task.running ? 'running now' : describeRun(task.lastRun)}`,
       ].join('\n'));

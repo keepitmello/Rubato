@@ -1003,3 +1003,102 @@ test('reconcileRun defers AGY runs marked resuming by the engine, even with abor
     assert.equal(settledUpdates.length, 1, `${label}: non-resuming stored run settles immediately`);
   }
 });
+
+test('scheduled runs resolve registered and inline systemPrompt, write rubato.system-prompt, fail cleanly on missing prompt, and list in CLI', async (t) => {
+  const env = await setup(t);
+  const home = path.join(env.root, 'home');
+  const promptsDir = path.join(home, '.rubato', 'prompts');
+  await mkdir(promptsDir, { recursive: true });
+  const promptFile = path.join(promptsDir, 'helena.md');
+  await writeFile(promptFile, '---\nname: 헬레나\n---\nYou are Helena, a careful researcher.\n');
+  await writeFile(
+    path.join(home, '.rubato', 'session-prompts.json'),
+    JSON.stringify({ version: 1, prompts: [{ path: promptFile, label: '헬레나' }] }),
+  );
+  const promptId = `file:${promptFile}`;
+
+  const registeredTask = await env.store.create({
+    name: 'Helena Digest',
+    cwd: env.project,
+    prompt: 'Summarize overnight updates',
+    systemPrompt: { id: promptId },
+    schedule: { kind: 'daily', time: '09:00' },
+  });
+  const inlineTask = await env.store.create({
+    name: 'Inline Audit',
+    cwd: env.project,
+    prompt: 'Audit dependencies',
+    systemPrompt: { text: 'Be terse and list only high-severity issues.', label: 'Security auditor' },
+    schedule: { kind: 'daily', time: '10:00' },
+  });
+  const missingTask = await env.store.create({
+    name: 'Missing Prompt Task',
+    cwd: env.project,
+    prompt: 'Should fail before session creation',
+    systemPrompt: { id: `file:${path.join(promptsDir, 'gone.md')}` },
+    schedule: { kind: 'daily', time: '11:00' },
+  });
+
+  // CLI list displays both registered and inline systemPrompt lines.
+  let cliOut = '';
+  const code = await runCli(['list'], {
+    env: { ...process.env, HOME: home },
+    store: env.store,
+    out: (chunk) => { cliOut += chunk; },
+  });
+  assert.equal(code, 0);
+  assert.match(cliOut, new RegExp(`system prompt: 헬레나 \\(${promptId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`));
+  assert.match(cliOut, /system prompt: Security auditor \(44 chars\)/);
+  assert.match(cliOut, /system prompt: gone .*unregistered/);
+
+  // Run all three through the real scheduler + real Pi session server.
+  const scheduler = env.scheduler({ env: { ...process.env, HOME: home } });
+  await scheduler.start();
+  await env.store.runNow(registeredTask.id);
+  await env.store.runNow(inlineTask.id);
+  await env.store.runNow(missingTask.id);
+  await scheduler.tick();
+  await until(async () => {
+    const r1 = (await env.store.runs(registeredTask.id)).runs[0];
+    const r2 = (await env.store.runs(inlineTask.id)).runs[0];
+    const r3 = (await env.store.runs(missingTask.id)).runs[0];
+    return r1 && r1.status !== 'running' && r2 && r2.status !== 'running' && r3 && r3.status !== 'running';
+  });
+
+  const [regRun] = (await env.store.runs(registeredTask.id)).runs;
+  const [inlineRun] = (await env.store.runs(inlineTask.id)).runs;
+  const [missingRun] = (await env.store.runs(missingTask.id)).runs;
+
+  assert.equal(regRun.status, 'success', JSON.stringify(regRun));
+  assert.equal(inlineRun.status, 'success', JSON.stringify(inlineRun));
+  assert.equal(missingRun.status, 'failed', JSON.stringify(missingRun));
+  assert.equal(missingRun.reason, 'system-prompt');
+  assert.equal(missingRun.sessionId, null);
+  assert.match(missingRun.detail ?? '', /no longer registered/i);
+
+  // Inspect the real session metadata & JSONL written by pi-server.
+  const client = await env.engine.connect();
+  try {
+    const sessions = await client.list();
+    const regSession = sessions.find((item) => item.sessionId === regRun.sessionId);
+    const inlineSession = sessions.find((item) => item.sessionId === inlineRun.sessionId);
+    assert.equal(regSession?.systemPrompt?.label, '헬레나');
+    assert.equal(regSession?.systemPrompt?.source, promptFile);
+    assert.equal(inlineSession?.systemPrompt?.label, 'Security auditor');
+    assert.equal(inlineSession?.systemPrompt?.source, undefined);
+
+    const regEntries = await sessionEntries(env.service, regRun.sessionId);
+    const regPromptEntry = regEntries.find((entry) => entry.type === 'custom' && entry.customType === 'rubato.system-prompt');
+    assert.equal(regPromptEntry?.data?.value, 'You are Helena, a careful researcher.\n');
+    assert.equal(regPromptEntry?.data?.label, '헬레나');
+    assert.equal(regPromptEntry?.data?.source, promptFile);
+
+    const inlineEntries = await sessionEntries(env.service, inlineRun.sessionId);
+    const inlinePromptEntry = inlineEntries.find((entry) => entry.type === 'custom' && entry.customType === 'rubato.system-prompt');
+    assert.equal(inlinePromptEntry?.data?.value, 'Be terse and list only high-severity issues.');
+    assert.equal(inlinePromptEntry?.data?.label, 'Security auditor');
+    assert.equal(inlinePromptEntry?.data?.source, undefined);
+  } finally {
+    await client.close();
+  }
+});
