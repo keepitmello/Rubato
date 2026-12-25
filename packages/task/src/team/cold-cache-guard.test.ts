@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { AGY_TRANSCRIPT_FILE, createAgyTranscript } from "../runners/agy/agy-transcript"
-import { COLD_SEND_TOKENS } from "../steering/cold-cache"
+import { AGY_CACHE_EXPIRY_MS, COLD_SEND_TOKENS } from "../steering/cold-cache"
 import { childSessionDir } from "../tools/output/transcript/session-dir"
 import { formatTeamColdCacheWarning, inspectTeamMemberColdCache, TeamColdCacheError } from "./cold-cache-guard"
 
@@ -177,22 +177,23 @@ describe("inspectTeamMemberColdCache", () => {
     const taskId = "st_00000001"
     const file = join(stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
     const transcript = createAgyTranscript(file, { sessionId: "first", cwd: stateDir })
-    const inspect = () => inspectTeamMemberColdCache({
-      stateDir, taskId, memberName: "alpha", status: "completed", model: "agy/gemini-4-neon", nowMs: Date.now(),
+    const inspect = (offsetMs = 0) => inspectTeamMemberColdCache({
+      stateDir, taskId, memberName: "alpha", status: "completed", model: "agy/gemini-4-neon", nowMs: Date.now() + offsetMs,
     })
 
     transcript.usage(125_000, 1_048_576)
     transcript.text("Done")
     transcript.endTurn("stop")
-    expect(inspect()).toMatchObject({ cacheState: "unknown", contextTokens: 125_000 })
+    expect(inspect(15 * MINUTE)).toBeUndefined()
+    expect(inspect(AGY_CACHE_EXPIRY_MS + MINUTE)).toMatchObject({ cacheState: "cold", contextTokens: 125_000 })
     transcript.resetContext()
-    expect(inspect()).toBeUndefined()
+    expect(inspect(AGY_CACHE_EXPIRY_MS + MINUTE)).toBeUndefined()
     transcript.usage(COLD_SEND_TOKENS, 1_048_576)
-    expect(inspect()).toBeUndefined()
+    expect(inspect(AGY_CACHE_EXPIRY_MS + MINUTE)).toBeUndefined()
     transcript.usage(COLD_SEND_TOKENS + 1, 1_048_576)
-    expect(inspect()?.contextTokens).toBe(COLD_SEND_TOKENS + 1)
+    expect(inspect(AGY_CACHE_EXPIRY_MS + MINUTE)?.contextTokens).toBe(COLD_SEND_TOKENS + 1)
     createAgyTranscript(file, { sessionId: "second", cwd: stateDir })
-    expect(inspect()).toBeUndefined()
+    expect(inspect(AGY_CACHE_EXPIRY_MS + MINUTE)).toBeUndefined()
   })
 
   test("#given an opaque provider >100k session #when inspected #then returns unknown cache entry", () => {
@@ -200,7 +201,7 @@ describe("inspectTeamMemberColdCache", () => {
     cleanupRoots.push(stateDir)
     const baseTime = 1_700_000_000_000
     writeMemberSession(stateDir, "st_00000001", [
-      assistantEntry("agy", "gemini-4-neon", COLD_SEND_TOKENS + 25_000, baseTime),
+      assistantEntry("xai", "grok-4.7", COLD_SEND_TOKENS + 25_000, baseTime),
     ])
 
     const result = inspectTeamMemberColdCache({

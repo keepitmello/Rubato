@@ -6,6 +6,8 @@ import { childSessionDir } from "../tools/output/transcript/session-dir"
 
 /** Mirrors harness/pi-server/src/session-link.mjs COLD_SEND_TOKENS. */
 export const COLD_SEND_TOKENS = 100_000
+/** Mirrors harness/pi-runtime/features/compaction/auto-compact.mjs AGY_CACHE_EXPIRY_MS. */
+export const AGY_CACHE_EXPIRY_MS = 90 * 60_000
 
 export type ChildCacheState = "warm" | "cold" | "unknown"
 
@@ -19,6 +21,7 @@ export type ChildCacheInspection = {
 type CachePolicy =
   | { readonly kind: "sliding"; readonly ttlSeconds: number }
   | { readonly kind: "minimum"; readonly ttlSeconds: number }
+  | { readonly kind: "agy"; readonly ttlSeconds: number }
   | { readonly kind: "opaque" }
 
 type CacheObservation = {
@@ -55,6 +58,20 @@ export function findLatestChildSessionPath(stateDir: string, taskId: string): st
 /**
  * Provider cache lifetime table mirroring harness/pi-runtime/features/statusline/statusline.mjs.
  */
+function isAgyCacheModel(model: { readonly provider?: string; readonly api?: string }): boolean {
+  const provider = String(model.provider ?? "").toLowerCase()
+  const api = String(model.api ?? "").toLowerCase()
+  return (
+    provider === "agy" ||
+    provider === "google-antigravity" ||
+    provider === "rubato-agy-cli" ||
+    provider === "rubato-agy-profile" ||
+    provider.startsWith("rubato-companion-acp") ||
+    api === "rubato-ordinary-acp" ||
+    api === "rubato-companion-acp"
+  )
+}
+
 function resolveCachePolicy(model: { readonly provider?: string; readonly api?: string; readonly id?: string }): CachePolicy | undefined {
   const provider = String(model.provider ?? "").toLowerCase()
   const api = String(model.api ?? "").toLowerCase()
@@ -71,13 +88,14 @@ function resolveCachePolicy(model: { readonly provider?: string; readonly api?: 
     return { kind: "sliding", ttlSeconds: 1800 }
   }
   if (provider === "google-vertex") return { kind: "sliding", ttlSeconds: 900 }
+  if (isAgyCacheModel(model)) {
+    return { kind: "agy", ttlSeconds: AGY_CACHE_EXPIRY_MS / 1000 }
+  }
   if (
     provider === "xai" ||
     id.includes("grok") ||
     id.includes("gemini") ||
-    provider === "google" ||
-    provider === "google-antigravity" ||
-    provider === "agy"
+    provider === "google"
   ) {
     return { kind: "opaque" }
   }
@@ -147,6 +165,46 @@ function extractModelFromEntries(
     }
   }
   return parseFallbackModel(fallbackModel)
+}
+
+function parseEpochMs(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value
+  if (typeof value === "string") {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return undefined
+}
+
+/**
+ * Antigravity transcripts record `cacheRead: 0` (or separate `type: "usage"` entries in ACP),
+ * so the server cache clock anchors on the latest completed assistant/usage activity in the
+ * active window.
+ */
+function latestAgyActivityTimestamp(entries: readonly Record<string, unknown>[]): number | undefined {
+  let latest: number | undefined
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]
+    if (entry?.type === "session" || entry?.type === "compaction") break
+    if (entry?.type === "usage" && entry.kind !== "cache_warm") {
+      if (nonNegativeNumber(entry.used) <= 0) continue
+      const ts = parseEpochMs(entry.timestamp)
+      if (ts !== undefined && (latest === undefined || ts > latest)) latest = ts
+      continue
+    }
+    if (entry?.type !== "message") continue
+    const msg = entry.message as Record<string, unknown> | undefined
+    if (msg?.role !== "assistant") continue
+    if (msg.stopReason === "aborted" || msg.stopReason === "error") continue
+    const timing = msg.timing as Record<string, unknown> | undefined
+    const candidates = [parseEpochMs(timing?.sentAt), parseEpochMs(msg.timestamp), parseEpochMs(entry.timestamp)].filter(
+      (v): v is number => v !== undefined,
+    )
+    if (candidates.length === 0) continue
+    const ts = Math.max(...candidates)
+    if (latest === undefined || ts > latest) latest = ts
+  }
+  return latest
 }
 
 function latestCacheObservation(entries: readonly Record<string, unknown>[]): CacheObservation | undefined {
@@ -243,6 +301,14 @@ export function inspectSessionColdCache(
   const policy = resolveCachePolicy(model)
   if (policy === undefined || policy.kind === "opaque") {
     return { hasSession: true, sessionPath, cacheState: "unknown", contextTokens }
+  }
+  if (policy.kind === "agy") {
+    const activityAt = latestAgyActivityTimestamp(entries)
+    if (activityAt === undefined) {
+      return { hasSession: true, sessionPath, cacheState: "unknown", contextTokens }
+    }
+    const cacheState: ChildCacheState = activityAt + policy.ttlSeconds * 1000 > nowMs ? "warm" : "cold"
+    return { hasSession: true, sessionPath, cacheState, contextTokens }
   }
   const observation = latestCacheObservation(entries)
   if (observation === undefined) {

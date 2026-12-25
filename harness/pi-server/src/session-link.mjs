@@ -22,7 +22,18 @@ import { sideChatEntries } from '../../pi-runtime/features/session-link/side-cha
 import { LEAD_ACK, TEXT_CHARS, WAKES } from '../../pi-runtime/features/session-link/message.mjs';
 import { EFFORT_LEVELS } from '../../pi-runtime/features/session-link/tools.mjs';
 import { findRewindTarget } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
-import { cacheSnapshot } from '../../pi-runtime/features/statusline/statusline.mjs';
+import { cacheSnapshot, resolveCachePolicy } from '../../pi-runtime/features/statusline/statusline.mjs';
+import {
+  AGY_CACHE_EXPIRY_MS,
+  inspectPreExpiryState,
+  isAgyPreExpiryModel,
+  normalizeAutoCompactSettings,
+  sessionAutoCompactEnabled,
+} from '../../pi-runtime/features/compaction/auto-compact.mjs';
+import { assertCheckpointFresh } from '../../rubato-pi/src/context-notes/checkpoint.mjs';
+import { SUMMARY_MODE, historyNotesEnabled } from '../../rubato-pi/src/context-notes/config.mjs';
+import { defaultContextModeForModel, recordedModeFromBranch } from '../../rubato-pi/src/context-notes/mode-policy.mjs';
+import { CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { createInspector, isAgentId, projectEntriesForSearch, readEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
@@ -294,6 +305,95 @@ const touchedCache = (entry) => hasUsage(entry)
 const contextTokensOf = (usage) => Number(usage.totalTokens)
   || ['input', 'output', 'cacheRead', 'cacheWrite'].reduce((sum, key) => sum + (Number(usage[key]) || 0), 0);
 
+function parseEpochMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return null;
+}
+
+function latestAgyActivityAt(branch) {
+  let latest = null;
+  for (let i = branch.length - 1; i >= 0; i -= 1) {
+    const entry = branch[i];
+    if (entry?.type === 'session' || entry?.type === 'compaction') break;
+    if (entry?.type === 'usage' && entry.kind !== 'cache_warm' && Number(entry.used) > 0) {
+      const ts = parseEpochMs(entry.timestamp);
+      if (ts !== null && (latest === null || ts > latest)) latest = ts;
+      continue;
+    }
+    if (!isAssistant(entry)) continue;
+    if (entry.message.stopReason === 'aborted' || entry.message.stopReason === 'error') continue;
+    const candidates = [
+      parseEpochMs(entry.message.timing?.sentAt),
+      parseEpochMs(entry.message.timestamp),
+      parseEpochMs(entry.timestamp),
+    ].filter((value) => value !== null);
+    if (!candidates.length) continue;
+    const ts = Math.max(...candidates);
+    if (latest === null || ts > latest) latest = ts;
+  }
+  return latest;
+}
+
+function agyCacheView(activityAt, nowMs) {
+  if (!Number.isFinite(activityAt)) return { state: 'unknown' };
+  const expiresAt = activityAt + AGY_CACHE_EXPIRY_MS;
+  if (expiresAt > nowMs) {
+    return { state: 'warm', expiresAt, minutesLeft: Math.max(0, Math.floor((expiresAt - nowMs) / 60000)) };
+  }
+  return { state: 'cold' };
+}
+
+function isCheckpointNoteEntry(entry) {
+  if (entry?.type !== 'custom' || entry.customType !== NOTE_ENTRY) return false;
+  try { return notePath(entry.data?.path) === CHECKPOINT_NOTE; }
+  catch { return false; }
+}
+
+/**
+ * Mirrors auto-compact.mjs `before_agent_start` + ContextNotesController `rollOnReturn`:
+ * returns true only when delivering a message right now will deterministically switch to
+ * a fresh context window at zero model cost using an already-fresh `now.md` checkpoint.
+ */
+export function willRollOnReturnForBranch(branch, model, { env = process.env, compactionSettings, cache, warmingUntil, nowMs = Date.now() } = {}) {
+  if (!Array.isArray(branch) || branch.length === 0 || !model) return false;
+  if (!historyNotesEnabled(env)) return false;
+  const recordedMode = recordedModeFromBranch(branch);
+  if (recordedMode === SUMMARY_MODE) return false;
+  if (recordedMode === undefined && defaultContextModeForModel(model) === SUMMARY_MODE) return false;
+  const globalEnabled = normalizeAutoCompactSettings(compactionSettings).enabled;
+  if (!sessionAutoCompactEnabled(branch, globalEnabled)) return false;
+
+  const { lastWorkAssistantAt, lastCacheActivityAt } = inspectPreExpiryState(branch);
+  if (lastWorkAssistantAt === null) return false;
+  if (isAgyPreExpiryModel(model)) {
+    if (nowMs - (lastCacheActivityAt ?? lastWorkAssistantAt) < AGY_CACHE_EXPIRY_MS) return false;
+  } else {
+    const policy = resolveCachePolicy(model);
+    if (policy?.kind !== 'sliding' || !Number.isFinite(policy.ttlSeconds) || policy.ttlSeconds <= 0) return false;
+    if (Number.isFinite(warmingUntil) && warmingUntil > nowMs) return false;
+    if (cache?.state !== 'cold' && !(Number.isFinite(cache?.expiresAt) && cache.expiresAt <= nowMs)) return false;
+  }
+
+  const window = branchWindow(branch);
+  const userId = lastUserId(branch);
+  if (!window?.windowId) return false;
+  const noteEntry = branch.findLast(isCheckpointNoteEntry);
+  if (!noteEntry) return false;
+  if (noteEntry.data?.windowId !== window.windowId) return false;
+  if ((noteEntry.data?.throughUserId ?? null) !== userId) return false;
+  if (!String(noteEntry.data?.text ?? '').trim()) return false;
+  try {
+    assertCheckpointFresh(branch, { id: noteEntry.id });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What a transcript says about its prompt cache: the model whose cache it is, the entries from
  * its newest answer on (the warmer's `cache_warm` refreshes follow it), cut to what the
@@ -306,13 +406,15 @@ export function transcriptCache(branch) {
     && entry.message.stopReason !== 'error' && contextTokensOf(entry.message.usage) > 0);
   const compacted = valid && branch.slice(branch.indexOf(valid) + 1).some((entry) => entry.type === 'compaction');
   const contextTokens = valid && !compacted ? contextTokensOf(valid.message.usage) : null;
-  if (last < 0) return { model: undefined, recent: [], contextTokens };
+  if (last < 0) return { model: undefined, recent: [], contextTokens, agyActivityAt: null };
   const { provider, api, model } = branch[last].message;
+  const modelInfo = { provider, api, id: model };
   const recent = branch.slice(last).flatMap((entry) => entry.type === 'usage'
     ? [{ type: entry.type, kind: entry.kind, usage: entry.usage, note: entry.note, timestamp: entry.timestamp }]
     : isAssistant(entry) ? [{ type: entry.type, message: { role: 'assistant', usage: entry.message.usage,
-      timing: entry.message.timing, timestamp: entry.message.timestamp } }] : []);
-  return { model: { provider, api, id: model }, recent, contextTokens };
+      timing: entry.message.timing, timestamp: entry.message.timestamp }, timestamp: entry.timestamp }] : []);
+  const agyActivityAt = isAgyPreExpiryModel(modelInfo) ? latestAgyActivityAt(branch) : null;
+  return { model: modelInfo, recent, contextTokens, agyActivityAt };
 }
 
 /**
@@ -740,7 +842,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
    * transcript answers. Never attaches: looking must not load a runtime.
    */
   async function cacheFacts(id) {
-    const facts = await transcriptFacts(id).catch(() => ({ recent: [], contextTokens: null }));
+    const facts = await transcriptFacts(id).catch(() => ({ recent: [], contextTokens: null, agyActivityAt: null }));
     const worker = need().host.getSessionWorker(id);
     let timer;
     const live = typeof worker?.request === 'function' ? await Promise.race([
@@ -748,9 +850,48 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       new Promise((done) => { timer = setTimeout(done, WARMING_ASK_MS); }),
     ]).finally(() => clearTimeout(timer)) : undefined;
     const at = now();
-    const cache = live?.cache ? cacheView(live.cache, at, warmingEnd(live))
+    const warmingUntil = warmingEnd(live);
+    const cache = isAgyPreExpiryModel(facts.model)
+      ? agyCacheView(facts.agyActivityAt, at)
+      : live?.cache ? cacheView(live.cache, at, warmingUntil)
       : cacheView(facts.model ? cacheSnapshot(facts.recent, facts.model, at) : undefined, at);
     return { cache, contextTokens: facts.contextTokens };
+  }
+  async function readCompactionSettings(worker) {
+    const liveSettings = worker?.runtime?.session?.settingsManager?.getGlobalSettings?.()?.compaction;
+    if (liveSettings && typeof liveSettings === 'object') return liveSettings;
+    try {
+      const raw = await readFile(path.join(path.dirname(need().sessionsDir), 'settings.json'), 'utf8');
+      return JSON.parse(raw)?.compaction;
+    } catch {
+      return undefined;
+    }
+  }
+  async function targetWillRollOnReturn(id, { cache, nowMs }) {
+    let branch;
+    try {
+      const live = readLiveBranch(id);
+      if (live) {
+        branch = live.branch;
+      } else {
+        const file = await locate(id);
+        branch = branchOf(await readEntries(file)).branch;
+      }
+    } catch {
+      return false;
+    }
+    const facts = transcriptCache(branch);
+    if (!facts.model) return false;
+    const worker = need().host.getSessionWorker(id);
+    const compactionSettings = await readCompactionSettings(worker);
+    const warmingUntil = Number.isFinite(cache?.warmingUntil) ? cache.warmingUntil : undefined;
+    return willRollOnReturnForBranch(branch, facts.model, {
+      env: need().env,
+      compactionSettings,
+      cache,
+      warmingUntil,
+      nowMs,
+    });
   }
   /**
    * The sender's own name and folder, and whether it is a companion (its words then reach a lead
@@ -1428,14 +1569,18 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const targetId = targetDesc.sessionId;
       if (from === targetId || origin.sessionId === targetId)
         throw fail('self_send', 'A conversation cannot send a message to itself');
+      const targetIsCompanion = targetDesc.companion === true || fromCompanion(targetId);
       // Looked at before the rate limiter counts it: a refused message costs nothing and can be sent again.
       if (!targetDesc.appThread && fromCompanion(from) && allowCold !== true) {
         const { cache, contextTokens } = await cacheFacts(targetId);
         if (cache.state !== 'warm' && Number.isFinite(contextTokens) && contextTokens > COLD_SEND_TOKENS) {
-          throw fail('cold_context', `That conversation's prompt cache is ${cache.state} and it holds about ${contextTokens} tokens ` +
-            `(the limit is ${COLD_SEND_TOKENS}), so this message would read all of it again at full price. Nothing was sent. ` +
-            'For a small check, start a new lead with session_create (a cheap model is fine for read-only checks). ' +
-            'If the context there is really needed, send again with allowCold: true.');
+          const rollsOnReturn = !targetIsCompanion && await targetWillRollOnReturn(targetId, { cache, nowMs: now() });
+          if (!rollsOnReturn) {
+            throw fail('cold_context', `That conversation's prompt cache is ${cache.state} and it holds about ${contextTokens} tokens ` +
+              `(the limit is ${COLD_SEND_TOKENS}), so this message would read all of it again at full price. Nothing was sent. ` +
+              'For a small check, start a new lead with session_create (a cheap model is fine for read-only checks). ' +
+              'If the context there is really needed, send again with allowCold: true.');
+          }
         }
       }
       const release = admit(from, targetId, text, { retry: messageId !== undefined });
@@ -1448,7 +1593,6 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       } catch (error) { release(); throw error; }
       let answer;
       const data = envelope({ messageId: id, kind: 'message', from: origin, text });
-      const targetIsCompanion = targetDesc.companion === true || fromCompanion(targetId);
       if (targetIsCompanion && typeof sourceEntryId === 'string') data.sourceEntryId = sourceEntryId;
       if (targetDesc.appThread) {
         try {

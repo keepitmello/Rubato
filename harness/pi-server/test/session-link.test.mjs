@@ -14,6 +14,8 @@ import { createSessionLink, leadAllocationLine, COLD_SEND_TOKENS, LIMITS, TAIL_B
 import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
+import { AGY_CACHE_EXPIRY_MS, SESSION_AUTO_COMPACT_ENTRY } from '../../pi-runtime/features/compaction/auto-compact.mjs';
+import { CHECKPOINT_NOTE, INIT_ENTRY, MODE_ENTRY, NOTE_ENTRY, initialWindow } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { askFirstText, readSettings } from '../../companion/companion.mjs';
 import { companionEnv, companionProfile } from '../../companion/registry.mjs';
 import { markRead, readPresence, recordDelivery } from '../../companion/presentations.mjs';
@@ -1482,6 +1484,126 @@ test('a companion is refused a send to a cold, large conversation unless it says
   assert.equal(steered.to.sessionId, unknownBig.id);
   const other = await env.api.send({ from: lead.id, to: cold.id, text: 'a lead is not guarded' });
   assert.ok(other.messageId);
+});
+
+test('Antigravity leads use the 90m cache window and cold leads with a fresh roll-on-return checkpoint bypass cold_context', async (t) => {
+  const nowMs = Date.parse('2026-12-26T04:00:00Z');
+  const env = await setup(t, { now: () => nowMs });
+  const segno = await env.make('Segno', { companion: true });
+  const agyBig = { input: 290_000, output: 1_000, cacheRead: 0, cacheWrite: 0, totalTokens: 291_000 };
+  const agyMid = { input: 180_000, output: 1_000, cacheRead: 0, cacheWrite: 0, totalTokens: 181_000 };
+  const anthBig = { input: 200, output: 300, cacheRead: 290_000, cacheWrite: 500, totalTokens: 291_000 };
+  const makeWindow = () => initialWindow();
+  const agyAnswered = (usage, at) => ({
+    timestamp: new Date(at).toISOString(),
+    ...answered('agy', usage, { at, api: 'rubato-ordinary-acp' }),
+  });
+  const anthAnswered = (usage, at) => ({
+    timestamp: new Date(at).toISOString(),
+    ...answered('anthropic', usage, { at }),
+  });
+
+  // 1) AGY within 90m -> warm (no cold_context warning).
+  const agyWarmAt = nowMs - 20 * MINUTE;
+  const agyWarm = await writeSession(env.sessionsDir, env.root, [
+    { id: 'u1', ...user('go'), timestamp: new Date(agyWarmAt - MINUTE).toISOString() },
+    agyAnswered(agyBig, agyWarmAt),
+  ]);
+
+  // 2) AGY past 90m with NO checkpoint (e.g., 100k-250k band) -> cold and refused.
+  const agyColdAt = nowMs - AGY_CACHE_EXPIRY_MS - 5 * MINUTE;
+  const agyColdNoNote = await writeSession(env.sessionsDir, env.root, [
+    { id: 'u1', ...user('go'), timestamp: new Date(agyColdAt - MINUTE).toISOString() },
+    agyAnswered(agyMid, agyColdAt),
+  ]);
+
+  // 3) AGY past 90m WITH a fresh saveOnly checkpoint -> roll-on-return guaranteed, bypasses cold_context.
+  const wAgy = makeWindow();
+  const saveAt = nowMs - AGY_CACHE_EXPIRY_MS - 5 * MINUTE;
+  const agyColdWithCheckpoint = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wAgy, hint: 'No notes yet.' }, timestamp: new Date(saveAt - 30 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(saveAt - 26 * MINUTE).toISOString() },
+    agyAnswered(agyBig, saveAt - 25 * MINUTE),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'save checkpoint', details: { saveOnly: true }, timestamp: new Date(saveAt - 10_000).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Goal done; ready for follow-up.', windowId: wAgy.windowId, throughUserId: 'u1' }, timestamp: new Date(saveAt - 5_000).toISOString() },
+    agyAnswered(agyBig, saveAt),
+  ]);
+
+  // 4) Sliding-TTL Anthropic past 1h WITH a fresh saveOnly checkpoint -> bypasses cold_context.
+  const wAnth = makeWindow();
+  const anthSaveAt = nowMs - 90 * MINUTE;
+  const anthColdWithCheckpoint = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wAnth, hint: 'No notes yet.' }, timestamp: new Date(anthSaveAt - 30 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(anthSaveAt - 26 * MINUTE).toISOString() },
+    anthAnswered(anthBig, anthSaveAt - 25 * MINUTE),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'save checkpoint', details: { saveOnly: true }, timestamp: new Date(anthSaveAt - 10_000).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Anthropic checkpoint ready.', windowId: wAnth.windowId, throughUserId: 'u1' }, timestamp: new Date(anthSaveAt - 5_000).toISOString() },
+    anthAnswered(anthBig, anthSaveAt),
+  ]);
+
+  // 5) AGY past 90m with STALE note (work reply happened after now.md, not a saveOnly turn) -> still refused.
+  const wStale = makeWindow();
+  const agyStaleNote = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wStale, hint: 'No notes yet.' }, timestamp: new Date(saveAt - 30 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(saveAt - 26 * MINUTE).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Mid-work draft.', windowId: wStale.windowId, throughUserId: 'u1' }, timestamp: new Date(saveAt - 25 * MINUTE).toISOString() },
+    agyAnswered(agyBig, saveAt),
+  ]);
+
+  // 6) AGY past 90m with fresh checkpoint BUT auto-compact disabled on branch -> still refused.
+  const wOff = makeWindow();
+  const agyAutoCompactOff = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wOff, hint: 'No notes yet.' }, timestamp: new Date(saveAt - 30 * MINUTE).toISOString() },
+    { type: 'custom', customType: SESSION_AUTO_COMPACT_ENTRY, data: { enabled: false }, timestamp: new Date(saveAt - 29 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(saveAt - 26 * MINUTE).toISOString() },
+    agyAnswered(agyBig, saveAt - 25 * MINUTE),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'save checkpoint', details: { saveOnly: true }, timestamp: new Date(saveAt - 10_000).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Fresh but auto-compact off.', windowId: wOff.windowId, throughUserId: 'u1' }, timestamp: new Date(saveAt - 5_000).toISOString() },
+    agyAnswered(agyBig, saveAt),
+  ]);
+
+  // 7) AGY past 90m with fresh checkpoint BUT summary mode -> still refused.
+  const wSummary = makeWindow();
+  const agySummaryMode = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: MODE_ENTRY, data: { mode: 'summary' }, timestamp: new Date(saveAt - 31 * MINUTE).toISOString() },
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wSummary, hint: 'No notes yet.' }, timestamp: new Date(saveAt - 30 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(saveAt - 26 * MINUTE).toISOString() },
+    agyAnswered(agyBig, saveAt - 25 * MINUTE),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'save checkpoint', details: { saveOnly: true }, timestamp: new Date(saveAt - 10_000).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Summary mode.', windowId: wSummary.windowId, throughUserId: 'u1' }, timestamp: new Date(saveAt - 5_000).toISOString() },
+    agyAnswered(agyBig, saveAt),
+  ]);
+
+  for (const s of [agyWarm, agyColdNoNote, agyColdWithCheckpoint, anthColdWithCheckpoint, agyStaleNote, agyAutoCompactOff, agySummaryMode]) {
+    await env.listed(s.id);
+  }
+
+  const rows = new Map((await env.api.list({ limit: 50 })).sessions.map((row) => [row.sessionId, row]));
+  assert.equal(rows.get(agyWarm.id).cache.state, 'warm');
+  assert.equal(rows.get(agyWarm.id).cache.expiresAt, agyWarmAt + AGY_CACHE_EXPIRY_MS);
+  assert.equal(rows.get(agyColdNoNote.id).cache.state, 'cold');
+
+  for (const allowed of [agyWarm, agyColdWithCheckpoint, anthColdWithCheckpoint]) {
+    const sent = await env.api.send({ from: segno.id, to: allowed.id, text: 'follow up' });
+    assert.equal(sent.to.sessionId, allowed.id);
+  }
+  for (const blocked of [agyColdNoNote, agyStaleNote, agyAutoCompactOff, agySummaryMode]) {
+    await assert.rejects(env.api.send({ from: segno.id, to: blocked.id, text: 'follow up' }), { code: 'cold_context' });
+  }
+
+  // Global settings.json disabling autoCompactEnabled also prevents roll-on-return exemption.
+  await writeFile(path.join(env.root, 'settings.json'), JSON.stringify({ compaction: { autoCompactEnabled: false } }));
+  const wGlobalOff = makeWindow();
+  const agyGlobalOff = await writeSession(env.sessionsDir, env.root, [
+    { type: 'custom', customType: INIT_ENTRY, data: { window: wGlobalOff, hint: 'No notes yet.' }, timestamp: new Date(saveAt - 30 * MINUTE).toISOString() },
+    { id: 'u1', ...user('ship it'), timestamp: new Date(saveAt - 26 * MINUTE).toISOString() },
+    agyAnswered(agyBig, saveAt - 25 * MINUTE),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'save checkpoint', details: { saveOnly: true }, timestamp: new Date(saveAt - 10_000).toISOString() },
+    { type: 'custom', customType: NOTE_ENTRY, data: { path: CHECKPOINT_NOTE, text: 'Fresh but global off.', windowId: wGlobalOff.windowId, throughUserId: 'u1' }, timestamp: new Date(saveAt - 5_000).toISOString() },
+    agyAnswered(agyBig, saveAt),
+  ]);
+  await env.listed(agyGlobalOff.id);
+  await assert.rejects(env.api.send({ from: segno.id, to: agyGlobalOff.id, text: 'follow up' }), { code: 'cold_context' });
 });
 
 test("a loaded conversation's cache comes from its warmer, with the end of the refreshes it will still send", async (t) => {
