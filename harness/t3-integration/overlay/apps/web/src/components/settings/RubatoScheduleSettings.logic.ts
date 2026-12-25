@@ -233,7 +233,7 @@ export const COPY = {
   errors: {
     name: "Give the task a name.",
     cwd: "Choose the project folder.",
-    cwdAbsolute: "Use a full path, starting with /.",
+    cwdAbsolute: "Enter the full path to the project folder.",
     prompt: "Write what the session should do.",
     message: "Write the message to send.",
     conversation: "Paste the conversation’s id.",
@@ -475,7 +475,7 @@ export const COPY_KO: ScheduleCopy = {
   errors: {
     name: "작업 이름을 입력하세요.",
     cwd: "프로젝트 폴더를 선택하세요.",
-    cwdAbsolute: "/로 시작하는 전체 경로를 입력하세요.",
+    cwdAbsolute: "프로젝트 폴더의 전체 경로를 입력하세요.",
     prompt: "세션이 수행할 프롬프트를 입력하세요.",
     message: "보낼 메시지를 입력하세요.",
     conversation: "대화 ID를 붙여 넣으세요.",
@@ -1093,7 +1093,8 @@ export function validateForm(form: TaskForm, lang: ScheduleLang = "en"): FormErr
   if (form.destination === "session") {
     const cwd = form.cwd.trim();
     if (!cwd) errors.cwd = copy.errors.cwd;
-    else if (!cwd.startsWith("/")) errors.cwd = copy.errors.cwdAbsolute;
+    // The project folder belongs to the selected host, not necessarily to the browser's OS.
+    else if (!/^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(cwd)) errors.cwd = copy.errors.cwdAbsolute;
     if (form.systemPromptMode === "registered" && !form.systemPromptId.trim()) {
       errors.systemPrompt = copy.errors.systemPromptChoice;
     }
