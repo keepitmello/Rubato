@@ -440,7 +440,12 @@
   color: var(--rubato-segno-text);
 }
 @media (prefers-reduced-motion: no-preference) {
+  [data-rubato-segno-writing] { animation: rubato-segno-writing-in 190ms ease-out; }
   [data-rubato-segno-lines] { animation: rubato-segno-lines-in 200ms ease-out; }
+}
+@keyframes rubato-segno-writing-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes rubato-segno-lines-in {
   from { opacity: 0; transform: translateY(-3px); }
