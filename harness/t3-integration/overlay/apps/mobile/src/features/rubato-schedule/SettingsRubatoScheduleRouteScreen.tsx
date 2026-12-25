@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, type TextInputInstance, View } from "react-native";
@@ -45,14 +46,30 @@ const HAIRLINE_TOP = { borderTopWidth: StyleSheet.hairlineWidth };
 const POLL_INTERVAL_MS = 5_000;
 
 export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreate?: boolean } = {}) {
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const environmentId = (selectedTargets[0] ?? availableTargets[0])?.environmentId ?? null;
+  // A late list response or editor callback belongs to the computer that started it.
+  return (
+    <ComputerSchedule
+      key={environmentId}
+      environmentId={environmentId}
+      showMenu={availableTargets.length > 1}
+      initialCreate={props.initialCreate}
+    />
+  );
+}
+
+function ComputerSchedule(props: {
+  readonly environmentId: EnvironmentId | null;
+  readonly showMenu: boolean;
+  readonly initialCreate: boolean | undefined;
+}) {
+  const { environmentId } = props;
   const locale = useLocale();
   const lang: ScheduleLang = locale.startsWith("ko") ? "ko" : "en";
   const copy = copyFor(lang);
   const insets = useSafeAreaInsets();
-  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
   const envMenu = useSettingsEnvironmentMenu();
-  const target = selectedTargets[0] ?? availableTargets[0] ?? null;
-  const environmentId = target?.environmentId ?? null;
 
   const allProjects = useProjects();
   const serverConfig = useEnvironmentServerConfig(environmentId);
@@ -291,7 +308,7 @@ export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreat
   return (
     <SettingsScreen
       title={copy.title}
-      menus={availableTargets.length > 1 ? [envMenu] : undefined}
+      menus={props.showMenu ? [envMenu] : undefined}
       actions={
         environmentId
           ? [
