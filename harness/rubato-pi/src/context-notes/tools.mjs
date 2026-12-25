@@ -53,7 +53,7 @@ export function createContextNotesTools(getController, T, notesActive = historyN
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { operationId: id, signal }), "sequential"],
     ["notes_append_to_file", "작업 노트에 추가", "Append exactly the supplied text, without an automatic newline (user.md is auto-generated read-only and cannot be appended to). Note writes persist independently of the active context.",
       { path: str(), text: str() }, (c, p, ctx, id, signal) => c.writeNote(p, ctx, { append: true, operationId: id, signal }), "sequential"],
-    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing. First save a current checkpoint to now.md. Transition happens at the completed tool-round boundary; no environment reset and no new session.",
+    ["new_context", "새 문맥 창으로 전환", "Start a fresh context window without summarizing, keeping files, jobs, and history intact. Save a current checkpoint to now.md first; running work tools afterward invalidates it. Commits at the tool-round boundary and continues in the fresh window.",
       {}, (c, _p, ctx, _id, signal) => c.requestWindow(ctx, signal), "sequential"],
     ["get_context_remaining", "남은 문맥 확인", "Get the input budget, current estimate and window IDs. Save a checkpoint to now.md before the budget is exhausted.",
       {}, (c) => ({ ...c.usage(), window: c.window, mode: "history-notes" })],

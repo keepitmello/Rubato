@@ -296,6 +296,13 @@ test("the guidance keeps one checkpoint note that also holds what failed", () =>
     assert.match(text, /tried and failed/);
     assert.doesNotMatch(text, /log\.md/);
   }
+  for (const model of [ASTRA, GROK, { provider: "agy", id: "main/gemini-4-neon", contextWindow: AGY_CONTEXT_WINDOW }]) {
+    const text = guidanceFor(model);
+    assert.match(text, /clean handoff point/i);
+    assert.doesNotMatch(text, /such as/i);
+    assert.match(text, /get_context_remaining/);
+    assert.match(text, /prompt cache/i);
+  }
 });
 
 test("a nudge stored with an earlier text still opens and is resent byte for byte", (t) => {

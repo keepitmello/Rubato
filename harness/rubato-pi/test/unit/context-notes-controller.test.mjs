@@ -1,8 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertStorageAvailable, ContextNotesController, GUIDANCE } from "../../src/context-notes/controller.mjs";
+import {
+  assertStorageAvailable,
+  ContextNotesController,
+  GUIDANCE,
+  IN_FLIGHT_CONTEXT_USAGE,
+  ON_WINDOW_ROLLOVER_SCHEDULED,
+} from "../../src/context-notes/controller.mjs";
 import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { CHECKPOINT_NOTE, NOTE_ENTRY, SOURCE, decodeBootstrap, messageText } from "../../src/context-notes/protocol.mjs";
+import { createContextNotesTools } from "../../src/context-notes/tools.mjs";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
 
 function setup(t, { env } = {}) {
@@ -589,4 +596,142 @@ test("a new session checks free space before its journal directory exists", () =
   assert.throws(() => assertStorageAvailable("sessions/new/log.jsonl", () => {
     throw Object.assign(new Error(), { code: "EACCES" });
   }), { code: "EACCES" });
+});
+
+test("ACP multi-round turn commits proactive new_context on first try and continues in fresh window for ordinary threads", async (t) => {
+  const f = setup(t);
+  f.ctx.model = { provider: "agy", api: "rubato-ordinary-acp", id: "main/gemini-4-neon", contextWindow: 512000 };
+  let rolloverNotified = 0;
+  f.ctx.sessionManager[IN_FLIGHT_CONTEXT_USAGE] = () => ({
+    liveUsed: 385000,
+    deltaTokens: 0,
+    deltaBytes: 0,
+    completedToolIds: ["agy-read-1", "agy-bash-1"],
+  });
+  f.ctx.sessionManager[ON_WINDOW_ROLLOVER_SCHEDULED] = () => { rolloverNotified += 1; };
+
+  // Model finished read+bash earlier in the ACP turn, then wrote now.md and called new_context.
+  f.c.writeNote({ path: CHECKPOINT_NOTE, text: "Design done; start full rewrite in fresh window." }, f.ctx, { operationId: "agy-note-1" });
+  const scheduled = f.c.requestWindow(f.ctx);
+  assert.equal(scheduled.scheduled, true);
+  assert.equal(rolloverNotified, 1);
+
+  // ACP appends one combined assistant message + toolResults at turn end, after NOTE_ENTRY.
+  f.addMessage("assistant", [
+    { type: "toolCall", id: "agy-read-1", name: "read", arguments: { path: "a.md" } },
+    { type: "toolCall", id: "agy-bash-1", name: "bash", arguments: { command: "git status" } },
+    { type: "toolCall", id: "agy-note-1", name: "notes_write_file", arguments: { path: CHECKPOINT_NOTE, text: "..." } },
+    { type: "toolCall", id: "agy-roll-1", name: "new_context", arguments: {} },
+  ], { api: "rubato-ordinary-acp", stopReason: "stop" });
+  f.addMessage("toolResult", "a.md body", { toolName: "read", toolCallId: "agy-read-1" });
+  f.addMessage("toolResult", "clean", { toolName: "bash", toolCallId: "agy-bash-1" });
+  f.addMessage("toolResult", "saved", { toolName: "notes_write_file", toolCallId: "agy-note-1" });
+  f.addMessage("toolResult", JSON.stringify(scheduled), { toolName: "new_context", toolCallId: "agy-roll-1" });
+
+  await f.c.turnEnd({ message: { stopReason: "stop" } }, f.ctx);
+
+  assert.equal(f.c.window.number, 1, "prior completed ACP tools must not mark now.md stale");
+  assert.equal(f.c.checkpointRequested, false);
+  assert.equal(f.sent.length, 1, "ordinary ACP thread schedules continuation turn in the fresh window");
+  assert.equal(f.sent[0][0].customType, "rubato-context-continue");
+  assert.match(f.sent[0][0].content, /now\.md/);
+  assert.match(f.sent[0][0].content, /user\.md/);
+  assert.deepEqual(f.sent[0][1], { triggerTurn: true, deliverAs: "steer" });
+});
+
+test("ACP turn still rejects rollover when a non-management tool ran after or concurrently with now.md", async (t) => {
+  const f = setup(t);
+  f.ctx.model = { provider: "agy", api: "rubato-ordinary-acp", id: "main/gemini-4-neon", contextWindow: 512000 };
+  f.ctx.sessionManager[IN_FLIGHT_CONTEXT_USAGE] = () => ({
+    liveUsed: 385000,
+    deltaTokens: 0,
+    deltaBytes: 0,
+    completedToolIds: ["agy-read-1"],
+  });
+
+  f.c.writeNote({ path: CHECKPOINT_NOTE, text: "Checkpoint before extra bash." }, f.ctx, { operationId: "agy-note-1" });
+  f.c.requestWindow(f.ctx);
+
+  f.addMessage("assistant", [
+    { type: "toolCall", id: "agy-read-1", name: "read", arguments: {} },
+    { type: "toolCall", id: "agy-note-1", name: "notes_write_file", arguments: {} },
+    { type: "toolCall", id: "agy-roll-1", name: "new_context", arguments: {} },
+    { type: "toolCall", id: "agy-bash-late", name: "bash", arguments: {} },
+  ], { api: "rubato-ordinary-acp", stopReason: "stop" });
+  f.addMessage("toolResult", "ok", { toolName: "read", toolCallId: "agy-read-1" });
+  f.addMessage("toolResult", "saved", { toolName: "notes_write_file", toolCallId: "agy-note-1" });
+  f.addMessage("toolResult", "scheduled", { toolName: "new_context", toolCallId: "agy-roll-1" });
+  f.addMessage("toolResult", "mutated files", { toolName: "bash", toolCallId: "agy-bash-late" });
+
+  await f.c.turnEnd({ message: { stopReason: "stop" } }, f.ctx);
+
+  assert.equal(f.c.window.number, 0, "work not completed before now.md must block the cut");
+  assert.equal(f.c.checkpointRequested, true);
+});
+
+test("ACP companion and explicit checkpoint turns do not emit extra rubato-context-continue steers", async (t) => {
+  // Companion: control-tower owns the wake on the new-window boundary.
+  const comp = setup(t, { env: { RUBATO_PI_ROLE: "companion" } });
+  comp.ctx.model = { provider: "agy", api: "rubato-companion-acp", id: "main/gemini-4-neon", contextWindow: 512000 };
+  comp.ctx.sessionManager[IN_FLIGHT_CONTEXT_USAGE] = () => ({ completedToolIds: ["agy-read-1"] });
+  comp.c.writeNote({ path: CHECKPOINT_NOTE, text: "Going to sleep." }, comp.ctx, { operationId: "agy-note-1" });
+  comp.c.requestWindow(comp.ctx);
+  comp.addMessage("assistant", [
+    { type: "toolCall", id: "agy-read-1", name: "read", arguments: {} },
+    { type: "toolCall", id: "agy-note-1", name: "notes_write_file", arguments: {} },
+    { type: "toolCall", id: "agy-roll-1", name: "new_context", arguments: {} },
+  ], { api: "rubato-companion-acp", stopReason: "stop" });
+  comp.addMessage("toolResult", "ok", { toolName: "read", toolCallId: "agy-read-1" });
+  comp.addMessage("toolResult", "saved", { toolName: "notes_write_file", toolCallId: "agy-note-1" });
+  comp.addMessage("toolResult", "scheduled", { toolName: "new_context", toolCallId: "agy-roll-1" });
+  await comp.c.turnEnd({ message: { stopReason: "stop" } }, comp.ctx);
+  assert.equal(comp.c.window.number, 1);
+  assert.equal(comp.sent.length, 0, "companion rollover lets control-tower wake the new window");
+
+  // Ordinary ACP manual /new-context checkpoint turn: no unsolicited continuation steer.
+  const manual = setup(t);
+  manual.ctx.model = { provider: "agy", api: "rubato-ordinary-acp", id: "main/gemini-4-neon", contextWindow: 512000 };
+  await manual.c.manual(manual.ctx);
+  assert.equal(manual.sent.length, 1);
+  manual.append({ type: "custom_message", ...manual.sent[0][0] });
+  manual.c.writeNote({ path: CHECKPOINT_NOTE, text: "Manual checkpoint." }, manual.ctx, { operationId: "m-note" });
+  manual.c.requestWindow(manual.ctx);
+  manual.addMessage("assistant", [
+    { type: "toolCall", id: "m-note", name: "notes_write_file", arguments: {} },
+    { type: "toolCall", id: "m-roll", name: "new_context", arguments: {} },
+  ], { api: "rubato-ordinary-acp", stopReason: "stop" });
+  manual.addMessage("toolResult", "saved", { toolName: "notes_write_file", toolCallId: "m-note" });
+  manual.addMessage("toolResult", "scheduled", { toolName: "new_context", toolCallId: "m-roll" });
+  await manual.c.turnEnd({ message: { stopReason: "stop" } }, manual.ctx);
+  assert.equal(manual.c.window.number, 1);
+  assert.equal(manual.sent.length, 1, "manual checkpoint turn does not trigger extra continuation");
+
+  // Native Pi toolUse turn: engine loop already continues after rollover.
+  const native = setup(t);
+  native.ctx.model = { provider: "openai-codex", api: "openai-codex-responses", id: "gpt-6-astra", contextWindow: 272000 };
+  save(native, "Native rollover state.");
+  native.c.requestWindow(native.ctx);
+  await native.c.turnEnd({ message: { stopReason: "toolUse" } }, native.ctx);
+  assert.equal(native.c.window.number, 1);
+  assert.equal(native.sent.length, 0, "native Pi relies on toolUse loop continuation");
+});
+
+test("new_context tool contract stays concise and states checkpoint precondition and continuation", () => {
+  const stubType = {
+    Optional: (x) => x,
+    String: () => ({}),
+    Integer: () => ({}),
+    Boolean: () => ({}),
+    Union: () => ({}),
+    Literal: () => ({}),
+    Object: () => ({}),
+  };
+  const tools = createContextNotesTools(() => { throw new Error("unused"); }, stubType, () => true);
+  const tool = tools.find((item) => item.name === "new_context");
+  assert.ok(tool);
+  assert.ok(tool.description.length <= 280, `tool description should stay concise (${tool.description.length} chars)`);
+  assert.match(tool.description, /now\.md/);
+  assert.match(tool.description, /running work tools afterward invalidates it/i);
+  assert.doesNotMatch(tool.description, /non-management/i);
+  assert.match(tool.description, /continues in the fresh window/i);
 });

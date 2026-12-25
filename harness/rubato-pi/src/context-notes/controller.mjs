@@ -21,6 +21,11 @@ import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_E
  * Using `Symbol.for` ensures `pi-server` and built `rubato-pi` candidates share the key.
  */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for("rubato.contextNotes.inFlightUsage");
+/**
+ * Process-global hook invoked when `new_context` schedules a rollover inside an active
+ * provider-owned turn (such as `agy acp`) so the transport ends that turn cleanly at the boundary.
+ */
+export const ON_WINDOW_ROLLOVER_SCHEDULED = Symbol.for("rubato.contextNotes.onRolloverScheduled");
 
 const NOTES_TOOLS_TEXT = `Start ${CHECKPOINT_NOTE} after the first unit of work. Keep it short and current in your own words:
 the overall goal, active corrections and what counts as done (mark achieved goals complete);
@@ -38,11 +43,17 @@ permissions, or images from this session with session_search and session_read (s
 Read missing notes with notes_read_file. Recheck live state before relying on it to act or report.
 Surface a storage, checkpoint or transition failure and keep the old window.`;
 
+const PROACTIVE_BOUNDARY_TEXT = `At a clean handoff point when substantial context has built up and large work remains,
+check get_context_remaining; if continuing risks hitting the limit mid-work or carrying
+heavy earlier context, save notes and call new_context. Keep the current window when
+room is ample or the next step is light to preserve prompt cache and live context.`;
+
 // Guidance text is part of every session's cached prefix: it must be stable between requests of
 // one build. Changing it in a release costs one cache miss per resumed session, not per request.
 export const GUIDANCE = `# Working across context windows
 This session uses history and working notes instead of conversation summarization.
 ${NOTES_TOOLS_TEXT}
+${PROACTIVE_BOUNDARY_TEXT}
 When the remaining budget warning appears, save a checkpoint with the notes tools,
 then call new_context. At the 90% line stop new work, save once, and call new_context.
 If the window still grows to 95%, the harness starts a new window without a summary.
@@ -51,6 +62,7 @@ ${NEW_WINDOW_TEXT}`;
 const SOFT_ZONE_GUIDANCE = `# Working across context windows
 This session uses history and working notes instead of conversation summarization.
 ${NOTES_TOOLS_TEXT}
+${PROACTIVE_BOUNDARY_TEXT}
 Keep notes current while you work. Once the window is past its soft line, finish the
 current subtask or tool loop, save a checkpoint with the notes tools, then call
 new_context. When the remaining budget warning appears, stop new work, save once, and
@@ -624,6 +636,12 @@ export class ContextNotesController {
     const data = { path, text, windowId: this.window.windowId, throughUserId: this.lastUser,
       operationId: operationId ?? null, operationFingerprint, append,
       throughEntryId: this.store.branch.at(-1)?.id ?? null, savedAtTokens: this.usage().tokens };
+    const inFlight = typeof ctx.sessionManager?.[IN_FLIGHT_CONTEXT_USAGE] === "function"
+      ? ctx.sessionManager[IN_FLIGHT_CONTEXT_USAGE]()
+      : null;
+    if (Array.isArray(inFlight?.completedToolIds) && inFlight.completedToolIds.length > 0) {
+      data.completedToolIds = [...inFlight.completedToolIds];
+    }
     this.pi.appendEntry(NOTE_ENTRY, data);
     // Do not return success until the authoritative session and the durable
     // SQLite archive both contain the new revision.
@@ -646,6 +664,7 @@ export class ContextNotesController {
     // both require the completed, management-only tool round.
     assertCheckpointFresh(this.store.branch, note, { allowPendingEval: true });
     this.pending = { sessionId: this.sessionId, windowId: this.window.windowId, userId: this.lastUser };
+    ctx.sessionManager?.[ON_WINDOW_ROLLOVER_SCHEDULED]?.();
     return { scheduled: true, message: "현재 도구 묶음이 끝나면 요약 없이 새 문맥 창으로 넘어가요. 환경 상태는 유지돼요." };
   }
 
@@ -674,10 +693,13 @@ export class ContextNotesController {
   }
 
   /** After a cut that ended the run, start the next turn on the person's latest request. */
-  continueInNewWindow() {
+  continueInNewWindow({ reason = "rescue" } = {}) {
+    const content = reason === "tool"
+      ? `새 문맥 창으로 넘어왔어요. 창 첫머리의 안내대로 ${CHECKPOINT_NOTE}와 ${USER_HISTORY_NOTE}를 읽고, 이어서 진행할 작업이 있으면 바로 계속하고 이미 마무리된 요청이면 짧게 확인만 남겨 주세요.`
+      : "이전 창이 가득 차서 모델을 부르지 않고 새 창으로 넘어왔어요. 창 첫머리의 안내와 작업 노트, 직전 창의 마지막 요청 원문을 확인하고 이어서 진행해 주세요.";
     this.pi.sendMessage({ customType: "rubato-context-continue", display: true,
       details: { windowId: this.window.windowId },
-      content: "이전 창이 가득 차서 모델을 부르지 않고 새 창으로 넘어왔어요. 창 첫머리의 안내와 작업 노트, 직전 창의 마지막 요청 원문을 확인하고 이어서 진행해 주세요." },
+      content },
     { triggerTurn: true, deliverAs: "steer" });
   }
 
@@ -824,11 +846,20 @@ export class ContextNotesController {
       }
       if (this.pending) {
         const pending = this.pending;
+        const wasCheckpointTurn = this.checkpointRequested;
         this.pending = null;
         if (pending.sessionId !== this.sessionId || pending.windowId !== this.window.windowId || pending.userId !== this.lastUser) {
           throw new Error("노트 작성 뒤 사용자 요청이나 대화 가지가 바뀌었어요. 전환하지 않았으니 노트를 갱신해 주세요.");
         }
-        await this.roll(ctx, "tool");
+        const rolled = await this.roll(ctx, "tool");
+        // Native Pi keeps looping after a tool-round rollover because stopReason is "toolUse".
+        // ACP transports end the provider turn with stopReason "stop" when new_context fires,
+        // so ordinary threads need a continuation turn to resume work in the fresh window.
+        // Companions are woken on the new-window boundary by control-tower instead.
+        if (rolled?.applied && !wasCheckpointTurn && !this.store.receiver.companion &&
+            usesAcpHistory(ctx.model?.api) && _event?.message?.stopReason !== "toolUse") {
+          this.continueInNewWindow({ reason: "tool" });
+        }
       } else if (this.checkpointRequested || ctx.model?.contextWindow) {
         const usage = this.usage();
         const note = this.store.checkpointNote(this.window.windowId, this.lastUser);

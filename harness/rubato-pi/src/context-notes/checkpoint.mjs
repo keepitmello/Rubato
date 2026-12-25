@@ -1,4 +1,5 @@
 import { NOTE_ENTRY } from "./protocol.mjs";
+import { usesAcpHistory } from "./request-budget.mjs";
 
 // tool_search belongs here: a checkpoint turn may still search for a tool, and activating
 // a tool leaves no work for the cut to lose.
@@ -40,12 +41,16 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
   const index = branch.findIndex((e) => e.id === note?.id && e.type === "custom" && e.customType === NOTE_ENTRY);
   if (index < 0) throw new Error("현재 가지에서 작업 노트를 찾지 못했어요.");
   if (allowStale) return;
+  const noteEntry = branch[index];
+  const completedBeforeSave = Array.isArray(noteEntry?.data?.completedToolIds)
+    ? new Set(noteEntry.data.completedToolIds) : null;
   const saveOnlyTurn = isSaveOnlyCheckpointTurn(branch, index);
   const results = new Map(branch.filter((e) => e.type === "message" && e.message?.role === "toolResult")
     .map((e) => [e.message.toolCallId, e.message]));
   const managementCall = (call) => MANAGEMENT_TOOLS.has(call.name) ||
     (call.name === "eval" && typeof call.id === "string" &&
       (managementEvalResult(results.get(call.id)) || (allowPendingEval && !results.has(call.id))));
+  let acpPriorAllowed = false;
   for (const entry of branch.slice(index + 1)) {
     if (entry.type === "custom_message") {
       throw new CheckpointRefreshRequired("노트 저장 뒤 새 안내나 작업 요청이 도착했어요. 노트를 갱신한 뒤 전환해 주세요.");
@@ -54,12 +59,22 @@ export function assertCheckpointFresh(branch, note, { allowStale = false, allowP
     const message = entry.message;
     if (message?.role === "toolResult" && MANAGEMENT_TOOLS.has(message.toolName)) continue;
     if (message?.role === "toolResult" && managementEvalResult(message)) continue;
+    if (message?.role === "toolResult" && acpPriorAllowed && completedBeforeSave?.has(message.toolCallId)) continue;
     if (message?.role === "assistant") {
       const calls = Array.isArray(message.content) ? message.content.filter((p) => p?.type === "toolCall") : [];
       // A turn that failed or was stopped before calling any tool did no work to lose.
       if (["error", "aborted"].includes(message.stopReason)) {
         if (calls.length === 0) continue;
       } else if (calls.length > 0 && calls.every(managementCall)) continue;
+      // An ACP provider executes multiple tool rounds inside one assistant message appended
+      // at turn end, after NOTE_ENTRY was already written mid-turn. Earlier tools that finished
+      // before notes_write_file ran were already reflected in the checkpoint; only non-management
+      // calls still running or issued after the save make the checkpoint stale.
+      else if (completedBeforeSave && usesAcpHistory(message.api) && calls.length > 0 &&
+          calls.every((call) => managementCall(call) || completedBeforeSave.has(call.id))) {
+        acpPriorAllowed = true;
+        continue;
+      }
       // A save-only checkpoint turn keeps the window open, so its closing text acknowledgement
       // (with no further tool work) does not make the freshly saved checkpoint stale.
       else if (saveOnlyTurn && calls.length === 0) continue;

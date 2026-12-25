@@ -57,6 +57,8 @@ export { FRESH_COMPANION_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes
 export { isAgyWindowBoundary };
 /** Shared across pi-server and built rubato-pi candidates for mid-turn context remaining estimates. */
 export const IN_FLIGHT_CONTEXT_USAGE = Symbol.for('rubato.contextNotes.inFlightUsage');
+/** Invoked by context-notes when new_context schedules a rollover inside an active ACP turn. */
+export const ON_WINDOW_ROLLOVER_SCHEDULED = Symbol.for('rubato.contextNotes.onRolloverScheduled');
 const AUDIO_CLIPS = Symbol.for('rubato.agy.audioClips');
 const NATIVE_SKILL_READ = Symbol.for('rubato.agy.skillRead');
 // Age is evidence for the silent token-expiry bug (#48319) only after an empty end_turn.
@@ -1713,6 +1715,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let inFlightDeltaTokens = 0;
           let inFlightDeltaBytes = 0;
           let midTurnUsage;
+          const completedToolIds = new Set();
+          const rolloverStop = new AbortController();
+          let rolloverRequested = false;
           let receivedOutputInTurn = false;
           const addInFlight = (value) => {
             const est = estimateValueIO(value);
@@ -1725,7 +1730,11 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               deltaBytes: inFlightDeltaBytes,
               liveUsed: midTurnUsage?.used ?? 0,
               liveSize: midTurnUsage?.size ?? 0,
+              completedToolIds: [...completedToolIds],
             });
+            sessionManager[ON_WINDOW_ROLLOVER_SCHEDULED] = () => {
+              rolloverRequested = true;
+            };
           }
 
           const liveFile = typeof sessionManager?.getSessionFile === 'function' && sessionManager.getSessionFile()
@@ -1773,6 +1782,9 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let toolsRunning = 0;
           let toolsIdleSince = now();
           const recordTool = async (toolName, args, toolOptions, nativeReadCall) => {
+            if (rolloverStop.signal.aborted) {
+              throw new Error('Context window rollover is in progress; continuing in the new window.');
+            }
             toolsRunning += 1;
             const toolCallId = nativeReadCall?.id ?? `agy-${randomUUID()}`;
             // One message holds the whole turn, so each part keeps its own time: the room places
@@ -1817,8 +1829,16 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 await options.onToolResult?.(toolResult);
                 await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });
               } finally {
+                completedToolIds.add(toolCallId);
                 toolsRunning -= 1;
                 toolsIdleSince = now();
+                if (rolloverRequested && toolsRunning === 0 && !rolloverStop.signal.aborted && !turnSignal.aborted) {
+                  setImmediate(() => {
+                    if (rolloverRequested && toolsRunning === 0 && !rolloverStop.signal.aborted && !turnSignal.aborted) {
+                      rolloverStop.abort(new Error('Rubato context window rollover'));
+                    }
+                  });
+                }
               }
             }
           };
@@ -1924,7 +1944,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           let drainWatch;
           const turnSignal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
           // Only the request to AGY is cancelled at a restart; a Rubato tool it runs is never cut.
-          const signal = AbortSignal.any([turnSignal, drainStop.signal]);
+          const signal = AbortSignal.any([turnSignal, drainStop.signal, rolloverStop.signal]);
           signal.throwIfAborted();
           // The endpoint and MCP declaration live with the room. Its executor
           // changes with the turn; idle and cancelled calls never gain authority.
@@ -2136,7 +2156,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 } finally {
                   await settleReads();
                 }
-                if (drained) break;
+                if (!turnSignal.aborted && (drained || rolloverRequested)) break;
                 const hasVisibleResult = output.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim()));
                 // Silent empty completion near token expiry (#48319): recycle and resume once.
                 if (!hasVisibleResult && !retriedAuth && !signal.aborted && state?.sessionId &&
@@ -2150,7 +2170,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 }
                 break;
               } catch (error) {
-                if (drained) break;
+                if (!turnSignal.aborted && (drained || rolloverRequested)) break;
                 // 401 / UNAUTHENTICATED hourly OAuth token refresh race (#47350): restart worker & resume once.
                 if (!retriedAuth && !signal.aborted && state?.sessionId && isAgyAuthExpiryError(error)) {
                   retriedAuth = true;
@@ -2186,6 +2206,29 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               if (!output.content.some(block => block.type === 'toolCall')) {
                 throw Object.assign(new Error('Rubato restarted during this turn; it continues after the restart.'), { drained: true });
               }
+            } else if (rolloverRequested) {
+              const used = Number.isFinite(connection.usage?.used) ? connection.usage.used : midTurnUsage?.used;
+              const rawSize = Number.isFinite(connection.usage?.size) && connection.usage.size > 0
+                ? connection.usage.size
+                : midTurnUsage?.size;
+              const size = Number.isFinite(rawSize) && rawSize > 0 ? agyEffectiveContextWindow(rawSize) : undefined;
+              if (Number.isFinite(used)) {
+                if (size) model.contextWindow = size;
+                output.usage = {
+                  ...cost,
+                  input: used,
+                  totalTokens: used,
+                  ...(size ? { contextWindow: size } : {}),
+                  cost: { ...cost, total: 0 },
+                };
+              }
+              closeConnection();
+              save({
+                ...saved,
+                completedModel: selected.model,
+                phase: 'ready',
+                ...(lastAgentMessageId ? { forkMessageId: lastAgentMessageId } : {}),
+              });
             } else {
             if (Number.isFinite(connection.usage?.used)) {
               const used = connection.usage.used;
@@ -2224,6 +2267,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             clearInterval(drainWatch);
             currentTurn = undefined;
             if (sessionManager) delete sessionManager[IN_FLIGHT_CONTEXT_USAGE];
+            if (sessionManager) delete sessionManager[ON_WINDOW_ROLLOVER_SCHEDULED];
             if (sessionManager?.[AUDIO_CLIPS]) {
               const clips = sessionManager[AUDIO_CLIPS];
               delete sessionManager[AUDIO_CLIPS];

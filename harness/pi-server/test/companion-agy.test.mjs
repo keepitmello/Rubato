@@ -13,9 +13,11 @@ import {
   createCompanionAgyProvider,
   FRESH_COMPANION_WINDOW_SOURCE,
   HYDROGEN,
+  IN_FLIGHT_CONTEXT_USAGE,
   isAgyWindowBoundary,
   isUnreadyAgyAvailableCommands,
   listConfiguredAgyAccounts,
+  ON_WINDOW_ROLLOVER_SCHEDULED,
   openCompanionAgy,
   resolveCompanionAgy,
   steerToolImages,
@@ -1499,5 +1501,99 @@ test('openCompanionAgy content-addresses the full agent file so pre-update legac
     }),
     /The companion AGY agent file has changed/,
   );
+});
+
+test('mid-turn new_context ends an AGY ACP turn cleanly, exposes completedToolIds, and blocks post-rollover tools', async () => {
+  for (const ordinary of [false, true]) {
+    const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'overhaul everything' } }];
+    const closed = [];
+    const seenCompletedAtSave = [];
+    let postRolloverError;
+    const sessionManager = {
+      getSessionId: () => (ordinary ? 'ordinary-roll-mid' : 'comp-roll-mid'),
+      getBranch: () => entries,
+      getEntries: () => entries,
+      appendCustomEntry: (customType, data) => {
+        entries.push({ id: `c${entries.length}`, type: 'custom', customType, data });
+      },
+    };
+    let mcpExecute;
+    const route = createCompanionAgyProvider({
+      companionId: ordinary ? 'ordinary-roll-mid' : 'segno',
+      ordinary,
+      account: { model: 'gemini-4-neon-high' },
+      sessionManager,
+      createAssistantMessageEventStream: () => {
+        let done;
+        const promise = new Promise(r => { done = r; });
+        return { push() {}, end(out) { done(out); }, result: promise };
+      },
+      getCurrentSystemPrompt: () => 'Lead prompt',
+      markResolved: () => {},
+      open: async () => ({
+        sessionId: 'native-mid-1',
+        get closed() { return closed.includes('native-mid-1'); },
+        get usage() { return { used: 385_000, size: 1_048_576 }; },
+        close() { closed.push('native-mid-1'); },
+        async prompt({ signal, onUpdate }) {
+          onUpdate({ sessionUpdate: 'usage_update', used: 385_000, size: 1_048_576 });
+          // Round 1: prior exploration tool completes before checkpoint save.
+          await mcpExecute('bash', { command: 'git status' }, {});
+          // Round 2: model writes now.md and schedules new_context.
+          await mcpExecute('notes_write_file', { path: 'now.md', text: 'Blueprint ready.' }, {});
+          await mcpExecute('new_context', {}, {});
+          // Wait for rolloverStop to abort the active ACP prompt instead of continuing in old window.
+          await new Promise((resolve, reject) => {
+            if (signal.aborted) return reject(signal.reason);
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        },
+      }),
+    });
+
+    const stream = route.config.streamSimple(route.config.models[0], {
+      messages: [{ role: 'user', content: 'overhaul everything' }],
+    }, {
+      providerExecCwd: '/tmp',
+      providerOpenSessionMcp: async ({ executeTool }) => {
+        mcpExecute = executeTool;
+        return { url: 'http://localhost/mcp', headers: [{ value: 'tok' }], close() {} };
+      },
+      providerExecuteTool: async (name) => {
+        if (name === 'notes_write_file') {
+          seenCompletedAtSave.push(...(sessionManager[IN_FLIGHT_CONTEXT_USAGE]?.().completedToolIds ?? []));
+          return { content: [{ type: 'text', text: '{"path":"now.md"}' }] };
+        }
+        if (name === 'new_context') {
+          sessionManager[ON_WINDOW_ROLLOVER_SCHEDULED]?.();
+          return { content: [{ type: 'text', text: '{"scheduled":true}' }], details: { contextNotes: true } };
+        }
+        return { content: [{ type: 'text', text: 'clean' }] };
+      },
+    });
+
+    const out = await stream.result;
+    // Late tool call arriving after rollover abort must be refused rather than mutating the turn.
+    try {
+      await mcpExecute('bash', { command: 'echo late' }, {});
+    } catch (error) {
+      postRolloverError = error;
+    }
+
+    assert.equal(out.stopReason, 'stop', `ordinary=${ordinary}: mid-turn rollover ends turn cleanly`);
+    assert.deepEqual(
+      out.content.filter(b => b.type === 'toolCall').map(b => b.name),
+      ['bash', 'notes_write_file', 'new_context'],
+    );
+    const bashCallId = out.content.find(b => b.type === 'toolCall' && b.name === 'bash').id;
+    assert.deepEqual(seenCompletedAtSave, [bashCallId], `ordinary=${ordinary}: completedToolIds tracks prior tools only`);
+    assert.equal(out.usage.totalTokens, 385_000);
+    assert.ok(closed.includes('native-mid-1'), `ordinary=${ordinary}: old AGY connection is closed on rollover`);
+    assert.equal(entries.at(-1)?.data?.phase, 'ready');
+    assert.equal(sessionManager[IN_FLIGHT_CONTEXT_USAGE], undefined);
+    assert.equal(sessionManager[ON_WINDOW_ROLLOVER_SCHEDULED], undefined);
+    assert.ok(postRolloverError, 'post-rollover tool calls are rejected');
+    route.close();
+  }
 });
 
