@@ -27,6 +27,7 @@ import {
   buildScheduleFromForm,
   buildTaskInputFromForm,
   classifyTask,
+  COPY,
   emptyTaskForm,
   filterTasks,
   folderBasename,
@@ -143,6 +144,15 @@ describe("rubato-schedule form validation & roundtrip", () => {
 
     const relativeCwd = validateTaskForm({ ...empty, name: "T", cwd: "repos/app", prompt: "Go" }, "en");
     expect(relativeCwd.cwd).toBeTruthy();
+
+    for (const cwd of ["C:\\work\\Rubato", "D:/work/Rubato", "C:\\", "\\\\server\\share", "\\\\server\\share\\Rubato"]) {
+      const form = { ...empty, name: "T", cwd, prompt: "Go" };
+      expect(validateTaskForm(form, "en").cwd).toBeUndefined();
+      expect(buildTaskInputFromForm(form).cwd).toBe(cwd);
+    }
+    for (const cwd of ["C:relative", "\\\\server", "\\work\\Rubato"]) {
+      expect(validateTaskForm({ ...empty, name: "T", cwd, prompt: "Go" }, "en").cwd).toBe(COPY.errors.cwdAbsolute);
+    }
 
     const badWindow = validateTaskForm(
       {
