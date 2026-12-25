@@ -17,6 +17,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { RubatoThreadImporter, SAID_RUN_PREFIX, isRubatoRun, isSaidRun, layer as importerLayer, saidRunId, sessionMessageRecords,
   sessionMessageRun } from "./RubatoThreadImporter.ts";
+import { extractRubatoSessionDelivery } from "./RubatoSessionPrompt.ts";
 import { LEAD_MARK_GRACE_MS, emptySession, engineRunning, engineThreadModelSelection, importedThreadModel, leadMarkPending,
   projectRootOfFolder, sessionLocation, type GitEntry } from "./RubatoPiInventory.ts";
 import { gapsFromProviderEvents } from "./RubatoPiSessions.ts";
@@ -40,6 +41,24 @@ describe("session message records", () => {
     expect(decodedMessage.context?.records[0]?.label).toBe("Planner");
     expect(decodedItem).toMatchObject({ id: "rubato-session:abc", type: "user_message", messageId: "rubato-session:abc",
       ordinal: 7, runId: null, createdBy: "agent", senderThreadId: "sending-thread" });
+  });
+  it("preserve steer inputIntent on live-steered session messages", () => {
+    const threadId = ThreadId.make("receiving-thread");
+    const { turnItem } = sessionMessageRecords(threadId, { role: "session", id: "rubato-session:steer-1",
+      text: "Cut in right now.", createdAt: "2026-10-17T01:02:03.000Z", inputIntent: "steer",
+      context: context as never, senderThreadId: ThreadId.make("sending-thread") }, 8);
+    const decodedItem = Schema.decodeSync(OrchestrationV2TurnItem)(Schema.encodeSync(OrchestrationV2TurnItem)(turnItem));
+    expect(decodedItem).toMatchObject({ id: "rubato-session:steer-1", type: "user_message", inputIntent: "steer", ordinal: 8 });
+  });
+  it("extractRubatoSessionDelivery builds a DELIVER_REQUEST payload from rubato-session context", () => {
+    expect(extractRubatoSessionDelivery({ text: "Run next.", context })).toEqual({
+      v: 1,
+      messageId: "m1",
+      kind: "message",
+      from: { sessionId: "sender-session", title: "Planner", cwd: "" },
+      text: "Run next.",
+    });
+    expect(extractRubatoSessionDelivery({ text: "Plain prompt" })).toBeUndefined();
   });
   it("write what Segno said with reply as Segno's own words", () => {
     const threadId = ThreadId.make("segno-thread");

@@ -10,7 +10,8 @@ import { SessionFiles } from '../src/session-files.mjs';
 import { RpcWorker } from '../src/rpc-worker.mjs';
 import { startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
-import { createSessionLink, leadAllocationLine, COLD_SEND_TOKENS, LIMITS, TAIL_BYTES } from '../src/session-link.mjs';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createSessionLink, leadAllocationLine, COLD_SEND_TOKENS, DELIVER_REQUEST, LIMITS, TAIL_BYTES } from '../src/session-link.mjs';
 import { FOLLOW_PREVIEW_CHARS } from '../src/companion-follow.mjs';
 import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
@@ -2276,4 +2277,67 @@ test('follow-up regressions: fail-closed unreadable live branch, branch-bound .l
     env.host.getSessionWorker = origGetWorker;
     await rm(`${session.file}.live.json`, { force: true });
   }
+});
+
+test('session_send mode queue on a running Pi session routes to T3 queue when app polls threadRequests and falls back cleanly otherwise', async (t) => {
+  const env = await setup(t);
+  const sender = await env.make('Sender');
+  const target = await env.make('Running Target');
+
+  // Simulate target running in the directory.
+  const targetClient = await env.client();
+  await targetClient.attach(target.id);
+  const worker = env.host.getSessionWorker(target.id);
+  const origRequest = worker.request.bind(worker);
+  const piDeliveries = [];
+  worker.request = async (req) => {
+    if (req?.type === 'extension_request' && req.name === DELIVER_REQUEST) {
+      piDeliveries.push(req.data);
+      return { messageId: req.data.messageId, duplicate: false, state: 'queued', delivery: 'queued' };
+    }
+    return origRequest(req);
+  };
+  env.host.directory.change(BACKGROUND_CONTEXT, (draft) => {
+    const entry = draft.sessions.find((s) => s.sessionId === target.id);
+    if (entry) entry.status = 'running';
+  });
+
+  // 1. With an active app consumer polling threadRequests, mode: 'queue' goes through threadRequests with requireActiveRun: true.
+  const appClient = await env.client();
+  await appClient.threadRequests(); // marks app consumer active
+  const sendPromise = env.api.send({ from: sender.id, to: target.id, text: 'Queue me in T3', mode: 'queue', messageId: 'q-app-1' });
+  // Wait for the live thread request to arrive and settle it as queued.
+  let pending = [];
+  for (let i = 0; i < 40; i++) {
+    pending = await appClient.threadRequests();
+    if (pending.some((r) => r.action === 'send' && r.sessionId === target.id)) break;
+    await delay(10);
+  }
+  const req = pending.find((r) => r.action === 'send' && r.sessionId === target.id);
+  assert.ok(req, 'expected live send request in threadRequests');
+  assert.equal(req.mode, 'queue');
+  assert.equal(req.requireActiveRun, true);
+  assert.equal(req.data.messageId, 'q-app-1');
+  await appClient.settleThreadRequests([{ id: req.id, ok: true, result: { duplicate: false, state: 'queued', delivery: 'queued' } }]);
+  const appAnswer = await sendPromise;
+  assert.equal(appAnswer.delivery, 'queued');
+  assert.equal(appAnswer.state, 'queued');
+  assert.equal(piDeliveries.length, 0, 'T3 queue owns it; Pi extension was not called directly');
+
+  // 2. If the app declines (e.g. thread has no active run yet), session_send falls back cleanly to Pi's DELIVER_REQUEST.
+  const fallbackPromise = env.api.send({ from: sender.id, to: target.id, text: 'Fallback queue', mode: 'queue', messageId: 'q-fallback-1' });
+  let pending2 = [];
+  for (let i = 0; i < 40; i++) {
+    pending2 = await appClient.threadRequests();
+    if (pending2.some((r) => r.action === 'send' && r.data?.messageId === 'q-fallback-1')) break;
+    await delay(10);
+  }
+  const req2 = pending2.find((r) => r.action === 'send' && r.data?.messageId === 'q-fallback-1');
+  assert.ok(req2);
+  await appClient.settleThreadRequests([{ id: req2.id, ok: false, error: 'No active run on thread', code: 'no_active_run' }]);
+  const fallbackAnswer = await fallbackPromise;
+  assert.equal(fallbackAnswer.delivery, 'queued');
+  assert.equal(piDeliveries.length, 1);
+  assert.equal(piDeliveries[0].messageId, 'q-fallback-1');
+  assert.equal(piDeliveries[0].mode, undefined);
 });

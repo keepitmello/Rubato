@@ -241,6 +241,57 @@ export function installAgyLiveUserSteer(runtime, getRoute = () => runtime?.[AGY_
 }
 
 /**
+ * Routes another conversation's mid-turn `steer` (session-link `rubato.acp.steer`) straight into
+ * an active Antigravity ACP turn and persists/emits its custom message immediately instead of
+ * deferring it in Pi's pending custom-message list until the entire ACP turn finishes.
+ */
+export function installAgyLiveSessionSteer(runtime, getRoute = () => runtime?.[AGY_ROUTE]) {
+  const session = runtime?.session;
+  const bus = session?.resourceLoader?.eventBus;
+  if (!session || typeof bus?.on !== 'function') return () => {};
+  let pendingRefresh = false;
+  const unsubscribeSession = typeof session.subscribe === 'function'
+    ? session.subscribe((event) => {
+        if (!pendingRefresh) return;
+        if (event?.type === 'turn_end' || event?.type === 'agent_end') {
+          pendingRefresh = false;
+          session._refreshFinalizedContext?.();
+        }
+      })
+    : () => {};
+  const unsubscribeBus = bus.on('rubato.acp.steer', (req) => {
+    if (!req || !getRoute()?.steer?.(req)) return;
+    req.accepted = true;
+    const custom = req.customMessage;
+    if (custom && typeof session.sessionManager?.appendCustomMessageEntry === 'function') {
+      const appMessage = {
+        role: 'custom',
+        customType: custom.customType,
+        content: custom.content ?? [],
+        display: custom.display,
+        details: custom.details,
+        timestamp: Date.now(),
+        rubatoDelivery: 'steer',
+      };
+      session.sessionManager.appendCustomMessageEntry(
+        appMessage.customType,
+        appMessage.content,
+        appMessage.display,
+        appMessage.details,
+      );
+      pendingRefresh = true;
+      session._emit?.({ type: 'message_start', message: appMessage });
+      session._emit?.({ type: 'message_end', message: appMessage });
+      req.persisted = true;
+    }
+  });
+  return () => {
+    unsubscribeBus?.();
+    unsubscribeSession?.();
+  };
+}
+
+/**
  * Connects `call.mjs` inside a companion runtime to the engine's ephemeral voice-front runner
  * (`companion-voice-front.mjs`) over the session eventBus, without touching the main session's
  * model, effort, or history.
@@ -365,9 +416,7 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     runtime[AGY_ROUTE] = nextRoute;
     if (nextRoute) runtime[NATIVE_LIVE_PROGRESS]?.cancelPending?.();
     if (nextRoute && !runtime[AGY_STEER_SUB]) {
-      runtime[AGY_STEER_SUB] = runtime.session.resourceLoader?.eventBus?.on?.('rubato.acp.steer', (req) => {
-        if (req && runtime[AGY_ROUTE]?.steer?.(req)) req.accepted = true;
-      }) ?? true;
+      runtime[AGY_STEER_SUB] = installAgyLiveSessionSteer(runtime);
     }
     if (nextRoute && !runtime[AGY_USER_STEER]) {
       runtime[AGY_USER_STEER] = installAgyLiveUserSteer(runtime);

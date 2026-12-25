@@ -94,3 +94,71 @@ export function applyRubatoSessionPrompt<T>(payload: T, now = Date.now()): T {
   });
   return replaced ? ({ ...(payload as Record<string, unknown>), prompt: nextBlocks } as T) : payload;
 }
+
+export interface RubatoSessionDeliveryPayload {
+  readonly v: 1;
+  readonly messageId: string;
+  readonly kind: "message" | "create" | "notice" | "wake";
+  readonly from: {
+    readonly sessionId: string;
+    readonly title: string;
+    readonly cwd: string;
+    readonly companion?: boolean;
+    readonly companionId?: string;
+  };
+  readonly text: string;
+}
+
+/**
+ * Extracts the canonical session-link delivery payload from a T3 message carrying a `rubato-session`
+ * context record, so a queued (or promoted-to-steer) inter-session message on a `rubato-pi` thread
+ * is delivered to Pi via `DELIVER_REQUEST` instead of as a plain user prompt.
+ */
+export function extractRubatoSessionDelivery(message: {
+  readonly text: string;
+  readonly context?: { readonly records?: ReadonlyArray<unknown> } | undefined;
+}): RubatoSessionDeliveryPayload | undefined {
+  const records = message.context?.records;
+  if (!Array.isArray(records)) return undefined;
+  for (const item of records) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (entry.kind !== "rubato-session") continue;
+    const payload =
+      entry.payload !== null && typeof entry.payload === "object" && !Array.isArray(entry.payload)
+        ? (entry.payload as Record<string, unknown>)
+        : null;
+    const messageId = typeof payload?.messageId === "string" ? payload.messageId.trim() : "";
+    if (!messageId) return undefined;
+    const rawFrom =
+      payload?.from !== null && typeof payload?.from === "object" && !Array.isArray(payload.from)
+        ? (payload.from as Record<string, unknown>)
+        : {};
+    const kind =
+      payload?.kind === "create" || payload?.kind === "notice" || payload?.kind === "wake"
+        ? payload.kind
+        : "message";
+    const title =
+      typeof rawFrom.title === "string"
+        ? rawFrom.title
+        : typeof entry.label === "string"
+          ? entry.label
+          : "";
+    return {
+      v: 1,
+      messageId,
+      kind,
+      from: {
+        sessionId: typeof rawFrom.sessionId === "string" && rawFrom.sessionId ? rawFrom.sessionId : "unknown",
+        title,
+        cwd: typeof rawFrom.cwd === "string" ? rawFrom.cwd : "",
+        ...(rawFrom.companion === true ? { companion: true } : {}),
+        ...(typeof rawFrom.companionId === "string" && rawFrom.companionId
+          ? { companionId: rawFrom.companionId }
+          : {}),
+      },
+      text: message.text,
+    };
+  }
+  return undefined;
+}

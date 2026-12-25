@@ -16,7 +16,7 @@ export { AWAITED_WAKES_REQUEST, CODEMODE_PENDING_WORK_REQUEST, PENDING_WORK_REQU
   RESEARCH_PENDING_WORK_REQUEST, TERMINAL_CLEAR_PERSISTED_REQUEST, TERMINAL_PENDING_WORK_REQUEST };
 import { SessionFiles } from './session-files.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
-import { forkSessionFile } from './session-link.mjs';
+import { DELIVER_REQUEST, forkSessionFile } from './session-link.mjs';
 import { RpcWorker } from './rpc-worker.mjs';
 import { SLOW_OPEN_MS, labelRequests, withOperation } from './perf-log.mjs';
 import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire.mjs';
@@ -86,6 +86,8 @@ export function workerRequest(command) {
     return { type: 'extension_request', name: AUTO_COMPACT_GET_REQUEST };
   if (command.type === 'set_session_auto_compact')
     return { type: 'extension_request', name: AUTO_COMPACT_SET_REQUEST, data: { enabled: Boolean(command.enabled) } };
+  if (command.type === 'deliver_session_message')
+    return { type: 'extension_request', name: DELIVER_REQUEST, data: command.data };
   return json(command);
 }
 function endpoint(entries) {
@@ -311,7 +313,7 @@ class RuntimeHandle {
     this.calls++;
     clearTimeout(this.timer);
     if (!command.type.startsWith('get_')) this.lastActiveAt = this.now();
-    if (INPUT_COMMANDS.has(command.type) || command.type === 'compact' || command.type === 'continue') { this.running = true; this.publish(); }
+    if (INPUT_COMMANDS.has(command.type) || command.type === 'compact' || command.type === 'continue' || command.type === 'deliver_session_message') { this.running = true; this.publish(); }
     try {
       const response = await this.worker.request(workerRequest(command));
       if (command.type === 'get_state') this.acceptState(response);
@@ -463,6 +465,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
   let published = [];
   let refreshing;
   let stopped = false;
+  let lastThreadRequestsPollAt = -Infinity;
   const metrics = { runtimeStarts: 0, lists: 0, totalOpenMs: 0 };
   const wireDirectory = directoryWire();
   const publish = () => {
@@ -568,6 +571,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
   };
   const host = {
     metrics, directory, threadRequests,
+    hasThreadRequestConsumer: () => now() - lastThreadRequestsPollAt < 30_000,
     async resolveImport(file) {
       const source = await realpath(file);
       const metadata = await readSessionMetadata(source, await stat(source, { bigint: true }));
@@ -795,7 +799,10 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
             },
             // The app takes what it should do with conversations' threads and settles each request it
             // applied (T3 bridge.mjs applyThreadRequests).
-            threadRequests: async () => wire(await threadRequests.pending()),
+            threadRequests: async () => {
+              lastThreadRequestsPollAt = now();
+              return wire(await threadRequests.pending());
+            },
             settleThreadRequests: async (ids) => {
               try { return await threadRequests.settle(ids); }
               catch (error) { throw invalid(error?.message ?? String(error)); }

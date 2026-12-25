@@ -58,6 +58,20 @@ describe("a message from another conversation", () => {
     expect(markup).not.toContain("bg-message");
     expect(markup).toContain("Release notes");
     expect(markup).toContain("Please check the changelog.");
+    expect(markup).not.toContain('data-rubato-session-steered="true"');
+  });
+
+  it("marks a mid-turn steered message with a Steered badge", () => {
+    const markup = renderToStaticMarkup(
+      <RubatoSessionMessageBubble
+        link={{ title: "Checker", kind: "message", fromSessionId: "sess-b" }}
+        steered
+      >
+        <p>Run in background instead.</p>
+      </RubatoSessionMessageBubble>,
+    );
+    expect(markup).toContain('data-rubato-session-steered="true"');
+    expect(markup).toContain("Steered");
   });
 });
 

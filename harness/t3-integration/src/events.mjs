@@ -104,6 +104,7 @@ export function sessionMessageFrom(message, threadId) {
     role: 'user',
     text: details.text,
     createdAt: isoFrom(message.timestamp),
+    ...(message?.rubatoDelivery === 'steer' ? { inputIntent: 'steer' } : {}),
     context: { version: 1, records: [{
       version: 1, contextId: SESSION_MESSAGE_CONTEXT_KIND, kind: SESSION_MESSAGE_CONTEXT_KIND, label: title,
       // `notice`: Rubato's own word, such as a followed lead ending; the app draws it as one quiet line.

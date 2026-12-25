@@ -52,7 +52,7 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
     try { onAdded?.(); } catch (error) { onError(error); }
   };
   return {
-    async add({ sessionId, action, title, id, targetId, threadId, runId, text, outcome, summary, data, mode }) {
+    async add({ sessionId, action, title, id, targetId, threadId, runId, text, outcome, summary, data, mode, requireActiveRun }) {
       if (typeof sessionId !== 'string' || !sessionId) throw new TypeError('A thread request needs a session id');
       if (!THREAD_ACTIONS.includes(action)) throw new TypeError(`A thread request is one of ${THREAD_ACTIONS.join(', ')}`);
       if (action === 'rename' && (typeof title !== 'string' || !title.trim())) throw new TypeError('A rename needs a title');
@@ -71,7 +71,7 @@ export function createThreadRequests({ file, now = Date.now, onError = () => {},
           sessionId,
           action,
           ...(typeof threadId === 'string' && threadId ? { threadId } : {}),
-          ...(action === 'send' ? { data, ...(mode ? { mode } : {}) } : {}),
+          ...(action === 'send' ? { data, ...(mode ? { mode } : {}), ...(requireActiveRun === true ? { requireActiveRun: true } : {}) } : {}),
           at: now(),
         };
         liveItems = [...liveItems.filter((item) => item.id !== request.id), request];

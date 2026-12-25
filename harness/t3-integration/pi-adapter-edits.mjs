@@ -1097,11 +1097,16 @@ export const piAdapterEdits = {
     [
       '      const resolvePromptPayload = Effect.fnUntraced(function* (',
       `      const rubatoOriginalAppText = (message: ProviderAdapter.ProviderAdapterV2TurnInput["message"]) =>
-        PI_PROVIDER === "rubato-pi" && message.createdBy === "user" && message.rubatoAppText !== undefined &&
-        message.senderThreadId === undefined && message.scheduledTaskId === undefined &&
-        (message.creationSource === "web" || message.creationSource === "mobile")
-          ? { rubatoAppText: message.rubatoAppText, rubatoAppMessageId: message.messageId }
-          : {};
+        ({
+          ...(PI_PROVIDER === "rubato-pi" && message.createdBy === "user" && message.rubatoAppText !== undefined &&
+          message.senderThreadId === undefined && message.scheduledTaskId === undefined &&
+          (message.creationSource === "web" || message.creationSource === "mobile")
+            ? { rubatoAppText: message.rubatoAppText, rubatoAppMessageId: message.messageId }
+            : {}),
+          ...(PI_PROVIDER === "rubato-pi" && message.rubatoSessionDelivery !== undefined
+            ? { rubatoSessionDelivery: message.rubatoSessionDelivery }
+            : {}),
+        });
 
 `,
     ],
@@ -1311,14 +1316,22 @@ export const piAdapterEdits = {
   // Capture the authored text before T3 adds chip/context envelopes or handoff text.
   'apps/server/src/orchestration-v2/ProviderTurnStartService.ts': [
     [
+      'import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";\n',
+      'import { extractRubatoSessionDelivery } from "../provider/RubatoSessionPrompt.ts";\n',
+    ],
+    [
       '          text: userText,\n          attachments: promptAttachments,\n',
-      '          ...(session.driver === "rubato-pi" ? { rubatoAppText: message.text } : {}),\n',
+      '          ...(session.driver === "rubato-pi" ? { rubatoAppText: message.text, ...(extractRubatoSessionDelivery(message) ? { rubatoSessionDelivery: extractRubatoSessionDelivery(message) } : {}) } : {}),\n',
     ],
   ],
   'apps/server/src/orchestration-v2/ProviderTurnControlService.ts': [
     [
+      'import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";\n',
+      'import { extractRubatoSessionDelivery } from "../provider/RubatoSessionPrompt.ts";\n',
+    ],
+    [
       '                messageId: message.id,\n                text: withMessageSenderNote(\n',
-      '                messageId: message.id,\n                ...(loaded.session.value.driver === "rubato-pi" ? { rubatoAppText: message.text } : {}),\n                text: withMessageSenderNote(\n',
+      '                messageId: message.id,\n                ...(loaded.session.value.driver === "rubato-pi" ? { rubatoAppText: message.text, ...(extractRubatoSessionDelivery(message) ? { rubatoSessionDelivery: extractRubatoSessionDelivery(message) } : {}) } : {}),\n                text: withMessageSenderNote(\n',
       'replace',
     ],
   ],
@@ -1329,7 +1342,7 @@ export const piAdapterEdits = {
   'packages/provider-core/src/server/ProviderAdapter.ts': [
     [
       'export const ProviderAdapterV2TurnMessage = Schema.Struct({\n',
-      'export const ProviderAdapterV2TurnMessage = Schema.Struct({\n  rubatoAppText: Schema.optionalKey(Schema.String),\n',
+      'export const ProviderAdapterV2TurnMessage = Schema.Struct({\n  rubatoAppText: Schema.optionalKey(Schema.String),\n  rubatoSessionDelivery: Schema.optionalKey(Schema.Unknown),\n',
       'replace',
     ],
     [

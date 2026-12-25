@@ -38,6 +38,7 @@ export const sessionMessageEdits = {
         '    <RubatoSessionMessageBubble',
         '      link={link}',
         '      text={row.message.text}',
+        '      steered={row.message.inputIntent === "steer" || row.message.inputIntent === "promoted_queued_to_steer"}',
         '      meta={',
         '        <div className="flex shrink-0 items-center gap-2">',
         '          <Tooltip>',
@@ -71,5 +72,19 @@ export const sessionMessageEdits = {
         '',
         '',
       ].join('\n')],
+  ],
+  'apps/web/src/components/chat/QueuedRunsControl.tsx': [
+    [
+      'import { useAtomCommand } from "../../state/use-atom-command";\n',
+      'import { rubatoSessionMessageOf } from "./RubatoSessionMessage";\n',
+    ],
+    [
+      '  const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();\n',
+      '  const senderTitle =\n'
+      + '    senderShell?.title.trim() ||\n'
+      + '    props.message?.linkedSender?.title.trim() ||\n'
+      + '    (props.message ? rubatoSessionMessageOf(props.message)?.title : undefined);\n',
+      'replace',
+    ],
   ],
 };

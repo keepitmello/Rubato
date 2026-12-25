@@ -13,7 +13,7 @@ export const COMMANDS = new Set([
   'set_session_name', 'set_auto_compaction', 'set_auto_retry', 'abort_retry',
   'set_steering_mode', 'set_follow_up_mode', 'compact', 'fork', 'rewind', 'continue', 'reload',
   'get_cache_warming', 'set_session_cache_warming', 'task_control', 'task_send', 'task_cancel', 'task_live_message', 'get_task_snapshot', 'get_awaited_wakes',
-  'get_session_auto_compact', 'set_session_auto_compact', 'get_pending_work',
+  'get_session_auto_compact', 'set_session_auto_compact', 'get_pending_work', 'deliver_session_message',
 ]);
 /** Pi answered the command and refused it; its reason is for the person, not a server fault. */
 export class PiCommandRejected extends Error {}

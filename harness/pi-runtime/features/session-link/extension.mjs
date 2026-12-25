@@ -8,6 +8,7 @@ import { installModelGuideRuntime } from "./model-guide-runtime.mjs";
 // branch summary, which emit nothing when they end) looks again for an idle session.
 const IDLE_RETRY_MS = 250;
 export const ACP_LIVE_STEER_EVENT = "rubato.acp.steer";
+export const SESSION_MESSAGE_STEERED_EVENT = "rubato.session-link.steered";
 
 /**
  * Session-to-session messaging inside one runtime:
@@ -178,10 +179,25 @@ export function installSessionLink(pi, { sessionLink, companion = false, env = p
         : Array.isArray(projected?.content)
           ? projected.content.filter((part) => part?.type === "text").map((part) => part.text).join("\n")
           : String(formatted.content ?? "");
-      const liveSteer = { text: steerText, messageId, accepted: false };
+      const liveSteer = { text: steerText, messageId, customMessage: formatted, accepted: false, persisted: false };
       pi.events?.emit(ACP_LIVE_STEER_EVENT, liveSteer);
       if (!liveSteer.accepted) state.steered.add(messageId);
-      send(details, { triggerTurn: false });
+      if (!liveSteer.persisted) {
+        send(details, { triggerTurn: false });
+        // Native Pi holds custom messages until the active step/tool finishes so it never splits a
+        // tool call from its result. Announce the steer over RPC now so open UIs render it live.
+        pi.rpc?.emit?.(SESSION_MESSAGE_STEERED_EVENT, {
+          message: {
+            role: "custom",
+            customType: formatted.customType,
+            content: formatted.content ?? [],
+            display: formatted.display,
+            details: formatted.details,
+            timestamp: Date.now(),
+            rubatoDelivery: "steer",
+          },
+        });
+      }
       delivery = "steered";
     } else {
       state.waiting.set(messageId, details);

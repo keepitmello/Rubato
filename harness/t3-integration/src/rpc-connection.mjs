@@ -5,7 +5,7 @@ import { applySelectionOptions, serviceTierPrompts } from './model-catalog-order
 import { ROUTE_EFFORT_OPTION, piSelectionOptions } from './engine-route.mjs';
 import { messageFingerprint } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheFrom, cacheMoved, readSessionCache } from './session-state.mjs';
-import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, isVisibleCustomMessage, sessionMessageFrom, textOf } from './events.mjs';
+import { RESTART_NOTICE, T3_RESTART_CONTINUE_TEXT, isVisibleCustomMessage, sessionMessageFrom, sessionMessageId, textOf } from './events.mjs';
 import { sameWords } from './backfill.mjs';
 import { isBookkeepingTool } from './activity.mjs';
 import { channelItem, createSaidEcho, saidEchoes } from './said-echo.mjs';
@@ -621,9 +621,14 @@ export class RubatoRpcConnection {
    */
   sessionMessage(event) {
     // A companion keeps the person's Telegram messages, but never another agent or a wake.
-    if (event?.type !== 'message_end') return;
+    const message = event?.type === 'message_end'
+      ? event.message
+      : event?.type === 'extension_event' && event.name === 'rubato.session-link.steered'
+        ? event.data?.message
+        : null;
+    if (!message) return;
     let item;
-    try { item = this.companion ? channelItem(event.message, this.threadId) : sessionMessageFrom(event.message, this.threadId); } catch { return; }
+    try { item = this.companion ? channelItem(message, this.threadId) : sessionMessageFrom(message, this.threadId); } catch { return; }
     if (!item || this.sessionMessages.has(item.id) || !this.bridge.appendSessionMessage) return;
     this.sessionMessages.add(item.id);
     Promise.resolve(this.bridge.appendSessionMessage(this.threadId, item)).catch((error) => {
@@ -882,7 +887,29 @@ export class RubatoRpcConnection {
       if (this.closed) throw new Error('Rubato connection is closed');
     }
     if (!this.sessionId) await this.openThreadSession();
-    const { id: _id, rubatoAppText, rubatoAppMessageId, rubatoOrigin, ...command } = record;
+    const { id: _id, rubatoAppText, rubatoAppMessageId, rubatoOrigin, rubatoSessionDelivery, ...command } = record;
+    // A queued (or promoted-to-steer) inter-session message held by T3's queue delivers back to Pi
+    // through session-link's DELIVER_REQUEST so Pi persists its canonical `rubato-session-message`
+    // envelope and messageId instead of a plain user message.
+    if ((command.type === 'prompt' || command.type === 'steer') && rubatoSessionDelivery && typeof rubatoSessionDelivery === 'object') {
+      const dedupeId = typeof rubatoSessionDelivery.messageId === 'string' && rubatoSessionDelivery.messageId
+        ? sessionMessageId(this.threadId, rubatoSessionDelivery.messageId)
+        : null;
+      if (dedupeId) this.sessionMessages.add(dedupeId);
+      const steerMode = command.type === 'steer' || command.streamingBehavior === 'steer';
+      const data = {
+        ...rubatoSessionDelivery,
+        ...(steerMode ? { mode: 'steer' } : {}),
+      };
+      try {
+        const result = await this.client.command({ type: 'deliver_session_message', data });
+        return { disposition: result?.duplicate === true ? 'handled' : 'started' };
+      } catch (error) {
+        if (dedupeId) this.sessionMessages.delete(dedupeId);
+        if (RUN_INPUTS.has(command.type)) this.asked = false;
+        throw error;
+      }
+    }
     // The app's id rides along, so the room's rewind finds this prompt by id, not by its words.
     if (this.companion && command.type === 'prompt' && typeof rubatoAppMessageId === 'string')
       command.rubatoAppMessageId = rubatoAppMessageId;

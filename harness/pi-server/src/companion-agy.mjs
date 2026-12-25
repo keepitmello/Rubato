@@ -1544,6 +1544,8 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
       if (typeof connection.steer !== 'function') return false;
       const accepted = connection.steer(blocks);
       if (accepted) {
+        currentTurn.closeThinking?.();
+        currentTurn.closeText?.();
         const trackId = (typeof messageId === 'string' && messageId) || (typeof entryId === 'string' && entryId) || '';
         if (trackId) {
           steered(trackId);
@@ -2095,7 +2097,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
             save({ ...pendingState, ...(nativeRead ? { nativeRead } : {}), submitted: input,
               steeredMessageIds: [...steeredIds].slice(-64), phase: 'pending' });
             if (nativeRead && sessionManager) sessionManager[AUDIO_CLIPS] = new Set();
-            currentTurn = { executeTool, signal: turnSignal };
+            currentTurn = { executeTool, signal: turnSignal, closeText, closeThinking };
             drainWatch = setInterval(() => {
               // A result just returned still has to reach AGY before its turn is cancelled.
               if (drained || toolsRunning > 0 || now() - toolsIdleSince < DRAIN_SETTLE_MS || !drainGate()?.draining) return;

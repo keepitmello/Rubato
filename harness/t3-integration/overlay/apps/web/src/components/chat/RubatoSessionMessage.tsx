@@ -93,6 +93,8 @@ export function RubatoSessionMessageBubble(props: {
   meta?: ReactNode;
   /** The message text; a notice reads it for the one line it shows. */
   text?: string;
+  /** True when another conversation steered this message into a running turn. */
+  steered?: boolean;
 }) {
   // A wake opens its turn and shows nothing; its timeline row takes no room
   // (rubatoPolish.css), so only the turn it starts appears.
@@ -127,6 +129,14 @@ export function RubatoSessionMessageBubble(props: {
           <span className="min-w-0 truncate font-medium text-foreground">
             {props.link.title || "another conversation"}
           </span>
+          {props.steered ? (
+            <span
+              className="ms-auto shrink-0 rounded-full border border-border/80 bg-muted/60 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground"
+              data-rubato-session-steered="true"
+            >
+              Steered
+            </span>
+          ) : null}
         </div>
         {props.children}
       </div>

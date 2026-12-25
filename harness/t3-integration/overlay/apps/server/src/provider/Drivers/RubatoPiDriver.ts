@@ -76,6 +76,8 @@ export interface PiSessionMessage {
   readonly text: string;
   readonly createdAt: string;
   readonly context: unknown;
+  /** `steer` when another conversation steered into a running turn live. */
+  readonly inputIntent?: "turn_start" | "steer" | "queued_turn";
   /** A backfilled message's run: the run of the message it followed (bridge backfill.mjs). */
   readonly runId?: string | null;
   /** Segno's words (bridge said-echo.mjs reply or say): written in a run of their own, or the person's turn. */
@@ -109,6 +111,8 @@ export type PiThreadRequest = {
   readonly threadId?: string;
   readonly action: "send";
   readonly mode?: "steer" | "queue";
+  /** When true, only enqueue if the thread currently has an active run; otherwise decline so Pi handles delivery. */
+  readonly requireActiveRun?: boolean;
   readonly data?: {
     readonly v?: number;
     readonly messageId?: string;

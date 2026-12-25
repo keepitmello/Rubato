@@ -2402,3 +2402,90 @@ test('an inventory mutation is not replayed on a lost response or allowed to aba
   assert.equal(attempts, 1);
   assert.equal(bridge.inventoryClient, newer);
 });
+
+test('RubatoRpcConnection projects rubato.session-link.steered immediately as steer and deduplicates later message_end', async () => {
+  const { RubatoRpcConnection } = await import('../src/rpc-connection.mjs');
+  const appended = [];
+  const bridge = {
+    appendSessionMessage: async (threadId, item) => { appended.push({ threadId, item }); },
+  };
+  const conn = new RubatoRpcConnection(bridge, { threadId: 't-steer', cwd: '/repo', onRecord: () => {} });
+  const customMessage = {
+    role: 'custom',
+    customType: 'rubato-session-message',
+    display: true,
+    timestamp: 1700000000000,
+    rubatoDelivery: 'steer',
+    details: {
+      v: 1,
+      messageId: 'mid-steer-1',
+      kind: 'message',
+      text: 'Stop waiting for foreground collect.py.',
+      from: { sessionId: 'peer-a', title: 'Checker', cwd: '/repo' },
+    },
+  };
+  conn.sessionMessage({ type: 'extension_event', name: 'rubato.session-link.steered', data: { message: customMessage } });
+  // Later flush emits message_end with the same messageId; must be deduplicated.
+  conn.sessionMessage({ type: 'message_end', message: { ...customMessage, rubatoDelivery: undefined } });
+  await Promise.resolve();
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0].threadId, 't-steer');
+  assert.equal(appended[0].item.inputIntent, 'steer');
+  assert.equal(appended[0].item.text, 'Stop waiting for foreground collect.py.');
+});
+
+test('RubatoRpcConnection delivers queued and promoted session messages via deliver_session_message and suppresses duplicate echo', async () => {
+  const { RubatoRpcConnection } = await import('../src/rpc-connection.mjs');
+  const commands = [];
+  const appended = [];
+  const bridge = {
+    appendSessionMessage: async (threadId, item) => { appended.push({ threadId, item }); },
+  };
+  const conn = new RubatoRpcConnection(bridge, { threadId: 't-queue', cwd: '/repo', onRecord: () => {} });
+  conn.sessionId = 'sess-target';
+  conn.engineReady = async () => {};
+  conn.engineLost = () => false;
+  conn.client = {
+    command: async (cmd) => {
+      commands.push(cmd);
+      return { messageId: cmd.data.messageId, duplicate: false, state: 'written', delivery: cmd.data.mode === 'steer' ? 'steered' : 'started' };
+    },
+  };
+
+  const delivery = {
+    v: 1,
+    messageId: 'queued-msg-1',
+    kind: 'message',
+    from: { sessionId: 'peer-b', title: 'Planner', cwd: '/repo' },
+    text: 'Run tests next.',
+  };
+  const queuedRes = await conn.command({
+    type: 'prompt',
+    message: 'Run tests next.',
+    rubatoSessionDelivery: delivery,
+  });
+  assert.deepEqual(queuedRes, { disposition: 'started' });
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].type, 'deliver_session_message');
+  assert.equal(commands[0].data.mode, undefined);
+  assert.equal(commands[0].data.messageId, 'queued-msg-1');
+
+  // Subsequent message_end from Pi for the same messageId must not append a duplicate bubble.
+  conn.sessionMessage({
+    type: 'message_end',
+    message: { role: 'custom', customType: 'rubato-session-message', display: true, timestamp: Date.now(), details: delivery },
+  });
+  assert.equal(appended.length, 0);
+
+  // Promoting a queued session message to steer sends mode: 'steer'.
+  const promotedRes = await conn.command({
+    type: 'prompt',
+    message: 'Do this now instead.',
+    streamingBehavior: 'steer',
+    rubatoSessionDelivery: { ...delivery, messageId: 'queued-msg-2', text: 'Do this now instead.' },
+  });
+  assert.deepEqual(promotedRes, { disposition: 'started' });
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1].type, 'deliver_session_message');
+  assert.equal(commands[1].data.mode, 'steer');
+});

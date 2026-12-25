@@ -72,6 +72,7 @@ export interface SessionMessage {
   readonly createdAt: string;
   readonly context?: OrchestrationMessageContext;
   readonly senderThreadId?: ThreadId;
+  readonly inputIntent?: "turn_start" | "steer" | "queued_turn";
   /** The run it belongs to: a backfilled message stays in the run it followed. */
   readonly runId?: RunId;
 }
@@ -155,7 +156,7 @@ export const sessionMessageRecords = (threadId: ThreadId, entry: SessionMessage,
   const turnItem: OrchestrationV2TurnItem = {
     id: TurnItemId.make(entry.id), threadId, runId, nodeId: null, providerThreadId: null, providerTurnId: null,
     nativeItemRef: null, parentItemId: null, ordinal, status: "completed", title: null, startedAt: at, completedAt: at,
-    updatedAt: at, ...author, type: "user_message", messageId, inputIntent: "turn_start", text: entry.text, ...context,
+    updatedAt: at, ...author, type: "user_message", messageId, inputIntent: entry.inputIntent ?? "turn_start", text: entry.text, ...context,
     attachments: [],
   };
   return { message, turnItem, at };

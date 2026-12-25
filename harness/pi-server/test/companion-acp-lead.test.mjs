@@ -484,3 +484,226 @@ test('companion steer.allow whitelist validates kinds, persists via writeSetting
   }
 });
 
+test('installAgyLiveSessionSteer persists and emits steered session message immediately, splits open assistant text, and avoids duplicate replay', async () => {
+  const { installAgyLiveSessionSteer } = await import('../src/hosted-runtime.mjs');
+  const { createCompanionAgyProvider } = await import('../src/companion-agy.mjs');
+  const { installSessionLink, SESSION_MESSAGE_STEERED_EVENT } = await import('../../pi-runtime/features/session-link/extension.mjs');
+  const { DELIVER_REQUEST } = await import('../../pi-runtime/features/session-link/message.mjs');
+  const entries = [];
+  const emitted = [];
+  const streamEvents = [];
+  const sentPrompts = [];
+  const sessionListeners = new Set();
+  const busListeners = new Map();
+  let refreshCount = 0;
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  let holdFirst;
+  const firstStarted = new Promise((resolve) => { holdFirst = resolve; });
+  let onUpdateRef;
+
+  const sessionManager = {
+    getSessionId: () => 'agy-live-session-steer-1',
+    getBranch: () => [...entries],
+    getEntries: () => [...entries],
+    appendCustomEntry(customType, data) {
+      const id = `c-${entries.length + 1}`;
+      entries.push({ type: 'custom', id, customType, data });
+      return id;
+    },
+    appendCustomMessageEntry(customType, content, display, details) {
+      const id = `cm-${entries.length + 1}`;
+      entries.push({ type: 'custom_message', id, customType, content, display, details });
+      return id;
+    },
+  };
+
+  const route = createCompanionAgyProvider({
+    ordinary: true,
+    companionId: 'agy-live-session-steer-1',
+    account: { instanceId: 'agy-main', command: '/bin/true', model: 'gemini-4-neon', home: '/tmp', profile: '/tmp/p', isolated: false },
+    modelId: 'gemini-4-neon',
+    sessionManager,
+    createAssistantMessageEventStream: () => {
+      let resolveDone;
+      const result = new Promise((resolve) => { resolveDone = resolve; });
+      return { push(ev) { streamEvents.push(ev); }, end: resolveDone, result };
+    },
+    getCurrentSystemPrompt: () => 'system',
+    markResolved: () => {},
+    open: async () => ({
+      sessionId: 'acp-sess-steer-1',
+      closed: false,
+      startedAt: Date.now(),
+      async prompt({ prompt, onUpdate }) {
+        sentPrompts.push({ kind: 'prompt', blocks: prompt });
+        onUpdateRef = onUpdate;
+        if (sentPrompts.length === 1) {
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Before steer.' } });
+          holdFirst();
+          await firstGate;
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'After steer.' } });
+        } else {
+          onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Next turn.' } });
+        }
+        return { stopReason: 'end_turn' };
+      },
+      steer(blocks) {
+        sentPrompts.push({ kind: 'steer', blocks });
+        return true;
+      },
+      close() {},
+    }),
+  });
+
+  const fakeSession = {
+    sessionManager,
+    resourceLoader: {
+      eventBus: {
+        on(name, fn) {
+          const list = busListeners.get(name) ?? [];
+          list.push(fn);
+          busListeners.set(name, list);
+          return () => {
+            const next = (busListeners.get(name) ?? []).filter((f) => f !== fn);
+            busListeners.set(name, next);
+          };
+        },
+        emit(name, payload) {
+          for (const fn of busListeners.get(name) ?? []) fn(payload);
+        },
+      },
+    },
+    subscribe(fn) {
+      sessionListeners.add(fn);
+      return () => sessionListeners.delete(fn);
+    },
+    _emit(event) { emitted.push(event); },
+    _refreshFinalizedContext() { refreshCount += 1; },
+  };
+  const runtime = { session: fakeSession };
+  const uninstall = installAgyLiveSessionSteer(runtime, () => route);
+
+  const handlers = new Map();
+  const rpcHandlers = new Map();
+  const rpcEmits = [];
+  const sentCustom = [];
+  installSessionLink({
+    on(event, fn) { handlers.set(event, [...(handlers.get(event) ?? []), fn]); },
+    rpc: {
+      handle(name, fn) { rpcHandlers.set(name, fn); },
+      emit(name, data) { rpcEmits.push({ name, data }); },
+    },
+    events: fakeSession.resourceLoader.eventBus,
+    registerMessageRenderer() {},
+    registerTool() {},
+    sendMessage(msg, opts) { sentCustom.push({ msg, opts }); },
+  }, { companion: false });
+
+  const ctx = { isIdle: () => false, sessionManager };
+  for (const fn of handlers.get('session_start') ?? []) fn({}, ctx);
+  for (const fn of handlers.get('agent_start') ?? []) fn({}, ctx);
+
+  entries.push({ type: 'message', id: 'u-1', message: { role: 'user', content: [{ type: 'text', text: 'Start task' }] } });
+  const stream = route.config.streamSimple(
+    route.config.models[0],
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 'Start task' }] }] },
+    {
+      providerExecCwd: '/tmp',
+      providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    },
+  );
+
+  await firstStarted;
+
+  // Mid-turn steer from another session: must persist and emit immediately BEFORE the turn finishes.
+  const deliver = rpcHandlers.get(DELIVER_REQUEST);
+  const res = deliver({
+    v: 1,
+    messageId: 'steer-msg-1',
+    kind: 'message',
+    mode: 'steer',
+    from: { sessionId: 'peer-1', title: 'Peer Session', cwd: '/repo' },
+    text: 'Run judge.py in background.',
+  });
+  assert.equal(res.delivery, 'steered');
+  assert.equal(res.state, 'written');
+  assert.equal(sentCustom.length, 0, 'AGY live steer already persisted the custom message; Pi must not re-queue it');
+  assert.equal(rpcEmits.filter((e) => e.name === SESSION_MESSAGE_STEERED_EVENT).length, 0);
+  assert.ok(entries.some((e) => e.type === 'custom_message' && e.details?.messageId === 'steer-msg-1'), 'persisted mid-turn');
+  const endEv = emitted.find((e) => e.type === 'message_end' && e.message?.details?.messageId === 'steer-msg-1');
+  assert.ok(endEv, 'message_end emitted immediately while turn is still running');
+  assert.equal(endEv.message.rubatoDelivery, 'steer');
+
+  // Pre-steer text block was closed on steer, so post-steer text opens a new text block.
+  releaseFirst();
+  await stream.result;
+  for (const fn of sessionListeners) fn({ type: 'turn_end' });
+  assert.equal(refreshCount, 1);
+  const textStarts = streamEvents.filter((e) => e.type === 'text_start');
+  const textEnds = streamEvents.filter((e) => e.type === 'text_end');
+  assert.equal(textStarts.length, 2, 'pre-steer and post-steer text are separate content blocks');
+  assert.equal(textEnds.length, 2);
+  assert.equal(textEnds[0].content, 'Before steer.');
+  assert.equal(textEnds[1].content, 'After steer.');
+
+  // Next turn must NOT replay the already-steered session message to AGY.
+  entries.push({ type: 'message', id: 'u-2', message: { role: 'user', content: [{ type: 'text', text: 'Follow up' }] } });
+  const stream2 = route.config.streamSimple(
+    route.config.models[0],
+    { messages: [{ role: 'user', content: [{ type: 'text', text: 'Follow up' }] }] },
+    {
+      providerExecCwd: '/tmp',
+      providerOpenSessionMcp: async () => ({ url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer x' }], close() {} }),
+      providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    },
+  );
+  await stream2.result;
+  assert.equal(sentPrompts.length, 3);
+  assert.equal(sentPrompts[1].kind, 'steer');
+  assert.equal(sentPrompts[2].kind, 'prompt');
+  assert.equal(sentPrompts[2].blocks.some((b) => String(b.text ?? '').includes('Run judge.py in background.')), false);
+
+  uninstall();
+  route.close();
+});
+
+test('installSessionLink announces mid-turn native Pi steer immediately over RPC while keeping deferred sendMessage', { skip: !canReadInstalledPi }, async () => {
+  const { installSessionLink, SESSION_MESSAGE_STEERED_EVENT } = await import('../../pi-runtime/features/session-link/extension.mjs');
+  const { DELIVER_REQUEST } = await import('../../pi-runtime/features/session-link/message.mjs');
+  const handlers = new Map();
+  const rpcHandlers = new Map();
+  const rpcEmits = [];
+  const sentMessages = [];
+  installSessionLink({
+    on(event, fn) { handlers.set(event, [...(handlers.get(event) ?? []), fn]); },
+    rpc: {
+      handle(name, fn) { rpcHandlers.set(name, fn); },
+      emit(name, data) { rpcEmits.push({ name, data }); },
+    },
+    events: { on() {}, emit() {} },
+    registerMessageRenderer() {},
+    registerTool() {},
+    sendMessage(msg, opts) { sentMessages.push({ msg, opts }); },
+  }, { companion: false });
+  const ctx = { isIdle: () => false, sessionManager: { getEntries: () => [], getBranch: () => [] } };
+  for (const fn of handlers.get('session_start') ?? []) fn({}, ctx);
+  for (const fn of handlers.get('agent_start') ?? []) fn({}, ctx);
+  const res = rpcHandlers.get(DELIVER_REQUEST)({
+    v: 1,
+    messageId: 'native-steer-1',
+    kind: 'message',
+    mode: 'steer',
+    from: { sessionId: 'peer-2', title: 'Reviewer', cwd: '/repo' },
+    text: 'Check edge case 2.',
+  });
+  assert.equal(res.delivery, 'steered');
+  assert.equal(sentMessages.length, 1);
+  assert.deepEqual(sentMessages[0].opts, { triggerTurn: false });
+  assert.equal(rpcEmits.length, 1);
+  assert.equal(rpcEmits[0].name, SESSION_MESSAGE_STEERED_EVENT);
+  assert.equal(rpcEmits[0].data.message.rubatoDelivery, 'steer');
+  assert.equal(rpcEmits[0].data.message.details.messageId, 'native-steer-1');
+});
+

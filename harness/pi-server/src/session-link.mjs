@@ -1610,8 +1610,27 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
             // A runtime without the goal extension has no goal to resume; any other failure leaves the goal as it was, so the message is not sent.
             catch (error) { if (!/Unknown extension RPC request/.test(error?.message)) throw fail('delivery_failed', `Could not resume the goal of ${targetId}: ${error?.message ?? error}`); }
           } : undefined;
-        try { answer = await deliver(targetId, mode === 'steer' ? { ...data, mode } : data, resumeGoal); }
-        catch (error) { release(); throw error; }
+        // When a running non-companion Pi session is watched by the app, route `mode: "queue"`
+        // through T3's own queue so PC and mobile show the queued message immediately (and allow
+        // steering or cancelling it). Fall back to Pi's in-runtime queue when no app is polling
+        // or the thread has no active run yet.
+        let queuedInApp = null;
+        if (mode === 'queue' && busy && !targetIsCompanion && need().host.hasThreadRequestConsumer?.()) {
+          try {
+            queuedInApp = await need().host.threadRequests.dispatch(
+              { sessionId: targetId, action: 'send', data, mode: 'queue', requireActiveRun: true },
+              { timeoutMs: 3000 },
+            );
+          } catch {
+            queuedInApp = null;
+          }
+        }
+        if (queuedInApp) {
+          answer = queuedInApp;
+        } else {
+          try { answer = await deliver(targetId, mode === 'steer' ? { ...data, mode } : data, resumeGoal); }
+          catch (error) { release(); throw error; }
+        }
       }
       if (fromCompanion(from)) need().followerFor(from).follow(targetId, from, { final: before.final?.entryId ?? null, busy, messageId: id });
       const background = followExternal(targetId, { final: before.final?.entryId ?? null, busy, messageId: id });

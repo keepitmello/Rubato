@@ -11,6 +11,8 @@
  */
 import { CommandId, MessageId, OrchestrationMessageContext, ProviderInstanceId, type ProviderSessionId, RunId, ThreadId, TurnItemId,
   type OrchestrationV2Run } from "@t3tools/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import { createHash } from "node:crypto";
 import * as Schema from "effect/Schema";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -43,6 +45,9 @@ const senderSessionOf = (context: unknown): string | null => {
   const sessionId = record?.payload?.from?.sessionId;
   return typeof sessionId === "string" && sessionId !== "" ? sessionId : null;
 };
+/** Deterministic T3 message id matching bridge events.mjs `sessionMessageId`. */
+const rubatoSessionMessageId = (threadId: string, messageId: string): string =>
+  `rubato-session:${createHash("sha256").update(JSON.stringify([threadId, messageId])).digest("hex").slice(0, 24)}`;
 export const BUSY_RUN: ReadonlySet<string> = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 /** A run that has a turn going in the engine; `waiting` holds for the person or background work and is not one. */
 const LOST_RUN: ReadonlySet<string> = new Set(["preparing", "starting", "running"]);
@@ -353,11 +358,18 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       const queueOnly = request.mode === "queue" || request.delivery === "followUp";
       const msgId = MessageId.make(
         typeof incomingMessageId === "string" && incomingMessageId.length > 0
-          ? `rubato-session:${threadId}:${incomingMessageId}`
+          ? rubatoSessionMessageId(threadId, incomingMessageId)
           : `rubato-send:${request.id}`,
       );
       const records = yield* orchestrator.value.getThreadRecords(threadId, ["runs", "providerTurns"]);
       const activeRun = records.runs.some((run) => BUSY_RUN.has(run.status));
+      if (request.requireActiveRun === true && !activeRun) {
+        return ({
+          applied: false,
+          error: "No active run on thread",
+          code: "no_active_run",
+        }) as unknown as boolean;
+      }
       if (typeof incomingMessageId === "string" && incomingMessageId.length > 0) {
         const existing = yield* sql.value<{ readonly message_id: string }>`
           SELECT message_id FROM orchestration_v2_projection_messages
@@ -404,15 +416,14 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
         : "another conversation";
       // @effect-diagnostics-next-line schemaSyncInEffect:off -- local literal structure validated synchronously.
       const context = Schema.decodeUnknownSync(OrchestrationMessageContext)({
+        version: 1,
         records: [{
-          id: `rubato-session:${msgId}`,
+          version: 1,
+          contextId: "rubato-session",
           kind: "rubato-session",
           label: fromTitle,
-          ...(typeof incomingFrom?.sessionId === "string" && incomingFrom.sessionId
-            ? { source: incomingFrom.sessionId }
-            : {}),
-          summary: bodyText.slice(0, 120),
           payload: {
+            v: 1,
             kind: incomingKind,
             ...(typeof incomingMessageId === "string" && incomingMessageId ? { messageId: incomingMessageId } : {}),
             ...(incomingFrom ? { from: incomingFrom } : {}),
@@ -422,11 +433,18 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
       const senderThread = typeof incomingFrom?.sessionId === "string" && incomingFrom.sessionId
         ? yield* appThreadOfSession(incomingFrom.sessionId).pipe(Effect.provideService(SqlClient.SqlClient, sql.value))
         : null;
-      rememberRubatoSessionPrompt(bodyText, formatRubatoSessionPrompt({
-        text: bodyText,
-        kind: incomingKind,
-        from: incomingFrom,
-      }));
+      const isPiThread =
+        (yield* piSessionOfThread(threadId).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql.value),
+          Effect.orElseSucceed(() => null),
+        )) !== null;
+      if (!isPiThread) {
+        rememberRubatoSessionPrompt(bodyText, formatRubatoSessionPrompt({
+          text: bodyText,
+          kind: incomingKind,
+          from: incomingFrom,
+        }));
+      }
       const sendDispatch = (
         chosenMode: typeof dispatchMode,
         suffix = "",
@@ -573,10 +591,11 @@ export const bindRubatoSessionLookup = Effect.gen(function* () {
     const context = Schema.decodeUnknownOption(OrchestrationMessageContext)(item.context);
     const senderSession = senderSessionOf(item.context);
     const senderThreadId = senderSession === null ? null
-      : yield* threadOfPiSession(senderSession).pipe(Effect.provideService(SqlClient.SqlClient, sql.value), Effect.orElseSucceed(() => null));
+      : yield* appThreadOfSession(senderSession).pipe(Effect.provideService(SqlClient.SqlClient, sql.value), Effect.orElseSucceed(() => null));
     const ordinal = () => nextTurnItemOrdinal(thread).pipe(Effect.provideService(SqlClient.SqlClient, sql.value));
     const message: SessionMessage = {
       role: "session", id: item.id, text: item.text, createdAt: item.createdAt,
+      ...(item.inputIntent === undefined ? {} : { inputIntent: item.inputIntent }),
       // A backfilled message stays in the run it followed (bridge backfill.mjs), where T3 orders it.
       ...(typeof item.runId === "string" && item.runId !== "" && item.ownRun !== true ? { runId: RunId.make(item.runId) } : {}),
       ...(Option.isSome(context) ? { context: context.value } : {}),
