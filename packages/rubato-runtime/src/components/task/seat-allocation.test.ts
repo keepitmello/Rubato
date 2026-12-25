@@ -80,6 +80,27 @@ describe("createRuntimeSeatModelResolver", () => {
     }
   })
 
+  test("legacy primary Antigravity exclusions still apply to a verifier without excluding the secondary account", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rubato-seat-legacy-avoid-"))
+    try {
+      const configPath = join(dir, "agent-allocation.json")
+      const primary = "agy/gemini-4-neon"
+      const secondary = "agy/sub/gemini-4-neon"
+      const resolver = createRuntimeSeatModelResolver({ HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: configPath })
+      for (const account of ["main", "default"]) {
+        const legacy = `agy/${account}/gemini-4-neon`
+        writeFileSync(configPath, JSON.stringify({
+          seats: { leadMain: { models: [legacy, secondary] } },
+          rules: [{ kind: "avoid", seat: "verifier", models: [legacy] }],
+        }))
+        expect(resolver({ seat: "verifier", availableModels: [primary, secondary] })?.model).toBe(secondary)
+        expect(resolver({ seat: "verifier", availableModels: [primary] })).toBeUndefined()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test("#given live quota pools #when resolving from a seat pool #then picks by quota headroom, skips exhausted pools, and falls back to remaining pool models", () => {
     const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-quota-"))
     const catalog = [
