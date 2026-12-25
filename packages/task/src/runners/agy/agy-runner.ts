@@ -26,7 +26,13 @@ import {
   resolveAgyUserHome,
   resolveMainAgyProfileArgs,
 } from "./agy-models"
-import { AGY_TRANSCRIPT_FILE, agyToolName, createAgyTranscript, type AgyTranscript } from "./agy-transcript"
+import {
+  AGY_TRANSCRIPT_FILE,
+  agyToolName,
+  createAgyTranscript,
+  readAgyTranscriptSession,
+  type AgyTranscript,
+} from "./agy-transcript"
 
 const execFileAsync = promisify(execFile)
 
@@ -41,6 +47,7 @@ const WORKER_AGENT_NAME = "rubato-agent"
 const RUBATO_AGENT_NAMES = new Set([DEFAULT_AGENT_NAME, TEAMMATE_AGENT_NAME, WORKER_AGENT_NAME])
 const RUBATO_TOOLS_NAME = "rubato-tools"
 const RPC_TIMEOUT_MS = 30_000
+const RESUME_RPC_TIMEOUT_MS = 60_000
 const MCP_READY_TIMEOUT_MS = 20_000
 const MCP_SETTLE_MS = 300
 const AGENT_LIST_CACHE_TTL_MS = 5 * 60_000
@@ -497,6 +504,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #lastText: string | undefined
   #turnTracked = false
   #promptActive = false
+  #replaying = false
   #aborted = false
   #disposed = false
   #released = false
@@ -675,6 +683,23 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     return result.sessionId
   }
 
+  async resumeSession(
+    method: "session/resume" | "session/load",
+    params: JsonRpcRecord & { readonly sessionId: string },
+  ): Promise<string> {
+    this.#replaying = true
+    try {
+      const result = await this.request(method, params, RESUME_RPC_TIMEOUT_MS)
+      const resumedId = isRecord(result) && typeof result.sessionId === "string" && result.sessionId
+        ? result.sessionId
+        : params.sessionId
+      this.sessionId = resumedId
+      return resumedId
+    } finally {
+      this.#replaying = false
+    }
+  }
+
   #thoughtOption() {
     return findConfigOption(this.#configOptions, (opt) => opt.category === "thought_level" || opt.id === "thought_level")
   }
@@ -788,11 +813,23 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       } else {
         // Consume in wire order: a notification can follow a response in the same stdout chunk.
         const result = parsed.result
-        if (pending.method === "session/new" && isRecord(result) && typeof result.sessionId === "string") {
-          this.sessionId = result.sessionId
-          this.#configOptions = result.configOptions
-          this.#legacyModel = isRecord(result.models) && typeof result.models.currentModelId === "string"
-            ? result.models.currentModelId : undefined
+        if (
+          (pending.method === "session/new" || pending.method === "session/resume" || pending.method === "session/load")
+          && isRecord(result)
+        ) {
+          if (typeof result.sessionId === "string" && result.sessionId) {
+            this.sessionId = result.sessionId
+          }
+          if (Array.isArray(result.configOptions)) {
+            this.#configOptions = result.configOptions
+          } else if (pending.method === "session/new") {
+            this.#configOptions = result.configOptions
+          }
+          if (isRecord(result.models) && typeof result.models.currentModelId === "string") {
+            this.#legacyModel = result.models.currentModelId
+          } else if (pending.method === "session/new") {
+            this.#legacyModel = undefined
+          }
         } else if ((pending.method === "session/set_config_option" || pending.method === "session/set_model")
           && isRecord(result) && Array.isArray(result.configOptions)) {
           this.#configOptions = result.configOptions
@@ -905,11 +942,12 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   #handleSessionUpdate(params: JsonRpcRecord): void {
     const update = isRecord(params.update) ? params.update : params
     const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : ""
-    if ((kind === "tool_call" || kind === "tool_call_update") &&
+    if (!this.#replaying && (kind === "tool_call" || kind === "tool_call_update") &&
         (params.sessionId === undefined || params.sessionId === this.sessionId)) this.#observeRead(update)
     if (kind === "usage_update" || kind === "compaction_update" || kind === "compaction") {
       if (params.sessionId !== undefined && params.sessionId !== this.sessionId) return
       if (kind !== "usage_update") {
+        if (this.#replaying) return
         this.#skills = { dispatching: false, modelGuideStamp: null, windowGeneration: this.#skills.windowGeneration + 1 }
         for (const id of this.#reads.keys()) this.#closedReads.add(id)
         this.#reads.clear()
@@ -938,6 +976,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       }
       return
     }
+    // Replayed history updates during session/resume or session/load are not new turn output.
+    if (this.#replaying) return
     if (kind === "agent_thought_chunk") {
       this.#transcript?.thought(extractTextContent(update.content))
       return
@@ -1392,161 +1432,218 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
   const findBinary = options.findBinary ?? findLocalAgySync
   let activeCount = 0
 
-  return {
-    async start(spec: ManagedStartSpec): Promise<ManagedChildHandle> {
-      if (activeCount >= maxConcurrent) {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: `Only ${maxConcurrent} agy agent may run at a time. Wait for the active agy agent to finish.`,
-        })
-      }
-      const binary = findBinary(env, platform)
-      if (binary === undefined) {
-        throw new RunnerError({
-          kind: "model_unavailable",
-          message: "Official `agy` CLI was not found on PATH or ~/.local/bin.",
-        })
-      }
+  async function launchSession(
+    spec: ManagedStartSpec,
+    resumeTarget?: { readonly sessionPath: string },
+  ): Promise<ManagedChildHandle> {
+    const savedSession = resumeTarget === undefined ? undefined : readAgyTranscriptSession(resumeTarget.sessionPath)
+    if (resumeTarget !== undefined && savedSession === undefined) {
+      throw new RunnerError({
+        kind: "session_unavailable",
+        message: `AGY session transcript at ${resumeTarget.sessionPath} has no valid ACP session header.`,
+      })
+    }
+    if (activeCount >= maxConcurrent) {
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: `Only ${maxConcurrent} agy agent may run at a time. Wait for the active agy agent to finish.`,
+      })
+    }
+    const binary = findBinary(env, platform)
+    if (binary === undefined) {
+      throw new RunnerError({
+        kind: "model_unavailable",
+        message: "Official `agy` CLI was not found on PATH or ~/.local/bin.",
+      })
+    }
 
-      const home = resolveAgyUserHome(env, platform)
-      let profileArgs: readonly string[]
-      try {
-        profileArgs = resolveMainAgyProfileArgs(env, home)
-      } catch (error) {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: error instanceof Error ? error.message : String(error),
-          cause: error,
-        })
-      }
-      const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
-      const isMember = isTeamMemberProcess(spec.memberEnv)
-      const expectedAgent = isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME
-      const overrideAgent = options.defaultAgent?.trim() || env.RUBATO_AGY_AGENT?.trim() || undefined
-      if (overrideAgent === DEFAULT_AGENT_NAME) {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: `AGY child sessions cannot use ${DEFAULT_AGENT_NAME}; expected ${expectedAgent}.`,
-        })
-      }
-      if (isMember && overrideAgent === WORKER_AGENT_NAME) {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: `AGY team members must run as ${TEAMMATE_AGENT_NAME}, not ${WORKER_AGENT_NAME}.`,
-        })
-      }
-      const preferredAgent = overrideAgent ?? expectedAgent
-      const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
-      const requestedRole = spec.memberEnv?.RUBATO_PI_ROLE?.trim()
-      if (requestedRole === "lead") {
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: "AGY child sessions cannot run with RUBATO_PI_ROLE=lead.",
-        })
-      }
-      const childRole = requestedRole || (isMember ? "owner" : "agent")
-      // AGY starts from a stripped environment. Its MCP parent must still publish in the
-      // same profile as the lead; only profile paths cross here, never credentials.
-      const profileDirs: Record<string, string> = {}
-      for (const key of ["RUBATO_AGENT_CONTROL_DIR", "RUBATO_AGY_SPEED_DIR", "T3CODE_HOME",
-        "RUBATO_AGENT_ALLOCATION_CONFIG", "RUBATO_QUOTA_CACHE_PATH"]) {
-        const value = env[key]?.trim()
-        if (value) profileDirs[key] = value
-      }
-      const effectiveChildEnv: Record<string, string> = {
-        ...(spec.memberEnv ?? {}),
-        RUBATO_PI_ROLE: childRole,
-        ...(isAgyAgentModel(spec.model) ? { RUBATO_AGY_MODEL: agyModelSlug(spec.model) } : {}),
-        ...(isMember ? { [MEMBER_TOOLS_ONLY_ENV]: "1" } : {}),
-      }
-      const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
-        resolveGeminiDirFromArgs(profileArgs, home),
-        preferredAgent,
-        { ...effectiveChildEnv, ...profileDirs },
-      )
-      let liveHandle: AgyAcpChildHandle | undefined
-      const controlServer = rubatoToolsMcp
-        ? await createChildControlServer(
-            options.mcpSettleMs ?? MCP_SETTLE_MS,
-            options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS,
-            {
-              skillReads: () => liveHandle?.skillReads() ?? null,
-              onWake: async ({ text, customType }) => {
-                if (!liveHandle) throw new Error("agy child handle is not ready")
-                await liveHandle.deliverBackgroundWake(text, customType)
-              },
-              onAwaiting: (items, pendingCount, watchingCount) => {
-                liveHandle?.setAwaitingWakes(items, pendingCount, watchingCount)
-              },
-              onMedia: async prompt => liveHandle?.deliverToolMedia(prompt) ?? false,
-              onNote: (text) => {
-                if (!liveHandle) throw new Error("agy child handle is not ready")
-                liveHandle.queueParentNote(text)
-              },
-            },
-          )
-        : undefined
-      const rubatoToolsMcpWithControl = rubatoToolsMcp && controlServer
-        ? {
-            ...rubatoToolsMcp,
-            env: [
-              ...rubatoToolsMcp.env,
-              ...Object.entries(controlServer.env)
-                .filter(([name]) => name.startsWith("RUBATO_AGY_CHILD_") || name.startsWith("RUBATO_AGY_MCP_READY_"))
-                .map(([name, value]) => ({ name, value })),
-            ],
-          }
-        : rubatoToolsMcp
-      const spawnEnv = {
-        ...cleanEnv,
-        ...effectiveChildEnv,
-        ...(controlServer ? controlServer.env : {}),
-      }
-
-      activeCount += 1
-      let released = false
-      const releaseSlot = () => {
-        if (released) return
-        released = true
-        activeCount = Math.max(0, activeCount - 1)
-      }
-
-      let child: ChildProcessWithoutNullStreams
-      try {
-        child = spawn(binary, ["acp", ...profileArgs, "--sandbox", ...agentArgs], {
-          cwd: spec.cwd,
-          env: spawnEnv,
-          shell: false,
-          stdio: ["pipe", "pipe", "pipe"],
-        })
-      } catch (error) {
-        controlServer?.close()
-        releaseSlot()
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: `Failed to start agy acp: ${error instanceof Error ? error.message : String(error)}`,
-          cause: error,
-        })
-      }
-
-      const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot, options.resolveModelGuide)
-      liveHandle = handle
-      if (controlServer) handle.attachControlClose(controlServer.close)
-      try {
-        await handle.request(
-          "initialize",
+    const home = resolveAgyUserHome(env, platform)
+    let profileArgs: readonly string[]
+    try {
+      profileArgs = resolveMainAgyProfileArgs(env, home)
+    } catch (error) {
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: error instanceof Error ? error.message : String(error),
+        cause: error,
+      })
+    }
+    const cleanEnv = agyProfileEnv(minimalAgyEnv(env, home), profileArgs)
+    const isMember = isTeamMemberProcess(spec.memberEnv)
+    const expectedAgent = isMember ? TEAMMATE_AGENT_NAME : WORKER_AGENT_NAME
+    const overrideAgent = options.defaultAgent?.trim() || env.RUBATO_AGY_AGENT?.trim() || undefined
+    if (overrideAgent === DEFAULT_AGENT_NAME) {
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: `AGY child sessions cannot use ${DEFAULT_AGENT_NAME}; expected ${expectedAgent}.`,
+      })
+    }
+    if (isMember && overrideAgent === WORKER_AGENT_NAME) {
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: `AGY team members must run as ${TEAMMATE_AGENT_NAME}, not ${WORKER_AGENT_NAME}.`,
+      })
+    }
+    const preferredAgent = overrideAgent ?? expectedAgent
+    const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
+    const requestedRole = spec.memberEnv?.RUBATO_PI_ROLE?.trim()
+    if (requestedRole === "lead") {
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: "AGY child sessions cannot run with RUBATO_PI_ROLE=lead.",
+      })
+    }
+    const childRole = requestedRole || (isMember ? "owner" : "agent")
+    // AGY starts from a stripped environment. Its MCP parent must still publish in the
+    // same profile as the lead; only profile paths cross here, never credentials.
+    const profileDirs: Record<string, string> = {}
+    for (const key of ["RUBATO_AGENT_CONTROL_DIR", "RUBATO_AGY_SPEED_DIR", "T3CODE_HOME",
+      "RUBATO_AGENT_ALLOCATION_CONFIG", "RUBATO_QUOTA_CACHE_PATH"]) {
+      const value = env[key]?.trim()
+      if (value) profileDirs[key] = value
+    }
+    const effectiveChildEnv: Record<string, string> = {
+      ...(spec.memberEnv ?? {}),
+      RUBATO_PI_ROLE: childRole,
+      ...(isAgyAgentModel(spec.model) ? { RUBATO_AGY_MODEL: agyModelSlug(spec.model) } : {}),
+      ...(isMember ? { [MEMBER_TOOLS_ONLY_ENV]: "1" } : {}),
+    }
+    const rubatoToolsMcp = await readEnabledRubatoToolsMcp(
+      resolveGeminiDirFromArgs(profileArgs, home),
+      preferredAgent,
+      { ...effectiveChildEnv, ...profileDirs },
+    )
+    let liveHandle: AgyAcpChildHandle | undefined
+    const controlServer = rubatoToolsMcp
+      ? await createChildControlServer(
+          options.mcpSettleMs ?? MCP_SETTLE_MS,
+          options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS,
           {
-            protocolVersion: 1,
-            clientInfo,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            skillReads: () => liveHandle?.skillReads() ?? null,
+            onWake: async ({ text, customType }) => {
+              if (!liveHandle) throw new Error("agy child handle is not ready")
+              await liveHandle.deliverBackgroundWake(text, customType)
+            },
+            onAwaiting: (items, pendingCount, watchingCount) => {
+              liveHandle?.setAwaitingWakes(items, pendingCount, watchingCount)
+            },
+            onMedia: async prompt => liveHandle?.deliverToolMedia(prompt) ?? false,
+            onNote: (text) => {
+              if (!liveHandle) throw new Error("agy child handle is not ready")
+              liveHandle.queueParentNote(text)
+            },
           },
-          RPC_TIMEOUT_MS,
         )
+      : undefined
+    const rubatoToolsMcpWithControl = rubatoToolsMcp && controlServer
+      ? {
+          ...rubatoToolsMcp,
+          env: [
+            ...rubatoToolsMcp.env,
+            ...Object.entries(controlServer.env)
+              .filter(([name]) => name.startsWith("RUBATO_AGY_CHILD_") || name.startsWith("RUBATO_AGY_MCP_READY_"))
+              .map(([name, value]) => ({ name, value })),
+          ],
+        }
+      : rubatoToolsMcp
+    const spawnEnv = {
+      ...cleanEnv,
+      ...effectiveChildEnv,
+      ...(controlServer ? controlServer.env : {}),
+    }
 
-        const sessionNewParams = { cwd: spec.cwd, mcpServers: rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : [] }
-        let sessionId = await handle.openSession(sessionNewParams)
-        const availableCommandsWaitMs = options.availableCommandsWaitMs ?? AVAILABLE_COMMANDS_WAIT_MS
-        const reopenDelaysMs = options.unreadyReopenDelaysMs ?? UNREADY_SESSION_REOPEN_DELAYS_MS
+    activeCount += 1
+    let released = false
+    const releaseSlot = () => {
+      if (released) return
+      released = true
+      activeCount = Math.max(0, activeCount - 1)
+    }
+
+    let child: ChildProcessWithoutNullStreams
+    try {
+      child = spawn(binary, ["acp", ...profileArgs, "--sandbox", ...agentArgs], {
+        cwd: spec.cwd,
+        env: spawnEnv,
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+      })
+    } catch (error) {
+      controlServer?.close()
+      releaseSlot()
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: `Failed to start agy acp: ${error instanceof Error ? error.message : String(error)}`,
+        cause: error,
+      })
+    }
+
+    const handle = new AgyAcpChildHandle(spec.taskId, child, releaseSlot, options.resolveModelGuide)
+    liveHandle = handle
+    if (controlServer) handle.attachControlClose(controlServer.close)
+    try {
+      const initResult = await handle.request(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientInfo,
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        },
+        RPC_TIMEOUT_MS,
+      )
+
+      const mcpServers = rubatoToolsMcpWithControl ? [rubatoToolsMcpWithControl] : []
+      const availableCommandsWaitMs = options.availableCommandsWaitMs ?? AVAILABLE_COMMANDS_WAIT_MS
+      const reopenDelaysMs = options.unreadyReopenDelaysMs ?? UNREADY_SESSION_REOPEN_DELAYS_MS
+      let sessionId: string
+      if (savedSession !== undefined && resumeTarget !== undefined) {
+        const caps = isRecord(initResult) && isRecord(initResult.agentCapabilities)
+          ? initResult.agentCapabilities
+          : isRecord(initResult) && isRecord(initResult.agent_capabilities)
+            ? initResult.agent_capabilities
+            : undefined
+        const sessionCaps = isRecord(caps?.sessionCapabilities)
+          ? caps.sessionCapabilities
+          : isRecord(caps?.session_capabilities)
+            ? caps.session_capabilities
+            : undefined
+        const resumeMethod: "session/resume" | "session/load" | undefined =
+          sessionCaps?.resume !== undefined
+            ? "session/resume"
+            : caps?.loadSession === true || caps?.load_session === true || sessionCaps?.load !== undefined
+              ? "session/load"
+              : undefined
+        if (resumeMethod === undefined) {
+          throw new RunnerError({
+            kind: "session_unavailable",
+            message: "Installed agy acp server does not advertise session/resume or session/load.",
+          })
+        }
+        const sessionResumeParams = { sessionId: savedSession.sessionId, cwd: spec.cwd, mcpServers }
+        try {
+          sessionId = await handle.resumeSession(resumeMethod, sessionResumeParams)
+        } catch (error) {
+          throw new RunnerError({
+            kind: "session_unavailable",
+            message: `agy acp ${resumeMethod} failed: ${error instanceof Error ? error.message : String(error)}`,
+            cause: error,
+          })
+        }
+        let commands = await handle.waitForAvailableCommands(sessionId, availableCommandsWaitMs)
+        for (let attempt = 0; attempt < reopenDelaysMs.length && isUnreadyAgyAvailableCommands(commands); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, reopenDelaysMs[attempt]))
+          await handle.request("session/close", { sessionId }, RPC_TIMEOUT_MS).catch(() => {})
+          sessionId = await handle.resumeSession(resumeMethod, sessionResumeParams)
+          commands = await handle.waitForAvailableCommands(sessionId, availableCommandsWaitMs)
+        }
+        handle.attachTranscript(createAgyTranscript(resumeTarget.sessionPath, {
+          sessionId,
+          cwd: spec.cwd,
+          resumedParentId: savedSession.lastEntryId,
+        }))
+      } else {
+        const sessionNewParams = { cwd: spec.cwd, mcpServers }
+        sessionId = await handle.openSession(sessionNewParams)
         let commands = await handle.waitForAvailableCommands(sessionId, availableCommandsWaitMs)
         for (let attempt = 0; attempt < reopenDelaysMs.length && isUnreadyAgyAvailableCommands(commands); attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, reopenDelaysMs[attempt]))
@@ -1558,75 +1655,93 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
           sessionId,
           cwd: spec.cwd,
         }))
+      }
 
-        const effort = spec.variant?.trim()
-        if (spec.model !== undefined) {
-          await handle.setModel({ model: spec.model, ...(effort && { effort }) })
-        } else if (effort) await handle.setEffort(effort)
+      const effort = spec.variant?.trim()
+      if (spec.model !== undefined) {
+        await handle.setModel({ model: spec.model, ...(effort && { effort }) })
+      } else if (effort) await handle.setEffort(effort)
 
-        if (controlServer) {
-          const mcpReady = await controlServer.wait(child)
-          if (!mcpReady) {
-            throw new Error(
-              `AGY ${RUBATO_TOOLS_NAME} MCP server did not become ready within ${options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS}ms; refusing to start worker without Rubato tools.`,
-            )
-          }
-        }
-        const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveChildEnv)
-        if (parsedMemberInbox !== undefined) {
-          handle.attachMemberInbox(
-            startAgyMemberInboxPoller({
-              parsed: parsedMemberInbox,
-              isBusy: () => handle.isPromptActive(),
-              isDisposed: () => child.exitCode !== null || child.killed,
-              deliver: (content, delivery, messageIds) =>
-                handle.deliverInboxMessage(content, delivery, messageIds),
-              ...(options.memberInboxPollMs === undefined ? {} : { pollIntervalMs: options.memberInboxPollMs }),
-            }),
+      if (controlServer) {
+        const mcpReady = await controlServer.wait(child)
+        if (!mcpReady) {
+          throw new Error(
+            `AGY ${RUBATO_TOOLS_NAME} MCP server did not become ready within ${options.mcpReadyTimeoutMs ?? MCP_READY_TIMEOUT_MS}ms; refusing to start worker without Rubato tools.`,
           )
         }
-        handle.startTurn(composeInitialPrompt(spec), { tracked: true })
-        return handle
-      } catch (error) {
-        controlServer?.close()
-        await handle.dispose()
-        throw new RunnerError({
-          kind: "session-create-failed",
-          message: error instanceof Error ? error.message : String(error),
-          cause: error,
-        })
       }
+      const parsedMemberInbox = parseAgyMemberInboxEnv(effectiveChildEnv)
+      if (parsedMemberInbox !== undefined) {
+        handle.attachMemberInbox(
+          startAgyMemberInboxPoller({
+            parsed: parsedMemberInbox,
+            isBusy: () => handle.isPromptActive(),
+            isDisposed: () => child.exitCode !== null || child.killed,
+            deliver: (content, delivery, messageIds) =>
+              handle.deliverInboxMessage(content, delivery, messageIds),
+            ...(options.memberInboxPollMs === undefined ? {} : { pollIntervalMs: options.memberInboxPollMs }),
+          }),
+        )
+      }
+      if (resumeTarget === undefined) {
+        handle.startTurn(composeInitialPrompt(spec), { tracked: true })
+      }
+      return handle
+    } catch (error) {
+      controlServer?.close()
+      await handle.dispose()
+      if (RunnerError.is(error)) throw error
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: error instanceof Error ? error.message : String(error),
+        cause: error,
+      })
+    }
+  }
+
+  return {
+    start(spec: ManagedStartSpec): Promise<ManagedChildHandle> {
+      return launchSession(spec)
     },
 
-    async resume(): Promise<ManagedChildHandle> {
-      throw new RunnerError({
-        kind: "session_unavailable",
-        message: "agy agents do not support session respawn; start a new Agent call instead.",
-      })
+    resume(spec: ManagedStartSpec, sessionPath: string): Promise<ManagedChildHandle> {
+      return launchSession(spec, { sessionPath })
     },
   }
 }
 
 /** Route `agy/*` Agent calls to the official `agy acp` runner while keeping all other models on `base`. */
 export function wrapRunnerWithAgy(base: ManagedRunner, agyRunner: ManagedRunner): ManagedRunner {
+  const hasResume = base.resume !== undefined || agyRunner.resume !== undefined
   return {
     start(spec: ManagedStartSpec): Promise<ManagedChildHandle> {
       if (isAgyAgentModel(spec.model)) return agyRunner.start(spec)
       return base.start(spec)
     },
-    ...(base.resume === undefined
+    ...(!hasResume
       ? {}
       : {
           resume(spec: ManagedStartSpec, sessionPath: string): Promise<ManagedChildHandle> {
             if (isAgyAgentModel(spec.model)) {
+              if (agyRunner.resume === undefined) {
+                return Promise.reject(
+                  new RunnerError({
+                    kind: "session_unavailable",
+                    message: "agy runner does not support session resume.",
+                  }),
+                )
+              }
+              return agyRunner.resume(spec, sessionPath)
+            }
+            if (base.resume === undefined) {
               return Promise.reject(
                 new RunnerError({
                   kind: "session_unavailable",
-                  message: "agy agents do not support session resume.",
+                  message: "base runner does not support session resume.",
                 }),
               )
             }
-            return base.resume!(spec, sessionPath)
+            return base.resume(spec, sessionPath)
           },
         }),
   }

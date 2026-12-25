@@ -1,6 +1,7 @@
 import { join } from "node:path"
 
 import { isSpawnSpecV1, type BackgroundMode, type SpawnSpecV1, type TaskRecord, type TaskRecordInput } from "../state"
+import { readResolvedReasoning } from "../state/resolved-reasoning"
 import type { ManagedStartSpec, ManagerStartSpec, ResolvedChildPlan } from "./types"
 import type { ExecutionMode } from "./execution-mode"
 
@@ -144,6 +145,7 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       reason: "record has no persisted v1 spawn_spec to rebuild from",
     }
   }
+  const variant = record.resolved_model === undefined ? undefined : readResolvedReasoning(record.resolved_model)
   return {
     ok: true,
     spec: {
@@ -158,9 +160,8 @@ export function buildRespawnManagedSpec(record: TaskRecord, stateDir: string): B
       ...(record.requested_model !== undefined ? { requestedModel: record.requested_model } : {}),
       ...(record.fallback_models !== undefined ? { fallbackModels: record.fallback_models } : {}),
       ...(record.resolved_model !== undefined ? { resolvedModel: record.resolved_model } : {}),
-      // The persisted variant mirror carries the child's thinking level; recover it exactly like the
-      // existing rpc respawn path does, or a rebuilt child silently loses its reasoning effort.
-      ...(record.resolved_model?.variant === undefined ? {} : { variant: record.resolved_model.variant }),
+      // Recover reasoning effort across both canonical `reasoning` and legacy `reasoning_effort`/`variant`.
+      ...(variant === undefined ? {} : { variant }),
       ...(record.preset !== undefined ? { preset: record.preset } : {}),
       ...(spawnSpec.instructions !== undefined ? { instructions: spawnSpec.instructions } : {}),
       ...(record.tool_allow !== undefined ? { toolAllowlist: record.tool_allow } : {}),

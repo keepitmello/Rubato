@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 
+import { AGY_TRANSCRIPT_FILE } from "../runners/agy/agy-transcript"
 import { childSessionDir } from "../tools/output/transcript/session-dir"
 
 /** Mirrors harness/pi-server/src/session-link.mjs COLD_SEND_TOKENS. */
@@ -27,22 +28,28 @@ type CacheObservation = {
 }
 
 /**
- * Locate the latest persisted Pi session JSONL file for a child under
- * `<stateDir>/children/<taskId>/sessions/<taskId>/`.
+ * Locate the latest persisted session JSONL file for a child: Pi sessions under
+ * `<stateDir>/children/<taskId>/sessions/<taskId>/`, or an AGY ACP transcript at
+ * `<stateDir>/children/<taskId>/acp-transcript.jsonl`.
  */
 export function findLatestChildSessionPath(stateDir: string, taskId: string): string | undefined {
   const dir = childSessionDir(stateDir, taskId)
-  let files: string[]
   try {
-    files = readdirSync(dir)
+    const files = readdirSync(dir)
       .filter((name) => name.endsWith(".jsonl"))
       .toSorted()
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
-    return undefined
+    const latest = files.at(-1)
+    if (latest !== undefined) return join(dir, latest)
+  } catch {
+    // Fall through to AGY transcript discovery.
   }
-  const latest = files.at(-1)
-  return latest === undefined ? undefined : join(dir, latest)
+  const agyTranscript = join(stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
+  try {
+    if (statSync(agyTranscript).isFile()) return agyTranscript
+  } catch {
+    // No AGY transcript present.
+  }
+  return undefined
 }
 
 /**
@@ -182,6 +189,16 @@ function latestContextTokens(entries: readonly Record<string, unknown>[]): numbe
   let tokens: number | null = null
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]
+    if (entry?.type === "session" || entry?.type === "compaction") break
+    if (entry?.type === "usage" && entry.kind !== "cache_warm") {
+      const used = nonNegativeNumber(entry.used)
+      if (used > 0) {
+        validIndex = i
+        tokens = Math.trunc(used)
+        break
+      }
+      continue
+    }
     if (entry?.type !== "message") continue
     const msg = entry.message as Record<string, unknown> | undefined
     if (msg?.role !== "assistant") continue

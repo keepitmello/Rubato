@@ -1515,7 +1515,7 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
     }
     unsubscribeExtensionRpc?.();
     flushSessionState();
-    try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'quit' }); }
+    try { await emitSessionShutdownEvent(session.extensionRunner, { type: 'session_shutdown', reason: 'unload' }); }
     finally { session.dispose(); await link.close(); }
   }
   try {

@@ -8,11 +8,52 @@ import path from "node:path"
  * Agents panel, the phone's agent screen and the Working list had only its brief. The runner writes
  * what ACP streams here instead.
  *
- * It is not under `sessions/<id>/`: a file there makes reconcile resume the child from it, which
- * `agy acp` cannot do, where today it starts the child fresh. Readers look here when that folder is
- * empty (harness/pi-server/src/session-inspect.mjs `agentTranscriptFiles`).
+ * Kept beside the child state dir rather than under `sessions/<id>/` so Pi session readers never
+ * confuse it with a Pi JSONL while reconcile, `AgentSend` revival, and UI readers
+ * (`harness/pi-server/src/session-inspect.mjs` `agentTranscriptFiles`) locate it directly and
+ * resume the original ACP conversation via `session/resume` or `session/load`.
  */
 export const AGY_TRANSCRIPT_FILE = "acp-transcript.jsonl"
+
+export type SavedAgyTranscriptSession = {
+  readonly sessionId: string
+  readonly lastEntryId: string | null
+}
+
+/**
+ * Read the latest ACP session header and the last message entry id from an `acp-transcript.jsonl`
+ * file so `createAgyManagedRunner.resume()` can reattach to the original ACP conversation without
+ * appending a second session header or breaking the parentId chain.
+ */
+export function readAgyTranscriptSession(file: string): SavedAgyTranscriptSession | undefined {
+  let text: string
+  try {
+    text = readFileSync(file, "utf8")
+  } catch {
+    return undefined
+  }
+  let sessionId: string | undefined
+  let lastEntryId: string | null = null
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    let entry: unknown
+    try {
+      entry = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    if (record.type === "session" && typeof record.id === "string" && record.id.trim().length > 0) {
+      sessionId = record.id.trim()
+      lastEntryId = null
+    } else if (sessionId !== undefined && record.type === "message" && typeof record.id === "string" && record.id.trim().length > 0) {
+      lastEntryId = record.id.trim()
+    }
+  }
+  return sessionId === undefined ? undefined : { sessionId, lastEntryId }
+}
 
 /** ACP reports the current context in usage_update, not in assistant messages.
  * Restarts reuse the file; neither a restart nor a compaction inherits the old count. */
@@ -90,13 +131,17 @@ export function acpOutputText(value: unknown): string {
 
 const entryId = () => randomBytes(4).toString("hex")
 
-/** A restart reuses the file but starts a fresh ACP session. Write failures never reach the transport. */
+/**
+ * Append ACP conversation entries in Pi JSONL format. Fresh starts write a new `session` header;
+ * resumed sessions pass `resumedParentId` to continue appending to the existing session without
+ * resetting context usage or breaking the entry chain. Write failures never reach the transport.
+ */
 export function createAgyTranscript(
   file: string,
-  session: { readonly sessionId: string; readonly cwd: string },
+  session: { readonly sessionId: string; readonly cwd: string; readonly resumedParentId?: string | null },
   now: () => number = Date.now,
 ): AgyTranscript {
-  let parentId: string | null = null
+  let parentId: string | null = session.resumedParentId ?? null
   let parts: Part[] = []
   const names = new Map<string, string>()
   let broken = false
@@ -111,7 +156,9 @@ export function createAgyTranscript(
   }
   try {
     mkdirSync(path.dirname(file), { recursive: true })
-    append({ type: "session", version: 3, id: session.sessionId, timestamp: new Date(now()).toISOString(), cwd: session.cwd })
+    if (session.resumedParentId === undefined) {
+      append({ type: "session", version: 3, id: session.sessionId, timestamp: new Date(now()).toISOString(), cwd: session.cwd })
+    }
   } catch {
     broken = true
   }

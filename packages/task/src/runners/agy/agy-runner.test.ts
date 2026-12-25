@@ -27,7 +27,22 @@ afterEach(() => {
   }
 })
 
-function makeFakeAgy(options: { skills?: "live" | "reject" | "abort" | "race" | "settled"; delayPromptMs?: number; agents?: string; failAgentList?: boolean; rejectSelection?: boolean; quota?: boolean; mcpReadyDelayMs?: number; steerEndsPrevious?: boolean; legacy?: boolean; textAroundTool?: boolean; noPostToolText?: boolean; compact?: boolean } = {}) {
+function makeFakeAgy(options: {
+  skills?: "live" | "reject" | "abort" | "race" | "settled"
+  delayPromptMs?: number
+  agents?: string
+  failAgentList?: boolean
+  rejectSelection?: boolean
+  quota?: boolean
+  mcpReadyDelayMs?: number
+  steerEndsPrevious?: boolean
+  legacy?: boolean
+  textAroundTool?: boolean
+  noPostToolText?: boolean
+  compact?: boolean
+  resumeCapability?: "resume" | "load" | "none"
+  replayOnResume?: boolean
+} = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
   const home = path.join(root, "home")
@@ -128,7 +143,13 @@ rl.on("line", (line) => {
   }
 
   if (msg.method === "initialize") {
-    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.14" } } });
+    const resumeCap = ${JSON.stringify(options.resumeCapability ?? "resume")};
+    const agentCapabilities = resumeCap === "none"
+      ? {}
+      : resumeCap === "load"
+        ? { loadSession: true }
+        : { loadSession: true, sessionCapabilities: { resume: {}, load: {} } };
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities, agentInfo: { name: "agy", version: "1.6.4" } } });
   } else if (msg.method === "session/new") {
     send({
       jsonrpc: "2.0",
@@ -137,7 +158,38 @@ rl.on("line", (line) => {
         sessionId: "sess-1",
         configOptions: [
           ...(${!!options.legacy} ? [] : [{ id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }] }]),
-          { id: "thought", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high" }] },
+          { id: "thought", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high" }, { value: "xhigh" }] },
+        ],
+      },
+    });
+  } else if (msg.method === "session/resume" || msg.method === "session/load") {
+    const sid = msg.params.sessionId;
+    if (${!!options.replayOnResume}) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "REPLAYED_OLD_REPLY" } },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: { sessionUpdate: "tool_call", toolCallId: "replay-tc", title: "bash", kind: "execute" },
+        },
+      });
+    }
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        ...(msg.method === "session/resume" ? { sessionId: sid } : {}),
+        configOptions: [
+          ...(${!!options.legacy} ? [] : [{ id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon" }] }]),
+          { id: "thought", category: "thought_level", type: "select", currentValue: "high", options: [{ value: "high" }, { value: "xhigh" }] },
         ],
       },
     });
@@ -1510,6 +1562,113 @@ rl.on("line", (line) => {
     expect(rpcLog.filter((r) => r.method === "session/new")).toHaveLength(2)
     expect(rpcLog.some((r) => r.method === "session/close" && r.params?.sessionId === "reopen-sess-1")).toBe(true)
     expect(rpcLog.some((r) => r.method === "session/prompt" && r.params?.sessionId === "reopen-sess-2")).toBe(true)
+  })
+
+  test("resumes an existing ACP session from acp-transcript.jsonl via session/resume without duplicating headers or replayed output", async () => {
+    const fake = makeFakeAgy({ resumeCapability: "resume", replayOnResume: true })
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const spec = makeSpec(fake.cwd, { model: "agy/gemini-4-neon", variant: "xhigh" })
+
+    const first = await runner.start(spec)
+    expect((await first.waitForOutcome()).status).toBe("completed")
+    await first.dispose()
+
+    const transcriptPath = path.join(spec.stateDir, AGY_TRANSCRIPT_FILE)
+    const beforeEntries = readFileSync(transcriptPath, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    const beforeMessages = beforeEntries.filter((e) => e.type === "message")
+    const lastBeforeId = beforeMessages.at(-1)?.id
+    expect(beforeEntries.filter((e) => e.type === "session")).toHaveLength(1)
+    expect(typeof lastBeforeId).toBe("string")
+
+    const resumedEvents: string[] = []
+    const resumed = await runner.resume!(spec, transcriptPath)
+    resumed.subscribe((ev) => resumedEvents.push(ev.type))
+    try {
+      expect(resumed.sessionId).toBe("sess-1")
+      expect(resumed.lastAssistantText()).toBeUndefined()
+      await resumed.followUp("continue work")
+      const outcome = await resumed.waitForOutcome()
+      expect(outcome.status).toBe("completed")
+      if (outcome.status === "completed") {
+        expect(outcome.finalResponse).toContain("Reply(continue work)")
+        expect(outcome.finalResponse).not.toContain("REPLAYED_OLD_REPLY")
+      }
+    } finally {
+      await resumed.dispose()
+    }
+
+    const rpcLog = fake.readLogs()
+    expect(rpcLog.filter((r) => r.method === "session/new")).toHaveLength(1)
+    expect(rpcLog.some((r) => r.method === "session/resume" && r.params?.sessionId === "sess-1")).toBe(true)
+    expect(rpcLog.some((r) => r.method === "session/set_config_option" && r.params?.value === "xhigh")).toBe(true)
+
+    const afterEntries = readFileSync(transcriptPath, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    expect(afterEntries.filter((e) => e.type === "session")).toHaveLength(1)
+    expect(JSON.stringify(afterEntries)).not.toContain("REPLAYED_OLD_REPLY")
+    const newMessages = afterEntries.filter((e) => e.type === "message").slice(beforeMessages.length)
+    expect(newMessages.length).toBeGreaterThanOrEqual(2)
+    expect(newMessages[0]?.parentId).toBe(lastBeforeId)
+  })
+
+  test("falls back to session/load when initialize advertises loadSession without sessionCapabilities.resume", async () => {
+    const fake = makeFakeAgy({ resumeCapability: "load", replayOnResume: true })
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const spec = makeSpec(fake.cwd, { model: "agy/gemini-4-neon" })
+
+    const first = await runner.start(spec)
+    await first.waitForOutcome()
+    await first.dispose()
+
+    const transcriptPath = path.join(spec.stateDir, AGY_TRANSCRIPT_FILE)
+    const resumed = await runner.resume!(spec, transcriptPath)
+    try {
+      expect(resumed.sessionId).toBe("sess-1")
+      await resumed.followUp("via load")
+      expect((await resumed.waitForOutcome()).status).toBe("completed")
+    } finally {
+      await resumed.dispose()
+    }
+
+    const rpcLog = fake.readLogs()
+    expect(rpcLog.some((r) => r.method === "session/load" && r.params?.sessionId === "sess-1")).toBe(true)
+  })
+
+  test("rejects resume with session_unavailable when transcript is missing or lacks a session header", async () => {
+    const fake = makeFakeAgy()
+    const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+    const spec = makeSpec(fake.cwd, { model: "agy/gemini-4-neon" })
+
+    await expect(runner.resume!(spec, path.join(fake.cwd, "missing.jsonl"))).rejects.toMatchObject({
+      failure: { kind: "session_unavailable" },
+    })
+
+    const badFile = path.join(fake.cwd, "bad.jsonl")
+    writeFileSync(badFile, JSON.stringify({ type: "message", id: "m1", message: { role: "user", content: [] } }) + "\n")
+    await expect(runner.resume!(spec, badFile)).rejects.toMatchObject({
+      failure: { kind: "session_unavailable" },
+    })
+  })
+
+  test("wrapRunnerWithAgy routes agy/* resume calls to agyRunner.resume and non-agy to base.resume", async () => {
+    const calls: string[] = []
+    const base: ManagedRunner = {
+      start: async () => ({} as never),
+      resume: async (spec, sessionPath) => {
+        calls.push(`base:${spec.model}:${sessionPath}`)
+        return {} as never
+      },
+    }
+    const agy: ManagedRunner = {
+      start: async () => ({} as never),
+      resume: async (spec, sessionPath) => {
+        calls.push(`agy:${spec.model}:${sessionPath}`)
+        return {} as never
+      },
+    }
+    const wrapped = wrapRunnerWithAgy(base, agy)
+    await wrapped.resume!(makeSpec("/tmp", { model: "xai/grok-4.7" }), "/tmp/pi.jsonl")
+    await wrapped.resume!(makeSpec("/tmp", { model: "agy/gemini-4-neon" }), "/tmp/acp-transcript.jsonl")
+    expect(calls).toEqual(["base:xai/grok-4.7:/tmp/pi.jsonl", "agy:agy/gemini-4-neon:/tmp/acp-transcript.jsonl"])
   })
 })
 

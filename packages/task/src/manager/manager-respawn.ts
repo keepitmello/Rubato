@@ -3,9 +3,11 @@ import { join } from "node:path"
 import { log } from "@rubato/utils"
 
 import type { ReattachResult, RespawnFailureCode, RespawnResult } from "../lifecycle/port"
+import { isAgyAgentModel } from "../runners/agy/agy-models"
 import { RunnerError } from "../runners/in-process/runner-error"
 import type { RpcChildHandle, RpcRunnerSpec } from "../runners/types"
 import type { TaskRecord } from "../state"
+import { readResolvedReasoning } from "../state/resolved-reasoning"
 import type { TaskRecordStore } from "../store"
 import { adaptRpcHandle, discardManagedHandle, discardRpcHandle, type ManagedChildHandle } from "./child-handle"
 import { sessionTailNeedsContinuation } from "./interrupted-turn"
@@ -52,16 +54,36 @@ async function respawnFresh(input: {
     }
   }
 
+  if (isAgyAgentModel(input.record.model)) {
+    let handle: ManagedChildHandle | undefined
+    try {
+      const trusted = input.trustedLaunch === undefined ? undefined : await input.trustedLaunch(input.record)
+      handle = await input.runners.process.start({
+        ...rebuilt.spec,
+        ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
+        ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
+      })
+      return { ok: true, handle }
+    } catch (error) {
+      if (handle !== undefined) await discardManagedHandleBestEffort(handle)
+      if (isTeamRuntimeUnavailable(error)) {
+        return failure("retryable", "team_inactive", "team runtime is not active")
+      }
+      return classifyResumeFailure(error)
+    }
+  }
+
   let handle: RpcChildHandle | undefined
   try {
     const trusted = input.trustedLaunch === undefined ? undefined : await input.trustedLaunch(input.record)
+    const variant = input.record.resolved_model === undefined ? undefined : readResolvedReasoning(input.record.resolved_model)
     handle = await input.rpcRunner.start({
       task_id: input.record.task_id,
       cwd: rebuilt.spec.cwd,
       state_dir: rebuilt.spec.stateDir,
       prompt: rebuilt.spec.prompt,
       model: input.record.model,
-      ...(input.record.resolved_model?.variant === undefined ? {} : { variant: input.record.resolved_model.variant }),
+      ...(variant === undefined ? {} : { variant }),
       ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
       ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
     })
@@ -114,15 +136,48 @@ async function respawnProcess(input: {
   readonly record: TaskRecord
   readonly sessionPath: string
   readonly stateDir: string
+  readonly runners: Readonly<Record<"in-process" | "process", ManagedRunner>>
   readonly rpcRunner: RpcRespawnRunner
   readonly trustedLaunch?: TrustedRespawnLaunchResolver
   readonly skipAutoContinue?: boolean
 }): Promise<RespawnResult> {
+  if (isAgyAgentModel(input.record.model)) {
+    const rebuilt = buildRespawnManagedSpec(input.record, input.stateDir)
+    if (!rebuilt.ok) return failure("unrecoverable", rebuilt.code, rebuilt.reason)
+    const resume = input.runners.process.resume
+    if (resume === undefined) return failure("unrecoverable", "respawn_failed", "process runner cannot resume AGY sessions")
+    let handle: ManagedChildHandle | undefined
+    try {
+      const trusted = input.trustedLaunch === undefined ? undefined : await input.trustedLaunch(input.record)
+      handle = await resume(
+        {
+          ...rebuilt.spec,
+          ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
+          ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
+        },
+        input.sessionPath,
+      )
+      await restoreExplicitModel(input.record, handle)
+      if (input.skipAutoContinue !== true) {
+        await continueInterruptedTurn(input.record, input.sessionPath, handle)
+      }
+      return { ok: true, handle }
+    } catch (error) {
+      if (handle !== undefined) await discardManagedHandleBestEffort(handle)
+      if (isTeamRuntimeUnavailable(error)) {
+        return failure("retryable", "team_inactive", "team runtime is not active")
+      }
+      log("senpi-task agy process respawn failed", { taskId: input.record.task_id, error: String(error) })
+      return classifyResumeFailure(error)
+    }
+  }
+
   const spawnSpec = input.record.spawn_spec
   if (spawnSpec === undefined) return failure("unrecoverable", "spawn_spec_unavailable", "persisted spawn spec unavailable")
   let handle: RpcChildHandle | undefined
   try {
     const trusted = input.trustedLaunch === undefined ? undefined : await input.trustedLaunch(input.record)
+    const variant = input.record.resolved_model === undefined ? undefined : readResolvedReasoning(input.record.resolved_model)
     handle = await input.rpcRunner.start({
       task_id: input.record.task_id,
       cwd: spawnSpec.cwd,
@@ -130,7 +185,7 @@ async function respawnProcess(input: {
       prompt: "",
       resumeSessionPath: input.sessionPath,
       model: input.record.model,
-      ...(input.record.resolved_model?.variant === undefined ? {} : { variant: input.record.resolved_model.variant }),
+      ...(variant === undefined ? {} : { variant }),
       ...(trusted?.extensions === undefined ? {} : { extensions: trusted.extensions }),
       ...(trusted?.memberEnv === undefined ? {} : { memberEnv: trusted.memberEnv }),
     })
@@ -155,13 +210,18 @@ async function respawnProcess(input: {
 // Opening a saved transcript can overwrite the launch selection with its last model.
 // Reapply a direct user change after session restore, before any continuation is delivered.
 async function restoreExplicitModel(record: TaskRecord, handle: Pick<ManagedChildHandle, "setModel">): Promise<void> {
-  if (record.resolved_model?.effortSource !== "explicit" || !handle.setModel) return
-  const effort = record.resolved_model.variant
+  const source = record.resolved_model?.effortSource
+  if ((source !== "explicit" && source !== "manual-override") || !handle.setModel) return
+  const effort = readResolvedReasoning(record.resolved_model!)
   await handle.setModel({ model: record.model, ...(effort === undefined ? {} : { effort }) })
 }
 
 async function continueInterruptedTurn(record: TaskRecord, sessionPath: string, handle: ManagedChildHandle): Promise<void> {
-  if (!isTerminalRecord(record) && await sessionTailNeedsContinuation(sessionPath)) {
+  if (isTerminalRecord(record)) return
+  // An active AGY child may have been holding open for in-memory background work (e.g. a monitor
+  // watch) after a stopReason:"stop" assistant message. That MCP session died with the host, so
+  // non-terminal AGY revivals always receive the continuation prompt to re-check and continue.
+  if (await sessionTailNeedsContinuation(sessionPath) || isAgyAgentModel(record.model)) {
     await handle.followUp(CONTINUATION_MESSAGE)
   }
 }

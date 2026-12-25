@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
+import { AGY_TRANSCRIPT_FILE } from "../runners/agy/agy-transcript"
 import { resolveChildSessionDir } from "../runners/rpc/spawn"
 import { markRecordLostForReconciliation, type TaskRecord } from "../state"
 import { delay, nowIso, TERMINAL_STATUSES, type LifecycleContext } from "./context"
@@ -317,7 +318,8 @@ function isSuspended(record: TaskRecord): boolean {
 }
 
 function newestSessionPath(context: LifecycleContext, taskId: string): string | undefined {
-  const sessionDir = resolveChildSessionDir(join(context.store.stateDir, "children", taskId), taskId)
+  const childDir = join(context.store.stateDir, "children", taskId)
+  const sessionDir = resolveChildSessionDir(childDir, taskId)
   try {
     let newest: { readonly path: string; readonly mtimeMs: number } | undefined
     for (const entry of readdirSync(sessionDir, { withFileTypes: true })) {
@@ -328,11 +330,17 @@ function newestSessionPath(context: LifecycleContext, taskId: string): string | 
         newest = { path, mtimeMs }
       }
     }
-    return newest?.path
+    if (newest !== undefined) return newest.path
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
-    throw error
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
   }
+  const agyTranscript = join(childDir, AGY_TRANSCRIPT_FILE)
+  try {
+    if (statSync(agyTranscript).isFile()) return agyTranscript
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+  }
+  return undefined
 }
 
 function heartbeatState(context: LifecycleContext, record: TaskRecord): "fresh" | "stale" {
