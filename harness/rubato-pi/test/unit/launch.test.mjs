@@ -1,34 +1,52 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildPiArgs, sameNodeBinary } from "../../src/launch.mjs";
+import { skillMarkdownBody } from "../../src/system-prompt.mjs";
+
+const promptsRoot = fileURLToPath(new URL("../../../prompts", import.meta.url));
+const promptEnv = { RUBATO_PROMPTS_DIR: promptsRoot };
+const basePrompt = readFileSync(join(promptsRoot, "base.pi.md"), "utf8").trim();
+const coreLead = readFileSync(join(promptsRoot, "core-lead.pi.md"), "utf8").trim();
+const coreTeammate = readFileSync(join(promptsRoot, "core-teammate.pi.md"), "utf8").trim();
+const voicePrompt = readFileSync(join(promptsRoot, "voice.md"), "utf8").trim();
+const dispatchedBody = skillMarkdownBody(
+  readFileSync(fileURLToPath(new URL("../../../skills/dispatched/SKILL.md", import.meta.url)), "utf8"),
+);
+const returnBody = skillMarkdownBody(
+  readFileSync(fileURLToPath(new URL("../../../skills/return/SKILL.md", import.meta.url)), "utf8"),
+);
 
 test("pi argv replaces the system prompt and lets profile settings choose the default model", () => {
-  const args = buildPiArgs(["--mode", "rpc"], { env: {} });
+  const args = buildPiArgs(["--mode", "rpc"], { env: promptEnv });
   const promptAt = args.indexOf("--system-prompt");
   assert.ok(promptAt >= 0);
-  assert.match(args[promptAt + 1], /Working agreement/);
+  const prompt = args[promptAt + 1];
+  assert.ok(prompt.includes(basePrompt));
   // 생성물이 통째로 argv 에 실렸는지를 본다: 리드 조각과 말투 조각까지.
-  assert.match(args[promptAt + 1], /# Lead\n/);
-  assert.match(args[promptAt + 1], /# 말하는 방식/);
-  assert.doesNotMatch(args[promptAt + 1], /## Tool Guidelines/);
-  assert.doesNotMatch(args[promptAt + 1], /operating inside pi/);
-  assert.doesNotMatch(args[promptAt + 1], /## Rails — fx/);
-  assert.doesNotMatch(args[promptAt + 1], /Run `fx models`/);
-  assert.doesNotMatch(args[promptAt + 1], /# Dispatching/);
-  assert.doesNotMatch(args[promptAt + 1], /# Dispatched/);
-  assert.doesNotMatch(args[promptAt + 1], /# Return/);
+  assert.ok(prompt.includes(coreLead));
+  assert.ok(prompt.trimEnd().endsWith(voicePrompt));
+  assert.doesNotMatch(prompt, /## Tool Guidelines/);
+  assert.doesNotMatch(prompt, /operating inside pi/);
+  assert.doesNotMatch(prompt, /## Rails — fx/);
+  assert.doesNotMatch(prompt, /Run `fx models`/);
+  assert.doesNotMatch(prompt, /# Dispatching/);
+  assert.equal(prompt.includes(dispatchedBody), false);
+  assert.equal(prompt.includes(returnBody), false);
   assert.equal(args.includes("--model"), false);
   assert.equal(args.includes("-e"), false);
 });
 
 test("member argv gets the teammate prompt", () => {
-  const args = buildPiArgs(["--mode", "rpc"], { env: { SENPI_TASK_MEMBER: "alpha" } });
+  const args = buildPiArgs(["--mode", "rpc"], { env: { ...promptEnv, SENPI_TASK_MEMBER: "alpha" } });
   const prompt = args[args.indexOf("--system-prompt") + 1];
-  assert.match(prompt, /# Teammate/);
-  assert.doesNotMatch(prompt, /# Lead\n/);
+  assert.ok(prompt.includes(coreTeammate));
+  assert.equal(prompt.includes(coreLead), false);
   assert.doesNotMatch(prompt, /# Dispatching/);
-  assert.doesNotMatch(prompt, /# Dispatched/);
-  assert.doesNotMatch(prompt, /# Return/);
+  assert.equal(prompt.includes(dispatchedBody), false);
+  assert.equal(prompt.includes(returnBody), false);
 });
 
 test("an explicit --model is not overwritten", () => {
@@ -63,24 +81,22 @@ test("interactive sessions default to fullscreen without overriding explicit mod
 
 test("print and json sessions inline the dispatched contract; interactive and rpc do not", () => {
   const promptOf = (userArgs) => {
-    const args = buildPiArgs(userArgs, { env: {} });
+    const args = buildPiArgs(userArgs, { env: promptEnv });
     return args[args.indexOf("--system-prompt") + 1];
   };
   const printed = promptOf(["--print", "hello"]);
-  assert.match(printed, /# Dispatched/);
-  assert.match(printed, /Provisional:/);
-  assert.match(printed, /# Return/);
+  assert.ok(printed.includes(dispatchedBody));
+  assert.ok(printed.includes(returnBody));
   assert.match(printed, /This run's detail file:/);
 
   const json = promptOf(["--mode", "json"]);
-  assert.match(json, /# Dispatched/);
-  assert.match(json, /Provisional:/);
-  assert.match(json, /# Return/);
+  assert.ok(json.includes(dispatchedBody));
+  assert.ok(json.includes(returnBody));
 
-  assert.doesNotMatch(promptOf([]), /# Dispatched/);
-  assert.doesNotMatch(promptOf([]), /# Return/);
-  assert.doesNotMatch(promptOf(["--mode", "rpc"]), /# Dispatched/);
-  assert.doesNotMatch(promptOf(["--mode", "rpc"]), /# Return/);
+  assert.equal(promptOf([]).includes(dispatchedBody), false);
+  assert.equal(promptOf([]).includes(returnBody), false);
+  assert.equal(promptOf(["--mode", "rpc"]).includes(dispatchedBody), false);
+  assert.equal(promptOf(["--mode", "rpc"]).includes(returnBody), false);
 });
 
 test("the current process is treated as the same Node the launcher resolved", () => {

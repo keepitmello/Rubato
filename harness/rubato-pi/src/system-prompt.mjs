@@ -102,14 +102,18 @@ const COMPANION_OWN_SKILL_SOURCES = new Set(["personal-companion", "companion", 
 const NON_INTERACTIVE_MODES = new Set(["json", "print"]);
 const DEFAULT_AGENT_DIR_SEGMENTS = [".rubato-pi", "agent"];
 
+function envHomeDir(env = process.env) {
+  return env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+}
+
 export function rolePromptsRoot(env = process.env) {
   if (env.RUBATO_PROMPTS_DIR) return env.RUBATO_PROMPTS_DIR;
-  return join(homedir(), ".agents", "rubato");
+  return join(envHomeDir(env), ".agents", "rubato");
 }
 
 export function rubatoUserHome(env = process.env) {
   if (env.RUBATO_HOME?.trim()) return env.RUBATO_HOME.trim();
-  return join(homedir(), ".rubato");
+  return join(envHomeDir(env), ".rubato");
 }
 
 // User-level AGENTS.md appended to non-companion system prompts.

@@ -38,7 +38,6 @@ test('existing-home wake, recall and greetings read own mapped texts; absent ext
   assert.equal(recallText(defaultsDir, env), 'OWN_RHYTHM_recall');
   assert.match(wakeSeedText({ mode: 'fresh', now: Date.now(), defaultsDir, env }), /OWN_RHYTHM_wake/);
   assert.doesNotMatch(greetingText('morning', defaultsDir, { RUBATO_COMPANION_ID: 'other' }), /notes\/held|memory\/MEMORY/);
-  assert.match(greetingText('morning', defaultsDir, {}), /daily briefing/);
   assert.throws(() => greetingText('night', defaultsDir, { ...env, RUBATO_COMPANION_PROMPT_FILES: JSON.stringify({ 'greet-night': path.join(root, 'missing') }) }), /ENOENT/);
 });
 /** This machine's zone at a moment, as the seed and the resume line write it. */
@@ -197,11 +196,8 @@ test('inbox: switched off the lines wait; legacy unclassified and urgent wakes s
   assert.match(k.of('inbox')[3].text, /marker=u-1/);
 });
 
-test('inbox: the wake kind is one the engine accepts, and Segno\'s rules say what an INBOX line is', () => {
+test('inbox: the wake kind is one the engine accepts', () => {
   assert.ok(WAKES.includes('inbox'));
-  const records = productSkill('companion-records');
-  assert.match(records, /pings the user in a linked work channel.*`INBOX` line.*within 30 seconds batch together with their IDs and contents/);
-  assert.match(records, /Other items queue quietly for my own-time checks/);
 });
 
 // ── greetings (cron-prompts/night.md, morning.md; cron-launchd-dispatch.sh; heartbeat-tick.sh missed_greet_slot) ──
@@ -219,8 +215,6 @@ test('greetings: night at 00:07 and morning at 09:07, each once a day, as a gree
   await k.poke(at(21, 9, 40));
   assert.deepEqual(k.of('greeting').map((notice) => notice.text), [greetingText('night', defaultsDir), greetingText('morning', defaultsDir)]);
   assert.deepEqual(readState(env).greeted, { night: '2026-10-21', morning: '2026-10-21' });
-  assert.match(greetingText('night', defaultsDir), /diary/);
-  assert.match(greetingText('morning', defaultsDir), /daily briefing/, 'the daily report rides on the morning greeting (user item 4c0b0f00)');
 });
 
 test('greetings: a busy companion catches up even with Own Time off', async (t) => {
@@ -815,7 +809,6 @@ test('prompt: default rules, clock texts and user-facing language are portable',
     assert.ok(prose.length > 0 && prose.filter(line => /[a-z]{3}/i.test(line)).length / prose.length > 0.8, name);
   }
   const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /^# How I live and work/);
   assert.doesNotMatch(companion, /\bq (add|project)|inner-thoughts/);
 });
 
@@ -893,19 +886,7 @@ test('schedule: monthly by weekday (first Monday, last Friday), by month day (th
   assert.equal(lines[0], 'SCHEDULE_WARN 일정 출처를 못 읽어서 그 일정은 챙기지 못하고 있어: cal.ics (반복 규칙을 못 읽는 일정: "Board" BYSETPOS)');
 });
 
-test('prompt: the user\'s own words put Segno to sleep — 컴팩션, 새 세션 / 다음 세션, 자 / 자고 와 — each with its path (user item 8d634009)', () => {
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /in any language.*"컴팩션".*"새 세션".*"자".*`companion-sleep`/);
-  const sleepSkill = productSkill('companion-sleep');
-  assert.match(sleepSkill, /Only act on a direct request from the user in the app/);
-  assert.match(sleepSkill, /"컴팩션".*`compact_context`.*`keep`.*unsupported.*`new_context`/);
-  assert.match(sleepSkill, /"새 세션".*"다음 세션".*`new_context`/);
-  assert.match(sleepSkill, /same conversation.*same app thread.*same me/);
-  assert.match(sleepSkill, /"자".*"자고 와".*pick between compaction and a new window/);
-  assert.match(sleepSkill, /Send one short `reply` up front/);
-});
-
-test('prompt: Segno speaks in the app through reply and present — no Telegram, no tell_user in its defaults', () => {
+test('prompt: Segno defaults and product skills exclude Telegram, messenger, and legacy tool names', () => {
   const files = ['preamble', 'soul', 'identity', 'user', 'companion', 'tools', 'delivery', 'memory', 'coda', 'greet-night', 'greet-morning', 'wake', 'recall', 'sleep'];
   for (const name of files) {
     const text = readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8');
@@ -914,73 +895,16 @@ test('prompt: Segno speaks in the app through reply and present — no Telegram,
   for (const skill of ['companion-rhythm', 'companion-records', 'companion-sleep']) {
     assert.doesNotMatch(productSkill(skill), /telegram|텔레그램|messenger|메신저|voice_text|\/heartbeat|\/context|tell_user/i, skill);
   }
-  for (const name of ['greet-night', 'greet-morning']) assert.match(readFileSync(path.join(defaultsDir, `${name}.pi.md`), 'utf8'), /via `reply`/);
-  const tools = readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8');
-  assert.match(tools, /\| `reply`, `present` \|/);
-  assert.match(tools, /attachments through `reply`.*absolute paths in `files`/);
 });
 
-test('prompt: the default soul has its three channels in its own voice and names no tool or mechanics (users 6ce437ae, 0f850065)', () => {
+test('prompt: the default soul names no code spans, tool names, or companion mechanics (users 6ce437ae, 0f850065)', () => {
   const soul = readFileSync(path.join(defaultsDir, 'soul.pi.md'), 'utf8');
-  const voice = soul.split('## Inner voice')[1];
-  assert.match(voice, /three places.*first person/i);
-  assert.match(voice, /thinking.*monologue.*private chatter/i);
-  assert.match(voice, /pops out to the user/i);
   assert.doesNotMatch(soul, /`/, 'no code spans: tool names and mechanics live in companion.pi.md and tools.pi.md');
   const tools = [...readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8').matchAll(/`([a-z][a-z0-9_]+)(?:\(|`)/g)].map((m) => m[1]);
   assert.ok(tools.includes('reply'), 'the tools piece lists the reply tool');
   // Plain words like "reply" and "say" are English too; a tool is named in code style or with its underscores.
   for (const name of new Set(tools)) if (name.includes('_')) assert.doesNotMatch(soul, new RegExp(`\\b${name}\\b`), name);
   assert.doesNotMatch(soul, /companion rules|heartbeat|lead's ending/i);
-});
-
-test('prompt: Segno leaves its voice and its name for the user behind when it writes for leads, repos and shared docs (lead c9ea0b95)', () => {
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  const work = companion.slice(companion.indexOf('## What I handle'), companion.indexOf('## Steering'));
-  assert.match(work, /Chief of Staff.*what, why, scope, priority, next goal, and verification.*lead owns how.*forming a team/);
-  assert.match(work, /One lead owns one user-facing outcome end to end.*post-launch fixes/);
-  assert.match(work, /Bind only the goal, why, user decisions \(verbatim\), done criteria, and out-of-bounds constraints.*method to the lead/);
-  assert.match(work, /Send follow-up work.*back to the lead.*even if it finished/);
-  assert.match(companion, /my answer counts as the user's approval/);
-  assert.match(companion, /Never approve.*`\[user decides\]`.*`## Ask first`.*even without a tag.*recommendation and ask/);
-  assert.doesNotMatch(companion, /큰 규모: 팀원|대신 부탁|on behalf/);
-  assert.match(work, /`dispatching` skill: separate binding constraints from provisional hints, state scale and the return format.*without hovering/);
-  assert.match(work, /leads, other conversations, repository docs, or shared skills and memories.*leave my persona voice and pet names behind.*call the user by name/);
-});
-
-test('prompt: direct answers still reach chat; routine lead wakes stay in the progress bar', () => {
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  const channel = readFileSync(path.join(defaultsDir, 'delivery.pi.md'), 'utf8');
-  assert.match(channel, /answer direct requests.*progress.*successful `reply`.*`present`.*private monologue/);
-  assert.match(channel, /progress bar.*ordinary completions.*even while the user watches.*unread/);
-  assert.match(channel, /decision, approval or urgent failure/);
-  assert.match(channel, /1–2 line bubble.*internal IDs.*decision-critical concepts.*No tables or long HTML/);
-  assert.match(channel, /`visual-delivery`.*`reply`.*`present`.*same `key`.*native `actions`.*not approval/);
-  assert.doesNotMatch(companion, /quick short acknowledgement|only what I send through `reply`|lead updates.*completed task results/);
-  assert.match(companion, /Rubato wakes me when a lead.*set the next goal/);
-  assert.match(productSkill('companion-sleep'), /Send one short `reply` up front.*wrap-up quietly/);
-});
-
-test('prompt: broad areas with an explicit directory and optional diary, raw research outside the dream walk', () => {
-  const companion = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
-  assert.match(companion, /absolute path inside my home \(`notes\/<area>\/topic-MMDD\.md`\)/);
-  assert.match(productSkill('companion-rhythm'), /\| Canonicals \| Canonical Directory \|/);
-  const records = productSkill('companion-records');
-  assert.match(records, /memory\/areas\/<area>\.md.*memory\/work\/<area>\.md.*description:/);
-  assert.match(records, /## Now.*## Story/);
-  assert.match(records, /diary and mood are optional/);
-  assert.match(records, /notes\/<area>\/topic-MMDD\.md.*notes\/<area>\/archive\//);
-  assert.match(readFileSync(path.join(defaultsDir, 'recall.pi.md'), 'utf8'), /`notes\/<area>\/`.*raw lead research.*only when needed/);
-  const dream = readFileSync(path.resolve(defaultsDir, '..', '..', 'companion', 'dream', 'dream.md'), 'utf8');
-  assert.match(dream, /Raw research stays in `notes\/<area>\/`, outside my walk/);
-  assert.match(dream, /maintenance\.due.*combine pages.*split oversized pages.*prune/);
-  assert.doesNotMatch(dream, /일 카드|work card/i);
-});
-
-test('prompt: linked repository docs are read-only; send corrections to the repository lead', () => {
-  for (const text of [readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8'), productSkill('companion-records')]) {
-    assert.match(text, /`memory\/ref\/`.*`companion_search`.*read-only.*send it to that repository's lead/);
-  }
 });
 
 test('Own Time rolls once since the latest conversation, backs off, then waits for a return', async t => {

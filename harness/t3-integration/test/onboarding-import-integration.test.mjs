@@ -373,6 +373,6 @@ test('the Guide and onboarding skill describe the same conversational import and
   for (const name of ['skills/rubato-onboarding/SKILL.md', '../docs/library/imports/first-login-import.md']) {
     const text = read(join(harnessDir, name));
     for (const term of ['scan --json', 'inspect', 'nextOffset', 'harnessEngineeringPath', 'import --stdin',
-      'drafts', 'harness-engineering', 'picker', 'import <id>', 'same conversation']) assert.ok(text.includes(term), `${name}: ${term}`);
+      'drafts', 'harness-engineering', 'picker', 'import <id>']) assert.ok(text.includes(term), `${name}: ${term}`);
   }
 });

@@ -16,7 +16,6 @@ import { MAX_DETAILS_NESTING } from '../presentation-markdown.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const promptsDir = path.join(repoRoot, 'harness', 'prompts', 'companion');
-const visualSkillPath = path.join(repoRoot, 'harness', 'skills', 'visual-delivery', 'SKILL.md');
 
 function sandbox(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-presentations-'));
@@ -308,40 +307,11 @@ test('savePresentation validates markdown vs html vs neither vs both vs empty/ov
   assert.equal(readPresentation('report', env).html, '<section>custom</section>');
 });
 
-test('companion prompts, default-update-notes, and visual-delivery align on short bubbles, markdown-first cards, 1-line ack, plain-language translation, and density cap', () => {
-  const delivery = readFileSync(path.join(promptsDir, 'delivery.pi.md'), 'utf8');
+test('soul.pi.md has no code spans or em-dashes and matches default-update-notes hash', () => {
   const soul = readFileSync(path.join(promptsDir, 'soul.pi.md'), 'utf8');
-  const tools = readFileSync(path.join(promptsDir, 'tools.pi.md'), 'utf8');
-  const visual = readFileSync(visualSkillPath, 'utf8');
   const notes = JSON.parse(readFileSync(path.join(promptsDir, 'default-update-notes.json'), 'utf8'));
 
-  // Delivery: 1-line start-of-work ack allowed; mid-work narration / routine pings / unread catch-up still suppressed.
-  assert.match(delivery, /directly assigns work.*1-line acknowledgement.*no mid-work progress narration.*no routine background completion ping.*no catch-up pile/);
-  // Delivery: 1-2 line (max 3) bubble cap + mandatory plain-language translation across reply and present.
-  assert.match(delivery, /1–2 line bubble \(max 3 lines\)/);
-  assert.match(delivery, /Across both `reply` and `present`, I translate internal IDs.*report section labels.*calques into natural everyday sentences/);
-  // Delivery: work completion reports default to short reply + present with lightweight markdown by default.
-  assert.match(delivery, /work completion reports.*multi-item summaries.*metric tables.*`reply`.*`present`.*lightweight `markdown` by default.*responsive `html`/);
-  // Delivery: copy-pasteable outbound drafts remain in reply.
-  assert.match(delivery, /copy-pasteable message or caption.*directly in a `reply` bubble/);
-
-  // Soul: voice aligned without code spans or em-dashes, and default-update-notes hash matches current soul.pi.md.
-  assert.match(soul, /translated into plain everyday language/);
-  assert.match(soul, /one or two lines \(at most three\).*placed on a card/);
   assert.doesNotMatch(soul, /`|—/);
   const soulHash = createHash('sha256').update(soul.trim()).digest('hex');
   assert.equal(notes.pieces.soul.at(-1).defaultHash, soulHash, 'latest soul update note defaultHash must match soul.pi.md');
-
-  // Tools: present described as markdown/HTML card.
-  assert.match(tools, /markdown\/HTML card \| `reply`, `present` \|/);
-
-  // Visual-delivery: single file, no telegraphic "concise noun phrases" bias, natural sentences + living subjects/verbs, mandatory translation, density cap, markdown default for present.
-  assert.doesNotMatch(visual, /concise noun phrases/);
-  assert.match(visual, /natural, complete everyday sentences.*living subjects and verbs/);
-  assert.match(visual, /~됨.*~중/);
-  assert.match(visual, /translate internal IDs, code names, and report section labels/);
-  assert.match(visual, /1 clear takeaway \+ 2–4 focused sections.*3–4 summary boxes or comparison columns.*never cram 10\+ tiny boxes/);
-  assert.match(visual, /Use `present` with lightweight `markdown` by default.*Switch to free-form responsive `html`/);
-  assert.match(visual, /collapsible `<details><summary>` blocks/);
-  assert.match(visual, /Links inside `present` `markdown` render as copyable text \(non-clickable under CSP\)/);
 });

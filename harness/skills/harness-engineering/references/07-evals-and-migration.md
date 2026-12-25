@@ -79,7 +79,10 @@ Every change is a hypothesis. Measure one finding at a time against the eval, wh
 4. Inspect transcripts for the causal mechanism.
 5. Keep the change only if it improves the intended dimension without unacceptable regressions; add any new failure to the permanent suite.
 
-Use blind comparison for subjective deliverables when feasible.
+### Guard against proxy capture and isolated-inspection drift
+
+- Easy-to-measure proxy metrics can climb while real quality degrades (Goodharting). Whenever the real standard is multi-dimensional or felt (design, audio, motion, writing, interaction, complex synthesis), never let a single proxy score gate adoption on its own.
+- Inspect and grade candidates **side-by-side against real reference exemplars or the baseline on identical unseen hard cases** (blind when feasible). Evaluating a candidate in isolation drifts the judge's internal baseline and lets clear regressions pass.
 
 ## Migration to a new model
 

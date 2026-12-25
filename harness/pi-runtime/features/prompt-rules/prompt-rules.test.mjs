@@ -26,6 +26,7 @@ import { createCompanionAgyProvider, HYDROGEN } from "../../../pi-server/src/com
 
 const featureDir = dirname(fileURLToPath(import.meta.url));
 const sourceRoot = resolve(featureDir, "../..");
+const promptsDir = resolve(sourceRoot, "../prompts");
 const scratch = mkdtempSync(join(tmpdir(), "rubato-prompt-rules-"));
 const staged = await stagePiRuntime({
   sourceRoot,
@@ -293,6 +294,7 @@ test("the role prompt keeps the rules and todo sections composed before it", asy
     sessionManager: sdk.SessionManager.inMemory(project.cwd),
     env: {
       RUBATO_PI_ROLE: "lead",
+      RUBATO_PROMPTS_DIR: promptsDir,
       RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(rubatoPi, "system-prompt.mjs")).href,
       RUBATO_ROLE_CONTRACT_MODULE: pathToFileURL(join(rubatoPi, "role-contract.mjs")).href,
     },
@@ -305,7 +307,8 @@ test("the role prompt keeps the rules and todo sections composed before it", asy
   };
   await fixture.session.prompt("hello");
   assert.deepEqual(fixture.errors, []);
-  assert.match(prompts[0], /# Working agreement/);
+  const basePrompt = readFileSync(join(promptsDir, "base.pi.md"), "utf8").trim();
+  assert.ok(prompts[0].includes(basePrompt));
   assert.match(prompts[0], /<Task_Management>/);
   assert.match(prompts[0], /STATIC_RULE_ONLY/);
 });
@@ -327,6 +330,7 @@ for (const role of ["lead", "companion"]) {
       ...project, sessionManager: manager, noSkills: false,
       env: {
         RUBATO_PI_ROLE: role,
+        RUBATO_PROMPTS_DIR: promptsDir,
         RUBATO_COMPANION_HOME: project.homeDir,
         RUBATO_COMPANION_SKILL_DIRS: JSON.stringify([skills]),
         RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(rubatoPi, "system-prompt.mjs")).href,
@@ -498,6 +502,7 @@ test("a tool activated mid-session is declared after the history, not in the lea
     tools: ["read", "todo", "late_tool"],
     env: {
       RUBATO_PI_ROLE: "lead",
+      RUBATO_PROMPTS_DIR: promptsDir,
       RUBATO_ROLE_PROMPT_MODULE: pathToFileURL(join(rubatoPi, "system-prompt.mjs")).href,
       RUBATO_ROLE_CONTRACT_MODULE: pathToFileURL(join(rubatoPi, "role-contract.mjs")).href,
     },

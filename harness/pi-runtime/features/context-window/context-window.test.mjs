@@ -532,9 +532,10 @@ async function checkImmediateWindow(t, companion) {
   assert.equal(nextWindow[0].role, "user");
   assert.match(textOf(nextWindow[0]), /^<rubato_context_window_v1>/);
   const restored = textOf(nextWindow[0]);
-  assert.equal(restored.split("소스에서 섞이지 않으면").length, 2);
-  assert.ok(restored.includes(JSON.stringify(original)));
-  assert.match(restored, /atomic context window/);
+  // Lean Turn-1 notice points to now.md and user.md instead of inlining prior raw turns or note bodies.
+  assert.match(restored, /now\.md/);
+  assert.match(restored, /user\.md/);
+  assert.doesNotMatch(restored, /소스에서 섞이지 않으면|atomic context window/);
   assert.doesNotMatch(JSON.stringify(nextWindow), /The conversation history before this point was compacted/);
 
   const entries = result.session.sessionManager.getEntries();
@@ -810,8 +811,9 @@ export default function contextWindowProbe(pi) {
   const windowMessages = contexts[2].messages.filter((message) => message.role !== "system");
   assert.equal(windowMessages.length, 1, JSON.stringify(contexts[2]));
   assert.match(textOf(windowMessages[0]), /^<rubato_context_window_v1>/);
-  assert.doesNotMatch(JSON.stringify(contexts[2]), /rpc original message|Original app input/);
-  assert.match(textOf(windowMessages[0]), /rpc-checkpoint-body/);
+  assert.match(textOf(windowMessages[0]), /now\.md/);
+  assert.match(textOf(windowMessages[0]), /user\.md/);
+  assert.doesNotMatch(JSON.stringify(contexts[2]), /rpc original message|Original app input|rpc-checkpoint-body/);
   assert.doesNotMatch(JSON.stringify(contexts[2].messages.filter(m => m.role === "system")), /rpc-checkpoint-body/);
   assert.ok(channel.frames.some((frame) => frame.type === "compaction_end" && frame.reason === "extension" && frame.aborted === false));
 

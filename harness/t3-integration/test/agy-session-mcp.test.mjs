@@ -38,6 +38,7 @@ import {
   MODEL_GUIDE_REFRESH_BLOCK,
   installModelGuideRuntime,
 } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
+import { QUOTA_SPREAD_END, QUOTA_SPREAD_START } from '../../pi-runtime/features/session-link/agent-allocation.mjs';
 import {
   BROKEN_ENV_TOOL_DESCRIPTION,
   REPORT_BROKEN_ENV_TOOL,
@@ -1052,7 +1053,11 @@ test('AGY in-memory session (empty branch) enforces model-guide injection, pre-r
   await callHook({ toolName: 'read', toolCallId: 'r2', input: { path: '~/.agents/skills/model-guide/SKILL.md' } });
   const injected = resultHook({ toolName: 'read', toolCallId: 'r2', isError: false, content: [{ type: 'text', text: rawSkill }] });
   assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-6 \(high\)/);
-  assert.doesNotMatch(injected.content[0].text, /## Weigh quota headroom/, 'considerQuota defaults to false');
+  const quotaMatch = rawSkill.match(new RegExp(`${QUOTA_SPREAD_START}([\\s\\S]*?)${QUOTA_SPREAD_END}`));
+  assert.ok(quotaMatch, 'model-guide/SKILL.md defines quota spread markers');
+  const quotaBlock = quotaMatch[1].trim();
+  assert.ok(quotaBlock.length > 0);
+  assert.equal(injected.content[0].text.includes(quotaBlock), false, 'considerQuota defaults to false');
   assert.match(injected.content[0].text, /Quota-aware selection is off in Settings › Models/);
   assert.equal(await callHook({ toolName: 'Agent', toolCallId: 'a2', input: {} }), undefined);
 

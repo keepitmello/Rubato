@@ -606,7 +606,7 @@ test('official ACP turn-fork falls back to fresh session/new on fork error, step
 
 
 test('ACP sends the real first meeting in the chosen language, delivers reply, then drops the guide in the same room', async t => {
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { mkdtempSync, readFileSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = await import('node:path');
   const { activateSettlement, settlementRow } = await import('../../companion/presentations.mjs');
@@ -628,7 +628,14 @@ test('ACP sends the real first meeting in the chosen language, delivers reply, t
   f.sessionManager.wake(seed);
   assert.equal((await f.stream(f.messages())).stopReason, 'stop');
   assert.match(f.opened[0].systemPrompt, /"companion-first-week"/);
-  assert.match(f.prompts[0][0].text, /# First meeting[\s\S]*## User language\nko[\s\S]*## Onboarding \(data\)/);
+  const firstMeetingText = readFileSync(path.join(env.RUBATO_PROMPTS_DIR, 'companion', 'wake-first-meeting.pi.md'), 'utf8').trim();
+  const promptText = f.prompts[0][0].text;
+  const meetingIdx = promptText.indexOf(firstMeetingText);
+  const langIdx = promptText.indexOf('## User language\nko');
+  const dataIdx = promptText.indexOf('## Onboarding (data)');
+  assert.ok(meetingIdx >= 0, 'includes wake-first-meeting.pi.md');
+  assert.ok(langIdx > meetingIdx, '## User language follows first meeting');
+  assert.ok(dataIdx > langIdx, '## Onboarding (data) follows user language');
   assert.equal(f.calls[0].name, 'reply');
   assert.equal(settlementRow(env).state.firstGreetingDelivered, true);
   settlementRow(env, { event: 'patch', patch: { graduate: true } });

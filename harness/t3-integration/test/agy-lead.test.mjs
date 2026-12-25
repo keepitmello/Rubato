@@ -497,7 +497,8 @@ test('renderLeadAgent supports custom lead override and appends user AGENTS.md',
   assert.ok(text.includes('# Here'));
   assert.ok(text.includes('# Skills'));
   assert.ok(text.includes('<user_instructions source="~/.rubato/AGENTS.md">\nAlways run tests before replying.\n</user_instructions>'));
-  assert.equal(text.includes('# Working agreement'), false);
+  const baseText = readFileSync(new URL('../../prompts/base.pi.md', import.meta.url), 'utf8').trim();
+  assert.equal(text.includes(baseText), false);
 });
 
 test('installLeadAgent picks up ~/.rubato/AGENTS.md and ~/.rubato/lead-system-prompt.md', async (t) => {

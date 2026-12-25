@@ -33,7 +33,8 @@ test('prompts service reads default lead prompt and empty AGENTS.md initially', 
   assert.equal(state.lead.path, path.join(rubatoHome, 'lead-system-prompt.md'));
   assert.equal(state.lead.isCustom, false);
   assert.equal(state.lead.text, state.lead.defaultText);
-  assert.match(state.lead.defaultText, /# Working agreement/);
+  const builtLead = await readFile(path.join(promptsDir, '.build', 'lead.pi.md'), 'utf8');
+  assert.equal(state.lead.defaultText, builtLead.replace(/^<!--[^\n]*-->\s*/, '').trim());
 });
 
 test('saving and clearing AGENTS.md updates disk and syncs installed agy lead agent', async (t) => {
@@ -71,7 +72,8 @@ test('saving and resetting lead system prompt toggles custom override and syncs 
   assert.equal(reset.lead.text, reset.lead.defaultText);
   const agyReset = await readFile(leadAgentFile, 'utf8');
   assert.doesNotMatch(agyReset, /# Custom Lead/);
-  assert.match(agyReset, /# Working agreement/);
+  const baseText = (await readFile(path.join(promptsDir, 'base.pi.md'), 'utf8')).trim();
+  assert.ok(agyReset.includes(baseText));
 });
 
 test('openAgents creates AGENTS.md when absent and reveals it', async (t) => {

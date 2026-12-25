@@ -19,6 +19,8 @@ import {
   replaceSystemPrompt,
   promptNameForRole,
   returnSkillSection,
+  rolePromptsRoot,
+  rubatoUserHome,
   skillMarkdownBody,
 } from "../../src/system-prompt.mjs";
 
@@ -286,27 +288,31 @@ test("agent start inherits process argv so a print child keeps the contract afte
 });
 
 test("the bundled dispatched skill body is what print sessions receive", () => {
+  const dispatchedPath = fileURLToPath(new URL("../../../skills/dispatched/SKILL.md", import.meta.url));
+  const expected = skillMarkdownBody(readFileSync(dispatchedPath, "utf8"));
   const body = dispatchedSkillSection({
     dirs: [],
-    dispatchedPath: fileURLToPath(new URL("../../../skills/dispatched/SKILL.md", import.meta.url)),
+    dispatchedPath,
   });
-  assert.match(body, /# Dispatched/);
-  assert.match(body, /## Boundaries and your own call/);
+  assert.ok(expected.length > 0);
+  assert.equal(body, expected);
   assert.doesNotMatch(body, /^---/);
   assert.equal(skillMarkdownBody("---\nname: x\n---\n\n# Hello\n"), "# Hello");
 });
 
 test("print sessions receive the bundled return contract and a concrete detail path", () => {
+  const returnPath = fileURLToPath(new URL("../../../skills/return/SKILL.md", import.meta.url));
+  const expected = skillMarkdownBody(readFileSync(returnPath, "utf8"));
   const section = returnSkillSection({
     dirs: [],
-    returnPath: fileURLToPath(new URL("../../../skills/return/SKILL.md", import.meta.url)),
+    returnPath,
     argv: ["--print", "hello"],
     env: {},
     now: () => Date.UTC(2026, 8, 2, 0, 0, 0),
     home: () => "/tmp/fake-home",
   });
-  assert.match(section, /# Return/);
-  assert.match(section, /Actionable return/);
+  assert.ok(expected.length > 0);
+  assert.ok(section.startsWith(expected));
   assert.doesNotMatch(section, /^---/);
   assert.match(section, /This run's detail file: \/tmp\/fake-home\/\.rubato-pi\/agent\/reports\/2026-09-02T00-00-00-000Z-return\.md/);
 });
@@ -343,4 +349,17 @@ test("explicit owner and verifier identity survives a custom prompt and role reb
   assert.match(verifier, /^Role: verifier$/m);
   assert.doesNotMatch(verifier, /^Role: owner$/m);
   assert.equal(replaceSystemPrompt(verifier, "verifier", hooks), verifier);
+});
+
+test("rolePromptsRoot and rubatoUserHome honor env.HOME instead of leaking the process home", () => {
+  assert.equal(rolePromptsRoot({ HOME: "/tmp/isolated-home" }), join("/tmp/isolated-home", ".agents", "rubato"));
+  assert.equal(rubatoUserHome({ HOME: "/tmp/isolated-home" }), join("/tmp/isolated-home", ".rubato"));
+  assert.equal(
+    rolePromptsRoot({ HOME: "/tmp/isolated-home", RUBATO_PROMPTS_DIR: "/tmp/custom-prompts" }),
+    "/tmp/custom-prompts",
+  );
+  assert.equal(
+    rubatoUserHome({ HOME: "/tmp/isolated-home", RUBATO_HOME: "/tmp/custom-rubato" }),
+    "/tmp/custom-rubato",
+  );
 });

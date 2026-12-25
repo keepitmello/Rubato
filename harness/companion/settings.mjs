@@ -49,9 +49,9 @@ export async function currentOrigin({ sessionsDir, sessionId }) {
   return originAt(file);
 }
 
-async function defaultService(env) {
+async function defaultService(env, defaultsDir) {
   const { createCompanionService } = await import(pathToFileURL(serviceFile).href);
-  return createCompanionService({ env });
+  return createCompanionService({ env, ...(defaultsDir ? { defaultsDir } : {}) });
 }
 
 /** Everything Segno can know about its settings now; secrets only as whether they are set. */
@@ -284,7 +284,7 @@ export async function companionSettings({ sessionId, sessionsDir, reviewId, requ
       throw error;
     }
   }
-  const settings = service ?? await defaultService(env);
+  const settings = service ?? await defaultService(env, defaultsDir);
   const from = origin ?? await currentOrigin({ sessionsDir, sessionId });
   const byUser = isUserOrigin(from);
   if (action === 'show') {

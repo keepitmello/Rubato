@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -14,6 +14,9 @@ import { COMPANION_ROLE, defaultPiecePath, PIECES, writePiece } from "../../../c
 const here = dirname(fileURLToPath(import.meta.url));
 const promptHref = pathToFileURL(resolve(here, "../../../rubato-pi/src/system-prompt.mjs")).href;
 const roleHref = pathToFileURL(resolve(here, "../../../rubato-pi/src/role-contract.mjs")).href;
+const promptsDir = resolve(here, "../../../prompts");
+const promptPiece = (name) => readFileSync(join(promptsDir, name), "utf8").trim();
+const basePrompt = promptPiece("base.pi.md");
 
 test("a records-only companion does not inherit its archive's coding-agent role", () => {
   const existing = "<project_context>ARCHIVED_CODING_ROLE</project_context>\nCurrent working directory: /private/archive";
@@ -33,18 +36,18 @@ test("rubato-role-prompt factory name is toggleable", () => {
 });
 
 test("role prompt dump matches senpi replaceSystemPrompt for lead/owner/verifier/agent", async (t) => {
-  const headings = {
-    lead: /# Lead/,
-    owner: /# Teammate/,
-    verifier: /# Teammate/,
-    agent: /# Assigned agent/,
+  const rolePieces = {
+    lead: promptPiece("core-lead.pi.md"),
+    owner: promptPiece("core-teammate.pi.md"),
+    verifier: promptPiece("core-teammate.pi.md"),
+    agent: promptPiece("core-agent.pi.md"),
   };
   for (const role of ["lead", "owner", "verifier", "agent"]) {
-    const env = { RUBATO_PI_ROLE: role, RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
+    const env = { RUBATO_PI_ROLE: role, RUBATO_PROMPTS_DIR: promptsDir, RUBATO_ROLE_PROMPT_MODULE: promptHref, RUBATO_ROLE_CONTRACT_MODULE: roleHref };
     assert.equal(resolveRole({ env }), role);
     const senpi = replaceSystemPrompt("", role, { env, argv: process.argv });
-    assert.match(senpi, /# Working agreement/);
-    assert.match(senpi, headings[role]);
+    assert.ok(senpi.includes(basePrompt));
+    assert.ok(senpi.includes(rolePieces[role]));
     const handlers = {};
     const pi = { on(name, fn) { handlers[name] = fn; } };
     await createRolePromptExtensionFactories({ env })[0].factory(pi);
@@ -53,11 +56,11 @@ test("role prompt dump matches senpi replaceSystemPrompt for lead/owner/verifier
       { model: { id: "grok-4.7", provider: "xai", name: "Grok 4.7" } },
     );
     const dump = result.systemPrompt;
-    assert.match(dump, /# Working agreement/);
-    assert.match(dump, headings[role]);
+    assert.ok(dump.includes(basePrompt));
+    assert.ok(dump.includes(rolePieces[role]));
     assert.match(dump, /The following skills provide specialized instructions|available_skills/);
     assert.equal(dump, promptForAgentStart({ systemPrompt: "" }, { model: { id: "grok-4.7", provider: "xai", name: "Grok 4.7" } }, role, { env, argv: process.argv }));
-    assert.match(senpi, headings[role]);
+    assert.ok(senpi.includes(rolePieces[role]));
   }
 });
 
@@ -268,7 +271,7 @@ test("contributions made before the role prompt survive its rebuild", async () =
     { systemPrompt: `${base}\n<Task_Management>todo</Task_Management>\n\nEARLIER_GUIDANCE`, basePrompt: base },
     { model: { id: "claude-opus-5", provider: "anthropic", name: "Claude Opus 5" } },
   );
-  assert.match(result.systemPrompt, /# Working agreement/);
+  assert.ok(result.systemPrompt.includes(basePrompt));
   assert.match(result.systemPrompt, /<Task_Management>todo<\/Task_Management>/);
   assert.match(result.systemPrompt, /EARLIER_GUIDANCE\n\n---\n\n/);
   assert.equal(result.systemPrompt.match(/Current working directory: \/tmp\/x/g)?.length, 1);
@@ -392,7 +395,7 @@ test("the companion's prompt is its pieces, the person's versions first", async 
     "the resident memory in the last recency slot, then the closing piece after a rule (Roo build.sh)");
   assert.doesNotMatch(first, /segno:(coda|memory)/);
   assert.match(first, /Role: companion/);
-  assert.doesNotMatch(first, /# Working agreement/);
+  assert.equal(first.includes(basePrompt), false);
   assert.equal(await s.compose(), first);
   assert.equal(s.pinned(), 1, "an unchanged composition is not written again");
   assert.throws(() => s.editPersonal("tools", "other tools"), /no personal version/);
@@ -581,7 +584,7 @@ test("resetting a lead override restores the default at the next window", async 
   branchA.push({ type: "compaction", id: "cut" });
   const after = (await handlersA.system_prompt({ systemPrompt: "" }, ctxA)).systemPrompt;
   assert.doesNotMatch(after, /# Custom Lead Prompt/);
-  assert.match(after, /# Working agreement/);
+  assert.ok(after.includes(basePrompt));
 
   const branchB = [];
   const ctxB = {
@@ -596,7 +599,7 @@ test("resetting a lead override restores the default at the next window", async 
   await handlersB.session_start({ reason: "startup" }, ctxB);
   const firstB = (await handlersB.system_prompt({ systemPrompt: "" }, ctxB)).systemPrompt;
   assert.doesNotMatch(firstB, /# Custom Lead Prompt/);
-  assert.match(firstB, /# Working agreement/);
+  assert.ok(firstB.includes(basePrompt));
 });
 
 test('default role coda stays after every extension and remains pinned until compaction', async t => {

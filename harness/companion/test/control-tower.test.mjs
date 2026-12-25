@@ -404,7 +404,7 @@ test('sleep: a long context puts Segno to sleep at any hour, even right after th
   noteCompanionActivity({ now: at(21, 14, 59), env: n.env });
   await n.poke(at(21, 15));
   assert.deepEqual(n.notices, [{ text: sleepText(defaultsDir, n.env), what: 'sleep' }]);
-  assert.match(n.notices[0].text, /# Pre-sleep wrap-up/);
+  assert.equal(n.notices[0].text, readFileSync(path.join(defaultsDir, 'sleep.pi.md'), 'utf8').trim());
   assert.equal(readState(n.env).sleptIn, null, 'slept in the window that has had no boundary yet');
 });
 
@@ -413,11 +413,12 @@ test('sleepText: product companions read sleep.pi.md; private registered homes u
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const custom = path.join(dir, 'sleep.md');
   writeFileSync(custom, 'CUSTOM_ROO_SLEEP');
-  assert.match(sleepText(defaultsDir, {}), /# Pre-sleep wrap-up/);
+  const defaultSleep = readFileSync(path.join(defaultsDir, 'sleep.pi.md'), 'utf8').trim();
+  assert.equal(sleepText(defaultsDir, {}), defaultSleep);
   for (const text of [sleepText(defaultsDir, {}), SLEEP_TEXT]) {
     assert.ok(text.includes(`${SLEEP_CONTEXT_TOKENS.toLocaleString('en-US')} tokens`));
   }
-  assert.match(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'nova', RUBATO_COMPANION_MADE_IN_APP: '1' }), /# Pre-sleep wrap-up/);
+  assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'nova', RUBATO_COMPANION_MADE_IN_APP: '1' }), defaultSleep);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo' }), SLEEP_TEXT);
   assert.equal(sleepText(defaultsDir, { RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify({ sleep: custom }) }), 'CUSTOM_ROO_SLEEP');
 });

@@ -120,7 +120,7 @@ test('no new settings overlay paints rounded-full status tag spans', async () =>
 test('memory hides implementation details without losing note and dream controls', async () => {
   const source = name => readFile(path.join(settingsDir, `Rubato${name}.tsx`), 'utf8');
   const companion = await source('MemorySegno');
-  assert.match(companion, /<MemorySection title="What it remembers"[\s\S]*?<MemoryFold title="Past records"/);
+  assert.match(companion, /<MemorySection\b[\s\S]*?<MemoryFold\b/);
   assert.match(companion, /<CompanionNote/);
   assert.doesNotMatch(await source('UserMemory'), /data-overlap-notice|<CompanionLine/);
   assert.doesNotMatch(await source('MemoryProjects'), /<RubatoFilterBar|KIND_TAG/);

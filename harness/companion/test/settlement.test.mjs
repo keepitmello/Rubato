@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { activateSettlement, recordUserMessage, settlementRow } from '../presentations.mjs';
 import { companionSettings } from '../settings.mjs';
 import { DEFAULT_SETTINGS, readSettings, writeState } from '../companion.mjs';
@@ -17,6 +18,7 @@ function fixture(t) {
   t.after(() => rmSync(HOME, { recursive: true, force: true }));
   return { HOME, RUBATO_COMPANION_HOME: path.join(HOME, 'companion'), RUBATO_COMPANION_ID: 'segno' };
 }
+const defaultsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../prompts/companion');
 const hooks = env => ({ env, skillDirs: [], loadRolePrompt: () => 'Role' });
 const guide = /"companion-first-week"/;
 const patch = (env, value) => settlementRow(env, { event: 'patch', patch: value });
@@ -49,7 +51,7 @@ test('only settlement bookkeeping crosses wake authority, and graduation removes
   let pinned;
   const prompt = () => replaceSystemPrompt('', 'companion', { ...hooks(env), pinSkills: read => pinned ??= read() });
   assert.match(prompt(), guide);
-  const call = (request, kind = 'wake') => companionSettings({ env, sessionId: 'S', origin: { kind }, request });
+  const call = (request, kind = 'wake') => companionSettings({ env, defaultsDir, sessionId: 'S', origin: { kind }, request });
   const change = (settlement, origin) => call({ action: 'settlement', settlement }, origin);
   const initial = (await call({ action: 'show' })).settlement;
   assert.equal(initial.firstChatAt, null);

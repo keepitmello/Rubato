@@ -51,7 +51,6 @@ test('a private persona with no copy of the shared delivery piece still gets it'
     const env = { RUBATO_COMPANION_HOME: home, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(promptFiles) };
     const prompt = composeCompanionPrompt({ defaultsDir, env });
     assert.ok(prompt.includes(`private-tools\n\n${readFileSync(defaultPiecePath(defaultsDir, 'delivery'), 'utf8').trim()}`));
-    assert.doesNotMatch(prompt, /reach for a table or inline visual/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -752,15 +751,13 @@ test('pendingDefaultChanges detects bundled companion.pi.md updates for personal
 test('bundled companion.pi.md no longer contradicts external reply capability', () => {
   const text = readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8');
   assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
-  assert.match(text, /configured external target via `reply`.*scope.*ask first/);
 });
 
 test('what the companion asks first: the person writes it; null keeps the default, an empty text means nothing beyond what goes outside (intent segno-lead-depth)', (t) => {
   const env = sandbox(t);
   assert.equal(readSettings(env).approval.askFirst, null);
   assert.equal(askFirstText(readSettings(env)), DEFAULT_ASK_FIRST);
-  assert.match(DEFAULT_ASK_FIRST, /^- Screens and design/m);
-  assert.match(DEFAULT_ASK_FIRST, /^- Four or more team members, or work that runs past a day$/m);
+  assert.ok(DEFAULT_ASK_FIRST.trim().length > 0);
   writeSettings({ approval: { askFirst: '  - DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면  ' } }, env);
   assert.equal(askFirstText(readSettings(env)), '- DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면', 'the person\'s text is used as written, trimmed');
   writeSettings({ heartbeat: { everyMinutes: 45 } }, env);

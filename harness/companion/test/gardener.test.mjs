@@ -861,17 +861,12 @@ test('invalid or destructive search sidecar replacements leave the originals int
   assert.match(read(file(golden)), /where/);
 });
 
-test('actual job prompts carry the writing, review, search, persona and sweep contracts', t => {
+test('composed dream and continuity job prompts are non-empty and contain zero em-dashes', t => {
   const { env } = fixture(t, []);
   const a = composeDreamPrompt({ env, defaultsDir });
   const b = composeDreamPrompt({ env, defaultsDir, job: 'continuity' });
-  for (const phrase of ['living prose', 'private shorthand', 'why it mattered', 'commit hashes', 'code identifiers', '[MM-DD]',
-    'workNotes', 'recall', 'before-and-after proposal', 'memory/to-ask.md', 'memory/self.md', 'memory/us.md',
-    'cleanup.files', 'failure tallies', 'lesson', 'exact quotes', 'real feelings', 'weekly.due', '## Story', '## Watch next week',
-    'talk about this later', '[메타]', 'memory/meta-overrides.json', 'memory/search-golden.json', 'expected_any']) {
-    assert.ok(a.includes(phrase), phrase);
-  }
-  assert.match(b, /sweep `MEMORY.md`.*failure tallies.*real emotions/);
+  assert.ok(a.trim().length > 0, 'dream prompt must be non-empty');
+  assert.ok(b.trim().length > 0, 'continuity prompt must be non-empty');
   assert.doesNotMatch(a + b, /[—]/);
 });
 

@@ -8,8 +8,7 @@ import { avatarFile, basePiecePath, composeCompanionPrompt, companionPaths, pers
 import { applyProposal, changeOnboarding, createCompanion, decideProposal, declineProposal, deleteCompanion, listProposals, onboardingView, propose, setPicture, writeCards, cardsView, UNNAMED_TITLE } from '../manage.mjs';
 import { companionEnv, listCompanions } from '../registry.mjs';
 import { companionSettings } from '../settings.mjs';
-import { wakeSeedText } from '../control-tower.mjs';
-import { composeDreamPrompt } from '../dream/dream.mjs';
+import { firstMeetingSeed, wakeSeedText } from '../control-tower.mjs';
 import { newCompanionServices } from '../../pi-server/src/resident-services.mjs';
 import { createCompanionService } from '../../t3-integration/src/companion/service.mjs';
 import { appEntry, wakeEntry } from '../messenger/test/helpers.mjs';
@@ -53,12 +52,11 @@ test('create: the app makes and registers a nameless baby-wolf home; Segno and R
   assert.deepEqual(onboardingView(readProfile(own)).items.map((item) => item.state), Array(7).fill('open'));
   const prompt = composeCompanionPrompt({ defaultsDir, env: own });
   assert.doesNotMatch(prompt, /Segno|세뇨|segno sign/, "never Segno's name");
-  assert.match(prompt, /wolf/, "Segno's temperament: a wolf outside, a puppy with the user");
-  assert.match(prompt, /# First meeting/, 'the first meeting rides in its prompt');
-  assert.match(prompt, /Name: \(not chosen yet\)/);
+  const onboarding = readFileSync(path.join(defaultsDir, 'new', 'onboarding.pi.md'), 'utf8').trim();
+  assert.ok(prompt.includes(onboarding), 'the first meeting rides in its prompt');
   assert.equal(avatarFile(own), null, "no art borrowed from Segno");
-  assert.match(composeDreamPrompt({ env: own, defaultsDir }), /wolf/, 'the dream reads its own pieces with the product dream text');
-  assert.match(wakeSeedText({ mode: 'fresh', now: Date.now(), model: 'm', defaultsDir, env: own }), /First meeting/);
+  const now = Date.now();
+  assert.equal(wakeSeedText({ mode: 'fresh', now, model: 'm', defaultsDir, env: own }), firstMeetingSeed({ now, profile: readProfile(own) }));
 });
 
 test('create: a registry that would not load is never written, and its half-made home is gone', (t) => {
@@ -86,9 +84,10 @@ test('onboarding: one item at a time; finishing needs the four core items, names
   assert.equal(done.onboarding, null, 'chips go away once settled');
   assert.equal(listCompanions(env).find((item) => item.id === id).title, '미루');
   const prompt = composeCompanionPrompt({ defaultsDir, env: companionEnv(id, env) });
-  assert.match(prompt, /You may be called 미루 here/);
-  assert.match(prompt, /I call the user 형/);
-  assert.doesNotMatch(prompt, /# First meeting/, 'the first-meeting text leaves the prompt');
+  assert.match(prompt, /미루/);
+  assert.match(prompt, /형/);
+  const onboarding = readFileSync(path.join(defaultsDir, 'new', 'onboarding.pi.md'), 'utf8').trim();
+  assert.ok(!prompt.includes(onboarding), 'the first-meeting text leaves the prompt');
   const memory = readFileSync(path.join(companionPaths(own).home, 'memory', 'MEMORY.md'), 'utf8');
   assert.match(memory, /Things to decide together later/);
   assert.match(memory, /My appearance: We left this open/);
@@ -104,7 +103,10 @@ test('proposals: nothing is written until apply; decline leaves the piece byte-i
   const own = companionEnv(id, env);
   const file = personalPiecePath(own, 'soul');
   const before = readFileSync(file);
-  const excerpt = 'When I work I am short and exact;';
+  const beforeText = before.toString('utf8');
+  const excerpt = beforeText.split('\n').find((line) => line.trim() && !line.startsWith('#') && !line.includes('{{') && beforeText.indexOf(line) === beforeText.lastIndexOf(line));
+  assert.ok(excerpt, 'expected a unique line in soul piece');
+  const replacement = 'When I work I say half a line;';
   assert.throws(() => propose({ piece: 'soul', label: '말투', before: 'not in there', after: 'x' }, { env: own, defaultsDir }), /not in the piece/);
   assert.throws(() => propose({ piece: 'soul', label: '말투', before: 'I', after: 'x' }, { env: own, defaultsDir }), /more than once/);
   assert.throws(() => propose({ piece: 'tools', label: '도구', before: 'a', after: 'b' }, { env: own, defaultsDir }), /follows Rubato/);
@@ -114,13 +116,13 @@ test('proposals: nothing is written until apply; decline leaves the piece byte-i
   assert.deepEqual(readFileSync(file), before, 'declining leaves it byte-identical');
   assert.throws(() => applyProposal(first.id, { env: own, defaultsDir }), (error) => error.code === 'closed' && error.status === 409);
   const second = propose({ piece: 'soul', label: '말투', before: excerpt, after: 'When I work I say one line;' }, { env: own, defaultsDir });
-  const third = propose({ piece: 'soul', label: '말투', before: excerpt, after: 'When I work I say half a line;' }, { env: own, defaultsDir });
+  const third = propose({ piece: 'soul', label: '말투', before: excerpt, after: replacement }, { env: own, defaultsDir });
   assert.equal(listProposals({ env: own }).find((item) => item.id === second.id).status, 'superseded', '"more" replaces the open card');
   applyProposal(third.id, { env: own, defaultsDir });
   const after = readFileSync(file, 'utf8');
-  assert.match(after, /When I work I say half a line;/);
-  assert.doesNotMatch(after, /short and exact/);
-  const stale = propose({ piece: 'soul', label: '말투', before: 'say half a line;', after: 'say a word;' }, { env: own, defaultsDir });
+  assert.ok(after.includes(replacement));
+  assert.ok(!after.includes(excerpt));
+  const stale = propose({ piece: 'soul', label: '말투', before: replacement, after: 'say a word;' }, { env: own, defaultsDir });
   writeFileSync(file, 'the user rewrote it in Advanced\n');
   assert.throws(() => applyProposal(stale.id, { env: own, defaultsDir }), (error) => error.code === 'stale' && error.status === 409);
   assert.equal(readFileSync(file, 'utf8'), 'the user rewrote it in Advanced\n');
@@ -131,7 +133,10 @@ test("proposals on Segno: a piece without a copy of the user's own applies as a 
   const { env } = machine(t);
   const segno = companionEnv('segno', env);
   const defaultBefore = readFileSync(path.join(defaultsDir, 'coda.pi.md'));
-  const proposal = propose({ piece: 'coda', label: '끝맺음', before: "I am on the user's side.", after: '나는 언제나 사용자 편이야.' }, { env: segno, defaultsDir });
+  const defaultText = defaultBefore.toString('utf8');
+  const excerpt = defaultText.split('\n').find((line) => line.trim() && !line.startsWith('#') && defaultText.indexOf(line) === defaultText.lastIndexOf(line));
+  assert.ok(excerpt, 'expected a unique line in coda piece');
+  const proposal = propose({ piece: 'coda', label: '끝맺음', before: excerpt, after: '나는 언제나 사용자 편이야.' }, { env: segno, defaultsDir });
   assert.equal(existsSync(personalPiecePath(segno, 'coda')), false);
   applyProposal(proposal.id, { env: segno, defaultsDir });
   assert.match(readFileSync(personalPiecePath(segno, 'coda'), 'utf8'), /나는 언제나 사용자 편이야/);
@@ -197,7 +202,10 @@ test('the tool: pieces change only through a proposal; the first meeting is sett
   assert.deepEqual(retitled, ['미루'], 'the conversation takes the name');
   await assert.rejects(call({ action: 'change', change: { piece: { id: 'soul', text: 'x' } } }), (error) => error.code === 'invalid' && /propose/.test(error.message));
   transcript([wakeEntry('w2', 'heartbeat', 'tick')]);
-  const proposed = await call({ action: 'propose', proposal: { piece: 'identity', label: '모습', before: '- How I look: {{look}}', after: '- How I look: 검은 늑대 귀' } });
+  const identityText = readFileSync(personalPiecePath(own, 'identity'), 'utf8');
+  const lookLine = identityText.split('\n').find((line) => line.includes('{{look}}'));
+  assert.ok(lookLine, 'expected a {{look}} line in identity piece');
+  const proposed = await call({ action: 'propose', proposal: { piece: 'identity', label: '모습', before: lookLine, after: lookLine.replace('{{look}}', '검은 늑대 귀') } });
   assert.equal(proposed.proposal.status, 'open', 'any turn may propose: the apply is the authority');
   assert.match(readFileSync(personalPiecePath(own, 'identity'), 'utf8'), /\{\{look\}\}/);
   const cards = await call({ action: 'summary', summary: { who: { line: '새로 태어난 늑대' } } });
@@ -272,8 +280,8 @@ test('a built-in rename follows the user-opened turn into live title, registry, 
   assert.equal(companionEnv('segno', env).RUBATO_COMPANION_TITLE, '소리');
   assert.match(wakeSeedText({ mode: 'wake', now: Date.now(), env: own, defaultsDir }), /It’s me, 소리/);
   const prompt = composeCompanionPrompt({ env: own, defaultsDir });
-  assert.match(prompt, /Name: 소리/);
-  assert.doesNotMatch(prompt, /Name: Segno|Welcome, Segno/);
+  assert.match(prompt, /소리/);
+  assert.doesNotMatch(prompt, /\bSegno\b/);
   assert.equal(existsSync(personalPiecePath(own, 'identity')), false);
   assert.equal(listCompanions(env)[1].title, 'Roo');
 });

@@ -6,6 +6,8 @@ import test from "node:test";
 
 import {
   DEFAULTS_VERSION,
+  QUOTA_SPREAD_END,
+  QUOTA_SPREAD_START,
   SEAT_IDS,
   anySeatUsesQuotaSpread,
   defaultAllocation,
@@ -533,6 +535,10 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   const renderedSpread = injectModelGuideAllocation(rawSkill, withSpread, {
     quotaLine: "Claude 45% | Neon 88% | Recommend: Neon > Claude",
   });
+  const quotaMatch = rawSkill.match(new RegExp(`${QUOTA_SPREAD_START}([\\s\\S]*?)${QUOTA_SPREAD_END}`));
+  assert.ok(quotaMatch, "model-guide/SKILL.md defines quota spread markers");
+  const quotaBlock = quotaMatch[1].trim();
+  assert.ok(quotaBlock.length > 0);
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
   assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
   assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-4-neon \(low\)/);
@@ -541,8 +547,7 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   assert.doesNotMatch(renderedSpread, /- Team owner:/);
   assert.doesNotMatch(renderedSpread, /- Subagent main:/);
   assert.match(renderedSpread, /- Recent quota: Claude 45% \| Neon 88% \| Recommend: Neon > Claude/);
-  assert.match(renderedSpread, /## Weigh quota headroom/);
-  assert.match(renderedSpread, /rubato auth usage/);
+  assert.ok(renderedSpread.includes(quotaBlock));
   assert.doesNotMatch(renderedSpread, /RUBATO_LIVE_ALLOCATION|RUBATO_QUOTA_SPREAD/);
 
   const singleModelOnly = normalizeAllocation({
@@ -559,7 +564,7 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
   assert.match(renderedSingle, /- Research: anthropic\/claude-sonnet-5-6 \(high\)/);
   assert.match(renderedSingle, /- Browser & Computer Use: no model set/);
   assert.match(renderedSingle, /- Note: Prefer Opus for architecture\./);
-  assert.doesNotMatch(renderedSingle, /## Weigh quota headroom/);
+  assert.equal(renderedSingle.includes(quotaBlock), false);
 });
 
 test("migration preserves both full legacy model lists when settings are saved", (t) => {
@@ -642,11 +647,15 @@ test("considerQuota: false omits quota prose/line, ignores 0% pools, rotates can
 
   // Rendered model-guide omits Recent quota line and Weigh quota headroom section.
   const rawSkill = readFileSync(new URL("../../../skills/model-guide/SKILL.md", import.meta.url), "utf8");
+  const quotaMatch = rawSkill.match(new RegExp(`${QUOTA_SPREAD_START}([\\s\\S]*?)${QUOTA_SPREAD_END}`));
+  assert.ok(quotaMatch, "model-guide/SKILL.md defines quota spread markers");
+  const quotaBlock = quotaMatch[1].trim();
+  assert.ok(quotaBlock.length > 0);
   const rendered = injectModelGuideAllocation(rawSkill, saved.allocation, {
     quotaLine: "Recommend: Neon (14.2%/d, ok) | Codex 0% | Neon 81%",
   });
   assert.doesNotMatch(rendered, /Recent quota:/);
-  assert.doesNotMatch(rendered, /## Weigh quota headroom/);
+  assert.equal(rendered.includes(quotaBlock), false);
   assert.match(rendered, /Quota-aware selection is off in Settings › Models/);
 
   // Exhausted pools are ignored and candidate chain rotates evenly across Neon and Astra.

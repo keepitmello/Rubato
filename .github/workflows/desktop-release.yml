@@ -109,7 +109,9 @@ jobs:
         run: |
           node --test scripts/stage-release-assets.test.mjs
           node --test harness/t3-integration/test/apply.test.mjs
-          node --test harness/companion/test/media-retain.test.mjs
+          node --test harness/companion/test/media-retain.test.mjs \
+            harness/companion/test/settlement.test.mjs \
+            harness/companion/test/settings.test.mjs
 
       - name: Checkout pinned T3 source, dry-apply Rubato overlay, and resolve platform plan
         id: plan

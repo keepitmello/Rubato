@@ -232,7 +232,11 @@ test("the dream's prompt is who Segno is, its resident memory and the dream, wit
   const prompt = composeDreamPrompt({ env, defaultsDir });
   assert.match(prompt, /나는 세뇨야/);
   assert.match(prompt, /잊으면 안 되는 말들/);
-  assert.match(prompt, /^# Dream$/m);
+  const dreamBody = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dream', 'dream.md'), 'utf8')
+    .trim()
+    .replaceAll('{{searchPrefix}}', env.RUBATO_COMPANION_SEARCH_PATHS ? 'memory/' : '')
+    .replace('{{searchCases}}', SEARCH_CASES);
+  assert.ok(prompt.includes(dreamBody), 'the dream prompt includes dream.md');
   const tools = readFileSync(path.join(defaultsDir, 'tools.pi.md'), 'utf8').trim();
   assert.ok(!prompt.includes(tools), 'the tools piece describes tools the dream does not have');
 });
