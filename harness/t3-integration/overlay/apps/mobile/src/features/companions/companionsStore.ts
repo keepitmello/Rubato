@@ -409,7 +409,7 @@ function syncSharedPoller(triggerImmediate = false) {
 /** The companions of every paired Mac, kept fresh while something shows them. */
 const noWatch = () => () => {};
 
-export function useCompanions(visible = true) {
+export function useCompanions(visible = true, companionId?: string, environmentId?: string | null) {
   const { environments } = useEnvironments();
   const environmentIds = useMemo(() => environments.map((item) => item.environmentId), [environments]);
   const stored = useSyncExternalStore(visible ? subscribe : noWatch, () => view);
@@ -420,9 +420,13 @@ export function useCompanions(visible = true) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
     [stored, names],
   );
-  // A room still opening, and a first conversation whose chips move with each answer, ask more often.
-  const waiting = current.companions.some(
-    (item) => item.onboarding !== null || (item.sessionId !== null && item.threadId === null),
+  // Keep looking for a new room until it is available to open. Once it exists,
+  // only its own visible companion view needs to follow the first-meeting chips.
+  const selected = companionId === undefined ? undefined : current.companions.find(
+    (item) => item.id === companionId && (!environmentId || item.environmentId === environmentId),
+  );
+  const waiting = !current.loaded || selected?.onboarding != null || current.companions.some(
+    (item) => item.threadId === null && (item.sessionId !== null || item.onboarding !== null),
   );
   const key = environmentIds.join(",");
   useEffect(() => {
@@ -441,7 +445,7 @@ export function useCompanions(visible = true) {
 }
 
 export function useCompanion(companionId: string, environmentId?: string | null) {
-  const all = useCompanions(useIsFocused());
+  const all = useCompanions(useIsFocused(), companionId, environmentId);
   const companion =
     all.companions.find((item) => item.id === companionId && (!environmentId || item.environmentId === environmentId)) ?? null;
   return { ...all, companion };

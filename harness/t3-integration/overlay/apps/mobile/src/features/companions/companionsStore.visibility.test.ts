@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { useCompanions } from "./companionsStore";
 
-const { catalog } = vi.hoisted(() => ({ catalog: vi.fn(async () => ({ companions: [] })) }));
+const { catalog } = vi.hoisted(() => ({ catalog: vi.fn(async (_env: string, _route: string, _action: string, _body: Record<string, unknown>): Promise<unknown> => ({ companions: [] })) }));
 vi.mock("react-native", () => ({ AppState: {
   currentState: "active", addEventListener: () => ({ remove() {} }),
 } }));
@@ -37,6 +37,61 @@ it("a covered list stops polling; fast pops reuse fresh data and a later pop ref
     expect(catalog).toHaveBeenCalledTimes(2);
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])("uses the slow roster poll while browsing (unfinished first meeting: %s)", async (unfinished) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.resetModules();
+  const { useCompanions: useRoster, useCompanion: useRoom } = await import("./companionsStore");
+  let missingThread = false;
+  const rooms = [
+    { id: "new", title: unfinished ? null : "New", sessionId: "n", onboarding: unfinished ? { items: [] } : null },
+    { id: "other", title: "Other", sessionId: "o", onboarding: null },
+  ];
+  const fallback = catalog.getMockImplementation();
+  catalog.mockImplementation(async (_env, _route, action, body) => {
+    if (action === "companions") return { companions: rooms };
+    if (action === "thread") return { threadId: missingThread && body.companionId === "new" ? null : body.companionId };
+    return { avatar: null };
+  });
+  let refresh!: () => Promise<void>;
+  function Room({ id }: { id: string }) {
+    useRoom(id, "mac");
+    return null;
+  }
+  function App({ id }: { id: string | null }) {
+    refresh = useRoster().refresh;
+    return id ? createElement(Room, { id }) : null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const show = (id: string | null) => act(async () => root.render(createElement(App, { id })));
+  async function countPolls(ms: number) {
+    catalog.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    return catalog.mock.calls.filter(([, , action]) => action === "companions").length;
+  }
+  try {
+    await show(null);
+    expect(await countPolls(120_000)).toBe(1);
+    await show("other");
+    expect(await countPolls(120_000)).toBe(1);
+    await show("new");
+    expect(await countPolls(10_000)).toBe(unfinished ? 2 : 0);
+    await show(null);
+    missingThread = true;
+    await act(async () => { await refresh(); });
+    expect(await countPolls(10_000)).toBe(2);
+    missingThread = false;
+    await act(async () => { await refresh(); });
+    expect(await countPolls(10_000)).toBe(0);
+  } finally {
+    act(() => root.unmount());
+    if (fallback) catalog.mockImplementation(fallback);
+    catalog.mockClear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
