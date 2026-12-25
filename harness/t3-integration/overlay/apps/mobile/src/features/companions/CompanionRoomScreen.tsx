@@ -333,7 +333,9 @@ const RoomRow = memo(function RoomRow(props: {
         <RowTime at={item.at} />
       </Animated.View>
     );
-  const bubble = <Bubble {...props} item={item} />;
+  // The row also owns changing span, edit and proposal controls. They don't change the bubble.
+  const bubble = <Bubble item={item} environmentId={props.environmentId} body={props.body}
+    colors={props.colors} media={props.media} fresh={props.fresh} />;
   const dimmed = props.dropped ? <View style={{ opacity: 0.35 }}>{bubble}</View> : bubble;
   const mine = item.side === "me";
   return (
@@ -373,7 +375,7 @@ function RowTime(props: { readonly at: number }) {
   );
 }
 
-function Bubble(props: {
+const Bubble = memo(function Bubble(props: {
   readonly item: Extract<RoomItem, { kind: "bubble" }>;
   readonly environmentId: string;
   readonly body: BodyText;
@@ -460,7 +462,7 @@ function Bubble(props: {
       </View>
     </Animated.View>
   );
-}
+});
 
 /** Why the last send did not go out (an edit that could not rewind, a send the Mac refused). */
 function RoomComposerError(props: { readonly threadKey: string }) {
@@ -932,9 +934,11 @@ function RoomBody(props: {
   const typed = useMemo(() => typedSoFar(allItems, clock), [allItems, clock]);
   const items = typed.shown;
   const findColors = useRoomFindColors();
-  const hits = useMemo(() => ({ query: timeline.query, colors: findColors,
-    ids: matchingBubbles(items, timeline.hitIds, timeline.query), active: timeline.selection }),
-    [items, findColors, timeline.query, timeline.hitIds, timeline.selection]);
+  // A streaming reply changes items, not the highlight state of a room with no search.
+  const noHits = useMemo(() => ({ query: "", colors: findColors, ids: EMPTY_ID_SET, active: null }), [findColors]);
+  const hits = useMemo(() => timeline.query ? { query: timeline.query, colors: findColors,
+    ids: matchingBubbles(items, timeline.hitIds, timeline.query), active: timeline.selection } : noHits,
+    [items, findColors, timeline.query, timeline.hitIds, timeline.selection, noHits]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer: the clock moves when the next typed bubble is due
   useEffect(() => {
     if (!visible || typed.next === null) return;

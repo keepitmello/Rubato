@@ -1,6 +1,6 @@
 // Message entrances, live work and gestures in the companion conversation.
 import * as Haptics from "expo-haptics";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import Animated, {
   Easing,
@@ -148,7 +148,11 @@ function WorkMark(props: { readonly tool: RoomTool; readonly size: number; reado
 /** A bubble the person sent that the Mac has not taken yet stands dimmed, and clears when it is taken. */
 export function usePendingFade(pending: boolean) {
   const shown = useSharedValue(pending ? 0.6 : 1);
+  const previous = useRef(pending);
   useEffect(() => {
+    // History and recycled rows already start at their target opacity.
+    if (pending === previous.current) return;
+    previous.current = pending;
     shown.set(withTiming(pending ? 0.6 : 1, { duration: 320, easing: Easing.out(Easing.quad) }));
   }, [pending, shown]);
   return useAnimatedStyle(() => ({ opacity: shown.get() }));
