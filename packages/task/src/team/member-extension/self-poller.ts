@@ -40,6 +40,13 @@ export function queuedBatchSettled(messages: readonly Pick<Message, "timestamp">
   return now - Math.max(...stamps) >= QUEUE_QUIET_MS || now - Math.min(...stamps) >= QUEUE_MAX_HOLD_MS
 }
 
+// Drain mail already waiting at settlement, but batch later arrivals while idle.
+export function readyQueuedMail(queued: readonly Message[], now: number, settledAt?: number): readonly Message[] {
+  return queuedBatchSettled(queued, now)
+    ? queued
+    : queued.filter((message) => settledAt !== undefined && message.timestamp <= settledAt)
+}
+
 export type MemberSelfPollerDeps = {
   readonly teamRunId: string
   readonly memberName: string
@@ -126,12 +133,7 @@ export function createMemberSelfPoller(deps: MemberSelfPollerDeps): MemberSelfPo
           await processMessage(deps, message, state)
         }
         if (queued.length > 0 && !(deps.isBusy?.() ?? false)) {
-          // Mail already waiting when a turn ended can go straight through. Mail that
-          // arrived after settlement still gets the idle quiet window.
-          const settledAt = filter.settledAt
-          const ready = queuedBatchSettled(queued, deps.now?.() ?? Date.now())
-            ? queued
-            : queued.filter((message) => settledAt !== undefined && message.timestamp <= settledAt)
+          const ready = readyQueuedMail(queued, deps.now?.() ?? Date.now(), filter.settledAt)
           if (ready.length > 0) await processQueuedBatch(deps, ready, state)
         }
       })

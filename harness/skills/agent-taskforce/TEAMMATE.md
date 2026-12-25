@@ -3,8 +3,7 @@
 Read the contract for your assigned role before dependent work:
 
 - Owner: `teammate/workstream-owner.md`
-- Verifier: `teammate/independent-verifier.md`
-- 클롱이: `teammate/klong.md`, on top of the verifier contract
+- Optional verifier: `teammate/independent-verifier.md`
 
 Read `runtimes/` for the actual tools.
 

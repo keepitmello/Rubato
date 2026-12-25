@@ -1,9 +1,9 @@
-// A reminder that rides on the result of any tool call that writes one of the companion's own prompt
-// pieces: the file tools (write, edit, apply_patch), a shell that changed one (python, sed, a
-// redirect: seen by comparing the files before and after, so no command is parsed), and a
-// `companion_settings` proposal for a piece. It never blocks. The companion reads it where it already
-// looks, in the result of the call it just made, so it works when the companion has forgotten the
-// skill exists.
+// A non-blocking harness notice emitted when a companion writes one of its own prompt pieces or a
+// lead-role prompt without having opened the matching skill in this run:
+// - Own prompt pieces (prompt/<piece>.md, memory/MEMORY.md, companion_settings proposals) -> `prompting-principles`
+// - Lead-role prompts (prompt/lead-roles/*.md) -> `harness-engineering` (never `prompting-principles`, which excludes leads)
+// Delivered as a separate hidden steer message (`triggerTurn: false`, `deliverAs: "steer"`), never
+// concatenated into `tool_result.content` (preserving tool-output trust boundaries).
 //
 // Only a companion session loads this (bootstrap.mjs adds companion-home for RUBATO_PI_ROLE=companion),
 // so a lead or any other conversation never sees it. A run that already opened the skill is not
@@ -17,8 +17,12 @@ import { segnoPaths } from "./home.mjs";
 import { PIECES } from "./pieces.mjs";
 
 export const PIECE_SKILL = "prompting-principles";
+export const LEAD_ROLE_SKILL = "harness-engineering";
+export const PIECE_REMINDER_TYPE = "rubato-companion.prompt-piece-reminder";
 export const PIECE_REMINDER = `I am editing my own prompt. Open the ${PIECE_SKILL} skill first. ` +
   "Rewrite the section in my own words, the way I want to be, rather than adding a patch or pasting the user's words verbatim.";
+export const LEAD_ROLE_REMINDER = `I am editing a lead role prompt. Open the ${LEAD_ROLE_SKILL} skill first. ` +
+  "Keep one canonical rule per topic and preserve lead scope instead of piling patches on.";
 
 const PIECE_NAMES = Object.freeze(PIECES.filter((piece) => piece.editable && piece.id !== "memory").map((piece) => piece.id));
 const WRITING_TOOLS = Object.freeze({ write: "path", edit: "path" });
@@ -36,9 +40,11 @@ export function pieceFiles(env = process.env) {
   return { files, roles };
 }
 
-function isPiece(file, { files, roles }) {
+function classifyFile(file, { files, roles }) {
   const target = path.resolve(file);
-  return files.has(target) || (path.dirname(target) === roles && target.endsWith(".md"));
+  if (files.has(target)) return "piece";
+  if (path.dirname(target) === roles && target.endsWith(".md")) return "lead-role";
+  return null;
 }
 
 /** Every piece file that exists now, with a fingerprint of its text (null for one not there). */
@@ -52,18 +58,42 @@ function fingerprints(pieces) {
   return found;
 }
 
-const changed = (before, after) => [...after].some(([file, hash]) => before.get(file) !== hash);
+function changedKinds(before, after, pieces) {
+  const kinds = new Set();
+  for (const [file, hash] of after) {
+    if (before.get(file) !== hash) {
+      const kind = classifyFile(file, pieces);
+      if (kind) kinds.add(kind);
+    }
+  }
+  return kinds;
+}
 
 /** Whether this call writes a piece by what it says it does (not for a shell: that one is judged by the files). */
-function namesPiece(event, cwd, pieces) {
-  const resolve = (target) => typeof target === "string" && target.trim() && isPiece(path.resolve(cwd, target.trim().replace(/^@/, "")), pieces);
+function namedKinds(event, cwd, pieces) {
+  const kinds = new Set();
+  const record = (target) => {
+    if (typeof target !== "string" || !target.trim()) return;
+    const kind = classifyFile(path.resolve(cwd, target.trim().replace(/^@/, "")), pieces);
+    if (kind) kinds.add(kind);
+  };
   const field = WRITING_TOOLS[event?.toolName];
-  if (field) return resolve(event.input?.[field]);
-  if (event?.toolName === "apply_patch" && typeof event.input?.input === "string")
-    return [...event.input.input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].some((match) => resolve(match[1]));
-  if (event?.toolName === "companion_settings")
-    return event.input?.action === "propose" && (typeof event.input?.proposal?.piece === "string" || Array.isArray(event.input?.proposal?.items));
-  return false;
+  if (field) {
+    record(event.input?.[field]);
+    return kinds;
+  }
+  if (event?.toolName === "apply_patch" && typeof event.input?.input === "string") {
+    for (const match of event.input.input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) {
+      record(match[1]);
+    }
+    return kinds;
+  }
+  if (event?.toolName === "companion_settings") {
+    if (event.input?.action === "propose" && (typeof event.input?.proposal?.piece === "string" || Array.isArray(event.input?.proposal?.items))) {
+      kinds.add("piece");
+    }
+  }
+  return kinds;
 }
 
 export function opensSkill(event, name = PIECE_SKILL) {
@@ -71,10 +101,20 @@ export function opensSkill(event, name = PIECE_SKILL) {
 }
 
 export function installPromptPieceReminder(pi, { env = process.env } = {}) {
-  let skillOpened = false;
+  const openedSkills = new Set();
   const shellsBefore = new Map();
   const pieces = () => pieceFiles(env);
-  pi.on("agent_start", () => { skillOpened = false; shellsBefore.clear(); });
+  const hasSkill = (ctx, skill) => openedSkills.has(skill) || Boolean(activeSkillReads(ctx)?.hasNativeSkill?.(skill));
+  const sendNotice = (skill, content) => {
+    if (typeof pi.sendMessage !== "function") return;
+    pi.sendMessage({
+      customType: PIECE_REMINDER_TYPE,
+      content,
+      display: false,
+      details: { skill },
+    }, { triggerTurn: false, deliverAs: "steer" });
+  };
+  pi.on("agent_start", () => { openedSkills.clear(); shellsBefore.clear(); });
   pi.on("tool_call", (event, ctx) => {
     if (event?.toolName === "bash") shellsBefore.set(event.toolCallId, fingerprints(pieces()));
     return undefined;
@@ -82,11 +122,20 @@ export function installPromptPieceReminder(pi, { env = process.env } = {}) {
   pi.on("tool_result", (event, ctx) => {
     const before = shellsBefore.get(event?.toolCallId);
     shellsBefore.delete(event?.toolCallId);
-    if (!event?.isError && opensSkill(event)) skillOpened = true;
-    if (skillOpened || activeSkillReads(ctx)?.hasNativeSkill?.(PIECE_SKILL)) return undefined;
+    if (!event?.isError) {
+      if (opensSkill(event, PIECE_SKILL)) openedSkills.add(PIECE_SKILL);
+      if (opensSkill(event, LEAD_ROLE_SKILL)) openedSkills.add(LEAD_ROLE_SKILL);
+    }
     const set = pieces();
-    const writes = before ? changed(before, fingerprints(set)) : namesPiece(event, ctx?.cwd || segnoPaths(env).home, set);
-    if (!writes) return undefined;
-    return { content: [...(event.content ?? []), { type: "text", text: `\n\n${PIECE_REMINDER}` }] };
+    const kinds = before
+      ? changedKinds(before, fingerprints(set), set)
+      : namedKinds(event, ctx?.cwd || segnoPaths(env).home, set);
+    if (kinds.has("piece") && !hasSkill(ctx, PIECE_SKILL)) {
+      sendNotice(PIECE_SKILL, PIECE_REMINDER);
+    }
+    if (kinds.has("lead-role") && !hasSkill(ctx, LEAD_ROLE_SKILL)) {
+      sendNotice(LEAD_ROLE_SKILL, LEAD_ROLE_REMINDER);
+    }
+    return undefined;
   });
 }

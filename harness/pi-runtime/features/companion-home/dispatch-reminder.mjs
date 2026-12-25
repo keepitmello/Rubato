@@ -38,6 +38,7 @@ const SKILLS = [DISPATCH_SKILL, MODEL_SKILL];
 export const SHORT_SEND = 200;
 export const DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓰고 ` +
   `skill(${MODEL_SKILL})(~/.agents/skills/${MODEL_SKILL}/SKILL.md)로 모델을 고른 뒤 다시 보내.`;
+export const SEND_DISPATCH_BLOCK = `일을 넘기기 전에 skill(${DISPATCH_SKILL})(~/.agents/skills/${DISPATCH_SKILL}/SKILL.md)로 브리프를 쓴 뒤 다시 보내.`;
 export { MODEL_GUIDE_REFRESH_BLOCK };
 /** How long a finished lead still counts as holding work in its folder. */
 export const HOLDER_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -111,7 +112,7 @@ export function holdersIn(panel, cwd, now = Date.now(), sessions = null) {
 export function holderBlock(rows) {
   return `이 폴더엔 내가 맡긴 리드가 이미 있어:\n${rows.join("\n")}\n` +
     "같은 목표(검수에서 나온 수정, 다음 단계, 오픈 뒤 고칠 것)면 새로 띄우지 말고 session_send로 그 리드에 보내. " +
-    "다른 목표거나, 리드 결과를 따로 검수하거나, 돌던 일과 무관한 긴급 건이면 fresh: true로 띄우거나 그대로 다시 띄워.";
+    "다른 목표거나, 리드 결과를 따로 검수하거나, 기존 리드가 누적 패치 틀에 묶여 백지 재설계가 필요하거나, 돌던 일과 무관한 긴급 건이면 fresh: true로 띄우거나 그대로 다시 띄워.";
 }
 
 /** Whether this call hands over work: a new lead, or a message long enough to be a brief. */
@@ -189,13 +190,16 @@ export function installDispatchReminder(pi, { env = process.env, sessionLink, re
     if (sendsBrief(event)) {
       const live = activeSkillReads(ctx);
       const dispatched = live ? live.dispatching : read.has(DISPATCH_SKILL);
-      const stamp = live ? live.modelGuideStamp : modelGuideStamp;
-      if (!dispatched || stamp === null) return { block: true, reason: DISPATCH_BLOCK };
-      const currentStamp = allocationConfigStamp({ env });
-      if (stamp !== currentStamp) {
-        return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
+      if (event?.toolName === "session_create") {
+        const stamp = live ? live.modelGuideStamp : modelGuideStamp;
+        if (!dispatched || stamp === null) return { block: true, reason: DISPATCH_BLOCK };
+        const currentStamp = allocationConfigStamp({ env });
+        if (stamp !== currentStamp) {
+          return { block: true, reason: MODEL_GUIDE_REFRESH_BLOCK };
+        }
+        return holderCheck(event, ctx);
       }
-      if (event?.toolName === "session_create") return holderCheck(event, ctx);
+      if (!dispatched) return { block: true, reason: SEND_DISPATCH_BLOCK };
       return undefined;
     }
     for (const skill of SKILLS) if (opensSkillCall(event, skill)) reading.set(event.toolCallId, skill);

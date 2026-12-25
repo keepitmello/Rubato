@@ -6,6 +6,15 @@ import { createFakeTeamService, fakeCreateResult, fakeCreatedMember, fakeDeleteR
 import { type TeamCreateInput, TeamCreateParams, buildTeamCreateParams, createTeamCreateTool, createTeamDeleteTool, runTeamCreate, runTeamDelete } from "./lifecycle"
 
 describe("team_create tool", () => {
+  test("inline members accept only supported allocation tiers", () => {
+    const valid = (tier: string) => Value.Check(TeamCreateParams, {
+      inline_spec: { members: [{ kind: "owner", prompt: "Review", tier }] },
+    })
+    expect(valid("light")).toBe(true)
+    expect(valid("main")).toBe(true)
+    expect(valid("other")).toBe(false)
+  })
+
   test("#given the team_create schema #when inspected #then it exposes no model-supplied lead_session_id override", () => {
     // then: the lead is always the current session; the spoofable override must not exist
     expect(Object.keys(TeamCreateParams.properties)).not.toContain("lead_session_id")

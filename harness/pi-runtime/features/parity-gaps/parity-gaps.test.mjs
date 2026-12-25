@@ -68,6 +68,13 @@ test("token estimate survives an aborted answer that kept a provider-native bloc
   assert.ok(estimate.trailingTokens > 0);
 });
 
+test("team creation defaults to owners and explains when an independent verifier pays", () => {
+  const description = slimToolDescription("team_create", "stock");
+  assert.match(description, /default to owners only/i);
+  assert.match(description, /verifier is optional.*high-consequence.*anchor/i);
+  assert.match(description, /kind owner\|verifier/);
+});
+
 test("SLIM_DESCRIPTIONS avoids unwarranted all-caps pressure boosters and slimToolDescription is idempotent", () => {
   const pressurePattern = /\b(MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/;
   for (const [name, description] of Object.entries(SLIM_DESCRIPTIONS)) {
@@ -75,6 +82,9 @@ test("SLIM_DESCRIPTIONS avoids unwarranted all-caps pressure boosters and slimTo
   }
   assert.equal(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], BROKEN_ENV_TOOL_DESCRIPTION);
   assert.match(SLIM_DESCRIPTIONS[REPORT_BROKEN_ENV_TOOL], /Fix issues within your own scope directly instead of reporting them\./);
+  for (const name of ["AgentSend", "AgentCancel"]) {
+    assert.equal(slimToolDescription(name, "saved session contract"), "saved session contract");
+  }
   const once = slimToolDescription("Agent", "stock");
   const twice = slimToolDescription("Agent", once);
   assert.equal(once, SLIM_DESCRIPTIONS.Agent);

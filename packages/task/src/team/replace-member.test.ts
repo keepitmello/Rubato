@@ -23,6 +23,11 @@ import {
 afterEach(cleanupTeamRuntimeTmp)
 
 async function harness(manager = new FakeTeamManager()) {
+  const getResident = manager.getResidentHandle.bind(manager)
+  manager.getResidentHandle = id => {
+    const handle = getResident(id)
+    return handle && { ...handle, isRunActive: () => manager.get(id)?.status === "running" }
+  }
   const root = tempProjectDir()
   const stateDir = stateDirConfig(root)
   const deps: ReplaceTeamMemberDeps = {
@@ -125,6 +130,47 @@ describe("same-team member recovery", () => {
     expect(h.manager.cancelled.map((row) => row.taskId)).toContain(replaced.member.taskId)
   })
 
+  test("fresh context preserves an idle peer's address, assignment and effort", async () => {
+    const h = await harness()
+    h.manager.setStatus(h.input.expectedTaskId, "completed")
+    const liveHandle = h.manager.getResidentHandle(h.input.expectedTaskId)
+    const getHandle = h.manager.getResidentHandle.bind(h.manager)
+    h.manager.getResidentHandle = id => id === h.input.expectedTaskId ? liveHandle : getHandle(id)
+    h.manager.setGetHook(h.input.expectedTaskId, ({ child_session_id: _id, ...record }) => ({ ...record, resolved_model: {
+      provider: "rubato-mock", model_id: "mock-1", display: "mock-1", source: "explicit", reasoning: "high",
+    } }))
+    const result = await replaceTeamMember({ ...h.input, reason: "Prior scaffold anchors the design" }, h.deps)
+    expect(result.reason).toBe("context_reset")
+    expect(result.member.taskId).not.toBe(h.input.expectedTaskId)
+    expect((await readMemberTaskMap(h.runtimeDir)).verifier).toBe(result.member.taskId)
+    expect(h.manager.started.at(-1)).toMatchObject({ model: h.input.model, reasoning: "high" })
+    expect(h.manager.started.at(-1)!.prompt).toContain("Prior scaffold anchors the design")
+  })
+
+  test.each(["completed", "error"] as const)("%s cannot silently switch routes", async status => {
+    const h = await harness()
+    h.manager.setStatus(h.input.expectedTaskId, status)
+    const input = { ...h.input, reason: "Scaffold lock-in" }
+    await expect(replaceTeamMember({ ...input, model: "rubato-mock/mock-2" }, h.deps)).rejects.toMatchObject({ code: "approval_required" })
+    await expect(replaceTeamMember({ ...input, effort: "high" }, h.deps)).rejects.toMatchObject({ code: "approval_required" })
+    expect((h.deps.destruction as FakeDestruction).calls).toEqual([])
+  })
+
+  test("reset rejects a missing, mismatched or newly active resident", async () => {
+    const h = await harness()
+    h.manager.setStatus(h.input.expectedTaskId, "completed")
+    const input = { ...h.input, reason: "Scaffold lock-in" }
+    const sessionId = h.manager.get(input.expectedTaskId)!.child_session_id
+    for (const handle of [
+      undefined, { sessionId }, { sessionId: "wrong", isRunActive: () => false },
+      { sessionId, isRunActive: () => true }, { sessionId, isRunActive: () => false, isPromptActive: () => true },
+    ]) {
+      h.manager.getResidentHandle = () => handle
+      await expect(replaceTeamMember(input, h.deps)).rejects.toMatchObject({ code: "member_continuable" })
+    }
+    expect((h.deps.destruction as FakeDestruction).calls).toEqual([])
+  })
+
   test.each([
     ["running", "resident"], ["completed", "resident"], ["completed", "rpc_detached"],
     ["completed", "persisted_only"], ["interrupted", "resident"],
@@ -133,7 +179,7 @@ describe("same-team member recovery", () => {
     const h = await harness()
     h.manager.setStatus(h.input.expectedTaskId, status)
     h.manager.setResidency(h.input.expectedTaskId, residency)
-    await expect(replaceTeamMember(h.input, h.deps)).rejects.toMatchObject({ code: "member_continuable" })
+    await expect(replaceTeamMember({ ...h.input, reason: status === "completed" && residency === "resident" ? "  " : "Scaffold lock-in" }, h.deps)).rejects.toMatchObject({ code: "member_continuable" })
     expect(h.manager.started).toHaveLength(2)
     expect((h.deps.destruction as FakeDestruction).calls).toEqual([])
   })

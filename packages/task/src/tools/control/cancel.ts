@@ -18,7 +18,7 @@ export type TaskCancelInput = Static<typeof TaskCancelParams> & { readonly reaso
 const DESCRIPTION = [
   "Cancel a running child agent and release its resources; the cancelled status is preserved so the record and its result file stay readable.",
   "Cancelling a child that is not running is a no-op that reports its unchanged status; a cancelled child with a saved session can still be resumed later with AgentSend.",
-  "Use this to end work you no longer need.",
+  "A forcibly killed child cannot resume.",
 ].join(" ")
 
 export type TaskCancelDeps = {

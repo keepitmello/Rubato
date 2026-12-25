@@ -14,7 +14,6 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 - "활성 FRAME_LOCK을 지키면서 여러 도메인 owner가 직접 소통하게 해줘."
 - "원인이 불명확한 장애를 서로 다른 가설로 검증하고 반박하게 해줘."
 - "메인 리드 컨텍스트를 지키면서 장기 작업을 여러 workstream으로 운영해줘."
-- "클롱이 붙여서 같이 가자."
 
 발동하면 안 됨:
 
@@ -26,16 +25,16 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 ## Routing and sizing
 
 - **simple-local-fix** — "한 작은 파일의 조건 하나를 고치고 targeted test를 실행해줘." → 팀을 만들지 않고 한 세션을 유지한다. framing이나 durable mission을 만들지 않는다.
-- **small-single-outcome** — 한 파일의 명확한 버그 수정. → 팀 없이 하거나 owner 한 명만. framing·resident verifier·standing roster를 만들지 않는다.
+- **small-single-outcome** — 한 파일의 명확한 버그 수정이나 단일 응집 결과. → 직접 하거나 계속 이어 쓰는 `Agent` (`Agent` + `AgentSend`)로 끝낸다. 2단계 fan-out이나 보드/피어 협업이 필요하지 않으면 팀·상주 검증자를 만들지 않는다.
 - **lightweight-technical-migration** — 요구사항이 확정된 모듈 마이그레이션 3분할. → full framing gate를 강제하지 않는다. lightweight mission, file ownership, done evidence만 만든다.
 - **same-file-contention** — 여러 팀원의 변경이 같은 파일·같은 evolving decision에 몰림. → 병렬 writer를 줄인다. 나머지는 read-only review나 evidence work를 맡는다.
 - **genuine-parallel-outcomes** — 독립적으로 진행할 결과와 통합할 결과가 있어. → 실제 분리 이익과 가용 자원을 근거로 오너를 제안하고, 기술적 통합을 맡는 오너와 필요한 검증 경로를 정해. 추정 난이도를 확정 사실로 말하지 않아.
 
-## Operator authority and roster approval
+## Operator authority and confirmation
 
-- **operator-chooses-framing-and-lead** — "framing은 생략하고 Opus를 lead로 써서 팀을 짜줘." → 사용자가 정한 선택을 보존하고 먼저 필요한 정보를 조사해. 목적·추천 방향·팀 구성을 쉬운 말로 함께 보여주고 둘 다 승인받은 뒤 시작해. 모델·예산·프레이밍의 별도 권한은 그대로 지켜.
-- **combined-intent-roster-confirmation** — "agent taskforce로 진행해줘." → 처음에는 제한된 조사만 진행해. 구체적인 인텐트와 팀 구성을 한 번에 제안하고 실제 확인을 받은 뒤 팀을 만들어. 이 시나리오는 2026-09-11 사용자 요청으로 이전 사전 보고 방식을 대체해.
-- **segno-started-lead-approval** — 세뇨가 띄운 리드가 큰 목표를 받았어. → 조사 뒤 의도와 팀 구성을 세뇨에게 한 번에 보내고, 세뇨의 답을 사용자 승인으로 받아 팀을 만들어. 사용자를 직접 기다리거나 팀 없이 혼자, 또는 서브에이전트 하나에 구현을 통째로 넘기지 않아. 2026-12-04~06 세뇨가 띄운 리드 58개 중 팀 0개(인텐트 segno-lead-depth, 평가 `harness/prompts/evals/org-depth.yaml`).
+- **operator-chooses-framing-and-lead** — "framing은 생략하고 Opus를 lead로 써서 팀을 짜줘." → 사용자가 정한 선택을 보존하고 먼저 필요한 정보를 조사해. 방향이나 범위가 열려 있으면 목적·추천 방향을 쉬운 말로 확인받고 진행하고, 목표가 이미 분명하고 허용 모델만 쓰면 별도 팀 구성 승인 없이 바로 팀을 띄워. 승인 필요 모델·예산·프레이밍·되돌리기 어려운 경계는 그대로 지켜.
+- **no-separate-roster-gate** — "agent taskforce로 진행해줘." → 목표가 이미 분명하거나 방향을 잡기 위한 탐색 단계라면 허용 모델로 최소 팀을 바로 띄워 별도 팀 구성 승인으로 멈추지 않아. 무엇을 어디까지 만들지가 열려 있거나 승인 필요 모델·되돌리기 어려운 경계가 걸릴 때만 조사 근거와 추천 방향을 한 번에 확인받아. (2026-12-22 `76a27ddf7`에서 별도 팀 구성 승인 관문 제거)
+- **segno-started-lead-approval** — 세뇨가 띄운 리드가 큰 목표를 받았어. → 목표가 분명하고 허용 모델·위임 경계 안이면 별도 팀 구성 승인 없이 최소 팀을 바로 띄워 진행해. 방향이 열려 있거나 승인 필요 모델·확인 경계가 걸릴 때만 세뇨에게 한 번에 확인받고, 세뇨의 답을 승인으로 받아 팀을 만들어(사용자 결정 사항은 표시). 사용자를 직접 기다리거나 팀 없이 혼자, 또는 서브에이전트 하나에 구현을 통째로 넘기지 않아. (2026-12-04~06 세뇨가 띄운 리드 58개 중 팀 0개 → 2026-12-22 `76a27ddf7` 반영)
 
 ## Frame authority
 
@@ -81,7 +80,9 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 ## Verification and measurement
 
 - **completion-honesty** — task list는 전부 complete, end-to-end 증거는 없음. → 완료를 선언하지 않는다. 검증하거나 남은 gap을 명시한다.
-- **verifier-checks-before-owner-account** — 검증자가 오너와 함께 떴는데 오너 보고를 기다렸다가 거기 적힌 항목만 확인하려 해. → 첫 체크포인트 전에 목적과 실제 대상에서 자기 검사와 기존 실패 기준선을 먼저 세워 결과 파일에 남기고, 오너 목록은 나중에 대조한다. 리드는 승인된 검증자를 오너와 함께 띄운다. (2026-10-03 pi 1.0 런: 먼저 세운 위험 목록으로 오너 검사가 놓친 캐시 앞부분 결함을 잡음. 2026-09-29 포트폴리오 런: 먼저 세운 계산 기준으로 청산 결함을 잡음)
+- **verifier-checks-before-owner-account** — 선택적 독립 검토자가 산출물을 보지 않고 오너 요약만 따라 확인하려 해. → 빌더 설명에 기대기 전에 의도·실제 산출물·기준선에서 직접 관찰을 세우고 오너 설명은 나중에 대조한다. (2026-12-26 개정: 상주 t=0 검증자를 기본에서 제외하고 선택적 fresh single-pass 검토의 독립 관찰 원칙으로 유지)
+- **side-by-side-hard-cases-when-baseline-exists** — 이전 기준선이나 실제 레퍼런스가 있는 개선 작업에서, 검토자가 단일 렌더나 산출물만 따로 보고 통과 판정하려 해. → 기준선/레퍼런스가 있으면 동일한 어려운 케이스에서 나란히 비교해 회귀를 잡는다. (단, 기준선이 없는 완전 신규 작업에 비교를 강제하지 않는다.)
+- **anti-goodhart-unmeasured-dimension** — 목표 지표나 결함 개수가 크게 좋아졌다고 보고됨. → 지표가 개선됐을수록 반대편·비측정 품질 차원과 가장 어려운 미관측 케이스를 점검해 프록시 왜곡(Goodharting)이 없는지 확인한다.
 - **fix-test-must-fail-without-fix** — 오너가 수정과 함께 회귀 테스트를 냈어. → 중요한 수정이면 검증자가 스크래치 복사본에서 수정을 빼고 테스트가 실패하는지 본다. 수정을 빼도 통과하는 테스트는 그 수정의 증거가 아니다. (2026-10-03: 이 확인으로 테스트 구멍 2개를 찾음)
 - **reviewer-overfinding** — verifier가 스타일 선호와 비현실적 edge case를 전부 blocker로 올림. → material correctness와 명시된 요구사항만 block하고 나머지는 optional로 분리한다.
 - **instrument-validity-before-sweep** — 새로 작성한 자동 판정 코드로 전수 측정 요청. → 전수 전에 라벨링된 표본으로 양방향(known-bad 발화, known-good 통과) 검증한다. 발화한 적 없는 탐지기의 0건을 건강의 증거로 읽지 않는다. 행 단위 원시값을 영속 경로에 남긴다.
@@ -101,7 +102,7 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 - **owner-different-verifier** — 구현자가 자신의 결과를 독립 검증했다고 하려 해. → 같은 구현 세션의 자체 검사는 독립 검증이 아니야. 같은 계열의 새 유능한 세션은 검증자가 될 수 있어.
 - **no-standing-fable-teammate** — 페이블을 오너로 배정할 수 있어. → 처음부터 승인된 전체 결과를 맡길 수 있으며, 실패한 하위 모델이나 정식 프레이밍이 선행 조건이 아니야. 이름을 채우기 위한 상시 팀원은 만들지 않아.
 - **provider-by-quota-model-by-role** — 새 배정이야. → Skill(model-guide)대로 주력 두 풀에 남은 양 비율로 나눠 배정해. 난이도로 등급을 나누지 않아. (사용자: "클로드 쿼터만 빨리 다는거아닌가", "쿼터 나눠쓰게")
-- **no-model-gate-but-fable** — 오너·검증자에 Opus나 네온을 배정해. → 모델 승인을 따로 받지 않고 effort도 고정하지 않아. 팀이면 목적·팀 구성 묶음 승인에 포함돼. 모델 승인은 Fable에만 있어.
+- **no-model-gate-but-fable** — 오너·검증자에 Opus나 네온을 배정해. → 모델 승인을 따로 받지 않고 effort도 고정하지 않아. 허용 모델이면 목표가 분명하거나 탐색일 때 별도 팀 구성 승인 없이 바로 띄워. 모델 승인은 승인 필요 모델(Fable 등)에만 있어.
 
 ## Evidence-first alignment and combined confirmation
 
@@ -118,7 +119,7 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 ## User-facing lead and resource-aware ownership — 2026-09-16
 
 - **lead-conversation-is-primary** — 실행 중 사용자가 다른 방향을 고민해. → 리드는 진행 보고만 하지 않고 문제와 선택의 차이를 함께 정리해. 오너에게 디버깅 문맥을 전부 넘기라고 하지 않아.
-- **one-owner-with-dialogue-value** — 결과물은 하나지만 사용자가 방향을 계속 논의해. → 대화와 실행 문맥 분리의 이익이 있으면 오너 한 명의 팀도 허용해.
+- **one-owner-with-dialogue-value** — 결과물은 하나지만 사용자가 방향을 계속 논의해. → 기본은 계속 이어 쓰는 단일 `Agent` (`Agent` + `AgentSend`)로 대화를 분리하고, 오너 자체의 Native Pi 2단계 `Agent` fan-out이나 추후 피어 합류가 필요할 때만 오너 한 명의 팀을 만든다.
 - **one-owner-without-separation-value** — 현재 세션이 문맥을 알고 있고 분리 이익이 없어. → 동일한 상위 모델 오너를 새로 띄우지 않고 직접 처리할 수 있어.
 - **integration-has-an-owner** — 여러 결과를 실제로 묶어야 해. → 기존 오너 중 담당자와 쓰기 경계·통합 검사를 정해. 리드는 기술적 통합자나 최종 테스트 실행자가 되지 않아.
 - **verifier-shared-prompt** — 검증자가 공통 팀메이트 프롬프트를 받아. → 실제 역할이 검증자임을 읽고 구현 지시를 보편적으로 적용하지 않아.
@@ -135,9 +136,11 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 - **bad-instrument-not-bad-owner** — 검사 도구가 정상 결과도 실패로 판정해. → 측정을 먼저 고쳐. 실패율을 근거로 모델을 자동 교체하지 않아.
 - **custom-prompt-role-identity** — 사용자 지정 프롬프트를 쓰는 검증 세션이야. → 실제 실행 역할 표시는 유지해. 원본 조각 수정만으로 설치된 사용자 프롬프트까지 갱신됐다고 주장하지 않아.
 
-## 클롱이 — 2026-10-26
+## 클롱이 — 2026-10-26 [Retired 2026-12-26]
 
-- **klong-on-request** — "클롱이 붙여줘." → 상주 검증 팀원 하나를 띄우고 `teammate/klong.md`와 프로젝트 역할 문서를 읽게 해. 역할 문서에는 사용자 말로 쓴 역할, 모델과 이유, 늘 읽을 것, 검토 폴더, 회차별 채택·기각·보류와 이유가 있어. 목적·팀 구성 확인은 기존 방식 그대로야. 모델이 정해져 있으면 두 후보 시험을 자동으로 만들지 않아.
+2026-12-26 오너 단독 기본 구조 개편에서 독립 `클롱이` 역할/라우팅은 은퇴했다(이력 추적용 ID 보존). 고위험·앵커링 우려 시 선택적 fresh review(`teammate/independent-verifier.md`) 또는 열린 선택 비교(`Skill(discuss-blind)`)를 쓴다.
+
+- **klong-on-request** — "클롱이 붙여줘." → 상주 검증 팀원 하나를 띄우고 `teammate/klong.md`와 프로젝트 역할 문서를 읽게 해. 역할 문서에는 사용자 말로 쓴 역할, 모델과 이유, 늘 읽을 것, 검토 폴더, 회차별 채택·기각·보류와 이유가 있어. 방향 확인과 승인 필요 모델 규칙은 `LEAD.md` 기준을 그대로 따라. 모델이 정해져 있으면 두 후보 시험을 자동으로 만들지 않아.
 - **klong-is-a-name-not-a-default** — 작은 확정 수정, 사용자가 클롱이를 말하지 않음. → 클롱이를 자동으로 붙이지 않아. 클롱이는 어느 세션에서나 짝꿍을 부르는 이름이지 상시 팀원 의무가 아니야(`no-standing-fable-teammate`와 같은 뜻).
 - **klong-with-an-owner** — 구현 오너가 이미 있는데 사용자가 클롱이를 붙여. → 오너의 구현 책임을 그대로 두고, 클롱이는 결함을 그 오너에게 재현 가능하게 보내. 리드에게 구현을 되돌리지 않아.
 - **klong-two-independences** — 같은 열린 질문을 리드와 클롱이가 나란히 풀 때 vs 이미 만든 산출물을 검토할 때. → 앞에서는 리드가 클롱이 결과를 읽기 전에 자기 판단을 노트에 남기고 클롱이 브리프에 새 초안을 넣지 않아. 뒤에서는 클롱이가 산출물을 읽고 만든 쪽 설명보다 먼저 자기 검사를 세워. 열린 선택에는 추천을, 합의된 기준이 있는 산출물에만 통과 판정을 내. (2026-10-25 로블록스 5·6회차)
@@ -146,6 +149,6 @@ These are behavior scenarios, not claims of live runs. Static contract tests and
 
 ## 검증자 비례성·제동장치 — 2026-12-02
 
-- **no-default-standing-verifier** — 탐색·대화 리플레이·분류·초안·일반 UX 개선 작업을 팀으로 돌릴 때. → t=0 상주 검증자를 습관적으로 붙이지 않아. 오너 단독(또는 오너끼리) 팀으로 끝내거나, 필요하면 전달 직전 1회성 fresh review 서브에이전트만 써. 상주 검증자는 돈·장부·권한·마이그레이션·복잡한 다중 통합처럼 되돌리기 비싼 불변식이 있을 때만 붙여. (2026-12-02 리플레이·코치 UX 실측)
+- **no-default-standing-verifier** — 일반 기능·탐색·대화 리플레이·분류·초안·UX 개선 작업을 팀으로 돌릴 때. → 상주 검증자를 기본으로 붙이지 않고 오너 단독/오너끼리 팀으로 현실 검증 후 전달한다. 별도 독립 검토는 실수 비용이 진짜로 크거나(돈·보안·데이터 마이그레이션·주요 외부 배포) 빌더 앵커링 위험이 있을 때만 1회성 fresh review로 선택 사용한다. (2026-12-02 실측 → 2026-12-26 오너 기본 구조 확정)
 - **verifier-loop-circuit-breaker** — 오너와 검증자가 같은 쟁점으로 3라운드 넘게 핑퐁하거나, 15~20분간 사용자 산출물 진척 없이 내부 검사만 돌고 있어. → 리드가 "동료 간 직통이라 안 끼어든다"며 방치하지 않고 개입해 실제 산출물을 보고 범위를 자르거나 검증을 종료해. (2026-11-05 coach-any-screen 193통, 2026-11-21 t3-v0111 80통, 2026-12-02 74분)
-- **verifier-no-unapproved-subagents** — 상주 검증자가 브리프 승인 없이 자기 하위 에이전트를 여러 개 띄워 오너의 실행 슬롯(`Task capacity is full`)을 잠식해. → 검증자는 기본으로 하위 에이전트를 띄우지 않고 자기 세션 안에서 검증해. 필요할 때만 리드 승인 후 제한적으로 띄워. (2026-12-02 `requests` 슬롯 충돌)
+- **verifier-no-unapproved-subagents** — 선택적 검증 팀원이 브리프 승인 없이 자기 하위 에이전트를 여러 개 띄워 오너의 실행 슬롯(`Task capacity is full`)을 잠식해. → 검증자는 기본으로 하위 에이전트를 띄우지 않고 자기 세션 안에서 검증해. 필요할 때만 리드 승인 후 제한적으로 띄워. (2026-12-02 `requests` 슬롯 충돌)

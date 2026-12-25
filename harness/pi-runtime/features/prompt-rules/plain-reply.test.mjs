@@ -73,15 +73,15 @@ test("a hidden rewrite cannot rearm itself, but a fresh user turn can", () => {
   assert.equal(sent.length, 2);
 });
 
-test("only real channel input counts, and its text excludes the transport envelope", () => {
+test("companion sessions never schedule plain-reply rewrites on private monologue", () => {
   const { run, sent } = fixture("companion");
   const channel = { role: "custom", customType: "rubato-session-message", content: "from_user",
     details: { kind: "channel", from: { isUser: true }, text: question } };
   run([{ ...channel, details: { ...channel.details, from: { isUser: false } } }, answer]);
   run([{ ...channel, details: { ...channel.details, text: "코드 보여줘" } }, answer]);
-  assert.equal(sent.length, 0);
   run([channel, answer]);
-  assert.equal(sent.length, 1);
+  run([user, answer]);
+  assert.equal(sent.length, 0, "companion plain text is invisible private monologue and must not trigger rewrite turns");
 });
 
 test("internal workers never schedule rewrites", () => {

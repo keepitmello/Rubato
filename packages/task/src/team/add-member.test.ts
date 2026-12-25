@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 
 import { loadRuntimeState, transitionRuntimeState } from "@rubato/team-core/team-state-store"
 
+import { listTeamTasks } from "./tasks"
 import { addTeamMember, type AddTeamMemberDeps } from "./add-member"
 import { readMemberTaskMap } from "./member-map"
 import { QUEUE_MAX_HOLD_MS, createMemberSelfPoller } from "./member-extension/self-poller"
@@ -90,6 +91,12 @@ describe("adding a member to a running team", () => {
     expect(JSON.parse(launch.memberEnv!.RUBATO_TASK_TEAM_CONFIG!).members).toEqual(["owner", "verifier"])
     expect(launch.prompt).toContain("Peers already working: owner.")
     expect(launch.prompt).toContain("intent-7")
+    expect(h.manager.started[0]?.prompt).toContain("Role: owner\nI own the assigned outcome")
+    expect(launch.prompt).toContain("Role: verifier\nI give an independent")
+    const tasks = await listTeamTasks(h, { owner: "verifier" })
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]).toMatchObject({ id: added.member.boardTaskId, status: "in_progress", subject: h.input.prompt })
+    expect(launch.prompt).toContain(`initial board task is #${tasks[0]!.id}`)
 
     // The owner was spawned when the roster was only itself.
     const owner = endpoint(h, "owner", h.created.memberTaskIds.owner!, ["owner"])
@@ -140,6 +147,7 @@ describe("adding a member to a running team", () => {
       .rejects.toThrow("disk full")
     expect((await loadRuntimeState(h.teamRunId, h.config)).members.map((member) => member.name)).toEqual(["owner"])
     expect(await readMemberTaskMap(h.runtimeDir)).toEqual({ owner: h.created.memberTaskIds.owner })
+    expect((await listTeamTasks(h, { status: "in_progress" })).map(task => task.owner)).toEqual(["owner"])
     expect(h.manager.cancelled).toHaveLength(1)
     expect(h.manager.cancelled[0]?.taskId).not.toBe(h.created.memberTaskIds.owner)
     expect((h.deps.destruction as FakeDestruction).calls.map((call) => call.taskId)).toEqual([h.manager.cancelled[0]!.taskId])

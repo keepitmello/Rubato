@@ -81,12 +81,14 @@ export async function runTeamAddMember(
       ...(effort !== undefined ? { effort } : {}),
       ...(input.task_summary !== undefined ? { taskSummary: input.task_summary } : {}),
     })
+    const board = result.member.boardTaskId === undefined ? "" : ` Board task #${result.member.boardTaskId} is already in_progress and owned by this member.`
     return toolResult(
-      `Added '${result.member.name}' (${result.member.role.kind}) to team ${result.teamRunId} as ${result.member.taskId}. Existing peers can team_send it now; tell the peers it must coordinate with, and record its assignment on the board.`,
+      `Added '${result.member.name}' (${result.member.role.kind}) to team ${result.teamRunId} as ${result.member.taskId}. Existing peers can team_send it now.${board}`,
       {
         kind: "added", team_run_id: result.teamRunId,
         member: {
           name: result.member.name, task_id: result.member.taskId, status: result.member.status,
+          board_task_id: result.member.boardTaskId,
           role: result.member.role.kind, requested_model: result.member.role.model,
           ...(result.member.model !== undefined ? { model: result.member.model } : {}),
           ...(result.member.taskSummary !== undefined ? { task_summary: result.member.taskSummary } : {}),

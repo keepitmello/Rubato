@@ -20,6 +20,7 @@ import {
   parseMemberExtensionEnv,
   type ParsedMemberExtensionEnv,
 } from "../../team/member-extension"
+import { readyQueuedMail } from "../../team/member-extension/self-poller"
 import { readMemberTaskMap } from "../../team/member-map"
 import { buildPeerMessageEnvelope } from "../../team/messaging/message"
 import { resolveTeamRuntimeDirs } from "../../team/storage"
@@ -36,7 +37,7 @@ export type AgyMemberInboxDeliver = (
 ) => Promise<void>
 
 export type AgyMemberInboxPoller = {
-  pollOnce(): Promise<void>
+  pollOnce(settledAt?: number): Promise<void>
   shutdown(): void
 }
 
@@ -59,6 +60,7 @@ export function startAgyMemberInboxPoller(deps: {
   readonly isBusy: () => boolean
   readonly isDisposed: () => boolean
   readonly deliver: AgyMemberInboxDeliver
+  readonly now?: () => number
   readonly pollIntervalMs?: number
 }): AgyMemberInboxPoller {
   const { parsed } = deps
@@ -184,9 +186,10 @@ export function startAgyMemberInboxPoller(deps: {
     }
   }
 
-  const pollOnce = async (): Promise<void> => {
+  const pollOnce = async (settledAt?: number): Promise<void> => {
     if (stopped || deps.isDisposed()) return
-    if (inFlight !== undefined) return inFlight
+    // A timer poll already in flight may have read the inbox while the turn was busy.
+    if (inFlight !== undefined) return settledAt === undefined ? inFlight : inFlight.then(() => pollOnce(settledAt))
     const run = (async () => {
       try {
         await withLease(async () => {
@@ -209,7 +212,8 @@ export function startAgyMemberInboxPoller(deps: {
             await deliverImmediate(message)
           }
           if (queued.length > 0 && !deps.isBusy() && !stopped && !deps.isDisposed()) {
-            await deliverQueuedBatch(queued)
+            const ready = readyQueuedMail(queued, deps.now?.() ?? Date.now(), settledAt)
+            if (ready.length > 0) await deliverQueuedBatch(ready)
           }
         })
       } catch {

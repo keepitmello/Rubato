@@ -5,6 +5,15 @@ import { readResolvedReasoning } from "../state/resolved-reasoning"
 import type { ManagedStartSpec, ManagerStartSpec, ResolvedChildPlan } from "./types"
 import type { ExecutionMode } from "./execution-mode"
 
+export function isTeamMemberTaskRecord(record: TaskRecord): boolean {
+  if (typeof record.name === "string" && record.name.startsWith("team:")) return true
+  if (record.notification.aggregate_woken_epoch !== undefined) return true
+  if (record.spawn_spec !== undefined && isSpawnSpecV1(record.spawn_spec)) {
+    return record.spawn_spec.member_scoped_tool_names !== undefined
+  }
+  return false
+}
+
 export function nowIso(now: () => number): string {
   return new Date(now()).toISOString()
 }

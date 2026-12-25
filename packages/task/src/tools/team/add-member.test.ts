@@ -15,7 +15,7 @@ describe("team_add_member tool", () => {
     const service = createFakeTeamService({
       addMember: async () => ({
         teamRunId: input.team_run_id,
-        member: fakeCreatedMember({ name: "gamma", taskId: "st_new", role: { kind: "verifier", model: input.model } }),
+        member: fakeCreatedMember({ name: "gamma", taskId: "st_new", boardTaskId: "3", role: { kind: "verifier", model: input.model } }),
       }),
     })
     const result = await runTeamAddMember(service, { ...input, effort: "high", task_summary: "Verify B" })
@@ -26,7 +26,8 @@ describe("team_add_member tool", () => {
         prompt: input.prompt, effort: "high", taskSummary: "Verify B",
       }],
     }])
-    expect(result.details).toMatchObject({ kind: "added", member: { name: "gamma", task_id: "st_new", role: "verifier" } })
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining("Board task #3") })
+    expect(result.details).toMatchObject({ kind: "added", member: { board_task_id: "3", name: "gamma", task_id: "st_new", role: "verifier" } })
   })
 
   test("reports a refusal without starting anything else", async () => {

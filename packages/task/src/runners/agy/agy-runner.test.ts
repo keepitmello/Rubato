@@ -11,6 +11,9 @@ import { createTaskManager } from "../../manager"
 import { modelPlanner, settings } from "../../manager/__fixtures__/manager-fakes"
 import { createTaskRecordStore } from "../../store"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
+import { QUEUE_MAX_HOLD_MS, QUEUE_QUIET_MS } from "../../team/member-extension/self-poller"
+import { startAgyMemberInboxPoller } from "./agy-member-inbox"
+import { createTeamTask } from "../../team/tasks"
 import { writeMemberTaskMap } from "../../team/member-map"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
 import { resolveTeamRuntimeDirs } from "../../team/storage"
@@ -42,7 +45,9 @@ function makeFakeAgy(options: {
   compact?: boolean
   resumeCapability?: "resume" | "load" | "none"
   replayOnResume?: boolean
+  peerSend?: boolean
   replies?: readonly string[]
+  stopReason?: string
 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
@@ -282,13 +287,19 @@ rl.on("line", (line) => {
     pendingPromptId = msg.id;
     const scriptedReplies = ${JSON.stringify(options.replies ?? null)};
     if (Array.isArray(scriptedReplies) && scriptedReplies.length > 0) {
+      if (${!!options.peerSend} && promptCount === 1) {
+        for (const update of [
+          { sessionUpdate: "tool_call", toolCallId: "peer", title: "mcp_rubato-tools_team_send", rawInput: { to: "verifier" } },
+          { sessionUpdate: "tool_call_update", toolCallId: "peer", status: "completed" },
+        ]) send({ method: "session/update", params: { sessionId: "sess-1", update } });
+      }
       const reply = scriptedReplies[Math.min(promptCount - 1, scriptedReplies.length - 1)];
       send({
         jsonrpc: "2.0",
         method: "session/update",
         params: { sessionId: "sess-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } },
       });
-      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: ${JSON.stringify(options.stopReason ?? "end_turn")} } });
       return;
     }
     const delayMs = ${options.delayPromptMs ?? 0};
@@ -412,13 +423,24 @@ test("AGY streams tool narration but keeps only the final reply in the outcome",
   } finally { await handle.dispose() }
 })
 
+test("AGY preserves a token-limited reply without bouncing it as a style violation", async () => {
+  const partial = "x".repeat(900)
+  const fake = makeFakeAgy({ replies: [partial], stopReason: "max_tokens" })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd))
+  try {
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: partial, incomplete: "length" })
+    expect(fake.readLogs().filter(entry => entry.method === "session/prompt")).toHaveLength(1)
+  } finally { await handle.dispose() }
+})
+
 test("AGY uses the whole turn when there is no reply after the last tool call", async () => {
   const fake = makeFakeAgy({ textAroundTool: true, noPostToolText: true })
   const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
   const handle = await runner.start(makeSpec(fake.cwd))
   try {
     const fallback = "Checking...Checking again..."
-    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: fallback })
+    expect(await handle.waitForOutcome()).toEqual({ status: "completed", finalResponse: fallback, incomplete: "empty" })
     expect(handle.lastAssistantText()).toBe(fallback)
   } finally { await handle.dispose() }
 })
@@ -472,8 +494,38 @@ for (const legacy of [false, true]) {
   })
 }
 
+test.each([
+  ["x".repeat(1200), false], ["x".repeat(1201), true],
+  [Array(17).fill("x").join("\n"), false], [Array(18).fill("x").join("\n"), true],
+  ["Options:\n- [user decides] " + "x".repeat(1201), false],
+] as const)("AGY return limits and proposal exception %#", async (reply, bounce) => {
+  const fake = makeFakeAgy({ replies: [reply, "compact"] })
+  const handle = await createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath }).start(makeSpec(fake.cwd))
+  try {
+    expect(await handle.waitForOutcome()).toMatchObject({ finalResponse: bounce ? "compact" : reply })
+  } finally { await handle.dispose() }
+})
+
+test.each(["pending", "completed", "peer"] as const)("AGY parking vs final return: %s", async state => {
+  const reply = "x".repeat(1201)
+  const fake = makeFakeAgy({ replies: [reply, "compact"], peerSend: state !== "pending" })
+  const teamRunId = "22222222-2222-4222-8222-222222222222"
+  const taskId = "st_00000022"
+  const stateDir = path.join(fake.cwd, ".rubato", "senpi-task")
+  const config = TeamModeConfigSchema.parse({ base_dir: path.join(stateDir, "teams") })
+  if (state !== "peer") await createTeamTask({ teamRunId, config }, { subject: "Review", description: "A", owner: "owner", status: state })
+  const runner = createAgyManagedRunner({ env: { HOME: fake.home }, findBinary: () => fake.binPath })
+  const handle = await runner.start(makeSpec(fake.cwd, { taskId, memberEnv: {
+    RUBATO_TASK_MEMBER: `${teamRunId}::owner`, RUBATO_TASK_MEMBER_TASK_ID: taskId,
+    RUBATO_TASK_TEAM_CONFIG: JSON.stringify({ ...config, stateDir, members: ["owner", "verifier"] }),
+  } }))
+  try {
+    expect(await handle.waitForOutcome()).toMatchObject({ finalResponse: state === "completed" ? "compact" : reply })
+  } finally { await handle.dispose() }
+})
+
 test("AGY child bounces over-limit 1st return once and returns only attempt 2; over-limit 2nd attempt passes through", async () => {
-  const longDraft = "Detailed line-by-line changelog entry. ".repeat(25).trim()
+  const longDraft = "Detailed line-by-line changelog entry. ".repeat(35).trim()
   const compactCard = "Fixed timeout retries. 12/12 unit tests pass. Details: checks/retries.md"
 
   // Case 1: 1st over-limit -> bounced once -> 2nd compact returned, single agent_end
@@ -1145,6 +1197,58 @@ describe("createAgyManagedRunner", () => {
     await handle.dispose()
   })
 
+  test("AGY batches idle mail, caps the hold, and drains only pre-settlement mail while steering immediately", async () => {
+    const stateDir = mkdtempSync(path.join(tmpdir(), "agy-inbox-"))
+    tempDirs.push(stateDir)
+    const teamRunId = "22222222-2222-4222-8222-222222222222"
+    const taskId = "st_00000022"
+    const base_dir = path.join(stateDir, "teams")
+    const config = { ...TeamModeConfigSchema.parse({ base_dir }), base_dir }
+    const { runtimeDir } = resolveTeamRuntimeDirs({ project_dir: stateDir, task: { state_dir: stateDir } }, teamRunId)
+    mkdirSync(runtimeDir, { recursive: true })
+    await writeMemberTaskMap(runtimeDir, { owner: taskId })
+    let now = Date.now()
+    let busy = true
+    const batches: string[][] = []
+    const poller = startAgyMemberInboxPoller({
+      parsed: { stateDir, config, taskId, teamRunId, sessionDir: stateDir, memberName: "owner", members: ["owner"] },
+      isBusy: () => busy, isDisposed: () => false, now: () => now, pollIntervalMs: 600_000,
+      deliver: async (_content, _delivery, ids) => { batches.push([...ids]) },
+    })
+    const send = async (delivery: "queue" | "steer" = "queue") => {
+      const messageId = crypto.randomUUID()
+      await sendMessage({ version: 1, messageId, from: "lead", to: "owner", kind: "message", body: "update", timestamp: now, delivery },
+        teamRunId, config, { isLead: true, activeMembers: ["owner"] })
+      return messageId
+    }
+    try {
+      await poller.pollOnce()
+      const first = await send()
+      const urgent = await send("steer")
+      await poller.pollOnce()
+      expect(batches).toEqual([[urgent]])
+      busy = false
+      const settledAt = now++
+      const later = await send()
+      await poller.pollOnce(settledAt)
+      expect(batches).toEqual([[urgent], [first]])
+      now += QUEUE_QUIET_MS - 1
+      const latest = await send()
+      await poller.pollOnce()
+      expect(batches).toHaveLength(2)
+      now += QUEUE_QUIET_MS
+      await poller.pollOnce()
+      expect(batches[2]).toEqual([later, latest])
+      const oldest = await send()
+      now += QUEUE_MAX_HOLD_MS
+      const fresh = await send()
+      await poller.pollOnce()
+      expect(batches[3]).toEqual([oldest, fresh])
+    } finally {
+      poller.shutdown()
+    }
+  })
+
   test("delivers peer team inbox messages to an idle AGY team member and wakes a new turn", async () => {
     const fake = makeFakeAgy()
     const teamRunId = "22222222-2222-4222-8222-222222222222"
@@ -1192,7 +1296,7 @@ describe("createAgyManagedRunner", () => {
         to: "owner",
         kind: "message",
         body: "Please inspect S1 crash in service.mjs",
-        timestamp: Date.now(),
+        timestamp: Date.now() - QUEUE_QUIET_MS,
         delivery: "queue",
       },
       teamRunId,

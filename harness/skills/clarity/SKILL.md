@@ -121,8 +121,9 @@ Read `references/edit.md`.
 2. Diagnose the largest problem: missing substance, wrong register, weak development, or
    surface patterning. Fix in that order.
 3. Preserve meaning and useful voice. Restructure only as much as the request permits.
-4. Run one self-review against the finished text. Fix the weakest material issue once, then
-   stop. Repeated convergence passes often flatten the prose.
+4. Review the finished text against the original. Fix any remaining independent defect in
+   meaning, provenance, or structure, and stop polishing before smoothing away the author's
+   voice or flattening distinctive phrasing.
 
 If the draft is hollow, say so in two or three sentences and offer the interview. If the user
 still wants a rewrite, deliver it and state what editing could and could not repair.

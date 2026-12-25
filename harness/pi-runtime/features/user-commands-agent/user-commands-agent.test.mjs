@@ -12,7 +12,8 @@ import { USER_COMMAND_FACTORY_NAMES, createUserCommandsAgentFactories } from "./
 import { applyFeatureToggles, readDisabledFeatures } from "../rubato-components/feature-toggles.mjs";
 import { CANDIDATE_FEATURE_NAMES } from "../rubato-components/candidate-main.mjs";
 import { PI_FEATURE_NAMES } from "../../feature-catalog.mjs";
-import { SESSION_HELD_QUERY_EVENT, WAKE_SOURCE_STATE_EVENT } from "./goal/extension.mjs";
+import { SESSION_HELD_QUERY_EVENT, WAKE_SOURCE_STATE_EVENT, createGoalExtension } from "./goal/extension.mjs";
+import { buildContinuationPrompt } from "./goal/prompt.mjs";
 import { createGoal, goalStoreRef, readGoal } from "./goal/store.mjs";
 import { DEFAULT_TODO_NAG_TEXT } from "./goal/todo-nag.mjs";
 import { parseLoopArgs, intervalToMs } from "./loop/parse.mjs";
@@ -451,4 +452,21 @@ test("a background test holds the goal until its source's bounded hold expires, 
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(captures.length, 1);
   await until(async () => (await readGoal(goalRef(fixture)))?.status === "complete", "a server cannot hold the goal forever");
+});
+
+test("goal update_goal description and continuation prompt explicitly allow immediate blocking when waiting on a companion question via session_send", () => {
+  const tools = new Map();
+  createGoalExtension()({
+    on() {},
+    registerCommand() {},
+    registerTool(tool) { tools.set(tool.name, tool); },
+  });
+  const updateGoalTool = tools.get("update_goal");
+  assert.ok(updateGoalTool, "update_goal tool must be registered");
+  assert.match(updateGoalTool.description, /three consecutive goal turns/);
+  assert.match(updateGoalTool.description, /immediately after sending a blocking question or approval request to a companion via session_send/);
+
+  const prompt = buildContinuationPrompt({ objective: "Ship feature", timeUsedSeconds: 10, tokensUsed: 100 });
+  assert.match(prompt, /three consecutive goal turns/);
+  assert.match(prompt, /Exception for companion-assigned work:.*session_send.*call update_goal with status blocked immediately/);
 });

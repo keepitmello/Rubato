@@ -1,5 +1,7 @@
 # Intent: <the change in the originator's terms>
 
+<!-- Keep this concise: intent.mjs requires # Intent:, ## Problem, ## Proposed outcome, ## Constraints, and ## Open questions (and preserves ## Originating request verbatim on translation). Omit any optional section below that adds no real decision or constraint. -->
+
 ## Originating request
 
 <The user's relevant wording, quoted verbatim in their language, or a retrievable request/review reference. Mark any interpretation.>
@@ -14,11 +16,11 @@
 
 ## Recommended direction and basis
 
-<The lead's recommended direction and practical reason, based on actual discovery. Separate established facts from proposals; link evidence when it matters. No full research log or roster here.>
+<Optional. Lead's recommended direction and practical reason from actual discovery. Omit if already settled.>
 
 ## Affected users and systems
 
-<Only the people and systems relevant to this change.>
+<Optional. Only the people and systems relevant to this change; omit if obvious from Problem.>
 
 ## Constraints
 
@@ -26,11 +28,11 @@
 
 ## Non-goals
 
-<What this change deliberately leaves alone, when that distinction matters.>
+<Optional. What this change deliberately leaves alone, when that distinction matters.>
 
 ## Success evidence
 
-<Observable evidence or links to the authoritative acceptance criteria.>
+<Optional. Observable evidence or links to authoritative acceptance criteria.>
 
 ## Open questions
 
@@ -38,4 +40,4 @@
 
 ## Artifact links
 
-<Existing frame, spec, plan and permanent documentation, each with its role. Omit unused categories.>
+<Optional. Existing frame, spec, plan, and permanent documentation, each with its role.>

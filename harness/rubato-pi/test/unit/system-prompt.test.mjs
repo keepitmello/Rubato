@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  COMPANION_EXCLUDED_SHARED_SKILLS,
   customPromptPath,
   defaultReturnDetailPath,
   dispatchedSkillSection,
@@ -362,4 +363,29 @@ test("rolePromptsRoot and rubatoUserHome honor env.HOME instead of leaking the p
     rubatoUserHome({ HOME: "/tmp/isolated-home", RUBATO_HOME: "/tmp/custom-rubato" }),
     "/tmp/custom-rubato",
   );
+});
+
+test("companion skill catalog exposes cua-computer-use on macOS/Windows only and excludes discuss-blind", () => {
+  assert.equal(COMPANION_EXCLUDED_SHARED_SKILLS.has("cua-computer-use"), false);
+  assert.equal(COMPANION_EXCLUDED_SHARED_SKILLS.has("discuss-blind"), true);
+
+  const shared = mkdtempSync(join(tmpdir(), "rubato-companion-skills-"));
+  for (const name of ["cua-computer-use", "discuss-blind", "dispatching"]) {
+    mkdirSync(join(shared, name), { recursive: true });
+    writeFileSync(join(shared, name, "SKILL.md"), `---\nname: ${name}\ndescription: "Test ${name}."\n---\n`);
+  }
+  const baseHooks = { loadRolePrompt: () => "ROLE", skillDirs: [{ dir: shared, source: "agents" }], env: {} };
+
+  const mac = replaceSystemPrompt("", "companion", { ...baseHooks, platform: "darwin" });
+  const win = replaceSystemPrompt("", "companion", { ...baseHooks, platform: "win32" });
+  const linux = replaceSystemPrompt("", "companion", { ...baseHooks, platform: "linux" });
+  const lead = replaceSystemPrompt("", "lead", { ...baseHooks, platform: "darwin" });
+
+  assert.match(mac, /"cua-computer-use"/);
+  assert.match(win, /"cua-computer-use"/);
+  assert.doesNotMatch(linux, /"cua-computer-use"/);
+  assert.doesNotMatch(mac, /"discuss-blind"/);
+  assert.doesNotMatch(win, /"discuss-blind"/);
+  assert.doesNotMatch(linux, /"discuss-blind"/);
+  assert.match(lead, /"discuss-blind"/);
 });

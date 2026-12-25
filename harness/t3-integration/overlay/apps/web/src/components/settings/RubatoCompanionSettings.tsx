@@ -1387,23 +1387,21 @@ function TelegramDetails({
 }
 
 /**
- * companion.mjs DEFAULT_ASK_FIRST as the page shows it in each language. Until the person writes their
- * own, the engine keeps its English default; a draft equal to the shown default saves as the default.
+ * Example lines shown as a placeholder when `approval.askFirst` is blank (the default in
+ * companion.mjs `DEFAULT_ASK_FIRST`). The field starts empty; users can add their own rules anytime.
  */
-const ASK_FIRST_DEFAULT: Record<"en" | "ko", string> = {
+const ASK_FIRST_PLACEHOLDER: Record<"en" | "ko", string> = {
   en: [
+    "Optional — leave blank to only ask before outbound actions. Examples:",
     "- Screens and design: screens, wording, anything users see",
     "- Hard-to-reverse changes: billing, database schema, or public APIs",
     "- Forks with a large difference in cost or time",
-    "- Conflicts with my standing principles, as it remembers them",
-    "- Four or more team members, or work that runs past a day",
   ].join("\n"),
   ko: [
+    "비워두면 바깥으로 나가는 일만 먼저 묻습니다. 예:",
     "- 화면과 디자인: 화면, 문구, 사용자에게 보이는 내용",
     "- 되돌리기 힘든 변경: 결제, 데이터베이스 구조, 외부에 공개하는 API",
     "- 비용이나 시간이 크게 갈리는 갈림길",
-    "- 기억해 둔 내 원칙과 부딪히는 것",
-    "- 팀원이 4명 이상이거나 하루를 넘길 일",
   ].join("\n"),
 };
 
@@ -1420,13 +1418,13 @@ function AskFirstSection({
   save: (patch: CompanionSettingsPatch) => Promise<boolean>;
 }) {
   const own = settings.approval?.askFirst ?? null;
-  const shownDefault = ASK_FIRST_DEFAULT[language];
-  const current = own ?? shownDefault;
+  const current = own ?? "";
   const [draft, setDraft] = useState(current);
   useEffect(() => setDraft(current), [current]);
   const changed = draft.trim() !== current.trim();
+  const hasCustom = own !== null && own.trim() !== "";
   const store = (text: string | null) =>
-    save({ approval: { askFirst: text === null || text.trim() === shownDefault.trim() ? null : text } });
+    save({ approval: { askFirst: text === null || text.trim() === "" ? null : text } });
   return (
     <Section
       id="rubato-companion-ask-first"
@@ -1448,13 +1446,14 @@ function AskFirstSection({
           <Textarea
             className="min-h-36"
             value={draft}
+            placeholder={ASK_FIRST_PLACEHOLDER[language]}
             aria-label="Ask me first"
             spellCheck={false}
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
           />
           <div className="flex justify-end gap-2">
-            {own !== null ? (
+            {hasCustom ? (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => void store(null)}>
                 <RotateCcwIcon className="size-3.5" />
                 Back to default

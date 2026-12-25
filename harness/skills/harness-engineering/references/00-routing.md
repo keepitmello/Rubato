@@ -39,7 +39,7 @@ Separate harness-level mechanics (tool exposure, deferred-tool search, MCP bridg
 - Tool agent: optimize tool contracts, state transitions, and completion checks.
 - Coding agent: provide repository state, tests, runtime verification, and scope boundaries.
 - Research agent: plan breadth, source quality, evidence tracking, and synthesis.
-- Long-running agent: externalize durable state, use incremental sessions, and verify from fresh context.
+- Long-running agent: prefer one continuous session with compaction and externalized durable state; isolate a fresh context conditionally when host limits or demonstrated scaffold anchoring require it, and verify finished work against written criteria (`05-context-memory-agents.md`).
 - Prompt migration: begin with a reduced current-model baseline and compare against the old prompt.
 - Skill authoring: keep `SKILL.md` as a router and put detailed variants in references.
 

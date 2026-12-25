@@ -1,7 +1,7 @@
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent"
 
-import type { RunnerOutcome } from "../in-process/child-handle"
-import type { ChildExitOutcome } from "../types"
+import { completedTurn, type RunnerOutcome } from "../in-process/child-handle"
+import type { ChildExitOutcome, RpcTerminalAssistantMessage } from "../types"
 import { mapExitOutcomeToError } from "./exit-mapping"
 
 export function promptFailureOutcome(error: unknown): RunnerOutcome {
@@ -13,6 +13,7 @@ export function agentEndOutcome(
   event: Extract<AgentSessionEvent, { readonly type: "agent_end" }>,
   baseline: string | undefined,
   observedText: string | undefined,
+  terminal?: RpcTerminalAssistantMessage,
 ): RunnerOutcome {
   const messages: readonly unknown[] = Array.isArray(event.messages) ? event.messages : []
   let assistant: Record<string, unknown> | undefined
@@ -23,8 +24,8 @@ export function agentEndOutcome(
       break
     }
   }
-  const stopReason = assistant === undefined ? undefined : readString(assistant.stopReason)
-  const errorMessage = assistant === undefined ? undefined : readString(assistant.errorMessage)
+  const stopReason = assistant === undefined ? terminal?.stopReason : readString(assistant.stopReason)
+  const errorMessage = assistant === undefined ? terminal?.errorMessage : readString(assistant.errorMessage)
   const aborted = readBooleanField(event, "aborted")
   if (aborted || stopReason === "error" || stopReason === "aborted") {
     return {
@@ -35,9 +36,10 @@ export function agentEndOutcome(
       },
     }
   }
-  const messageText = assistant === undefined ? undefined : extractAssistantText(assistant)
-  const final = messageText ?? (observedText !== baseline ? observedText : undefined)
-  if (final !== undefined && final.length > 0) return { status: "completed", finalResponse: final }
+  const messageText = assistant === undefined ? terminal?.text : extractAssistantText(assistant)
+  // A textless terminal message supersedes any pre-tool progress text.
+  const final = messageText ?? (stopReason === undefined && observedText !== baseline ? observedText : undefined)
+  if (final !== undefined && final.length > 0) return completedTurn(final, stopReason)
   // An assistant message that stopped normally with no text is a turn the model chose to end without
   // a final message (a teammate parking to wait, a thinking-only close). It is not a failure.
   if (stopReason === "stop") return { status: "completed", finalResponse: "" }

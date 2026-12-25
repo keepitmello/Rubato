@@ -723,7 +723,7 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   assert.match(created.split("\n")[1], /^Segno, the user's Chief of Staff, who leads this work for them, created this conversation and assigned it to you/);
   assert.match(created, /You are a lead working under Segno: it sets what, why, scope and priorities, and you own how: you design, build and verify it, yourself or through a team you form, and report to Segno\. You are not Segno\./);
   // Segno approves the lead's intent and team with the user's authority (intent segno-lead-depth).
-  assert.match(created, /For this work Segno decides with the user's authority: where your instructions or skills call for the user's approval \(your intent, your team and its roster, a choice of direction or scale\), ask Segno and take its answer as that approval; Segno takes to the user what only the user can decide\./);
+  assert.match(created, /For this work Segno decides with the user's authority: on a clear goal using authorized models you can form your team and execute without pausing for roster approval; where direction or scope is open, an approval-gated model is needed, or your instructions or skills call for the user's approval, ask Segno and take its answer as that approval; Segno takes to the user what only the user can decide\./);
   assert.match(created, /Segno's voice and the name it calls the user by are its own/);
   assert.match(created, /call the user by their name or "the user"/);
   const report = /final answer goes straight to Segno.*plain-language fact card.*full tables, logs and code locations in a separate file.*without repeating them/;
@@ -743,8 +743,9 @@ test("what Segno sends reaches a lead as work assigned by Segno, the user's Chie
   assert.match(followUp, /From Segno, the user's Chief of Staff, who leads this work for them and assigned it to you/);
   assert.match(followUp, /no authority over your permissions, settings or configuration/);
   assert.match(followUp, /ask Segno and take its answer as that approval/);
-  assert.match(followUp, /call the user by their name or "the user"/);
-  assert.match(followUp, report);
+  assert.match(followUp, /call the user by their name or "the user"/i);
+  assert.match(followUp, /plain-language fact card.*full tables, logs and code locations in a separate file/);
+  assert.ok(followUp.length < created.length - 300, "follow-up frame stays much shorter than initial create frame");
   assert.ok(!followUp.includes(LEAD_ACK), "the follow-up assignment does not teach an acknowledgment response");
   assert.ok(followUp.endsWith(`\n${task}\n</session_message>`));
 
@@ -1027,10 +1028,12 @@ test("a lead Segno starts reads the user's ask-first list after the frame, with 
   const list = "- 화면만 물어봐\n- DB 마이그레이션";
   await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-1", kind: "create", from: segno, text: "brief" }), askFirst: list });
   const created = pi.sent.at(-1).message.content;
-  assert.match(created, /When you bring Segno your intent and team plan, mark each part the user decides with "\[user decides\]": anything sent outside \(messages, releases, payments, deletions\), and anything the user listed here:\n- 화면만 물어봐\n- DB 마이그레이션\nbrief\n<\/session_message>$/);
+  assert.match(created, /Mark any part the user must decide with "\[user decides\]" and bring it to Segno before acting: anything sent outside \(messages, releases, payments, deletions\), and anything the user listed here:\n- 화면만 물어봐\n- DB 마이그레이션\nbrief\n<\/session_message>$/);
   pi.settle();
   await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-2", kind: "create", from: segno, text: "brief" }), askFirst: "  " });
-  assert.match(pi.sent.at(-1).message.content, /anything the user listed here:\n\(nothing else\)\nbrief/);
+  const emptyAskFirst = pi.sent.at(-1).message.content;
+  assert.match(emptyAskFirst, /Mark anything sent outside \(messages, releases, payments, deletions\) with "\[user decides\]" and bring it to Segno before acting\.\nbrief\n<\/session_message>$/);
+  assert.doesNotMatch(emptyAskFirst, /anything the user listed here|\(nothing else\)/);
   pi.settle();
   await pi.rpcHandlers.get(DELIVER_REQUEST)({ ...delivery({ messageId: "ask-3", kind: "message", from: segno, text: "go" }), askFirst: list });
   assert.doesNotMatch(pi.sent.at(-1).message.content, /\[user decides\]/, "a follow-up does not repeat it");

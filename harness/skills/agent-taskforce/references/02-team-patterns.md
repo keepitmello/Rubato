@@ -11,54 +11,39 @@ an execution shape, not the disappearance of the user-facing lead role.
 
 ## One continuing owner
 
-The lead keeps the user conversation and evolving direction; one owner holds the
-execution state end to end. Use when that separation is useful even without
-parallelism. The owner integrates its own outcome. Add no resident verifier unless
-an independent evidence path warrants the extra context.
+For a cohesive single outcome (even deep multi-turn work), one continuing `Agent`
+(`Agent` + `AgentSend`) usually keeps execution out of the user conversation with
+less ceremony than a team. Use a 1-owner `team_create` specifically when that owner
+needs Native Pi 2-level `Agent` fan-out or you expect to attach peers on a shared
+board later. The owner integrates and verifies its own outcome against reality.
 
-## Owner and verifier
+## Optional fresh independent review
 
-One owner implements and checks locally; a separate verifier challenges artifacts
-and acceptance evidence. Corrections and rechecks stay between them. The lead
-handles consequential intent choices and fulfillment communication, not a third
-technical pass. Same-family verification is possible with a fresh independent
-context; family diversity is optional.
-
-## A continuing companion: 클롱이
-
-Use a continuing reviewer when earlier decisions and rejected alternatives
-make later reviews materially better, or when the user asks for that
-companion. 클롱이 is its name in any project; it is not a default member of
-every session. It can accompany direct work or a continuing owner; keep the
-existing implementation responsibility and the user's delegation.
-
-When the lead and 클롱이 form answers to the same open question, the lead
-records its own position before reading the return and leaves that new answer
-out of the review brief. This preserves differences that would otherwise
-disappear before comparison.
-
-Keep a role doc in the project: the role in the user's words, the model and why,
-what to always read, the review folder, and what each round adopted, declined
-or left open, with reasons. Canonical decisions remain the authority; the
-review record explains how they were reached. Brief 클롱이 to read
-`teammate/klong.md` and that role doc; the verifier role alone does not carry
-the companion part.
-
-Resolve findings with the current builder within the existing authority. Bring
-the user material differences that require their decision, with a
-recommendation and its reason.
-
-`cases/roblox-game.md` shows one run. There the user asked the lead to build
-stage 1 directly and planned owner-led implementation from stage 2 while the
-companion kept reviewing.
+When mistake cost is genuinely high (money, security, data migrations, major
+external releases) or the builder may be anchored on a hard judgment, run a fresh
+single-pass review (`Agent`, or a temporary verifier teammate only when direct peer
+iteration pays for it). Compare side-by-side against a real reference or prior
+baseline on hard cases when one exists, and probe the unmeasured quality dimension
+when a metric improves (`teammate/independent-verifier.md`). Corrections and
+rechecks stay between owner and reviewer within 2–3 rounds; same-family fresh
+context works, and cross-family is preferred when available.
 
 ## Independent outcomes with explicit integration
 
 Two or more owners carry independently useful outcomes and exchange interfaces
 directly. One existing owner normally holds the combined result and integration
 checks. Add a separate integration workstream only if that is itself substantial,
-cleanly bounded work. A verifier can inspect the combined outcome without becoming
-the integration implementer.
+cleanly bounded work. Owners verify integrated behavior directly; attach an optional
+fresh reviewer only when combined-failure risk justifies it.
+
+## Clean-slate exploration when stuck
+
+When iterative patching hits diminishing returns and the inherited implementation
+itself anchors the design, run a lightweight clean-slate exploration (a fresh
+`Agent` or isolated branch/prototype) without inventing a new permanent role. Give
+it only the real goal, ground-truth references or hard cases, verified failure modes,
+and environment facts—withholding the prior implementation code—then compare its
+result directly side-by-side against the current candidate on the same hard cases.
 
 ## Competing hypotheses
 

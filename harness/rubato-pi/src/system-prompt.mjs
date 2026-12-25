@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CODA_PIECES } from "../../prompts/manifest.mjs";
 import { roleAllowsSkill, skillsSection, SKILL_DIRS } from "./skills-section.mjs";
 import { browserSkillSelector } from "../../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs";
+import { computerUseSupportedOnPlatform } from "../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs";
 import { resolveRole } from "./role-contract.mjs";
 import { CODA_OPEN, CODA_CLOSE, codaLast, composeCompanionPrompt, COMPANION_ROLE } from "../../companion/companion.mjs";
 export { isCompanionWindowBoundary } from "./context-notes/protocol.mjs";
@@ -79,13 +80,13 @@ export const COMPANION_EXCLUDED_SHARED_SKILLS = Object.freeze(new Set([
   "codex-peer",
   "codex-reviewer",
   "context-handoff",
+  "discuss-blind",
   "dispatched",
   "find-skills",
   "frontend-ux-router",
   "insane-search",
   "keep-simple",
   "laws",
-  "cua-computer-use",
   "cua-driver",
   "memory-discipline",
   "operate-duo-windows",
@@ -532,7 +533,9 @@ export function replaceSystemPrompt(existing, role, hooks = {}) {
       const personal = JSON.parse(env.RUBATO_COMPANION_SKILL_DIRS || '[]')
         .map(dir => ({ dir, source: 'personal-companion' }));
       const product = usesProductTexts(env) ? COMPANION_PRODUCT_SKILL_DIRS : [];
-      const filter = (skill, source) => COMPANION_OWN_SKILL_SOURCES.has(source) || !COMPANION_EXCLUDED_SHARED_SKILLS.has(skill.name);
+      const allowComputerUse = computerUseSupportedOnPlatform(hooks.platform ?? process.platform);
+      const filter = (skill, source) => COMPANION_OWN_SKILL_SOURCES.has(source)
+        || (!COMPANION_EXCLUDED_SHARED_SKILLS.has(skill.name) && (skill.name !== "cua-computer-use" || allowComputerUse));
       // The ordinary catalog stays pinned for cache stability. Only this entry
       // has a shorter lifetime than the session (including resumed ACP turns).
       const listing = takeListing(() => listSkills([...personal, ...(hooks.skillDirs ?? SKILL_DIRS), ...COMPANION_SKILL_DIRS, ...product], { filter, env }));

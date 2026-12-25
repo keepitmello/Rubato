@@ -4,12 +4,12 @@
 
 ## Make the brief self-contained
 
-Carry the outcome, `intent_ref`, canonical workspace, write ownership, acceptance evidence, affected peers, and scale (use `templates/task-brief.md` or compress for a focused assignment). Link upstream intent/spec rather than copying its text.
+Use `Skill(dispatching)` for the core brief, adding only the team-specific fields that apply—affected peers, integration owner, and `intent_ref` when durable (`templates/task-brief.md` is a short checklist of those deltas, not a form). Link upstream intent/spec rather than copying its text.
 
 - Code coordinates, mechanisms, and causal claims in a brief are provisional until verified against actual files/runtime.
 - State quality concerns as observables, not invented mechanism prohibitions.
 - Scale describes the expected surface size so the owner can return if reality is much larger; do not put artificial call-count or clock quotas inside a brief (the lead monitors elapsed time and stalls directly).
-- Name who integrates combined outputs (an existing owner). Add a verifier only when its tier (1-pass review vs standing) matches the task's risk.
+- Name who integrates combined outputs (an existing owner). Teams default to owners only; add an optional fresh reviewer only when mistake cost is genuinely high or builder anchoring is a real risk.
 
 ## Role compatibility
 
@@ -19,8 +19,8 @@ Owners and verifiers share the neutral teammate system prompt; the runtime-assig
 |---|---|
 | Lead | User conversation, intent/direction, stall intervention, fulfillment |
 | Owner | Bounded outcome end to end, local subagents, technical integration when assigned |
-| Verifier (when assigned) | Proportional independent judgment within bounded rounds |
-| One-off subagent (`Agent`) | Bounded lookup, slice, or 1-pass fresh review; sender retains outcome |
+| Verifier (optional) | Fresh single-pass independent judgment within bounded rounds for high-stakes or anchored work |
+| Subagent (`Agent`) | Cohesive single outcome, parallel slice, lookup, or optional fresh review; sender retains outcome |
 
 ## Keep instructions lean
 

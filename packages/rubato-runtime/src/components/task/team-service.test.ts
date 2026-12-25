@@ -555,4 +555,53 @@ describe("createTeamService cold-cache guard and completed-member shutdown", () 
     expect(requested.shutdownRequests).toHaveLength(1)
     expect(h.handle.followUpCalls).toHaveLength(1)
   })
+
+  test("#given lead team-service board operations #when createTask, claim, in_progress, and same-status metadata patch run #then metadata persists and merges across readback", async () => {
+    const h = await liveMemberServiceHarness()
+    const created = await h.service.createTask(h.teamRunId, {
+      subject: "Verify board metadata",
+      description: "Lead creates a task with intent metadata",
+      status: "pending",
+      metadata: { intent_ref: "intent/high-ceiling/intent.md#rev-1" },
+    })
+    expect(created.metadata).toEqual({ intent_ref: "intent/high-ceiling/intent.md#rev-1" })
+
+    const claimed = await h.service.updateTask({
+      teamRunId: h.teamRunId,
+      taskId: created.id,
+      status: "claimed",
+      owner: "beta",
+      metadata: { claimed_note: "owner accepted" },
+    })
+    expect(claimed.metadata).toEqual({
+      intent_ref: "intent/high-ceiling/intent.md#rev-1",
+      claimed_note: "owner accepted",
+    })
+
+    const inProgress = await h.service.updateTask({
+      teamRunId: h.teamRunId,
+      taskId: created.id,
+      status: "in_progress",
+      owner: "beta",
+      metadata: { stage: "running" },
+    })
+    expect(inProgress.status).toBe("in_progress")
+
+    const patched = await h.service.updateTask({
+      teamRunId: h.teamRunId,
+      taskId: created.id,
+      status: "in_progress",
+      owner: "beta",
+      metadata: { evidence: "checks/board.md" },
+    })
+    expect(patched.metadata).toEqual({
+      intent_ref: "intent/high-ceiling/intent.md#rev-1",
+      claimed_note: "owner accepted",
+      stage: "running",
+      evidence: "checks/board.md",
+    })
+
+    const readBack = await h.service.getTask(h.teamRunId, created.id)
+    expect(readBack.metadata).toEqual(patched.metadata)
+  })
 })

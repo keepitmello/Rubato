@@ -17,7 +17,7 @@ Explicit user choices always win: the user's lead model, named models, allowed p
 
 ## Pick from the pools
 
-- **Choose the pool:** **Light models** (`tier: "light"`) are strong enough for most implementation, investigation, and checks—use them actively; use **Primary models** (`tier: "main"`) for open-ended design, subtle reasoning, or high-stakes judgment, weighing any standing notes above. The browser and desktop pools are separate.
+- **Choose the pool:** Use **Light models** (`tier: "light"`) for well-scoped implementation, straightforward investigation, and routine checks; use **Primary models** (`tier: "main"`) for open-ended design, architectural or inventive work, subtle reasoning, and high-stakes judgment—do not prematurely downgrade open-ended work to Light. Weigh any standing notes above. The browser and desktop pools are separate.
 - **Harness auto-pick:** When any model in the chosen pool fits equally well, omit `model` and pass `tier` (`"main"` or `"light"`) for `Agent`, `session_create`, and team `owner`/`verifier` members. Rubato picks from the pool (by quota headroom when enabled, otherwise rotating) and prefers a cross-family model for team verifiers.
 - **When a pool is exhausted or fails before starting:** Check the allocation rules/notes above for a fallback override and retry explicitly if one is noted; otherwise report both what was requested and what ran, keeping the same acceptance criteria.
 - **Research:** The built-in `browser_agent` uses this pool by default (`tier: "main"`) for multi-site research and synthesis.
@@ -36,7 +36,7 @@ When a pool has 2+ models and no task-specific reason favors one over another, p
 
 - **Fixed task rule:** A fixed model for a kind of work applies in any role.
 - **Avoid rule:** A model excluded from a role is not assigned there unless the user names it.
-- **Approval-gated model:** Needs explicit user approval naming the outcome, model and effort before assignment. An approved intent/roster proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval. Other models need no separate approval.
+- **Approval-gated model:** Needs explicit user approval naming the outcome, model and effort before assignment. An approved direction or model proposal covers its stated scope and retries on that outcome; a new outcome or higher effort needs fresh approval. Other models need no separate approval.
 - **Standing note:** Captures preferences or external-quota tools to weigh. External runners like Gemini Task (`Skill(gemini-task)`) lack Rubato's role contract, session tools and approvals and run slower—use them only when nobody is waiting, the work fits a connected folder, and the allocation notes allow it.
 
 ## Advice and independent verification

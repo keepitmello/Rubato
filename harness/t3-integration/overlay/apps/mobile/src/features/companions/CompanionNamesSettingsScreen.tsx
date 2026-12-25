@@ -47,20 +47,18 @@ import { postRubato } from "./rubatoHttp";
 
 const COMPANION_ROUTE = "/rubato/companion";
 
-const ASK_FIRST_DEFAULT_KO = [
+const ASK_FIRST_PLACEHOLDER_KO = [
+  "비워두면 바깥으로 나가는 일만 먼저 묻습니다. 예:",
   "- 화면과 디자인: 화면, 문구, 사용자에게 보이는 내용",
   "- 되돌리기 힘든 변경: 결제, 데이터베이스 구조, 외부에 공개하는 API",
   "- 비용이나 시간이 크게 갈리는 갈림길",
-  "- 기억해 둔 내 원칙과 부딪히는 것",
-  "- 팀원이 4명 이상이거나 하루를 넘길 일",
 ].join("\n");
 
-const ASK_FIRST_DEFAULT_EN = [
+const ASK_FIRST_PLACEHOLDER_EN = [
+  "Optional — leave blank to only ask before outbound actions. Examples:",
   "- Screens and design: screens, wording, anything users see",
   "- Hard-to-reverse changes: billing, database schema, or public APIs",
   "- Forks with a large difference in cost or time",
-  "- Conflicts with my standing principles, as it remembers them",
-  "- Four or more team members, or work that runs past a day",
 ].join("\n");
 
 const EXTRA_COPY_KO = {
@@ -118,14 +116,14 @@ export function companionSettingsCopyFor(locale: string) {
   const isKo = locale.toLowerCase().startsWith("ko");
   const c = copyFor(locale);
   const extra = isKo ? EXTRA_COPY_KO : EXTRA_COPY_EN;
-  const askFirstDefault = isKo ? ASK_FIRST_DEFAULT_KO : ASK_FIRST_DEFAULT_EN;
+  const askFirstPlaceholder = isKo ? ASK_FIRST_PLACEHOLDER_KO : ASK_FIRST_PLACEHOLDER_EN;
   const effort: Record<CallEffort, { readonly label: string; readonly detail: string }> = {
     conversation: { label: c.callEffortConversation, detail: c.callEffortConversationDetail },
     low: { label: c.callEffortLow, detail: c.callEffortLowDetail },
     medium: { label: c.callEffortMedium, detail: c.callEffortMediumDetail },
     high: { label: c.callEffortHigh, detail: c.callEffortHighDetail },
   };
-  return { isKo, copy: c, extra, askFirstDefault, effort };
+  return { isKo, copy: c, extra, askFirstPlaceholder, effort };
 }
 
 type LocalizedCompanionCopy = ReturnType<typeof companionSettingsCopyFor>;
@@ -417,11 +415,11 @@ function DesktopSyncedCompanionSection(props: {
   readonly localized: LocalizedCompanionCopy;
 }) {
   const { companion, localized } = props;
-  const { copy: c, extra, askFirstDefault } = localized;
+  const { copy: c, extra, askFirstPlaceholder } = localized;
   const [detail, setDetail] = useState<RemoteCompanionDetail | null>(null);
   const [busy, setBusy] = useState(false);
   const [askFirstOpen, setAskFirstOpen] = useState(false);
-  const [askFirstDraft, setAskFirstDraft] = useState(askFirstDefault);
+  const [askFirstDraft, setAskFirstDraft] = useState("");
   const isProduct = companion.id === "segno" || companion.madeInApp === true;
 
   const loadDetail = useCallback(() => {
@@ -449,13 +447,13 @@ function DesktopSyncedCompanionSection(props: {
           reviewSupported: pieces?.reviewSupported === true || isProduct,
           reviewPending: pieces?.reviewRequested != null,
         });
-        setAskFirstDraft(askFirst ?? askFirstDefault);
+        setAskFirstDraft(askFirst ?? "");
       },
       () => {
         // Keep the screen responsive when the Mac is unreachable; core local settings still work.
       },
     );
-  }, [companion.environmentId, companion.id, isProduct, askFirstDefault]);
+  }, [companion.environmentId, companion.id, isProduct]);
 
   useEffect(() => {
     loadDetail();
@@ -492,13 +490,7 @@ function DesktopSyncedCompanionSection(props: {
 
   const saveAskFirst = (raw: string | null) => {
     const trimmed = raw?.trim() ?? "";
-    const normalized =
-      raw === null ||
-      trimmed === "" ||
-      trimmed === ASK_FIRST_DEFAULT_KO.trim() ||
-      trimmed === ASK_FIRST_DEFAULT_EN.trim()
-        ? null
-        : raw;
+    const normalized = raw === null || trimmed === "" ? null : raw;
     const prev = detail.askFirst;
     setAskFirstOpen(false);
     savePatch(
@@ -580,10 +572,10 @@ function DesktopSyncedCompanionSection(props: {
         <ListRow
           label={extra.askFirstTitle}
           description={extra.askFirstDetail}
-          detail={detail.askFirst !== null ? extra.askFirstCustom : extra.askFirstDefaultLabel}
+          detail={detail.askFirst !== null && detail.askFirst.trim() !== "" ? extra.askFirstCustom : extra.askFirstDefaultLabel}
           disabled={busy}
           onPress={() => {
-            setAskFirstDraft(detail.askFirst ?? askFirstDefault);
+            setAskFirstDraft(detail.askFirst ?? "");
             setAskFirstOpen(true);
           }}
         />
@@ -602,7 +594,7 @@ function DesktopSyncedCompanionSection(props: {
                   multiline
                   value={askFirstDraft}
                   onChangeText={setAskFirstDraft}
-                  placeholder={askFirstDefault}
+                  placeholder={askFirstPlaceholder}
                   placeholderTextColorClassName="accent-foreground-muted"
                   className="min-h-36 font-sans text-base text-foreground"
                 />
@@ -615,7 +607,7 @@ function DesktopSyncedCompanionSection(props: {
               disabled={busy}
               onPress={() => saveAskFirst(askFirstDraft)}
             />
-            {detail.askFirst !== null ? (
+            {detail.askFirst !== null && detail.askFirst.trim() !== "" ? (
               <Button
                 label={extra.resetDefault}
                 tone="secondary"

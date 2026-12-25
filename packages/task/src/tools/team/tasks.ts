@@ -32,10 +32,15 @@ const TaskStatusSchema = Type.Union(
   { description: "Task status." },
 )
 
+const TaskMetadata = Type.Record(Type.String(), Type.Unknown(), {
+  description: "JSON fields such as intent_ref or return evidence. Updates merge top-level keys; pass the current status to keep it.",
+})
+
 export const TeamTaskCreateParams = Type.Object({
   team_run_id: Type.String({ description: "Team run id." }),
   subject: Type.String({ description: "Short task subject." }),
   description: Type.String({ description: "Full task description." }),
+  metadata: Type.Optional(TaskMetadata),
   blocked_by: Type.Optional(Type.Array(Type.String(), { description: "Task ids that must complete first." })),
 })
 
@@ -54,6 +59,7 @@ export const TeamTaskUpdateParams = Type.Object({
   team_run_id: Type.String({ description: "Team run id (returned by team_create)." }),
   task_id: Type.String({ description: "Team tasklist task id (not a child st_... id)." }),
   status: TaskStatusSchema,
+  metadata: Type.Optional(TaskMetadata),
   owner: Type.Optional(Type.String({ description: "Owning member (defaults to the lead)." })),
 })
 
@@ -85,6 +91,7 @@ export async function runTeamTaskCreate(service: TeamToolsService, params: TeamT
     subject: params.subject,
     description: params.description,
     status: "pending",
+    ...(params.metadata !== undefined ? { metadata: params.metadata } : {}),
     ...(params.blocked_by !== undefined ? { blockedBy: params.blocked_by } : {}),
   })
   const blockers = task.blockedBy.length > 0 ? `, blocked by: ${collapseEcho(task.blockedBy.join(", "))}` : ""
@@ -113,6 +120,7 @@ export async function runTeamTaskGet(service: TeamToolsService, params: TeamTask
       `subject: ${collapseEcho(task.subject)}`,
       ...(task.owner === undefined ? [] : [`owner: ${collapseEcho(task.owner)}`]),
       `description: ${collapseEcho(task.description, ECHO_DESCRIPTION_MAX)}`,
+      ...(task.metadata === undefined ? [] : [`metadata: ${collapseEcho(JSON.stringify(task.metadata), ECHO_DESCRIPTION_MAX)}`]),
       ...(task.blocks.length > 0 ? [`blocks: ${collapseEcho(task.blocks.join(", "))}`] : []),
       ...(task.blockedBy.length > 0 ? [`blocked by: ${collapseEcho(task.blockedBy.join(", "))}`] : []),
     ]
@@ -129,6 +137,7 @@ export async function runTeamTaskUpdate(service: TeamToolsService, params: TeamT
       teamRunId: params.team_run_id,
       taskId: params.task_id,
       status: params.status,
+      ...(params.metadata !== undefined ? { metadata: params.metadata } : {}),
       ...(params.owner !== undefined ? { owner: params.owner } : {}),
     })
     const owner = task.owner === undefined ? "" : ` (owner: ${collapseEcho(task.owner)})`

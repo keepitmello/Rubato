@@ -69,15 +69,7 @@ export async function createTeam(
   // visible on the board and wakes the lead cleanly via team-batch-wake once members close their work.
   const initialBoardTaskIds = new Map<string, string>()
   for (const member of spec.members) {
-    const seeded = await createTeamTask(
-      { teamRunId, config },
-      {
-        subject: member.task_summary?.trim() || excerptPrompt(member.prompt ?? `${member.name} assignment`),
-        description: member.prompt ?? `Assigned work for ${member.name}.`,
-        status: "in_progress",
-        owner: member.name,
-      },
-    )
+    const seeded = await seedMemberTask(teamRunId, config, member)
     initialBoardTaskIds.set(member.name, seeded.id)
   }
 
@@ -126,6 +118,15 @@ export async function createTeam(
 
   const activated = await activateTeam(teamRunId, result.spawned, config)
   return { runtimeState: activated, memberTaskIds, members: toCreatedMemberInfos(spec, result.spawned, activated, initialBoardTaskIds) }
+}
+
+export function seedMemberTask(teamRunId: string, config: TeamCoreConfig, member: TeamSpec["members"][number]) {
+  return createTeamTask({ teamRunId, config }, {
+    subject: member.task_summary?.trim() || excerptPrompt(member.prompt ?? `${member.name} assignment`),
+    description: member.prompt ?? `Assigned work for ${member.name}.`,
+    status: "in_progress",
+    owner: member.name,
+  })
 }
 
 const PROMPT_EXCERPT_MAX = 120

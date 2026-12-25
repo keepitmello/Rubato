@@ -213,7 +213,7 @@ test("feature is additive-only, stock-version locked, and stages a complete owne
 });
 
 for (const role of ["lead", "companion"]) for (const agy of [false, true]) {
-  test(`staged ${agy ? "AGY ACP" : "native"} ${role} gets one hidden plain-language follow-up`, async t => {
+  test(`staged ${agy ? "AGY ACP" : "native"} ${role} ${role === "lead" ? "gets one hidden plain-language follow-up" : "skips plain-language follow-up on private monologue"}`, async t => {
     const project = createInstructionProject(`rewrite-${role}-${agy}`);
     const sessionManager = sdk.SessionManager.inMemory(project.cwd);
     const { session, errors } = await createFixture({ ...project, sessionManager, env: { RUBATO_PI_ROLE: role } });
@@ -246,12 +246,17 @@ for (const role of ["lead", "companion"]) for (const agy of [false, true]) {
     }
     await session.prompt("뭐가 바뀌었어?");
     assert.deepEqual(errors, []);
-    assert.equal(requests.length, 2, JSON.stringify(session.messages));
-    assert.match(requests[1], /Restate just your previous answer/);
-    assert.match(requests[1], /readConfig/);
     const followUps = session.messages.filter(message => message.customType === "rubato-plain-reply");
-    assert.equal(followUps.length, 1);
-    assert.equal(followUps[0].display, false);
+    if (role === "lead") {
+      assert.equal(requests.length, 2, JSON.stringify(session.messages));
+      assert.match(requests[1], /Restate just your previous answer/);
+      assert.match(requests[1], /readConfig/);
+      assert.equal(followUps.length, 1);
+      assert.equal(followUps[0].display, false);
+    } else {
+      assert.equal(requests.length, 1, JSON.stringify(session.messages));
+      assert.equal(followUps.length, 0);
+    }
   });
 }
 

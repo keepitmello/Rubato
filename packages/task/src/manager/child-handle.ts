@@ -1,3 +1,4 @@
+import { completedTurn } from "../runners/in-process/child-handle"
 import type { ChildHandle as InProcessChildHandle, RunnerOutcome } from "../runners/in-process/child-handle"
 import { mapExitOutcomeToError } from "../runners/rpc/exit-mapping"
 import type { ChildAwaitedWake, ChildModelControl, ChildTurnFacts, RpcChildHandle, RpcEntriesResult, RpcSpawnSpec, RpcSwitchSessionResult } from "../runners/types"
@@ -129,7 +130,7 @@ async function rpcOutcome(handle: RpcChildHandle): Promise<RunnerOutcome> {
   // Legacy handles without the observation seam retain their prior text behavior, so a revived turn
   // cannot silently reuse the previous turn's final text.
   const finalResponse = hasTerminalReader ? terminal?.text : handle.lastAssistantText()
-  if (finalResponse !== undefined && finalResponse.length > 0) return { status: "completed", finalResponse }
+  if (finalResponse !== undefined && finalResponse.length > 0) return completedTurn(finalResponse, terminal?.stopReason)
   // A terminal message that stopped normally with no text ended the turn without a final message.
   if (hasTerminalReader && terminal?.stopReason === "stop") return { status: "completed", finalResponse: "" }
   return {

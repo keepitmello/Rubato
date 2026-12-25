@@ -6,15 +6,15 @@ and responsibility. These are the Pi edition's surfaces, not Codex role files.
 | Concern | Surface |
 |---|---|
 | Lead | Current user-facing rubato-pi session |
-| Continuing owner/verifier | `team_create` member after combined intent/roster approval |
+| Continuing owner/verifier | `team_create` member (authorized models launch directly on a clear goal or discovery per `LEAD.md`; confirm open direction, approval-gated models, or irreversible scope first) |
 | Roster change during the run | Lead-only `team_add_member` adds an owner/verifier to the same team under a new name; removal is `team_shutdown_request`, then `team_approve_shutdown` |
 | Subagent | `Agent`, continued with `AgentSend` |
 | Agent status/results | Completion pointer plus its result file; the notification is not work acceptance |
 | Team communication | Direct peer `team_send` mailbox |
-| Shared assignments/evidence | Team board/tasklist, including existing `metadata` |
+| Shared assignments/evidence | Team board/tasklist (put `intent_ref`, links, and notes in task descriptions or result artifacts) |
 | Lifecycle | Existing `team_*` shutdown request/response tools |
 | Unavailable member recovery | Lead-only `team_replace_member`, keeping the same team/member address: for a failed/unavailable member, or a model change the user approved (`user_approval_ref`) |
-| Local delegation | Owners can spawn `Agent` support within their authority (listing each one's model and purpose in their result); standing verifiers need explicit lead approval before spawning subagents |
+| Local delegation | Owners can spawn `Agent` support within their authority (listing each one's model and purpose in their result); optional verifiers need explicit lead approval before spawning subagents |
 
 Verifiers keep write tools for authorized test fixtures; tool presence is not permission to make production repairs.
 
@@ -29,7 +29,7 @@ in the English handoff. Unread mail and board ownership stay with the member;
 consumed requests need the handoff, and old verdicts do not cover later edits.
 Recovery does not authorize a model/cost change or reopening approved shutdown; a model change the user approved goes through the same tool with `user_approval_ref`.
 
-When the approved roster grows, add the member to the existing team with
+When the team needs another outcome or reviewer, add the member to the existing team with
 `team_add_member` and the same English brief a `team_create` member gets; a second
 team splits peer addresses and the board. Peers can message the new name at once.
 Tell the peers it must coordinate with and record its assignment on the board.
@@ -59,10 +59,10 @@ alternative session manager or become the technical integrator.
 
 ## Intent linkage and state
 
-Carry the same `intent_ref` (path, revision, status) and canonical workspace through briefs and board metadata. Do not add unsupported arguments to `team_create` or `Agent`. A provisioned worktree is not a new intent.
+Carry the same `intent_ref` (path, revision, status) and canonical workspace through briefs and board task descriptions. Do not add unsupported arguments to `team_create` or `Agent`. A provisioned worktree is not a new intent.
 
 A session ending or returning on scale or a stop does not complete an unsatisfied board
-outcome. Keep its evidence, remaining work and return reason in existing metadata.
+outcome. Record its evidence, remaining work, and return reason in the result artifact (and board task description when splitting follow-ups).
 Refresh references on accepted intent changes and tie prior evidence to the
 revision actually checked.
 

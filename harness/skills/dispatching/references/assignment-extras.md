@@ -8,7 +8,7 @@ When the worker must work in a different root than its session folder (a worktre
 
 ## Integration, verification, discovery, and prior failures
 
-Some assignments carry one more line. For technical integration, name the accountable owner and the shared write surface. For independent verification, send authoritative artifacts, acceptance criteria, and actual state—not the producer's reasoning or desired verdict. For discovery ahead of a decision, state discovery-only authority, read scope, permitted disposable checks, and the scale. Carry directly relevant prior failures with their conditions as source references, not as technique bans or a demand to reread the whole history. When you intentionally withhold prior implementation so a fresh worker designs from first principles, name those read-excluded paths explicitly while still supplying verified failure modes, false-success traps, and environment constraints as source facts.
+Some assignments carry one more line. For technical integration, name the accountable owner and the shared write surface. For independent verification, send authoritative artifacts, acceptance criteria, and actual state—not the producer's reasoning or desired verdict. For discovery ahead of a decision, state discovery-only authority, read scope, permitted disposable checks, and the scale. Carry directly relevant prior failures with their conditions as source references, not as technique bans or a demand to reread the whole history. When you intentionally withhold prior implementation so a fresh worker designs from first principles, name those read-excluded paths explicitly while still supplying any real failure modes or environment constraints that apply as source facts (without padding unfilled categories).
 
 ## Teammate briefs: no routine reporting duties
 
@@ -20,4 +20,4 @@ Where Skill(dispatched) cannot reach the worker's harness (the one-line pointer 
 
 ## Visual or felt work
 
-For visual, audio, interactive, or felt work (a screen, a sound, a control feel), name the decision the artifact must support, the reference or baseline it will be compared against side-by-side on representative hard cases, and any explicit preview checkpoint. A preview assignment does not authorize product integration. What the receiver owes in return (a judgment-ready candidate compared against the bar, honest observation limits) is in Skill(dispatched).
+For visual, audio, interactive, or felt work (a screen, a sound, a control feel), name the decision the artifact must support, any real reference or prior baseline it should be compared against side-by-side when one exists (do not invent a comparison ritual for a greenfield prototype), and any explicit preview checkpoint. A preview assignment does not authorize product integration. What the receiver owes in return (a judgment-ready candidate checked against the real bar, honest observation limits) is in Skill(dispatched).

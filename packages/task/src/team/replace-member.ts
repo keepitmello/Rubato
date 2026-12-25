@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 
 import { loadRuntimeState, transitionRuntimeState } from "@rubato/team-core/team-state-store"
 
+import { readResolvedReasoning } from "../state/resolved-reasoning"
 import { resolveStateDir } from "../store"
 import { parseTeamMemberTaskIdentity } from "./liveness-ownership"
 import { readMemberTaskMap, writeMemberTaskMap } from "./member-map"
@@ -21,14 +22,15 @@ export type ReplaceTeamMemberInput = {
   readonly prompt: string
   readonly effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   readonly taskSummary?: string
+  readonly reason?: string
   /**
    * Reference to the user's explicit approval of this model/route change (quote or message id).
-   * Only with it may a running, idle/resident, suspended or cancelled member be replaced.
+   * Required for changing the model or effort, even during recovery.
    */
   readonly userApprovalRef?: string
 }
 
-export type TeamMemberReplacementReason = "recovery" | "user_approved_change"
+export type TeamMemberReplacementReason = "recovery" | "context_reset" | "user_approved_change"
 
 export type ReplaceTeamMemberResult = {
   readonly teamRunId: string
@@ -50,9 +52,7 @@ export type ReplaceTeamMemberDeps = CreateTeamDeps & Pick<DeleteTeamDeps, "destr
 
 /**
  * Replace a member's execution without changing its logical team/member, mailbox or board owner.
- * Two cases only: recovering an unusable (failed/lost/disposed) execution, or a model/route change
- * the user approved (`userApprovalRef`). Never a silent model fallback, and never the lead's own
- * call to swap out a working peer: without approval a continuable member must be continued.
+ * Recover a failed execution, reset a verified idle peer, or apply an approved route change.
  * Consumed history is not replayed: the required handoff prompt must name remaining work/artifacts.
  */
 export function replaceTeamMember(
@@ -89,10 +89,29 @@ export function replaceTeamMember(
     const finishedWithoutSession = previous.status === "completed"
       && (previous.residency_state === "disposed" || previous.residency_state === "evicted")
     const approval = input.userApprovalRef?.trim() || undefined
-    const reason: TeamMemberReplacementReason = approval !== undefined ? "user_approved_change" : "recovery"
-    if (reason === "recovery" && !failed && !finishedWithoutSession) {
-      deny("member_continuable", "Do not replace running, idle/resident, suspended or deliberately cancelled members. Continue or resume them; a model change needs the user's approval reference.")
+    const resetReason = input.reason?.trim()
+    const resolved = previous.resolved_model
+    const previousEffort = resolved && readResolvedReasoning(resolved)
+    const effort = input.effort ?? (approval ? undefined : previousEffort)
+    let reason: TeamMemberReplacementReason
+    if (approval) reason = "user_approved_change"
+    else if (failed || finishedWithoutSession) reason = "recovery"
+    else {
+      // A self-woken ACP prompt may already be active before the manager adopts its run.
+      const handle: { sessionId?: string; isRunActive?(): boolean; isPromptActive?(): boolean } | undefined =
+        deps.manager.getResidentHandle(previous.task_id)
+      if (!resetReason || previous.status !== "completed" || previous.residency_state !== "resident"
+        || previous.killed || !handle?.sessionId || handle.sessionId !== (previous.child_session_id ?? member.sessionId)
+        || handle.isRunActive?.() !== false || handle.isPromptActive?.()) {
+        return deny("member_continuable", "Continue or resume this member. A fresh context requires a reason and a verified idle resident execution.")
+      }
+      reason = "context_reset"
     }
+    const introduction = reason === "context_reset"
+      ? `You start with fresh context as '${member.name}' in this same team. Reason: ${resetReason}`
+      : reason === "recovery"
+        ? `You replace failed/unavailable task ${previous.task_id} as '${member.name}' in this same team.`
+        : `You replace task ${previous.task_id} as '${member.name}' in this same team because the user approved a model change (approval: ${approval}). The previous execution was stopped; continue its work from the handoff.`
     const spec = normalizeSenpiTeamSpec({
       name: runtime.teamName,
       members: [{
@@ -100,15 +119,13 @@ export function replaceTeamMember(
         kind: member.kind,
         model: input.model,
         prompt: [
-          reason === "recovery"
-            ? `You replace failed/unavailable task ${previous.task_id} as '${member.name}' in this same team.`
-            : `You replace task ${previous.task_id} as '${member.name}' in this same team because the user approved a model change (approval: ${approval}). The previous execution was stopped; continue its work from the handoff.`,
+          introduction,
           "Your peer address and board ownership are unchanged. Read the handoff artifacts and outstanding requests.",
           "Earlier verdicts cover only their checked revisions, not subsequent edits. Recheck changed claims from original evidence.",
           "Send technical defects and recheck requests directly to the responsible owner, even when a lead suggested the disproved method. Escalate intent, criterion, authority or resource changes to the lead.",
           input.prompt,
         ].join("\n\n"),
-        ...(input.effort !== undefined ? { effort: input.effort } : {}),
+        ...(effort !== undefined ? { effort } : {}),
         ...(input.taskSummary !== undefined ? { task_summary: input.taskSummary } : {}),
         ...(member.worktreePath !== undefined ? { worktreePath: member.worktreePath } : {}),
       }],
@@ -116,6 +133,11 @@ export function replaceTeamMember(
     // Validate the exact route and handoff before stopping the previous execution.
     if (input.prompt.trim().length === 0) deny("missing_handoff", "A replacement needs a handoff with artifacts, checked revisions and remaining work.")
     validateSenpiTeamMembers(spec, deps.memberPorts)
+    if (!approval && (input.model !== previous.model
+      || (resolved && input.model !== `${resolved.provider}/${resolved.model_id}`)
+      || effort !== previousEffort)) {
+      deny("approval_required", "Changing model or effort requires user_approval_ref, including during recovery.")
+    }
     await stopPreviousExecution(previous.task_id, reason, deps)
 
     const now = deps.now ?? Date.now

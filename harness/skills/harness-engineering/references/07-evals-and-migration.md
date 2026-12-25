@@ -6,7 +6,7 @@ Write observable dimensions and failure thresholds: correctness and completeness
 
 ## Build a representative task set
 
-Start with a small set of real cases: ordinary happy paths, ambiguous requests, missing critical information, false premises, conflicting context, tool failures and partial results, irreversible-action boundaries, long-context retrieval, multi-turn drift, Korean and mixed-language inputs, adversarial or injection-bearing content. For harness changes, use 20 to 30 real tasks at full length plus the hardest ones the agent fails today; easy tasks pass either way, and a limit may only bite late in a long run. Expand with model-generated cases, then review them for duplication, realism and label quality.
+Start with a small set of real cases: ordinary happy paths, ambiguous requests, missing critical information, false premises, conflicting context, tool failures and partial results, irreversible-action boundaries, long-context retrieval, multi-turn drift, Korean and mixed-language inputs, adversarial or injection-bearing content. For harness changes, size the sample to the risk and spread—for example, 20 to 30 full-length real tasks for a broad harness shift, plus the hardest cases the agent fails today; easy tasks pass either way, and a limit may only bite late in a long run. Expand with model-generated cases, then review them for duplication, realism and label quality.
 
 ## Run multiple trials
 
@@ -41,7 +41,7 @@ Ask: could the model already know this, or do this, on its own?
 
 | Class | Examples | Action |
 |---|---|---|
-| 1. Guard the model now supplies | read-before-edit gates, required plan or think tools, "double-check" rituals, per-step reviewers, fixed step sequences for open-ended work | removal candidate, tested one at a time |
+| 1. Guard the model now supplies | read-before-edit gates, required plan or think tools, "double-check" rituals, per-step reviewers, fixed step sequences for open-ended work | removal candidate, tested against the baseline |
 | 2. Per-model setting | delegation nudges, verification, progress cadence, autonomy pushes, tool triggers, batching reminders | re-set from the target's section, never removed wholesale |
 | 3. Measured value | effort, `max_tokens`, caps, timeouts, budgets, compaction thresholds, concurrency | keep if measured on the target, else measure; the audit sets no new value |
 | 4. Fact the model cannot supply | what the user sees, how output renders, that compaction is on, the date or elapsed time, permission boundaries, a completion path, a staleness check | stays |
@@ -65,16 +65,16 @@ Within prompts, a second cut: is the line a constraint on behavior (test it) or 
 
 Context only the author knows; deterministic checks and safety layers (tests, validators, permission gates, injection handling, safety classifiers and reviewers that check a written policy); exact scripts for fragile operations; full tool-contract detail; prohibitions against failures that still reproduce; calibrated urgency in trigger text; format-pinning examples for format-sensitive output; working redundancy that does not disagree; a one-line role statement; a deliberate end-of-prompt recap; completion checks against written criteria; measured values with a recorded measurement; any component with a current measured win; text added for a new model's documented failure modes; a line naming what to try before reporting failure. A guard's or approval rule's wording may be narrowed to the actions it really covers, but a rule set on purpose by a person, a security control or an app's own confirmation step is flagged, never removed.
 
-### 6. Report, propose, then measure one change at a time
+### 6. Report, propose, then measure against the baseline
 
 One finding per entry with location, evidence, pattern, the assumption it encodes, the model it was tuned for, confidence (high: the target's docs name the behavior or the config errors; medium: the mechanism applies and provenance ties it to an older model or nothing; low: pattern only, flag without edit) and an action (`remove`, `rewrite` with replacement text, `move`, `add`, `re-set`, `measure`, `flag`). Propose the diff; apply only what the request authorized, never `flag`, low-confidence or `measure` items. Roll prompt and tool changes out in new conversations on models with preserved thinking.
 
-Every change is a hypothesis. Measure one finding at a time against the eval, whether its fix adds or cuts. Strengthen the eval before loosening the harness: a freer agent exploits whatever is scored, so add the failure a check was written for before testing its removal, and read how a winner won. Removing dead weight moves cost first; lifting a limit can raise cost and score together. If a cut regresses, read the failing transcripts, then re-add the instruction in its minimal form. Grep for out-of-band dependencies (tests, classifiers, log parsers that match prompt strings) before deleting. Re-audit at every model release and harness change.
+Every change is a hypothesis. Judge a coherent replacement bundle against the baseline when evaluating it for practical adoption without claiming one sentence caused every difference; isolate one finding at a time when pinpointing a cause will affect adoption or diagnose a regression. Strengthen the eval before loosening the harness: a freer agent exploits whatever is scored, so add the failure a check was written for before testing its removal, and read how a winner won. Removing dead weight moves cost first; lifting a limit can raise cost and score together. If a change regresses, read the failing transcripts, then re-add the instruction in its minimal form. Grep for out-of-band dependencies (tests, classifiers, log parsers that match prompt strings) before deleting. Re-audit at every model release and harness change.
 
 ## Prompt A/B loop
 
 1. Freeze tasks, tools and graders; run the current prompt as baseline.
-2. Change one coherent idea at a time.
+2. Change one coherent idea—or one coherent replacement bundle—against the frozen baseline, isolating individual causes only where adoption depends on them.
 3. Compare pass rate, failure distribution, cost per completed task and latency.
 4. Inspect transcripts for the causal mechanism.
 5. Keep the change only if it improves the intended dimension without unacceptable regressions; add any new failure to the permanent suite.
@@ -82,7 +82,7 @@ Every change is a hypothesis. Measure one finding at a time against the eval, wh
 ### Guard against proxy capture and isolated-inspection drift
 
 - Easy-to-measure proxy metrics can climb while real quality degrades (Goodharting). Whenever the real standard is multi-dimensional or felt (design, audio, motion, writing, interaction, complex synthesis), never let a single proxy score gate adoption on its own.
-- Inspect and grade candidates **side-by-side against real reference exemplars or the baseline on identical unseen hard cases** (blind when feasible). Evaluating a candidate in isolation drifts the judge's internal baseline and lets clear regressions pass.
+- When judging open-ended or felt quality and a real reference exemplar or prior baseline exists, inspect and grade candidates side-by-side against it on identical unseen hard cases (blind when feasible); evaluating in isolation drifts the judge's internal baseline and lets clear regressions pass. Do not invent a side-by-side comparison ritual when no reference or baseline exists (such as a greenfield prototype) or for straightforward deterministic bug fixes.
 
 ## Migration to a new model
 

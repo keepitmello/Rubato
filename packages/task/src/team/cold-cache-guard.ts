@@ -1,6 +1,3 @@
-import { join } from "node:path"
-
-import { readAgyContextTokens } from "../runners/agy/agy-transcript"
 import type { TaskStatus } from "../state"
 import {
   COLD_SEND_TOKENS,
@@ -42,14 +39,7 @@ export function inspectTeamMemberColdCache(input: InspectTeamMemberColdCacheInpu
 
   const resolvedStateDir = typeof input.stateDir === "string" ? input.stateDir : resolveStateDir(input.stateDir)
   const sessionPath = findLatestChildSessionPath(resolvedStateDir, input.taskId)
-  // ACP records usage beside the child, not in a resumable Pi session. Cache hits are opaque.
-  const inspection = sessionPath === undefined
-    ? {
-        hasSession: false,
-        cacheState: "unknown" as const,
-        contextTokens: readAgyContextTokens(join(resolvedStateDir, "children", input.taskId)),
-      }
-    : inspectSessionColdCache(sessionPath, input.nowMs, input.model)
+  const inspection = inspectSessionColdCache(sessionPath, input.nowMs, input.model)
   if (!shouldWarnColdRevive(inspection)) return undefined
 
   return {

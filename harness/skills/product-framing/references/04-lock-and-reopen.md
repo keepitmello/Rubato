@@ -47,7 +47,7 @@ Before the freeze, reversible scaffolding like a project skeleton, types and syn
    acceptance_test_or_observation_plan:
    ```
 4. **Re-judge when new evidence appears, not by progress.** Look at "has new ground for the value hypothesis appeared", not "the feature is 80% done, so continue".
-5. **Put an external blind reviewer in place.** Someone (or a new session) who does not know the implementation process reconstructs the user, problem, alternative, differentiator and organizer link from the document·demo alone.
+5. **Run an uncoached comprehension check (blind review) separately from evidence-aware red-teaming.** A fresh session that did not participate in writing or building reconstructs the user, problem, alternative, differentiator, and organizer link from the document·demo alone, without seeing the original idea narrative or builder pitch (`references/07-independent-review.md`).
 6. **Declare the prototype disposable.** Do not let experiment code automatically promote into the seed of product code.
 
 ## Freeze-release signals — reopen only then

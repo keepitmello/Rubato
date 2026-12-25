@@ -4,11 +4,13 @@ import { resolveStateDir } from "../store"
 import { readMemberTaskMap, writeMemberTaskMap } from "./member-map"
 import { validateSenpiTeamMembers, type SenpiTeamMemberPorts } from "./member-validator"
 import { normalizeSenpiTeamSpec } from "./normalize"
+import { seedMemberTask } from "./runtime"
+import { updateTeamTaskStatus } from "./tasks"
 import { toTeamCoreConfig } from "./runtime-config"
 import type { CreateTeamDeps, CreatedMemberInfo, DeleteTeamDeps } from "./runtime-types"
 import { liveMemberNames } from "./shutdown-helpers"
 import { spawnTeamMembers } from "./spawn-members"
-import { ensureTeamRuntimeDirs, resolveTeamRuntimeDirs, teamStorageBaseDir, withTeamRuntimeMutation } from "./storage"
+import { ensureTeamRuntimeDirs, teamStorageBaseDir, withTeamRuntimeMutation } from "./storage"
 
 export type AddTeamMemberInput = {
   readonly teamRunId: string
@@ -77,7 +79,10 @@ export function addTeamMember(input: AddTeamMemberInput, deps: AddTeamMemberDeps
     const { runtimeDir } = await ensureTeamRuntimeDirs(deps.stateDir, input.teamRunId, [member.name])
 
     const now = deps.now ?? Date.now
+    const { id: boardTaskId } = await seedMemberTask(input.teamRunId, config, { ...member, prompt: input.prompt })
+    const rollbackBoard = () => updateTeamTaskStatus({ teamRunId: input.teamRunId, config }, boardTaskId, "deleted", member.name)
     const spawned = await spawnTeamMembers({
+      initialBoardTaskIds: new Map([[member.name, boardTaskId]]),
       spec,
       teamRunId: input.teamRunId,
       manager: deps.manager,
@@ -97,9 +102,11 @@ export function addTeamMember(input: AddTeamMemberInput, deps: AddTeamMemberDeps
         },
       } : {}),
     })
-    if (spawned.failure !== undefined) throw spawned.failure
     const next = spawned.spawned.get(member.name)
-    if (next === undefined) return deny("spawn_missing", "The new member did not return a task.")
+    if (next === undefined || spawned.failure !== undefined) {
+      await rollbackBoard()
+      throw spawned.failure ?? new TeamMemberAddError("spawn_missing", "The new member did not return a task.")
+    }
     let updatedState = false
     try {
       await transitionRuntimeState(input.teamRunId, (current) => {
@@ -132,8 +139,12 @@ export function addTeamMember(input: AddTeamMemberInput, deps: AddTeamMemberDeps
           }), config)
         }
       } finally {
-        await deps.manager.cancelTask(next.taskId, "team member add rollback")
-        await deps.destruction.destroyResidentTask(next.taskId, "cancel")
+        try {
+          await deps.manager.cancelTask(next.taskId, "team member add rollback")
+          await deps.destruction.destroyResidentTask(next.taskId, "cancel")
+        } finally {
+          await rollbackBoard()
+        }
       }
       throw error
     }
@@ -142,6 +153,7 @@ export function addTeamMember(input: AddTeamMemberInput, deps: AddTeamMemberDeps
       member: {
         name: member.name,
         taskId: next.taskId,
+        boardTaskId,
         status: next.status,
         role: { kind: member.kind, model: member.model },
         ...(next.resolvedModel !== undefined ? { model: next.resolvedModel } : {}),

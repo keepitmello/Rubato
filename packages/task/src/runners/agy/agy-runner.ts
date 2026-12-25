@@ -9,8 +9,10 @@ import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, Runne
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
 import type { ChildAwaitedWake, ChildSetModelInput, ChildSetModelResult, ChildTurnFacts } from "../types"
 import { childModel, ChildModelError } from "../child-model"
+import { completedTurn } from "../in-process/child-handle"
 import { RunnerError } from "../in-process"
-import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV } from "../../team/member-extension"
+import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV, type ParsedMemberExtensionEnv } from "../../team/member-extension"
+import { listTeamTasks } from "../../team/tasks"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
 import {
   parseAgyMemberInboxEnv,
@@ -92,8 +94,8 @@ export function isUnreadyAgyAvailableCommands(commands: unknown): boolean {
 type JsonRpcRecord = Record<string, unknown>
 
 const DROPPED_STEER = Symbol("dropped steer")
-const HANDOFF_RETURN_MAX_CHARS = 700
-const HANDOFF_RETURN_MAX_LINES = 10
+const HANDOFF_RETURN_MAX_CHARS = 1200
+const HANDOFF_RETURN_MAX_LINES = 18
 
 function evaluateAgyHandoffReturn(text: string): { readonly exceeded: boolean; readonly chars: number; readonly lines: number } {
   const trimmed = text.trim()
@@ -536,6 +538,9 @@ class AgyAcpChildHandle implements ManagedChildHandle {
   readonly #prompts = new Map<number, Promise<unknown>>()
   #permissions = 0
   readonly #waiting: Array<(ready: boolean) => void> = []
+  #member: ParsedMemberExtensionEnv | undefined
+  #peerSends = new Set<string>()
+  #sentToPeer = false
   #inboxPoller: AgyMemberInboxPoller | undefined
   #transcript: AgyTranscript | undefined
   readonly #toolNames = new Map<string, string>()
@@ -1038,6 +1043,12 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         args: update.rawInput,
       })
       if (toolCallId !== undefined) {
+        if (this.#member && agyToolName(update.title, update.kind) === "team_send" && isRecord(update.rawInput)) {
+          const to = update.rawInput.to
+          if (typeof to === "string" && to !== "lead" && to !== this.#member.memberName && this.#member.members.includes(to)) {
+            this.#peerSends.add(toolCallId)
+          }
+        }
         this.#toolNames.set(toolCallId, toolName)
         this.#transcript?.toolCall(toolCallId, agyToolName(update.title, update.kind), update.rawInput)
       }
@@ -1048,7 +1059,10 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       if (status === "completed" || status === "failed" || status === "cancelled") {
         const toolCallId = typeof update.toolCallId === "string" ? update.toolCallId : undefined
         const toolName = toolCallId === undefined ? undefined : this.#toolNames.get(toolCallId)
-        if (toolCallId !== undefined) this.#toolNames.delete(toolCallId)
+        if (toolCallId !== undefined) {
+          this.#toolNames.delete(toolCallId)
+          if (this.#peerSends.delete(toolCallId) && status === "completed") this.#sentToPeer = true
+        }
         this.#emit({
           type: "tool_execution_end",
           ...(toolCallId === undefined ? {} : { toolCallId }),
@@ -1111,6 +1125,8 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#currentMessageText = ""
     this.#reads.clear()
     this.#closedReads.clear()
+    this.#sentToPeer = false
+    this.#peerSends.clear()
     this.#aborted = false
     this.#promptActive = true
     this.#holdingPendingWork = false
@@ -1119,7 +1135,6 @@ class AgyAcpChildHandle implements ManagedChildHandle {
 
     const run = (async (): Promise<RunnerOutcome> => {
       let currentRequest: Promise<unknown> = firstPrompt
-      let latestText = ""
       let handoffBounced = false
       while (true) {
         let result: unknown
@@ -1151,7 +1166,6 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         }
         const turnText = this.#currentMessageText.trim() || this.#turnText.trim()
           || extractTextContent(isRecord(result) ? result.output : undefined).trim()
-        latestText = turnText
         if (turnText.length > 0) this.#lastText = turnText
         // The official CLI can surface exhausted subscription quota as an
         // ordinary text chunk followed by end_turn. That is not completed work.
@@ -1159,17 +1173,25 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           this.#transcript?.endTurn("error", turnText)
           return { status: "error", failure: { kind: "child-turn-failed", message: turnText } }
         }
-        this.#transcript?.endTurn("stop")
         const text = this.#turnText.length > 0 ? this.#currentMessageText : turnText
+        const outcome = completedTurn(turnText, stopReason, text)
+        this.#transcript?.endTurn(outcome.incomplete === "length" ? "length" : "stop")
         this.#emit({
           type: "message_end",
           message: { role: "assistant", content: [{ type: "text", text }], stopReason: stopReason ?? "end_turn" },
         })
         this.#currentMessageText = ""
         if (this.#pendingWorkCount <= 0) {
-          if (!handoffBounced) {
-            const check = evaluateAgyHandoffReturn(latestText)
-            if (check.exceeded) {
+          if (!handoffBounced && !outcome.incomplete) {
+            const check = evaluateAgyHandoffReturn(turnText)
+            if (check.exceeded && !/\[user decides\]/i.test(turnText)) {
+              if (this.#member) {
+                this.#promptActive = true
+                const parking = await this.#isParking(this.#member)
+                this.#promptActive = false
+                if (this.#aborted || this.#disposed) return { status: "cancelled" }
+                if (parking) return outcome
+              }
               handoffBounced = true
               try {
                 this.#turnText = ""
@@ -1184,7 +1206,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
               }
             }
           }
-          return { status: "completed", finalResponse: latestText }
+          return outcome
         }
         // Hold this run open while background work is still active/undelivered in the
         // child's rubato-tools MCP session so TaskManager, batch-wake, and residency
@@ -1195,7 +1217,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
           return { status: "error", failure: { kind: "child-turn-failed", message: resume.message } }
         }
         if (resume.kind === "cleared") {
-          return { status: "completed", finalResponse: latestText }
+          return outcome
         }
         try {
           this.#turnText = ""
@@ -1219,7 +1241,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
       this.#currentMessageText = ""
       this.#emit({ type: "agent_end" })
       if (!this.#disposed && !this.#aborted) {
-        void this.#inboxPoller?.pollOnce()
+        void this.#inboxPoller?.pollOnce(Date.now())
       }
     })
 
@@ -1293,7 +1315,19 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     this.#emit({ type: "message_end", message: customMessage })
   }
 
-  attachMemberInbox(poller: AgyMemberInboxPoller): void {
+  async #isParking(member: ParsedMemberExtensionEnv): Promise<boolean> {
+    // A closed board takes precedence over an earlier peer exchange in the same turn.
+    try {
+      const tasks = await listTeamTasks(member, { owner: member.memberName })
+      if (tasks.length) return tasks.some(task => task.status !== "completed" && task.status !== "deleted")
+    } catch {
+      // No readable board: rely only on a completed peer send in this turn.
+    }
+    return this.#sentToPeer
+  }
+
+  attachMemberInbox(poller: AgyMemberInboxPoller, member: ParsedMemberExtensionEnv): void {
+    this.#member = member
     this.#inboxPoller = poller
   }
 
@@ -1718,6 +1752,7 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
               handle.deliverInboxMessage(content, delivery, messageIds),
             ...(options.memberInboxPollMs === undefined ? {} : { pollIntervalMs: options.memberInboxPollMs }),
           }),
+          parsedMemberInbox,
         )
       }
       if (resumeTarget === undefined) {

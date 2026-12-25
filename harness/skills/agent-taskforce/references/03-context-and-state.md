@@ -4,7 +4,7 @@
 
 ## Separate the layers of authority
 
-- User directives and approvals: current intent, framing choice, lead choice, and roster approval
+- User directives and approvals: current intent, framing choice, lead choice, and any model, scope, or cost approvals
 - Active `FRAME_LOCK`: product value, users, and outcome invariants
 - Spec/ADR/schema: technical contracts and structural decisions
 - Accepted intent: this requested change and its human acceptance, referencing upstream frame/spec authority
@@ -18,7 +18,7 @@ Do not let the mission, task list or intent restate an existing authoritative fr
 
 Use the sibling `work-intent` lifecycle before continuing-owner work. Resolve the
 project's existing authority first. For managed records, keep `intent_ref` with the
-lead's canonical workspace and carry it through mission, briefs and task metadata.
+lead's canonical workspace and carry it through mission, briefs, and board task descriptions.
 A run/thread ID is not an intent ID. Keep the same record across related runs and
 worktrees; unrelated outcomes may have distinct active records.
 
@@ -31,7 +31,7 @@ not authorization to continue their old implementation.
 
 ## Keep the mission small
 
-Use `templates/mission.md` for runs that need durable resumption — its sections are the list, and shared runtime resources is the one a remembered version drops. Do not put routine status or long logs in it. Record verdicts only with supporting evidence.
+Write a short mission note only when durable cross-session resumption genuinely needs one (`templates/mission.md` is a lightweight guide, not a form to fill). Record shared runtime resources when contention matters, keep routine status and long logs out, and record verdicts only with supporting evidence.
 
 ## Artifact handoff
 
@@ -52,17 +52,18 @@ At a real handoff or session end, leave:
 - recommended next action (a recommendation for the next owner to re-judge, not a fact)
 - current failures and unverified claims
 
-Record decisions and procedure outcomes when they change later authority, acceptance, responsibility or recovery — a fresh review run or waived, a verification contract created or waived, a reopen, a retraction and where it went. When a result is accepted or an interpretation changes, update the existing project entry so the next owner finds the actual result and the remaining question; keep deep history retrievable instead of copying it into every handoff. At a handoff, check the current entry and the affected references against material corrections, and widen into history only when a conflict warrants it. Routine progress needs no procedural diary.
+Record decisions and procedure outcomes only when they change later authority, acceptance, responsibility, or recovery—such as a reopen, a retraction and where it went, or an optional high-stakes review verdict. When a result is accepted or an interpretation changes, update the existing project entry so the next owner finds the actual result and the remaining question; keep deep history retrievable instead of copying it into every handoff. At a handoff, check the current entry and the affected references against material corrections, and widen into history only when a conflict warrants it. Routine progress needs no procedural diary.
 
 ## What to prune from context
 
 Remove old tool output, refuted narratives, superseded documents, and duplicate explanations when they no longer affect upcoming choices. Preserve audit material in an artifact and keep only the link in active context.
 
-## Recover the accepted proposal, not another interview
+## Recover accepted decisions, not another interview
 
-The existing mission links the proposal message, the intent revision shown, the exact
-roster, and the human reply accepting both. After activation, carry the returned fresh
-intent_ref. Partial acceptance never becomes full approval in a summary. On resumption,
+The existing mission links the active intent revision, any confirmed proposal and human
+reply, and any model or scope approvals. After activation, carry the returned fresh
+`intent_ref`. Partial acceptance never becomes full approval in a summary. On resumption,
 reread those records before asking the user to repeat a decision. Gather new discoverable
 facts locally and surface only material unresolved choices, with a recommendation. Keep
-routine method changes and same-owner follow-ups inside the existing approval.
+routine method changes, authorized-model staffing on unchanged active intent, and
+same-owner follow-ups inside existing authority.

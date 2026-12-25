@@ -154,5 +154,6 @@ Compare the finished text with the source:
 - The strongest original sentence was left alone unless changing it solved a real problem.
 - The ending stops on the last useful thought.
 
-If a rewrite fails one of these checks, repair it once. Do not keep iterating until every
-sentence shares the same polished register.
+Repair any check that fails—including multiple independent defects in meaning or structure
+verified against the original—then stop polishing before smoothing away the author's voice
+into a uniform register.

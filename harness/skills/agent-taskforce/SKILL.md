@@ -1,18 +1,17 @@
 ---
 name: agent-taskforce
-description: "Read before creating or running a team (team_create) for shared work, peer coordination, independent verification, or 클롱이."
+description: "Read before creating or running a team (team_create) for shared work, peer coordination, or optional independent verification."
 ---
 
 # Agent Taskforce
 
-The lead works directly with the user on intent, framing and direction. Owners carry bounded outcomes end to end, including local judgment, subagents and technical integration. Verifiers supply independent evidence when acceptance genuinely needs it. These are responsibility boundaries, not model tiers—and **a verifier is optional, not a default member of every team**.
+The lead works directly with the user on intent, framing, and direction. **Owners-only is the default team shape:** owners carry bounded outcomes end to end, including local judgment, internal structure, subagents, technical integration, and verifying against reality before delivery. Separate independent verification is strictly optional—add it only when mistake cost is genuinely high or builder anchoring is a real risk.
 
 ## Direct routes (read only your role)
 
 - **Lead** deciding on or operating a team: `LEAD.md` + active runtime adapter below.
 - **Owner** teammate: `TEAMMATE.md` + `teammate/workstream-owner.md`.
-- **Verifier** teammate: `TEAMMATE.md` + `teammate/independent-verifier.md`.
-- **클롱이** companion reviewer: `teammate/klong.md` (and `references/02-team-patterns.md` for setup).
+- **Verifier** (optional fresh review only): `TEAMMATE.md` + `teammate/independent-verifier.md`.
 - **Revising this skill**: `references/07-source-map.md` and `references/09-regression-scenarios.md`.
 
 ## Runtime adapter

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { AGY_TRANSCRIPT_FILE } from "../runners/agy/agy-transcript"
 import { childSessionDir } from "../tools/output/transcript/session-dir"
@@ -8,6 +8,8 @@ import { childSessionDir } from "../tools/output/transcript/session-dir"
 export const COLD_SEND_TOKENS = 100_000
 /** Mirrors harness/pi-runtime/features/compaction/auto-compact.mjs AGY_CACHE_EXPIRY_MS. */
 export const AGY_CACHE_EXPIRY_MS = 90 * 60_000
+/** ACP transcript without a recognized provider: do not assume the full provider TTL. */
+export const ACP_RECENT_ACTIVITY_MS = 5 * 60_000
 
 export type ChildCacheState = "warm" | "cold" | "unknown"
 
@@ -299,12 +301,17 @@ export function inspectSessionColdCache(
   const contextTokens = latestContextTokens(entries)
   const model = extractModelFromEntries(entries, fallbackModel)
   const policy = resolveCachePolicy(model)
+  if ((policy === undefined || policy.kind === "opaque") && basename(sessionPath) === AGY_TRANSCRIPT_FILE) {
+    const activityAt = latestAgyActivityTimestamp(entries)
+    const recent = activityAt !== undefined && activityAt <= nowMs && nowMs - activityAt < ACP_RECENT_ACTIVITY_MS
+    return { hasSession: true, sessionPath, cacheState: recent ? "warm" : "unknown", contextTokens }
+  }
   if (policy === undefined || policy.kind === "opaque") {
     return { hasSession: true, sessionPath, cacheState: "unknown", contextTokens }
   }
   if (policy.kind === "agy") {
     const activityAt = latestAgyActivityTimestamp(entries)
-    if (activityAt === undefined) {
+    if (activityAt === undefined || activityAt > nowMs) {
       return { hasSession: true, sessionPath, cacheState: "unknown", contextTokens }
     }
     const cacheState: ChildCacheState = activityAt + policy.ttlSeconds * 1000 > nowMs ? "warm" : "cold"

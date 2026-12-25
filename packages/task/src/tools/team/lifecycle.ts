@@ -11,7 +11,7 @@ import { clampMemberTaskSummaries } from "../../team/normalize"
 import type { ResolvedModelRecord } from "../../state"
 import { formatTargetWithModel } from "../../status-line"
 import { toolResult } from "../control"
-import { stableModelEnum, TaskToolEffort } from "../task/params"
+import { stableModelEnum, TaskToolEffort, TaskToolTier } from "../task/params"
 import type { TeamToolDeps, TeamToolsService } from "./types"
 
 type AvailableModels = readonly string[] | (() => readonly string[])
@@ -33,6 +33,7 @@ function inlineTeamSpecMemberSchema(availableModels: AvailableModels) {
       kind: Type.Union([Type.Literal("owner"), Type.Literal("verifier")], {
         description: "Taskforce role. Owners hold one bounded outcome; verifiers independently judge results and acceptance criteria.",
       }),
+      tier: Type.Optional(TaskToolTier),
       model: Type.Optional(teamMemberModelSchema(availableModels)),
       effort: Type.Optional(TaskToolEffort),
       prompt: Type.String({ description: "Member instructions." }),
@@ -69,7 +70,7 @@ export function buildTeamCreateParams(availableModels: AvailableModels = []) {
     ),
     inline_spec: Type.Optional(
       Type.Union([inlineTeamSpecSchema(availableModels), Type.String({ description: "The same spec as a JSON string; parsed automatically. Passing the object form is preferred." })], {
-        description: "Inline team spec, e.g. { name, members: [{ name, kind: 'owner'|'verifier', model?, effort?, prompt }] }. Omit model to auto-pick from Settings › Models (owner/verifier seats, cross-family verifier preference); pass explicit model/effort to override. A JSON string of the same object is also accepted and parsed automatically. Takes precedence when team_name is also provided.",
+        description: "Inline team spec, e.g. { name, members: [{ name, kind: 'owner'|'verifier', tier?, model?, effort?, prompt }] }. Omit model to auto-pick from Settings › Models (owner/verifier seats, cross-family verifier preference); pass explicit model/effort to override. A JSON string of the same object is also accepted and parsed automatically. Takes precedence when team_name is also provided.",
       }),
     ),
   })

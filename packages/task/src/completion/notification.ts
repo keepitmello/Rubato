@@ -103,7 +103,8 @@ function continuationHint(record: TaskRecord): string {
 }
 
 function completionDetailLines(detail: CompletionDetails, width: number | undefined): readonly string[] {
-  const status = normalizeRendererText(detail.status)
+  const incomplete = detail.status === "completed" && detail.final_response.startsWith("[Incomplete return:")
+  const status = incomplete ? "incomplete return" : normalizeRendererText(detail.status)
   const name = normalizeRendererText(detail.name)
   const id = normalizeRendererText(detail.agentId)
   const line = name === id ? `${status} ${id}` : `${status} ${name} ${id}`

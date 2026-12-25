@@ -26,7 +26,7 @@ export const TaskToolTier = Type.Union(
   [Type.Literal("main"), Type.Literal("light")],
   {
     description:
-      "Seat slot in Settings › Models › Agent allocation (Subagent main / Subagent light). Omit model and preset to auto-pick from this seat (defaults to 'main'); pass explicit model or preset to override.",
+      "Allocation tier in Settings › Models › Agent allocation when auto-picking a model (defaults to 'main').",
   },
 )
 

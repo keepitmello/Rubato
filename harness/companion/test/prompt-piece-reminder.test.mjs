@@ -6,7 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { createCompanionHomeFactories } from '../../pi-runtime/features/companion-home/index.mjs';
 import { installModelGuideRuntime, activeSkillReads, MODEL_GUIDE_SKILL, DISPATCH_SKILL } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
-import { PIECE_SKILL, PIECE_REMINDER, installPromptPieceReminder } from '../../pi-runtime/features/companion-home/prompt-piece-reminder.mjs';
+import {
+  LEAD_ROLE_REMINDER,
+  LEAD_ROLE_SKILL,
+  PIECE_REMINDER,
+  PIECE_REMINDER_TYPE,
+  PIECE_SKILL,
+  installPromptPieceReminder,
+} from '../../pi-runtime/features/companion-home/prompt-piece-reminder.mjs';
 
 function home(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rubato-piece-reminder-'));
@@ -21,7 +28,11 @@ function home(t) {
 /** The reminder as the runtime installs it: Pi's call and result events, run for real when a shell is the tool. */
 function session(env, cwd) {
   const handlers = {};
-  const pi = { on: (name, handler) => (handlers[name] ??= []).push(handler) };
+  const sent = [];
+  const pi = {
+    on: (name, handler) => (handlers[name] ??= []).push(handler),
+    sendMessage: (message, options) => sent.push({ message, options }),
+  };
   const sessionManager = {};
   installModelGuideRuntime(pi, { env, companion: true, connected: new Set(['agy']) });
   installPromptPieceReminder(pi, { env });
@@ -29,34 +40,44 @@ function session(env, cwd) {
   const emit = (name, event) => (handlers[name] ?? []).map((handler) => handler(event, { cwd, sessionManager })).find(Boolean);
   return {
     sessionManager,
+    sent,
     agentEnd: () => emit('agent_end', {}),
     agentStart: () => emit('agent_start', {}),
-    /** One tool call: the call event, whatever `run` does, then the result event. Returns the reminder text or undefined. */
+    /** One tool call: the call event, whatever `run` does, then the result event. Asserts tool_result is never mutated and returns any sent notice content. */
     async call(toolName, input, run = () => {}, isError = false) {
+      const beforeSent = sent.length;
       const event = { toolCallId: `c${++id}`, toolName, input };
       emit('tool_call', event);
       await run();
       const patched = emit('tool_result', { ...event, content: [{ type: 'text', text: 'ok' }], isError });
-      const added = patched?.content?.slice(1).map((part) => part.text).join('');
-      return added?.trim();
+      assert.equal(patched, undefined, 'prompt-piece-reminder must never mutate tool_result.content');
+      const newNotices = sent.slice(beforeSent);
+      if (newNotices.length === 0) return undefined;
+      for (const notice of newNotices) {
+        assert.equal(notice.message.customType, PIECE_REMINDER_TYPE);
+        assert.equal(notice.message.display, false);
+        assert.deepEqual(notice.options, { triggerTurn: false, deliverAs: 'steer' });
+      }
+      return newNotices.length === 1 ? newNotices[0].message.content : newNotices.map((n) => n.message.content);
     },
   };
 }
 const patch = (file) => `*** Begin Patch\n*** Update File: ${file}\n@@\n-old\n+new\n*** End Patch`;
 const shell = (home, rel) => () => execFileSync("python3", ["-c", `open(${JSON.stringify(path.join(home, rel))}, "a").write("x")`]);
 
-test('apply_patch on a piece and a python write to a piece each carry the reminder; other files carry none', async (t) => {
+test('own pieces remind prompting-principles, lead-roles remind harness-engineering, tool_result is never mutated, and other files emit none', async (t) => {
   const { root, env } = home(t);
   const run = session(env, root);
   assert.equal(await run.call('apply_patch', { input: patch('prompt/soul.md') }), PIECE_REMINDER);
   const bashPiece = await run.call('bash', { command: 'python3 write soul' }, shell(root, 'prompt/identity.md'));
   assert.equal(bashPiece, PIECE_REMINDER);
   assert.match(readFileSync(path.join(root, 'prompt/identity.md'), 'utf8'), /x$/);
-  assert.equal(await run.call('bash', { command: 'python3 write lead role' }, shell(root, 'prompt/lead-roles/demo-role.md')), PIECE_REMINDER);
+  // Lead-role prompts must route to harness-engineering, never prompting-principles.
+  assert.equal(await run.call('bash', { command: 'python3 write lead role' }, shell(root, 'prompt/lead-roles/demo-role.md')), LEAD_ROLE_REMINDER);
   assert.equal(await run.call('bash', { command: 'python3 write resident' }, shell(root, 'memory/MEMORY.md')), PIECE_REMINDER);
   // The same files by the file tools, and the other tools' routes.
   assert.equal(await run.call('edit', { path: path.join(root, 'prompt/user.md') }), PIECE_REMINDER);
-  assert.equal(await run.call('write', { path: 'prompt/lead-roles/new-role.md' }), PIECE_REMINDER);
+  assert.equal(await run.call('write', { path: 'prompt/lead-roles/new-role.md' }), LEAD_ROLE_REMINDER);
   assert.equal(await run.call('companion_settings', { action: 'propose', proposal: { items: [{ piece: 'identity' }] } }), PIECE_REMINDER);
   assert.equal(await run.call('companion_settings', { action: 'propose', proposal: { piece: 'soul', label: '말투', before: 'a', after: 'b' } }), PIECE_REMINDER);
   // Not pieces.
@@ -78,6 +99,13 @@ test('a run that opened the skill is not reminded; the next run is', async (t) =
   assert.equal(await run.call('apply_patch', { input: patch('prompt/soul.md') }), PIECE_REMINDER);
   // A write that only mentions the skill's name has not read it.
   assert.equal(await run.call('bash', { command: 'python3 write mention prompting-principles' }, shell(root, 'prompt/soul.md')), PIECE_REMINDER);
+
+  // Opening prompting-principles does not suppress lead-role harness-engineering reminders, and vice versa.
+  run.agentStart();
+  assert.equal(await run.call('read', { path: `/x/companion/skills/${PIECE_SKILL}/SKILL.md` }), undefined);
+  assert.equal(await run.call('write', { path: 'prompt/lead-roles/new-role.md' }), LEAD_ROLE_REMINDER);
+  assert.equal(await run.call('read', { path: `/x/skills/${LEAD_ROLE_SKILL}/SKILL.md` }), undefined);
+  assert.equal(await run.call('write', { path: 'prompt/lead-roles/new-role.md' }), undefined);
 });
 
 test("the reminder is installed in the companion's own extension, which only a companion session loads", () => {

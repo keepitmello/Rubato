@@ -94,7 +94,7 @@ export interface AgyTranscript {
   toolCall(id: string, name: string, args: unknown): void
   toolResult(id: string, output: unknown, isError: boolean): void
   /** The turn ended; whatever the model said since its last tool call lands as one message. */
-  endTurn(stopReason: "stop" | "error" | "aborted", errorMessage?: string): void
+  endTurn(stopReason: "stop" | "length" | "error" | "aborted", errorMessage?: string): void
 }
 
 /** `Run mcp_rubato-tools_bash curl …` is Rubato's `bash`; AGY's own tools keep their title or kind. */

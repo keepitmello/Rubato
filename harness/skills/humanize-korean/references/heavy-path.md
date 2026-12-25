@@ -1,36 +1,17 @@
-# Heavy 경로 (3+콜) — 중증 AI 슬롭·검증 증적 필요
+# 정밀 경로 (`--strict`) — 중증 AI 초안·전 구간 대조 검증
 
-> SKILL.md에서 이관. **경로가 heavy로 확정되면**(사용자 `--strict`·"정밀 모드" 등, route_hint=heavy, 부분 재실행) 이 파일을 읽고 따른다. 공통 단계(Phase 2.4·2.5, finalize 승급 규칙, 결과 전달)는 SKILL.md에 있다.
+> 사용자가 `--strict`·"정밀 모드"·"정밀하게"를 요청했거나, AI 티가 심하고 길어 단계를 나누어 대조 검증할 때 따른다. 공통 보존 경계는 `SKILL.md`에 있다.
+> 이 설치에는 외부 파이프라인 스크립트(`prepare_monolith_input.py`, `reassemble_chunks.py`, `verify_gates.py`)가 포함되어 있지 않으므로, 아래 절차는 스크립트 없이 직접(또는 현재 허용된 모델 라우트의 서브에이전트로) 수행한다.
 
-- **P1 진단**: SKILL.md Standard 경로 1과 동일 — `humanize-diagnostician` 1콜 → `02_diagnosis.md`. 장문이라도 진단은 통짜 1콜(전 청크 공유)이다.
-- **P2 겨냥 윤문**:
-  1. shim으로 진단 결합 (Bash). **heavy에서만** `--chunk`를 함께 줄 수 있다:
-     ```
-     python3 ${SKILL_ROOT}/scripts/prepare_monolith_input.py --run-dir _workspace/{run_id} --genre {genre} --diagnosis _workspace/{run_id}/02_diagnosis.md --chunk
-     ```
-  2. **청크 경로 판정**: `chunk_manifest.json`의 body 청크(passthrough 제외)가 **2개 이상일 때만** 청크 경로 → 아래「청크 병렬 절차」를 따른다. **1개면 단일 monolith 콜로 처리한다.** 이때 입력 파일은 manifest가 있으면 그 청크의 `input_file` 값을, 없으면 `01_input_with_metrics.txt`를 쓴다.
-  3. **단일 콜(기본)**: `humanize-monolith` 1회 호출(`input_path=01_input_with_metrics.txt`). monolith는 진단문을 앞머리에서 읽고 지배 패턴을 겨냥해 윤문한다. → `final.md`.
-- **P2.5 구조 게이트**: Phase 2.4 복원 → Phase 2.5 게이트(`verify_gates.py --genre {genre}`, Bash 1회 — LLM 콜 아님).
-- **P3 finalize (heavy는 항상)**: `humanize-finalizer`를 `Agent` 도구로 1회 호출.
-  - 입력: `original_path=01_input.txt`, `rewritten_path=final.md`, `diagnosis_path=02_diagnosis.md`
-  - 원문↔윤문본 **직접 대조**로 의미 보존 15항(각주·제목·없던 주장 주입 포함) + 자연성(잔존 + 과윤문 양방향)을 판정하고 **문제 구간만 국소 보정**(전체 재작성 금지).
-  - 출력: 보정된 `final.md`(원본은 `final_pre_finalize.md` 백업) + `09_finalize.json`.
-  - `verdict=hold_and_report`면 사람 검토 안내. 그 외 finalize 후 `verify_gates.py`를 한 번 더 돌려 최종 변경률 확정.
+## 절차
 
-## 청크 병렬 절차 (shim이 body 청크를 2개 이상 만든 경우만)
+1. **지배 패턴 진단** (`roles/diagnostician.md` 참고): 글 전체를 한 번에 훑어 장르·레지스터, 지배 패턴 3~6개(근거 포함), 보존 대상(내용 앵커·서법·고유명사·수치·인용)을 정리한다.
+2. **단일 흐름 윤문** (`roles/monolith.md` 참고): 1만 자급도 가능하면 한 흐름으로 일관되게 다듬는다. 한 번에 다루기 어려운 초장문만 문단 경계로 나누어 처리하되, 경계 전후 2문단의 문체 이음매를 마지막에 맞춘다.
+3. **전 구간 원문 직접 대조 및 국소 보정** (`roles/finalizer.md` 참고):
+   - 원문과 윤문본(필자 샘플이 있으면 함께)을 문단별로 나란히 놓고 사실·주장·극성·인과·조건·서법·수치·고유명사·인용·각주·제목·내용 앵커를 점검한다.
+   - 실측 함정(`restore-and-gate.md`)인 **서법 증발**, **연결어미 뒤 쉼표 역주입**, **원문에 없던 상투구·은유 삽입**, **대구 전멸** 여부를 직접 확인한다.
+   - 문제가 있는 구간만 국소 보정하거나 원문으로 되돌린다(전체 재작성 금지). 국소 보정으로 의미를 확신할 수 없으면 억지로 고치지 말고 해당 구간을 그대로 알린다.
 
-### `--chunk` shim이 하는 일
+## 독립 검토가 필요할 때
 
-- 분할 여부·경계는 100% shim(Python)이 정한다(문단·문장 경계, 헤딩 승격, 말미 각주 passthrough — 청킹 임계는 shim 관리).
-- 산출: `01_chunk_{NN}_input_with_metrics.txt` N개 + `chunk_manifest.json`.
-- 청킹은 shim의 결정이지 오케스트레이터의 추측이 아니다(판정은 위 P2-2).
-
-### 청크 병렬 실행
-
-- 각 body 청크를 monolith로 **병렬 호출**(동시 최대 4). 입력·출력 파일명은 manifest의 **`input_file`·`rewritten_file` 필드를 그대로** 사용한다 — 파일명을 직접 조립하지 않는다(인덱싱 불일치 사고 방지).
-- 각 청크 콜은 같은 `quick_rules_path`(파일 참조)와 같은 `02_diagnosis.md`를 공유한다. **룰북·진단 전문을 청크 프롬프트에 복붙하지 않는다** — 재로드 비용이 청킹 토큰 폭발의 주범이었다(design-notes.md「단일 콜 우선」).
-- 재조립: `python3 ${SKILL_ROOT}/scripts/reassemble_chunks.py --run-dir _workspace/{run_id}` → `03_reassembled.md`(passthrough 원문 삽입 + 문자수 대사). 이걸 `final.md`로 삼는다.
-- 청크 경계 문체 이음매가 어색하면 경계 전후 2문단만 monolith로 국소 패치(전역 재작성 금지 — 의미 드리프트 유발).
-- **재청킹 주의**: `--chunk` 재실행 시 경계가 바뀌므로 기존 `02_chunk_*_rewritten.txt`는 shim이 자동 삭제한다(`stale_removed`). 청킹 후 입력을 수정하면 재청킹부터 다시 한다.
-
-이후 P2.5 게이트·P3 finalize는 위 절차 그대로다.
+원문 대조를 별도 문맥에서 독립적으로 돌릴 때는 현재 허용된 모델 라우트를 따른다(특정 모델을 하드코딩하지 않는다). 검토자에는 원문, 윤문본, 보존 경계(및 필자 샘플)를 함께 넘겨 직접 대조하게 한다.

@@ -466,7 +466,7 @@ test('work piece is optional and additive: unmapped private companions stay inta
   // Writing personal work rules adds them right after companion / Ask first.
   writePiece('work', '## My team habit\nKeep PRs tiny.', { defaultsDir, env });
   const updatedPrompt = composeCompanionPrompt({ defaultsDir, env });
-  assert.match(updatedPrompt, /## Ask first[\s\S]*## My team habit\nKeep PRs tiny\./);
+  assert.match(updatedPrompt, /private-companion\n\n## My team habit\nKeep PRs tiny\./);
   // #2: Private companion required pieces are never marked overridesDefault or deleted when emptied.
   assert.equal(readPieces({ defaultsDir, env }).find((p) => p.id === 'companion').overridesDefault, undefined);
   assert.throws(() => writePiece('companion', '', { defaultsDir, env }), /requires a non-empty companion piece/);
@@ -753,11 +753,11 @@ test('bundled companion.pi.md no longer contradicts external reply capability', 
   assert.doesNotMatch(text, /내 손으로 다른 사람한테 바로 보내는 길은 없어/);
 });
 
-test('what the companion asks first: the person writes it; null keeps the default, an empty text means nothing beyond what goes outside (intent segno-lead-depth)', (t) => {
+test('what the companion asks first: blank by default; the person writes custom rules anytime, null/empty leaves only outbound approvals (intent segno-lead-depth)', (t) => {
   const env = sandbox(t);
   assert.equal(readSettings(env).approval.askFirst, null);
-  assert.equal(askFirstText(readSettings(env)), DEFAULT_ASK_FIRST);
-  assert.ok(DEFAULT_ASK_FIRST.trim().length > 0);
+  assert.equal(DEFAULT_ASK_FIRST, '');
+  assert.equal(askFirstText(readSettings(env)), '');
   writeSettings({ approval: { askFirst: '  - DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면  ' } }, env);
   assert.equal(askFirstText(readSettings(env)), '- DB 마이그레이션은 묻고, 새 테이블 추가는 알아서 해\n- 화면', 'the person\'s text is used as written, trimmed');
   writeSettings({ heartbeat: { everyMinutes: 45 } }, env);
@@ -765,26 +765,25 @@ test('what the companion asks first: the person writes it; null keeps the defaul
   writeSettings({ approval: { askFirst: '' } }, env);
   assert.equal(askFirstText(readSettings(env)), '');
   writeSettings({ approval: { askFirst: null } }, env);
-  assert.equal(askFirstText(readSettings(env)), DEFAULT_ASK_FIRST, 'null goes back to the default');
+  assert.equal(askFirstText(readSettings(env)), '', 'null goes back to the blank default');
   assert.throws(() => writeSettings({ approval: { askFirst: 3 } }, env), /approval.askFirst must be text/);
   assert.throws(() => writeSettings({ approval: [] }, env), /approval must be an object/);
   assert.throws(() => writeSettings({ approval: { askFirst: 'x'.repeat(ASK_FIRST_LIMIT + 1) } }, env), /at most/);
 });
 
-test('the composed prompt carries the person\'s ask-first list right after the companion piece, a personal companion piece too', (t) => {
+test('the composed prompt omits ## Ask first when blank and injects it right after the companion piece when custom rules are set', (t) => {
   const env = sandbox(t);
   const prompt = composeCompanionPrompt({ defaultsDir, env });
   const work = prompt.indexOf(readFileSync(path.join(defaultsDir, 'companion.pi.md'), 'utf8').trim());
-  const list = prompt.indexOf('## Ask first');
-  assert.ok(work >= 0 && list > work, 'after the work rules');
-  assert.ok(prompt.includes(DEFAULT_ASK_FIRST));
+  assert.ok(work >= 0, 'companion work rules are present');
+  assert.doesNotMatch(prompt, /^## Ask first$/m, 'blank default omits any dangling ## Ask first section');
+  assert.match(prompt, /Outbound and hard-to-reverse actions/, 'outbound safety approvals remain intact');
   writePiece('companion', '# 내가 사는 법\n\n내 방식.', { defaultsDir, env });
   writeSettings({ approval: { askFirst: '- 화면만 물어봐' } }, env);
   const own = composeCompanionPrompt({ defaultsDir, env });
   assert.match(own, /내 방식\.\n\n## Ask first\n\n[^\n]+\n\n- 화면만 물어봐/);
-  assert.ok(!own.includes(DEFAULT_ASK_FIRST));
   writeSettings({ approval: { askFirst: '' } }, env);
-  assert.match(composeCompanionPrompt({ defaultsDir, env }), /## Ask first\n\n[^\n]+\n\nNo additional criteria\./);
+  assert.doesNotMatch(composeCompanionPrompt({ defaultsDir, env }), /^## Ask first$/m, 'explicit empty string also omits ## Ask first cleanly');
 });
 
 test('working lead dismissals persist beside placements, prune past 7d, and restore on undo', (t) => {

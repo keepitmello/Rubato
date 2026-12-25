@@ -66,11 +66,11 @@ Remove or demote clutter while composing and viewing the result, without inventi
 
 ## 9. Render and walk the path
 
-Obtain evidence for the changed property and its coupled behavior. For an interaction change, use the real control from a realistic state and observe its result, relevant error recovery and resume. Selection that changes only its own color has not proved selection→preview. A still image cannot establish playback rhythm or synchronized media.
+Obtain evidence for the changed property and its coupled behavior. For an interaction change, use the real control from a realistic state and observe its result, relevant error recovery and resume. Selection that changes only its own color has not proved selection→preview. A still image cannot establish playback rhythm or synchronized media. For comparative or improvement claims when a prior version or real reference exists, check the same difficult state, content, and control path before and after—a single attractive isolated render does not prove an improvement.
 
 Check the relevant viewports, keyboard/focus, text readability, browser errors, clipping, contrast and source-backed constraints where affected; explicit required checks still run. Reuse earlier passing observations only while the target and dependencies remain valid. A local text edit need not restart unrelated end-to-end flows, but it can still affect wrapping, accessible naming or meaning.
 
-Keep enough inputs, observations and artifact references to reproduce decisive checks in the existing evidence location. Fix inspectable in-scope omissions before passing the design problem back to the user. When the work changes what people see, hand back the rendered result or a before/after image with the report. An explicit preview checkpoint still ends the assignment even with reported gaps.
+Keep enough inputs, observations and artifact references to reproduce decisive checks in the existing evidence location. Fix inspectable in-scope omissions before passing the design problem back to the user. When the work changes what people see, hand back the rendered result—or matched before/after views on the same hard state when claiming an improvement over a prior version. An explicit preview checkpoint still ends the assignment even with reported gaps.
 
 ## 10. Fresh-eyes review
 

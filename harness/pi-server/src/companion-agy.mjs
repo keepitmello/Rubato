@@ -17,6 +17,8 @@ import { resolvePlainNodeExecutable } from '../../t3-integration/agy-lead.mjs';
 import { createAgySpeedTracker, defaultAgySpeedStateDir } from '../../t3-integration/src/agy-speed.mjs';
 import { SCHEDULED_AGY_EFFORTS } from './scheduled-agy.mjs';
 import { hasToolHook } from '../../pi-runtime/features/tool-policy/hooks.mjs';
+import { isUnattendedEnv, REPORT_BROKEN_ENV_TOOL } from '../../pi-runtime/features/prompt-rules/broken-env.mjs';
+import { computerUseSupportedOnPlatform } from '../../pi-runtime/features/media-tools/src/research/computer-use-config.mjs';
 
 export const COMPANION_AGY_PROVIDER = 'rubato-companion-acp';
 export const HYDROGEN = 'gemini-4-hydrogen-medium';
@@ -128,19 +130,55 @@ function clampOrdinaryAgyEffort(requested, offeredValues) {
 
 // Deterministic alwaysLoad prefixes keep prompt cache stable across session/new and session/resume.
 // All 7 context-notes tools stay directly loaded (never hidden behind tool_search).
-export const COMPANION_ALWAYS_LOAD = Object.freeze([
+const COMPANION_CORE_TOOLS = Object.freeze([
   'reply', 'present', 'tool_search', 'memory_search', 'memory_read', 'companion_search', 'read', 'edit', 'write', 'bash',
   'browser_agent',
   'session_create', 'session_send', 'session_list', 'session_search', 'session_read', 'session_stop',
   'companion_commit', 'companion_settings', 'call_say', 'call_pass',
-  ...CONTEXT_NOTES_TOOL_NAMES,
 ]);
-export const SESSION_ALWAYS_LOAD = Object.freeze([
+const SESSION_CORE_TOOLS = Object.freeze([
   'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
   'grep', 'find', 'ls', 'browser_agent', 'Agent', 'TaskOutput', 'team_create', 'todo',
   'session_list', 'session_search', 'session_read',
-  ...CONTEXT_NOTES_TOOL_NAMES,
 ]);
+
+/**
+ * Deterministic alwaysLoad tool prefix for AGY ACP companions and leads.
+ * Keeps parity with native Pi and T3-launched AGY leads (`computer_use` on macOS/Windows,
+ * `update_goal` when a goal is active, `report_broken_environment` on unattended/scheduled/goal leads)
+ * while preserving CONTEXT_NOTES_TOOL_NAMES at the tail for cache stability.
+ */
+export function resolveAgyAlwaysLoad({
+  isSession = false,
+  nativeRead = false,
+  scheduled = false,
+  goalActive = false,
+  contextTools,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  const activeNames = new Set(
+    Array.isArray(contextTools)
+      ? contextTools.map(tool => (typeof tool === 'string' ? tool : tool?.name)).filter(Boolean)
+      : [],
+  );
+  const base = isSession ? [...SESSION_CORE_TOOLS] : [...COMPANION_CORE_TOOLS];
+  if (computerUseSupportedOnPlatform(platform) || activeNames.has('computer_use')) {
+    const afterBrowser = base.indexOf('browser_agent');
+    base.splice(afterBrowser >= 0 ? afterBrowser + 1 : base.length, 0, 'computer_use');
+  }
+  if (isSession) {
+    const hasGoal = Boolean(goalActive || activeNames.has('update_goal'));
+    if (hasGoal) base.push('update_goal');
+    const unattended = Boolean(scheduled || hasGoal || isUnattendedEnv(env) || activeNames.has(REPORT_BROKEN_ENV_TOOL));
+    if (unattended) base.push(REPORT_BROKEN_ENV_TOOL);
+  }
+  const mapped = nativeRead ? base.map(name => (name === 'read' ? 'media_plan' : name)) : base;
+  return Object.freeze([...mapped, ...CONTEXT_NOTES_TOOL_NAMES]);
+}
+
+export const COMPANION_ALWAYS_LOAD = resolveAgyAlwaysLoad({ isSession: false, nativeRead: false });
+export const SESSION_ALWAYS_LOAD = resolveAgyAlwaysLoad({ isSession: true, nativeRead: false });
 
 const SHARED_APPDATA_ENTRIES = Object.freeze([
   'antigravity-oauth-token',
@@ -378,8 +416,6 @@ const digest = value => createHash('sha256').update(JSON.stringify(value)).diges
 // Keep the old identity byte-for-byte for existing ACP checkpoints.
 const MCP_AGENT_CONFIG = { nativeTools: false, scopedMcp: true };
 const READ_AGENT_CONFIG = { nativeTools: ['read_file'], scopedMcp: true };
-const ORDINARY_READ_TOOLS = Object.freeze(SESSION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
-const COMPANION_READ_TOOLS = Object.freeze(COMPANION_ALWAYS_LOAD.map(name => name === 'read' ? 'media_plan' : name));
 const WIN_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
 const WIN_UNC_PATH = /^\\\\/;
 
@@ -1622,8 +1658,17 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           // restricted permission presets or a read hook must be enforced.
           const nativeRead = Boolean(options.providerNativeReadAllowed?.() &&
             !await hasToolHook(options.providerExecAgentDir, 'read'));
-          const key = digest([nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary,
-            options.providerExecCwd, systemPrompt, edit, windowBoundary, choice, interveningOtherModel]);
+          const goalActive = Boolean(
+            isSession && (
+              context.tools?.some(tool => tool?.name === 'update_goal') ||
+              branch?.some(entry => entry.type === 'custom_message' && entry.customType === 'rubato-session-message' &&
+                entry.details?.kind === 'create' && entry.details?.goal === true)
+            ),
+          );
+          const keyParts = [nativeRead ? READ_AGENT_CONFIG : MCP_AGENT_CONFIG, owner, selected, scheduled, ordinary,
+            options.providerExecCwd, systemPrompt, edit, windowBoundary, choice, interveningOtherModel];
+          if (goalActive) keyParts.push('goal');
+          const key = digest(keyParts);
           const lastBranchMessage = branch?.findLast(entry => entry.type === 'message')?.message;
           const continuingAfterTools = lastBranchMessage?.role === 'toolResult';
           // A rewind leaves this branch's last checkpoint behind a native session that has gone on.
@@ -1988,9 +2033,13 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
               },
               deferredInvoker: true,
               nativeRead,
-              alwaysLoad: nativeRead
-                ? (isSession ? ORDINARY_READ_TOOLS : COMPANION_READ_TOOLS)
-                : (isSession ? SESSION_ALWAYS_LOAD : COMPANION_ALWAYS_LOAD),
+              alwaysLoad: resolveAgyAlwaysLoad({
+                isSession,
+                nativeRead,
+                scheduled: Boolean(scheduled),
+                goalActive,
+                contextTools: context.tools,
+              }),
             });
             return {
               name: isSession ? 'rubato_session' : 'rubato_companion',

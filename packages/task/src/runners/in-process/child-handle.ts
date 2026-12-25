@@ -70,9 +70,18 @@ export type RunnerFailure = {
 }
 
 export type RunnerOutcome =
-  | { readonly status: "completed"; readonly finalResponse: string }
+  | { readonly status: "completed"; readonly finalResponse: string; readonly incomplete?: "length" | "empty" }
   | { readonly status: "error"; readonly failure: RunnerFailure; readonly killed?: boolean }
   | { readonly status: "cancelled" }
+
+// A finished run and a complete return are separate facts. Only the manager knows
+// whether a silent close is a resident teammate parking between assignments.
+export function completedTurn(finalResponse: string, stopReason?: string, terminalText: string = finalResponse): Extract<RunnerOutcome, { status: "completed" }> {
+  const limited = stopReason === "length" || stopReason === "max_tokens" || stopReason === "max_turn_requests"
+  if (limited) return { status: "completed", finalResponse, incomplete: "length" }
+  if (finalResponse && !terminalText.trim()) return { status: "completed", finalResponse, incomplete: "empty" }
+  return { status: "completed", finalResponse }
+}
 
 export type ChildHandle = ChildModelControl & {
   readonly task_id: string
@@ -164,7 +173,7 @@ function observeTurnEvent(observation: TurnObservation, event: ChildSessionEvent
   if (!isRecord(message) || message.role !== "assistant") return
   observation.bouncedDropDone = false
   const text = assistantText(message)
-  if (text !== undefined) observation.text = text
+  observation.text = text
   observation.stopReason = typeof message.stopReason === "string" ? message.stopReason : undefined
   observation.errorMessage = typeof message.errorMessage === "string" ? message.errorMessage : undefined
   if (text !== undefined && observation.stopReason !== "toolUse") observation.turnEnds.push(text)
@@ -200,9 +209,9 @@ function turnOutcome(session: ChildSession, observation: TurnObservation): Runne
       },
     }
   }
-  if (observation.turnEnds.length > 1) return { status: "completed", finalResponse: observation.turnEnds.join("\n\n") }
-  if (observation.text !== undefined) return { status: "completed", finalResponse: observation.text }
-  if (!observation.bounced) {
+  const final = observation.turnEnds.length > 0 ? observation.turnEnds.join("\n\n") : observation.text
+  if (final !== undefined) return completedTurn(final, observation.stopReason, observation.text ?? "")
+  if (!observation.bounced && observation.stopReason !== "stop" && observation.stopReason !== "length") {
     const final = session.getLastAssistantText()
     if (final !== undefined && final.length > 0 && final !== observation.baseline) {
       return { status: "completed", finalResponse: final }

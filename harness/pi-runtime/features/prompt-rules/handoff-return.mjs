@@ -7,6 +7,9 @@
 // (via `agent_end` -> hidden `followUp` before `agent_settled`), so parent runners and
 // `companion-follow.mjs` do not deliver the rejected draft prematurely. The 2nd attempt always
 // passes through automatically.
+import { readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { isCompanionEnv, isCoordinatedChildEnv, isRealUserMessage, messageTextOf } from "./elapsed-time.mjs";
 
 export const HANDOFF_RETURN_FACTORY_NAME = "rubato-handoff-return";
@@ -14,12 +17,15 @@ export const HANDOFF_RETURN_MESSAGE_TYPE = "rubato-handoff-return-gate";
 export const HANDOFF_RETURN_BOUNCE_ENTRY_TYPE = "rubato.handoff-return-bounce";
 export const HANDOFF_RETURN_HOLD_QUERY_EVENT = "rubato.handoff-return.query-hold";
 export const WAKE_SOURCE_STATE_EVENT = "wake_source_state";
-export const HANDOFF_RETURN_MAX_CHARS = 700;
-export const HANDOFF_RETURN_MAX_LINES = 10;
+export const HANDOFF_RETURN_MAX_CHARS = 1200;
+export const HANDOFF_RETURN_MAX_LINES = 18;
 
 const SESSION_MESSAGE_TYPE = "rubato-session-message";
 const COMPANION_HANDOFF_KINDS = new Set(["create", "message"]);
 const TERMINAL_STOP_REASONS = new Set(["stop", "end_turn"]);
+const TEAMMATE_ROLES = new Set(["teammate", "owner", "verifier"]);
+const OPEN_BOARD_TASK_STATUSES = new Set(["pending", "claimed", "in_progress"]);
+const USER_DECIDES_PATTERN = /\[user decides\]/i;
 
 export function isHandoffChildEnv(env = process.env) {
   if (!env || typeof env !== "object") return false;
@@ -27,6 +33,152 @@ export function isHandoffChildEnv(env = process.env) {
   if (isCoordinatedChildEnv(env)) return true;
   const role = String(env.RUBATO_PI_ROLE ?? "").trim().toLowerCase();
   return role === "teammate";
+}
+
+export function isTeammateEnv(env = process.env) {
+  if (!env || typeof env !== "object") return false;
+  if (isCompanionEnv(env)) return false;
+  if (String(env.RUBATO_TASK_MEMBER ?? "").trim() || String(env.SENPI_TASK_MEMBER ?? "").trim()) return true;
+  const role = String(env.RUBATO_PI_ROLE ?? "").trim().toLowerCase();
+  return TEAMMATE_ROLES.has(role);
+}
+
+function canonicalToolName(name) {
+  if (typeof name !== "string") return "";
+  const trimmed = name.trim();
+  if (trimmed === "session_send" || trimmed === "team_send") return trimmed;
+  const match = trimmed.match(/(?:^|__|_)(session_send|team_send)$/);
+  return match ? match[1] : trimmed;
+}
+
+export function hasExplicitUserDecisionTag(text) {
+  return typeof text === "string" && USER_DECIDES_PATTERN.test(text);
+}
+
+function collectToolResultsById(messages) {
+  const results = new Map();
+  for (const raw of messages) {
+    const msg = unwrapMessage(raw);
+    if (msg?.role === "toolResult" && typeof msg.toolCallId === "string" && msg.toolCallId) {
+      results.set(msg.toolCallId, msg);
+    }
+  }
+  return results;
+}
+
+function isCompanionTarget(target, companionFrom) {
+  if (typeof target !== "string") return false;
+  const normalized = target.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized === "companion" || normalized.startsWith("companion:")) return true;
+  if (companionFrom && typeof companionFrom === "object") {
+    for (const candidate of [companionFrom.sessionId, companionFrom.companionId, companionFrom.title]) {
+      if (typeof candidate === "string" && candidate.trim().toLowerCase() === normalized) return true;
+    }
+  }
+  return false;
+}
+
+export function sentSessionMessageToCompanionInTurn(messages = [], companionFrom = null) {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const resultsById = collectToolResultsById(messages);
+  for (const raw of messages) {
+    const msg = unwrapMessage(raw);
+    if (
+      msg?.role === "toolResult" &&
+      canonicalToolName(msg.toolName) === "session_send" &&
+      !msg.isError &&
+      msg.details?.to?.companion === true
+    ) {
+      return true;
+    }
+  }
+  for (const raw of messages) {
+    const msg = unwrapMessage(raw);
+    if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    for (const part of msg.content) {
+      if (part?.type !== "toolCall" || canonicalToolName(part.name) !== "session_send") continue;
+      const result = typeof part.id === "string" ? resultsById.get(part.id) : undefined;
+      if (result?.isError) continue;
+      if (result?.details?.to?.companion === true) return true;
+      const args = part.arguments && typeof part.arguments === "object" ? part.arguments : null;
+      if (isCompanionTarget(args?.sessionId, companionFrom)) return true;
+    }
+  }
+  return false;
+}
+
+export function sentTeamMessageInTurn(messages = []) {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const resultsById = collectToolResultsById(messages);
+  for (const raw of messages) {
+    const msg = unwrapMessage(raw);
+    if (
+      msg?.role === "toolResult" &&
+      canonicalToolName(msg.toolName) === "team_send" &&
+      !msg.isError &&
+      msg.details?.kind !== "cold_context"
+    ) {
+      return true;
+    }
+  }
+  for (const raw of messages) {
+    const msg = unwrapMessage(raw);
+    if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    for (const part of msg.content) {
+      if (part?.type !== "toolCall" || canonicalToolName(part.name) !== "team_send") continue;
+      const result = typeof part.id === "string" ? resultsById.get(part.id) : undefined;
+      if (result && (result.isError || result.details?.kind === "cold_context")) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function expandHomeDir(dirPath, env) {
+  const home = String(env?.HOME ?? env?.USERPROFILE ?? "").trim() || homedir();
+  if (dirPath === "~") return home;
+  if (dirPath.startsWith("~/") || dirPath.startsWith("~\\")) return join(home, dirPath.slice(2));
+  return dirPath;
+}
+
+export function hasOpenAssignedBoardTask(env = process.env) {
+  if (!env || typeof env !== "object") return false;
+  const identity = String(env.RUBATO_TASK_MEMBER ?? env.SENPI_TASK_MEMBER ?? "").trim();
+  const configRaw = String(env.RUBATO_TASK_TEAM_CONFIG ?? env.SENPI_TASK_TEAM_CONFIG ?? "").trim();
+  if (!identity || !configRaw) return false;
+  const parts = identity.split("::");
+  if (parts.length !== 2) return false;
+  const [teamRunId, memberName] = parts;
+  if (!teamRunId || !memberName || /[\\/]|^\.\.$/.test(teamRunId) || teamRunId.includes("..")) return false;
+  let baseDir;
+  try {
+    const parsed = JSON.parse(configRaw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const rawBase = typeof parsed.base_dir === "string" && parsed.base_dir.trim()
+      ? parsed.base_dir.trim()
+      : join(String(env.HOME ?? env.USERPROFILE ?? "").trim() || homedir(), ".rubato");
+    baseDir = expandHomeDir(rawBase, env);
+  } catch {
+    return false;
+  }
+  const tasksDir = join(baseDir, "runtime", teamRunId, "tasks");
+  let files;
+  try {
+    files = readdirSync(tasksDir);
+  } catch {
+    return false;
+  }
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const task = JSON.parse(readFileSync(join(tasksDir, file), "utf8"));
+      if (task?.owner === memberName && OPEN_BOARD_TASK_STATUSES.has(task?.status)) return true;
+    } catch {
+      // skip unreadable or malformed task files
+    }
+  }
+  return false;
 }
 
 /** Extract only the final assistant reply text after the last toolCall part (ACP may merge turns). */
@@ -99,16 +251,26 @@ export function classifyTurnOrigin(entryOrMessage) {
   return null;
 }
 
-export function latestTurnOrigin(runMessages = [], branch = []) {
+export function latestTurnOriginInfo(runMessages = [], branch = []) {
   for (let i = runMessages.length - 1; i >= 0; i -= 1) {
     const origin = classifyTurnOrigin(runMessages[i]);
-    if (origin !== null) return origin;
+    if (origin !== null) {
+      const msg = unwrapMessage(runMessages[i]);
+      return { origin, from: origin === "companion" ? (msg?.details?.from ?? null) : null };
+    }
   }
   for (let i = branch.length - 1; i >= 0; i -= 1) {
     const origin = classifyTurnOrigin(branch[i]);
-    if (origin !== null) return origin;
+    if (origin !== null) {
+      const msg = unwrapMessage(branch[i]);
+      return { origin, from: origin === "companion" ? (msg?.details?.from ?? null) : null };
+    }
   }
   return null;
+}
+
+export function latestTurnOrigin(runMessages = [], branch = []) {
+  return latestTurnOriginInfo(runMessages, branch)?.origin ?? null;
 }
 
 export function isCompanionAssignedTurn(runMessages = [], branch = []) {
@@ -129,10 +291,12 @@ export function createHandoffReturnExtension({
     if (typeof pi?.on !== "function") return;
     if (isCompanionEnv(env)) return;
     const isChild = isHandoffChildEnv(env);
+    const isTeammate = isTeammateEnv(env);
     const awaitedWakes = new Map();
     let bounced = false;
     let aborted = false;
     let lastOrigin = null;
+    let lastCompanionFrom = null;
 
     const hasActiveAwaitedWake = () => {
       const currentNow = now();
@@ -160,6 +324,7 @@ export function createHandoffReturnExtension({
       bounced = false;
       aborted = false;
       lastOrigin = null;
+      lastCompanionFrom = null;
       awaitedWakes.clear();
     };
 
@@ -178,8 +343,11 @@ export function createHandoffReturnExtension({
       let branch = [];
       if (!isChild) {
         try { branch = ctx?.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
-        const observedOrigin = latestTurnOrigin(messages, branch);
-        if (observedOrigin !== null) lastOrigin = observedOrigin;
+        const observed = latestTurnOriginInfo(messages, branch);
+        if (observed !== null) {
+          lastOrigin = observed.origin;
+          lastCompanionFrom = observed.from;
+        }
       }
 
       // 2nd attempt always passes through automatically (zero infinite loops).
@@ -201,7 +369,16 @@ export function createHandoffReturnExtension({
       // Do not bounce intermediate turns while a goal is still active or awaited work will wake the turn.
       if (hasActiveAwaitedWake() || isHeldByCompanionWorkflow()) return;
 
+      // Skip when a companion-assigned lead already sent a session_send to the companion this turn.
+      if (!isChild && lastOrigin === "companion" && sentSessionMessageToCompanionInTurn(messages, lastCompanionFrom)) return;
+
+      // Skip when a resident teammate sent a team_send this turn or still holds open assigned board tasks.
+      if (isTeammate && (sentTeamMessageInTurn(messages) || hasOpenAssignedBoardTask(env))) return;
+
       const reply = extractFinalReplyText(answer.content);
+      // Skip explicit [user decides] decision proposals so real options are not truncated into a bounce.
+      if (hasExplicitUserDecisionTag(reply)) return;
+
       const check = evaluateHandoffReturn(reply, { maxChars, maxLines });
       if (!check.exceeded) return;
 

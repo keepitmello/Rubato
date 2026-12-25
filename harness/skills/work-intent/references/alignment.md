@@ -16,7 +16,7 @@ something to read, not ask them to repeat.
 Use focused, non-implementing discovery subagents when useful and authorized; they gather
 evidence under a draft and the existing permission/model/budget rules. Their brief names
 the fact to resolve, read boundary, allowed disposable checks, budget and return evidence.
-No production changes, continuing-owner team, or materially costly/unapproved model use is
+No production changes, unapproved build work, or materially costly/approval-gated model use is
 hidden in "discovery". Existing allowed local tests or disposable experiments may verify a
 claim; new commitments still need their normal authorization. No ask-before-every-read
 gate.
@@ -44,18 +44,21 @@ merely because research suggests it would be beneficial.
 
 ## Use the existing approval moment
 
-Prepare intent and the minimal team together, grounded in discovery. Show the recommendation
-and residual choices in the user's language. Proper model names may stay; explain what
-each person-like role is responsible for. Keep file lists, tool names, opaque identifiers,
-reasoning-effort enum values and hashes in the internal mission/brief unless the user
-requested them. Translate effort into its practical level when material; internal records
-still carry the exact supported model/effort for approval traceability.
+Ask for confirmation only when there is a real human decision: open direction or scope,
+an approval-gated model, a material cost/risk jump, an active frame boundary, or an
+irreversible action. Clear goals and discovery staffed from authorized models in
+`Settings › Models` need no separate roster confirmation (`agent-taskforce/LEAD.md`).
 
-Default to one concise combined proposal and one human confirmation, not one approval per
-field. The summary must faithfully cover material outcomes, constraints, non-goals and
-commitments; brevity is not permission to hide them. Link the proposal message to the
-exact intent revision and proposed roster in the existing mission. The conversation is
-the approval evidence; no new registry or parallel requirements document is needed.
+When confirmation is needed, default to one concise proposal and one human reply—not one
+approval per field. Show the recommendation, residual choices, and any approval-gated
+model or material cost/staffing commitment in the user's language. Keep file lists, tool
+names, opaque identifiers, reasoning-effort enum values and hashes in the internal
+mission/brief unless the user requested them; internal records still carry exact model
+and effort values for traceability. The summary must faithfully cover material outcomes,
+constraints, non-goals and commitments; brevity is not permission to hide them. Link the
+proposal message to the exact intent revision (and any confirmed model/team commitment)
+in the existing mission. The conversation is the approval evidence; no new registry or
+parallel requirements document is needed.
 
 What a reply approves, and how to apply a correction, a delta or a partial approval,
 is in SKILL.md under "Show your reading and wait for acceptance"; the examples below
@@ -88,13 +91,19 @@ because it makes the implementation simpler.
 cause, choose within the accepted contract and verify. No new human question or intent
 revision is warranted merely because the file choice changed.
 
-**User reply.** After a complete intent/roster proposal, "좋아, 기존 계정은 그대로 두고
-진행해" can approve that precisely corrected version. "팀은 좋아, 계정 처리는 고민 중"
-only approves the team: do not silently pick the account behavior or launch dependent work.
+**New cost or gated model on settled scope.** An active intent is unchanged, and you want
+to switch an owner to an approval-gated model or add an external paid step that materially
+changes cost. Ask for that specific approval—settled scope does not authorize a gated
+model or material spend jump, just as authorized-model staffing on a settled goal needs no
+roster gate.
+
+**User reply.** After a proposal, "좋아, 기존 계정은 그대로 두고 진행해" approves that
+precisely corrected direction. "방향은 좋아, 유료 API 연동은 고민 중" approves only the
+direction: do not silently trigger the unapproved external commitment.
 
 ## Evidence basis and limits
 
 The 2026 source review and dates live in the existing `docs/work-intent.md` in the Rubato
 source repository, not in each work run. This workflow adapts information-value reasoning;
 it does not implement a calibrated numerical VoI controller, prove that one approval is
-universally optimal, or claim Anthropic uses this exact roster gate internally.
+universally optimal, or claim Anthropic uses this exact approval gate internally.

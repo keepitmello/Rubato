@@ -1,5 +1,7 @@
 # Frontend UX Task Design Failure Case Study and Prevention Playbook
 
+> **Historical record vs operative guidance:** Sections 2–10 record a real 2026-07-12 failure case and its lessons. **Operative guidance today lives in `../SKILL.md` and `frontend-creation.md`**, which take precedence over this file. Sections 11–16 are preserved as the original postmortem playbook drafts from that review-screen incident—do not treat incident-specific recipes there (such as rigid 7-phase sequences, path-card gates, or "Do not build the full queue until one item works") as universal rules.
+
 ## Table of contents
 
 1. [Purpose](#purpose)
@@ -12,12 +14,12 @@
 8. [The correct task model](#the-correct-task-model)
 9. [General prevention principles](#general-prevention-principles)
 10. [Copy and terminology rules](#copy-and-terminology-rules)
-11. [Frontend creation workflow](#frontend-creation-workflow)
-12. [Rendered verification protocol](#rendered-verification-protocol)
-13. [Stop-and-redesign triggers](#stop-and-redesign-triggers)
-14. [Review checklist](#review-checklist)
-15. [How to use this in a skill](#how-to-use-this-in-a-skill)
-16. [Condensed rules for SKILL.md](#condensed-rules-for-skillmd)
+11. [Frontend creation workflow (historical incident playbook)](#frontend-creation-workflow-historical-incident-playbook)
+12. [Rendered verification protocol (historical incident playbook)](#rendered-verification-protocol-historical-incident-playbook)
+13. [Stop-and-redesign triggers (historical incident playbook)](#stop-and-redesign-triggers-historical-incident-playbook)
+14. [Review checklist (historical incident playbook)](#review-checklist-historical-incident-playbook)
+15. [How to use this in a skill (historical authoring draft)](#how-to-use-this-in-a-skill-historical-authoring-draft)
+16. [Condensed rules for SKILL.md (historical authoring draft)](#condensed-rules-for-skillmd-historical-authoring-draft)
 17. [Non-goals and nuance](#non-goals-and-nuance)
 
 ## Purpose
@@ -561,7 +563,9 @@ Read the string as a first-time user. Remove or rewrite it if it sounds like:
 Do not mechanically apply the right-hand phrases. The correct copy depends on visible
 evidence and the product's domain language.
 
-## Frontend creation workflow
+## Frontend creation workflow (historical incident playbook)
+
+> *Historical postmortem draft from the 2026-07-12 review-screen incident. For current operative workflow, follow `frontend-creation.md` and `../SKILL.md`.*
 
 ### Phase 1: Frame before coding
 
@@ -632,7 +636,7 @@ Do not only resize components. At each viewport verify:
 Use the real route, real starting state, and real media. Complete the full path before
 reporting done.
 
-## Rendered verification protocol
+## Rendered verification protocol (historical incident playbook)
 
 ### Required path walkthrough
 
@@ -706,7 +710,7 @@ Verify:
 - Remaining risk:
 ```
 
-## Stop-and-redesign triggers
+## Stop-and-redesign triggers (historical incident playbook)
 
 Stop local patching and return to the path card when any one of these occurs:
 
@@ -733,7 +737,7 @@ Response procedure:
 6. Recompose evidence, action, and result.
 7. Walk the full rendered path again.
 
-## Review checklist
+## Review checklist (historical incident playbook)
 
 ### Task and mental model
 
@@ -780,7 +784,9 @@ Response procedure:
 - [ ] Browser errors and stale state were checked.
 - [ ] Screenshots or traces cover the flow, not only one component.
 
-## How to use this in a skill
+## How to use this in a skill (historical authoring draft)
+
+> *Preserved for provenance only; `../SKILL.md` and `frontend-creation.md` already supersede these original drafting notes.*
 
 ### Recommended placement
 
@@ -830,7 +836,7 @@ Add a direct link from SKILL.md such as:
 > confusion, or interfaces that need legends before the primary action makes sense,
 > read `references/task-design-failure-case-study.md` before implementation.
 
-## Condensed rules for SKILL.md
+## Condensed rules for SKILL.md (historical authoring draft)
 
 The following compact rules can be adapted into a frontend skill:
 

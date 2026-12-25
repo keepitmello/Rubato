@@ -21,15 +21,16 @@ Pass = **experiment approval (PASS-PROBE)**. Only the disposable experiment is a
 
 ### Stage (STANDARD)
 
-Applicability conditions (one or more):
-- Receives external evaluation, like a hackathon·contest
-- Multiple AI implementation workers move in parallel
-- Invests several days or more, or demo completeness matters
-- An organizer service·data link is subject to evaluation
+Applicability conditions (one or more — driven by real external exposure, harm, or irreversibility, not staffing count):
+- Receives external evaluation, like a hackathon·contest, or makes an external demo commitment
+- Invests substantial hard-to-reverse build effort (e.g., several days or more) where demo or product completeness matters
+- Depends on an organizer or partner service·data link that is subject to evaluation
+
+Running multiple parallel AI workers on a disposable local experiment does **not** escalate PROBE to STANDARD by itself.
 
 Required: all 8 fields (§5 adoption path required, and the organizer link chain `N/A + reason` if not applicable) + evidence grades + frame freeze + **one independent red team and one blind review**.
 
-The independent reviewers (both red team and blind review) are new sessions that took no part in writing the draft. If they are unavailable, record the user's exception approval in checklist §8 or hold. A self-red-team in the same session does not meet the STANDARD requirement.
+The independent reviewers (both evidence-aware red team and uncoached blind comprehension check; see `references/07-independent-review.md`) are new sessions that took no part in writing the draft. If they are unavailable, record the user's exception approval in checklist §8 or hold. A self-red-team in the same session does not meet the STANDARD requirement.
 
 Pass = **build approval (PASS-BUILD)**. Allows the demo·product implementation of the defined scope.
 

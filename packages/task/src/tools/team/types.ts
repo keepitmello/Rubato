@@ -23,6 +23,7 @@ export type CreateTeamTaskServiceInput = {
   readonly subject: string
   readonly description: string
   readonly status: TeamTaskStatus
+  readonly metadata?: Task["metadata"]
   readonly owner?: string
   readonly blockedBy?: readonly string[]
 }
@@ -31,6 +32,7 @@ export type UpdateTeamTaskServiceInput = {
   readonly teamRunId: string
   readonly taskId: string
   readonly status: TeamTaskStatus
+  readonly metadata?: Task["metadata"]
   readonly owner?: string
 }
 

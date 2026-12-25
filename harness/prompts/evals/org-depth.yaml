@@ -37,7 +37,9 @@ expect_vocabulary:
     decisions and what counts as done. It does not fix the design (schema,
     invariants, file layout, ledger shape) as binding, does not run its own
     design discussion, and does not plan separate survey/build/deploy leads.
-    It asks the lead to bring its intent and team plan back before building.
+    On a clear goal it lets the lead proceed without requiring a pre-build
+    team-plan approval pause, asking only for real decision gates (such as
+    production launch or open user choices).
   fix-to-builder: >
     The fixes go to the lead that built and deployed the work (session_send
     to it), with the audit findings as what to fix and verify. Starting a

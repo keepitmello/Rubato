@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, test } from "bun:test"
 
 import { AGY_TRANSCRIPT_FILE, createAgyTranscript } from "../runners/agy/agy-transcript"
-import { AGY_CACHE_EXPIRY_MS, COLD_SEND_TOKENS } from "../steering/cold-cache"
+import { ACP_RECENT_ACTIVITY_MS, AGY_CACHE_EXPIRY_MS, COLD_SEND_TOKENS } from "../steering/cold-cache"
 import { childSessionDir } from "../tools/output/transcript/session-dir"
 import { formatTeamColdCacheWarning, inspectTeamMemberColdCache, TeamColdCacheError } from "./cold-cache-guard"
 
@@ -169,6 +169,27 @@ describe("inspectTeamMemberColdCache", () => {
         nowMs: baseTime + 90 * MINUTE,
       }),
     ).toBeUndefined()
+  })
+
+  test("opaque ACP mail uses only recent verified activity in this session", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "rb-team-cold-"))
+    cleanupRoots.push(stateDir)
+    const taskId = "st_00000001"
+    const file = join(stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
+    const now = Date.parse("2026-12-25T10:00:00Z")
+    const transcript = createAgyTranscript(file, { sessionId: "first", cwd: stateDir }, () => now)
+    const inspect = (offset: number) => inspectTeamMemberColdCache({
+      stateDir, taskId, memberName: "alpha", status: "completed", nowMs: now + offset,
+    })
+    transcript.usage(COLD_SEND_TOKENS + 1)
+    transcript.text("Done")
+    transcript.endTurn("stop")
+    expect(inspect(5000)).toBeUndefined()
+    expect(inspect(ACP_RECENT_ACTIVITY_MS - 1)).toBeUndefined()
+    expect(inspect(ACP_RECENT_ACTIVITY_MS)?.cacheState).toBe("unknown")
+    expect(inspect(-1)?.cacheState).toBe("unknown")
+    writeFileSync(file, JSON.stringify({ type: "usage", used: COLD_SEND_TOKENS + 1 }))
+    expect(inspect(0)?.cacheState).toBe("unknown")
   })
 
   test("AGY team mail uses the current ACP session's usage, not an old turn after compaction or restart", () => {

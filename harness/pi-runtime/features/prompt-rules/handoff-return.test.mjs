@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -20,12 +20,16 @@ import {
   createHandoffReturnExtension,
   evaluateHandoffReturn,
   extractFinalReplyText,
+  hasExplicitUserDecisionTag,
+  hasOpenAssignedBoardTask,
   isCompanionAssignedTurn,
   isHandoffChildEnv,
+  sentSessionMessageToCompanionInTurn,
+  sentTeamMessageInTurn,
 } from "./handoff-return.mjs";
 
-const LONG_CHARS = "Changed file A and updated multiple handlers across the codebase. ".repeat(14).trim(); // > 700 chars
-const LONG_LINES = Array.from({ length: 10 }, (_, i) => `- Change ${i + 1}: updated module ${i + 1}`).join("\n");
+const LONG_CHARS = "Changed file A and updated multiple handlers across the codebase. ".repeat(20).trim(); // > 1200 chars
+const LONG_LINES = Array.from({ length: 18 }, (_, i) => `- Change ${i + 1}: updated module ${i + 1}`).join("\n");
 const COMPACT_CARD = [
   "Retries no longer create duplicate orders.",
   "We now match the original order id after a timeout.",
@@ -89,18 +93,18 @@ function fixture(env = { RUBATO_PI_ROLE: "lead" }, options = {}) {
   return { emit, events, sent, entries };
 }
 
-test("threshold calibration: compact fact cards pass cleanly; over-char and >=10-line dumps trigger", () => {
-  assert.equal(HANDOFF_RETURN_MAX_CHARS, 700);
-  assert.equal(HANDOFF_RETURN_MAX_LINES, 10);
+test("threshold calibration: compact fact cards pass cleanly; over-char and >=18-line dumps trigger", () => {
+  assert.equal(HANDOFF_RETURN_MAX_CHARS, 1200);
+  assert.equal(HANDOFF_RETURN_MAX_LINES, 18);
 
   assert.equal(evaluateHandoffReturn("").exceeded, false);
   assert.equal(evaluateHandoffReturn("   \n\n  ").exceeded, false);
   assert.equal(evaluateHandoffReturn(COMPACT_CARD).exceeded, false);
-  assert.equal(evaluateHandoffReturn("x".repeat(700)).exceeded, false);
-  assert.equal(evaluateHandoffReturn("x".repeat(701)).exceeded, true);
+  assert.equal(evaluateHandoffReturn("x".repeat(1200)).exceeded, false);
+  assert.equal(evaluateHandoffReturn("x".repeat(1201)).exceeded, true);
 
-  const nineLinesWithBlanks = Array.from({ length: 9 }, (_, i) => `Line ${i + 1}`).join("\n\n");
-  assert.equal(evaluateHandoffReturn(nineLinesWithBlanks).exceeded, false);
+  const seventeenLinesWithBlanks = Array.from({ length: 17 }, (_, i) => `Line ${i + 1}`).join("\n\n");
+  assert.equal(evaluateHandoffReturn(seventeenLinesWithBlanks).exceeded, false);
   assert.equal(evaluateHandoffReturn(LONG_LINES).exceeded, true);
   assert.equal(evaluateHandoffReturn(LONG_CHARS).exceeded, true);
 });
@@ -478,7 +482,119 @@ test("live child session (Agent subagent & Team member via role-prompt-extension
   }
 });
 
-test("live ordinary user-facing Lead is NEVER gated even when replying with >700 chars and >=10 lines", async (t) => {
+test("skips bounce when companion-assigned lead already sent session_send to the companion in this turn", () => {
+  const { emit, sent } = fixture({ RUBATO_PI_ROLE: "lead" });
+
+  // Native toolResult with details.to.companion === true skips bounce
+  const sendCall = assistantMsg([{ type: "toolCall", id: "ss-1", name: "session_send", arguments: { sessionId: "segno-1", text: "Done." } }], { stopReason: "toolUse" });
+  const sendResult = { role: "toolResult", toolCallId: "ss-1", toolName: "session_send", isError: false, details: { to: { companion: true, sessionId: "segno-1" } } };
+  assert.equal(sentSessionMessageToCompanionInTurn([COMPANION_CREATE, sendCall, sendResult, assistantMsg(LONG_CHARS)], COMPANION_CREATE.details.from), true);
+  emit("agent_start");
+  emit("agent_end", { messages: [COMPANION_CREATE, sendCall, sendResult, assistantMsg(LONG_CHARS)] });
+  emit("agent_settled");
+  assert.equal(sent.length, 0);
+
+  // ACP/MCP-prefixed session_send targeting "companion" without toolResult details also skips bounce
+  const mcpCall = assistantMsg([{ type: "toolCall", id: "ss-2", name: "mcp_rubato-tools_session_send", arguments: { sessionId: "companion", text: "Question?" } }], { stopReason: "toolUse" });
+  emit("agent_start");
+  emit("agent_end", { messages: [COMPANION_MESSAGE, mcpCall, assistantMsg(LONG_CHARS)] });
+  emit("agent_settled");
+  assert.equal(sent.length, 0);
+
+  // Errored session_send or session_send to a non-companion session still bounces
+  const failedResult = { role: "toolResult", toolCallId: "ss-1", toolName: "session_send", isError: true, details: {} };
+  emit("agent_start");
+  emit("agent_end", { messages: [COMPANION_MESSAGE, sendCall, failedResult, assistantMsg(LONG_CHARS)] });
+  emit("agent_settled");
+  assert.equal(sent.length, 1);
+
+  const peerCall = assistantMsg([{ type: "toolCall", id: "ss-3", name: "session_send", arguments: { sessionId: "other-lead-99", text: "FYI" } }], { stopReason: "toolUse" });
+  const peerResult = { role: "toolResult", toolCallId: "ss-3", toolName: "session_send", isError: false, details: { to: { companion: false, sessionId: "other-lead-99" } } };
+  emit("agent_start");
+  emit("agent_end", { messages: [COMPANION_MESSAGE, peerCall, peerResult, assistantMsg(LONG_CHARS)] });
+  emit("agent_settled");
+  assert.equal(sent.length, 2);
+});
+
+test("skips bounce when reply contains an explicit [user decides] proposal", () => {
+  assert.equal(hasExplicitUserDecisionTag("Option A vs B [user decides]"), true);
+  assert.equal(hasExplicitUserDecisionTag("Option A vs B [USER DECIDES]"), true);
+  assert.equal(hasExplicitUserDecisionTag(LONG_CHARS), false);
+
+  for (const [env, originMsg] of [
+    [{ RUBATO_PI_ROLE: "lead" }, COMPANION_CREATE],
+    [{ RUBATO_PI_ROLE: "agent" }, USER_MESSAGE],
+    [{ RUBATO_PI_ROLE: "teammate" }, USER_MESSAGE],
+  ]) {
+    const { emit, sent } = fixture(env);
+    emit("agent_start");
+    emit("agent_end", { messages: [originMsg, assistantMsg(`[user decides]\n${LONG_CHARS}`)] });
+    emit("agent_settled");
+    assert.equal(sent.length, 0, `${JSON.stringify(env)} must not bounce [user decides] proposals`);
+  }
+});
+
+test("skips bounce for resident teammates parking after team_send or with open assigned board tasks", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "rubato-handoff-board-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const teamRunId = "55555555-5555-4555-8555-555555555555";
+  const tasksDir = join(root, "runtime", teamRunId, "tasks");
+  mkdirSync(tasksDir, { recursive: true });
+
+  const teamEnv = {
+    RUBATO_PI_ROLE: "owner",
+    RUBATO_TASK_MEMBER: `${teamRunId}::alice`,
+    RUBATO_TASK_TEAM_CONFIG: JSON.stringify({ base_dir: root }),
+  };
+
+  // 1. Open assigned board task (in_progress) skips bounce
+  writeFileSync(join(tasksDir, "1.json"), JSON.stringify({ id: "1", owner: "alice", status: "in_progress" }));
+  assert.equal(hasOpenAssignedBoardTask(teamEnv), true);
+  {
+    const { emit, sent } = fixture(teamEnv);
+    emit("agent_start");
+    emit("agent_end", { messages: [USER_MESSAGE, assistantMsg(LONG_CHARS)] });
+    emit("agent_settled");
+    assert.equal(sent.length, 0, "resident teammate with open assigned board task must not bounce");
+  }
+
+  // 2. Completed own task + another member's open task -> does NOT count as own open task -> bounces
+  writeFileSync(join(tasksDir, "1.json"), JSON.stringify({ id: "1", owner: "alice", status: "completed" }));
+  writeFileSync(join(tasksDir, "2.json"), JSON.stringify({ id: "2", owner: "bob", status: "in_progress" }));
+  assert.equal(hasOpenAssignedBoardTask(teamEnv), false);
+  {
+    const { emit, sent } = fixture(teamEnv);
+    emit("agent_start");
+    emit("agent_end", { messages: [USER_MESSAGE, assistantMsg(LONG_CHARS)] });
+    emit("agent_settled");
+    assert.equal(sent.length, 1, "teammate with no open own board tasks and no team_send should bounce");
+  }
+
+  // 3. Sent team_send in this turn skips bounce (parking between peer exchanges)
+  const teamCall = assistantMsg([{ type: "toolCall", id: "ts-1", name: "team_send", arguments: { to: "bob", message: "Ready", delivery: "queue" } }], { stopReason: "toolUse" });
+  const teamResult = { role: "toolResult", toolCallId: "ts-1", toolName: "team_send", isError: false, details: { kind: "team_message", to: "bob" } };
+  assert.equal(sentTeamMessageInTurn([USER_MESSAGE, teamCall, teamResult, assistantMsg(LONG_CHARS)]), true);
+  {
+    const { emit, sent } = fixture(teamEnv);
+    emit("agent_start");
+    emit("agent_end", { messages: [USER_MESSAGE, teamCall, teamResult, assistantMsg(LONG_CHARS)] });
+    emit("agent_settled");
+    assert.equal(sent.length, 0, "teammate parking after team_send must not bounce");
+  }
+
+  // 4. Cold-context refusal or errored team_send did not deliver -> still bounces
+  const coldResult = { role: "toolResult", toolCallId: "ts-1", toolName: "team_send", isError: false, details: { kind: "cold_context", to: "bob" } };
+  assert.equal(sentTeamMessageInTurn([USER_MESSAGE, teamCall, coldResult, assistantMsg(LONG_CHARS)]), false);
+  {
+    const { emit, sent } = fixture(teamEnv);
+    emit("agent_start");
+    emit("agent_end", { messages: [USER_MESSAGE, teamCall, coldResult, assistantMsg(LONG_CHARS)] });
+    emit("agent_settled");
+    assert.equal(sent.length, 1, "cold_context warning must not skip bounce");
+  }
+});
+
+test("live ordinary user-facing Lead is NEVER gated even when replying with >1200 chars and >=18 lines", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "rubato-handoff-ordinary-lead-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { session } = await createLiveSession({

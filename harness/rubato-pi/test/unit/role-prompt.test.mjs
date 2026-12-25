@@ -19,8 +19,9 @@ const allRoles = ["lead", "owner", "verifier", "agent"];
 // Assembly contracts only: which fragments reach which role, and that the
 // runtime role section is stable. Prompt wording is not pinned here.
 
-test("roles share only the intended source fragments and preserve voice", () => {
+test("roles share only the intended source fragments and split user-facing vs worker voice", () => {
   const voice = source("voice.md").trim();
+  const workerVoice = source("worker-voice.md").trim();
   const cases = [
     ["lead", ["base.pi.md", "brief-exchange.pi.md", "core-lead.pi.md"]],
     ["owner", ["base.pi.md", "brief-exchange.pi.md", "core-teammate.pi.md"]],
@@ -36,7 +37,10 @@ test("roles share only the intended source fragments and preserve voice", () => 
       built(role).indexOf(source(roleCore).trim()) < built(role).indexOf(source("base.pi.md").trim()),
       `${role}: ${roleCore} must precede base.pi.md so role identity leads before shared rules`,
     );
-    assert.ok(built(role).trim().endsWith(`${source("calm.pi.md").trim()}\n\n${voice}`), "calm sits right before voice");
+    const expectedVoice = role === "lead" ? voice : workerVoice;
+    const excludedVoice = role === "lead" ? workerVoice : voice;
+    assert.ok(built(role).trim().endsWith(`${source("calm.pi.md").trim()}\n\n${expectedVoice}`), `${role}: calm sits right before its voice`);
+    assert.equal(built(role).includes(excludedVoice), false, `${role}: must not include the other role's voice`);
   }
   assert.equal(promptNameForRole("owner"), promptNameForRole("verifier"));
   assert.equal(built("owner"), built("verifier"));
@@ -89,7 +93,8 @@ test('Pi filters shared skills during discovery and from stock XML and compact l
         },
       });
       for (const name of names) assert.equal(out.includes((render ?? json)(name)), expected.includes(name), `${role}: ${name}`);
-      assert.ok(out.endsWith(`${source('calm.pi.md').trim()}\n\n${source('voice.md').trim()}`));
+      const expectedVoice = role === 'lead' ? source('voice.md').trim() : source('worker-voice.md').trim();
+      assert.ok(out.endsWith(`${source('calm.pi.md').trim()}\n\n${expectedVoice}`));
     }
   }
 });
@@ -97,11 +102,14 @@ test('Pi filters shared skills during discovery and from stock XML and compact l
 test("older bundles move only a matching coda from the same build", t => {
   const old = createPromptFixture();
   t.after(() => old.dispose());
-  const file = join(old.dir, ".build", "agent.pi.md");
-  writeFileSync(file, old.read("agent.pi.md").replace(/ coda=\d+/, ""));
-  const compose = () => replaceSystemPrompt("", "agent", { env: old.env, skillsSection: () => "END" });
+  const file = join(old.dir, ".build", "lead.pi.md");
+  writeFileSync(file, old.read("lead.pi.md").replace(/ coda=\d+/, ""));
+  const compose = () => replaceSystemPrompt("", "lead", { env: old.env, skillsSection: () => "END" });
   assert.ok(compose().endsWith(source("voice.md").trim()));
   writeFileSync(join(old.dir, "voice.md"), "a later revision");
   assert.ok(compose().endsWith("END"));
   assert.doesNotMatch(compose(), /a later revision/);
+  // Current worker builds record coda=<tail> in the header so worker-voice.md moves last too.
+  const agentOut = replaceSystemPrompt("", "agent", { env: old.env, skillsSection: () => "END" });
+  assert.ok(agentOut.endsWith(`${source("calm.pi.md").trim()}\n\n${source("worker-voice.md").trim()}`));
 });

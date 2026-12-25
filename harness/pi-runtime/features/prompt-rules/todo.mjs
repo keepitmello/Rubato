@@ -6,9 +6,11 @@ const STATUSES = new Set(["pending", "in_progress", "completed", "abandoned"]);
 const OWNERS = new Set(["direct", "worker", "team"]);
 const isDelegatedOwner = (owner) => owner === "worker" || owner === "team";
 
+const OWNER_GUIDANCE = "Keep cohesive work direct. Delegate separable work when parallel progress or an isolated context is worth the handoff. Worker/team items stay pending until dispatched and can run in parallel.";
+
 export const TODO_TOOL_DESCRIPTION = `Tasks are referenced by their verbatim content string, never by an auto-generated id.
 Task and phase text uses the user's conversational language (Korean conversation -> Korean tasks).
-Items accept either a string or {content, owner: "direct" | "worker" | "team"}. As lead, explicitly choose owner per outcome rather than defaulting everything to direct; worker/team items stay pending until dispatched and can run in parallel.
+Items accept either a string or {content, owner: "direct" | "worker" | "team"}. As lead, tag each outcome with an owner. ${OWNER_GUIDANCE}
 
 Operations:
 - init: replace the list with list: [{phase, items}] or items: (string | {content, owner})[]
@@ -24,7 +26,7 @@ export const TASK_MANAGEMENT_SECTION = `
 <Task_Management>
 ## Todo Management
 
-Use the todo tool for multi-step work. As lead, tag each planned outcome with owner ("direct", "worker", or "team") rather than defaulting everything to direct work—worker/team items stay pending until dispatched and can run in parallel. Mark each item done when it finishes and reconcile the list against the newest user message before ending a turn.
+Use the todo tool for multi-step work. As lead, tag each planned outcome with owner ("direct", "worker", or "team"). ${OWNER_GUIDANCE} Mark each item done when it finishes and reconcile the list against the newest user message before ending a turn.
 </Task_Management>
 `;
 

@@ -1,27 +1,8 @@
-# Verification contract
+# Hard-invariant check note (strictly opt-in)
 
-Optionally agreed between owner and verifier before implementation when acceptance is ambiguous, the blast radius is large, or human interpretation of rendered artifacts could shift the criterion mid-run. Use it only when writing the criterion down will prevent real rework; do not create it for clear, small tasks.
+Do **not** use pre-implementation checkbox contracts for ordinary or open-ended work—closed checklists invite proxy gaming and form-filling. Use a short note like this **only** for deterministic hard invariants (money/ledgers, auth/security, data migrations, external specs) or custom measurement instruments where writing exact failure conditions upfront prevents costly rework.
 
-**Outcome:** the environment state this workstream must produce.
-
-**Criterion version:** bump when the acceptance criterion changes; labels produced under an old version become stale, not silently trusted.
-
-**Checks:**
-- 
-- 
-
-**Failure conditions:** the concrete states that mean the result is a failure. Distinguish `target-failure` from `measurement-invalid` (the measurement path itself broke: resource contention, exhausted quota, plausible empty output).
-
-**Measurement controls:** what keeps this gate honest when the measurement path itself can break — which known-good targets ride in the batch, and where raw evidence is preserved.
-
-**Instrument validation:** fill this only when measurement is itself the deliverable — which labeled sample validates the judge, and what result clears it for the full sweep. `teammate/independent-verifier.md` carries the rules; write here what they mean for *this* outcome.
-
-**Evidence method:** tests, browser paths, runtime observation, source sets, artifact inspection, etc.
-
-**Out of scope:** what this gate does not judge.
-
-**Owner proposal:**
-
-**Verifier challenge / accepted revision:**
-
-**Final agreement:** AGREED | NEEDS_DECISION
+- **Invariant / target state:** exact environment or data invariant that must hold.
+- **Reference / baseline & hard cases:** real baseline or hard test cases to compare against.
+- **Failure & false-success conditions:** concrete `target-failure` states, `measurement-invalid` conditions (broken harness/empty output), and opposite/unmeasured quality dimensions to probe against proxy capture.
+- **Measurement controls (only when measurement is the deliverable):** labeled two-way calibration set and raw-evidence path (`references/06-quality-and-evals.md`).

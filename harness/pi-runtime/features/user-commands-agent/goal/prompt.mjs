@@ -47,8 +47,9 @@ export function buildContinuationPrompt(goal) {
     "- If every requirement passes, call update_goal with status complete in this same turn, then give the result in your final answer.",
     "",
     "Blocked audit - run this before deciding the goal is blocked:",
-    "- Do not mark it blocked the first time a blocker appears. Only when the same blocking condition has repeated for at least three consecutive goal turns, and you cannot make meaningful progress without user input or an external-state change.",
-    "- Never block merely because the work is hard, slow, uncertain, incomplete or would benefit from clarification. Waiting for an approval or an answer is a question to ask (with the tool made for it), not a reason to end the turn.",
-    "- Once the blocked threshold is met, call update_goal with status blocked and the reason, instead of reporting the blocker and leaving the goal active.",
+    "- Do not mark it blocked the first time an ordinary blocker appears. Only when the same blocking condition has repeated for at least three consecutive goal turns, and you cannot make meaningful progress without user input or an external-state change.",
+    "- Exception for companion-assigned work: if you just sent a blocking question or approval request to a companion (such as Segno) via session_send and cannot proceed without its answer, call update_goal with status blocked immediately so its answer can resume the goal.",
+    "- Never block merely because the work is hard, slow, uncertain, incomplete or would benefit from clarification. Ask interactive questions with the tool made for it rather than ending the turn silently.",
+    "- Once the blocked threshold or companion-question exception is met, call update_goal with status blocked and the reason, instead of reporting the blocker and leaving the goal active.",
   ].join("\n");
 }

@@ -50,9 +50,14 @@ test('the lead agent comes from the canonical lead prompt and inherits the insta
   assert.ok(text.trimEnd().endsWith(voice), 'the voice stays last, as in the canonical build');
 });
 
-test('all AGY roles close with calm and voice even with user instructions', async () => {
-  const tail = ['calm.pi.md', 'voice.md'].map(file => readFileSync(new URL(`../../prompts/${file}`, import.meta.url), 'utf8').trim()).join('\n\n');
-  for (const render of [renderLeadAgent, renderTeammateAgent, renderWorkerAgent]) {
+test('all AGY roles close with calm and their role voice even with user instructions', async () => {
+  const leadTail = ['calm.pi.md', 'voice.md'].map(file => readFileSync(new URL(`../../prompts/${file}`, import.meta.url), 'utf8').trim()).join('\n\n');
+  const workerTail = ['calm.pi.md', 'worker-voice.md'].map(file => readFileSync(new URL(`../../prompts/${file}`, import.meta.url), 'utf8').trim()).join('\n\n');
+  for (const [render, tail] of [
+    [renderLeadAgent, leadTail],
+    [renderTeammateAgent, workerTail],
+    [renderWorkerAgent, workerTail],
+  ]) {
     const text = await render(undefined, { userAgents: 'USER-RULE' });
     assert.ok(text.includes('USER-RULE') && text.trimEnd().endsWith(tail));
   }
@@ -521,7 +526,8 @@ test('installLeadAgent also installs non-lead rubato-teammate and rubato-agent f
   const fragment = (name) => readFileSync(new URL(`../../prompts/${name}`, import.meta.url), 'utf8').trim();
   for (const prompt of [teammate, worker]) {
     assert.ok(prompt.includes(fragment('brief-exchange.pi.md')));
-    assert.ok(prompt.trimEnd().endsWith(fragment('voice.md')));
+    assert.ok(prompt.trimEnd().endsWith(fragment('worker-voice.md')));
+    assert.ok(!prompt.includes(fragment('voice.md')));
     assert.ok(!prompt.includes(fragment('delivery.pi.md')));
     for (const skill of ['dispatched', 'return']) assert.ok(prompt.includes(`- ${skill}: `));
   }

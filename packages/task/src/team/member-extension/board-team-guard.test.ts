@@ -6,6 +6,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { TeamModeConfigSchema } from "@rubato/team-core/config"
 import { createRuntimeState } from "@rubato/team-core/team-state-store"
 
+import { Value } from "typebox/value"
+import { runTeamTaskCreate, runTeamTaskUpdate, runTeamTaskGet, TeamTaskCreateParams, TeamTaskUpdateParams } from "../../tools/team/tasks"
 import { createMemberBoardService, type ParsedMemberExtensionEnv } from "./index"
 
 const STATE_LESS_TEAM_RUN_ID = "55555555-5555-4555-8555-555555555555"
@@ -57,6 +59,27 @@ async function createGuardFixture(withState: boolean): Promise<GuardFixture> {
 }
 
 describe("member board team guard", () => {
+  test("board tools persist and merge metadata without bypassing ownership", async () => {
+    const { parsed } = await createGuardFixture(true)
+    const service = createMemberBoardService(parsed)
+    const input = { team_run_id: parsed.teamRunId, subject: "s", description: "d", metadata: { intent_ref: "rev1" } }
+    expect(Value.Check(TeamTaskCreateParams, input)).toBe(true)
+    expect(Value.Check(TeamTaskCreateParams, { ...input, metadata: [] })).toBe(false)
+    const created = await runTeamTaskCreate(service, input)
+    const ref = { team_run_id: parsed.teamRunId, task_id: created.details.task.id }
+    const claim = { ...ref, status: "claimed" as const, metadata: { evidence: ["result"] } }
+    expect(Value.Check(TeamTaskUpdateParams, claim)).toBe(true)
+    expect(Value.Check(TeamTaskUpdateParams, { ...claim, metadata: "text" })).toBe(false)
+    expect((await runTeamTaskUpdate(service, claim)).details.kind).toBe("updated")
+    await runTeamTaskUpdate(service, { ...ref, status: "in_progress" })
+    const patch = { ...ref, status: "in_progress" as const, metadata: { reason: "review" } }
+    expect((await runTeamTaskUpdate(service, patch)).details.kind).toBe("updated")
+    expect((await runTeamTaskUpdate(service, { ...patch, owner: "bob", metadata: { reason: "other" } })).details.kind).toBe("cross_owner")
+    const read = await runTeamTaskGet(service, ref)
+    expect(read.details).toMatchObject({ task: { metadata: { ...input.metadata, ...claim.metadata, ...patch.metadata } } })
+    expect(read.content[0]).toMatchObject({ text: expect.stringContaining("rev1") })
+  })
+
   test("#given the member's own run id #when it uses the board #then the task is created", async () => {
     const { parsed } = await createGuardFixture(true)
     const service = createMemberBoardService(parsed)

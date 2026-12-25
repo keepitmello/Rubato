@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTodoExtension, latestPhases, TODO_STATE_ENTRY_TYPE } from "./todo.mjs";
+import { createTodoExtension, latestPhases, TASK_MANAGEMENT_SECTION, TODO_TOOL_DESCRIPTION, TODO_STATE_ENTRY_TYPE } from "./todo.mjs";
 import { SLIM_DESCRIPTIONS } from "../parity-gaps/slim.mjs";
 
 function makeHarness() {
@@ -127,6 +127,11 @@ test("ambiguous or mistyped targets do not close todo items", async () => {
 
 test("unified slim descriptions lead Agent with delegation outcome and todo with owner tagging", () => {
   assert.match(SLIM_DESCRIPTIONS.Agent, /^Assign a self-contained investigation, measurement, or implementation to a worker/);
+  for (const text of [TASK_MANAGEMENT_SECTION, TODO_TOOL_DESCRIPTION, SLIM_DESCRIPTIONS.todo]) {
+    assert.match(text, /keep cohesive work direct/i);
+    assert.match(text, /delegate separable work when parallel.*isolat/i);
+    assert.match(text, /pending until dispatched/);
+  }
   assert.match(SLIM_DESCRIPTIONS.todo, /owner: 'direct'\|'worker'\|'team'/);
 });
 

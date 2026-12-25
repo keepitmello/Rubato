@@ -99,7 +99,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
       }
       handoffBouncePending = false
       model.onIdle()
-      settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText))
+      settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText, terminalAssistantMessage))
     }
   })
 

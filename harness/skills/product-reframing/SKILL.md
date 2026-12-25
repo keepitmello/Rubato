@@ -16,9 +16,9 @@ Do not absorb an unfavorable observation into the existing concept as a one-line
 ## Get the other perspective and the real material you need
 
 The primary owner spots the signs of being stuck, but re-examining the stuck product concept goes to an independent fresh context that did not help shape that concept.
-The primary owner gathers the material and synthesizes the results. A role switch inside the same session does not count as independent review.
+The primary owner gathers the material and synthesizes the results. Distinguish making a local counterproposal from claiming an independent review—a role switch inside the same session does not count as independent review.
 Give the original request, authoritative facts, boundaries and the unexplained observations, and withhold the preferred solution.
-Match the number of other models or sessions to the information you will actually gain and the cost that is allowed.
+One well-briefed fresh context is usually enough; do not stack multiple independent review ceremonies just because each skill mentions independence. Match any extra sessions to the concrete information you expect to gain.
 If independent access is impossible, say so, and do not report a self-review as independent review.
 
 For questions decided by outside behavior, markets, institutions or services, check outside sources; for questions decided by the actual flow of existing code or an organization,

@@ -12,13 +12,19 @@
 
 Name the intent revision and artifact/commit checked; later material edits invalidate prior verdicts.
 
-## Three verification tiers
+## Owner verification (default) vs optional fresh review
 
-1. **Owner local checks (default for discovery, drafts, small settled fixes):** Reproducible evidence from the owner. Do not label it independent.
-2. **1-pass fresh review (`Agent` subagent at delivery):** Default independent check for ordinary features, refactors, and UI/UX. Fresh context reads intent + artifact once, reports material gaps, and closes within one follow-up pass.
-3. **Standing verifier (t=0 teammate):** Reserved for high-consequence hard invariants (money/ledgers, security/auth, migrations, multi-owner integration). Converges within 2–3 rounds; stalls escalate to the lead.
+- **Default — Owner verifies against reality and delivers:** Reproducible evidence from the owner against actual runtime behavior, tests, and any real reference or prior baseline. Never label owner self-checks as independent verification, and do not add routine review ceremonies.
+- **Optional fresh review (single-pass `Agent`, or temporary verifier teammate only when direct peer iteration pays for it):** Add an independent fresh reviewer **only** when mistake cost is genuinely high (money/ledgers, security/auth, data migrations, major external releases) or when the builder may be anchored on a hard, open-ended, or subjective judgment. Skip pre-implementation checkbox contracts; converge within 2–3 rounds and escalate stalls to the lead.
 
 A fresh session of the same capable model family can verify independently; family diversity is optional. Do not spawn a reviewer for every reviewer.
+
+## Core verification anchors (reality over proxies)
+
+Apply these judgment anchors whenever checking substantive work—whether as an owner self-checking or during an optional fresh review:
+
+- **Side-by-side on hard cases (when a reference or prior baseline exists):** Compare the candidate directly alongside the real reference exemplar or pre-change baseline on identical hard/unseen cases. Judging a candidate in isolation against prose intent drifts the internal baseline and passes clear regressions. (Skip when building greenfield with no reference or baseline—verify the actual runtime/rendered path instead.)
+- **Anti-Goodhart probe (when a metric or defect count improves):** Whenever an improvement is reported on a targeted metric, inspect the opposite or unmeasured quality dimension and hardest unseen cases for proxy capture (real quality degraded to move the measured number) before accepting.
 
 ## Specialized verification techniques (opt-in only)
 

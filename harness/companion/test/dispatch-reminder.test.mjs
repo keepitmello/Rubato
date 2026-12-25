@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCompanionHomeFactories } from '../../pi-runtime/features/companion-home/index.mjs';
-import { DISPATCH_BLOCK, MODEL_GUIDE_REFRESH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
+import { DISPATCH_BLOCK, MODEL_GUIDE_REFRESH_BLOCK, SEND_DISPATCH_BLOCK, SHORT_SEND, installDispatchReminder, isWarmCache } from '../../pi-runtime/features/companion-home/dispatch-reminder.mjs';
 import { createSessionTools } from '../../pi-runtime/features/session-link/tools.mjs';
 
 const DISPATCHING = '/Users/x/.agents/skills/dispatching/SKILL.md';
@@ -36,18 +36,22 @@ function session({ branch = [] } = {}) {
 const long = 'x'.repeat(SHORT_SEND);
 const send = (text = long) => ['session_send', { sessionId: 's', text }];
 
-test('without the two skills read, session_create and a brief-sized session_send are stopped with one line; the call does not run', async () => {
+test('without the required skills read, session_create needs dispatching + model-guide while brief-sized session_send needs only dispatching', async () => {
   const run = session();
   assert.equal(await run.call('session_create', { text: 'a' }), DISPATCH_BLOCK);
-  assert.equal(await run.call(...send()), DISPATCH_BLOCK);
+  assert.equal(await run.call(...send()), SEND_DISPATCH_BLOCK);
   assert.equal(DISPATCH_BLOCK.includes('\n'), false);
+  assert.equal(SEND_DISPATCH_BLOCK.includes('\n'), false);
   assert.match(DISPATCH_BLOCK, /skill\(dispatching\).*skill\(model-guide\)/);
+  assert.match(SEND_DISPATCH_BLOCK, /skill\(dispatching\)/);
+  assert.doesNotMatch(SEND_DISPATCH_BLOCK, /model-guide/);
 });
 
-test('both skills read this turn: the same calls go through, with nothing added', async () => {
+test('dispatching alone unblocks brief-sized session_send; session_create also requires model-guide', async () => {
   const run = session();
   assert.equal(await run.call('read', { path: DISPATCHING }), undefined);
-  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK, 'one skill is not enough');
+  assert.equal(await run.call(...send()), undefined, 'session_send cannot choose a model and must not block on model-guide');
+  assert.equal(await run.call('session_create', { text: long }), DISPATCH_BLOCK, 'session_create still needs model-guide');
   assert.equal(await run.call('bash', { command: `cat ${MODEL_GUIDE}` }), undefined);
   assert.equal(await run.call('session_create', { text: long }), undefined);
   assert.equal(await run.call(...send()), undefined);
@@ -334,6 +338,8 @@ test('editing agent-allocation.json mid-window requires re-reading only model-gu
   // Edit allocation config mid-window -> blocked with MODEL_GUIDE_REFRESH_BLOCK.
   writeFileSync(configPath, JSON.stringify({ version: 1, seats: {}, rules: [{ kind: 'note', text: 'Updated mid-window.' }] }));
   assert.equal(call('session_create', { cwd: '/repo/empty', text: long }, 's2'), MODEL_GUIDE_REFRESH_BLOCK);
+  // session_send never selects a model and must not be blocked by stale model-guide.
+  assert.equal(call('session_send', { sessionId: 's', text: long }, 's2-send'), undefined);
 
   // Re-read ONLY model-guide -> unblocks without re-reading dispatching.
   call('read', { path: '~/.agents/skills/model-guide/SKILL.md' }, 'r3'); done('r3');

@@ -94,12 +94,21 @@ describe("createChildHandle turn outcomes", () => {
     const handle = createChildHandle({ taskId: "task-1", session: fake.session, promptText: "review this" })
 
     // when the textless turn settles
+    fake.emit(assistantEnd("working", "toolUse"))
     fake.emit(assistantEnd("", "stop"))
     fake.resolvePrompt()
     const outcome = await handle.waitForIdle()
 
     // then
     expect(outcome).toEqual({ status: "completed", finalResponse: "" })
+  })
+
+  test("preserves partial text and signals output truncation", async () => {
+    const fake = createEmittingSession()
+    const handle = createChildHandle({ taskId: "task-1", session: fake.session, promptText: "review this" })
+    fake.emit(assistantEnd("partial", "length"))
+    fake.resolvePrompt()
+    expect(await handle.waitForIdle()).toEqual({ status: "completed", finalResponse: "partial", incomplete: "length" })
   })
 
   test("#given a turn cut off at the length limit without text #when the prompt resolves #then it stays an error", async () => {

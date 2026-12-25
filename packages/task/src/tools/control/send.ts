@@ -14,7 +14,7 @@ export type { DefaultTeamRunIdResolution, TaskSendTeamRouting } from "./send-shu
 const DESCRIPTION = [
   "Send a follow-up instruction to a child agent, keyed by agentId.",
   "Plain-text messages always steer a running child immediately.",
-  "Sending to an idle, finished, suspended, or cancelled child resumes its persisted session when available.",
+  "Sending to an idle, finished, suspended, or cancelled child resumes its persisted session when available. A forcibly killed child cannot resume.",
   "If that child's prompt cache is cold or unknown with over 100,000 context tokens, AgentSend warns once without sending; retry with allowCold: true to resume anyway.",
 ].join(" ")
 

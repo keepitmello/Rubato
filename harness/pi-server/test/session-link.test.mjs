@@ -386,7 +386,7 @@ test('an external lead gets one automatic report for create, send and fork, boun
   const nextOrigin = { ...origin, runId: 'next-run' };
   // Regular app leads receive the result in this notice, without a companion's full-answer file.
   const nextAnswer = 'instant ' + 'Build step passed. '.repeat(45) + 'Release remains blocked.';
-  assert.ok(nextAnswer.length > LIMITS.followPreviewChars && nextAnswer.length < LIMITS.charsDefault);
+  assert.ok(nextAnswer.length > 700 && nextAnswer.length < LIMITS.charsDefault);
   assert.equal((await call('send', { to: created.sessionId, text: nextAnswer }, nextOrigin)).background, true);
   await until(async () => (await env.host.threadRequests.pending()).length === 1);
   requests = await env.host.threadRequests.pending();
@@ -1077,8 +1077,8 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   };
   const preview = (text) => `Finished its turn.\n\nIts answer:\n${text}`;
   const detail = `${prefix}${'x'.repeat(LIMITS.textChars)}\nRisks: quota.\nDetails: evidence/report.md`;
-  const compliantCard = 'c'.repeat(650); // <= 700 handoff return cap, arrives intact without truncation
-  const midLength = 'm'.repeat(LIMITS.followPreviewChars + 150); // > 750 follow preview cap, < 1200 session_read default
+  const compliantCard = 'c'.repeat(1100); // <= 1200 handoff return cap, arrives intact without truncation
+  const midLength = 'm'.repeat(LIMITS.followPreviewChars + 150); // > 1200 follow preview cap, spills to report file
   const quota = assistant('', { stopReason: 'error' });
   quota.message.errorMessage = '429: provider quota exceeded';
   const tool = toolResult('permission denied');
@@ -1154,16 +1154,16 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const appBody = notices.find((n) => n.data.from.sessionId === appId).data.text.split('\n\nChat read state (')[0];
   assert.equal(appBody, `${preview(prefix + '…')}\n\nFull answer: ${appReport}`);
   assert.equal(await readFile(appReport, 'utf8'), detail);
-  // session_read must still default to 1200 chars, NOT the 750-char companion-follow preview cap.
+  // session_read still defaults to 1200 chars: over-limit replies truncate, while compliant cards pass intact.
   const midLeadId = [...expected.entries()].find(([, item]) => item.report === midLength)?.[0];
   assert.ok(midLeadId);
   const readBack = await env.api.read({ sessionId: midLeadId });
   const readAssistant = readBack.messages.findLast((m) => m.role === 'assistant');
   assert.equal(readAssistant.text.length, LIMITS.charsDefault + 1, 'session_read still defaults to 1200 chars');
-  const pureMidLead = await writeSession(env.sessionsDir, env.root, [handoff, assistant(midLength)]);
-  await env.listed(pureMidLead.id);
-  const pureRead = await env.api.read({ sessionId: pureMidLead.id });
-  assert.equal(pureRead.messages.findLast((m) => m.role === 'assistant').text, midLength, `${midLength.length}-char reply is not truncated by session_read`);
+  const pureCompliantLead = await writeSession(env.sessionsDir, env.root, [handoff, assistant(compliantCard)]);
+  await env.listed(pureCompliantLead.id);
+  const pureRead = await env.api.read({ sessionId: pureCompliantLead.id });
+  assert.equal(pureRead.messages.findLast((m) => m.role === 'assistant').text, compliantCard, `${compliantCard.length}-char reply is not truncated by session_read`);
 });
 
 test("two companions that each sent the other a message hear each answer once and do not wake each other with every later end", async (t) => {

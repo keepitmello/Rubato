@@ -12,7 +12,7 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ROLE_PIECES, CODA_PIECES } from '../prompts/manifest.mjs';
+import { ROLE_PIECES, ROLE_CODA_PIECES } from '../prompts/manifest.mjs';
 import { loadSkillEntries, parseSkillFrontmatter, roleAllowsSkill } from '../rubato-pi/src/skills-section.mjs';
 import { BROWSER_SKILL_NAMES, browserSkillSelector } from '../pi-runtime/features/media-tools/src/research/browser-agent-config.mjs';
 import { fileURLToPath } from 'node:url';
@@ -222,7 +222,7 @@ async function renderRoleAgent(promptsDir, {
   const custom = typeof leadOverride === 'string' ? leadOverride.trim() : '';
   const pieces = custom ? [] : await Promise.all(ROLE_PIECES[role].map(async file =>
     (await readFile(path.join(promptsDir, file), 'utf8')).trim()));
-  const coda = pieces.splice(-CODA_PIECES.length);
+  const coda = pieces.splice(-ROLE_CODA_PIECES[role].length);
   const sections = [custom, ...pieces, environmentSection, skillsSection, formatUserAgentsBlock(userAgents), ...coda];
   return `${frontmatter}\n\n${GENERATED_MARK}\n\n${sections.filter(Boolean).join('\n\n')}\n`;
 }

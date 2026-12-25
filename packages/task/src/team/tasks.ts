@@ -66,8 +66,8 @@ export function getTeamTask(ctx: TeamTasklistContext, taskId: string): Promise<T
   return getTask(ctx.teamRunId, taskId, ctx.config)
 }
 
-export function claimTeamTask(ctx: TeamTasklistContext, taskId: string, memberName: string): Promise<Task> {
-  return claimTask(ctx.teamRunId, taskId, memberName, ctx.config)
+export function claimTeamTask(ctx: TeamTasklistContext, taskId: string, memberName: string, metadata?: Task["metadata"]): Promise<Task> {
+  return claimTask(ctx.teamRunId, taskId, memberName, ctx.config, metadata)
 }
 
 export function updateTeamTaskStatus(
@@ -75,8 +75,9 @@ export function updateTeamTaskStatus(
   taskId: string,
   status: Task["status"],
   memberName: string,
+  metadata?: Task["metadata"],
 ): Promise<Task> {
-  return updateTaskStatus(ctx.teamRunId, taskId, status, memberName, ctx.config)
+  return updateTaskStatus(ctx.teamRunId, taskId, status, memberName, ctx.config, metadata)
 }
 
 /**

@@ -174,11 +174,11 @@ describe("CompanionNamesSettingsScreen app locale", () => {
     const en = companionSettingsCopyFor("en");
     expect(ko.copy.companionsSettings).toBe("컴패니언");
     expect(ko.extra.lifeSection).toBe("생활");
-    expect(ko.askFirstDefault).toContain("화면과 디자인");
+    expect(ko.askFirstPlaceholder).toContain("화면과 디자인");
 
     expect(en.copy.companionsSettings).toBe("Companions");
     expect(en.extra.lifeSection).toBe("Life");
-    expect(en.askFirstDefault).toContain("Screens and design");
+    expect(en.askFirstPlaceholder).toContain("Screens and design");
   });
 
   it("renders Korean when GT locale is ko on an English device and refreshes to English immediately", async () => {

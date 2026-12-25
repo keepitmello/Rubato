@@ -1,4 +1,4 @@
-import { isCoordinatedChildEnv, isRealUserMessage, messageTextOf } from "./elapsed-time.mjs";
+import { isCompanionEnv, isCoordinatedChildEnv, isRealUserMessage, messageTextOf } from "./elapsed-time.mjs";
 
 const FILE = /(?<![\w./\\-])(?:[A-Za-z]:)?[\w./\\-]+\.(?:[cm]?[jt]sx?|py|jsonc?|mdx?|css|scss|html|ya?ml|toml|sh|go|rs|java|kt|swift|cpp|cs|sql)\b/gi;
 const NAME = /\b(?:[a-z][a-z\d]+(?:[A-Z][a-z\d]+)+|[A-Za-z]\w*_[A-Za-z]\w*)\b|(?<![\w-])--[a-zA-Z][\w-]*/g;
@@ -36,7 +36,7 @@ export function rewriteTokens(input, reply) {
 
 export function createPlainReplyExtension(env) {
   return pi => {
-    if (isCoordinatedChildEnv(env) || env.RUBATO_PI_ROLE === "teammate") return;
+    if (isCompanionEnv(env) || isCoordinatedChildEnv(env) || env?.RUBATO_PI_ROLE === "teammate") return;
     let pending;
     let aborted = false;
     pi.on("agent_start", () => { pending = undefined; aborted = false; });

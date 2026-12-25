@@ -17,6 +17,7 @@ export const TeamReplaceMemberParams = Type.Object({
   prompt: Type.String({ minLength: 1, description: "English handoff: accepted intent, artifact paths, checked revisions, outstanding requests and remaining work. Prior verdicts do not automatically cover edits." }),
   effort: Type.Optional(TaskToolEffort),
   task_summary: Type.Optional(Type.String({ maxLength: TASK_SUMMARY_MAX_LENGTH, description: "One-line recovery assignment." })),
+  reason: Type.Optional(Type.String({ minLength: 1, description: "For a fresh context, explain why continuing the idle peer would hinder the same assignment. Keep the authorized model and effort." })),
   user_approval_ref: Type.Optional(Type.String({ minLength: 1, description: "Only for a model/effort change the user explicitly approved: quote or reference the user's approving message. With it a running, idle, suspended or cancelled member is stopped and replaced. Omit for failure recovery; never use it for your own model choice or a fallback." })),
 }, { additionalProperties: false })
 
@@ -32,9 +33,10 @@ export async function runTeamReplaceMember(service: TeamToolsService, input: Tea
       prompt: input.prompt,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       ...(input.task_summary !== undefined ? { taskSummary: input.task_summary } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
       ...(input.user_approval_ref !== undefined ? { userApprovalRef: input.user_approval_ref } : {}),
     })
-    const why = result.reason === "user_approved_change" ? "User-approved model change" : "Recovery"
+    const why = result.reason === "user_approved_change" ? "User-approved model change" : result.reason === "context_reset" ? "Fresh context" : "Recovery"
     return toolResult(
       `${why}: replaced '${result.member.name}' in team ${result.teamRunId}: ${result.previousTaskId} -> ${result.member.taskId}. Same peer address, role, inbox and board ownership; unread mail is retained. Previously consumed requests must be carried in the handoff. Spawn is not a completed verification.`,
       {
@@ -68,7 +70,7 @@ export function createTeamReplaceMemberTool(deps: TeamToolDeps): ToolDefinition 
   return {
     name: "team_replace_member",
     label: "Team Replace Member",
-    description: "Lead-only replacement of a member in the SAME team, preserving its name, peer address, mail and board ownership. Use it for two cases only: recovering a failed/unavailable member, or a model/effort change the user explicitly approved (pass user_approval_ref; a running, idle, suspended or cancelled member is then stopped first). Never create a separate team for this. Without user approval, continue an idle/resident peer instead; do not swap a working peer or fall back to another model on your own. Carry the handoff artifacts, checked revisions and pending work. Old verdicts apply only to their checked revision. Returns replacement_rejected without silently changing models.",
+    description: "Lead-only replacement of a member in the SAME team, preserving its name, peer address, mail and board ownership. Recover failed/unavailable executions, or pass reason to start a verified idle resident peer with fresh context on the same authorized model and assignment. Model or effort changes require explicit user approval (user_approval_ref), even for recovery; an approved change stops the previous execution first. Carry the handoff artifacts, checked revisions and pending work. Old verdicts apply only to their checked revision. Returns replacement_rejected without silently changing models.",
     parameters,
     prepareArguments: prepareTeamReplaceMemberArguments,
     execute: (_id, input: TeamReplaceMemberInput) => runTeamReplaceMember(deps.service, input),

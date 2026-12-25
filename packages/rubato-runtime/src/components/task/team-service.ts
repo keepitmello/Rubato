@@ -250,6 +250,7 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
         status: input.status,
         ...(input.owner !== undefined ? { owner: input.owner } : {}),
         ...(input.blockedBy !== undefined ? { blockedBy: input.blockedBy } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
       })
     },
     listTasks: async (teamRunId, filter) => {
@@ -261,8 +262,8 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
       const ctx = { teamRunId: input.teamRunId, config }
       const owner = input.owner ?? TEAM_LEAD_SENTINEL
       return input.status === "claimed"
-        ? claimTeamTask(ctx, input.taskId, owner)
-        : updateTeamTaskStatus(ctx, input.taskId, input.status, owner)
+        ? claimTeamTask(ctx, input.taskId, owner, input.metadata)
+        : updateTeamTaskStatus(ctx, input.taskId, input.status, owner, input.metadata)
     },
     getTask: async (teamRunId, taskId) => {
       await assertOwnedTeam(deps, config, teamRunId)

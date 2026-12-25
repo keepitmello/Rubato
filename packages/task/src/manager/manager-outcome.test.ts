@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
 import type { ChildProcess } from "node:child_process"
 
+import { buildCompletionDetails, buildCompletionMessage } from "../completion/notification"
+import { agentEndOutcome } from "../runners/rpc/turn-outcome"
 import { createRpcChildHandle } from "../runners/rpc/handle"
 import type { RpcProtocolClient } from "../runners/rpc/protocol-client"
 import type { TaskRecord } from "../state"
@@ -36,6 +38,28 @@ function failWrites(store: TaskRecordStore, type: string, times: number): { read
 }
 
 describe("TaskManager outcome guards", () => {
+  for (const scenario of [
+    { name: "team:11111111-1111-4111-8111-111111111111:owner", reason: "stop", text: "", response: "" },
+    { name: "agent", reason: "stop", text: "", response: "[Incomplete return: no final message]" },
+    { name: "agent", reason: "length", text: "partial", response: "[Incomplete return: output limit reached]\n\npartial" },
+  ]) {
+    test(`${scenario.name} ${scenario.reason}: distinguish silent parking from incomplete returns`, async () => {
+      const { manager, store, inProcess } = makeManager({})
+      const started = await manager.start(baseSpec({ name: scenario.name }))
+      if (started.kind !== "started") throw new Error("expected started")
+      const event = { type: "agent_end", messages: [{ role: "assistant", stopReason: scenario.reason,
+        content: [{ type: "text", text: scenario.text }] }] } as unknown as Parameters<typeof agentEndOutcome>[0]
+      const outcome = agentEndOutcome(event, undefined, "pre-tool progress")
+      inProcess.handles.get(started.task_id)!.settle(outcome)
+      await manager.waitFor(started.task_id)
+      const record = store.load(started.task_id)!
+      expect(record.status).toBe("completed")
+      expect(record.final_response).toBe(scenario.response)
+      const notice = buildCompletionMessage([buildCompletionDetails(record)])
+      expect(notice.content.startsWith("incomplete return")).toBe(scenario.name === "agent")
+    })
+  }
+
   test("#given a running resident child #when suspension forgets its handle and the abort settles cancelled #then the record stays running+persisted_only and no waiter settles with a terminal", async () => {
     // given
     const { manager, store, inProcess } = makeManager({})

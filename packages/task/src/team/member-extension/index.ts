@@ -335,8 +335,8 @@ export function createMemberBoardService(parsed: ParsedMemberExtensionEnv): Team
       await assertOwnTeam(input.teamRunId)
       const owner = input.owner ?? parsed.memberName
       return input.status === "claimed"
-        ? claimTeamTask(ctx, input.taskId, owner)
-        : updateTeamTaskStatus(ctx, input.taskId, input.status, owner)
+        ? claimTeamTask(ctx, input.taskId, owner, input.metadata)
+        : updateTeamTaskStatus(ctx, input.taskId, input.status, owner, input.metadata)
     },
   }
 }

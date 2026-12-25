@@ -82,6 +82,7 @@ describe("runTaskCancel", () => {
 
     expect(keys).toEqual(["agentId"])
     expect(description).toContain("resumed later with AgentSend")
+    expect(description).toContain("forcibly killed child cannot resume")
     expect(description).not.toContain("task_interrupt")
     expect(description).not.toMatch(/revive/i)
     expect(description).not.toContain("task_id")

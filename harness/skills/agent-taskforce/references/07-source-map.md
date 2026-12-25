@@ -79,3 +79,14 @@ proposal from verdict and the two kinds of independence, and moved the model
 trial and file formats into the case. Add or replace a case when a real run
 teaches something the current one does not show; add a line to the core only
 for a move that runs still skip after seeing the case.
+
+## Owners-only high-ceiling simplification, 2026-12-26
+
+User-directed Phase 2B simplification: defaulted teams to owners-only (owners verify
+against reality and deliver; removed standing t=0 verifiers from defaults and retired
+the standalone `klong` companion role while keeping `teammate/klong.md` as a retirement
+pointer until `docs/library/practice/catalog.json` drops its source link). Refocused
+optional fresh review on side-by-side hard-case comparison (when a reference/baseline
+exists) and anti-Goodhart probing of unmeasured dimensions, slimmed `workstream-owner.md`
+and paperwork templates, kept cohesive single outcomes on continuing `Agent` + `AgentSend`,
+and added lightweight clean-slate exploration as a tactic in `references/02-team-patterns.md`.

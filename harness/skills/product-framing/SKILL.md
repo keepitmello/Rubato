@@ -30,10 +30,10 @@ Look first at which risks and commitments apply. Do not downgrade because of the
 | Tier | Default condition | Allowed outcome |
 |---|---|---|
 | PROBE | Disposable internal experiment with no outside loss and no real personal data, payments or operating commitments | PASS-PROBE allows only that experiment |
-| STANDARD | Outside evaluation, parallel building, substantial build investment, etc. | PASS-BUILD allows the defined build scope |
+| STANDARD | External evaluation, organizer/partner linkage, or substantial hard-to-reverse build investment | PASS-BUILD allows the defined build scope |
 | COMMITMENT | Includes any of: real personal or sensitive data, paying customers, automated decisions that can cause harm, contracts, ongoing operation | Requires per-risk approval and the production appendix |
 
-Exact applicability conditions and document state transitions follow `references/02-tiers-and-verdicts.md`.
+Tier escalation follows real exposure, harm, and irreversibility—not how many parallel AI workers run a disposable local experiment. Exact applicability conditions and document state transitions follow `references/02-tiers-and-verdicts.md`.
 Do not average a high-risk condition with low-risk items. Do not route product release or execution approval through an experiment approval.
 
 ## Distinguish experiments that discover criteria from experiments that confirm a stated claim
@@ -49,7 +49,7 @@ The pre-written contents of a discovery cycle, how its results are recorded and 
 
 ## Write the checklist and judge it
 
-For an actual investment decision use `templates/gate.md`; for the purpose of each field use `references/01-gate-fields.md`.
+For an actual investment decision, use `templates/gate.md` as a structured decision aid—not paperwork to fill mechanically; for the purpose of each field use `references/01-gate-fields.md`.
 Connect the product's user and scene, the current alternative, the desired change, the uncertainty that would change the choice, and the scope.
 Leave unknown fields honestly unknown. The model may research and write what is needed;
 the user confirms their own judgment and material commitments instead of rewriting every field.

@@ -620,7 +620,7 @@ test('default role coda stays after every extension and remains pinned until com
   };
   const rebuild = async version => {
     writeFileSync(join(fixture.dir, 'calm.pi.md'), `calm ${version}\n`);
-    writeFileSync(join(fixture.dir, 'voice.md'), `voice ${version}\n`);
+    writeFileSync(join(fixture.dir, 'worker-voice.md'), `worker-voice ${version}\n`);
     await buildPromptsInto(fixture.dir, join(fixture.dir, '.build'));
   };
   const basePrompt = '<project_context>project</project_context>\nThe following skills provide specialized instructions.\n<available_skills>demo</available_skills>';
@@ -630,12 +630,12 @@ test('default role coda stays after every extension and remains pinned until com
   const handlers = await boot();
   const first = await compose(handlers);
   assert.ok(first.includes(additions) && first.includes('>project<') && first.includes('>demo<'));
-  assert.ok(first.endsWith('calm one\n\nvoice one'));
+  assert.ok(first.endsWith('calm one\n\nworker-voice one'));
   assert.equal(first.split('calm one').length, 2);
   await rebuild('two');
   assert.equal(await compose(handlers), first);
   const resumed = await boot();
   assert.equal(await compose(resumed), first);
   branch.push({ type: 'compaction', id: 'next' });
-  assert.ok((await compose(resumed)).endsWith('calm two\n\nvoice two'));
+  assert.ok((await compose(resumed)).endsWith('calm two\n\nworker-voice two'));
 });

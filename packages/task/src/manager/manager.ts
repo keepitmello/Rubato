@@ -38,6 +38,7 @@ import {
   buildRecordInput,
   buildSpawnSpecV1,
   inSession,
+  isTeamMemberTaskRecord,
   isTerminalRecord,
   nowIso,
   promotedBackgroundMode,
@@ -111,15 +112,6 @@ const START_RETRY_DELAY_MS = 100
 function isPidAlive(pid: number | undefined): boolean {
   if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return false
   return defaultSignaller.isAlive(pid)
-}
-
-function isTeamMemberTaskRecord(record: TaskRecord): boolean {
-  if (typeof record.name === "string" && record.name.startsWith("team:")) return true
-  if (record.notification.aggregate_woken_epoch !== undefined) return true
-  if (record.spawn_spec !== undefined && isSpawnSpecV1(record.spawn_spec)) {
-    return record.spawn_spec.member_scoped_tool_names !== undefined
-  }
-  return false
 }
 
 function startFailureKind(error: unknown): string {

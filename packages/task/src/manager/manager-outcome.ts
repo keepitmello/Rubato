@@ -3,7 +3,7 @@ import { log } from "@rubato/utils"
 import type { TaskRecord, TaskRunStats } from "../state"
 import type { TaskRecordStore } from "../store"
 import type { ManagedChildHandle } from "./child-handle"
-import { nowIso } from "./manager-helpers"
+import { isTeamMemberTaskRecord, nowIso } from "./manager-helpers"
 
 export type ManagedOutcome = Awaited<ReturnType<ManagedChildHandle["waitForOutcome"]>>
 
@@ -145,7 +145,16 @@ export function createOutcomeTracker(ports: OutcomeTrackerPorts): OutcomeTracker
         const runStatsField = runStats === undefined ? {} : { run_stats: runStats }
         await persistSettlement(taskId, handle, epoch, () => {
           if (outcome.status === "completed") {
-            ports.store.transition(taskId, { type: "complete", timestamp, final_response: outcome.finalResponse, ...runStatsField })
+            let response = outcome.finalResponse
+            const incomplete = outcome.incomplete ?? (response.trim() ? undefined : "empty")
+            if (incomplete) {
+              const record = ports.tryLoad(taskId)
+              if (record && !isTeamMemberTaskRecord(record)) {
+                const reason = incomplete === "length" ? "output limit reached" : "no final message"
+                response = `[Incomplete return: ${reason}]${response ? `\n\n${response}` : ""}`
+              }
+            }
+            ports.store.transition(taskId, { type: "complete", timestamp, final_response: response, ...runStatsField })
           } else {
             ports.store.transition(taskId, { type: "cancel", timestamp, ...runStatsField })
           }

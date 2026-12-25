@@ -334,7 +334,7 @@ export function createGoalExtension(options = {}) {
     pi.registerTool({
       name: "update_goal",
       label: "Update Goal",
-      description: "Update the existing goal. Use this tool only to mark the goal achieved or genuinely blocked. Set status to complete only when the objective has actually been achieved and no required work remains. Set status to blocked only when the same blocking condition has repeated for at least three consecutive goal turns.",
+      description: "Update the existing goal. Use this tool only to mark the goal achieved or genuinely blocked. Set status to complete only when the objective has actually been achieved and no required work remains. Set status to blocked when the same blocking condition has repeated for at least three consecutive goal turns, or immediately after sending a blocking question or approval request to a companion via session_send when you cannot continue until it answers.",
       parameters: Type.Object({
         status: Type.Union(MODEL_SETTABLE_GOAL_STATUS_VALUES.map((status) => Type.Literal(status))),
         reason: Type.Optional(Type.String({ description: "Required and non-empty when status is blocked; rejected when status is complete." })),

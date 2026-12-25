@@ -535,8 +535,8 @@ test('a conversation let go gives back what inspecting it held, once no other ha
   assert.deepEqual(released, ['child', 'other'], 'closing gives back the rest');
 });
 
-test('FOLLOW_PREVIEW_CHARS caps companion-follow inline previews at 750 chars and covers HANDOFF_RETURN_MAX_CHARS', () => {
-  assert.equal(FOLLOW_PREVIEW_CHARS, 750);
+test('FOLLOW_PREVIEW_CHARS caps companion-follow inline previews at 1200 chars and covers HANDOFF_RETURN_MAX_CHARS', () => {
+  assert.equal(FOLLOW_PREVIEW_CHARS, 1200);
   assert.ok(
     FOLLOW_PREVIEW_CHARS >= HANDOFF_RETURN_MAX_CHARS,
     `FOLLOW_PREVIEW_CHARS (${FOLLOW_PREVIEW_CHARS}) must be >= HANDOFF_RETURN_MAX_CHARS (${HANDOFF_RETURN_MAX_CHARS})`,

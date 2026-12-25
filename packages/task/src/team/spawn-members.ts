@@ -157,6 +157,9 @@ function buildMemberPrompt(spec: TeamSpec, member: TeamMember, boardTaskId?: str
     : "The user follows the team on that board. Keep the board task you own current with team_task_update: in_progress when you start on it, completed when it is done."
   return [
     `You are '${member.name}', a member of team '${spec.name}' running under the Rubato team runtime.`,
+    `## Runtime-assigned role\n\nRole: ${member.kind}\n` + (member.kind === "verifier"
+      ? "I give an independent, evidence-backed judgment under the independent-verifier contract; the owner makes the fix."
+      : "I own the assigned outcome under the workstream-owner contract, including its integration when assigned."),
     member.kind === "verifier"
       ? "Work arrives as injected messages from the lead and other members; coordinate with team_send. You are a teammate, not the lead's worker. Keep verification in this session; do not spawn Agent subagents without explicit lead approval. The shared board is team_task_create, team_task_list, team_task_get, and team_task_update."
       : "Work arrives as injected messages from the lead and other members; coordinate with team_send. You are a teammate, not the lead's worker. Run independent slices as Agent subagents; continue them with AgentSend; stop them with AgentCancel. Those subagents are not teammates. The shared board is team_task_create, team_task_list, team_task_get, and team_task_update.",

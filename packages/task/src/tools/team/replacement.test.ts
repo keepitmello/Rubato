@@ -32,6 +32,21 @@ describe("team_replace_member tool", () => {
     expect(TeamReplaceMemberParams.properties).not.toHaveProperty("kind")
   })
 
+  test("passes the idle reset reason without manufacturing approval", async () => {
+    const service = createFakeTeamService({
+      replaceMember: async () => ({
+        teamRunId: input.team_run_id, previousTaskId: input.expected_task_id, reason: "context_reset",
+        member: fakeCreatedMember({ name: "beta", taskId: "st_new", role: { kind: "verifier", model: input.model } }),
+      }),
+    })
+    const reason = "Prior scaffold anchors the design"
+    expect(Value.Check(TeamReplaceMemberParams, { ...input, reason })).toBe(true)
+    const result = await runTeamReplaceMember(service, { ...input, reason })
+    expect(service.calls[0]!.args[0]).toMatchObject({ reason })
+    expect(service.calls[0]!.args[0]).not.toHaveProperty("userApprovalRef")
+    expect(result.details).toMatchObject({ reason: "context_reset" })
+  })
+
   test("passes the user's approval reference for a model change and reports that reason", async () => {
     const service = createFakeTeamService({
       replaceMember: async () => ({

@@ -47,6 +47,7 @@ export async function claimTask(
   taskId: string,
   memberName: string,
   config: TeamModeConfig,
+  metadata?: Task["metadata"],
 ): Promise<Task> {
   const baseDirectory = resolveBaseDir(config)
   const claimsDirectory = getTaskClaimsDir(baseDirectory, teamRunId)
@@ -85,6 +86,7 @@ export async function claimTask(
     const now = Date.now()
     const updatedTask = TaskSchema.parse({
       ...refreshedTask,
+      ...(metadata === undefined ? {} : { metadata: { ...refreshedTask.metadata, ...metadata } }),
       status: "claimed",
       owner: memberName,
       claimedAt: now,

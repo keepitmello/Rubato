@@ -67,18 +67,13 @@ const validCap = cap => Number.isInteger(cap) && cap >= 0 && cap <= MAX_PROACTIV
 export const REFLECT_NOTE_LIMIT = 2000;
 /**
  * What a companion takes to the user instead of approving a lead's plan itself (settings
- * `approval.askFirst`, written by the person). Null keeps this default; an empty text means nothing
- * beyond what goes outside, which is asked every time and is not part of this text. The person's own
- * text is used as written. It reaches the companion's prompt (composeCompanionPrompt) and every lead
- * it starts (pi-server session-link, message.mjs), so the two read one list (intent segno-lead-depth).
+ * `approval.askFirst`, written by the person). Blank by default (`''`); null keeps this blank
+ * default, meaning nothing beyond what goes outside (messages, releases, payments, deletions),
+ * which is always asked and is not part of this text. The person's own text is used as written.
+ * It reaches the companion's prompt (composeCompanionPrompt) and every lead it starts
+ * (pi-server session-link, message.mjs), so the two read one list (intent segno-lead-depth).
  */
-export const DEFAULT_ASK_FIRST = [
-  'Screens and design: screens, wording, anything customers or merchants see',
-  'Hard-to-reverse changes: money and ledger rules, database structure, APIs promised outside',
-  'Forks with a large difference in cost or time',
-  "Conflicts with the user's standing principles, as the companion remembers them",
-  'Four or more team members, or work that runs past a day',
-].map((line) => `- ${line}`).join('\n');
+export const DEFAULT_ASK_FIRST = '';
 export const ASK_FIRST_LIMIT = 4000;
 /** The text the companion and its leads go by: the person's own, else the default. */
 export function askFirstText(settings) {
@@ -1709,12 +1704,16 @@ export function composeCompanionPrompt({ defaultsDir, env = process.env, pinResi
   }
   // The person's own list of what goes to them instead of being approved here, right after the work
   // rules that say what to do with it; read from settings, so a personal companion piece gets it too.
-  const askFirst = askFirstText(readSettings(env));
-  pieces.splice(pieces.findIndex((piece) => piece.id === 'companion') + 1, 0, { id: 'ask-first', text: [
-    '## Ask first',
-    'I ask the user to decide these parts of a lead’s plan instead of approving them myself. I always ask before sending, deploying, paying or deleting, regardless of this list.',
-    askFirst || 'No additional criteria.',
-  ].join('\n\n') });
+  // When empty (the blank default), omit the section cleanly; outbound/hard-to-reverse safety
+  // approvals remain unconditional in companion.pi.md.
+  const askFirst = askFirstText(readSettings(env)).trim();
+  if (askFirst) {
+    pieces.splice(pieces.findIndex((piece) => piece.id === 'companion') + 1, 0, { id: 'ask-first', text: [
+      '## Ask first',
+      'I ask the user to decide these parts of a lead’s plan instead of approving them myself. I always ask before sending, deploying, paying or deleting, regardless of this list.',
+      askFirst,
+    ].join('\n\n') });
+  }
   const marked = { memory: [MEMORY_OPEN, MEMORY_CLOSE], coda: [CODA_OPEN, CODA_CLOSE] };
   return pieces.filter((piece) => piece.text.length > 0)
     .map((piece) => (marked[piece.id] ? `${marked[piece.id][0]}\n${piece.text}\n${marked[piece.id][1]}` : piece.text)).join('\n\n');

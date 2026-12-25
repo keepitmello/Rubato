@@ -24,6 +24,7 @@ import {
   listConfiguredAgyModels,
   openCompanionAgy,
   prepareAgyAppDataSlot,
+  resolveAgyAlwaysLoad,
   resolveCompanionAgy,
   sameReadPath,
   sameReadTarget,
@@ -521,6 +522,79 @@ test('all 7 context-notes tools and session_read are in alwaysLoad (and retired 
     const tail = captured[kind].alwaysLoad.slice(-CONTEXT_NOTES_TOOL_NAMES.length);
     assert.deepEqual(tail, [...CONTEXT_NOTES_TOOL_NAMES], `${kind} must keep deterministic context-notes tail`);
   }
+});
+
+test('AGY ACP alwaysLoad exposes computer_use on macOS/Windows, update_goal when goal is active, and report_broken_environment on unattended/goal leads', async () => {
+  // Platform parity for computer_use
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(resolveAgyAlwaysLoad({ isSession: false, platform }).includes('computer_use'), true, `companion includes computer_use on ${platform}`);
+    assert.equal(resolveAgyAlwaysLoad({ isSession: true, platform }).includes('computer_use'), true, `session includes computer_use on ${platform}`);
+  }
+  assert.equal(resolveAgyAlwaysLoad({ isSession: false, platform: 'linux' }).includes('computer_use'), false, 'companion omits computer_use on linux');
+  assert.equal(resolveAgyAlwaysLoad({ isSession: true, platform: 'linux' }).includes('computer_use'), false, 'session omits computer_use on linux');
+
+  // Ordinary lead without goal or unattended env omits update_goal and report_broken_environment
+  const plainLead = resolveAgyAlwaysLoad({ isSession: true, env: {}, platform: 'darwin' });
+  assert.equal(plainLead.includes('update_goal'), false);
+  assert.equal(plainLead.includes('report_broken_environment'), false);
+  assert.deepEqual(plainLead.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
+
+  // Goal-active or scheduled or unattended lead exposes update_goal / report_broken_environment
+  const goalLead = resolveAgyAlwaysLoad({ isSession: true, goalActive: true, env: {}, platform: 'darwin' });
+  assert.equal(goalLead.includes('update_goal'), true);
+  assert.equal(goalLead.includes('report_broken_environment'), true);
+  assert.deepEqual(goalLead.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
+
+  const scheduledLead = resolveAgyAlwaysLoad({ isSession: true, scheduled: true, env: {}, platform: 'darwin' });
+  assert.equal(scheduledLead.includes('report_broken_environment'), true);
+  assert.equal(scheduledLead.includes('update_goal'), false);
+
+  const unattendedLead = resolveAgyAlwaysLoad({ isSession: true, env: { RUBATO_UNATTENDED: '1' }, platform: 'darwin' });
+  assert.equal(unattendedLead.includes('report_broken_environment'), true);
+
+  // Live streamSimple on a Segno-started goal:true AGY lead declares update_goal and report_broken_environment
+  let capturedGoal;
+  const goalManager = makeSessionManager('goal-lead');
+  goalManager.appendCustomEntry('rubato.test', {});
+  const origBranch = goalManager.getBranch.bind(goalManager);
+  goalManager.getBranch = () => [
+    ...origBranch(),
+    { id: 'c1', type: 'custom_message', customType: 'rubato-session-message', details: { kind: 'create', goal: true, from: { companion: true } } },
+  ];
+  const route = createCompanionAgyProvider({
+    ordinary: true,
+    modelId: 'main/gemini-4-neon',
+    account: { model: 'gemini-4-neon' },
+    sessionManager: goalManager,
+    createAssistantMessageEventStream: makeStreamFactory(),
+    getCurrentSystemPrompt: () => 'Test system prompt',
+    markResolved() {},
+    open: async () => ({
+      sessionId: 'sid-goal-lead',
+      startedAt: Date.now(),
+      get closed() { return false; },
+      close() {},
+      prompt: async ({ onUpdate }) => {
+        onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+      },
+    }),
+  });
+  const stream = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'start goal' }],
+    tools: [{ name: 'update_goal' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerExecuteTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    providerOpenSessionMcp: async (mcpOptions) => {
+      capturedGoal = mcpOptions;
+      return { url: 'http://127.0.0.1/mcp', headers: [{ value: 'Bearer tok' }], close() {} };
+    },
+  });
+  await stream.result;
+  route.close();
+  assert.equal(capturedGoal.alwaysLoad.includes('update_goal'), true);
+  assert.equal(capturedGoal.alwaysLoad.includes('report_broken_environment'), true);
+  assert.deepEqual(capturedGoal.alwaysLoad.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
 });
 
 test('mid-turn get_context_remaining accumulates tool I/O estimates, resets on live usage_update, and clears after turn', async () => {

@@ -39,26 +39,28 @@ export async function updateTaskStatus(
   newStatus: Task["status"],
   memberName: string,
   config: TeamModeConfig,
+  metadata?: Task["metadata"],
 ): Promise<Task> {
   const task = await getTask(teamRunId, taskId, config)
 
-  if (task.status === newStatus) return task
+  if (task.status === newStatus && metadata === undefined) return task
 
   if (task.status === "pending" && newStatus === "in_progress") {
     await claimTask(teamRunId, taskId, memberName, config)
-    return updateTaskStatus(teamRunId, taskId, newStatus, memberName, config)
+    return updateTaskStatus(teamRunId, taskId, newStatus, memberName, config, metadata)
   }
 
   if (!isValidTransition(task.status, newStatus)) {
     throw new InvalidTaskTransitionError(task.status, newStatus)
   }
 
-  if (newStatus !== "deleted" && task.owner !== memberName) {
+  if ((newStatus !== "deleted" || metadata !== undefined) && task.owner !== memberName) {
     throw new CrossOwnerUpdateError()
   }
 
   const updatedTask = TaskSchema.parse({
     ...task,
+    ...(metadata === undefined ? {} : { metadata: { ...task.metadata, ...metadata } }),
     status: newStatus,
     updatedAt: Date.now(),
   })
