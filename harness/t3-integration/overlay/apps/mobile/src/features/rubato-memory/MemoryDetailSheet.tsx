@@ -17,7 +17,8 @@ import {
   copyFor,
   formatMemoryDate,
   parseFrontmatter,
-  reassembleFrontmatter,
+  memoryEditorDraft,
+  memoryEditorContent,
 } from "./memoryLogic";
 import type { MemoryLang, MemoryListItem } from "./memoryTypes";
 
@@ -39,8 +40,7 @@ export function MemoryDetailSheet(props: {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [editing, setEditing] = useState(false);
-  const [editRawMode, setEditRawMode] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => memoryEditorDraft(""));
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -74,16 +74,12 @@ export function MemoryDetailSheet(props: {
   const parsed = useMemo(() => parseFrontmatter(content ?? ""), [content]);
 
   const canEdit = !item.readOnly && !truncated && content !== null && !loading;
-  const isDirty = useMemo(() => {
-    if (!editing || content === null) return false;
-    const baseline = editRawMode ? content : parsed.body;
-    return draft !== baseline;
-  }, [editing, content, editRawMode, draft, parsed.body]);
+  const draftContent = useMemo(() => memoryEditorContent(draft), [draft]);
+  const isDirty = editing && content !== null && draftContent !== content;
 
   const startEdit = () => {
     if (content === null) return;
-    setEditRawMode(false);
-    setDraft(parsed.body);
+    setDraft(memoryEditorDraft(content));
     setNote("");
     setActionError(null);
     setConflict(false);
@@ -91,15 +87,7 @@ export function MemoryDetailSheet(props: {
   };
 
   const toggleRawMode = () => {
-    if (content === null) return;
-    if (editRawMode) {
-      const nextParsed = parseFrontmatter(draft);
-      setDraft(nextParsed.body);
-      setEditRawMode(false);
-    } else {
-      setDraft(reassembleFrontmatter(parsed.rawFrontmatter, draft));
-      setEditRawMode(true);
-    }
+    setDraft((current) => memoryEditorDraft(memoryEditorContent(current), !current.rawMode));
   };
 
   const cancelEdit = () => {
@@ -128,15 +116,12 @@ export function MemoryDetailSheet(props: {
     setSaving(true);
     setActionError(null);
     setConflict(false);
-    const nextContent = editRawMode
-      ? draft
-      : reassembleFrontmatter(parsed.rawFrontmatter, draft);
     const message = note.trim() || undefined;
     try {
       const saved = await memoryApi.saveFile(props.environmentId, {
         store: item.store,
         path: item.path,
-        content: nextContent,
+        content: draftContent,
         message,
         revision,
       });
@@ -251,14 +236,14 @@ export function MemoryDetailSheet(props: {
                   className="active:opacity-70"
                 >
                   <Text textRole="caption" className="font-t3-medium text-primary-text">
-                    {editRawMode ? copy.editBodyOnly : copy.editRaw}
+                    {draft.rawMode ? copy.editBodyOnly : copy.editRaw}
                   </Text>
                 </Pressable>
               ) : null}
             </View>
             <AppTextInput
-              value={draft}
-              onChangeText={setDraft}
+              value={draft.text}
+              onChangeText={(text) => setDraft((current) => ({ ...current, text }))}
               multiline
               textAlignVertical="top"
               autoCapitalize="none"

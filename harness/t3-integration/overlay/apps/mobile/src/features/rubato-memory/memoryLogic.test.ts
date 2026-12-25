@@ -42,6 +42,8 @@ import {
   parseStoresResponse,
   parseUserViewResponse,
   reassembleFrontmatter,
+  memoryEditorDraft,
+  memoryEditorContent,
   removeMemoryItem,
   resolveMemorySearch,
   startMemorySearch,
@@ -49,6 +51,17 @@ import {
 } from "./memoryLogic";
 
 describe("rubato-memory frontmatter & naming", () => {
+  it("keeps edited metadata when returning from Full markdown to Body and saving", () => {
+    const original = "---\r\ndescription: old\r\n---\r\n\r\nFirst line\r\n";
+    const initial = memoryEditorDraft(original);
+    const full = memoryEditorDraft(memoryEditorContent(initial), true);
+    expect(full.text).toBe(original);
+    const changed = full.text.replace("old", "updated");
+    const body = memoryEditorDraft(memoryEditorContent({ ...full, text: changed }));
+    expect(memoryEditorContent(body)).toBe(changed);
+    expect(memoryEditorContent({ ...body, text: body.text + "Next" })).toBe(changed + "Next");
+    expect(memoryEditorContent(memoryEditorDraft("---\ntitle: T\n---"))).toBe("---\ntitle: T\n---");
+  });
   it("parses and reassembles frontmatter without losing metadata", () => {
     const raw = `---\ndescription: "Prefers concise replies"\n---\n\n# Reply style\n\nKeep answers short.\n`;
     const parsed = parseFrontmatter(raw);
