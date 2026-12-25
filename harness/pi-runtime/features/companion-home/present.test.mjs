@@ -61,6 +61,15 @@ test("the staged room tool and reminder across native and ACP sessions", async t
       assert.equal(updated.createdAt, original.createdAt);
       assert.notEqual(updated.html, original.html);
       assert.equal(listPresentations(env).presentations.length, 1);
+      // Markdown card works across both native and ACP routes, renders theme-tokenized HTML, and escapes raw HTML.
+      const mdInput = { key: "options", title: "완료 요약", takeaway: "두 항목 모두 끝났어.", markdown: "## 요약\n\n- **결제 수정** 완료\n- <script>alert(1)</script>" };
+      const mdReceipt = await execute(PRESENT_TOOL, mdInput);
+      assert.notEqual(mdReceipt.isError, true, JSON.stringify(mdReceipt));
+      const mdCard = readPresentation(input.key, env);
+      assert.equal(mdCard.createdAt, original.createdAt);
+      assert.match(mdCard.html, /<article class="rubato-md"><h2>요약<\/h2><ul><li><strong>결제 수정<\/strong> 완료<\/li>/);
+      assert.ok(mdCard.html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+      assert.doesNotMatch(mdCard.html, /<script\b/i);
       await execute("reply", { text: "하루 차이야." });
       assert.equal(readPresence(env).unreadCount, 2);
       hooks.get("message_start")({ message: { role: "user", rubatoOrigin: "restart", content: "restart" } });
@@ -69,12 +78,20 @@ test("the staged room tool and reminder across native and ACP sessions", async t
       assert.equal(readPresence(env).unreadCount, 2, "a queued input does not clear later deliveries");
       ask();
       assert.equal(readPresence(env).unreadCount, 0);
+      for (const bad of [
+        { key: "options", title: "비교", takeaway: "없음" },
+        { key: "options", title: "비교", takeaway: "둘 다", markdown: "a", html: "<p>a</p>" },
+        { key: "options", title: "비교", takeaway: "빈 값", markdown: "   " },
+      ]) {
+        if (route === "ACP") assert.equal((await execute(PRESENT_TOOL, bad)).isError, true);
+        else await assert.rejects(execute(PRESENT_TOOL, bad));
+      }
       const invalid = { ...input, actions: [{ kind: "open", id: "x", label: "x", target: "file:///tmp" }] };
       if (route === "ACP") assert.equal((await execute(PRESENT_TOOL, invalid)).isError, true);
       else await assert.rejects(execute(PRESENT_TOOL, invalid), /HTTPS/);
       hooks.get("agent_settled")();
       assert.equal(reminders.length, 1);
-      assert.deepEqual(readPresentation(input.key, env), updated);
+      assert.deepEqual(readPresentation(input.key, env), mdCard);
     });
   }
 });

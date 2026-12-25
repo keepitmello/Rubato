@@ -21,7 +21,7 @@
 // schedule.mjs). Those files are staged beside this one because the runtime build cannot reach
 // harness/companion.
 import { openInbox, INBOX_STATUSES } from "./inbox.mjs";
-import { HTML_LIMIT, PRESENT_TOOL, recordDelivery, recordUserMessage, savePresentation, settlementRow } from "./presentations.mjs";
+import { HTML_LIMIT, MARKDOWN_LIMIT, PRESENT_TOOL, recordDelivery, recordUserMessage, savePresentation, settlementRow } from "./presentations.mjs";
 import { RECORD_KINDS, REPLY_TOOL, SAY_TOOL, attachableFiles, commitOwned, deliverReply, isConversationInput, isReadOnlyCanonPath, landsInside, localDate, oldMemorySeed, segnoPaths, record, recordTold, replyDisplayText, retainReplyMedia, searchSegnoMemoryAsync, seedText, sentMessages, sentText, setWakeWish } from "./home.mjs";
 import { formatTargetText, isDirectUserTarget, readReplyTargets, sendViaTgdSocket } from "./reply-targets.mjs";
 import { CALL_SAY_TOOL } from "./call.mjs";
@@ -99,7 +99,7 @@ const replyParameters = (media) => {
     type: "object", additionalProperties: false,
     properties: {
       urgency: { type: "string", enum: ["normal", "silent", "urgent"], description: "Notification level for the user. Silent for non-urgent tips; urgent for decisions needing attention. Default normal." },
-      text: { type: "string", minLength: 1, description: "What you say to the person." },
+      text: { type: "string", minLength: 1, description: "What you say to the person in plain everyday language, kept to 1-2 lines (max 3)." },
       files: { type: "array", maxItems: 10, items: { type: "string" }, description: media
         ? "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open; the connected messenger sends them too."
         : "Absolute file paths to attach: pictures, videos, documents, HTML pages. The app shows pictures and videos in the message and the rest as attachments that open." },
@@ -318,10 +318,11 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         exposure: "direct",
         searchKeywords: ["reply", "answer", "say", "message", "tell", "speak", "답", "말하기", "톡", "안부"],
         description:
-          "Send a short chat bubble. Plain assistant output stays private. Use present for a visual or a detailed comparison. " +
+          "Send a short 1-2 line chat bubble (max 3 lines) in plain everyday language; plain assistant output stays private. " +
+          "Use present alongside a short reply for work completion reports, multi-item summaries, tables, comparisons, or visuals; keep copy-pasteable outbound drafts in reply when asked. " +
           "The app shows the message and mirrors it to connected messengers; app conversations mirror silently. " +
           "Files you want to show or hand over (a picture, a video, a document, an HTML page) go with this same tool, never as a path in the words. " +
-          (media ? "Voice uses it too. Include text, voice_text or files. Media delivery failures are reported; do not claim they arrived. " : ""),
+          (media ? "Voice uses it too. Include text, voice_text or files. Media delivery failures are reported; do not claim they arrived." : "Include text or files."),
         parameters: replyParameters(media),
         async execute(_id, params, _signal, _onUpdate, ctx) {
           const files = attachableFiles(params.files);
@@ -400,17 +401,22 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         label: "Present",
         exposure: "direct",
         description:
-          "Show a compact card in this chat after a short reply introducing the situation. It opens your self-contained " +
-          "HTML in an isolated view. Reusing a key replaces that card and its actions in place. Returns a card receipt, " +
-          "not a decision: opening or interacting with HTML never answers. Only a separate native choose button sends " +
-          "the confirmed reply; open buttons open HTTPS links. Invalid actions or an update during a choice fail.",
+          "Show a card in this chat alongside a short reply for work completion reports, multi-item summaries, tables, " +
+          "comparisons, decisions, or visuals. Pass either lightweight markdown (default for reports, summaries, and " +
+          "tables; rendered safely with the app's live theme) or self-contained responsive html (for custom layouts, " +
+          "charts, or interactive visuals; see visual-delivery), not both. Write card content in plain everyday language " +
+          "without raw internal IDs or untranslated jargon. Reusing a key replaces that card and its actions in place. " +
+          "Returns a card receipt, not a decision: opening or interacting with the view never answers. Only a separate " +
+          "native choose button sends the confirmed reply; open buttons open HTTPS links. Missing, empty, or oversized " +
+          "body, passing both markdown and html, invalid actions, or an update during a choice fail.",
         parameters: {
-          type: "object", additionalProperties: false, required: ["key", "title", "takeaway", "html"],
+          type: "object", additionalProperties: false, required: ["key", "title", "takeaway"],
           properties: {
-            key: { type: "string", minLength: 1, maxLength: 120, description: "Stable key for this card in this room." },
-            title: { type: "string", minLength: 1, maxLength: 160, description: "One-line title." },
-            takeaway: { type: "string", minLength: 1, maxLength: 400, description: "One-line conclusion in the card." },
-            html: { type: "string", minLength: 1, maxLength: HTML_LIMIT, description: "Free-form responsive HTML; see visual-delivery." },
+            key: { type: "string", minLength: 1, maxLength: 120, description: "Stable key for this card in this room; reusing it replaces the card in place." },
+            title: { type: "string", minLength: 1, maxLength: 160, description: "One-line takeaway title in plain language." },
+            takeaway: { type: "string", minLength: 1, maxLength: 400, description: "One-line conclusion shown on the collapsed card." },
+            markdown: { type: "string", minLength: 1, maxLength: MARKDOWN_LIMIT, description: "Lightweight markdown (headings, lists, bold/italic, inline code, blockquotes, horizontal rules, tables) safely rendered with the live theme. Provide either markdown or html, not both." },
+            html: { type: "string", minLength: 1, maxLength: HTML_LIMIT, description: "Self-contained responsive HTML for custom layouts, charts, or interactive visuals; see visual-delivery. Provide either markdown or html, not both." },
             actions: { type: "array", maxItems: 12, items: {
               type: "object", additionalProperties: false, required: ["id", "kind", "label"],
               properties: {

@@ -26,6 +26,7 @@ import { agentEndOutcome, exitTurnOutcome, extractAssistantText, promptFailureOu
  * engine's extension-rpc command the same way the app asks a lead.
  */
 export const CHILD_AWAITED_WAKES_REQUEST = "rubato.terminal.awaited-wakes"
+export const HANDOFF_RETURN_BOUNCE_ENTRY_TYPE = "rubato.handoff-return-bounce"
 
 export type CreateRpcChildHandleOptions = {
   readonly client: RpcProtocolClient
@@ -60,6 +61,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   let turnOutcome: RunnerOutcome | undefined
   let terminalAssistantMessage: RpcTerminalAssistantMessage | undefined
   let abortedByUser = false
+  let handoffBouncePending = false
   let lastSeenAt: number | undefined
   let outcome: ChildExitOutcome | undefined
 
@@ -73,6 +75,13 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
   }
 
   client.onEvent((event) => {
+    if (isHandoffBounceEntryEvent(event)) {
+      handoffBouncePending = true
+      terminalAssistantMessage = undefined
+      finalText = undefined
+      turnBaseline = undefined
+      return
+    }
     if (event.type === "message_end") {
       const terminal = extractTerminalAssistantMessage(event.message)
       if (terminal !== undefined) {
@@ -81,6 +90,14 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
       }
     }
     if (event.type === "agent_end" && !event.willRetry) {
+      if (handoffBouncePending && !abortedByUser) {
+        handoffBouncePending = false
+        terminalAssistantMessage = undefined
+        finalText = undefined
+        turnBaseline = undefined
+        return
+      }
+      handoffBouncePending = false
       model.onIdle()
       settleTurn(abortedByUser ? { status: "cancelled" } : agentEndOutcome(event, turnBaseline, finalText))
     }
@@ -131,6 +148,7 @@ export function createRpcChildHandle(options: CreateRpcChildHandleOptions): Trac
     turnTracked = true
     terminalAssistantMessage = undefined
     abortedByUser = false
+    handoffBouncePending = false
     turnBaseline = finalText
   }
 
@@ -285,4 +303,11 @@ function extractTerminalAssistantMessage(message: unknown): RpcTerminalAssistant
     ...(stopReason === undefined ? {} : { stopReason }),
     ...(errorMessage === undefined ? {} : { errorMessage }),
   }
+}
+
+function isHandoffBounceEntryEvent(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false
+  const record = event as { readonly type?: unknown; readonly entry?: unknown }
+  if (record.type !== "entry_appended" || typeof record.entry !== "object" || record.entry === null) return false
+  return (record.entry as { readonly customType?: unknown }).customType === HANDOFF_RETURN_BOUNCE_ENTRY_TYPE
 }

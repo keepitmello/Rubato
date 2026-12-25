@@ -129,3 +129,30 @@ test("unified slim descriptions lead Agent with delegation outcome and todo with
   assert.match(SLIM_DESCRIPTIONS.Agent, /^Assign a self-contained investigation, measurement, or implementation to a worker/);
   assert.match(SLIM_DESCRIPTIONS.todo, /owner: 'direct'\|'worker'\|'team'/);
 });
+
+test("companion role skips todo tool registration and <Task_Management> system prompt injection", () => {
+  const registered = [];
+  const handlers = new Map();
+  const pi = {
+    on(event, fn) { handlers.set(event, fn); },
+    registerTool(tool) { registered.push(tool.name); },
+    appendEntry() {},
+  };
+  createTodoExtension({ env: { RUBATO_PI_ROLE: "companion" } })(pi);
+  assert.deepEqual(registered, []);
+  assert.equal(handlers.has("system_prompt"), false);
+
+  // Non-companion roles (lead, owner, agent, unset) keep todo tool and <Task_Management>.
+  for (const env of [{}, { RUBATO_PI_ROLE: "lead" }, { RUBATO_PI_ROLE: "owner" }, { RUBATO_PI_ROLE: "agent" }]) {
+    const roleTools = [];
+    const roleHandlers = new Map();
+    createTodoExtension({ env })({
+      on(event, fn) { roleHandlers.set(event, fn); },
+      registerTool(tool) { roleTools.push(tool.name); },
+      appendEntry() {},
+    });
+    assert.deepEqual(roleTools, ["todo"]);
+    const prompt = roleHandlers.get("system_prompt")({ systemPrompt: "BASE" });
+    assert.match(prompt.systemPrompt, /<Task_Management>/);
+  }
+});

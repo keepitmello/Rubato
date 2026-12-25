@@ -62,6 +62,10 @@ export interface CompanionEntry {
   readonly callVoiceModels?: readonly CallVoiceModelOption[];
   /** The active model selection persisted on the companion's session, when set. */
   readonly activeModelSelection?: CompanionModelSelection | null;
+  /** Made from the app's list rather than hand-registered as a private companion. */
+  readonly madeInApp?: boolean;
+  /** Whether Rubato automatically wakes this companion to propose upstream default prompt updates (default true). */
+  readonly autoProposePromptUpdates?: boolean;
 }
 
 export const COMPANIONS_CACHE_KEY = "rubato.companions.v1";
@@ -131,6 +135,8 @@ export function decodeCompanions(stored: string | null): CompanionEntry[] {
       calls: item.calls === true,
       callEffort: CALL_EFFORTS.includes(item.callEffort as CallEffort) ? (item.callEffort as CallEffort) : "medium",
       callVoiceModel: decodeCallVoiceModel(item.callVoiceModel),
+      ...(item.madeInApp === true ? { madeInApp: true } : {}),
+      ...(typeof item.autoProposePromptUpdates === "boolean" ? { autoProposePromptUpdates: item.autoProposePromptUpdates } : {}),
     }];
   });
 }

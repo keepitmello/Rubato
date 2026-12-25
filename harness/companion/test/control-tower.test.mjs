@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_SETTINGS, COMPANION_TITLE, PIECES, defaultPiecePath, basePiecePath, companionPaths, personalPiecePath, readPersonaReviewRequest,
   readState, readUpdatesState, requestPersonaReview, seedPromptPieces, writeSettings, writeState } from '../companion.mjs';
-import { RECALL_DELAY_MS, SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, sleepText, startControlTower } from '../control-tower.mjs';
+import { RECALL_DELAY_MS, SLEEP_CONTEXT_TOKENS, SLEEP_TEXT, boundaryReader, changedDefaultsText, heartbeatText, inQuietHours, inboxWakeMessageId, locationLine, readUserLocation, localIso, timeLabel, lastUserMessageAt, localDate, nextBeatTime, requestedReviewText, sleepText, startControlTower } from '../control-tower.mjs';
 import { SOURCE as NOTES_WINDOW_SOURCE } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { CAPABILITY_LEASE_MS, capabilityActive, renewCapability, clearCapability, noteCompanionActivity, readWakeWish, setWakeWish } from '../home.mjs';
 import { DREAM_STALE_MS, recordComponentHealth } from '../health.mjs';
@@ -1318,4 +1318,72 @@ test('a first turn returning idle without a reply stops waking without fabricati
   assert.equal(settlementRow(env).state.firstGreetingDelivered, false);
   await tower.poke();
   assert.deepEqual(sent, ['wake']);
+});
+
+test('persona-review wake text asks for 1-2 line reply + present markdown card and respects identical companion.md', (t) => {
+  const env = sandbox(t);
+  const v1 = defaultsCopy(t, { companion: '# Companion v1\n' });
+  mkdirSync(companionPaths(env).prompt, { recursive: true });
+  writeFileSync(personalPiecePath(env, 'companion'), '# Companion v1\n');
+
+  const changed = changedDefaultsText([
+    { id: 'soul', defaultPath: path.join(v1, 'soul.pi.md'), kind: 'minor', updates: [] },
+  ]);
+  assert.match(changed, /1-2 line/);
+  assert.match(changed, /`present` card \(`key`, `title`, `takeaway`, `markdown`\)/);
+
+  const requested = requestedReviewText(v1, [], { env });
+  assert.match(requested, /1-2 line/);
+  assert.match(requested, /`present` card \(`key`, `title`, `takeaway`, `markdown`\)/);
+  assert.doesNotMatch(requested, /resetCompanion: true/, 'identical companion.md does not trigger migration warning');
+});
+
+test('prompts.autoProposeUpdates=false pauses automatic persona-review wakes while manual personaReview still works', async (t) => {
+  const env = sandbox(t);
+  seedPromptPieces({ defaultsDir, env });
+  const moved = defaultsCopy(t, { soul: '# Updated default soul\n' });
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false }, prompts: { autoProposeUpdates: false } }, env);
+  const engine = fakeEngine();
+  engine.existing(env);
+  const notices = [];
+  const tower = startTower({
+    connect: engine.connect,
+    env,
+    pollMs: 60_000,
+    defaultsDir: moved,
+    notify: async (_id, text, what) => { notices.push({ text, what }); },
+  });
+  t.after(() => tower.close());
+  await tower.ready;
+  await tower.poke();
+  assert.deepEqual(notices, [], 'automatic upstream prompt update wake is suppressed when autoProposeUpdates is false');
+
+  // Manual personaReview still works even when autoProposeUpdates is false.
+  requestPersonaReview(env);
+  await tower.poke();
+  assert.deepEqual(notices.map((n) => n.what), ['persona-review']);
+  assert.match(notices[0].text, /The user asked you to look over who you are/);
+
+  // Turning autoProposeUpdates back on resumes automatic checks in a fresh tower when a newer default arrives.
+  const movedAgain = defaultsCopy(t, { soul: '# Even newer default soul\n' });
+  const env2 = sandbox(t);
+  seedPromptPieces({ defaultsDir, env: env2 });
+  writeSettings({ enabled: true, heartbeat: { enabled: false }, greetings: { enabled: false }, prompts: { autoProposeUpdates: false } }, env2);
+  const engine2 = fakeEngine();
+  engine2.existing(env2);
+  const notices2 = [];
+  const tower2 = startTower({
+    connect: engine2.connect,
+    env: env2,
+    pollMs: 60_000,
+    defaultsDir: movedAgain,
+    notify: async (_id, text, what) => { notices2.push({ text, what }); },
+  });
+  t.after(() => tower2.close());
+  await tower2.ready;
+  await tower2.poke();
+  assert.deepEqual(notices2, []);
+  writeSettings({ prompts: { autoProposeUpdates: true } }, env2);
+  await tower2.poke();
+  assert.deepEqual(notices2.map((n) => n.what), ['persona-review']);
 });

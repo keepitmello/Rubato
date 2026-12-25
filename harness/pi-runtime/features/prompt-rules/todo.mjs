@@ -279,8 +279,13 @@ function summary(phases, readOnly) {
   return lines.join("\n");
 }
 
-export function createTodoExtension() {
+function isCompanionRole(env) {
+  return String(env?.RUBATO_PI_ROLE ?? "").trim().toLowerCase() === "companion";
+}
+
+export function createTodoExtension({ env = process.env } = {}) {
   return (pi) => {
+    if (isCompanionRole(env)) return;
     let current = [];
     const sync = (ctx) => {
       current = latestPhases(ctx.sessionManager.getBranch());

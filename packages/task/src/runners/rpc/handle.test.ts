@@ -19,6 +19,7 @@ type RpcHandleWithTerminalFacts = RpcChildHandle & {
 function createHarness(): {
   readonly handle: RpcHandleWithTerminalFacts
   readonly emit: (event: AgentSessionEvent) => void
+  readonly closeChild: (code: number | null, signal?: NodeJS.Signals | null) => void
 } {
   const child = Object.assign(new EventEmitter(), { pid: 4242 }) as unknown as ChildProcess
   const listeners = new Set<(event: AgentSessionEvent) => void>()
@@ -42,6 +43,9 @@ function createHarness(): {
     handle,
     emit: (event) => {
       for (const listener of listeners) listener(event)
+    },
+    closeChild: (code, signal = null) => {
+      ;(child as unknown as EventEmitter).emit("close", code, signal)
     },
   }
 }
@@ -155,6 +159,101 @@ describe("createRpcChildHandle turns the child starts on its own", () => {
     harness.handle.adoptRun?.()
     turn(harness, "Done.")
     await expect(tracked).resolves.toMatchObject({ status: "completed", finalResponse: "Done." })
+    await harness.handle.dispose()
+  })
+
+  test("#given an RPC child bounced by handoff-return gate #when attempt 1 ends #then handle stays open and settles only on attempt 2", async () => {
+    const harness = createHarness()
+    await harness.handle.followUp("ship the fix")
+    const tracked = harness.handle.waitForOutcome()
+    let settled = false
+    void tracked.then(() => { settled = true })
+
+    // Attempt 1 emits over-limit draft, then handoff-return gate appends bounce marker BEFORE agent_end
+    harness.emit(event({ type: "agent_start" }))
+    harness.emit(event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "X".repeat(900) }], stopReason: "stop" },
+    }))
+    harness.emit(event({
+      type: "entry_appended",
+      entry: { type: "custom", customType: "rubato.handoff-return-bounce", data: { chars: 900, lines: 1 } },
+    }))
+    harness.emit(event({ type: "agent_end", willRetry: false, messages: [] }))
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    expect(harness.handle.isRunActive?.()).toBe(true)
+
+    // Attempt 2 emits compact fact card and settles
+    harness.emit(event({ type: "agent_start" }))
+    harness.emit(event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "Fixed retries. 10/10 tests pass. Details: checks/retries.md" }], stopReason: "stop" },
+    }))
+    harness.emit(event({ type: "agent_end", willRetry: false, messages: [] }))
+
+    await expect(tracked).resolves.toEqual({
+      status: "completed",
+      finalResponse: "Fixed retries. 10/10 tests pass. Details: checks/retries.md",
+    })
+    expect(harness.handle.isRunActive?.()).toBe(false)
+    await harness.handle.dispose()
+  })
+
+  test("#given an RPC child bounced by handoff-return gate #when child exits cleanly before attempt 2 emits text #then rejected draft 1 does not leak", async () => {
+    const harness = createHarness()
+    await harness.handle.followUp("ship the fix")
+    const tracked = harness.handle.waitForOutcome()
+
+    harness.emit(event({ type: "agent_start" }))
+    harness.emit(event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "X".repeat(900) }], stopReason: "stop" },
+    }))
+    harness.emit(event({
+      type: "entry_appended",
+      entry: { type: "custom", customType: "rubato.handoff-return-bounce", data: { chars: 900, lines: 1 } },
+    }))
+    harness.emit(event({ type: "agent_end", willRetry: false, messages: [] }))
+    harness.closeChild(0)
+
+    const settled = await tracked
+    expect(settled.status).toBe("error")
+    if (settled.status !== "error") throw new Error("expected error outcome")
+    expect(settled.failure.kind).toBe("child-turn-failed")
+    expect(harness.handle.lastAssistantText()).toBeUndefined()
+    await harness.handle.dispose()
+  })
+
+  test("#given an RPC child bounced by handoff-return gate #when attempt 2 resends draft 1 verbatim with empty agent_end.messages #then attempt 2 completes with the verbatim text", async () => {
+    const harness = createHarness()
+    const draft1 = "X".repeat(900)
+    await harness.handle.followUp("ship the fix")
+    const tracked = harness.handle.waitForOutcome()
+
+    harness.emit(event({ type: "agent_start" }))
+    harness.emit(event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: draft1 }], stopReason: "stop" },
+    }))
+    harness.emit(event({
+      type: "entry_appended",
+      entry: { type: "custom", customType: "rubato.handoff-return-bounce", data: { chars: 900, lines: 1 } },
+    }))
+    harness.emit(event({ type: "agent_end", willRetry: false, messages: [] }))
+
+    harness.emit(event({ type: "agent_start" }))
+    harness.emit(event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: draft1 }], stopReason: "stop" },
+    }))
+    harness.emit(event({ type: "agent_end", willRetry: false, messages: [] }))
+
+    await expect(tracked).resolves.toEqual({
+      status: "completed",
+      finalResponse: draft1,
+    })
+    expect(harness.handle.isRunActive?.()).toBe(false)
     await harness.handle.dispose()
   })
 })

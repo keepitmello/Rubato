@@ -104,6 +104,17 @@ vi.mock("../../state/rubatoHttp", () => ({
       return { telegram: { settings: { enabled: false, approvalRequired: true }, bot: { token: null }, pairing: { status: "unpaired" },
         handoff: {}, home: "/h", waiting: [], recent: [] } };
     if (action === "avatar") return { avatar: null };
+    if (action === "save-settings") {
+      const target = fake.companions.find((entry) => entry.id === body.companionId) ?? fake.companions[0];
+      const patch = (body.patch ?? {}) as Record<string, unknown>;
+      const prevSettings = (target?.settings ?? settings) as Record<string, unknown>;
+      const nextSettings = {
+        ...prevSettings,
+        ...patch,
+        ...(patch.prompts ? { prompts: { ...(prevSettings.prompts as Record<string, unknown> | undefined), ...(patch.prompts as Record<string, unknown>) } } : {}),
+      };
+      return { ...target, settings: nextSettings };
+    }
     return {};
   },
 }));
@@ -299,4 +310,32 @@ it("renders Voice calls controls cleanly for same-as-chat and dedicated voice-ca
   expect(dedicatedSection.querySelector("#rubato-companion-call-voice-model")?.textContent).toContain("Helium");
   expect(dedicatedSection.querySelector("#rubato-companion-call-voice-effort")?.textContent).toContain("Low");
   expect(dedicatedSection.querySelector("#rubato-companion-call-effort")).toBeNull();
+});
+
+it("toggles automatic prompt update proposals under Advanced for product companions only", async () => {
+  fake.companions = [
+    row("segno", "Segno", { settings: { ...settings, prompts: { autoProposeUpdates: true } } }),
+    row("roo", "Roo", { settings: { ...settings, prompts: { autoProposeUpdates: true } } }),
+  ];
+  const host = await mount();
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-item="segno"]')).not.toBeNull());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-rubato-companion-item="segno"]')!.click());
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-detail="segno"]')).not.toBeNull());
+  await vi.waitFor(() => expect(host.querySelector("[data-rubato-companion-advanced]")).not.toBeNull());
+  await act(async () => button(host.querySelector<HTMLElement>("[data-rubato-companion-advanced]")!, "Advanced")!.click());
+  await vi.waitFor(() => expect(host.querySelector("#rubato-companion-auto-prompt-updates")).not.toBeNull());
+  const toggle = host.querySelector<HTMLElement>('#rubato-companion-auto-prompt-updates [role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await act(async () => toggle.click());
+  expect(fake.calls.find((call) => call.action === "save-settings")?.body).toEqual({
+    companionId: "segno",
+    patch: { prompts: { autoProposeUpdates: false } },
+  });
+
+  // Hand-registered private companion (not built-in segno and not madeInApp) hides the product-default toggle.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-rubato-companion-item="roo"]')!.click());
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-detail="roo"]')).not.toBeNull());
+  await act(async () => button(host.querySelector<HTMLElement>("[data-rubato-companion-advanced]")!, "Advanced")!.click());
+  await vi.waitFor(() => expect(host.querySelector("#rubato-companion-piece-soul")).not.toBeNull());
+  expect(host.querySelector("#rubato-companion-auto-prompt-updates")).toBeNull();
 });

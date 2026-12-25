@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   ASK_FIRST_LIMIT, DEFAULT_ASK_FIRST, DEFAULT_SETTINGS, HEARTBEAT_MINUTES, askFirstText, PIECES, acknowledgePieceUpdate, commitFileOps, commitJournalPath, defaultPiecePath, REFLECT_NOTE_LIMIT, SEEDED_PIECES, basePiecePath, clearPersonaReviewRequest, composeCompanionPrompt,
-  companionPaths, dismissWorkingLeads, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, promoteThreadToOrdinary,
+  companionPaths, dismissWorkingLeads, hasCompanionDefaultOverride, moveBaseToDefault, pendingDefaultChanges, personalPiecePath, promoteThreadToOrdinary,
   readDefaultUpdateNotes, readPersonaReviewRequest, readPieces, readSettings, readThreadPlacements, readUpdatesState, readWorkingDismissed, recoverPendingCommit, requestPersonaReview,
   restoreWorkingLeads, seedPromptPieces, writePiece, writeSettings,
 } from '../companion.mjs';
@@ -155,7 +155,8 @@ test('saved settings merge over what is stored and refuse what the page cannot o
     dream: DEFAULT_SETTINGS.dream,
     reply: { targets: {} },
     steer: { allow: [] },
-    approval: { askFirst: null } });
+    approval: { askFirst: null },
+    prompts: { autoProposeUpdates: true } });
   writeSettings({
     reply: {
       targets: {
@@ -474,7 +475,7 @@ test('work piece is optional and additive: unmapped private companions stay inta
 });
 
 test('fresh home seeded at A then bumped to minor B receives only minor B; pre-ledger home at A receives only B', (t) => {
-  const realHashA = readDefaultUpdateNotes(defaultsDir).pieces.soul[0].defaultHash;
+  const realHashA = readDefaultUpdateNotes(defaultsDir).pieces.soul.at(-1).defaultHash;
   const notesA = {
     pieces: { soul: [{ id: 'soul-A', kind: 'major', version: '0.2.24', defaultHash: realHashA, note: 'Major A' }] },
   };
@@ -806,4 +807,58 @@ test('working lead dismissals persist beside placements, prune past 7d, and rest
   assert.equal(afterRestore.workingDismissed['sess-b'], t0 + 500);
   const eightDaysLater = t0 + 8 * 24 * 60 * 60 * 1000;
   assert.deepEqual(readWorkingDismissed(env, { now: eightDaysLater }), {});
+});
+
+test('identical prompt/companion.md follows default without overridesDefault, auto-cleans on seed, and preserves private companions', (t) => {
+  const env = sandbox(t);
+  const v1 = defaultsSandbox(t, { companion: '# Companion Rules v1\n\nBundled default text.\n' });
+  const v2 = defaultsSandbox(t, { companion: '# Companion Rules v2\n\nNew upstream text.\n' });
+  mkdirSync(path.dirname(basePiecePath(env, 'companion')), { recursive: true });
+  // Write a copy byte-identical (after trim) to bundled v1, plus a stale .base/companion.md.
+  writeFileSync(personalPiecePath(env, 'companion'), '\n# Companion Rules v1\n\nBundled default text.\n\n');
+  writeFileSync(basePiecePath(env, 'companion'), '# Ancient Companion v0\n');
+
+  const piece = readPieces({ defaultsDir: v1, env }).find((p) => p.id === 'companion');
+  assert.equal(piece.overridesDefault, undefined);
+  assert.equal(piece.personalText, undefined);
+  assert.equal(piece.defaultChanged, undefined);
+  assert.equal(hasCompanionDefaultOverride({ defaultsDir: v1, env }), false);
+  assert.deepEqual(pendingDefaultChanges({ defaultsDir: v1, env }).filter((c) => c.id === 'companion'), []);
+
+  // Seeding cleans the redundant file so future upstream updates (v2) flow automatically.
+  seedPromptPieces({ defaultsDir: v1, env });
+  assert.equal(existsSync(personalPiecePath(env, 'companion')), false);
+  assert.equal(existsSync(basePiecePath(env, 'companion')), false);
+  const afterV2 = readPieces({ defaultsDir: v2, env }).find((p) => p.id === 'companion');
+  assert.equal(afterV2.defaultText, '# Companion Rules v2\n\nNew upstream text.');
+  assert.equal(afterV2.overridesDefault, undefined);
+
+  // Private companions (usesProductTexts === false) keep their companion.md untouched even if identical to bundled text.
+  const privHome = mkdtempSync(path.join(tmpdir(), 'rubato-priv-identical-'));
+  t.after(() => rmSync(privHome, { recursive: true, force: true }));
+  const promptFiles = {};
+  for (const { id } of PIECES.filter((p) => !p.shared && !p.optional)) {
+    promptFiles[id] = path.join(privHome, `${id}.md`);
+    writeFileSync(promptFiles[id], id === 'companion' ? '# Companion Rules v1\n\nBundled default text.\n' : `private-${id}\n`);
+  }
+  const privEnv = { RUBATO_COMPANION_HOME: privHome, RUBATO_COMPANION_ID: 'roo', RUBATO_COMPANION_PROMPT_FILES: JSON.stringify(promptFiles) };
+  seedPromptPieces({ defaultsDir: v1, env: privEnv });
+  assert.equal(existsSync(promptFiles.companion), true, 'private companion file is preserved');
+  const privPiece = readPieces({ defaultsDir: v1, env: privEnv }).find((p) => p.id === 'companion');
+  assert.equal(privPiece.personalText, '# Companion Rules v1\n\nBundled default text.');
+  assert.equal(privPiece.overridesDefault, undefined);
+});
+
+test('prompts.autoProposeUpdates defaults to true, validates booleans, and persists across unrelated writes', (t) => {
+  const env = sandbox(t);
+  assert.equal(DEFAULT_SETTINGS.prompts.autoProposeUpdates, true);
+  assert.equal(readSettings(env).prompts.autoProposeUpdates, true);
+  writeSettings({ prompts: { autoProposeUpdates: false } }, env);
+  assert.equal(readSettings(env).prompts.autoProposeUpdates, false);
+  writeSettings({ heartbeat: { everyMinutes: 45 } }, env);
+  assert.equal(readSettings(env).prompts.autoProposeUpdates, false, 'unrelated patch keeps prompts setting');
+  writeSettings({ prompts: { autoProposeUpdates: true } }, env);
+  assert.equal(readSettings(env).prompts.autoProposeUpdates, true);
+  assert.throws(() => writeSettings({ prompts: [] }, env), /prompts must be an object/);
+  assert.throws(() => writeSettings({ prompts: { autoProposeUpdates: 'yes' } }, env), /prompts\.autoProposeUpdates must be true or false/);
 });

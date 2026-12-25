@@ -4,6 +4,7 @@ import path from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { windowTurn } from './session-inspect.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
+import { FOLLOW_PREVIEW_CHARS } from './companion-follow.mjs';
 
 const RUBATO_DRIVER = 'rubato-pi';
 const SESSION_CONTEXT_KIND = 'rubato-session';
@@ -755,12 +756,13 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       });
     },
 
-    async progress(id, { following = false, charsDefault = 1200, textCharsLimit = 8000 } = {}) {
+    async progress(id, { following = false, charsDefault = 1200, followPreviewChars = FOLLOW_PREVIEW_CHARS, textCharsLimit = 8000 } = {}) {
       return await withDb((db) => {
         const row = findThreadRow(db, id);
         if (!row) return null;
         const summary = buildThreadSummary(db, row);
         const { timeline } = buildThreadTimeline(db, row.thread_id);
+        const previewChars = following ? followPreviewChars : charsDefault;
         const finalEntry = timeline.findLast((item) => item.role === 'assistant' && item.isFinal);
         const finalText = finalEntry?.finalText ?? finalEntry?.text ?? '';
         const latest = timeline.findLast((item) => item.role === 'assistant' && !item.syntheticTerminal && item.text);
@@ -799,14 +801,14 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
           ...(following ? { handoffAck } : {}),
           final: finalEntry ? {
             entryId: finalEntry.entryId,
-            text: clip(finalText, charsDefault),
-            ...(following && finalText.length > charsDefault ? { fullText: finalText } : {}),
+            text: clip(finalText, previewChars),
+            ...(following && finalText.length > previewChars ? { fullText: finalText } : {}),
             ...(following && finalEntry.stopReason === 'error' && finalEntry.error
               ? { error: clip(finalEntry.error, charsDefault) } : {}),
             ...(finalEntry.stopReason === 'aborted' || finalEntry.stopReason === 'error'
               ? { stopReason: finalEntry.stopReason } : {}),
           } : undefined,
-          latestAssistant: latest ? { entryId: latest.entryId, text: clip(latest.text, charsDefault) } : undefined,
+          latestAssistant: latest ? { entryId: latest.entryId, text: clip(latest.text, previewChars) } : undefined,
           ...(latestTool ? { latestTool } : {}),
         };
       });

@@ -221,6 +221,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   reply: Object.freeze({ targets: Object.freeze({}) }),
   steer: Object.freeze({ allow: Object.freeze([]) }),
   approval: Object.freeze({ askFirst: null }),
+  prompts: Object.freeze({ autoProposeUpdates: true }),
 });
 /** A location source longer than this is not a path. */
 const LOCATION_SOURCE_LIMIT = 2048;
@@ -304,6 +305,7 @@ export function normalizeSettings(value, env = process.env) {
     : input.dailyReport && typeof input.dailyReport === 'object' ? input.dailyReport : {};
   const call = input.call && typeof input.call === 'object' ? input.call : {};
   const location = input.location && typeof input.location === 'object' ? input.location : {};
+  const prompts = input.prompts && typeof input.prompts === 'object' ? input.prompts : {};
   const steerSeen = new Set();
   const steerAllow = (Array.isArray(input.steer?.allow) ? input.steer.allow : [])
     .filter((kind) => typeof kind === 'string' && STEER_ALLOW_KINDS.includes(kind) && !steerSeen.has(kind) && steerSeen.add(kind));
@@ -348,6 +350,11 @@ export function normalizeSettings(value, env = process.env) {
     steer: { allow: steerAllow },
     approval: { askFirst: typeof input.approval?.askFirst === 'string' && input.approval.askFirst.trim().length <= ASK_FIRST_LIMIT
       ? input.approval.askFirst.trim() : DEFAULT_SETTINGS.approval.askFirst },
+    prompts: {
+      autoProposeUpdates: typeof prompts.autoProposeUpdates === 'boolean'
+        ? prompts.autoProposeUpdates
+        : DEFAULT_SETTINGS.prompts.autoProposeUpdates,
+    },
   };
 }
 
@@ -526,6 +533,12 @@ export function writeSettings(patch, env = process.env) {
     if (typeof approval.askFirst === 'string' && approval.askFirst.trim().length > ASK_FIRST_LIMIT)
       throw new TypeError(`approval.askFirst holds at most ${ASK_FIRST_LIMIT} characters`);
   }
+  const prompts = patch.prompts;
+  if (prompts !== undefined) {
+    if (!prompts || typeof prompts !== 'object' || Array.isArray(prompts)) throw new TypeError('prompts must be an object');
+    if (prompts.autoProposeUpdates !== undefined && typeof prompts.autoProposeUpdates !== 'boolean')
+      throw new TypeError('prompts.autoProposeUpdates must be true or false');
+  }
   const { dailyReport: _old, career: _career, ...rest } = patch;
   const next = normalizeSettings({ ...current, ...rest,
     heartbeat: {
@@ -538,7 +551,8 @@ export function writeSettings(patch, env = process.env) {
     dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
     reply: { targets: mergedReplyTargets },
     steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow },
-    approval: { ...current.approval, ...approval } }, env);
+    approval: { ...current.approval, ...approval },
+    prompts: { ...current.prompts, ...prompts } }, env);
   const file = companionPaths(env).settings;
   const stored = { ...next };
   if (patch.enabled === undefined && typeof readJson(file)?.enabled !== 'boolean') delete stored.enabled;
@@ -1209,6 +1223,30 @@ export function seedPromptPieces({ defaultsDir, env = process.env } = {}) {
       }
       seeded.push(id);
     }
+    // Clean up a redundant prompt/companion.md whose trimmed text matches the bundled default,
+    // so future upstream updates to companion.pi.md are never falsely blocked. Private companions
+    // (usesProductTexts === false) and explicitly mapped files are never touched.
+    if (usesProductTexts(env) && !JSON.parse(env.RUBATO_COMPANION_PROMPT_FILES || '{}').companion) {
+      const compFile = personalPiecePath(env, 'companion');
+      const compDefaultPath = defaultPiecePath(defaultsDir, 'companion', env);
+      const compPersonal = readOptional(compFile, (file) => readFileSync(file, 'utf8'));
+      const compDefault = readOptional(compDefaultPath, (file) => readFileSync(file, 'utf8'));
+      if (compPersonal !== undefined && compDefault !== undefined && compPersonal === compDefault) {
+        const compBaseFile = basePiecePath(env, 'companion');
+        const compBaseBefore = readOptional(compBaseFile, (file) => readFileSync(file, 'utf8'));
+        const ops = [{ file: compFile, content: null }];
+        if (existsSync(compBaseFile)) ops.push({ file: compBaseFile, content: null });
+        const { state: nextState } = applyResolvedUpdatesToState(readUpdatesState(env), 'companion', 'acknowledged', {
+          defaultsDir,
+          env,
+          defaultText: compDefault,
+          baseText: compBaseBefore,
+          recordHash: true,
+        });
+        ops.push({ file: updatesStatePath(env), content: JSON.stringify(nextState, null, 2) + '\n' });
+        commitFileOps(ops, {}, { env });
+      }
+    }
     return { seeded, kept };
   });
 }
@@ -1325,6 +1363,7 @@ export function pendingDefaultChanges({ defaultsDir, env = process.env, includeW
     const defaultPath = defaultPiecePath(defaultsDir, id, env);
     if (!existsSync(defaultPath)) continue;
     const defaultText = readFileSync(defaultPath, 'utf8').trim();
+    if (id === 'companion' && personal === defaultText) continue;
     const defaultHash = defaultTextHash(defaultText);
     const base = readOptional(basePiecePath(env, id), (file) => readFileSync(file, 'utf8'));
     const updates = unresolvedEntries(notes, id, state, env, base);
@@ -1517,6 +1556,19 @@ export function clearPersonaReviewRequest(env = process.env) {
 }
 
 /**
+ * Whether a product companion has a personal `prompt/companion.md` that actually differs from the
+ * bundled default (ignoring redundant byte-identical copies and never flagging private companions).
+ */
+export function hasCompanionDefaultOverride({ defaultsDir, env = process.env } = {}) {
+  if (!usesProductTexts(env)) return false;
+  const personal = readOptional(personalPiecePath(env, 'companion'), (file) => readFileSync(file, 'utf8'));
+  if (personal === undefined) return false;
+  if (!defaultsDir) return true;
+  const defaultText = readOptional(defaultPiecePath(defaultsDir, 'companion', env), (file) => readFileSync(file, 'utf8'));
+  return defaultText === undefined ? true : personal !== defaultText;
+}
+
+/**
  * Every piece for the settings page: its default text, the person's version if any, whether it can
  * have one, and for a copy that exists, the default it was seeded from (`baseText`) or
  * `baseUnknown` when the file predates seeding.
@@ -1537,7 +1589,9 @@ export function readPieces({ defaultsDir, env = process.env, readFile = (file) =
     const defaultText = optional
       ? (readOptional(defaultPiecePath(defaultsDir, id, env), readFile) ?? '')
       : readFile(defaultPiecePath(defaultsDir, id, env)).trim();
-    if (personal === undefined) return { id, editable, ...(optional ? { optional: true } : {}), defaultText };
+    if (personal === undefined || (product && id === 'companion' && personal === defaultText)) {
+      return { id, editable, ...(optional ? { optional: true } : {}), defaultText };
+    }
     const base = readOptional(basePiecePath(env, id), readFile);
     const overridesDefault = product && id === 'companion';
     const defaultHash = includeUpdates && product && TRACKED_DEFAULT_IDS.has(id) ? defaultTextHash(defaultText) : undefined;

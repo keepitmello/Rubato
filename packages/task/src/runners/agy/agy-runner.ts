@@ -92,6 +92,25 @@ export function isUnreadyAgyAvailableCommands(commands: unknown): boolean {
 type JsonRpcRecord = Record<string, unknown>
 
 const DROPPED_STEER = Symbol("dropped steer")
+const HANDOFF_RETURN_MAX_CHARS = 700
+const HANDOFF_RETURN_MAX_LINES = 10
+
+function evaluateAgyHandoffReturn(text: string): { readonly exceeded: boolean; readonly chars: number; readonly lines: number } {
+  const trimmed = text.trim()
+  if (!trimmed) return { exceeded: false, chars: 0, lines: 0 }
+  const chars = trimmed.length
+  const lines = trimmed.split(/\r?\n/).filter((line) => line.trim().length > 0).length
+  return { exceeded: chars > HANDOFF_RETURN_MAX_CHARS || lines >= HANDOFF_RETURN_MAX_LINES, chars, lines }
+}
+
+function buildAgyHandoffBounceMessage(check: { readonly chars: number; readonly lines: number }): string {
+  return (
+    `Your final return is too long for an agent-to-agent handoff (${check.chars} chars, ${check.lines} lines; keep it within ${HANDOFF_RETURN_MAX_CHARS} chars and under ${HANDOFF_RETURN_MAX_LINES} lines). ` +
+    "Return a short plain-language fact card covering only: the outcome, why it happened, the decisive check and its result, open risks or choices, and a path to a separate detail file if lengthy details belong outside. " +
+    "Move bulky tables, diffs, code coordinates, or raw logs to a separate file if needed and link it without repeating them. " +
+    "If this full length is genuinely required here, resend your answer once and it will pass through automatically."
+  )
+}
 
 type PendingRequest = {
   readonly method?: string
@@ -1101,6 +1120,7 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     const run = (async (): Promise<RunnerOutcome> => {
       let currentRequest: Promise<unknown> = firstPrompt
       let latestText = ""
+      let handoffBounced = false
       while (true) {
         let result: unknown
         try {
@@ -1147,6 +1167,23 @@ class AgyAcpChildHandle implements ManagedChildHandle {
         })
         this.#currentMessageText = ""
         if (this.#pendingWorkCount <= 0) {
+          if (!handoffBounced) {
+            const check = evaluateAgyHandoffReturn(latestText)
+            if (check.exceeded) {
+              handoffBounced = true
+              try {
+                this.#turnText = ""
+                this.#promptActive = true
+                currentRequest = this.#sendPromptRequest(buildAgyHandoffBounceMessage(check), { recordInTranscript: false })
+                continue
+              } catch (error) {
+                this.#promptActive = false
+                if (this.#aborted) return { status: "cancelled" }
+                const err = error instanceof Error ? error : new Error(String(error))
+                return { status: "error", failure: { kind: "child-turn-failed", message: err.message, cause: err } }
+              }
+            }
+          }
           return { status: "completed", finalResponse: latestText }
         }
         // Hold this run open while background work is still active/undelivered in the

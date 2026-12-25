@@ -37,6 +37,8 @@ export const GOAL_WAIT_RECHECK_MS = 60_000;
 export const GOAL_START_TIMEOUT_MS = 60_000;
 /** The session-link extension answers this event with how many messages it holds or has handed over and not yet run. */
 export const SESSION_HELD_QUERY_EVENT = "rubato.session-link.query-held";
+/** The handoff-return gate asks whether an active goal will continue this lead before bouncing intermediate replies. */
+export const HANDOFF_RETURN_HOLD_QUERY_EVENT = "rubato.handoff-return.query-hold";
 
 function isWakeSourceStateEvent(data) {
   return Boolean(data) && typeof data === "object" && typeof data.source === "string" && typeof data.activeCount === "number";
@@ -52,6 +54,7 @@ export function createGoalExtension(options = {}) {
     const awaitedWakes = new Map();
     let started = false;
     let ctxNow; // the session's latest context: the engine's requests carry none
+    let activeGoal = false; // cached live goal liveness so agent_end handoff checks avoid disk I/O
     let queued = false; // a continuation was sent and its run has not started
     let automatic = false; // the run in progress began from a continuation
     let emptyTurns = 0;
@@ -100,8 +103,10 @@ export function createGoalExtension(options = {}) {
         if (!queued) return;
         queued = false;
         const ref = refFor(ctx);
-        if ((await readGoal(ref))?.status === "active")
+        if ((await readGoal(ref))?.status === "active") {
           await updateGoal(ref, { status: "blocked", reason: "The next turn did not start" }, "user").catch(() => {});
+          activeGoal = false;
+        }
       }, options.startTimeoutMs ?? GOAL_START_TIMEOUT_MS);
       startTimer.unref?.();
     }
@@ -117,6 +122,7 @@ export function createGoalExtension(options = {}) {
     async function continueGoal(ctx, { waitHolds }) {
       const ref = refFor(ctx);
       const goal = await readGoal(ref);
+      activeGoal = goal?.status === "active";
       if (!goal || goal.status !== "active" || stopped) return;
       if (!ctx.isIdle() || ctx.hasPendingMessages() || heldMessages() > 0) return;
       const awaited = [...awaitedWakes.values()].filter(wait => wait.count > 0 && (wait.until === null || wait.until > Date.now()));
@@ -145,12 +151,19 @@ export function createGoalExtension(options = {}) {
       if (!recorded) {
         if ((await readGoal(ref))?.status === "active")
           await updateGoal(ref, { status: "blocked", reason: "The goal reached its limit of " + GOAL_CONTINUATION_CAP + " automatic continuations" }, "user");
+        activeGoal = false;
         return;
       }
       try { queueContinuation(recorded, ctx); }
-      catch (error) { await updateGoal(ref, { status: "blocked", reason: "The next turn could not be started: " + String(error?.message ?? error).slice(0, 200) }, "user"); }
+      catch (error) {
+        await updateGoal(ref, { status: "blocked", reason: "The next turn could not be started: " + String(error?.message ?? error).slice(0, 200) }, "user");
+        activeGoal = false;
+      }
     }
 
+    pi.events?.on(HANDOFF_RETURN_HOLD_QUERY_EVENT, (query) => {
+      if (activeGoal && query && typeof query === "object") query.hold = true;
+    });
     pi.events?.on(WAKE_SOURCE_STATE_EVENT, (data) => {
       if (!isWakeSourceStateEvent(data)) return;
       wakeSources.set(data.source, data.activeCount);
@@ -166,14 +179,16 @@ export function createGoalExtension(options = {}) {
       ctxNow = ctx;
       clearTimers();
       queued = automatic = stopped = false;
+      activeGoal = false;
       emptyTurns = 0;
       run = { tool: false, stopReason: undefined };
       const goal = await readGoal(refFor(ctx));
+      activeGoal = goal?.status === "active";
       if (goal && goal.status !== "complete") activateGoalTools();
       // A goal still active when the session loads takes its next turn, within the same limits as any continuation.
       if (goal?.status === "active") await continueGoal(ctx, { waitHolds: true });
     });
-    pi.on("session_shutdown", () => { clearTimers(); });
+    pi.on("session_shutdown", () => { activeGoal = false; clearTimers(); });
 
     pi.on("agent_start", () => {
       automatic = queued;
@@ -207,18 +222,21 @@ export function createGoalExtension(options = {}) {
       run = { tool: false, stopReason: undefined };
       const ref = refFor(ctx);
       const goal = await readGoal(ref);
+      activeGoal = goal?.status === "active";
       if (!goal || goal.status !== "active") return;
       // The user's stop pauses the goal, as Esc does in Codex; a failed turn blocks it, since a
       // goal that keeps retrying a failing provider only spends.
-      if (stopped || ended.stopReason === "aborted") { await updateGoal(ref, { status: "paused" }, "user"); return; }
+      if (stopped || ended.stopReason === "aborted") { await updateGoal(ref, { status: "paused" }, "user"); activeGoal = false; return; }
       if (ended.stopReason === "error") {
         await updateGoal(ref, { status: "blocked", reason: "A turn ended with an error: " + String(ended.error ?? "no cause was recorded").slice(0, 300) }, "user");
+        activeGoal = false;
         return;
       }
       emptyTurns = wasAutomatic && !ended.tool ? emptyTurns + 1 : 0;
       if (emptyTurns >= GOAL_EMPTY_TURN_LIMIT) {
         emptyTurns = 0;
         await updateGoal(ref, { status: "blocked", reason: GOAL_EMPTY_TURN_LIMIT + " goal turns in a row used no tool: nothing changed" }, "user");
+        activeGoal = false;
         return;
       }
       await continueGoal(ctx, { waitHolds: true });
@@ -228,6 +246,7 @@ export function createGoalExtension(options = {}) {
       if (!ctxNow) throw new Error("goal start: the session has not started");
       const ref = refFor(ctxNow);
       const goal = await createGoal(ref, String(data?.objective ?? ""));
+      activeGoal = goal.status === "active";
       activateGoalTools();
       return { started: true, goalId: goal.id };
     });
@@ -238,6 +257,7 @@ export function createGoalExtension(options = {}) {
       const goal = await readGoal(ref);
       if (!goal || !["paused", "blocked"].includes(goal.status)) return { resumed: false };
       await updateGoal(ref, { status: "active" }, "user");
+      activeGoal = true;
       emptyTurns = 0;
       activateGoalTools();
       return { resumed: true };
@@ -269,6 +289,7 @@ export function createGoalExtension(options = {}) {
               const goal = current === null
                 ? await createGoal(ref, command.objective)
                 : await updateGoal(ref, { objective: command.objective }, "user");
+              activeGoal = goal.status === "active";
               activateGoalTools();
               ctx.ui.notify("Goal " + goalStatusLabel(goal.status) + "\n" + formatGoalForTool(goal, snapshotWakeSources()), "info");
               queueContinuation(goal, ctx);
@@ -276,12 +297,14 @@ export function createGoalExtension(options = {}) {
             }
             case "setStatus": {
               const goal = await updateGoal(ref, { status: command.status }, "user");
+              activeGoal = goal.status === "active";
               ctx.ui.notify("Goal " + goalStatusLabel(goal.status) + "\n" + formatGoalForTool(goal, snapshotWakeSources()), "info");
               queueContinuation(goal, ctx);
               return;
             }
             case "clear": {
               const cleared = await clearGoal(ref);
+              activeGoal = false;
               ctx.ui.notify(cleared ? "Goal cleared" : "No goal to clear\nThis thread does not currently have a goal.", cleared ? "info" : "warning");
               return;
             }
@@ -301,6 +324,7 @@ export function createGoalExtension(options = {}) {
       }, { additionalProperties: false }),
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const goal = await createGoal(refFor(ctx), params.objective);
+        activeGoal = goal.status === "active";
         activateGoalTools();
         queueContinuation(goal, ctx);
         return toolText(JSON.stringify({ goal }, null, 2), { goal });
@@ -324,6 +348,7 @@ export function createGoalExtension(options = {}) {
           if (openTasks.length > 0) throw new Error(openTodoCompletionError(openTasks));
         }
         const goal = await updateGoal(refFor(ctx), { status: params.status, reason }, "model");
+        activeGoal = goal.status === "active";
         return toolText(JSON.stringify({ goal }, null, 2), { goal });
       },
     });

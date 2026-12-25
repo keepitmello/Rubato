@@ -55,11 +55,14 @@ interface CompanionStatus {
   readonly settings?: {
     readonly enabled?: boolean;
     readonly call?: { readonly effort?: CallEffort; readonly voiceModel?: CallVoiceModel | null };
+    readonly prompts?: { readonly autoProposeUpdates?: boolean };
   };
   /** Whether it takes voice calls at all; its call settings only mean something then. */
   readonly calls?: boolean;
   /** Selectable models for the dedicated voice-call model picker. */
   readonly callVoiceModels?: readonly CallVoiceModelOption[];
+  /** Made from the app's list rather than hand-registered as a private companion. */
+  readonly madeInApp?: boolean;
 }
 
 export {
@@ -183,6 +186,8 @@ async function loadEnvironment(environmentId: EnvironmentId): Promise<CompanionE
         callVoiceModel: decodeCallVoiceModel(item.settings?.call?.voiceModel),
         ...(Array.isArray(item.callVoiceModels) ? { callVoiceModels: item.callVoiceModels } : {}),
         activeModelSelection: item.activeModelSelection ?? null,
+        ...(item.madeInApp === true ? { madeInApp: true } : {}),
+        autoProposePromptUpdates: item.settings?.prompts?.autoProposeUpdates !== false,
       };
     }),
   );
@@ -224,6 +229,25 @@ export async function saveCallVoiceModel(companion: CompanionEntry, voiceModel: 
   }
 }
 
+/** Saves whether Rubato automatically proposes upstream prompt updates for this companion. */
+export async function saveAutoProposePromptUpdates(companion: CompanionEntry, enabled: boolean): Promise<void> {
+  const same = (item: CompanionEntry) => item.environmentId === companion.environmentId && item.id === companion.id;
+  const put = (value: boolean) =>
+    publish({ companions: view.companions.map((item) => (same(item) ? { ...item, autoProposePromptUpdates: value } : item)) });
+  const previous = companion.autoProposePromptUpdates !== false;
+  put(enabled);
+  try {
+    const status = await companionCall<CompanionStatus>(companion.environmentId, "save-settings", {
+      companionId: companion.id,
+      patch: { prompts: { autoProposeUpdates: enabled } },
+    });
+    put(status.settings?.prompts?.autoProposeUpdates !== false);
+  } catch (error) {
+    put(previous);
+    throw error;
+  }
+}
+
 /** The name a companion shows: the person's rename or default, or "새 컴패니언" while it has none. */
 export function entryTitle(companionId: string, macTitle: string | null): string {
   return macTitle === null ? companionDisplayName(companionId, copy.newCompanion) : companionDisplayName(companionId, macTitle);
@@ -248,7 +272,7 @@ export async function createCompanion(environmentId: EnvironmentId, selection: C
         {
           environmentId, id, title: copy.newCompanion, macTitle: null, sessionId: null, threadId: null, art: null,
           avatarVersion: null, callsUser: null, since: null, onboarding: decodeOnboarding({ items: [] }),
-          callable: null, calls: false, callEffort: "medium", callVoiceModel: null,
+          callable: null, calls: false, callEffort: "medium", callVoiceModel: null, madeInApp: true, autoProposePromptUpdates: true,
         },
       ],
     });

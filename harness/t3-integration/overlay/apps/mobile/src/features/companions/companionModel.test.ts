@@ -84,6 +84,8 @@ describe("the kept companion list", () => {
         { key: "look", state: "deferred", value: null }, { key: "speech", state: "open", value: null },
         { key: "closeness", state: "open", value: null },
       ] },
+      madeInApp: true,
+      autoProposePromptUpdates: false,
     };
     const [kept] = decodeCompanions(encodeCompanions([fresh]));
     expect(kept).toEqual({ ...fresh, callable: null });

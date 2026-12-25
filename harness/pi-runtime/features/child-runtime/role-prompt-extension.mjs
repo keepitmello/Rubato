@@ -1,6 +1,7 @@
 import { createRolePromptExtension } from "../prompt-rules/role-prompt.mjs"
 import { createElapsedTimeExtension } from "../prompt-rules/elapsed-time.mjs"
 import { createBrokenEnvExtension } from "../prompt-rules/broken-env.mjs"
+import { createHandoffReturnExtension } from "../prompt-rules/handoff-return.mjs"
 
 /**
  * The child's Rubato system prompt and unattended runtime signals (cache-safe elapsed time +
@@ -31,10 +32,12 @@ export function createStockChildRolePromptExtension({ env = process.env } = {}) 
   const rolePrompt = createRolePromptExtension({ env: childEnv })
   const elapsedTime = createElapsedTimeExtension({ env: childEnv })
   const brokenEnv = createBrokenEnvExtension({ env: childEnv })
+  const handoffReturn = createHandoffReturnExtension({ env: childEnv })
   return async (pi) => {
     await rolePrompt(pi)
     elapsedTime(pi)
     brokenEnv(pi)
+    handoffReturn(pi)
   }
 }
 

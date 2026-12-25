@@ -1060,7 +1060,9 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const channel = { ...handoff, details: { kind: 'channel', from: { isUser: true }, text: 'Return this literal' } };
   const call = assistant('', { stopReason: 'toolUse', tools: ['session_send'] });
   const request = '배포를 승인할까?';
-  const prefix = 'x'.repeat(LIMITS.charsDefault);
+  assert.equal(LIMITS.followPreviewChars, 450);
+  assert.equal(LIMITS.charsDefault, 1200);
+  const prefix = 'x'.repeat(LIMITS.followPreviewChars);
   const merged = (reply, stopReason = 'stop') => {
     const entry = assistant('Working… '.repeat(LIMITS.charsDefault), { tools: ['read'], stopReason });
     if (reply !== undefined) entry.message.content.push({ type: 'text', text: reply });
@@ -1068,6 +1070,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   };
   const preview = (text) => `Finished its turn.\n\nIts answer:\n${text}`;
   const detail = `${prefix}${'x'.repeat(LIMITS.textChars)}\nRisks: quota.\nDetails: evidence/report.md`;
+  const midLength = 'm'.repeat(600); // > 450 follow preview cap, < 1200 session_read default
   const quota = assistant('', { stopReason: 'error' });
   quota.message.errorMessage = '429: provider quota exceeded';
   const tool = toolResult('permission denied');
@@ -1091,6 +1094,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
     [[handoff, call, assistant('first'), user('again?'), assistant(request)], request],
     [[handoff, call, assistant(prefix + request)], prefix + '…', prefix + request],
     [[handoff, merged(prefix)], preview(prefix), prefix, null],
+    [[handoff, merged(midLength)], preview(`${midLength.slice(0, LIMITS.followPreviewChars)}…`), midLength, midLength],
     [[handoff, merged(detail)], preview(prefix + '…'), undefined, detail],
     [[handoff, call, quota], quota.message.errorMessage],
     [[handoff, call, tool, assistant('', { stopReason: 'error' })], 'Earlier tool error: read: permission denied'],
@@ -1141,6 +1145,16 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const appBody = notices.find((n) => n.data.from.sessionId === appId).data.text.split('\n\nChat read state (')[0];
   assert.equal(appBody, `${preview(prefix + '…')}\n\nFull answer: ${appReport}`);
   assert.equal(await readFile(appReport, 'utf8'), detail);
+  // session_read must still default to 1200 chars, NOT the 450-char companion-follow preview cap.
+  const midLeadId = [...expected.entries()].find(([, item]) => item.report === midLength)?.[0];
+  assert.ok(midLeadId);
+  const readBack = await env.api.read({ sessionId: midLeadId });
+  const readAssistant = readBack.messages.findLast((m) => m.role === 'assistant');
+  assert.equal(readAssistant.text.length, LIMITS.charsDefault + 1, 'session_read still defaults to 1200 chars');
+  const pureMidLead = await writeSession(env.sessionsDir, env.root, [handoff, assistant(midLength)]);
+  await env.listed(pureMidLead.id);
+  const pureRead = await env.api.read({ sessionId: pureMidLead.id });
+  assert.equal(pureRead.messages.findLast((m) => m.role === 'assistant').text, midLength, '600-char reply is not truncated by session_read');
 });
 
 test("two companions that each sent the other a message hear each answer once and do not wake each other with every later end", async (t) => {

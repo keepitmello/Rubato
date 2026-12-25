@@ -17,6 +17,7 @@ const COMPANION_RUNTIME_FILES = Object.freeze([
   "registry.mjs",
   "home.mjs",
   "pieces.mjs",
+  "presentation-markdown.mjs",
   "presentations.mjs",
   "settlement.mjs",
   "inbox.mjs",

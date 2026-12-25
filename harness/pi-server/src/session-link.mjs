@@ -12,7 +12,7 @@ import { leadPoolStates } from '../../scripts/rubato-usage.mjs';
 import { DEFAULT_COMPANION_ID, companionAliases, companionEnv, companionProfile, formatCompanionTarget, resolveCompanionProfile } from '../../companion/registry.mjs';
 import { createAppThreadStore, finalTextOf, textOf } from './app-threads.mjs';
 import { SessionClient } from './client.mjs';
-import { createFollower, writeFollowReport } from './companion-follow.mjs';
+import { FOLLOW_PREVIEW_CHARS, createFollower, writeFollowReport } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
 import { scheduledAgy } from './scheduled-agy.mjs';
 import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
@@ -38,6 +38,7 @@ export const LIMITS = Object.freeze({ textChars: TEXT_CHARS, pairPerMinute: 8, s
   // Receiver side, across all senders.
   inboundPerMinute: 20, inboundCharsPerMinute: 60000,
   windowMs: 60000, listDefault: 20, listMax: 50, readDefault: 12, readMax: 40, charsDefault: 1200, charsMax: 20000,
+  followPreviewChars: FOLLOW_PREVIEW_CHARS,
   waitTargets: 8, waitMaxMs: 120000, queryChars: 200 });
 /**
  * A companion's message to a conversation whose cache is not warm is refused above this many
@@ -255,6 +256,7 @@ function progressOf(branch, following) {
   const finalContent = final?.message.content;
   const finalText = finalTextOf(finalContent);
   const inlineTool = Array.isArray(finalContent) && finalContent.some((part) => part?.type === 'toolCall');
+  const previewChars = following ? LIMITS.followPreviewChars : LIMITS.charsDefault;
   return {
     ...(following && final?.message.stopReason === 'stop' ? {
       // Only tool steps on this branch since the last input/end can vouch for a send in this turn.
@@ -266,12 +268,12 @@ function progressOf(branch, following) {
       handoffAck: finalText === LEAD_ACK && !inlineTool && isSessionMessage(input) && ['message', 'create'].includes(input.details?.kind) &&
         !steps.some((e) => e.type === 'message' && e.message?.role !== 'system'),
     } : {}),
-    final: final ? { entryId: final.id, text: clip(finalText, LIMITS.charsDefault),
-      ...(following && finalText.length > LIMITS.charsDefault ? { fullText: finalText } : {}),
+    final: final ? { entryId: final.id, text: clip(finalText, previewChars),
+      ...(following && finalText.length > previewChars ? { fullText: finalText } : {}),
       ...(following && final.message.stopReason === 'error' && typeof error === 'string' && error.trim()
         ? { error: clip(error.trim(), LIMITS.charsDefault) } : {}),
       ...(final.message.stopReason === 'aborted' || final.message.stopReason === 'error' ? { stopReason: final.message.stopReason } : {}) } : undefined,
-    latestAssistant: latest ? { entryId: latest.id, text: clip(textOf(latest.message.content), LIMITS.charsDefault) } : undefined,
+    latestAssistant: latest ? { entryId: latest.id, text: clip(textOf(latest.message.content), previewChars) } : undefined,
     latestTool: tool ? { entryId: tool.id, name: toolName } : undefined,
   };
 }
@@ -927,7 +929,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     try { file = await locate(id); }
     catch (error) {
       const appProg = await need().appThreads?.progress(id, {
-        following, charsDefault: LIMITS.charsDefault, textCharsLimit: LIMITS.textChars,
+        following, charsDefault: LIMITS.charsDefault, followPreviewChars: LIMITS.followPreviewChars, textCharsLimit: LIMITS.textChars,
       });
       if (!appProg) throw error;
       const { status: appStatus, pending: appPending, ...rest } = appProg;

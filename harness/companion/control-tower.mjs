@@ -35,7 +35,7 @@ import { activateSettlement, settlementRow } from './presentations.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { COMPANION_TITLE, ONBOARDING_ITEMS, clearPersonaReviewRequest, onboardingActive, readProfile, companionPaths, composePanel, followingStore, moveBaseToDefault,
-  defaultPiecePath, markPieceUpdatesWoken, pendingDefaultChanges, personalPiecePath, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
+  defaultPiecePath, hasCompanionDefaultOverride, markPieceUpdatesWoken, pendingDefaultChanges, personalPiecePath, readFinished, readPersonaReviewRequest, readSettings, readState, seedPromptPieces, writePanel,
   writeState } from './companion.mjs';
 import { accountHome, capabilityActive, companionActivityAt, clearWakeWish, ensureHomeRepo, ensureSegnoHome, landsInside, readMood, readWakeWish, segnoPaths, wakeWishState, writeFileAtomic,
   inQuietHours, recentProactive, proactivePause, morningNote, isConversationInput } from './home.mjs';
@@ -416,10 +416,13 @@ export function refreshLiveStatus(panel, env) {
   const after = i < 0 ? `${before}${before ? '\n\n' : ''}${block}\n` : before.slice(0, i) + block + before.slice(j + end.length);
   if (after !== before) writeFileAtomic(status, after, env);
 }
+const REVIEW_DELIVERY = 'Keep your `reply` to a 1-2 line plain-language summary; for a multi-piece review or ' +
+  'piece-by-piece breakdown, put the comparison and recommendations in a `present` card (`key`, `title`, `takeaway`, `markdown`).';
 const REVIEW_CARD = 'If you recommend edits, use companion_settings action "propose" once for the whole review, ' +
   'with proposal.items across all pieces. For minor tweaks give each independently selectable change its own ' +
   'non-overlapping excerpt. For major updates submit a whole-piece rewrite (mode: "rewrite", summary of kept ' +
-  'personalization, updateIds) built from the new default skeleton. Leave application to the user in the review card.';
+  'personalization, updateIds) built from the new default skeleton. Leave application to the user in the review card. ' +
+  REVIEW_DELIVERY;
 
 function formatUpdateNotes(updates = []) {
   if (!updates.length) return '';
@@ -460,7 +463,7 @@ export function changedDefaultsText(pending) {
 export function requestedReviewText(defaultsDir, pending = [], { env = process.env } = {}) {
   const isAppMade = env.RUBATO_COMPANION_MADE_IN_APP === '1';
   const effectiveRoot = isAppMade ? path.dirname(defaultPiecePath(defaultsDir, 'soul', env)) : defaultsDir;
-  const overriddenCompanion = usesProductTexts(env) && existsSync(personalPiecePath(env, 'companion'));
+  const overriddenCompanion = hasCompanionDefaultOverride({ defaultsDir, env });
   const unresolved = pending.flatMap((item) => (item.updates ?? []).map((u) => ({ piece: item.id, ...u })));
   const noteBlock = unresolved.length
     ? `\n\nUnresolved upstream updates:\n` +
@@ -805,7 +808,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       saveState({ sleptIn: readState(env).woke?.boundary ?? null });
       return;
     }
-    if (await personaReviewDue(sessionId)) return;
+    if (await personaReviewDue(sessionId, settings)) return;
     if (await lineIconDue(sessionId)) return;
     const state = readState(env);
     const { heartbeat, greetings } = settings;
@@ -1021,7 +1024,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
    * Waking records `wokenFor` / `wokenHash` in `prompt/.base/updates.json` without advancing
    * `prompt/.base/<id>.md`, so pending updates remain visible until applied, declined, saved, or acknowledged.
    */
-  async function personaReviewDue(sessionId) {
+  async function personaReviewDue(sessionId, settings = readSettings(env)) {
     if (!usesProductTexts(env)) {
       clearPersonaReviewRequest(env);
       reviewChecked = true;
@@ -1036,6 +1039,7 @@ export function startControlTower({ connect, notify, env = process.env, onError 
       reviewChecked = true;
       return true;
     }
+    if (settings.prompts?.autoProposeUpdates === false) return false;
     if (reviewChecked) return false;
     const pending = pendingDefaultChanges({ defaultsDir, env });
     if (!pending.length) { reviewChecked = true; return false; }

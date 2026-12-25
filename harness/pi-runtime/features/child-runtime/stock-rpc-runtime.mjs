@@ -58,6 +58,7 @@ export function resolvePiChildProviderProfile({ root, agentDir, includeContextNo
     prerequisites.push(
       join(root, "rubato-features", "prompt-rules", "role-prompt.mjs"),
       join(root, "rubato-features", "prompt-rules", "elapsed-time.mjs"),
+      join(root, "rubato-features", "prompt-rules", "handoff-return.mjs"),
       join(root, "rubato-features", "prompt-rules", "broken-env.mjs"),
     )
   }

@@ -194,6 +194,7 @@ test("feature is additive-only, stock-version locked, and stages a complete owne
     "rubato-features/prompt-rules/role-prompt.mjs",
     "rubato-features/prompt-rules/elapsed-time.mjs",
     "rubato-features/prompt-rules/plain-reply.mjs",
+    "rubato-features/prompt-rules/handoff-return.mjs",
     "rubato-features/prompt-rules/broken-env.mjs",
     "rubato-features/prompt-rules/THIRD_PARTY_NOTICES.md",
   ]);
@@ -737,4 +738,67 @@ test("a restart does not attach a folder's AGENTS.md or a dynamic rule again whi
   const compacted = handlers();
   compacted.session_start({}, ctx);
   assert.match(textOf({ content: (await compacted.tool_result(read("r4"), ctx))?.content ?? [] }), /DYNAMIC_RULE_ONLY/, "after a compaction the text is gone, so it is attached again");
+});
+
+test("companion role skips global coding-agent user rules and todo injection while lead keeps them", async () => {
+  const { createPromptRulesExtensionFactories } = await import("./index.mjs");
+  const project = createInstructionProject("companion-hygiene");
+  mkdirSync(join(project.homeDir, ".claude"), { recursive: true });
+  writeFileSync(join(project.homeDir, ".claude/CLAUDE.md"), "USER_CLAUDE_CODING_RULE\n");
+  mkdirSync(join(project.homeDir, ".config/opencode"), { recursive: true });
+  writeFileSync(join(project.homeDir, ".config/opencode/AGENTS.md"), "USER_OPENCODE_CODING_RULE\n");
+  mkdirSync(join(project.homeDir, ".claude/rules"), { recursive: true });
+  writeFileSync(join(project.homeDir, ".claude/rules/ts.md"), "---\nglobs: \"**/*.ts\"\n---\nUSER_DYNAMIC_TS_RULE\n");
+
+  const runRole = async (role) => {
+    const handlers = { system_prompt: [], tool_result: [] };
+    const tools = [];
+    const env = { HOME: project.homeDir, ...(role ? { RUBATO_PI_ROLE: role } : {}) };
+    const factories = createPromptRulesExtensionFactories({
+      settingsManager: {},
+      env,
+      includeElapsedTime: false,
+      includeBrokenEnv: false,
+    }).filter((entry) => entry.name === "rubato-prompt-rules" || entry.name === "rubato-todo");
+    for (const entry of factories) {
+      entry.factory({
+        on(name, fn) { if (handlers[name]) handlers[name].push(fn); },
+        registerTool(tool) { tools.push(tool.name); },
+        registerFlag() {},
+        registerCommand() {},
+        getFlag: () => undefined,
+        appendEntry() {},
+      });
+    }
+    const ctx = { cwd: project.cwd, sessionManager: { getSessionId: () => `s-${role ?? "lead"}`, getBranch: () => [] } };
+    let systemPrompt = "BASE_PROMPT";
+    for (const fn of handlers.system_prompt) {
+      const res = await fn({ systemPrompt }, ctx);
+      if (res?.systemPrompt) systemPrompt = res.systemPrompt;
+    }
+    let readText = "";
+    for (const fn of handlers.tool_result) {
+      const res = await fn({
+        toolCallId: "read-1",
+        toolName: "read",
+        input: { path: project.target },
+        content: [{ type: "text", text: "export const x = 1;" }],
+      }, ctx);
+      if (res?.content) readText += textOf(res);
+    }
+    return { tools, systemPrompt, readText };
+  };
+
+  const companion = await runRole("companion");
+  assert.deepEqual(companion.tools, [], "companion does not register todo tool");
+  assert.doesNotMatch(companion.systemPrompt, /<Task_Management>/, "companion does not receive <Task_Management>");
+  assert.doesNotMatch(companion.systemPrompt, /USER_CLAUDE_CODING_RULE|USER_OPENCODE_CODING_RULE/, "companion skips global user rules in system prompt");
+  assert.doesNotMatch(companion.readText, /USER_DYNAMIC_TS_RULE|USER_CLAUDE_CODING_RULE|USER_OPENCODE_CODING_RULE/, "companion skips global user rules in tool results");
+
+  const lead = await runRole("lead");
+  assert.deepEqual(lead.tools, ["todo"], "lead keeps todo tool");
+  assert.match(lead.systemPrompt, /<Task_Management>/, "lead keeps <Task_Management>");
+  assert.match(lead.systemPrompt, /USER_CLAUDE_CODING_RULE/, "lead keeps ~/.claude/CLAUDE.md");
+  assert.match(lead.systemPrompt, /USER_OPENCODE_CODING_RULE/, "lead keeps ~/.config/opencode/AGENTS.md");
+  assert.match(lead.readText, /USER_DYNAMIC_TS_RULE/, "lead keeps dynamic user rules");
 });

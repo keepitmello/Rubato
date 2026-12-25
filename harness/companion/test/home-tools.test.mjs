@@ -151,11 +151,20 @@ test('reply records what Segno said, and sent_messages preserves historical tran
   assert.equal(reply.parameters.required, undefined, 'files alone are a reply too');
   assert.deepEqual(Object.keys(reply.parameters.properties).sort(), ['files', 'text', 'to', 'urgency'], 'no messenger: files and optional destination, no voice');
   assert.doesNotMatch(reply.description, /telegram/i);
+  assert.match(reply.description, /1-2 line.*max 3 lines/i);
+  assert.match(reply.description, /work completion reports/i);
+  const present = tools.get('present');
+  assert.deepEqual(present.parameters.required, ['key', 'title', 'takeaway']);
+  assert.ok(present.parameters.properties.markdown && present.parameters.properties.html);
   const answer = await reply.execute('c1', { text: '좋은 아침! 오늘 마감 하나 있어.' });
+  // No length/content blocking on reply.execute (user decision pending).
+  const longDraft = '첫째 줄\n둘째 줄\n셋째 줄\n넷째 줄\n다섯째 줄 — 복붙용 초안도 막히지 않아야 해.';
+  const longAnswer = await reply.execute('c1b', { text: longDraft });
+  assert.equal(longAnswer.details.text, longDraft);
   assert.deepEqual(Object.keys(answer.details).sort(), ['at', 'text', 'toUser', 'via']);
   assert.equal(answer.details.via, REPLY_TOOL);
   const rows = sentMessages({ env });
-  assert.deepEqual(rows.map((row) => [row.text, row.via]), [['어제 그 버그 고쳤어', 'telegram_send'], ['좋은 아침! 오늘 마감 하나 있어.', 'reply']]);
+  assert.deepEqual(rows.map((row) => [row.text, row.via]), [['어제 그 버그 고쳤어', 'telegram_send'], ['좋은 아침! 오늘 마감 하나 있어.', 'reply'], [longDraft, 'reply']]);
   const listed = await tools.get('sent_messages').execute('c2', { keyword: '마감' });
   assert.match(listed.content[0].text, /오늘 마감 하나 있어/);
   await assert.rejects(async () => reply.execute('c3', { text: '  ' }), /needs some text/);
@@ -434,7 +443,7 @@ test('companion-home feature has zero git symlinks (mode 120000) and stages regu
   const { files } = await import('../../pi-runtime/features/companion-home/feature.mjs');
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const chDir = path.join(repoRoot, 'harness', 'pi-runtime', 'features', 'companion-home');
-  for (const name of ['home.mjs', 'inbox.mjs', 'reply-targets.mjs', 'schedule.mjs', 'world.mjs']) {
+  for (const name of ['home.mjs', 'inbox.mjs', 'presentation-markdown.mjs', 'presentations.mjs', 'reply-targets.mjs', 'schedule.mjs', 'world.mjs']) {
     const info = lstatSync(path.join(chDir, name));
     assert.equal(info.isSymbolicLink(), false, `${name} must be a regular file, not a symlink`);
     assert.equal(info.isFile(), true, `${name} must be a regular file`);

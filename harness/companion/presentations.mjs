@@ -7,11 +7,13 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { companionHomeFor, landsInside } from './home.mjs';
+import { MARKDOWN_LIMIT, renderPresentationMarkdown } from './presentation-markdown.mjs';
 
 export const PRESENT_TOOL = 'present';
 export const CHOICE_CHANNEL = 'presentation';
 export const PROPOSAL_CARD_PREFIX = 'proposal:';
 export const HTML_LIMIT = 512_000;
+export { MARKDOWN_LIMIT, renderPresentationMarkdown };
 
 const schema = `
   CREATE TABLE IF NOT EXISTS cards (
@@ -159,9 +161,22 @@ export function savePresentation(input, sessionId, env = process.env, { once = f
   const title = line(input.title, 'title', 160);
   const takeaway = line(input.takeaway, 'takeaway', 400);
   const actions = JSON.stringify(buttons(input.actions));
-  const { html } = input;
-  if (typeof html !== 'string' || !html.trim() || html.length > HTML_LIMIT)
-    throw new TypeError(`Provide non-empty HTML of at most ${HTML_LIMIT} characters.`);
+  const hasHtml = input.html !== undefined;
+  const hasMarkdown = input.markdown !== undefined;
+  if (hasHtml && hasMarkdown) throw new TypeError('Provide either markdown or html, not both.');
+  if (!hasHtml && !hasMarkdown) throw new TypeError('Provide non-empty markdown or html.');
+  let html;
+  if (hasMarkdown) {
+    if (typeof input.markdown !== 'string' || !input.markdown.trim() || input.markdown.length > MARKDOWN_LIMIT)
+      throw new TypeError(`Provide non-empty markdown of at most ${MARKDOWN_LIMIT} characters.`);
+    html = renderPresentationMarkdown(input.markdown);
+    if (html.length > HTML_LIMIT)
+      throw new TypeError(`Rendered markdown exceeds the ${HTML_LIMIT}-character card limit.`);
+  } else {
+    if (typeof input.html !== 'string' || !input.html.trim() || input.html.length > HTML_LIMIT)
+      throw new TypeError(`Provide non-empty HTML of at most ${HTML_LIMIT} characters.`);
+    html = input.html;
+  }
   return room(env, db => {
     const prior = db.prepare(`SELECT ${fields}, claimedAt FROM cards WHERE key = ?`).get(key);
     if (once && prior) return card(prior);

@@ -4,7 +4,7 @@ Each tool's description carries its exact arguments and behavior. Here I only ke
 
 | What | Tool |
 |---|---|
-| Send a chat bubble or show an HTML card | `reply`, `present` |
+| Send a short chat bubble or show a markdown/HTML card | `reply`, `present` |
 | Start, steer, search, inspect, or stop leads | `session_create`, `session_send`, `session_list`, `session_search`, `session_read`, `session_stop` |
 | Search my memory | `companion_search` |
 | Check the web directly | `browser_agent` |

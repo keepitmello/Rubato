@@ -42,6 +42,7 @@ function makeFakeAgy(options: {
   compact?: boolean
   resumeCapability?: "resume" | "load" | "none"
   replayOnResume?: boolean
+  replies?: readonly string[]
 } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "rubato-agy-runner-"))
   tempDirs.push(root)
@@ -279,6 +280,17 @@ rl.on("line", (line) => {
       } } });
     }
     pendingPromptId = msg.id;
+    const scriptedReplies = ${JSON.stringify(options.replies ?? null)};
+    if (Array.isArray(scriptedReplies) && scriptedReplies.length > 0) {
+      const reply = scriptedReplies[Math.min(promptCount - 1, scriptedReplies.length - 1)];
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "sess-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } },
+      });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     const delayMs = ${options.delayPromptMs ?? 0};
     if (delayMs > 0) {
       setTimeout(() => {
@@ -459,6 +471,39 @@ for (const legacy of [false, true]) {
     } finally { await handle.dispose() }
   })
 }
+
+test("AGY child bounces over-limit 1st return once and returns only attempt 2; over-limit 2nd attempt passes through", async () => {
+  const longDraft = "Detailed line-by-line changelog entry. ".repeat(25).trim()
+  const compactCard = "Fixed timeout retries. 12/12 unit tests pass. Details: checks/retries.md"
+
+  // Case 1: 1st over-limit -> bounced once -> 2nd compact returned, single agent_end
+  const fakeCompact = makeFakeAgy({ replies: [longDraft, compactCard] })
+  const runnerCompact = createAgyManagedRunner({ env: { HOME: fakeCompact.home }, findBinary: () => fakeCompact.binPath })
+  const handleCompact = await runnerCompact.start(makeSpec(fakeCompact.cwd))
+  try {
+    const agentEnds: unknown[] = []
+    handleCompact.subscribe((ev) => { if (ev.type === "agent_end") agentEnds.push(ev) })
+    const outcome = await handleCompact.waitForOutcome()
+    expect(outcome).toEqual({ status: "completed", finalResponse: compactCard })
+    expect(agentEnds).toHaveLength(1)
+    const prompts = fakeCompact.readLogs().filter((line) => line.method === "session/prompt")
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1].params.prompt[0].text).toContain("fact card")
+    expect(prompts[1].params.prompt[0].text).toContain("resend your answer once")
+  } finally { await handleCompact.dispose() }
+
+  // Case 2: 2nd attempt still over-limit -> passes through automatically (zero loops)
+  const longResend = `${longDraft} (full required)`
+  const fakeResend = makeFakeAgy({ replies: [longDraft, longResend] })
+  const runnerResend = createAgyManagedRunner({ env: { HOME: fakeResend.home }, findBinary: () => fakeResend.binPath })
+  const handleResend = await runnerResend.start(makeSpec(fakeResend.cwd))
+  try {
+    const outcome = await handleResend.waitForOutcome()
+    expect(outcome).toEqual({ status: "completed", finalResponse: longResend })
+    const prompts = fakeResend.readLogs().filter((line) => line.method === "session/prompt")
+    expect(prompts).toHaveLength(2)
+  } finally { await handleResend.dispose() }
+})
 
 test("an authenticated /note does not wake the AGY owner and prefixes exactly one subsequent prompt", async () => {
   const fake = makeFakeAgy({ mcpReadyDelayMs: 0 })

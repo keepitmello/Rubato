@@ -8,6 +8,7 @@ type SessionModel = NonNullable<CreateAgentSessionOptions["model"]>
 export type ChildSessionEvent = {
   readonly type: string
   readonly message?: unknown
+  readonly entry?: unknown
 }
 
 export type ChildSessionListener = (event: ChildSessionEvent) => void
@@ -116,6 +117,9 @@ export type PendingWorkHoldOptions = {
   readonly sleep?: (ms: number) => Promise<void>
 }
 
+const HANDOFF_RETURN_BOUNCE_ENTRY_TYPE = "rubato.handoff-return-bounce"
+const HANDOFF_RETURN_MESSAGE_TYPE = "rubato-handoff-return-gate"
+
 // Per-turn facts observed from the session's event stream. senpi surfaces provider/stream failures
 // as an assistant message with stopReason "error"/"aborted" + errorMessage while prompt() resolves
 // cleanly, so the turn outcome must be derived from what the turn actually EMITTED, never assumed
@@ -129,12 +133,36 @@ type TurnObservation = {
   // ("still waiting on the build" ... the report ... "that notice was the same run"), and the
   // dispatcher must get the report even when a late wake adds a turn after it.
   turnEnds: string[]
+  bouncedDropDone: boolean
+  bounced: boolean
+}
+
+function isHandoffBounceEvent(event: ChildSessionEvent): boolean {
+  if (event.type === "entry_appended" && isRecord(event.entry)) {
+    return event.entry.customType === HANDOFF_RETURN_BOUNCE_ENTRY_TYPE
+  }
+  if (event.type === "message_end" && isRecord(event.message)) {
+    return event.message.role === "custom" && event.message.customType === HANDOFF_RETURN_MESSAGE_TYPE
+  }
+  return false
 }
 
 function observeTurnEvent(observation: TurnObservation, event: ChildSessionEvent): void {
+  if (isHandoffBounceEvent(event)) {
+    if (!observation.bouncedDropDone && observation.turnEnds.length > 0) {
+      observation.turnEnds.pop()
+    }
+    observation.text = undefined
+    observation.stopReason = undefined
+    observation.errorMessage = undefined
+    observation.bouncedDropDone = true
+    observation.bounced = true
+    return
+  }
   if (event.type !== "message_end") return
   const message = event.message
   if (!isRecord(message) || message.role !== "assistant") return
+  observation.bouncedDropDone = false
   const text = assistantText(message)
   if (text !== undefined) observation.text = text
   observation.stopReason = typeof message.stopReason === "string" ? message.stopReason : undefined
@@ -174,9 +202,11 @@ function turnOutcome(session: ChildSession, observation: TurnObservation): Runne
   }
   if (observation.turnEnds.length > 1) return { status: "completed", finalResponse: observation.turnEnds.join("\n\n") }
   if (observation.text !== undefined) return { status: "completed", finalResponse: observation.text }
-  const final = session.getLastAssistantText()
-  if (final !== undefined && final.length > 0 && final !== observation.baseline) {
-    return { status: "completed", finalResponse: final }
+  if (!observation.bounced) {
+    const final = session.getLastAssistantText()
+    if (final !== undefined && final.length > 0 && final !== observation.baseline) {
+      return { status: "completed", finalResponse: final }
+    }
   }
   // This run's last assistant message stopped normally but wrote no text: the model ended its turn
   // without a final message (a teammate parking to wait). Only a run with no such message is a failure.
@@ -368,6 +398,8 @@ function createTrackedChildHandle(
     errorMessage: undefined,
     baseline: undefined,
     turnEnds: [],
+    bouncedDropDone: false,
+    bounced: false,
   }
   const unsubscribeObserver = session.subscribe((event) => observeTurnEvent(observation, event))
 
@@ -405,6 +437,8 @@ function createTrackedChildHandle(
     observation.errorMessage = undefined
     observation.baseline = session.getLastAssistantText()
     observation.turnEnds = []
+    observation.bouncedDropDone = false
+    observation.bounced = false
     running = runTurn(session, text, () => aborted, observation, hold)
     void running.then(
       () => {

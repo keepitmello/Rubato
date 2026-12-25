@@ -4648,6 +4648,8 @@
     "Default update available": "기본값 업데이트 있음",
     "Have Segno review it": "세뇨한테 검토 맡기기",
     "Rubato's defaults": "루바토 기본값",
+    "Automatic prompt update proposals": "프롬프트 업데이트 자동 제안",
+    "Automatically propose updates when Rubato's default prompts change. You can still request a review manually anytime.": "Rubato의 기본 프롬프트가 바뀌면 자동으로 업데이트를 제안합니다. 꺼 두어도 원할 때 직접 검토를 요청할 수 있습니다.",
     "When Rubato changes who Segno is by default, Segno compares it with your own file and tells you what it recommends. Nothing is merged without you.": "루바토가 세뇨의 기본값을 바꾸면, 세뇨가 내 파일과 비교해서 뭘 권하는지 알려줍니다. 내 허락 없이 합치지 않습니다.",
     "What Rubato changed": "루바토가 바꾼 것",
     "Rubato has no record of the default this copy came from, so only your version and the current default are compared.": "이 사본이 어느 기본값에서 시작됐는지 기록이 없어, 현재 사용자 파일과 최신 기본값만 비교합니다.",

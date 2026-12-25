@@ -4,6 +4,7 @@ import { createRolePromptExtensionFactories } from "./role-prompt.mjs";
 import { createElapsedTimeExtensionFactories } from "./elapsed-time.mjs";
 import { createBrokenEnvExtensionFactories } from "./broken-env.mjs";
 import { createPlainReplyExtension } from "./plain-reply.mjs";
+import { createHandoffReturnExtensionFactories } from "./handoff-return.mjs";
 
 /**
  * Build stock-Pi extension factories from the canonical services created by the
@@ -16,6 +17,7 @@ export function createPromptRulesExtensionFactories({
   includeTodo = true,
   includeElapsedTime = true,
   includeBrokenEnv = true,
+  includeHandoffReturn = true,
 } = {}) {
   if (!settingsManager) {
     throw new TypeError("prompt-rules requires the parent SettingsManager");
@@ -30,11 +32,14 @@ export function createPromptRulesExtensionFactories({
   if (includeTodo) {
     factories.push({
       name: "rubato-todo",
-      factory: createTodoExtension(),
+      factory: createTodoExtension({ env }),
     });
   }
   factories.push(...createRolePromptExtensionFactories({ env }));
   factories.push({ name: "rubato-plain-reply", factory: createPlainReplyExtension(env) });
+  if (includeHandoffReturn) {
+    factories.push(...createHandoffReturnExtensionFactories({ env }));
+  }
   if (includeElapsedTime) {
     factories.push(...createElapsedTimeExtensionFactories({ env }));
   }
@@ -80,5 +85,22 @@ export {
   BROKEN_ENV_TOOL_PARAMETERS,
   BROKEN_ENV_SEARCH_KEYWORDS,
 } from "./broken-env.mjs";
+export {
+  createHandoffReturnExtension,
+  createHandoffReturnExtensionFactories,
+  evaluateHandoffReturn,
+  extractFinalReplyText,
+  buildHandoffBounceMessage,
+  classifyTurnOrigin,
+  latestTurnOrigin,
+  isCompanionAssignedTurn,
+  isHandoffChildEnv,
+  HANDOFF_RETURN_FACTORY_NAME,
+  HANDOFF_RETURN_MESSAGE_TYPE,
+  HANDOFF_RETURN_BOUNCE_ENTRY_TYPE,
+  HANDOFF_RETURN_HOLD_QUERY_EVENT,
+  HANDOFF_RETURN_MAX_CHARS,
+  HANDOFF_RETURN_MAX_LINES,
+} from "./handoff-return.mjs";
 
 export default createPromptRulesExtensionFactories;

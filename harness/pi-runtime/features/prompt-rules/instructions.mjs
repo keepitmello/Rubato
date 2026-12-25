@@ -73,6 +73,10 @@ function truthy(value) {
   return typeof value === "string" && new Set(["1", "true", "yes", "on"]).has(value.trim().toLowerCase());
 }
 
+function isCompanionRole(env) {
+  return String(env?.RUBATO_PI_ROLE ?? "").trim().toLowerCase() === "companion";
+}
+
 function positiveInteger(value, fallback) {
   if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return fallback;
   const parsed = Number(value);
@@ -376,11 +380,11 @@ function matchesRule(rule, targetPath, projectRoot) {
   return false;
 }
 
-function loadCandidates({ cwd, targetPath, homeDir, staticLoad, nativePaths = new Set() }) {
+function loadCandidates({ cwd, targetPath, homeDir, staticLoad, nativePaths = new Set(), includeUserRules = true }) {
   const projectRoot = findProjectRoot(targetPath ?? cwd);
   const candidates = [
     ...(projectRoot ? projectCandidates(projectRoot, targetPath) : []),
-    ...userCandidates(homeDir),
+    ...(includeUserRules ? userCandidates(homeDir) : []),
   ].sort(compareCandidates);
   const loaded = [];
   const seen = new Set();
@@ -605,6 +609,7 @@ export function createInstructionExtension({ settingsManager, env = process.env 
       maxResultChars: positiveInteger(env.PI_RULES_MAX_RESULT_CHARS, DEFAULT_MAX_RESULT_CHARS),
     };
     const homeDir = resolve(env.HOME || env.USERPROFILE || homedir());
+    const includeUserRules = !isCompanionRole(env);
 
     const ruleMode = () => {
       if (truthy(env.PI_RULES_DISABLED) || pi.getFlag("pi-rules-disabled") === true) return "off";
@@ -638,7 +643,7 @@ export function createInstructionExtension({ settingsManager, env = process.env 
         const mode = ruleMode();
         let block = "";
         if (mode === "both" || mode === "static") {
-          latestRules = loadCandidates({ cwd: ctx.cwd, targetPath: null, homeDir, staticLoad: true, nativePaths });
+          latestRules = loadCandidates({ cwd: ctx.cwd, targetPath: null, homeDir, staticLoad: true, nativePaths, includeUserRules });
           for (const rule of latestRules) staticInjected.add(`${rule.realPath}\0${rule.contentHash}`);
           block = formatStatic(latestRules, config);
           if (project) block = project.pinRules(ctx, block);
@@ -668,7 +673,7 @@ export function createInstructionExtension({ settingsManager, env = process.env 
       const mode = ruleMode();
       if (mode !== "off" && mode !== "static") {
         for (const target of targets) {
-          const discovered = loadCandidates({ cwd: ctx.cwd, targetPath: target, homeDir, staticLoad: false, nativePaths });
+          const discovered = loadCandidates({ cwd: ctx.cwd, targetPath: target, homeDir, staticLoad: false, nativePaths, includeUserRules });
           const fresh = discovered.filter((rule) => {
             const key = `${rule.realPath}\0${rule.contentHash}`;
             if (staticInjected.has(key) || dynamicInjected.has(key)) return false;

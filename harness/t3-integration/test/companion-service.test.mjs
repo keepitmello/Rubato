@@ -329,11 +329,11 @@ test('service rejects review-persona/acknowledge for private companions and pass
   const { mkdirSync: mk, writeFileSync: wf, readFileSync: rf } = await import('node:fs');
   const { companionPaths, personalPiecePath, basePiecePath, readDefaultUpdateNotes } = await import('../../companion/companion.mjs');
   const { propose: createFlatProposal } = await import('../../companion/manage.mjs');
-  const noteId = readDefaultUpdateNotes(defaultsDir).pieces.soul[0].id;
+  const noteIds = readDefaultUpdateNotes(defaultsDir).pieces.soul.map((entry) => entry.id);
   mk(path.dirname(basePiecePath(env, 'soul')), { recursive: true });
   wf(personalPiecePath(env, 'soul'), 'Personal soul text\n');
   wf(basePiecePath(env, 'soul'), 'Old soul base\n');
-  const flat = createFlatProposal({ piece: 'soul', label: 'soul review', before: 'Personal soul text', after: 'New soul text', updateIds: [noteId] }, { env, defaultsDir });
+  const flat = createFlatProposal({ piece: 'soul', label: 'soul review', before: 'Personal soul text', after: 'New soul text', updateIds: noteIds }, { env, defaultsDir });
   const declined = await call(prodService, 'decline-proposal', { proposalId: flat.id, reason: 'keep' });
   assert.equal(declined.status, 200);
   assert.equal(rf(basePiecePath(env, 'soul'), 'utf8').trim(), rf(path.join(defaultsDir, 'soul.pi.md'), 'utf8').trim());
@@ -696,4 +696,14 @@ test('empty or re-checked feedback never opens a connection; a failed delivery c
   const id = card.items[0].id;
   assert.equal((await post('decide-proposal', { proposalId: card.id, applyIds: [id], declineIds: [], reasons: { [id]: 'forgotten' } })).status, 200);
   assert.equal(wakes, 1);
+});
+
+test('save-settings persists prompts.autoProposeUpdates and rejects invalid values', async (t) => {
+  const { post } = await setup(t);
+  assert.equal((await post('status')).body.settings.prompts.autoProposeUpdates, true);
+  const off = await post('save-settings', { patch: { prompts: { autoProposeUpdates: false } } });
+  assert.equal(off.status, 200);
+  assert.equal(off.body.settings.prompts.autoProposeUpdates, false);
+  const bad = await post('save-settings', { patch: { prompts: { autoProposeUpdates: 'no' } } });
+  assert.equal(bad.status, 400);
 });

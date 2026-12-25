@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AWAIT_GRACE_MS, createFollower, judge, LOST_AFTER_MS, NOTICE_TRIES, noticeText } from '../src/companion-follow.mjs';
+import { AWAIT_GRACE_MS, createFollower, FOLLOW_PREVIEW_CHARS, judge, LOST_AFTER_MS, NOTICE_TRIES, noticeText } from '../src/companion-follow.mjs';
 import { panelSummary } from '../../companion/panel-summary.mjs';
 
 /** Conversations whose state the test sets; the follower polls them by hand. */
@@ -532,4 +532,8 @@ test('a conversation let go gives back what inspecting it held, once no other ha
   assert.deepEqual(released, ['child'], 'released once, after its last handoff');
   await f.close();
   assert.deepEqual(released, ['child', 'other'], 'closing gives back the rest');
+});
+
+test('FOLLOW_PREVIEW_CHARS caps companion-follow inline previews at 450 chars', () => {
+  assert.equal(FOLLOW_PREVIEW_CHARS, 450);
 });

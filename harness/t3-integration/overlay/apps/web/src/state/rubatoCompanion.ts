@@ -41,6 +41,8 @@ export interface CompanionSettings {
   };
   /** What it asks the user before approving a lead's plan (companion.mjs approval.askFirst); null is Rubato's default. */
   readonly approval?: { readonly askFirst: string | null };
+  /** Whether Rubato automatically wakes the companion to propose upstream default prompt updates (default true). */
+  readonly prompts?: { readonly autoProposeUpdates: boolean };
 }
 
 /** harness/companion/companion.mjs CALL_EFFORTS. */
@@ -257,6 +259,7 @@ export interface CompanionSettingsPatch {
     readonly docs?: { readonly cadence?: DocsCadence; readonly roots?: readonly DocsRoot[] };
   };
   readonly approval?: { readonly askFirst?: string | null };
+  readonly prompts?: { readonly autoProposeUpdates?: boolean };
 }
 
 /** A conversation Segno handed work to and follows until that work ends (engine panel.json). */

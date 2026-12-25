@@ -108,6 +108,10 @@ const KO = {
   callVoiceEffort: "통화 전용 모델 생각 수준",
   callVoiceEffortDetail: "통화 전용 모델에만 적용됩니다",
   callVoiceNoModels: "선택할 수 있는 모델이 없습니다",
+  promptUpdatesSection: "프롬프트 업데이트",
+  autoProposePromptUpdates: "프롬프트 업데이트 자동 제안",
+  autoProposePromptUpdatesFooter:
+    "Rubato의 기본 프롬프트가 바뀌면 자동으로 업데이트를 제안합니다. 꺼 두어도 원할 때 직접 검토를 요청할 수 있습니다.",
   saveFailed: "저장할 수 없습니다",
   // A new companion and its first conversation.
   newCompanion: "새 컴패니언",
@@ -289,6 +293,10 @@ const EN: typeof KO = {
   callVoiceEffort: "Voice-call thinking effort",
   callVoiceEffortDetail: "Applies only to the voice-call model",
   callVoiceNoModels: "No selectable models available",
+  promptUpdatesSection: "Prompt updates",
+  autoProposePromptUpdates: "Automatic prompt update proposals",
+  autoProposePromptUpdatesFooter:
+    "Automatically propose updates when Rubato's default prompts change. You can still request a review manually anytime.",
   saveFailed: "Could not save",
   newCompanion: "New companion",
   creating: "Creating…",

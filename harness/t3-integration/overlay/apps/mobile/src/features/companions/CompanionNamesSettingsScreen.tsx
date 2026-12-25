@@ -3,7 +3,7 @@
 // companion that takes calls, its dedicated voice-call model and thinking effort; those are the
 // Mac's settings, the same as the desktop's Settings › Companion.
 import { useEffect, useState } from "react";
-import { Alert, TextInput, View } from "react-native";
+import { Alert, Switch, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ServerConfig } from "@t3tools/contracts";
 import {
@@ -29,6 +29,7 @@ import { companionRename, DEFAULT_COMPANION_NAMES, renameCompanion, useCompanion
 import {
   CALL_EFFORTS,
   VOICE_MODEL_EFFORTS,
+  saveAutoProposePromptUpdates,
   saveCallEffort,
   saveCallVoiceModel,
   useCompanions,
@@ -268,6 +269,43 @@ function CallSettingsSection(props: { readonly companion: CompanionEntry; readon
   );
 }
 
+function PromptUpdatesSection(props: { readonly companions: readonly CompanionEntry[] }) {
+  const { companions } = props;
+  if (companions.length === 0) return null;
+  const multi = companions.length > 1;
+  const toggle = (companion: CompanionEntry, enabled: boolean) => {
+    if (enabled === (companion.autoProposePromptUpdates !== false)) return;
+    saveAutoProposePromptUpdates(companion, enabled).catch((error: unknown) => {
+      console.warn("[CompanionNamesSettingsScreen] saveAutoProposePromptUpdates failed:", error);
+      Alert.alert(copy.saveFailed, copy.retryHint);
+    });
+  };
+  return (
+    <SettingsSection
+      title={multi ? copy.autoProposePromptUpdates : copy.promptUpdatesSection}
+      footer={copy.autoProposePromptUpdatesFooter}
+    >
+      {companions.map((companion, index) => (
+        <View key={`prompt-updates:${companion.environmentId}:${companion.id}`}>
+          {index > 0 ? <View className="ml-4 h-[0.5px] bg-border" /> : null}
+          <View className="flex-row items-center justify-between gap-3 px-4 py-3">
+            <View className="min-w-0 flex-1">
+              <Text className="text-[15px] text-foreground">
+                {multi ? companion.title : copy.autoProposePromptUpdates}
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel={multi ? `${companion.title} ${copy.autoProposePromptUpdates}` : copy.autoProposePromptUpdates}
+              value={companion.autoProposePromptUpdates !== false}
+              onValueChange={(enabled) => toggle(companion, enabled)}
+            />
+          </View>
+        </View>
+      ))}
+    </SettingsSection>
+  );
+}
+
 function NameRow(props: { readonly companion: CompanionEntry; readonly separated: boolean }) {
   const { companion } = props;
   const names = useCompanionNames();
@@ -308,6 +346,7 @@ export function CompanionNamesSettingsScreen() {
   const insets = useSafeAreaInsets();
   const { companions } = useCompanions();
   const callers = companions.filter((companion) => companion.calls);
+  const productCompanions = companions.filter((companion) => companion.id === "segno" || companion.madeInApp === true);
   return (
     <SettingsScreen title={copy.companionsSettings}>
       <ScrollView
@@ -330,6 +369,7 @@ export function CompanionNamesSettingsScreen() {
             titled={callers.length > 1 || companions.length > 1}
           />
         ))}
+        <PromptUpdatesSection companions={productCompanions} />
       </ScrollView>
     </SettingsScreen>
   );

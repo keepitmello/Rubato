@@ -25,13 +25,24 @@ test("lead, teammate and child pin confirmed descriptions, including the absence
   git("add", "-A"); git("commit", "-qm", "rules");
   const choose = (action) => execFileSync("bun", [cli, "rule", action, path, git("rev-parse", `HEAD:${path}`)], { env });
   const boot = async (role, entries, reason = "startup") => {
-    const handlers = {}, ctx = { cwd: root, sessionManager: { getBranch: () => entries, getSessionId: () => "id" } };
+    const handlers = new Map(), ctx = { cwd: root, sessionManager: { getBranch: () => entries, getSessionId: () => "id" } };
     await (role === "lead" ? createRolePromptExtension : createStockChildRolePromptExtension)({ env: { ...env, RUBATO_PI_ROLE: role } })({
-      on(name, fn) { handlers[name] = fn; },
+      on(name, fn) {
+        const list = handlers.get(name) ?? [];
+        list.push(fn);
+        handlers.set(name, list);
+      },
       appendEntry(customType, data) { entries.push({ type: "custom", customType, data }); },
     });
-    await handlers.session_start({ reason }, ctx);
-    return async () => (await handlers.system_prompt({ systemPrompt: "BASE" }, ctx)).systemPrompt;
+    for (const fn of handlers.get("session_start") ?? []) await fn({ reason }, ctx);
+    return async () => {
+      let systemPrompt = "BASE";
+      for (const fn of handlers.get("system_prompt") ?? []) {
+        const result = await fn({ systemPrompt }, ctx);
+        if (result?.systemPrompt !== undefined) systemPrompt = result.systemPrompt;
+      }
+      return systemPrompt;
+    };
   };
   for (const role of ["lead", "owner", "agent"]) {
     const none = [], blank = await boot(role, none);

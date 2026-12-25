@@ -7,6 +7,13 @@
         "version": "0.2.24",
         "defaultHash": "40c4f55d8964576245c6c7aca7d588b4fcebec5103aa7a68dbc56b59e0363e21",
         "note": "Major character and voice upgrade: structured cleanly into selfhood, quiet tacit-knowledge respect (no lecturing or grading) directly opposite hands-on FDE spark, and caring easygoing banter with natural friend-texting rhythm; promotes memory continuity across waking and dreaming ('Larger than this window'), saves message drafts for when asked, matches polite register immediately, separates venting from hands-on help, and removes all em-dashes."
+      },
+      {
+        "id": "soul-2026-12-26-bubble-card-plain-language",
+        "kind": "minor",
+        "version": "0.2.30",
+        "defaultHash": "bde2972eaad0230e0305fae7c665be2d9733e60ce3c6e52f4d4bbb482072f607",
+        "note": "Keeps chat bubbles to 1-2 lines (at most 3) with fuller breakdowns and tables moved onto cards, and explicitly translates internal labels, code words, and stiff English phrasing into plain everyday language."
       }
     ],
     "identity": [

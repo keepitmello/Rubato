@@ -146,4 +146,50 @@ describe("createChildHandle turn outcomes", () => {
     // then
     expect(await handle.waitForIdle()).toEqual({ status: "completed", finalResponse: "all done" })
   })
+
+  test("#given a 1st draft bounced by the handoff-return gate #when attempt 2 completes #then finalResponse contains only attempt 2", async () => {
+    const fake = createEmittingSession()
+    const handle = createChildHandle({ taskId: "task-1", session: fake.session, promptText: "audit module" })
+
+    fake.emit(assistantEnd("x".repeat(900), "stop"))
+    fake.emit({
+      type: "entry_appended",
+      entry: { type: "custom", customType: "rubato.handoff-return-bounce", data: { chars: 900, lines: 1 } },
+    } as ChildSessionEvent)
+    fake.emit({
+      type: "message_end",
+      message: { role: "custom", customType: "rubato-handoff-return-gate", content: "shorten" },
+    } as ChildSessionEvent)
+    fake.emit(assistantEnd("Fixed timeout bug. Details: checks/audit.md", "stop"))
+    fake.resolvePrompt()
+
+    expect(await handle.waitForIdle()).toEqual({
+      status: "completed",
+      finalResponse: "Fixed timeout bug. Details: checks/audit.md",
+    })
+  })
+
+  test("#given a 1st draft bounced by the handoff-return gate #when attempt 2 settles without emitting a new assistant message #then rejected draft 1 does not leak from getLastAssistantText", async () => {
+    const fake = createEmittingSession()
+    const handle = createChildHandle({ taskId: "task-1", session: fake.session, promptText: "audit module" })
+    const draft1 = "x".repeat(900)
+
+    fake.emit(assistantEnd(draft1, "stop"))
+    fake.lastText.value = draft1
+    fake.emit({
+      type: "entry_appended",
+      entry: { type: "custom", customType: "rubato.handoff-return-bounce", data: { chars: 900, lines: 1 } },
+    } as ChildSessionEvent)
+    fake.emit({
+      type: "message_end",
+      message: { role: "custom", customType: "rubato-handoff-return-gate", content: "shorten" },
+    } as ChildSessionEvent)
+    fake.resolvePrompt()
+
+    const outcome = await handle.waitForIdle()
+    expect(outcome.status).toBe("error")
+    if (outcome.status !== "error") throw new Error("expected error outcome")
+    expect(outcome.failure.kind).toBe("child-turn-failed")
+    expect(outcome.failure.message).toContain("no assistant output")
+  })
 })

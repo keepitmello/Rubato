@@ -390,3 +390,28 @@ test('companion_settings shows call.voiceModel choices and round-trips set, effo
   });
   assert.equal(cleared.settings.companion.call.voiceModel, null);
 });
+
+test('companion_settings shows and toggles prompts.autoProposeUpdates on user turns only', async (t) => {
+  const box = setup(t, { telegram: false });
+  box.transcript([appEntry('u1', '프롬프트 자동 제안 꺼줘')]);
+  const shown = await box.call({ action: 'show' });
+  assert.equal(shown.settings.companion.prompts.autoProposeUpdates, true);
+
+  const off = await box.call({
+    action: 'change',
+    change: { companion: { prompts: { autoProposeUpdates: false } } },
+  });
+  assert.equal(off.settings.companion.prompts.autoProposeUpdates, false);
+  assert.equal(readSettings(box.env).prompts.autoProposeUpdates, false);
+
+  await assert.rejects(
+    box.call({ action: 'change', change: { companion: { prompts: { autoProposeUpdates: 'off' } } } }),
+    { code: 'invalid' },
+  );
+
+  box.transcript([wakeEntry('w1', 'heartbeat', 'own time')]);
+  await assert.rejects(
+    box.call({ action: 'change', change: { companion: { prompts: { autoProposeUpdates: true } } } }),
+    { code: 'not-the-user' },
+  );
+});

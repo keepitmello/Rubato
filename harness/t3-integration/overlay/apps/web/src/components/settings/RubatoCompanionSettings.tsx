@@ -1942,25 +1942,40 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
               <SettingsRow title="Reading the prompt" control={<Spinner className="size-4" />} />
             ) : null}
             {reviewSupported ? (
-              <SettingsRow
-                id="rubato-companion-review"
-                title="Rubato's defaults"
-                description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
-                status={
-                  pieces?.some((piece) => piece.majorUpdate) ? (
-                    <RubatoStatusTag tone="warning">Major update</RubatoStatusTag>
-                  ) : pieces?.some((piece) => piece.defaultChanged) ? (
-                    <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
-                  ) : reviewPending ? (
-                    <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
-                  ) : null
-                }
-                control={
-                  <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
-                    {`Have ${name} review it`}
-                  </Button>
-                }
-              />
+              <>
+                <SettingsRow
+                  id="rubato-companion-auto-prompt-updates"
+                  title="Automatic prompt update proposals"
+                  description="Automatically propose updates when Rubato's default prompts change. You can still request a review manually anytime."
+                  control={
+                    <Switch
+                      aria-label="Automatic prompt update proposals"
+                      checked={settings.prompts?.autoProposeUpdates !== false}
+                      disabled={busy}
+                      onCheckedChange={(next) => void save({ prompts: { autoProposeUpdates: next } })}
+                    />
+                  }
+                />
+                <SettingsRow
+                  id="rubato-companion-review"
+                  title="Rubato's defaults"
+                  description={`When Rubato changes who ${name} is by default, ${name} compares it with your own file and tells you what it recommends. Nothing is merged without you.`}
+                  status={
+                    pieces?.some((piece) => piece.majorUpdate) ? (
+                      <RubatoStatusTag tone="warning">Major update</RubatoStatusTag>
+                    ) : pieces?.some((piece) => piece.defaultChanged) ? (
+                      <RubatoStatusTag tone="warning">Default update available</RubatoStatusTag>
+                    ) : reviewPending ? (
+                      <RubatoStatusTag tone="outline">Reviewing</RubatoStatusTag>
+                    ) : null
+                  }
+                  control={
+                    <Button size="sm" variant="outline" disabled={busy || pieces === null} onClick={() => void reviewPersona()}>
+                      {`Have ${name} review it`}
+                    </Button>
+                  }
+                />
+              </>
             ) : null}
             {pieces?.map((piece) => (
               <PieceEditor
