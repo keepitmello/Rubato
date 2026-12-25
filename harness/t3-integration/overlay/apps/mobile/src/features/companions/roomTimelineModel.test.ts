@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/rubatoCompanionTimeline";
 import { companionRailTicks } from "@t3tools/shared/rubatoCompanionTimelineUi";
-import { RAIL_WIDTH, ROOM_LEFT, ROOM_SIDE, roomLayout } from "./roomLayout";
+import { RAIL_WIDTH, ROOM_RIGHT, ROOM_SIDE, roomLayout } from "./roomLayout";
 import { roomItems, type RoomMessageInput } from "./roomModel";
 import {
   EARLIER_SCROLL_MIN_OFFSET_PX,
@@ -46,8 +46,8 @@ describe("phone timeline geometry", () => {
     expect(railLayout(24, 178).height).toBe(178);
     expect([-10, 0, pitch, strip + 50].map(y => tickAt(y, 24, pitch))).toEqual([0, 0, 1, 23]);
     for (const width of [312, 360, 402, 680]) {
-      expect(ROOM_LEFT - RAIL_WIDTH).toBeGreaterThanOrEqual(8);
-      expect(ROOM_LEFT + roomLayout(width, 1.8, 0, false).blockWidth + ROOM_SIDE).toBeLessThanOrEqual(width);
+      expect(ROOM_RIGHT - RAIL_WIDTH).toBeGreaterThanOrEqual(8);
+      expect(ROOM_SIDE + roomLayout(width, 1.8, 0, false).blockWidth + ROOM_RIGHT).toBeLessThanOrEqual(width);
     }
   });
 });

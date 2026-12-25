@@ -3,7 +3,7 @@ import { mobileColumn, MOBILE_COLUMNS, PANE_BREAKPOINTS, type MobileColumnKind }
 import { cardFieldFitsHalf, computeMobileTableLayout, parseTableCell } from "../../lib/rubatoMarkdownSegments";
 import {
   BUBBLE_PADDING_X, HEADER_AVATAR, HEADER_BUTTON, HEADER_DEPTH, HEADER_NAME_HEIGHT,
-  ROOM_SIDE, roomLayout, timeRevealWidth,
+  ROOM_RIGHT, ROOM_SIDE, roomLayout, timeRevealOffset, timeRevealWidth,
 } from "./roomLayout";
 
 describe("room geometry", () => {
@@ -26,7 +26,11 @@ describe("room geometry", () => {
     expect(layout.blockWidth).toBeGreaterThanOrEqual(layout.bubbleWidth);
     expect(layout.blockWidth).toBeLessThan(width - 2 * ROOM_SIDE);
     const measured = 61.3 * scale;
-    expect(timeRevealWidth(scale, measured) - ROOM_SIDE).toBeGreaterThan(measured);
+    const reveal = timeRevealWidth(scale, measured);
+    const boxWidth = reveal - ROOM_SIDE;
+    expect(boxWidth).toBeGreaterThan(measured);
+    expect(width - ROOM_RIGHT + timeRevealOffset(reveal) - boxWidth).toBe(width);
+    expect(width - ROOM_RIGHT + timeRevealOffset(reveal) - reveal).toBe(width - ROOM_SIDE);
     for (const outer of [layout.blockWidth, layout.bubbleWidth]) {
       const inner = outer - BUBBLE_PADDING_X * 2 - 1;
       const cols = ["이름", "소요 시간", "비용", "상태", "메모"].map(parseTableCell);

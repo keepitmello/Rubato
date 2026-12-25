@@ -140,7 +140,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
         timer.current = setTimeout(dismiss, INDEX_FADE_MS);
       }, INDEX_LINGER_MS);
     };
-    const scrub = Gesture.Pan().runOnJS(true).activeOffsetY([-5, 5]).failOffsetX([-5, 2])
+    const scrub = Gesture.Pan().runOnJS(true).activeOffsetY([-5, 5]).failOffsetX([-2, 5])
       .onStart(begin).onUpdate(move)
       .onEnd((event, success) => { if (success) release(event); else dismiss(); })
       .onFinalize(() => { if (active.current) dismiss(); });
@@ -152,7 +152,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
     const { adjacent, badge } = companionRailNeighbor(index.days, key!, delta);
     const Icon = delta < 0 ? IconChevronUp : IconChevronDown;
     const marked = !pending && query && badge;
-    return <View style={{ flexDirection: "row", height: FLIP_HEIGHT }}>
+    return <View style={{ flexDirection: "row-reverse", height: FLIP_HEIGHT }}>
       <Pressable accessibilityRole="button" accessibilityLabel={delta < 0 ? copy.previousDay : copy.nextDay}
         disabled={!adjacent} onPress={() => { if (adjacent) { dismiss(); setDirection(delta); flip(adjacent.dayKey, false); } }}
         style={{ ...centered, flex: 1, opacity: adjacent ? 1 : 0.25 }}>
@@ -172,7 +172,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
     <Animated.View pointerEvents="box-none" onLayout={e => setAvailable(e.nativeEvent.layout.height)}
       style={[{ position: "absolute", left: 0, right: 0, top, bottom, justifyContent: "center" }, slide]}>
       {key && ticks.length && available >= 100 ? <View pointerEvents="box-none" style={{ height }}>
-        <View style={{ width: RAIL_WIDTH }}>
+        <View style={{ width: RAIL_WIDTH, alignSelf: "flex-end" }}>
           {arrow(-1)}
           <Animated.View key={key} entering={(direction < 0 ? FadeInDown : FadeInUp).duration(155)}>
             <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1} style={{ fontSize: 9, height: DAY_HEIGHT, lineHeight: DAY_HEIGHT,
@@ -184,7 +184,7 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
                   const dot = landmark && landmark.kind === "companion";
                   const selected = i === held?.slot;
                   const color = selected ? personal : match ? find.selected : dot ? companion : landmark ? personal : muted;
-                  return <View key={tick.entryId} style={{ height: pitch, paddingLeft: 8, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                  return <View key={tick.entryId} style={{ height: pitch, paddingRight: 8, flexDirection: "row-reverse", alignItems: "center", gap: 2 }}>
                     <View style={{ width: selected ? 26 : active ? 18 : match || landmark ? dot ? 12 : 16 : 8, height: selected || active ? 2.8 : 1.8,
                       borderRadius: 2, backgroundColor: color, opacity: match || landmark || selected ? 1 : 0.47 }} />
                     {dot && !selected ? <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: color }} /> : null}
@@ -195,8 +195,8 @@ export function RoomRail({ timeline, top, bottom, reveal, ref }: {
           </Animated.View>
           {arrow(1)}
         </View>
-        {held && peek ? <Animated.View pointerEvents="none" style={[{ position: "absolute", left: RAIL_WIDTH + 6, right: 14,
-          alignItems: "flex-start", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - INDEX_HEIGHT / 2 }, fade]}>
+        {held && peek ? <Animated.View pointerEvents="none" style={[{ position: "absolute", left: 14, right: RAIL_WIDTH + 6,
+          alignItems: "flex-end", top: FLIP_HEIGHT + DAY_HEIGHT + (held.slot + 0.5) * pitch - INDEX_HEIGHT / 2 }, fade]}>
           <View style={{ maxWidth: "100%", borderRadius: INDEX_HEIGHT / 2, shadowColor: theme["--color-primary-shadow"],
             shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 7, elevation: 4 }}>
             <GlassSurface chrome="none" fallbackColor={theme["--color-glass-fallback"]}

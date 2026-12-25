@@ -112,9 +112,10 @@ import {
   HEADER_BUTTON,
   ROW_TIME_SIZE,
   roomLayout,
+  timeRevealOffset,
   timeRevealWidth,
   ROOM_SIDE,
-  ROOM_LEFT,
+  ROOM_RIGHT,
 } from "./roomLayout";
 import { roomSpans, type RoomSpanPlace, type RoomSpanSummary } from "./roomInner";
 import { RoomInnerSheet, RoomSpanLine, useRoomSpanSummaries } from "./RoomInnerSheet";
@@ -261,7 +262,7 @@ function BubbleTail(props: { readonly mine: boolean; readonly color: string }) {
 }
 
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
-const ROOM_LIST_CONTENT_STYLE = { paddingLeft: ROOM_LEFT, paddingRight: ROOM_SIDE } as const;
+const ROOM_LIST_CONTENT_STYLE = { paddingLeft: ROOM_SIDE, paddingRight: ROOM_RIGHT } as const;
 const RoomHits = createContext<{ query: string; ids: ReadonlySet<string>; active: string | null; colors: ReturnType<typeof useRoomFindColors> } | null>(null);
 const roomItemKey = (item: RoomItem) => item.id;
 
@@ -364,7 +365,7 @@ const RoomRow = memo(function RoomRow(props: {
 function RowTime(props: { readonly at: number }) {
   const { revealWidth } = useContext(RoomMeasures)!;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: -revealWidth, width: revealWidth - ROOM_SIDE, justifyContent: "center" }}>
+    <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, right: -timeRevealOffset(revealWidth), width: revealWidth - ROOM_SIDE, justifyContent: "center" }}>
       <Text className="text-right text-foreground-muted tabular-nums" style={rowTimeStyle} numberOfLines={1}>
         {timeFormat.format(props.at)}
       </Text>
@@ -1084,10 +1085,6 @@ function RoomBody(props: {
   const headerHeight = headerBottom + props.topInset + (props.searchOpen ? FIND_HEIGHT : 0);
   const dismissIndex = useRef<(() => void) | null>(null);
   const retryJump = useRoomJump(timeline, reversed, listRef, headerHeight, composerHeight);
-  const scrollIndicatorInsets = useMemo(
-    () => ({ top: composerHeight, bottom: headerHeight }),
-    [composerHeight, headerHeight],
-  );
   const renderRoomItem = useCallback(
     ({ item }: { readonly item: RoomItem }) => {
       const spanPlace = spanForRow.get(item.id);
@@ -1174,7 +1171,7 @@ function RoomBody(props: {
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustContentInsets={false}
             renderScrollComponent={renderRoomScrollView}
-            scrollIndicatorInsets={scrollIndicatorInsets}
+            showsVerticalScrollIndicator={false}
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
           />

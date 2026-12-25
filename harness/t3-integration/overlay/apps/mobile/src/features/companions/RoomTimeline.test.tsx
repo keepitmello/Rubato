@@ -7,6 +7,7 @@ import type { CompanionTimelineTick } from "@t3tools/shared/rubatoCompanionTimel
 import type { FlatList } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { INDEX_FADE_MS, INDEX_LINGER_MS } from "@t3tools/shared/rubatoCompanionTimelineUi";
+import { RAIL_WIDTH } from "./roomLayout";
 import { RoomFind, RoomRail } from "./RoomTimeline";
 import { roomItems, type RoomItem } from "./roomModel";
 import { useRoomJump, useRoomTimeline, type RoomTimeline } from "./useRoomTimeline";
@@ -26,8 +27,10 @@ vi.mock("react-native-gesture-handler", () => ({
 vi.mock("react-native-reanimated", () => ({
   useSharedValue: () => opacity, withTiming: fade,
   FadeInDown: { duration: vi.fn() }, FadeInUp: { duration: vi.fn() }, useAnimatedStyle: vi.fn(),
-  default: { View: ({ children, onLayout }: { children: ReactNode; onLayout?: (event: unknown) => void }) =>
-    <div data-rail={onLayout ? "" : undefined} onClick={() => onLayout?.({ nativeEvent: { layout: { height: 480 } } })}>{children}</div> },
+  default: { View: ({ children, onLayout, style }: { children: ReactNode; onLayout?: (event: unknown) => void; style?: object | object[] }) => {
+    const flat = Array.isArray(style) ? Object.assign({}, ...style.filter(Boolean)) : style;
+    return <div data-rail={onLayout ? "" : undefined} style={flat} onClick={() => onLayout?.({ nativeEvent: { layout: { height: 480 } } })}>{children}</div>;
+  } },
 }));
 vi.mock("react-native", () => ({
   View: ({ children, style }: { children: ReactNode; style?: object }) => <div style={style}>{children}</div>, TextInput: () => <input />,
@@ -117,14 +120,21 @@ it("leaves horizontal swipes alone, previews on vertical drag only, and distingu
   try {
     await act(async () => render(""));
     await click("[data-rail]");
-    expect(pan.failOffsetX).toHaveBeenCalledWith([-5, 2]);
+    expect(pan.failOffsetX).toHaveBeenCalledWith([-2, 5]);
     expect(pan.activeOffsetY).toHaveBeenCalledWith([-5, 5]);
     expect(host.querySelector("aside")).toBeNull();
+    const railColumn = host.querySelector<HTMLElement>("[data-rail] > div > div")!;
+    expect(railColumn.style.alignSelf).toBe("flex-end");
     expect(slots()).toHaveLength(24);
+    expect((slots()[0] as HTMLElement).style.flexDirection).toBe("row-reverse");
+    expect((slots()[0] as HTMLElement).style.paddingRight).toBe("8px");
     expect(slots()[1]!.children).toHaveLength(2);
     await act(async () => { pan.onStart.mock.lastCall![0]({ y: 1, absoluteY: 300 }); });
     expect(host.textContent).not.toContain("내 일과");
     expect(host.querySelector("aside")?.textContent).toMatch(/^\d{2}:\d{2}점심 회의$/);
+    const peekHost = host.querySelector("aside")!.parentElement!.parentElement as HTMLElement;
+    expect(peekHost.style.right).toBe(`${RAIL_WIDTH + 6}px`);
+    expect(peekHost.style.alignItems).toBe("flex-end");
     await act(async () => { pan.onUpdate.mock.lastCall![0]({ y: 17 }); });
     const replaced = ticks.slice(3).reverse();
     await act(async () => render("", replaced));

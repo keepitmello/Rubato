@@ -17,10 +17,10 @@ export const GAP_IN_GROUP = 4;
 export const GAP_BEFORE_GROUP = 10;
 /** The room's sides. */
 export const ROOM_SIDE = MOBILE_COLUMNS.conversation.inset;
-// The rail and its badges live entirely inside the back-swipe strip. Leave another
-// 8 pt for the received tail even at the largest text setting.
+// The right-edge timeline rail and its search badges. Leave another
+// 8 pt for the sent tail even at the largest text setting.
 export const RAIL_WIDTH = 32;
-export const ROOM_LEFT = RAIL_WIDTH + 8;
+export const ROOM_RIGHT = RAIL_WIDTH + 8;
 /** Composer: the + circle and the field's height when it holds one line; its sides with and without the keyboard. */
 export const COMPOSER_HEIGHT = 39;
 export const COMPOSER_SIDE = 28;
@@ -36,7 +36,7 @@ export const HEADER_DEPTH = 86;
 export function roomLayout(width: number, fontScale: number, top: number, android: boolean) {
   const nameHeight = Math.max(HEADER_NAME_HEIGHT, Math.ceil(21 * fontScale) + 10);
   const headerTop = android ? top + 6 : top;
-  const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - ROOM_LEFT - ROOM_SIDE));
+  const maxBubble = Math.max(2 * BUBBLE_PADDING_X, Math.floor(width - ROOM_SIDE - ROOM_RIGHT));
   const bubbleWidth = Math.min(maxBubble, 520, Math.floor(width * BUBBLE_MAX_WIDTH * Math.max(1, fontScale)));
   return {
     headerTop,
@@ -51,6 +51,10 @@ export function roomLayout(width: number, fontScale: number, top: number, androi
 
 export const ROW_TIME_SIZE = 11.5;
 export function timeRevealWidth(fontScale: number, measured: number) {
-  // Keep the timestamp completely off screen at rest, including the list's right gutter.
+  // Drag distance needed to bring the off-screen timestamp to ROOM_SIDE from the right edge.
   return Math.max(64, ROOM_SIDE + 4 + Math.ceil(measured || ROW_TIME_SIZE * 6 * fontScale));
+}
+/** Right offset past the row's right edge so RowTime sits off screen at rest despite ROOM_RIGHT. */
+export function timeRevealOffset(revealWidth: number) {
+  return revealWidth + ROOM_RIGHT - ROOM_SIDE;
 }
