@@ -1,6 +1,6 @@
 import { MaskedView } from "@expo/ui/community/masked-view";
 import { useIsFocused } from "@react-navigation/native";
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { Animated, Easing, StyleSheet, Text, useAnimatedValue, View } from "react-native";
 import Motion, { FadeIn, FadeOut } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -30,34 +30,46 @@ const dots = [0, 1, 2].map((index) => {
 });
 
 /** The clock and dots survive label changes. Only the ink dissolves in place. */
-export function LiveStatus({ label, failed = false }: { label: string; failed?: boolean }) {
+export function LiveStatus({
+  label,
+  icon,
+  failed = false,
+  gap = 9,
+}: {
+  label: string;
+  icon?: ReactNode | undefined;
+  failed?: boolean;
+  gap?: number;
+}) {
   const theme = useUniwindTheme();
   const focused = useIsFocused();
   const active = useAppActive();
   const reduced = useReduceMotionEnabled();
   const moving = focused && active && !reduced;
-  const wave = usePhase(1_080, moving && !failed);
+  const wave = usePhase(1_080, moving && !failed && !icon);
   const sweep = usePhase(1_720, moving && !failed);
   const [width, setWidth] = useState(0);
   const gradient = `status-${useId().replaceAll(":", "")}`;
   const band = Math.min(138, width * 0.95);
-  const ink = failed ? theme["--color-danger"] : theme["--color-foreground-muted"];
+  const ink = failed ? theme["--color-danger-foreground"] : theme["--color-foreground-muted"];
   const text = (
     <Text numberOfLines={1} style={{ color: ink, fontSize: 15, lineHeight: 21 }}>
       {label.replace(/\s+/g, " ").trim()}
     </Text>
   );
   return (
-    <View className="min-w-0 flex-1 flex-row items-center" style={{ gap: 9 }}>
-      <View style={{ flexDirection: "row", gap: 3 }}>
-        {dots.map((dot) => (
-          <Animated.View key={dot.index} style={{
-            width: 5, height: 5, borderRadius: 2.5, backgroundColor: failed ? theme["--color-danger"] : theme["--color-primary"],
-            opacity: moving && !failed ? wave.interpolate({ inputRange: steps, outputRange: dot.opacity }) : 1,
-            transform: [{ translateY: wave.interpolate({ inputRange: steps, outputRange: dot.lift }) }],
-          }} />
-        ))}
-      </View>
+    <View className="min-w-0 flex-1 flex-row items-center" style={{ gap }}>
+      {icon ?? (
+        <View style={{ flexDirection: "row", gap: 3 }}>
+          {dots.map((dot) => (
+            <Animated.View key={dot.index} style={{
+              width: 5, height: 5, borderRadius: 2.5, backgroundColor: failed ? theme["--color-danger-foreground"] : theme["--color-primary"],
+              opacity: moving && !failed ? wave.interpolate({ inputRange: steps, outputRange: dot.opacity }) : 1,
+              transform: [{ translateY: wave.interpolate({ inputRange: steps, outputRange: dot.lift }) }],
+            }} />
+          ))}
+        </View>
+      )}
       <View style={{ flexShrink: 1, overflow: "hidden" }}>
         <Motion.View key={label} entering={moving ? FadeIn.duration(210) : undefined}
           exiting={moving ? FadeOut.duration(155) : undefined}

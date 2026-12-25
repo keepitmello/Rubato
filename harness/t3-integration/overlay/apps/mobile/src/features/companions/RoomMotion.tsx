@@ -66,6 +66,28 @@ export function typingLineText(line: TypingLine): string {
   return LINE_TEXT[line.act][line.now ? 0 : 1].replace("{label}", () => line.label).replace(/\s+/g, " ").trim();
 }
 
+/** The collapsed status line: running tool first, else the latest finished tool of this turn, else pure thinking. */
+export function companionLiveStatus(work: RoomLiveWork): {
+  readonly label: string;
+  readonly mark: RoomTool | null;
+  readonly running: boolean;
+} {
+  if (work.tool !== null) {
+    const step = work.steps.findLast((candidate) => candidate.running);
+    if (!step) return { label: copy.stepWork, mark: work.tool, running: true };
+    const label = step.label.trim()
+      ? typingLineText({ key: "", mark: step.kind, act: step.act, label: step.label, now: true })
+      : copy.stepWork;
+    return { label, mark: step.kind, running: true };
+  }
+  const last = work.steps.at(-1);
+  if (!last) return { label: copy.stepThink, mark: null, running: false };
+  const label = last.label.trim()
+    ? typingLineText({ key: "", mark: last.kind, act: last.act, label: last.label, now: false })
+    : copy.stepThink;
+  return { label, mark: last.label.trim() ? last.kind : null, running: false };
+}
+
 /** How long the person's turn has run: "12초", "3분". */
 function elapsedText(ms: number): string {
   const seconds = Math.max(1, Math.round(ms / 1000));
@@ -81,8 +103,8 @@ export function CompanionLiveStatus(props: {
   const reduced = useReduceMotionEnabled();
   const [open, setOpen] = useState(false);
   const lines = typingLines(props.work);
-  const current = lines.findLast((line) => line.now);
-  const label = current ? typingLineText(current) : copy.stepThink;
+  const status = companionLiveStatus(props.work);
+  const label = status.label;
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only tick while the elapsed time is visible
   useEffect(() => {
@@ -102,7 +124,18 @@ export function CompanionLiveStatus(props: {
           setNow(Date.now());
           setOpen((value) => !value);
         }}>
-        <LiveStatus label={label} />
+        <LiveStatus
+          icon={
+            status.mark ? (
+              <WorkMark
+                tool={status.mark}
+                size={15}
+                color={status.running ? theme["--color-primary"] : theme["--color-foreground-muted"]}
+              />
+            ) : undefined
+          }
+          label={label}
+        />
         {open && props.startedAt !== null ? (
           <Text style={{ fontSize: 13, color: theme["--color-foreground-muted"], fontVariant: ["tabular-nums"] }}>
             {elapsedText(now - props.startedAt)}

@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { integrationEdits } from '../apply.mjs';
@@ -22,3 +23,11 @@ for (const file of Object.keys(mobileLiveStatusEdits)) {
     assert.equal(source, original);
   });
 }
+test('mobile live status uses danger-foreground (never container bg --color-danger) for failed ink and icons', () => {
+  const liveStatus = readFileSync(new URL('../overlay/apps/mobile/src/components/LiveStatus.tsx', import.meta.url), 'utf8');
+  const editsSource = readFileSync(new URL('../mobile/live-status-edits.mjs', import.meta.url), 'utf8');
+  for (const text of [liveStatus, editsSource]) {
+    assert.doesNotMatch(text, /--color-danger["']/);
+    assert.match(text, /--color-danger-foreground/);
+  }
+});

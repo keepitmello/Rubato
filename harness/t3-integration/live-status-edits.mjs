@@ -10,11 +10,6 @@ export const liveStatusOverlays = [
 
 export const liveStatusEdits = {
   [`${chat}MessagesTimeline.logic.ts`]: [
-    [
-      'function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {',
-      'export function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {',
-      'replace',
-    ],
     // A streaming thought can follow a still-running tool. The tool takes precedence.
     [
       `  const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
@@ -38,12 +33,6 @@ export const liveStatusEdits = {
       `  liveThoughtLine,
   resolveViewedImageAsset,`,
       '  resolveViewedImageAsset,',
-      'replace',
-    ],
-    [
-      '  liveWorkEntryLabel,',
-      `  liveWorkEntryLabel,
-  workEntryIsActiveTurnActivity,`,
       'replace',
     ],
     [
@@ -209,7 +198,8 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 
 `,
       `  const text = threadLabel?.text ?? label;
-  const runningTool = row.entry.itemType !== "reasoning" && workEntryIsActiveTurnActivity(row.entry);
+  const isTool = row.entry.itemType !== "reasoning";
+  const toolIcon = row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon;
   return (
     <button
       type="button"
@@ -219,12 +209,24 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
       {row.active && !failed ? (
-        <RubatoLiveStatusLine label={runningTool ? text : undefined} />
+        <RubatoLiveStatusLine
+          label={isTool ? text : undefined}
+          icon={
+            isTool ? (
+              <ToolActivityIconView
+                icon={toolIcon}
+                fallbackName={workEntryIconName(row.entry)}
+                className="block size-4 shrink-0 stroke-2"
+                muted
+              />
+            ) : undefined
+          }
+        />
       ) : (
         <LiveActivityRow
           label={row.entry.itemType === "reasoning" ? gt\`Thought\` : text}
           iconName={workEntryIconName(row.entry)}
-          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+          toolIcon={toolIcon}
           failed={failed}
         />
       )}

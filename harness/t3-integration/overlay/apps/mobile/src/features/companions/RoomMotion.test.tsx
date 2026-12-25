@@ -34,35 +34,47 @@ vi.mock("react-native-reanimated", async () => {
     Easing: { out: (easing: unknown) => easing, quad: (t: number) => t * t },
   };
 });
-vi.mock("react-native-svg", () => ({ default: () => null, Circle: () => null, Path: () => null }));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  Circle: () => null,
+  Path: () => null,
+}));
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => undefined }));
 vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced, useAppActive: () => true }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
 vi.mock("@expo/ui/community/masked-view", () => ({ MaskedView: () => null }));
 
-it("shows just the running target or localized thinking, disclosing steps, elapsed time and the full log on tap", () => {
+it("shows tool mark for running or finished steps and three dots only while thinking, disclosing details on tap", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const root = createRoot(host);
+  const doneStep = { kind: "file", act: "read", label: "old.ts", at: 1, running: false };
   const steps = [
-    { kind: "file", act: "read", label: "old.ts", at: 1, running: false },
+    doneStep,
     { kind: "file", act: "write", label: "$&.ts", at: 2, running: true },
   ];
-  const render = (work: string | null) => act(() => {
-    root.render(<CompanionLiveStatus work={roomLiveWork({ work, steps })} startedAt={Date.now() - 5000}>log</CompanionLiveStatus>);
+  const render = (work: string | null, list: ReadonlyArray<Record<string, unknown>> = steps) => act(() => {
+    root.render(<CompanionLiveStatus work={roomLiveWork({ work, steps: list })} startedAt={Date.now() - 5000}>log</CompanionLiveStatus>);
   });
   try {
-    render(null);
+    render(null, []);
     expect(host.textContent).toBe("생각하는 중…");
     expect(host.querySelectorAll("i")).toHaveLength(3);
+    expect(host.querySelector("svg")).toBeNull();
     expect(motion.start).not.toHaveBeenCalled();
     motion.reduced = false;
-    render(null);
+    render(null, []);
     expect(motion.start).toHaveBeenCalledTimes(2);
     expect(copyFor("en").stepThink).toBe("Thinking…");
-    render("file");
+    render(null, [doneStep]);
+    expect(host.textContent).toBe("old.ts 읽음");
+    expect(host.querySelectorAll("i")).toHaveLength(0);
+    expect(host.querySelector("svg")).not.toBeNull();
+    render("file", steps);
     expect(host.textContent).toBe("$&.ts 고치는 중");
+    expect(host.querySelectorAll("i")).toHaveLength(0);
+    expect(host.querySelector("svg")).not.toBeNull();
     expect(motion.start).toHaveBeenCalledTimes(2);
     const button = host.querySelector("button")!;
     act(() => button.click());

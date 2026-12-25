@@ -15,6 +15,16 @@
   flex: none;
   gap: 3px;
 }
+[data-rubato-live-status] > [data-live-icon] {
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+[data-rubato-live-status] > [data-live-icon][data-accent] {
+  color: var(--primary);
+}
 [data-rubato-live-status] i {
   width: 4px;
   height: 4px;

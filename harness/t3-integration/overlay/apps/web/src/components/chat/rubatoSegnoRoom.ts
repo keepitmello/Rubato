@@ -297,12 +297,36 @@ const STEP_VERBS: Record<SegnoStepAct, readonly [now: string, done: string]> = {
   other: ["Working on", "Finished"],
 };
 
-/** A completed step is never the current activity, even if it was the last one reported. */
+/** The collapsed status line: running tool first, else the latest finished tool of this turn, else pure thinking. */
+export interface SegnoLiveStatus {
+  readonly label: string | undefined;
+  readonly mark: SegnoLiveWork | null;
+  readonly running: boolean;
+}
+
+export function segnoLiveStatus(live: SegnoLive, translate: (text: string) => string): SegnoLiveStatus {
+  if (live.work !== null) {
+    const step = live.steps.findLast((candidate) => candidate.running);
+    if (!step) return { label: translate("Working…"), mark: live.work, running: true };
+    const text = step.label.trim();
+    return {
+      label: text ? translate(`${STEP_VERBS[step.act][0]} <0/>`).replace("<0/>", () => text) : translate("Working…"),
+      mark: step.kind,
+      running: true,
+    };
+  }
+  const last = live.steps.at(-1);
+  if (!last) return { label: undefined, mark: null, running: false };
+  const text = last.label.trim();
+  return {
+    label: text ? translate(`${STEP_VERBS[last.act][1]} <0/>`).replace("<0/>", () => text) : undefined,
+    mark: last.kind,
+    running: false,
+  };
+}
+
 export function segnoLiveLabel(live: SegnoLive, translate: (text: string) => string): string | undefined {
-  if (!live.work) return undefined;
-  const step = live.steps.findLast((candidate) => candidate.running);
-  if (!step?.label.trim()) return translate("Working…");
-  return translate(`${STEP_VERBS[step.act][0]} <0/>`).replace("<0/>", () => step.label.trim());
+  return segnoLiveStatus(live, translate).label;
 }
 
 /**

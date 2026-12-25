@@ -17,6 +17,7 @@ import {
   segnoIsWriting,
   segnoLive,
   segnoLiveLabel,
+  segnoLiveStatus,
   sameSegnoLive,
   segnoSpans,
   segnoTurnMarks,
@@ -111,15 +112,36 @@ describe("Segno's chat room", () => {
     expect(segnoIsWriting([], true)).toBe(false);
   });
 
-  it("shows the latest running target, never the last completed target", () => {
+  it("shows the running tool with its mark, holds the latest finished tool, and thinks before any tool", () => {
     const ko = (text: string) => (dictionary.exact as Record<string, string>)[text] ?? text;
     const file = { kind: "file", act: "read", label: "정산_12월.csv", running: true, at: 1 };
     const search = { kind: "search", act: "search", label: "threads.com", running: true, at: 2 };
-    expect(segnoLiveLabel(segnoLive({ work: null, steps: [file] }), ko)).toBeUndefined();
-    expect(segnoLiveLabel(segnoLive({ work: "file", steps: [file, { ...search, running: false }] }), ko)).toBe("정산_12월.csv 읽는 중");
-    expect(segnoLiveLabel(segnoLive({ work: "search", steps: [file, search] }), ko)).toBe("threads.com 찾는 중");
+    expect(segnoLiveStatus(segnoLive({ work: null, steps: [] }), ko)).toEqual({
+      label: undefined,
+      mark: null,
+      running: false,
+    });
+    expect(segnoLiveStatus(segnoLive({ work: null, steps: [{ ...file, running: false }] }), ko)).toEqual({
+      label: "정산_12월.csv 읽음",
+      mark: "file",
+      running: false,
+    });
+    expect(segnoLiveStatus(segnoLive({ work: "file", steps: [file, { ...search, running: false }] }), ko)).toEqual({
+      label: "정산_12월.csv 읽는 중",
+      mark: "file",
+      running: true,
+    });
+    expect(segnoLiveStatus(segnoLive({ work: "search", steps: [file, search] }), ko)).toEqual({
+      label: "threads.com 찾는 중",
+      mark: "search",
+      running: true,
+    });
     expect(segnoLiveLabel(segnoLive({ work: "search", steps: [search] }), (text) => text)).toBe("Searching threads.com");
-    expect(segnoLiveLabel(segnoLive({ work: "file" }), ko)).toBe("작업 중…");
+    expect(segnoLiveStatus(segnoLive({ work: "file" }), ko)).toEqual({
+      label: "작업 중…",
+      mark: "file",
+      running: true,
+    });
   });
 
   it("opens the typing bubble to the turn's latest steps, a thinking line last while no tool runs", () => {

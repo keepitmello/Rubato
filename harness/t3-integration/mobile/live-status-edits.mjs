@@ -12,10 +12,56 @@ export const mobileLiveStatusEdits = {
     ['  readonly groupStandIn?: { readonly groupId: string; readonly label: string };\n',
       '  readonly liveThinking?: boolean;\n'],
     ['      readonly thought?: string;\n', '      readonly liveThinking?: boolean;\n'],
+    [`  const latestActiveActivity = activities.findLast(
+    (activity) =>
+      isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+  );\n`,
+      `  const latestActiveActivity =
+    activities.findLast(
+      (activity) =>
+        isWorking &&
+        activity.workEntry.itemType !== "reasoning" &&
+        activity.lifecycleStatus === "inProgress" &&
+        activity.runId === activeRunId,
+    ) ??
+    activities.findLast(
+      (activity) =>
+        isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId,
+    );\n`, 'replace'],
     ['  const singleActivity = activities.length === 1 ? latestActivity : null;\n',
-      '  const liveThinking = shimmer && (!active || latestActivity.workEntry.itemType === "reasoning");\n'],
+      '  const liveThinking = shimmer && latestActivity.workEntry.itemType === "reasoning";\n'],
     ['      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],\n',
       '      activities: [{ ...singleActivity, ...(liveThinking ? { liveThinking } : {}), live: shimmer, groupStandIn: { groupId, label: summary } }],\n', 'replace'],
+    [`  const primarySourceActivity = activities.find(
+    (activity) => activity.workEntry.toolSource !== undefined,
+  );`,
+      `  const primarySourceActivity = live
+    ? latestActivity.workEntry.toolSource !== undefined
+      ? latestActivity
+      : undefined
+    : activities.find((activity) => activity.workEntry.toolSource !== undefined);`, 'replace'],
+    [`  const groupToolSurface =
+    primarySourceActivity?.workEntry.toolSurface ??
+    latestActivity.workEntry.toolSurface ??
+    activities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
+      .toolSurface;
+  const groupToolIcon =
+    primarySourceIcon ??
+    latestActivity.workEntry.toolIcon ??
+    activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
+      .toolIcon;`,
+      `  const groupToolSurface = live
+    ? latestActivity.workEntry.toolSurface
+    : (primarySourceActivity?.workEntry.toolSurface ??
+      latestActivity.workEntry.toolSurface ??
+      activities.findLast((activity) => activity.workEntry.toolSurface !== undefined)?.workEntry
+        .toolSurface);
+  const groupToolIcon = live
+    ? (latestActivity.workEntry.toolIcon ?? latestActivity.workEntry.toolSource?.icon)
+    : (primarySourceIcon ??
+      latestActivity.workEntry.toolIcon ??
+      activities.findLast((activity) => activity.workEntry.toolIcon !== undefined)?.workEntry
+        .toolIcon);`, 'replace'],
     ['    ...(thought ? { thought } : {}),\n', '    ...(liveThinking ? { liveThinking } : {}),\n'],
     // Zen's preview is prose, unlike a waiting-on-subagents label.
     ['      /** Shown instead of "Thinking" while the provider has not started a turn. */\n',
@@ -33,7 +79,7 @@ export const mobileLiveStatusEdits = {
     ['    deriveThreadFeedPresentation(\n', '    liveStatusFeed(deriveThreadFeedPresentation(\n', 'replace'],
     ['      messages,\n      locale,\n    ),\n    props.feed,\n',
       '      messages,\n      locale,\n    ), copyFor(locale).stepThink, Boolean(props.worktreeSetup)),\n    props.feed,\n', 'replace'],
-    ['        thought={entry.thought}\n', '        live={entry.live}\n', 'replace'],
+    ['        thought={entry.thought}\n', '        live={entry.live}\n        liveThinking={entry.liveThinking}\n', 'replace'],
     ['        return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;\n      case "thinking":\n        return WORK_GROUP_TOGGLE_HEIGHT;\n',
       '        return WORK_GROUP_TOGGLE_HEIGHT;\n      case "thinking":\n        return entry.zenPreview ? undefined : WORK_GROUP_TOGGLE_HEIGHT;\n', 'replace'],
     ['        providerStartingDriver={entry.providerStartingDriver}\n', '        zenPreview={entry.zenPreview}\n', 'replace'],
@@ -42,7 +88,7 @@ export const mobileLiveStatusEdits = {
     ['import { ProviderIcon } from "../../components/ProviderIcon";\n',
       'import { LiveStatus } from "../../components/LiveStatus";\nimport { useUniwindTheme } from "../../lib/useUniwindTheme";\n', 'replace'],
     ['  const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);\n',
-      '  const danger = useUniwindTheme()["--color-danger"];\n'],
+      '  const danger = useUniwindTheme()["--color-danger-foreground"];\n'],
     ['          {failed && toolIcon !== undefined ? (\n', '          {failed ? (\n', 'replace'],
     ['                tintColorClassName="accent-danger-foreground/40"\n', '                tintColor={danger}\n', 'replace'],
     [`          <ShimmeringWorkContent
@@ -54,10 +100,31 @@ export const mobileLiveStatusEdits = {
             themeAppearance={props.themeAppearance}
             toolIcon={toolIcon}
           />`,
-      '          <LiveStatus label={row.liveThinking ? row.groupStandIn?.label ?? displayText : displayText} failed={failed} />', 'replace'],
-    ['  readonly thought?: string | undefined;\n', '  readonly live: boolean;\n', 'replace'],
+      `          <LiveStatus
+            icon={
+              row.liveThinking ? undefined : (
+                <WorkLogIconSlot>
+                  {toolIcon ? (
+                    <ToolActivityIconView
+                      environmentId={props.environmentId}
+                      icon={toolIcon}
+                      fallback={icon}
+                      fallbackColor={props.iconSubtleColor}
+                      themeAppearance={props.themeAppearance}
+                    />
+                  ) : (
+                    <WorkLogIcon icon={icon} color={props.iconSubtleColor} />
+                  )}
+                </WorkLogIconSlot>
+              )
+            }
+            gap={row.liveThinking ? 9 : 6}
+            label={row.liveThinking ? row.groupStandIn?.label ?? displayText : displayText}
+            failed={failed}
+          />`, 'replace'],
+    ['  readonly thought?: string | undefined;\n', '  readonly live: boolean;\n  readonly liveThinking?: boolean | undefined;\n', 'replace'],
     ['  const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;\n',
-      '  const danger = useUniwindTheme()["--color-danger"];\n  const accessibilityLabel = statusLabel;\n', 'replace'],
+      '  const danger = useUniwindTheme()["--color-danger-foreground"];\n  const accessibilityLabel = statusLabel;\n', 'replace'],
     [`      {props.thought ? (
         <Pressable
           accessible={false}
@@ -88,7 +155,24 @@ export const mobileLiveStatusEdits = {
                 toolIcon={toolIcon}
               />`,
       `            {props.shimmer || (props.live && !props.hasFailure) ? (
-              <LiveStatus label={statusLabel} failed={props.hasFailure} />`, 'replace'],
+              <LiveStatus
+                icon={
+                  props.liveThinking ? undefined : (
+                    <WorkLogIconSlot>
+                      <ToolActivityIconView
+                        environmentId={props.environmentId}
+                        icon={toolIcon}
+                        fallback={icon}
+                        fallbackColor={props.iconSubtleColor}
+                        themeAppearance={props.themeAppearance}
+                      />
+                    </WorkLogIconSlot>
+                  )
+                }
+                gap={props.liveThinking ? 9 : 6}
+                label={statusLabel}
+                failed={props.hasFailure}
+              />`, 'replace'],
     ['                <WorkLogLabel>{props.summary}</WorkLogLabel>\n',
       '                <WorkLogLabel>{props.hasFailure ? <Text style={{ color: danger }}>{statusLabel}</Text> : props.summary}</WorkLogLabel>\n', 'replace'],
     [`  /** The starting provider, whose logo replaces the thinking icon. */

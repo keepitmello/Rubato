@@ -43,6 +43,10 @@ it("keeps the running command, failures and settled summaries without stacking a
   expect(running).toHaveLength(1);
   expect(running[0]).toMatchObject({ type: "work-toggle", summary: "Running vp", shimmer: true });
   expect(running[0]).not.toHaveProperty("thought");
+  expect(running[0]).not.toHaveProperty("liveThinking");
+  const toolFirst = liveStatusFeed(rows([tool, thought]), "Thinking…", false);
+  expect(toolFirst[0]).toMatchObject({ type: "work-toggle", summary: "Running vp", shimmer: true });
+  expect(toolFirst[0]).not.toHaveProperty("liveThinking");
   const failed = rows([{ ...thought, status: "completed", streaming: false, completedAt: at },
     { ...tool, status: "failed", exitCode: 1, completedAt: at }]);
   expect(liveStatusFeed(failed, "Thinking…", false).some((row) => row.type === "work-toggle" && row.hasFailure)).toBe(true);
@@ -53,10 +57,15 @@ it("keeps the running command, failures and settled summaries without stacking a
   expect(liveStatusFeed(settled, "Thinking…", false)).toBe(settled);
 });
 
-it("uses the same waiting label before any work and after a lone command finishes", () => {
+it("thinks before any tool and keeps the latest finished tool while the turn is still running", () => {
   const waiting = liveStatusFeed(rows([]), "Thinking…", false);
   expect(waiting.at(-1)).toMatchObject({ type: "thinking", label: "Thinking…" });
-  const finished = liveStatusFeed(rows([{ ...tool, status: "completed", exitCode: 0, completedAt: at }]), "Thinking…", false);
+  const doneTool = { ...tool, status: "completed" as const, exitCode: 0, completedAt: at };
+  const finished = liveStatusFeed(rows([doneTool]), "Thinking…", false);
   expect(finished).toHaveLength(1);
-  expect(finished[0]).toMatchObject({ type: "activity-group", activities: [{ groupStandIn: { label: "Thinking…" } }] });
+  expect(finished[0]).toMatchObject({ type: "activity-group", activities: [{ groupStandIn: { label: "Running vp" } }] });
+  const doneInGroup = liveStatusFeed(rows([{ ...thought, status: "completed", streaming: false, completedAt: at }, doneTool]), "Thinking…", false);
+  expect(doneInGroup).toHaveLength(1);
+  expect(doneInGroup[0]).toMatchObject({ type: "work-toggle", summary: "Running vp", shimmer: true });
+  expect(doneInGroup[0]).not.toHaveProperty("liveThinking");
 });

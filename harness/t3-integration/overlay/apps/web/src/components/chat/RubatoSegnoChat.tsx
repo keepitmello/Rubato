@@ -87,7 +87,7 @@ import {
   segnoSpans,
   segnoTurnStart,
   segnoTypingLines,
-  segnoLiveLabel,
+  segnoLiveStatus,
   spanDuration,
   splitHtmlFileLines,
   type SegnoChatItem,
@@ -463,7 +463,17 @@ const WORK_MARKS: Record<SegnoLiveWork, readonly string[]> = {
 
 function WorkMark(props: { readonly mark: SegnoLiveWork | "think"; readonly size: number }) {
   return (
-    <svg width={props.size} height={props.size} viewBox="-8 -8 16 16" aria-hidden="true">
+    <svg
+      width={props.size}
+      height={props.size}
+      viewBox="-8 -8 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       {props.mark === "think"
         ? [-4.5, 0, 4.5].map((x) => <circle key={x} cx={x} cy={0} r={1.5} fill="currentColor" stroke="none" />)
         : WORK_MARKS[props.mark].map((d) => <path key={d} d={d} />)}
@@ -475,6 +485,7 @@ function Writing(props: { readonly live?: SegnoLive; readonly startedAt?: number
   const live = props.live ?? NO_SEGNO_LIVE;
   const [open, setOpen] = useState(false);
   const lines = open ? segnoTypingLines(live) : [];
+  const status = segnoLiveStatus(live, uiText);
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clock: the opened bubble's time moves each second
   useEffect(() => {
@@ -493,7 +504,11 @@ function Writing(props: { readonly live?: SegnoLive; readonly startedAt?: number
           setOpen((value) => !value);
         }}
       >
-        <RubatoLiveStatusLine label={segnoLiveLabel(live, uiText)} />
+        <RubatoLiveStatusLine
+          label={status.label}
+          icon={status.mark ? <WorkMark mark={status.mark} size={15} /> : undefined}
+          accentIcon={status.running}
+        />
         {open && startedAt !== null ? <span data-rubato-segno-elapsed="">{spanDuration(now - startedAt, props.locale)}</span> : null}
       </button>
       {open ? (
