@@ -101,6 +101,7 @@ function isContextNotesBootstrapMessage(message) {
   const end = text.indexOf(CONTEXT_NOTES_BOOTSTRAP_END);
   if (end < 0) return false;
   const rest = text.slice(end + CONTEXT_NOTES_BOOTSTRAP_END.length);
+  // Legacy combined carrier compatibility for pre-user.md transcripts.
   if (rest && !(rest.startsWith('\n<rubato_restoration_v1>\n') && rest.endsWith('\n</rubato_restoration_v1>'))) return false;
   try {
     const parsed = JSON.parse(text.slice(CONTEXT_NOTES_BOOTSTRAP_PREFIX.length, end));
@@ -124,7 +125,7 @@ function clampOrdinaryAgyEffort(requested, offeredValues) {
 }
 
 // Deterministic alwaysLoad prefixes keep prompt cache stable across session/new and session/resume.
-// All 11 context-notes tools stay directly loaded (never hidden behind tool_search).
+// All 7 context-notes tools stay directly loaded (never hidden behind tool_search).
 export const COMPANION_ALWAYS_LOAD = Object.freeze([
   'reply', 'present', 'tool_search', 'memory_search', 'memory_read', 'companion_search', 'read', 'edit', 'write', 'bash',
   'browser_agent',
@@ -135,7 +136,7 @@ export const COMPANION_ALWAYS_LOAD = Object.freeze([
 export const SESSION_ALWAYS_LOAD = Object.freeze([
   'tool_search', 'memory_search', 'memory_read', 'read', 'edit', 'write', 'apply_patch', 'bash', 'eval',
   'grep', 'find', 'ls', 'browser_agent', 'Agent', 'TaskOutput', 'team_create', 'todo',
-  'session_list', 'session_search',
+  'session_list', 'session_search', 'session_read',
   ...CONTEXT_NOTES_TOOL_NAMES,
 ]);
 
@@ -1708,16 +1709,19 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
           const liveFile = typeof sessionManager?.getSessionFile === 'function' && sessionManager.getSessionFile()
             ? `${sessionManager.getSessionFile()}.live.json`
             : null;
+          const liveTurnId = randomUUID().slice(0, 8);
           const liveToolResults = [];
           let liveTimer;
           let liveWrite = Promise.resolve();
           const flushLive = (immediate = false) => {
             if (!liveFile) return;
             const writeNow = () => {
+              const branchLeafId = typeof sessionManager?.getLeafId === 'function' ? (sessionManager.getLeafId() ?? null) : null;
               const snapshot = {
                 updatedAt: Date.now(),
+                branchLeafId,
                 entries: [
-                  { type: 'message', timestamp: output.timestamp, message: { role: 'assistant', timestamp: output.timestamp, content: output.content } },
+                  { id: `live-${liveTurnId}-a`, type: 'message', timestamp: output.timestamp, message: { role: 'assistant', timestamp: output.timestamp, content: output.content } },
                   ...liveToolResults,
                 ],
               };
@@ -1786,7 +1790,7 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 const toolResult = { role: 'toolResult', toolCallId, toolName, content: result.content,
                   details: result.details, isError, timestamp: Date.now() };
                 addInFlight(result?.content);
-                liveToolResults.push({ type: 'message', timestamp: toolResult.timestamp, message: toolResult });
+                liveToolResults.push({ id: `live-${liveTurnId}-t${liveToolResults.length}`, type: 'message', timestamp: toolResult.timestamp, message: toolResult });
                 flushLive(true);
                 await options.onToolResult?.(toolResult);
                 await options.onProviderToolExecutionEnd?.({ type: 'tool_execution_end', toolCallId, toolName, result, isError });

@@ -116,7 +116,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
       { name: "rubato-gpt-apply-patch", factory: patchExtension },
       { name: "rubato-todo", factory: createTodoExtension() },
       { name: "rubato-goal", factory: createGoalExtension({ agentDir, env }) },
-      ...createSessionLinkFactories({ sessionLink, companion: false, env }),
+      ...createSessionLinkFactories({ sessionLink, companion: false, env, externalBridge: true }),
       ...createAdapterHookFactories().filter((item) => item.name !== "rubato-measurement"),
       { name: "rubato-bash-timeout", factory: createBashTimeoutExtension() },
       { name: "rubato-gui-command-guard", factory: createGuiCommandGuardExtension() },
@@ -155,7 +155,7 @@ export function createRubatoExtensionFactories({ cwd, agentDir, settingsManager,
     // The compaction overlay reads the session's resolved mode from `env`. A hosted worker's
     // env is its own copy, so writing it reaches only this worker; the server's shared
     // process.env is never written.
-    { name: "context-notes", factory: createContextNotesExtension({ agentDir, settingsManager: settings, env, propagateEnv: !hosted || env !== process.env }) },
+    { name: "context-notes", factory: createContextNotesExtension({ agentDir, settingsManager: settings, env, propagateEnv: !hosted || env !== process.env, registerSelfSessionTools: !sessionLink }) },
     ...createCompactionExtensionFactories({ settingsManager: settings, env }),
     // `env` names this session's role: the engine runs the companion's conversation under its own.
     ...createPromptRulesExtensionFactories({ settingsManager: settings, env }),

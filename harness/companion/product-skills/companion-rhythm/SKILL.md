@@ -25,7 +25,7 @@ On my desk sit both open responsibilities and things I am digging into simply be
 | Past memories | `companion_search` | People, events, past decisions across daily logs, diaries, and canonicals |
 | World fragment | `world_fragment` | A piece of outside news or encyclopedia context |
 | Leads & past threads | `session_list`, `session_read`, `session_search` | Where leads stand and what happened in earlier conversations |
-| Previous window | `history_list_windows`, `history_list_items` | What happened in this conversation's prior window |
+| Previous window | `session_read` / `session_search` (`sessionId: "current"`), plus `notes_read_file` (`now.md`, `user.md`) when notes mode is on | Earlier turns in this conversation, plus working state and prior user exchanges |
 | Inbox | `inbox_list` | Incoming items from outside |
 | Check back later | `wake_wish` | Set a future wake with a reason (up to six hours out) |
 | Leads | `session_create`, `session_send` | Another conversation with repo, file, shell, and web hands that sees work through |

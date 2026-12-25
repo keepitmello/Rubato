@@ -24,6 +24,7 @@ const contextNoteSources = Object.freeze([
   "protocol.mjs",
   "request-budget.mjs",
   "reminder.mjs",
+  "self-history.mjs",
   "store.mjs",
   "tools.mjs",
 ]);

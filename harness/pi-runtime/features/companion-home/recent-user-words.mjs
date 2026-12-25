@@ -81,7 +81,7 @@ export function installRecentUserWords(pi) {
       if (message.role !== "user") return false;
       const text = typeof message.content === "string" ? message.content : message.content?.[0]?.text;
       return text?.startsWith("<rubato_context_window_v1>\n") &&
-        text.includes("\n</rubato_context_window_v1>\n<rubato_restoration_v1>\n");
+        text.includes("\n</rubato_context_window_v1>");
     })) return;
     let after = messages.findLastIndex(isNativeCompaction);
     if (boundary.type === "compaction") {

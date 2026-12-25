@@ -79,12 +79,10 @@ RUBATO_CONTEXT_MODE=history-notes RUBATO_CONTEXT_WINDOW_TOKENS=24000 \
 
 | 도구 | 역할 |
 |---|---|
-| `history_list_windows` | 현재 가지의 창 목록과 항목 수를 보여줘요. 빈 중간 창도 포함해요. |
-| `history_list_items` | 창 안의 항목을 짧은 미리보기로 나열해요. |
-| `history_search_contents` | 대소문자를 구분하는 문자열 검색을 해요. |
-| `history_read_item` | 원문을 문자 범위로 읽어요. 지원하는 이미지 한 개를 다시 넣는 선택지도 있어요. |
-| `notes_list_files_by_prefix` | 가상 노트 목록을 접두사로 찾아요. |
-| `notes_read_file` | 노트를 줄 또는 문자 범위로 읽어요. |
+| `session_search` | 현재 세션(`sessionId: "current"`)과 과거 창을 포함해 대화를 의미·키워드로 검색해요. |
+| `session_read` | 현재 세션(`sessionId: "current"`)의 이전 창·원문·이미지를 뒤로 넘기며(`beforeEntryId`) 읽고, 긴 항목은 `entryId` + `offsetChars`로 이어 읽어요. |
+| `notes_list_files_by_prefix` | 가상 노트 목록을 접두사로 찾아요. 창 전환 뒤에는 자동 생성된 읽기 전용 `user.md`도 함께 보여요. |
+| `notes_read_file` | 노트를 줄 또는 문자 범위로 읽어요. `now.md`와 읽기 전용 `user.md` 모두 읽을 수 있어요. |
 | `notes_search_contents` | 노트에서 문자열을 찾아요. |
 | `notes_append_to_file` | 기존 노트 끝에 덧붙여 새 판본으로 저장해요. |
 | `notes_write_file` | 노트의 새 판본을 저장해요. |
@@ -94,8 +92,9 @@ RUBATO_CONTEXT_MODE=history-notes RUBATO_CONTEXT_WINDOW_TOKENS=24000 \
 도구는 모델에 직접 노출해요. 자동 생성한 요약 인수를 `new_context`에 넣지 않아요. `/new-context`는 사용자가 요청하는 전환 명령, `/context-status`는 상태 확인 명령이에요. 수동 전환에도 최신 노트가 필요해요.
 
 노트 경로는 실제 파일 경로가 아니에요. `work/current.md`와 `/root/notes/work/current.md`는 같은 현재 세션 노트를 가리켜요. 상위 경로 이동, 다른 세션 이름을 사용한 조회는 허용하지 않아요. 파일명은 최대 512 UTF-8 바이트, 노트 한 개는 최대 1,000,000바이트예요.
+창 전환 시 자동 생성되는 `user.md`는 읽기 전용 가상 노트라서 `notes_write_file`과 `notes_append_to_file`로 수정할 수 없어요.
 
-목록·검색 결과가 잘리면 반환된 이어보기 위치를 사용해요. 노트 목록은 `after_path`, 창 목록은 `after_window_id`, 원문 항목 목록은 `after_item_id`를 사용해요. 노트 검색은 `next_after_path`로 다음 파일을 찾고, 파일 안에 더 많은 결과가 있으면 `next_start_line`부터 노트를 읽어요. 긴 한 줄은 `offset_chars`로 이어 읽어요. 문자 범위는 유니코드 문자 기준이에요.
+목록·검색 결과가 잘리면 반환된 이어보기 위치를 사용해요. 노트 목록은 `after_path`, 대화 이력 뒤로 넘기기는 `session_read`의 `beforeEntryId`, 긴 항목 이어 읽기는 `session_read`의 `entryId` + `offsetChars`를 사용해요. 노트 검색은 `next_after_path`로 다음 파일을 찾고, 파일 안에 더 많은 결과가 있으면 `next_start_line`부터 노트를 읽어요. 긴 한 줄은 `offset_chars`로 이어 읽어요. 문자 범위는 유니코드 문자 기준이에요.
 
 ## 전환 순서
 

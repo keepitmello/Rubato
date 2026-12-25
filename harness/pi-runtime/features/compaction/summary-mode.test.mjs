@@ -190,7 +190,7 @@ async function openSession(t, { name, model, includeOverlay = true, includeNotes
     cwd, agentDir, settingsManager, resourceLoader,
     sessionManager: sessionManager ?? (persist ? sdk.SessionManager.create(cwd, sessionDir) : sdk.SessionManager.inMemory(cwd)),
     model: modelFor(model),
-    tools: includeNotes ? ["notes_write_file", "new_context"] : ["read"],
+    tools: includeNotes ? ["notes_read_file", "notes_write_file", "new_context"] : ["read"],
   });
   t.after(() => created.session.dispose());
   await created.session.bindExtensions({
@@ -311,9 +311,11 @@ for (const { api, returnMinutes, roll, companion = false } of [
     const request = calls.at(-1);
     const wire = JSON.stringify(request);
     assert.equal(wire.match(/returning user message/g)?.length, 1);
-    assert.equal(wire.match(/old user request/g)?.length, 1);
-    assert.equal(wire.match(/old assistant reply/g)?.length, 1);
-    assert.equal(wire.includes("<rubato_restoration_v1>"), roll);
+    assert.equal(wire.includes("<rubato_restoration_v1>"), false);
+    if (!roll) {
+      assert.equal(wire.match(/old user request/g)?.length, 1);
+      assert.equal(wire.match(/old assistant reply/g)?.length, 1);
+    }
     assert.equal(notices.some(({ message }) => /캐시.*새 문맥 창/.test(message)), roll);
     if (roll) {
       const boundary = branch().findLast((entry) => entry.type === "compaction");
@@ -321,13 +323,28 @@ for (const { api, returnMinutes, roll, companion = false } of [
       assert.equal(boundary.details.reason, "cache-expired");
       assert.equal(request.length, 2);
       const packet = request[0].content[0].text;
-      assert.ok(packet.startsWith(`${boundary.summary}\n<rubato_restoration_v1>`));
-      assert.match(packet, /State before the cache expires/);
-      assert.match(packet, /Preceding context for the incoming turn/);
+      assert.equal(packet, boundary.summary);
+      const hint = JSON.parse(packet.slice("<rubato_context_window_v1>\n".length, -"\n</rubato_context_window_v1>".length)).hint;
+      assert.match(hint, /"now\.md"/);
+      assert.match(hint, /"user\.md"/);
+      assert.match(hint, /notes_read_file/);
+      assert.match(hint, /session_search/);
+      assert.match(hint, /session_read/);
       assert.doesNotMatch(packet, /returning user message|save-note/);
+      assert.doesNotMatch(packet, /old user request|State before the cache expires/);
       assert.equal(request[1].role, "user");
       assert.equal(request[1].content[0].text, "returning user message");
       assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.message?.role === "user"));
+      session.setActiveToolsByName(["notes_read_file"]);
+      const readTool = session.agent.state.tools.find((entry) => entry.name === "notes_read_file");
+      assert.ok(readTool, "notes_read_file is active on the rolled-over session");
+      const userMd = JSON.parse((await readTool.execute("u1", { path: "user.md" }, new AbortController().signal)).content[0].text);
+      assert.match(userMd.text, /old user request/);
+      assert.match(userMd.text, /Preceding context for the incoming turn/);
+      assert.match(userMd.text, /old assistant reply/);
+      assert.doesNotMatch(userMd.text, /returning user message|save-note/);
+      const nowMd = JSON.parse((await readTool.execute("n1", { path: "now.md" }, new AbortController().signal)).content[0].text);
+      assert.match(nowMd.text, /State before the cache expires/);
     }
   });
 }

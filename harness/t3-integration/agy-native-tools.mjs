@@ -402,7 +402,7 @@ export async function createAgyLeadControlServer(session, { getPendingWork } = {
 // This bridge session lives in memory, with no transcript, so tools that read or write a
 // session's saved notes and history window can only refuse or return nothing. agy keeps
 // its own conversation record.
-export const isSessionRecordTool = name => /^(history_|notes_)/.test(name) ||
+export const isSessionRecordTool = name => /^notes_/.test(name) ||
   name === 'new_context' || name === 'get_context_remaining';
 
 /**

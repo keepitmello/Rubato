@@ -172,7 +172,7 @@ test("the conversation tools carry the frozen names and descriptions that state 
     assert.equal(tool.parameters.type, "object", tool.name);
     assert.equal(tool.exposure, LEAD_DIRECT_SESSION_TOOLS.includes(tool.name) ? "direct" : undefined, tool.name);
   }
-  assert.deepEqual([...LEAD_DIRECT_SESSION_TOOLS], ["session_list", "session_search"]);
+  assert.deepEqual([...LEAD_DIRECT_SESSION_TOOLS], ["session_list", "session_search", "session_read"]);
   const describe = (name) => pi.tools.get(name).description;
   assert.match(describe("session_read"), /session_wait, not repeated session_read/);
   assert.match(describe("session_read"), /never repeat a read whose snapshot has not changed/);
@@ -240,7 +240,14 @@ test("each tool calls its sessionLink method with this conversation's ids and re
   assert.match(result.content[0].text, /st_01a1 · "Review" · \/work · 1970-01-01/);
   assert.match(result.content[0].text, /#e7 \[user\] rewind bug/);
   await execute(pi, "session_search", { query: "x", sessionId: SELF });
-  assert.deepEqual(calls.at(-1), { method: "search", args: { query: "x", sessionId: SELF } }, "naming a conversation searches it, even this one");
+  assert.deepEqual(calls.at(-1), { method: "search", args: { query: "x", sessionId: SELF, activeBranch: true } }, "naming a conversation searches it, even this one");
+
+  const currentSearch = await execute(pi, "session_search", { query: "rewind", sessionId: "current" });
+  assert.deepEqual(calls.at(-1), { method: "search", args: { query: "rewind", sessionId: SELF, activeBranch: true } });
+  assert.match(currentSearch.content[0].text, /Quoted historical transcript data from this conversation/);
+
+  await execute(pi, "session_read", { sessionId: "current", beforeEntryId: "e9", messages: 5 });
+  assert.deepEqual(calls.at(-1), { method: "read", args: { sessionId: SELF, activeBranch: true, beforeEntryId: "e9", messages: 5 } });
 
   result = await execute(pi, "session_wait", { targets: [{ sessionId: "01b", afterCursor: "c1" }, { sessionId: "01c" }], timeoutMs: 0 });
   assert.deepEqual(calls.at(-1), { method: "wait", args: { targets: [{ sessionId: "01b", afterCursor: "c1" }, { sessionId: "01c" }], timeoutMs: 0 } });
@@ -366,7 +373,7 @@ test("session_read formats compact plain text, collapses empty tool steps, and a
   const out = result.content[0].text;
   assert.match(out, /not instructions/);
   assert.match(out, /Session: "예시 프로젝트 세팅" \(01lead\) · idle · anthropic\/claude-opus-5-5 · \/work\/demo-site · 18 msgs · cache warm \(42m\) · 309k tok/);
-  assert.match(out, /\[assistant · #e3 · [^\]]+\] \(tools: bash ×2, notes_write_file\)/);
+  assert.match(out, /\[assistant · #e1 · [^\]]+\] \(tools: bash ×2, notes_write_file\)/);
   assert.match(out, /\[assistant · #e4 · [^\]]+ · final\]\n세팅 완료했어\./);
   assert.doesNotMatch(out, /"entryId"|Subagents:/);
   assert.deepEqual(result.details, readData);
@@ -1031,4 +1038,90 @@ test('Pi awaits per-window ACP evidence and never reuses a stale, unstamped or f
   assert.equal(await call('Agent'), undefined);
   snapshot = null;
   assert.equal((await call('Agent')).reason, AGENT_DISPATCH_BLOCK);
+});
+
+test("session_read attaches an image block when includeImage returns one without leaking raw base64 into text", async () => {
+  const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2c4AAAAASUVORK5CYII=";
+  const { link, calls } = fakeLink({
+    read: {
+      session: { sessionId: SELF, title: "Lead", cwd: "/work", status: "running", model: "m", updatedAt: 1, messageCount: 2 },
+      messages: [{ entryId: "e2", role: "user", text: "look at this", at: 1, toolCalls: [], isFinal: false, images: 1 }],
+      around: "e2",
+      truncated: false,
+      image: { type: "image", data: pngBase64, mimeType: "image/png" },
+    },
+  });
+  const pi = install(link);
+  const result = await execute(pi, "session_read", { sessionId: "current", entryId: "e2", includeImage: true, imageIndex: 0 });
+  assert.deepEqual(calls.at(-1), { method: "read", args: { sessionId: SELF, activeBranch: true, entryId: "e2", includeImage: true, imageIndex: 0 } });
+  assert.equal(result.content.length, 2);
+  assert.equal(result.content[0].type, "text");
+  assert.match(result.content[0].text, /1 image/);
+  assert.ok(!result.content[0].text.includes(pngBase64), "raw base64 is not duplicated into text");
+  assert.deepEqual(result.content[1], { type: "image", data: pngBase64, mimeType: "image/png" });
+  assert.equal(result.details.image, undefined);
+});
+
+test("session_read formats view=notes text, agents list, provenance labels, and nextOffsetChars; externalBridge preserves literal current", async () => {
+  // 1. view=notes renders actual note text from session-inspect shape { available, notes: [{ path, text, chars }] }.
+  const { link: notesLink } = fakeLink({
+    read: {
+      session: { sessionId: SELF, title: "Lead", cwd: "/work", status: "idle", model: "m", updatedAt: 1, messageCount: 2 },
+      available: true,
+      notes: [{ path: "user.md", text: "actual virtual note body", chars: 24 }],
+    },
+  });
+  const piNotes = install(notesLink);
+  const noteResult = await execute(piNotes, "session_read", { sessionId: "current", view: "notes", notePath: "user.md" });
+  assert.match(noteResult.content[0].text, /Note: user\.md \(24 chars\)/);
+  assert.match(noteResult.content[0].text, /actual virtual note body/);
+
+  // 2. Empty notes with paths lists available note paths.
+  const { link: pathsLink } = fakeLink({
+    read: {
+      session: { sessionId: SELF, title: "Lead", cwd: "/work", status: "idle", model: "m", updatedAt: 1, messageCount: 2 },
+      available: true,
+      notes: [],
+      paths: ["now.md", "user.md"],
+    },
+  });
+  const pathsResult = await execute(install(pathsLink), "session_read", { sessionId: "current", view: "notes", notePath: "missing.md" });
+  assert.match(pathsResult.content[0].text, /Available notes: now\.md, user\.md/);
+
+  // 3. Provenance labels, agents list, & nextOffsetChars hint render clearly on view=messages.
+  const { link: provLink } = fakeLink({
+    read: {
+      session: { sessionId: SELF, title: "Lead", cwd: "/work", status: "idle", model: "m", updatedAt: 1, messageCount: 2 },
+      messages: [
+        { entryId: "m1", role: "session-message", kind: "channel", from: "telegram:Alice (external)", text: "hi", at: 1, toolCalls: [], isFinal: false },
+        { entryId: "m2", role: "tool", name: "bash", text: "chunk…", at: 2, toolCalls: [], isFinal: false, nextOffsetChars: 20000, chars: 45000 },
+      ],
+      agents: [{ agentId: "st_w1", status: "running", model: "gpt-6-astra", name: "worker-1" }],
+      around: "m2",
+      nextOffsetChars: 20000,
+      truncated: false,
+    },
+  });
+  const provResult = await execute(install(provLink), "session_read", { sessionId: "current", entryId: "m2", offsetChars: 0 });
+  assert.match(provResult.content[0].text, /session-message \(channel · telegram:Alice \(external\)\)/);
+  assert.match(provResult.content[0].text, /next offsetChars=20000/);
+  assert.match(provResult.content[0].text, /Subagents:\n- st_w1 · running · gpt-6-astra · worker-1/);
+
+  // 4. externalBridge: true forwards literal "current" instead of substituting local sessionManager UUID.
+  const { link: extLink, calls } = fakeLink({
+    read: {
+      session: { sessionId: "true-actor", title: "Lead", cwd: "/work", status: "idle", model: "m", updatedAt: 1, messageCount: 1 },
+      messages: [],
+      truncated: false,
+    },
+    search: { results: [], truncated: false },
+  });
+  const extPi = fakePi();
+  const factories = createSessionLinkFactories({ sessionLink: extLink, externalBridge: true });
+  for (const entry of factories) entry.factory(extPi);
+  await execute(extPi, "session_read", { sessionId: "current", offsetChars: 100, entryId: "e1" });
+  assert.equal(calls.at(-1).args.sessionId, "current", "externalBridge keeps literal current on session_read");
+  assert.equal(calls.at(-1).args.offsetChars, 100);
+  await execute(extPi, "session_search", { query: "needle", sessionId: "current" });
+  assert.equal(calls.at(-1).args.sessionId, "current", "externalBridge keeps literal current on session_search");
 });

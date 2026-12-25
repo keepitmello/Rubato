@@ -663,7 +663,7 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
       return listed ?? [];
     },
 
-    async read(id, { count, chars, tools = false, entryId } = {}) {
+    async read(id, { count, chars, tools = false, entryId, beforeEntryId, offsetChars = 0 } = {}) {
       return await withDb((db) => {
         const row = findThreadRow(db, id);
         if (!row) return null;
@@ -692,16 +692,56 @@ export function createAppThreadStore({ dbPath, env = process.env, home } = {}) {
             relTarget = targetIdx - start;
           }
           const pairs = turnSlice
-            .map((entry, index) => ({ index, summary: formatSummaryEntry(entry, chars, { tools }) }))
+            .map((entry, index) => {
+              const isTarget = entry.entryId === entryId;
+              if (isTarget) {
+                const raw = entry.text ?? '';
+                const codepoints = Array.from(raw);
+                const sliced = codepoints.slice(offsetChars, offsetChars + chars).join('');
+                const hasMore = offsetChars + chars < codepoints.length;
+                const base = formatSummaryEntry(entry, chars, { tools: tools || entry.role === 'tool' }) ?? {
+                  entryId: entry.entryId, role: entry.role, text: '', at: entry.at, toolCalls: [], isFinal: Boolean(entry.isFinal),
+                };
+                return {
+                  index,
+                  summary: {
+                    ...base,
+                    text: hasMore ? `${sliced}…` : sliced,
+                    ...(offsetChars > 0 || hasMore ? { offsetChars, totalChars: codepoints.length } : {}),
+                    ...(hasMore ? { nextOffsetChars: offsetChars + chars } : {}),
+                  },
+                };
+              }
+              return { index, summary: formatSummaryEntry(entry, chars, { tools }) };
+            })
             .filter((pair) => pair.summary);
           const pairTarget = Math.max(0, pairs.findLastIndex((pair) => pair.index <= relTarget));
+          const targetSummary = pairs[pairTarget]?.summary;
           const windowed = windowTurn(pairs.map((pair) => pair.summary), pairTarget, count);
           return {
             summary,
             model: summary.model,
             messages: windowed.messages,
             around: entryId,
+            ...(targetSummary?.nextOffsetChars !== undefined ? { nextOffsetChars: targetSummary.nextOffsetChars } : {}),
             truncated: windowed.truncated,
+          };
+        }
+
+        if (beforeEntryId !== undefined) {
+          const cursorIdx = timeline.findIndex((item) => item.entryId === beforeEntryId && !item.syntheticTerminal);
+          if (cursorIdx < 0) {
+            const err = new Error(`No entry ${beforeEntryId} in ${summary.sessionId}; pass an entryId that session_read or session_search returned for it`);
+            err.code = 'invalid';
+            throw err;
+          }
+          const formatted = timeline.slice(0, cursorIdx).map((entry) => formatSummaryEntry(entry, chars, { tools })).filter(Boolean);
+          return {
+            summary,
+            model: summary.model,
+            messages: formatted.slice(-count),
+            before: beforeEntryId,
+            truncated: formatted.length > count,
           };
         }
 

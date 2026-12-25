@@ -22,7 +22,9 @@ import { LEAD_ACK, TEXT_CHARS, WAKES } from '../../pi-runtime/features/session-l
 import { EFFORT_LEVELS } from '../../pi-runtime/features/session-link/tools.mjs';
 import { findRewindTarget } from '../../pi-runtime/features/conversation-rewind/rewind.mjs';
 import { cacheSnapshot } from '../../pi-runtime/features/statusline/statusline.mjs';
-import { createInspector, isAgentId, readEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
+import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
+import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
+import { createInspector, isAgentId, projectEntriesForSearch, readEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
 
 /** Answered by the session-link extension inside the target runtime. */
 export const DELIVER_REQUEST = 'rubato.session-link.deliver';
@@ -77,6 +79,62 @@ const isAssistant = (entry) => entry?.type === 'message' && entry.message?.role 
 /** A turn has ended at an assistant message that does not hand over to tools. */
 const isFinal = (entry) => isAssistant(entry) && !entry._live && entry.message.stopReason !== 'toolUse';
 const isSessionMessage = (entry) => entry?.type === 'custom_message' && entry.customType === SESSION_MESSAGE;
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_IMAGE_BASE64_CHARS = 4_000_000;
+
+function cleanUserText(message) {
+  if (typeof message?.rubatoAppText === 'string') return message.rubatoAppText;
+  return stripTerminalT3Context(textOf(message?.content));
+}
+
+function imageCountOf(content) {
+  return Array.isArray(content) ? content.filter((part) => part?.type === 'image').length : 0;
+}
+
+function sessionMessageMeta(details) {
+  const kind = typeof details?.kind === 'string' && details.kind ? details.kind : undefined;
+  const from = details?.from;
+  let sender;
+  if (kind === 'channel' && from?.channel) {
+    const who = from.isUser === true ? 'user' : from.isUser === false ? 'external' : 'unknown';
+    sender = `${from.channel}${from.name ? `:${from.name}` : ''} (${who})`;
+  } else if (kind === 'wake') {
+    sender = typeof details?.what === 'string' && details.what ? details.what : 'wake';
+  } else if (from?.title || from?.sessionId) {
+    sender = String(from.title || from.sessionId);
+  }
+  return { ...(kind ? { kind } : {}), ...(sender ? { from: sender } : {}) };
+}
+
+function slicePagedText(raw, maxChars, offsetChars = 0, includePageMeta = false) {
+  if (!includePageMeta && offsetChars === 0) return { text: clip(raw, maxChars) };
+  const chars = Array.from(raw);
+  const totalChars = chars.length;
+  const offset = Math.max(0, offsetChars);
+  const sliced = chars.slice(offset, offset + maxChars).join('');
+  const hasMore = offset + maxChars < totalChars;
+  if (offset > 0 || hasMore) {
+    return {
+      text: hasMore ? `${sliced}…` : sliced,
+      offsetChars: offset,
+      totalChars,
+      ...(hasMore ? { nextOffsetChars: offset + maxChars } : {}),
+    };
+  }
+  return { text: sliced };
+}
+
+function extractEntryImage(entry, entryId, imageIndex = 0) {
+  const parts = entry?.message?.content ?? entry?.content ?? [];
+  const images = Array.isArray(parts) ? parts.filter((part) => part?.type === 'image') : [];
+  const selected = images[imageIndex];
+  if (!selected) throw fail('invalid', `No image at index ${imageIndex} on entry ${entryId}`);
+  if (typeof selected.data !== 'string' || !selected.data || selected.data.length > MAX_IMAGE_BASE64_CHARS ||
+      !ALLOWED_IMAGE_MIMES.has(selected.mimeType)) {
+    throw fail('invalid', `Image at index ${imageIndex} on entry ${entryId} cannot be re-injected (unsupported type or exceeds ${MAX_IMAGE_BASE64_CHARS} base64 characters)`);
+  }
+  return { type: 'image', data: selected.data, mimeType: selected.mimeType };
+}
 
 /** Newest `bytes` of a JSONL file, whole lines only. Read-only: never a SessionManager. */
 async function readTail(file, bytes) {
@@ -128,21 +186,48 @@ async function readBranch(file, enough) {
 }
 
 /** One entry as a reader sees it. `tools` adds each call's input and the tool results. */
-function summarize(entry, maxChars, { tools = false } = {}) {
+function summarize(entry, maxChars, { tools = false, offsetChars = 0, forceInclude = false } = {}) {
   const at = timeOf(entry);
+  const page = (raw) => slicePagedText(raw, maxChars, offsetChars, forceInclude);
   if (isSessionMessage(entry)) {
-    const text = typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content);
-    return { entryId: entry.id, role: 'session-message', text: clip(text, maxChars), at, toolCalls: [], isFinal: false };
+    const kind = entry.details?.kind;
+    if (!tools && !forceInclude && (kind === 'wake' || kind === 'notice')) return;
+    const raw = typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content);
+    const images = imageCountOf(entry.content);
+    return {
+      entryId: entry.id, role: 'session-message', ...sessionMessageMeta(entry.details),
+      ...page(raw), at, toolCalls: [], isFinal: false,
+      ...(images > 0 ? { images } : {}),
+    };
+  }
+  if (entry?.type === 'custom_message') {
+    if (!tools && !forceInclude) return;
+    const raw = typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content);
+    const images = imageCountOf(entry.content);
+    return {
+      entryId: entry.id, role: 'custom', name: entry.customType ?? null,
+      ...page(raw), at, toolCalls: [], isFinal: false,
+      ...(images > 0 ? { images } : {}),
+    };
   }
   if (entry.type !== 'message') return;
   const { role, content } = entry.message ?? {};
-  if (role === 'user') return { entryId: entry.id, role, text: clip(textOf(content), maxChars), at, toolCalls: [], isFinal: false };
-  if (tools && role === 'toolResult') {
-    return { entryId: entry.id, role: 'tool', name: entry.message.toolName ?? null, text: clip(textOf(content), maxChars), at,
-      toolCalls: [], isFinal: false, ...(entry.message.isError ? { isError: true } : {}) };
+  if (role === 'user') {
+    if (!tools && !forceInclude && entry.message?.rubatoOrigin === 'restart') return;
+    const images = imageCountOf(content);
+    return {
+      entryId: entry.id, role, ...page(cleanUserText(entry.message)), at, toolCalls: [], isFinal: false,
+      ...(images > 0 ? { images } : {}),
+    };
   }
-  if (tools && role === 'bashExecution') {
-    return { entryId: entry.id, role: 'tool', name: 'bash', text: clip(`${entry.message.command ?? ''}\n${entry.message.output ?? ''}`, maxChars), at,
+  if ((tools || forceInclude) && role === 'toolResult') {
+    const images = imageCountOf(content);
+    return { entryId: entry.id, role: 'tool', name: entry.message.toolName ?? null, ...page(textOf(content)), at,
+      toolCalls: [], isFinal: false, ...(entry.message.isError ? { isError: true } : {}),
+      ...(images > 0 ? { images } : {}) };
+  }
+  if ((tools || forceInclude) && role === 'bashExecution') {
+    return { entryId: entry.id, role: 'tool', name: 'bash', ...page(`${entry.message.command ?? ''}\n${entry.message.output ?? ''}`), at,
       toolCalls: [], isFinal: false };
   }
   if (role !== 'assistant') return;
@@ -150,8 +235,8 @@ function summarize(entry, maxChars, { tools = false } = {}) {
   const toolCalls = tools ? calls.map((part) => ({ name: part.name, input: clip(JSON.stringify(part.arguments ?? {}), maxChars) }))
     : calls.map((part) => part.name);
   const text = textOf(content);
-  if (!text && !toolCalls.length) return;
-  return { entryId: entry.id, role, text: clip(text, maxChars), at, toolCalls, isFinal: isFinal(entry) };
+  if (!text && !toolCalls.length && !forceInclude) return;
+  return { entryId: entry.id, role, ...page(text), at, toolCalls, isFinal: isFinal(entry) };
 }
 
 /** What a waiter compares: the newest completed answer, and whether the user is needed. */
@@ -256,8 +341,11 @@ function collapseEmptyToolSteps(summaries) {
     const prev = out.at(-1);
     const prevEmptyToolStep = prev && prev.role === 'assistant' && !prev.text && prev.toolCalls?.length > 0 && !prev.isFinal;
     if (emptyToolStep && prevEmptyToolStep) {
+      // Preserve the earliest represented entryId so beforeEntryId steps cleanly before the whole run.
       out[out.length - 1] = {
         ...item,
+        entryId: prev.entryId,
+        at: prev.at,
         toolCalls: [...prev.toolCalls, ...item.toolCalls],
       };
     } else {
@@ -275,11 +363,23 @@ async function readLiveEntries(file, nowMs = Date.now()) {
   if (!Array.isArray(parsed?.entries) || !parsed.entries.length) return null;
   const updatedAt = Number(parsed.updatedAt);
   if (Number.isFinite(updatedAt) && nowMs - updatedAt >= LIVE_MAX_AGE_MS) return null;
-  return { entries: parsed.entries, updatedAt: Number.isFinite(updatedAt) ? updatedAt : null };
+  return {
+    entries: parsed.entries,
+    updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
+    ...(Object.hasOwn(parsed, 'branchLeafId') ? { branchLeafId: parsed.branchLeafId ?? null } : {}),
+  };
 }
 
-function mergeLiveEntries(branch, live) {
+function mergeLiveEntries(branch, live, { requireBranchMatch = false } = {}) {
   if (!live?.entries?.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  const currentLeafId = branch.at(-1)?.id ?? null;
+  if (live.branchLeafId !== undefined) {
+    if (live.branchLeafId !== currentLeafId) {
+      return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+    }
+  } else if (requireBranchMatch) {
+    return { entries: branch, liveCount: 0, liveUpdatedAt: null };
+  }
   const committedAssistantTs = new Set();
   const committedToolIds = new Set();
   for (const entry of branch) {
@@ -300,13 +400,19 @@ function mergeLiveEntries(branch, live) {
   if (liveAssistant && Number.isFinite(liveAssistant.message?.timestamp) && committedAssistantTs.has(liveAssistant.message.timestamp)) {
     return { entries: branch, liveCount: 0, liveUpdatedAt: null };
   }
+  let parentId = currentLeafId;
   const appended = live.entries.filter((entry) => {
     if (entry?.type !== 'message') return false;
     if (entry.message?.role === 'toolResult' && typeof entry.message.toolCallId === 'string') {
       return !committedToolIds.has(entry.message.toolCallId);
     }
     return true;
-  }).map((entry) => ({ ...entry, _live: true }));
+  }).map((entry, idx) => {
+    const id = typeof entry.id === 'string' && entry.id ? entry.id : `live-${live.updatedAt ?? 0}-${idx}`;
+    const next = { ...entry, id, parentId, _live: true };
+    parentId = id;
+    return next;
+  });
   if (!appended.length) return { entries: branch, liveCount: 0, liveUpdatedAt: null };
   return { entries: [...branch, ...appended], liveCount: appended.length, liveUpdatedAt: live.updatedAt };
 }
@@ -332,17 +438,60 @@ async function recentMessages(file, id, { count, chars, tools, includeLive = fal
 }
 
 /** The turn holding `entryId`, from the newest transcript file that has it. */
-async function turnMessages(files, id, entryId, { count, chars, tools }) {
+function turnMessagesFromEntries(entries, entryId, { count, chars, tools, offsetChars = 0, includeImage = false, imageIndex = 0 }) {
+  const turn = turnAround(entries, entryId);
+  if (!turn) return null;
+  const targetEntry = turn.entries[turn.targetIndex];
+  const image = includeImage ? extractEntryImage(targetEntry, entryId, imageIndex) : undefined;
+  const pairs = turn.entries.map((entry, index) => {
+    const isTarget = entry.id === entryId;
+    return { index, summary: summarize(entry, chars, { tools, offsetChars: isTarget ? offsetChars : 0, forceInclude: isTarget }) };
+  }).filter((pair) => pair.summary);
+  const target = Math.max(0, pairs.findLastIndex((pair) => pair.index <= turn.targetIndex));
+  const targetSummary = pairs[target]?.summary;
+  const { messages, truncated } = windowTurn(pairs.map((pair) => pair.summary), target, count);
+  return {
+    model: modelOf(entries),
+    messages,
+    truncated,
+    around: entryId,
+    ...(targetSummary?.nextOffsetChars !== undefined ? { nextOffsetChars: targetSummary.nextOffsetChars } : {}),
+    ...(image ? { image } : {}),
+  };
+}
+
+function beforeMessagesFromBranch(branch, id, beforeEntryId, { count, chars, tools }) {
+  const cursorIdx = branch.findIndex((entry) => entry.id === beforeEntryId);
+  if (cursorIdx < 0) {
+    throw fail('invalid', `No entry ${beforeEntryId} in ${id}; pass an entryId that session_read or session_search returned for it`);
+  }
+  const list = branch.slice(0, cursorIdx).map((entry) => summarize(entry, chars, { tools })).filter(Boolean);
+  const summaries = tools ? list : collapseEmptyToolSteps(list);
+  return {
+    model: modelOf(branch),
+    messages: summaries.slice(-count),
+    truncated: summaries.length > count,
+    before: beforeEntryId,
+  };
+}
+
+async function turnMessages(files, id, entryId, { count, chars, tools, offsetChars = 0, includeImage = false, imageIndex = 0 }) {
   for (const file of [...files].reverse()) {
     const entries = await readEntries(file);
-    const turn = turnAround(entries, entryId);
-    if (!turn) continue;
-    const pairs = turn.entries.map((entry, index) => ({ index, summary: summarize(entry, chars, { tools }) })).filter((pair) => pair.summary);
-    const target = Math.max(0, pairs.findLastIndex((pair) => pair.index <= turn.targetIndex));
-    const { messages, truncated } = windowTurn(pairs.map((pair) => pair.summary), target, count);
-    return { model: modelOf(entries), messages, truncated, around: entryId };
+    const found = turnMessagesFromEntries(entries, entryId, { count, chars, tools, offsetChars, includeImage, imageIndex });
+    if (found) return found;
   }
   throw fail('invalid', `No entry ${entryId} in ${id}; pass an entryId that session_read or session_search returned for it`);
+}
+
+async function beforeMessagesAcrossFiles(files, id, beforeEntryId, { count, chars, tools }) {
+  for (const file of [...files].reverse()) {
+    const branch = branchOf(await readEntries(file)).branch;
+    if (branch.some((entry) => entry.id === beforeEntryId)) {
+      return beforeMessagesFromBranch(branch, id, beforeEntryId, { count, chars, tools });
+    }
+  }
+  throw fail('invalid', `No entry ${beforeEntryId} in ${id}; pass an entryId that session_read or session_search returned for it`);
 }
 
 const encodeCursor = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -494,6 +643,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const app = await need().appThreads?.describe(id);
       if (app) return { sessionId: app.sessionId, title: app.title, cwd: app.cwd, status: app.status,
         updatedAt: app.updatedAt ?? null, messageCount: app.messageCount ?? 0, live: app.live, appThread: true };
+      const worker = need().host.getSessionWorker(id);
+      if (worker) {
+        const title = worker.runtime?.session?.sessionManager?.getSessionName?.() ?? '';
+        return { sessionId: id, title, cwd: worker.metadata?.cwd ?? '', status: 'idle',
+          updatedAt: now(), messageCount: 0, live: true };
+      }
       return null;
     }
     files.set(id, metadata.file);
@@ -501,6 +656,35 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     return { sessionId: id, title: metadata.title ?? '', cwd: metadata.cwd ?? '', status: live ? 'idle' : 'stored',
       updatedAt: metadata.modifiedAt ?? null, messageCount: metadata.messageCount ?? 0, live,
       ...(metadata.companion === true ? { companion: true, companionId: metadata.companionId ?? DEFAULT_COMPANION_ID } : {}) };
+  }
+  function readLiveBranch(id) {
+    const worker = need().host.getSessionWorker(id);
+    if (!worker || worker.runtime === undefined) return null;
+    const sm = worker?.runtime?.session?.sessionManager;
+    if (!sm) {
+      throw fail('unreadable', `Live conversation ${id} exposes no readable sessionManager`);
+    }
+    try {
+      if (typeof sm.getEntries === 'function' && typeof sm.getLeafId === 'function') {
+        const branch = readAuthoritativeBranch(sm);
+        return { branch, leafId: sm.getLeafId() ?? null };
+      }
+      if (typeof sm.getBranch === 'function') {
+        const branch = sm.getBranch();
+        if (!Array.isArray(branch)) throw new Error('getBranch() did not return an array');
+        return { branch, leafId: sm.getLeafId?.() ?? branch.at(-1)?.id ?? null };
+      }
+    } catch (error) {
+      // Fail closed when a live session's active branch cannot be read; never silently fall
+      // back to the disk JSONL where rewound-away entries may sit at the tail.
+      throw fail('unreadable', `Could not read the active branch of live conversation ${id}: ${error?.message ?? error}`);
+    }
+    throw fail('unreadable', `Live conversation ${id} exposes no readable session branch interface`);
+  }
+  function isWorkerRunning(id, describedStatus) {
+    if (describedStatus === 'running') return true;
+    const worker = need().host.getSessionWorker(id);
+    return Boolean(worker?.runtime?.session?.isStreaming);
   }
   async function resolveCompanionTarget(ref) {
     const env = need().env;
@@ -556,7 +740,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     const facts = await transcriptFacts(id).catch(() => ({ recent: [], contextTokens: null }));
     const worker = need().host.getSessionWorker(id);
     let timer;
-    const live = worker ? await Promise.race([
+    const live = typeof worker?.request === 'function' ? await Promise.race([
       worker.request({ type: 'get_cache_warming' }).catch(() => undefined),
       new Promise((done) => { timer = setTimeout(done, WARMING_ASK_MS); }),
     ]).finally(() => clearTimeout(timer)) : undefined;
@@ -948,16 +1132,39 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * notes, or the shared board of its team runs. The messages overview also lists the subagents
      * and team runs a conversation started, when it has any.
      */
-    async read({ sessionId, messages, maxCharsPerMessage, entryId, includeTools, view, notePath } = {}) {
+    async read({ sessionId, messages, maxCharsPerMessage, entryId, beforeEntryId, offsetChars, includeTools, includeImage, imageIndex, view, notePath, callerSessionId, activeBranch } = {}) {
       requireId(sessionId, 'sessionId');
+      if (sessionId === 'current') {
+        if (typeof callerSessionId !== 'string' || !callerSessionId) {
+          throw fail('invalid', 'sessionId "current" requires an active conversation');
+        }
+        sessionId = callerSessionId;
+        activeBranch = true;
+      }
       const shown = view ?? 'messages';
       if (!VIEWS.has(shown)) throw fail('invalid', 'view must be messages, notes or board');
       if (includeTools !== undefined && typeof includeTools !== 'boolean') throw fail('invalid', 'includeTools must be a boolean');
+      if (includeImage !== undefined && typeof includeImage !== 'boolean') throw fail('invalid', 'includeImage must be a boolean');
+      if (imageIndex !== undefined && (!Number.isSafeInteger(imageIndex) || imageIndex < 0 || imageIndex > 1000)) {
+        throw fail('invalid', 'imageIndex must be an integer between 0 and 1000');
+      }
+      if (offsetChars !== undefined && (!Number.isSafeInteger(offsetChars) || offsetChars < 0)) {
+        throw fail('invalid', 'offsetChars must be a non-negative integer');
+      }
       if (entryId !== undefined && (typeof entryId !== 'string' || !entryId)) throw fail('invalid', 'entryId must be an entry id from session_read or session_search');
+      if (beforeEntryId !== undefined && (typeof beforeEntryId !== 'string' || !beforeEntryId)) throw fail('invalid', 'beforeEntryId must be an entry id from session_read or session_search');
+      if (entryId !== undefined && beforeEntryId !== undefined) throw fail('invalid', 'Pass either entryId or beforeEntryId, not both');
+      if (beforeEntryId !== undefined && shown !== 'messages') throw fail('invalid', 'beforeEntryId is only supported with view "messages"');
+      if (offsetChars !== undefined && offsetChars > 0 && entryId === undefined) throw fail('invalid', 'offsetChars requires entryId');
+      if (includeImage === true && entryId === undefined) throw fail('invalid', 'includeImage requires entryId');
+      if (includeImage === true && shown !== 'messages') throw fail('invalid', 'includeImage is only supported with view "messages"');
       if (notePath !== undefined && (typeof notePath !== 'string' || !notePath)) throw fail('invalid', 'notePath must be a note path');
       const count = clamp(messages, entryId === undefined ? LIMITS.readDefault : LIMITS.readMax, 1, LIMITS.readMax, 'messages');
       const chars = clamp(maxCharsPerMessage, LIMITS.charsDefault, 1, LIMITS.charsMax, 'maxCharsPerMessage');
+      const offset = offsetChars ?? 0;
       const tools = includeTools === true;
+      const wantImage = includeImage === true;
+      const imgIndex = imageIndex ?? 0;
       const { inspector } = need();
 
       if (isAgentId(sessionId)) {
@@ -966,11 +1173,28 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         const head = { agent: found.info };
         if (shown === 'notes') return { ...head, ...(found.sessionUuid ? await inspector.notes(found.sessionUuid, { chars, notePath }) : { available: false, notes: [] }) };
         if (shown === 'board') return { ...head, teams: await inspector.boards({ agentId: sessionId }) };
-        if (!found.files.length) return { ...head, messages: [], truncated: false };
-        const read = entryId === undefined
-          ? await recentMessages(found.files.at(-1), sessionId, { count, chars, tools })
-          : await turnMessages(found.files, sessionId, entryId, { count, chars, tools });
-        return { ...head, messages: read.messages, ...(read.around ? { around: read.around } : {}), truncated: read.truncated };
+        if (!found.files.length) {
+          if (entryId !== undefined) throw fail('invalid', `No entry ${entryId} in ${sessionId}; pass an entryId that session_read or session_search returned for it`);
+          if (beforeEntryId !== undefined) throw fail('invalid', `No entry ${beforeEntryId} in ${sessionId}; pass an entryId that session_read or session_search returned for it`);
+          return { ...head, messages: [], truncated: false };
+        }
+        let read;
+        if (entryId !== undefined) {
+          read = await turnMessages(found.files, sessionId, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+        } else if (beforeEntryId !== undefined) {
+          read = await beforeMessagesAcrossFiles(found.files, sessionId, beforeEntryId, { count, chars, tools });
+        } else {
+          read = await recentMessages(found.files.at(-1), sessionId, { count, chars, tools });
+        }
+        return {
+          ...head,
+          messages: read.messages,
+          ...(read.around ? { around: read.around } : {}),
+          ...(read.before ? { before: read.before } : {}),
+          ...(read.nextOffsetChars !== undefined ? { nextOffsetChars: read.nextOffsetChars } : {}),
+          ...(read.image ? { image: read.image } : {}),
+          truncated: read.truncated,
+        };
       }
 
       const described = await describe(sessionId);
@@ -981,15 +1205,53 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       let read;
       let cacheInfo;
       if (described.appThread) {
-        read = await need().appThreads.read(resolvedId, { count, chars, tools, entryId });
+        if (wantImage) throw fail('invalid', 'includeImage is only supported for Rubato session transcripts');
+        read = await need().appThreads.read(resolvedId, { count, chars, tools, entryId, beforeEntryId, offsetChars: offset });
         if (!read) throw fail('unknown_session', `No conversation with id ${sessionId}`);
         cacheInfo = { cache: { state: 'unknown' }, contextTokens: null };
       } else {
-        const file = await locate(resolvedId);
-        read = entryId === undefined
-          ? await recentMessages(file, resolvedId, { count, chars, tools, includeLive: described.status === 'running', nowMs: now() })
-          : await turnMessages([file], resolvedId, entryId, { count, chars, tools });
-        cacheInfo = await cacheFacts(resolvedId);
+        const liveBranch = readLiveBranch(resolvedId);
+        const file = await locate(resolvedId).catch((error) => {
+          if (liveBranch) return null;
+          throw error;
+        });
+        const activeOnly = activeBranch === true;
+        const loadActiveEntries = async () => {
+          const base = liveBranch ? liveBranch.branch : branchOf(await readEntries(file)).branch;
+          if (file && isWorkerRunning(resolvedId, described.status)) {
+            const live = await readLiveEntries(file, now());
+            return mergeLiveEntries(base, live, { requireBranchMatch: activeOnly });
+          }
+          return { entries: base, liveCount: 0, liveUpdatedAt: null };
+        };
+        if (entryId !== undefined) {
+          if (activeOnly) {
+            const merged = await loadActiveEntries();
+            read = turnMessagesFromEntries(merged.entries, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+            if (!read) throw fail('invalid', `No entry ${entryId} on the active branch of ${resolvedId}; pass an entryId from the current branch`);
+          } else {
+            const mergedLive = liveBranch ? await loadActiveEntries() : null;
+            const fromLive = mergedLive ? turnMessagesFromEntries(mergedLive.entries, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex }) : null;
+            read = fromLive ?? await turnMessages([file], resolvedId, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+          }
+        } else if (beforeEntryId !== undefined) {
+          const merged = await loadActiveEntries();
+          read = beforeMessagesFromBranch(merged.entries, resolvedId, beforeEntryId, { count, chars, tools });
+        } else if (liveBranch) {
+          const merged = await loadActiveEntries();
+          const list = merged.entries.map((entry) => summarize(entry, chars, { tools })).filter(Boolean);
+          const summaries = tools ? list : collapseEmptyToolSteps(list);
+          read = {
+            model: modelOf(liveBranch.branch),
+            messages: summaries.slice(-count),
+            truncated: summaries.length > count,
+            liveCount: merged.liveCount,
+            liveUpdatedAt: merged.liveUpdatedAt,
+          };
+        } else {
+          read = await recentMessages(file, resolvedId, { count, chars, tools, includeLive: described.status === 'running', nowMs: now() });
+        }
+        cacheInfo = file ? await cacheFacts(resolvedId) : { cache: { state: 'unknown' }, contextTokens: null };
       }
       const result = {
         session: {
@@ -1000,9 +1262,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           ...cacheInfo },
         messages: read.messages,
         ...(read.around ? { around: read.around } : {}),
+        ...(read.before ? { before: read.before } : {}),
+        ...(read.nextOffsetChars !== undefined ? { nextOffsetChars: read.nextOffsetChars } : {}),
+        ...(read.image ? { image: read.image } : {}),
         truncated: read.truncated,
       };
-      if (entryId === undefined) {
+      if (entryId === undefined && beforeEntryId === undefined) {
         // Only what exists: a conversation that started no subagent or team reads exactly as before.
         const { agents, agentsTruncated, teams } = await inspector.related(resolvedId, described.cwd);
         if (agents.length) result.agents = agents;
@@ -1016,21 +1281,62 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
      * Rank titles and entries across stores; tool calls and output count only
      * with `includeTools`. `exclude` drops one conversation (the caller's own) from a broad search.
      */
-    async search({ query, cwd, sessionId, includeTools, limit, exclude } = {}) {
+    async search({ query, cwd, sessionId, includeTools, limit, exclude, callerSessionId, activeBranch } = {}) {
       const { inspector } = need();
       if (typeof query !== 'string' || !query.trim()) throw fail('invalid', 'query must be a non-empty string');
       if (query.length > LIMITS.queryChars) throw fail('too_long', `query is ${query.length} characters; the limit is ${LIMITS.queryChars}`);
       if (cwd !== undefined && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw fail('invalid', 'cwd must be an absolute path');
       if (includeTools !== undefined && typeof includeTools !== 'boolean') throw fail('invalid', 'includeTools must be a boolean');
       if (exclude !== undefined) requireId(exclude, 'exclude');
+      if (sessionId === 'current') {
+        if (typeof callerSessionId !== 'string' || !callerSessionId) {
+          throw fail('invalid', 'sessionId "current" requires an active conversation');
+        }
+        sessionId = callerSessionId;
+        activeBranch = true;
+      }
       let targetId = sessionId;
+      let targetDesc;
       if (sessionId !== undefined) {
         requireId(sessionId, 'sessionId');
-        if (!isAgentId(sessionId)) targetId = (await describe(sessionId)).sessionId;
+        if (!isAgentId(sessionId)) {
+          targetDesc = await describe(sessionId);
+          targetId = targetDesc.sessionId;
+        }
+      }
+      let liveSession;
+      if (activeBranch === true && targetId && !isAgentId(targetId) && !targetDesc?.appThread) {
+        const liveBranch = readLiveBranch(targetId);
+        const file = await locate(targetId).catch(() => null);
+        const branch = liveBranch ? liveBranch.branch : (file ? branchOf(await readEntries(file)).branch : null);
+        if (!branch) {
+          throw fail('unreadable', `Could not read the active branch of conversation ${targetId}`);
+        }
+        let effectiveEntries = branch;
+        let liveStamp = null;
+        if (file && isWorkerRunning(targetId, targetDesc?.status)) {
+          const live = await readLiveEntries(file, now());
+          const merged = mergeLiveEntries(branch, live, { requireBranchMatch: true });
+          if (merged.liveCount > 0) {
+            effectiveEntries = merged.entries;
+            liveStamp = `${merged.liveUpdatedAt ?? ''}:${merged.liveCount}`;
+          }
+        }
+        const leafId = liveBranch ? liveBranch.leafId : (branch.at(-1)?.id ?? null);
+        const tools = includeTools === true;
+        liveSession = {
+          id: targetId,
+          key: file ?? `live:${targetId}`,
+          cwd: targetDesc?.cwd ?? '',
+          title: targetDesc?.title ?? '',
+          updatedAt: targetDesc?.updatedAt ?? now(),
+          stamp: JSON.stringify(['live', leafId, effectiveEntries.length, liveStamp, tools]),
+          entries: projectEntriesForSearch(effectiveEntries, tools),
+        };
       }
       const max = clamp(limit, INSPECT_LIMITS.searchDefault, 1, INSPECT_LIMITS.searchMax, 'limit');
       const result = await inspector.search({ query, ...(cwd === undefined ? {} : { cwd: path.resolve(cwd) }), sessionId: targetId,
-        tools: includeTools === true, limit: max, exclude });
+        tools: includeTools === true, limit: max, exclude, ...(liveSession ? { liveSession } : {}) });
       if (result.unknown) throw fail('unknown_session', `No conversation or subagent with id ${sessionId}`);
       delete result.unknown;
       return result;
@@ -1458,6 +1764,13 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     async fromExternalLead(actor, name, args) {
       if (!ORDINARY_SESSION_LINK_METHODS.includes(name)) throw fail('not_companion', 'Tool is unavailable to an ordinary conversation');
       const { from: _from, role: _role, origin: _origin, ...input } = args ?? {};
+      if ((name === 'read' || name === 'search') && input.sessionId === 'current') {
+        if (!actor?.sessionId) throw fail('invalid', 'sessionId "current" requires an active conversation');
+        input.sessionId = actor.sessionId;
+        input.activeBranch = true;
+      } else if ((name === 'read' || name === 'search') && actor?.sessionId && input.sessionId === actor.sessionId) {
+        input.activeBranch = true;
+      }
       if (name === 'search' && input.sessionId === undefined && actor?.threadId) input.exclude = actor.sessionId;
       const startsWork = ['create', 'send'].includes(name) || (name === 'fork' && input.text !== undefined);
       const result = await externalLead.run(actor, () => facade[name]({ ...input, ...(startsWork ? { from: actor.sessionId } : {}) }));

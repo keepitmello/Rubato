@@ -38,7 +38,7 @@ export const ACP_LIVE_STEER_EVENT = "rubato.acp.steer";
  * messages mid-conversation as a system message (message.mjs projectWakes), on every request of
  * the turn, the cache warmer's replays included, since they reuse the projected context.
  */
-export function installSessionLink(pi, { sessionLink, companion = false, env = process.env } = {}) {
+export function installSessionLink(pi, { sessionLink, companion = false, env = process.env, externalBridge = false } = {}) {
   // Live model-guide injection on read, dispatching+model-guide pre-read gate for Agent/team_create,
   // and the deferred agent_allocation_note tool (shared across native Pi and AGY ACP).
   installModelGuideRuntime(pi, { env, companion });
@@ -192,7 +192,7 @@ export function installSessionLink(pi, { sessionLink, companion = false, env = p
   });
 
   if (!sessionLink) return;
-  for (const tool of createSessionTools(() => sessionLink, { companion })) pi.registerTool(tool);
+  for (const tool of createSessionTools(() => sessionLink, { companion, externalBridge })) pi.registerTool(tool);
 }
 
 export default function sessionLinkExtension(pi, options) {

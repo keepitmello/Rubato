@@ -167,7 +167,7 @@ function stats(file) {
   } catch { return null; }
 }
 
-export async function refresh(db, { sessionsDir, stateDirs, appThreads, titleOf, readTranscript, readRecord, tools }) {
+export async function refresh(db, { sessionsDir, stateDirs, appThreads, titleOf, readTranscript, readRecord, tools, liveSession }) {
   const old = new Map(db.prepare('SELECT key,id,stamp,tools FROM sources').all().map(s => [s.key, s]));
   const remove = db.prepare('DELETE FROM sources WHERE key=?');
   const add = db.prepare('INSERT INTO sources(key,id,stamp,tools,info,updated) VALUES(?,?,?,?,?,?)');
@@ -215,7 +215,14 @@ export async function refresh(db, { sessionsDir, stateDirs, appThreads, titleOf,
   }
   db.exec('BEGIN IMMEDIATE');
   try {
+    let liveApplied = false;
     for (const key of sessionFiles(sessionsDir)) {
+      if (liveSession && key === liveSession.key) {
+        liveApplied = true;
+        if (!changed(key, liveSession.stamp)) continue;
+        replace(key, liveSession.stamp, { id: liveSession.id, cwd: liveSession.cwd, title: liveSession.title, updatedAt: liveSession.updatedAt }, liveSession.entries);
+        continue;
+      }
       const file = stats(key);
       if (!file) continue;
       const previous = old.get(key);
@@ -224,6 +231,11 @@ export async function refresh(db, { sessionsDir, stateDirs, appThreads, titleOf,
       if (!id) continue;
       const name = titleOf(id);
       replace(key, JSON.stringify([file.stamp, name]), { id, cwd, title: name || title, updatedAt: file.updatedAt }, entries);
+    }
+    if (liveSession && !liveApplied) {
+      if (changed(liveSession.key, liveSession.stamp)) {
+        replace(liveSession.key, liveSession.stamp, { id: liveSession.id, cwd: liveSession.cwd, title: liveSession.title, updatedAt: liveSession.updatedAt }, liveSession.entries);
+      }
     }
     for (const dir of stateDirs) {
       for (const { id, key } of agentFiles(dir)) {

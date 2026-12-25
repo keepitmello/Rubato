@@ -49,7 +49,7 @@ test('ACP companion and scheduled ACP lead expose full direct tools with deferre
   assert.equal(seen.companion.alwaysLoad.includes('webfetch'), false, 'ACP companion should keep webfetch deferred');
 
   assert.equal(seen.lead.deferredInvoker, true);
-  for (const tool of ['read', 'edit', 'write', 'apply_patch', 'bash', 'memory_search', 'browser_agent', 'session_list', 'session_search', 'Agent', 'tool_search']) {
+  for (const tool of ['read', 'edit', 'write', 'apply_patch', 'bash', 'memory_search', 'browser_agent', 'session_list', 'session_search', 'session_read', 'Agent', 'tool_search']) {
     assert.equal(seen.lead.alwaysLoad.includes(tool), true, `ACP lead missing ${tool}`);
   }
   assert.equal(seen.lead.alwaysLoad.includes('webfetch'), false, 'ACP lead should keep webfetch deferred');

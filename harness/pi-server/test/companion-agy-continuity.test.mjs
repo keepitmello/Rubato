@@ -104,7 +104,7 @@ function fixture(t, options = {}) {
 }
 
 for (const ordinary of [true, false]) {
-  test(`ACP ordinary=${ordinary}: restored evidence is a separate first block, never history or a live input`, async t => {
+  test(`ACP ordinary=${ordinary}: lean Turn-1 bootstrap names now.md and user.md without inline dump, never history or live input`, async t => {
     const f = fixture(t, { provider: { ordinary } });
     const pi = fakeSession(t);
     const c = new ContextNotesController(pi.pi, pi.ctx, { requireEngine: false,
@@ -119,11 +119,20 @@ for (const ordinary of [true, false]) {
     const [carrier] = c.prepareContext({ messages: pi.build().messages }, pi.ctx).messages;
     const [restored, continuation] = transcriptPrompt([carrier]);
     assert.match(restored.text, /^<rubato_context_window_v1>/);
-    assert.match(restored.text, /comprehension, not layout/);
-    assert.match(restored.text, /rendering checked/);
+    const hint = JSON.parse(restored.text.slice('<rubato_context_window_v1>\n'.length, -'\n</rubato_context_window_v1>'.length)).hint;
+    assert.match(hint, /"now\.md"/);
+    assert.match(hint, /"user\.md"/);
+    assert.match(hint, /notes_read_file/);
+    assert.match(hint, /session_search/);
+    assert.match(hint, /session_read/);
+    assert.doesNotMatch(restored.text, /<rubato_restoration_v1>/);
+    assert.doesNotMatch(restored.text, /comprehension, not layout|rendering checked/);
     assert.doesNotMatch(restored.text, /Cold user return|Companion wake/);
     assert.match(continuation.text, /Continue/);
     assert.throws(() => transcriptPrompt([carrier], 1), /No new companion input/);
+    // Prior user exchanges live in read-only user.md and working state in now.md.
+    assert.match(c.store.noteRead({ path: 'user.md' }).text, /comprehension, not layout/);
+    assert.equal(c.store.noteRead({ path: 'now.md' }).text, 'rendering checked');
     if (ordinary) f.sessionManager.user(trigger); else f.sessionManager.wake(trigger);
     const messages = [carrier, { role: 'assistant', content: 'noise'.repeat(40_000) }, ...f.messages()];
     assert.equal((await f.stream(messages)).stopReason, 'stop');
@@ -626,4 +635,23 @@ test('ACP sends the real first meeting in the chosen language, delivers reply, t
   f.system = prompt();
   assert.equal((await f.turn('Next')).stopReason, 'stop');
   assert.doesNotMatch(f.opened.at(-1).systemPrompt, /"companion-first-week"/);
+});
+
+test('transcriptPrompt remains backward-compatible with legacy combined context-window + restoration carriers', () => {
+  const legacyCarrier = {
+    role: 'user',
+    content: [
+      '<rubato_context_window_v1>',
+      JSON.stringify({ v: 1, windowId: '01legacy', firstWindowId: '01first', hint: 'Legacy hint' }),
+      '</rubato_context_window_v1>',
+      '<rubato_restoration_v1>',
+      '{"item_id":"old","text":"old inline dump"}',
+      '</rubato_restoration_v1>',
+    ].join('\n'),
+  };
+  const [carrierBlock, inputBlock] = transcriptPrompt([legacyCarrier, { role: 'user', content: 'Actual follow-up' }]);
+  assert.match(carrierBlock.text, /^<rubato_context_window_v1>/);
+  assert.match(carrierBlock.text, /<\/rubato_restoration_v1>$/);
+  assert.equal(inputBlock.text, 'Actual follow-up');
+  assert.doesNotMatch(inputBlock.text, /Rubato conversation history/);
 });

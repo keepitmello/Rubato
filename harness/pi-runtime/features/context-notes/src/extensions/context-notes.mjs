@@ -17,6 +17,7 @@ import {
   recordedModeFromBranch,
 } from "../context-notes/mode-policy.mjs";
 import { MODE_ENTRY } from "../context-notes/protocol.mjs";
+import { createSelfHistoryTools } from "../context-notes/self-history.mjs";
 import { removeStaleDatabases } from "../context-notes/store.mjs";
 import { createContextNotesTools, syncNotesToolActivation } from "../context-notes/tools.mjs";
 
@@ -102,6 +103,11 @@ export async function installContextNotes(pi, options = {}) {
   const Type = options.Type ?? await loadTypebox();
   const toolDefinitions = createContextNotesTools(getController, Type, notesActive);
   for (const tool of toolDefinitions) pi.registerTool(tool);
+  // Children (RPC and in-process, including team members) and unhosted sessions do not load
+  // session-link, so provide strictly self-scoped session_read / session_search here.
+  if (options.registerSelfSessionTools !== false) {
+    for (const tool of createSelfHistoryTools(getController, Type, notesActive)) pi.registerTool(tool);
+  }
   const syncTools = (enabled) => syncNotesToolActivation(pi, enabled, toolDefinitions);
   const applyResolvedMode = (ctx, { persistIfMissing = false, allowModelDefault = true } = {}) => {
     const branch = sessionBranch(ctx);

@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, lstatSync, chmodSync, rmSync } from "node:fs";
 import { readdir, lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { INSTRUCTIONS, ORIGINS, originOf, restoration } from "./continuity.mjs";
-import { CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, SOURCE, branchWindow, codepointSlice, isWindowCompaction,
-  messageText, notePath, notePrefix, validateWindow } from "./protocol.mjs";
+import { INSTRUCTIONS, ORIGINS, originOf, userHistoryNote } from "./continuity.mjs";
+import { CHECKPOINT_NOTE, FRESH_COMPANION_WINDOW_SOURCE, INIT_ENTRY, LEGACY_USER_NOTE, NOTE_ENTRY, USER_HISTORY_NOTE, branchWindow,
+  codepointSlice, isWindowCompaction, messageText, notePath, notePrefix, validateWindow } from "./protocol.mjs";
 
 export function databasePath(agentDir, sessionId) {
   if (typeof agentDir !== "string" || !agentDir || typeof sessionId !== "string" || !sessionId) {
@@ -95,6 +95,19 @@ function ownAgent(name) {
   }
 }
 
+function trimToUtf8Bytes(text, maxBytes) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const chars = Array.from(text);
+  let lo = 0;
+  let hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (Buffer.byteLength(chars.slice(0, mid).join("")) <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join("");
+}
+
 function resultPage(items, requested, maxChars = 24_000) {
   const result = [];
   let length = 300;
@@ -142,6 +155,9 @@ export class ContextNotesStore {
     // the last one is synced from there (sync).
     this.syncedWindow = undefined;
     this.syncedInit = undefined;
+    this.firstBoundaryIndex = -1;
+    this.lastBoundaryIndex = -1;
+    this.virtualUserNoteCache = null;
     this.closed = false;
     // Branch entries already compared with the archive and stored. A session entry does not
     // change once appended, so the same object needs neither another JSON copy nor another
@@ -180,6 +196,9 @@ export class ContextNotesStore {
           id TEXT PRIMARY KEY, path TEXT NOT NULL, text TEXT NOT NULL, window_id TEXT NOT NULL,
           through_user_id TEXT, ordinal INTEGER NOT NULL, operation_id TEXT
         );
+        CREATE TABLE IF NOT EXISTS active_notes (
+          path TEXT PRIMARY KEY, note_id TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS diagnostics (
           ordinal INTEGER PRIMARY KEY, created_at TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL
         );
@@ -202,20 +221,9 @@ export class ContextNotesStore {
     return row ? { firstWindowId: row.first_id, previousWindowId: row.previous_id, windowId: row.id, number: 0 } : undefined;
   }
 
-  // The first provider projection fixes the selection, including the trigger
-  // lane if already known. Never recompute a sent prefix from newer notes.
-  restorationAt(at) {
-    const id = this.branch[at].id;
-    if (this.packet?.id === id) return this.packet.text;
-    const read = this.db.prepare("SELECT text FROM restoration_packets WHERE boundary=?");
-    let text = read.get(id)?.text;
-    if (text === undefined) {
-      this.db.prepare("INSERT OR IGNORE INTO restoration_packets VALUES (?, ?)").run(id,
-        restoration(this.branch, at, this.receiver));
-      text = read.get(id).text;
-    }
-    this.packet = { id, text };
-    return text;
+  isRolloverBoundary(entry) {
+    return isWindowCompaction(entry) ||
+      (this.receiver?.companion === true && entry?.type === "compaction" && entry.details?.source === FRESH_COMPANION_WINDOW_SOURCE);
   }
 
   transaction(fn) {
@@ -260,7 +268,13 @@ export class ContextNotesStore {
     let parent = grown ? this.parent : undefined;
     const putNote = this.db.prepare("INSERT OR IGNORE INTO notes VALUES (?, ?, ?, ?, ?, ?, ?)");
     const getNote = this.db.prepare("SELECT * FROM notes WHERE id=?");
+    const clearActiveNotes = this.db.prepare("DELETE FROM active_notes");
+    const putActiveNote = this.db.prepare("INSERT INTO active_notes(path, note_id) VALUES (?, ?)");
     const archivedNow = [];
+    let firstBoundaryIndex = grown ? this.firstBoundaryIndex : -1;
+    let lastBoundaryIndex = grown ? this.lastBoundaryIndex : -1;
+    let nextVirtualCache = null;
+    let notesDirty = !grown;
     this.transaction(() => {
       if (!grown) {
         this.db.exec("DELETE FROM active_items");
@@ -273,6 +287,10 @@ export class ContextNotesStore {
           window = validateWindow(entry.details.window);
           putWindow.run(window.windowId, window.firstWindowId, window.previousWindowId, window.number);
         }
+        if (this.isRolloverBoundary(entry)) {
+          if (firstBoundaryIndex < 0) firstBoundaryIndex = ordinal;
+          lastBoundaryIndex = ordinal;
+        }
         if (entry.type === "custom" && entry.customType === NOTE_ENTRY) {
           const data = entry.data;
           const path = notePath(data.path);
@@ -284,7 +302,14 @@ export class ContextNotesStore {
               saved.through_user_id !== (data.throughUserId ?? null) || saved.operation_id !== (data.operationId ?? null)) {
             throw new Error("같은 식별자의 노트가 변경됐어요. 기존 기록은 덮어쓰지 않았어요.");
           }
-          notes.set(path, { ...data, id: entry.id, path, ordinal, createdOrdinal: notes.get(path)?.createdOrdinal ?? ordinal });
+          // Preserve any legacy user-authored "user.md" under a distinct path so local reads
+          // and inspector reads never collide with the system-generated read-only virtual note.
+          const exposedPath = path === USER_HISTORY_NOTE ? LEGACY_USER_NOTE : path;
+          notes.set(exposedPath, {
+            ...data, id: entry.id, path: exposedPath, ordinal,
+            createdOrdinal: notes.get(exposedPath)?.createdOrdinal ?? ordinal,
+          });
+          notesDirty = true;
         }
         let message;
         if (entry.type === "message") message = entry.message;
@@ -317,6 +342,42 @@ export class ContextNotesStore {
         addedIds.push(entry.id);
         archivedNow.push(entry);
       }
+      if (lastBoundaryIndex >= 0) {
+        const boundary = branch[lastBoundaryIndex];
+        const trigger = branch.slice(lastBoundaryIndex + 1).find((e) => e.type === "custom_message" ||
+          (e.type === "message" && (e.message?.role === "user" || e.message?.role === "assistant")));
+        const cacheKey = `${boundary.id}:${trigger?.id ?? ""}:${this.receiver?.companion ? "c" : "o"}:${this.receiver?.child ? "k" : "l"}:${this.maxNoteBytes}`;
+        let virtualNote;
+        if (this.virtualUserNoteCache?.key === cacheKey && this.virtualUserNoteCache.windowId === current.windowId) {
+          virtualNote = { ...this.virtualUserNoteCache.note, ordinal: lastBoundaryIndex, createdOrdinal: firstBoundaryIndex };
+        } else {
+          const text = trimToUtf8Bytes(userHistoryNote(branch, lastBoundaryIndex, this.receiver), this.maxNoteBytes);
+          const id = `virtual:${USER_HISTORY_NOTE}:${boundary.id}${trigger ? `:${trigger.id}` : ""}`;
+          virtualNote = {
+            path: USER_HISTORY_NOTE, text, windowId: current.windowId, id,
+            ordinal: lastBoundaryIndex, createdOrdinal: firstBoundaryIndex, readOnly: true, virtual: true,
+          };
+          this.db.prepare("DELETE FROM notes WHERE path=? AND id LIKE 'virtual:%'").run(USER_HISTORY_NOTE);
+          putNote.run(id, USER_HISTORY_NOTE, text, current.windowId, null, lastBoundaryIndex, null);
+          notesDirty = true;
+        }
+        notes.set(USER_HISTORY_NOTE, virtualNote);
+        nextVirtualCache = { key: cacheKey, windowId: current.windowId, note: virtualNote };
+      } else {
+        if (notes.get(USER_HISTORY_NOTE)?.virtual) notes.delete(USER_HISTORY_NOTE);
+        // Unconditionally clear obsolete virtual rows on non-grown/cold sync too so a
+        // cold reopen after rewinding to window 0 cannot leave stale user.md in SQLite.
+        if (!grown || this.virtualUserNoteCache) {
+          const removed = this.db.prepare("DELETE FROM notes WHERE path=? AND id LIKE 'virtual:%'").run(USER_HISTORY_NOTE);
+          if (removed.changes > 0) notesDirty = true;
+        }
+      }
+      if (notesDirty) {
+        clearActiveNotes.run();
+        for (const [activePath, activeNote] of notes) {
+          putActiveNote.run(activePath, activeNote.id);
+        }
+      }
     });
     for (const entry of archivedNow) this.archivedEntries.add(entry);
     for (const id of addedIds) activeIds.add(id);
@@ -326,6 +387,9 @@ export class ContextNotesStore {
     this.activeIds = activeIds;
     this.syncedWindow = window;
     this.syncedInit = init;
+    this.firstBoundaryIndex = firstBoundaryIndex;
+    this.lastBoundaryIndex = lastBoundaryIndex;
+    this.virtualUserNoteCache = nextVirtualCache;
     this.parent = parent;
     return current;
   }
@@ -400,7 +464,8 @@ export class ContextNotesStore {
     const files = []; let size = 300;
     for (const n of notes.slice(0, limit)) {
       const file = { path: n.path, bytes: Buffer.byteLength(n.text),
-        lines: n.text === "" ? 0 : n.text.split("\n").length, revision_id: n.id };
+        lines: n.text === "" ? 0 : n.text.split("\n").length, revision_id: n.id,
+        ...(n.readOnly ? { read_only: true } : {}) };
       const length = JSON.stringify(file).length;
       if (size + length > 22000) break;
       files.push(file); size += length;
@@ -446,26 +511,71 @@ export class ContextNotesStore {
     return { files: result, truncated: false, next_after_path: null };
   }
 
-  hint({ maxBytes = 4000, maxFiles = 5, previousWindowId = null } = {}) {
-    const historyLine = previousWindowId
-      ? `Previous window ${previousWindowId}. Compare the chronological evidence with ${CHECKPOINT_NOTE}. Recover gaps across windows with history_list_items (origin=instructions) / history_read_item.`
+  hint({ maxBytes = 4000, maxFiles = 5, previousWindowId = null, companionNewWindow = false, noCheckpoint = false, atOrdinal } = {}) {
+    const isRollover = Boolean(previousWindowId || companionNewWindow);
+    const noteList = (() => {
+      if (atOrdinal == null) return [...this.noteVersions.values()];
+      const snapshot = new Map();
+      for (let i = 0; i < Math.min(atOrdinal, this.branch.length); i += 1) {
+        const entry = this.branch[i];
+        if (entry.type === "custom" && entry.customType === NOTE_ENTRY) {
+          const path = notePath(entry.data.path);
+          const exposedPath = path === USER_HISTORY_NOTE ? LEGACY_USER_NOTE : path;
+          snapshot.set(exposedPath, { ...entry.data, id: entry.id, path: exposedPath, ordinal: i });
+        }
+      }
+      return [...snapshot.values()];
+    })();
+    const hasNowMd = noteList.some((n) => n.path === CHECKPOINT_NOTE);
+    const intro = previousWindowId
+      ? `Fresh context window of an ongoing conversation (previous window ${previousWindowId}).`
+      : companionNewWindow
+        ? "Fresh context window of an ongoing conversation."
+        : "";
+    const checkpointNotice = isRollover && noCheckpoint
+      ? (hasNowMd
+        ? ` No fresh checkpoint was saved in ${JSON.stringify(CHECKPOINT_NOTE)} before rollover.`
+        : ` No ${JSON.stringify(CHECKPOINT_NOTE)} working note was saved before rollover.`)
+      : (isRollover && !hasNowMd
+        ? ` No ${JSON.stringify(CHECKPOINT_NOTE)} working note exists yet.`
+        : "");
+    const readDirective = hasNowMd
+      ? (noCheckpoint
+        ? ` Before answering, read ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) and the earlier ${JSON.stringify(CHECKPOINT_NOTE)} with notes_read_file.`
+        : ` Before answering, read ${JSON.stringify(CHECKPOINT_NOTE)} (working state) and ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) with notes_read_file. Compare them so current requirements and completion criteria stay distinct from earlier goals.`)
+      : ` Before answering, read ${JSON.stringify(USER_HISTORY_NOTE)} (prior user exchanges, read-only) with notes_read_file.`;
+    const rolloverLine = isRollover
+      ? `${intro}${checkpointNotice}${readDirective} For fuller earlier assistant replies, tool outputs, or images, use session_search or session_read with sessionId "current".`
       : "";
-    const lines = ["Recent notes (read with notes_read_file; paths are virtual):"];
-    for (const note of [...this.noteVersions.values()].sort((a, b) => b.ordinal - a.ordinal).slice(0, maxFiles)) {
-      const line = `- ${JSON.stringify(note.path)} (${Buffer.byteLength(note.text)} UTF-8 bytes)`;
-      const candidate = historyLine ? [...lines, line, historyLine] : [...lines, line];
+    const sorted = noteList.sort((a, b) => b.ordinal - a.ordinal);
+    const lines = ["Virtual notes (read with notes_read_file):"];
+    let added = 0;
+    if (isRollover) {
+      // Use an invariant label so roll() never advertises the prior window's stale byte count
+      // before the new boundary's user.md is materialized.
+      const userLine = `- ${JSON.stringify(USER_HISTORY_NOTE)} (read-only, auto-generated)`;
+      const candidate = [rolloverLine, ...lines, userLine];
+      if (Buffer.byteLength(candidate.join("\n")) <= maxBytes) {
+        lines.push(userLine);
+        added += 1;
+      }
+    }
+    for (const note of sorted) {
+      if (isRollover && note.path === USER_HISTORY_NOTE) continue;
+      if (added >= maxFiles) break;
+      const line = `- ${JSON.stringify(note.path)} (${Buffer.byteLength(note.text)} UTF-8 bytes${note.readOnly ? ", read-only" : ""})`;
+      const candidate = rolloverLine ? [rolloverLine, ...lines, line] : [...lines, line];
       if (Buffer.byteLength(candidate.join("\n")) > maxBytes) break;
       lines.push(line);
+      added += 1;
+    }
+    if (isRollover) {
+      const withNotes = lines.length > 1 ? `${rolloverLine}\n${lines.join("\n")}` : rolloverLine;
+      return Buffer.byteLength(withNotes) <= maxBytes ? withNotes : trimToUtf8Bytes(rolloverLine, maxBytes);
     }
     if (lines.length === 1) {
-      const fallback = "No notes yet. Preserve working state with notes_write_file before new_context.";
-      if (historyLine && Buffer.byteLength(`${fallback}\n${historyLine}`) <= maxBytes) {
-        return `${fallback}\n${historyLine}`;
-      }
+      const fallback = `No notes yet. Preserve working state in ${CHECKPOINT_NOTE} with notes_write_file before new_context.`;
       return fallback;
-    }
-    if (historyLine && Buffer.byteLength([...lines, historyLine].join("\n")) <= maxBytes) {
-      lines.push(historyLine);
     }
     return lines.join("\n");
   }

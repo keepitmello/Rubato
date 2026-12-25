@@ -3,6 +3,7 @@ import { open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { searchIndex } from './session-search.mjs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
 
 // Read-only lookups over what other conversations left on disk: their transcripts, the
 // subagents and team members they started, their context notes and their team boards.
@@ -109,8 +110,8 @@ export async function readEntries(file) {
   return entries;
 }
 
-// The app wraps attachment metadata into the user's message; it is not what the user wrote.
-const withoutAppContext = (text) => text.replace(/<t3_context\b[\s\S]*?<\/t3_context>/g, '').replace(/\[Image: [^\]]*\]/g, '').trim();
+// The app wraps attachment metadata into the user's message; remove only a terminal envelope, never prose examples.
+const withoutAppContext = (text) => stripTerminalT3Context(text).replace(/\[Image: [^\]]*\]/g, '').trim();
 
 /**
  * What a person or the model wrote in one entry, and who: user, assistant, a tool result, or a
@@ -118,12 +119,24 @@ const withoutAppContext = (text) => text.replace(/<t3_context\b[\s\S]*?<\/t3_con
  * Tool calls and tool output only count when `tools` asks for them.
  */
 export function entryText(entry, { tools = false } = {}) {
-  if (entry?.type === 'custom_message' && entry.customType === 'rubato-session-message') {
-    return { role: 'session-message', text: typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content) };
+  if (entry?.type === 'custom_message') {
+    if (entry.customType === 'rubato-session-message') {
+      const kind = entry.details?.kind;
+      if (!tools && (kind === 'wake' || kind === 'notice')) return undefined;
+      const toolOnly = kind === 'wake' || kind === 'notice';
+      return { role: 'session-message', text: typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content), ...(toolOnly ? { toolOnly: true } : {}) };
+    }
+    if (!tools) return undefined;
+    const text = typeof entry.details?.text === 'string' ? entry.details.text : textOf(entry.content);
+    return text ? { role: 'custom', name: entry.customType ?? null, text, toolOnly: true } : undefined;
   }
   if (entry?.type !== 'message') return undefined;
   const { role, content } = entry.message ?? {};
-  if (role === 'user') return { role, text: withoutAppContext(textOf(content)) };
+  if (role === 'user') {
+    if (!tools && entry.message?.rubatoOrigin === 'restart') return undefined;
+    const raw = typeof entry.message?.rubatoAppText === 'string' ? entry.message.rubatoAppText : withoutAppContext(textOf(content));
+    return { role, text: raw, ...(entry.message?.rubatoOrigin === 'restart' ? { toolOnly: true } : {}) };
+  }
   if (role === 'assistant') {
     const calls = Array.isArray(content) ? content.filter((part) => part?.type === 'toolCall') : [];
     const said = textOf(content);
@@ -134,6 +147,20 @@ export function entryText(entry, { tools = false } = {}) {
   if (role === 'toolResult') return { role: 'tool', name: entry.message.toolName, text: textOf(content), isError: Boolean(entry.message.isError) };
   if (role === 'bashExecution') return { role: 'tool', name: 'bash', text: `${entry.message.command ?? ''}\n${entry.message.output ?? ''}` };
   return undefined;
+}
+
+/** Project an array of transcript entries into the search-index entry shape. */
+export function projectEntriesForSearch(entries, tools = false) {
+  const out = [];
+  for (const entry of entries) {
+    if (!entry?.id) continue;
+    const item = entryText(entry, { tools });
+    if (!item?.text) continue;
+    const text = item.role === 'tool' || item.toolOnly ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
+    out.push({ entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
+      calls: tools ? item.text.slice(text.length).trim() : '' });
+  }
+  return out;
 }
 
 const startsTurn = (entry) => {
@@ -199,7 +226,7 @@ function readTranscript(file, tools) {
     if (!entry?.id) return;
     const item = entryText(entry, { tools });
     if (!item?.text) return;
-    const text = item.role === 'tool' ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
+    const text = item.role === 'tool' || item.toolOnly ? '' : tools && item.toolCalls?.length ? textOf(entry.message.content) : item.text;
     entries.push({ entryId: entry.id, role: item.role, name: item.name, at: ms(timeOf(entry)), text,
       calls: tools ? item.text.slice(text.length).trim() : '' });
   }
@@ -355,9 +382,14 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
     let db;
     try {
       db = new DatabaseSync(file, { readOnly: true });
-      const rows = db.prepare(`SELECT n.path, n.text, n.window_id FROM notes n
-        JOIN (SELECT path, MAX(ordinal) AS latest FROM notes GROUP BY path) m ON m.path = n.path AND m.latest = n.ordinal
-        ORDER BY n.path`).all();
+      const hasActiveNotes = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_notes'").get());
+      const rows = hasActiveNotes
+        ? db.prepare(`SELECT a.path, n.text, n.window_id FROM active_notes a
+            JOIN notes n ON n.id = a.note_id
+            ORDER BY a.path`).all()
+        : db.prepare(`SELECT n.path, n.text, n.window_id FROM notes n
+            JOIN (SELECT path, MAX(ordinal) AS latest FROM notes GROUP BY path) m ON m.path = n.path AND m.latest = n.ordinal
+            ORDER BY n.path`).all();
       if (notePath !== undefined) {
         const row = rows.find((item) => item.path === notePath);
         return { available: true, notes: row ? [{ path: row.path, windowId: row.window_id, text: clip(row.text, chars), chars: row.text.length }] : [],

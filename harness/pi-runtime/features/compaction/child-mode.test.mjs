@@ -105,6 +105,10 @@ function withFreshMode(t, { mode, origin } = {}) {
 }
 
 async function openInProcessChild(t, { name, model }) {
+  return openInProcessChildWithEnv(t, { name, model, env: process.env });
+}
+
+async function openInProcessChildWithEnv(t, { name, model, env }) {
   const cwd = join(scratch, name + "-cwd");
   const agentDir = join(scratch, name + "-agent");
   const sessionDir = join(scratch, name + "-sessions");
@@ -117,6 +121,7 @@ async function openInProcessChild(t, { name, model }) {
     agentDir,
     settingsManager,
     propagateEnv: false,
+    env,
   });
   assert.equal(extensionFactories.some((entry) => entry.name === "context-notes"), true);
   const session = await childRuntime.createStockChildInProcessSession({
@@ -173,6 +178,8 @@ async function runRpcChild({ name, model, mode, origin }) {
     "      origin: process.env.RUBATO_CONTEXT_MODE_ORIGIN ?? null,",
     "      modelProvider: ctx?.model?.provider ?? null,",
     "      modelId: ctx?.model?.id ?? null,",
+    "      tools: pi.getAllTools().map((t) => t.name),",
+    "      activeTools: pi.getActiveTools(),",
     "    }));",
     "  });",
     "};",
@@ -314,4 +321,49 @@ test("RPC child re-resolves inherited ORIGIN=session through the default notes f
   assert.equal(explicit.resolved.mode, "summary");
   assert.equal(explicit.resolved.inherited?.origin ?? null, null, "RPC child must start with user-explicit summary (no ORIGIN marker)");
   // Product setContextMode stamps ORIGIN=session after adopt; the mode must stay summary.
+});
+
+test("in-process child, team member, and RPC child expose self-only session_read/session_search without cross-session tools", async (t) => {
+  withFreshMode(t, { mode: "history-notes", origin: "session" });
+  for (const roleCase of [
+    { name: "self-hist-worker", env: { ...process.env } },
+    { name: "self-hist-member", env: { ...process.env, SENPI_TASK_MEMBER: "1" } },
+  ]) {
+    const { session } = await openInProcessChildWithEnv(t, { name: roleCase.name, model: ASTRA, env: roleCase.env });
+    const active = session.getActiveToolNames();
+    assert.ok(active.includes("session_read"), `${roleCase.name}: session_read active`);
+    assert.ok(active.includes("session_search"), `${roleCase.name}: session_search active`);
+    for (const forbidden of ["session_list", "session_send", "session_wait", "session_create", "session_fork"]) {
+      assert.ok(!active.includes(forbidden), `${roleCase.name}: ${forbidden} absent`);
+    }
+    const tools = new Map(session.agent.state.tools.map((tool) => [tool.name, tool]));
+    const u1 = session.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "child-brief-first" }], timestamp: Date.now() });
+    const u2 = session.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "child-brief-second" }], timestamp: Date.now() });
+    const found = await tools.get("session_search").execute("s1", { query: "child-brief-first", sessionId: "current" });
+    assert.match(found.content[0].text, new RegExp(u1));
+    const pageBefore = await tools.get("session_read").execute("r1", { sessionId: "current", beforeEntryId: u2 });
+    assert.deepEqual(pageBefore.details.messages.map((m) => m.entryId), [u1]);
+    await assert.rejects(
+      () => tools.get("session_read").execute("r2", { sessionId: "other-conversation" }),
+      /only read its own history/,
+    );
+    await assert.rejects(
+      () => tools.get("session_search").execute("s2", { query: "child-brief", sessionId: "other-conversation" }),
+      /only search its own history/,
+    );
+  }
+
+  const rpc = await runRpcChild({
+    name: "self-history",
+    model: ASTRA,
+    mode: "history-notes",
+    origin: "session",
+  });
+  assert.ok(rpc.resolved.tools.includes("session_read"), "RPC child registers self-only session_read");
+  assert.ok(rpc.resolved.tools.includes("session_search"), "RPC child registers self-only session_search");
+  assert.ok(rpc.resolved.activeTools.includes("session_read"), "RPC child activates self-only session_read");
+  assert.ok(rpc.resolved.activeTools.includes("session_search"), "RPC child activates self-only session_search");
+  for (const forbidden of ["session_list", "session_send", "session_wait", "session_create", "session_fork"]) {
+    assert.ok(!rpc.resolved.tools.includes(forbidden), `RPC child excludes ${forbidden}`);
+  }
 });

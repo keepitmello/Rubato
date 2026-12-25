@@ -141,11 +141,50 @@ const lastUserText = (messages) => {
   return typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("");
 };
 
-test("bootstrap without the engine's sessionLink registers no conversation tool", async () => {
+test("bootstrap without the engine's sessionLink registers only self-scoped session_read/session_search and no cross-session tools", async () => {
   const { session, api } = await openSession("no-link");
-  const names = api.getAllTools().map(({ name }) => name);
-  for (const name of SESSION_TOOLS) assert.ok(!names.includes(name), name);
-  await close(session);
+  try {
+    const tools = new Map(api.getAllTools().map((tool) => [tool.name, tool]));
+    for (const name of SESSION_TOOLS) {
+      if (name === "session_read" || name === "session_search") {
+        assert.ok(tools.has(name), `${name} registered as self-only tool`);
+        assert.equal(tools.get(name).exposure, "direct", `${name} is direct`);
+      } else {
+        assert.ok(!tools.has(name), `${name} must not register without sessionLink`);
+      }
+    }
+    const execTools = new Map(session.agent.state.tools.map((tool) => [tool.name, tool]));
+    const selfRead = execTools.get("session_read");
+    const selfSearch = execTools.get("session_search");
+    assert.ok(selfRead && selfSearch, "self-only session_read and session_search are executable");
+    const u1 = session.sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: "unhosted-alpha-needle" }], timestamp: Date.now() });
+    session.sessionManager.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "reply " + "X".repeat(25_000) + "TAIL_END" }],
+      api: "openai-completions", provider: "session-link-test", model: "fake-model",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "stop", timestamp: Date.now(),
+    });
+    const ownRead = await selfRead.execute("c1", { sessionId: "current" });
+    assert.match(ownRead.content[0].text, /unhosted-alpha-needle/);
+    const ownSearch = await selfSearch.execute("c2", { query: "unhosted-alpha-needle", sessionId: "current" });
+    assert.match(ownSearch.content[0].text, new RegExp(u1));
+    const longEntryId = ownRead.details.messages.at(-1).entryId;
+    const paged1 = await selfRead.execute("c3", { sessionId: "current", entryId: longEntryId, maxCharsPerMessage: 5000 });
+    assert.equal(paged1.details.nextOffsetChars, 5000);
+    const paged2 = await selfRead.execute("c4", { sessionId: "current", entryId: longEntryId, offsetChars: 24_900, maxCharsPerMessage: 5000 });
+    assert.match(paged2.content[0].text, /TAIL_END/);
+    await assert.rejects(
+      () => selfRead.execute("c5", { sessionId: "other-session-id" }),
+      /only read its own history/,
+    );
+    await assert.rejects(
+      () => selfSearch.execute("c6", { query: "hello", sessionId: "other-session-id" }),
+      /only search its own history/,
+    );
+  } finally {
+    await close(session);
+  }
 });
 
 test("the companion gets no watch tool: no session_wait and no monitor, registered nowhere, so tool_search cannot reach them", async () => {
@@ -177,7 +216,7 @@ test("in the staged candidate the tools are catalogued for tool_search, and a de
   try {
     assert.deepEqual(errors, []);
     const tools = new Map(api.getAllTools().map((tool) => [tool.name, tool]));
-    const directSessionTools = new Set(["session_list", "session_search"]);
+    const directSessionTools = new Set(["session_list", "session_search", "session_read"]);
     for (const name of SESSION_TOOLS) {
       assert.ok(tools.has(name), name);
       assert.equal(

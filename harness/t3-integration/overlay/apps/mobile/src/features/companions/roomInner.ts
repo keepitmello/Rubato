@@ -210,7 +210,7 @@ const TOOL_FAMILIES: ReadonlyArray<readonly [RegExp, ToolFamily]> = [
   [/^(grep|rg|ast_grep)$/, { icon: "magnifyingglass", ko: "검색", en: "Search" }],
   [/^(memory_search|msearch|recall)$/, { icon: "magnifyingglass", ko: "메모리 검색", en: "Search memory" }],
   [/^(tool_search)$/, { icon: "magnifyingglass", ko: "도구 찾기", en: "Find tool" }],
-  [/^(session_search|history_search_contents)$/, { icon: "magnifyingglass", ko: "대화 검색", en: "Search chats" }],
+  [/^session_search$/, { icon: "magnifyingglass", ko: "대화 검색", en: "Search chats" }],
   [/^(web_search)$/, { icon: "globe", ko: "웹 검색", en: "Web search" }],
   [/^(webfetch|web_fetch|fetch)$/, { icon: "globe", ko: "웹 읽기", en: "Web page" }],
   [/^(browser_agent|aside|deep_research|outpost)$/, { icon: "globe", ko: "브라우저", en: "Browser" }],

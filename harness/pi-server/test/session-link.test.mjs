@@ -856,10 +856,14 @@ test('read: entryId reads the turn holding it, includeTools adds clipped tool in
     assistant('third answer'),
   ]);
   await env.listed(session.id);
-  const turn = await env.api.read({ sessionId: session.id, entryId: 'e4' });
+  const turn = await env.api.read({ sessionId: session.id, entryId: 'e3' });
   assert.deepEqual(keys(turn), ['around', 'messages', 'session', 'truncated']);
   assert.deepEqual(turn.messages.map((message) => message.entryId), ['e2', 'e3', 'e5'], 'from its input to its answer');
   assert.equal(turn.truncated, false);
+
+  const targetedTool = await env.api.read({ sessionId: session.id, entryId: 'e4' });
+  assert.deepEqual(targetedTool.messages.map((message) => message.entryId), ['e2', 'e3', 'e4', 'e5'], 'targeted tool entry is returned cleanly');
+  assert.equal(targetedTool.messages[2].role, 'tool');
 
   const tools = await env.api.read({ sessionId: session.id, entryId: 'e5', includeTools: true, maxCharsPerMessage: 20 });
   assert.deepEqual(tools.messages.map((message) => message.role), ['user', 'assistant', 'tool', 'assistant']);
@@ -1861,4 +1865,246 @@ test('session tools resolve companion aliases for default and user-registered co
   });
   const disambiguated = await env.api.read({ sessionId: 'companion:companion-a1b2c3d4' });
   assert.equal(disambiguated.session.sessionId, haneul.id);
+});
+
+test('session_read and session_search support sessionId "current", live active-branch accuracy after rewind, beforeEntryId paging, noise filtering, and includeImage', async (t) => {
+  const env = await setup(t);
+  const pngA = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2c4AAAAASUVORK5CYII=';
+  const pngB = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const session = await writeSession(env.sessionsDir, env.root, [
+    { type: 'session_info', name: 'History Unification' },
+    user('window-1 opening requirement with alpha-token'),
+    assistant('window-1 reply discussing alpha-token'),
+    { type: 'custom_message', customType: 'rubato-context-checkpoint-request', content: 'checkpoint noise', display: true },
+    { type: 'message', message: { role: 'user', rubatoOrigin: 'restart', content: [{ type: 'text', text: 'synthetic restart noise' }], timestamp: Date.now() } },
+    { type: 'compaction', firstKeptEntryId: 'e2', summary: '<rubato_context_window_v1>\n{}\n</rubato_context_window_v1>', details: { source: 'rubato-history-notes-v1' } },
+    { type: 'message', message: { role: 'user', content: [
+      { type: 'text', text: 'window-2 screenshot check\n\n<t3_context version="1">\nwrapper noise\n</t3_context>' },
+      { type: 'image', data: pngA, mimeType: 'image/png' },
+      { type: 'image', data: pngB, mimeType: 'image/png' },
+    ], timestamp: Date.now() } },
+    assistant('window-2 analyzed screenshot', { stopReason: 'toolUse', tools: ['read'] }),
+    toolResult('tool-secret-payload'),
+    assistant('window-2 final answer'),
+  ]);
+  // Append a rewound-away branch on disk, then branch off e2 (a real tree rewind).
+  const rewoundUser = { id: 'e_abandoned_u', parentId: 'e9', timestamp: new Date().toISOString(), type: 'message',
+    message: { role: 'user', content: [{ type: 'text', text: 'abandoned-branch-unicorn' }], timestamp: Date.now() } };
+  const rewoundAssistant = { id: 'e_abandoned_a', parentId: 'e_abandoned_u', timestamp: new Date().toISOString(), type: 'message',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'abandoned reply' }], stopReason: 'stop', timestamp: Date.now() } };
+  const activeUser = { id: 'e_active_u', parentId: 'e9', timestamp: new Date().toISOString(), type: 'message',
+    message: { role: 'user', content: [{ type: 'text', text: 'active-branch-phoenix' }], timestamp: Date.now() } };
+  const activeAssistant = { id: 'e_active_a', parentId: 'e_active_u', timestamp: new Date().toISOString(), type: 'message',
+    message: { role: 'assistant', content: [{ type: 'text', text: 'active reply for phoenix' }], stopReason: 'stop', timestamp: Date.now() } };
+  await appendFile(session.file, [rewoundUser, rewoundAssistant, activeUser, activeAssistant].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  await env.listed(session.id);
+
+  // 1. sessionId: "current" via callerSessionId and fromExternalLead; noise excluded by default.
+  await assert.rejects(env.api.read({ sessionId: 'current' }), { code: 'invalid' });
+  await assert.rejects(env.api.search({ query: 'phoenix', sessionId: 'current' }), { code: 'invalid' });
+  const recent = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 2 });
+  assert.deepEqual(recent.messages.map((m) => m.entryId), ['e_active_u', 'e_active_a']);
+  assert.equal(recent.truncated, true);
+
+  // 2. Backwards pagination with beforeEntryId steps cleanly across prior windows without noise.
+  const page2 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, beforeEntryId: 'e_active_u', messages: 3 });
+  assert.equal(page2.before, 'e_active_u');
+  assert.deepEqual(page2.messages.map((m) => m.entryId), ['e6', 'e7', 'e9']);
+  assert.equal(page2.messages[0].text, 'window-2 screenshot check', 'strips <t3_context> wrapper');
+  assert.equal(page2.messages[0].images, 2);
+  assert.ok(!JSON.stringify(page2).includes('tool-secret-payload'));
+  assert.ok(!JSON.stringify(page2).includes('checkpoint noise'));
+  assert.ok(!JSON.stringify(page2).includes('synthetic restart noise'));
+  assert.equal(page2.truncated, true);
+
+  const page3 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, beforeEntryId: 'e6', messages: 5 });
+  assert.deepEqual(page3.messages.map((m) => m.entryId), ['e1', 'e2']);
+  assert.equal(page3.truncated, false);
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e6', beforeEntryId: 'e9' }), { code: 'invalid' });
+
+  // 3. Rewound-away entries are excluded from "current" on both session_read and session_search.
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e_abandoned_u' }), { code: 'invalid' });
+  const abandonedSearch = await env.api.search({ query: 'abandoned-branch-unicorn', sessionId: 'current', callerSessionId: session.id });
+  assert.equal(abandonedSearch.results.length, 0, 'off-branch entry is excluded from current search');
+  const activeSearch = await env.api.search({ query: 'active-branch-phoenix', sessionId: 'current', callerSessionId: session.id });
+  assert.equal(activeSearch.results.length, 1);
+  assert.equal(activeSearch.results[0].sessionId, session.id);
+  const extSearch = await env.link.fromExternalLead({ sessionId: session.id, title: 'History Unification', cwd: env.root }, 'search', { query: 'alpha-token', sessionId: 'current' });
+  assert.equal(extSearch.results.length, 1);
+  assert.equal(extSearch.results[0].sessionId, session.id);
+
+  // 4. Live in-memory rewind (before disk flush) is immediately respected by "current".
+  const liveEntries = [
+    ...session.entries,
+    rewoundUser, rewoundAssistant, activeUser, activeAssistant,
+    { id: 'e_live_unflushed', parentId: 'e2', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text: 'live-memory-rewind-comet' }], timestamp: Date.now() } },
+  ];
+  const origGetWorker = env.host.getSessionWorker.bind(env.host);
+  env.host.getSessionWorker = (id) => id === session.id ? {
+    metadata: { file: session.file, cwd: env.root },
+    request: async () => undefined,
+    runtime: { session: { sessionManager: { getEntries: () => liveEntries, getLeafId: () => 'e_live_unflushed', getSessionName: () => 'History Unification' } } },
+  } : origGetWorker(id);
+  try {
+    const liveRead = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 5 });
+    assert.deepEqual(liveRead.messages.map((m) => m.entryId), ['e1', 'e2', 'e_live_unflushed']);
+    const liveSearchFound = await env.api.search({ query: 'live-memory-rewind-comet', sessionId: 'current', callerSessionId: session.id });
+    assert.equal(liveSearchFound.results.length, 1);
+    const liveSearchRewound = await env.api.search({ query: 'active-branch-phoenix', sessionId: 'current', callerSessionId: session.id });
+    assert.equal(liveSearchRewound.results.length, 0, 'in-memory rewind drops entries from the old branch immediately');
+  } finally {
+    env.host.getSessionWorker = origGetWorker;
+  }
+
+  // 5. Image re-injection via includeImage + imageIndex with MIME and 4M base64 size guards.
+  await assert.rejects(env.api.read({ sessionId: session.id, includeImage: true }), { code: 'invalid' });
+  const img0 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e6', includeImage: true });
+  assert.deepEqual(img0.image, { type: 'image', data: pngA, mimeType: 'image/png' });
+  const img1 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e6', includeImage: true, imageIndex: 1 });
+  assert.deepEqual(img1.image, { type: 'image', data: pngB, mimeType: 'image/png' });
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e6', includeImage: true, imageIndex: 2 }), { code: 'invalid' });
+
+  // Unsupported MIME and oversized (>4,000,000 base64 chars) image are rejected.
+  const badImages = [
+    { id: 'e_bad_mime', parentId: 'e_active_a', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'user', content: [{ type: 'image', data: pngA, mimeType: 'image/svg+xml' }], timestamp: Date.now() } },
+    { id: 'e_too_big', parentId: 'e_bad_mime', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'user', content: [{ type: 'image', data: 'A'.repeat(4_000_001), mimeType: 'image/png' }], timestamp: Date.now() } },
+  ];
+  await appendFile(session.file, badImages.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e_bad_mime', includeImage: true }), { code: 'invalid' });
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'e_too_big', includeImage: true }), { code: 'invalid' });
+});
+
+test('follow-up regressions: fail-closed unreadable live branch, branch-bound .live.json, offsetChars, terminal t3_context, provenance, and folded cursor', async (t) => {
+  const env = await setup(t);
+  const longPayload = '🍋'.repeat(12_000) + 'MIDDLE_MARKER' + '가'.repeat(12_000) + 'FINAL_MARKER';
+  const entries = [
+    { id: 'u1', parentId: null, timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text: '<t3_context version="1">\nexample\n</t3_context>\nKeep literal example\n\n<t3_context version="1">\napp-envelope-meta\n</t3_context>' }], timestamp: Date.now() } },
+    { id: 'a1', parentId: 'u1', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'assistant', content: [{ type: 'toolCall', id: 'tc1', name: 'read', arguments: {} }], stopReason: 'toolUse', timestamp: Date.now() } },
+    { id: 'a2', parentId: 'a1', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'assistant', content: [{ type: 'toolCall', id: 'tc2', name: 'bash', arguments: {} }], stopReason: 'toolUse', timestamp: Date.now() } },
+    { id: 'a3', parentId: 'a2', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'assistant', content: [{ type: 'toolCall', id: 'tc3', name: 'grep', arguments: {} }], stopReason: 'toolUse', timestamp: Date.now() } },
+    { id: 't3', parentId: 'a3', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'toolResult', toolCallId: 'tc3', toolName: 'grep', content: [{ type: 'text', text: longPayload }], isError: false, timestamp: Date.now() } },
+    { id: 'a4', parentId: 't3', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'disk-only-answer' }], stopReason: 'stop', timestamp: Date.now() } },
+    { id: 'w1', parentId: 'a4', timestamp: new Date().toISOString(), type: 'custom_message', customType: 'rubato-session-message', display: false,
+      content: 'wake noise body', details: { kind: 'wake', from: { sessionId: 'clock', title: 'Clock' }, text: 'wake noise body' } },
+    { id: 'n1', parentId: 'w1', timestamp: new Date().toISOString(), type: 'custom_message', customType: 'rubato-session-message', display: false,
+      content: 'notice noise body', details: { kind: 'notice', from: { sessionId: 'rubato', title: 'Rubato' }, text: 'notice noise body' } },
+    { id: 'c1', parentId: 'n1', timestamp: new Date().toISOString(), type: 'custom_message', customType: 'rubato-session-message', display: true,
+      content: 'telegram hello', details: { kind: 'channel', from: { channel: 'telegram', name: 'Alice', isUser: false }, text: 'telegram hello' } },
+    { id: 'x1', parentId: 'c1', timestamp: new Date().toISOString(), type: 'custom_message', customType: 'rubato-custom-note', display: true,
+      content: 'custom note payload', details: { text: 'custom note payload' } },
+    { id: 'a5', parentId: 'x1', timestamp: new Date().toISOString(), type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'final reply' }], stopReason: 'stop', timestamp: Date.now() } },
+  ];
+  const session = await writeSession(env.sessionsDir, env.root, []);
+  await appendFile(session.file, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  await env.listed(session.id);
+
+  // 1. Terminal-only <t3_context> stripping preserves literal inline examples while stripping terminal envelope.
+  const firstMsg = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'u1' });
+  assert.match(firstMsg.messages[0].text, /<t3_context version="1">\nexample\n<\/t3_context>\nKeep literal example/);
+  assert.doesNotMatch(firstMsg.messages[0].text, /app-envelope-meta/);
+
+  // 2. Folded empty tool-step cursor uses earliest ID (a1), so beforeEntryId: 'a1' steps cleanly to [u1] without repeating a1/a2.
+  const foldPage1 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, beforeEntryId: 'c1', messages: 2 });
+  assert.deepEqual(foldPage1.messages.map((m) => m.entryId), ['a1', 'a4']);
+  assert.deepEqual(foldPage1.messages[0].toolCalls, ['read', 'bash', 'grep']);
+  const foldPage2 = await env.api.read({ sessionId: 'current', callerSessionId: session.id, beforeEntryId: 'a1', messages: 2 });
+  assert.deepEqual(foldPage2.messages.map((m) => m.entryId), ['u1']);
+
+  // 3. Provenance + default noise filtering: wake/notice/custom_message excluded by default, included with includeTools, and readable via targeted entryId.
+  const defaultRecent = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 10 });
+  assert.ok(!defaultRecent.messages.some((m) => ['w1', 'n1', 'x1', 't3'].includes(m.entryId)));
+  const channelMsg = defaultRecent.messages.find((m) => m.entryId === 'c1');
+  assert.equal(channelMsg.kind, 'channel');
+  assert.equal(channelMsg.from, 'telegram:Alice (external)');
+  const withTools = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 15, includeTools: true });
+  assert.ok(withTools.messages.some((m) => m.entryId === 'w1' && m.kind === 'wake'));
+  assert.ok(withTools.messages.some((m) => m.entryId === 'n1' && m.kind === 'notice'));
+  assert.ok(withTools.messages.some((m) => m.entryId === 'x1' && m.role === 'custom' && m.name === 'rubato-custom-note'));
+  const targetCustom = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'x1' });
+  assert.ok(targetCustom.messages.some((m) => m.entryId === 'x1' && m.text === 'custom note payload'));
+  const targetWake = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 'w1' });
+  assert.ok(targetWake.messages.some((m) => m.entryId === 'w1' && m.text === 'wake noise body'));
+
+  // 4. Long-entry character paging (offsetChars + nextOffsetChars) reconstructs full Unicode text across pages.
+  await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id, offsetChars: 10 }), { code: 'invalid' });
+  let offset = 0;
+  let rebuilt = '';
+  while (offset !== undefined) {
+    const page = await env.api.read({ sessionId: 'current', callerSessionId: session.id, entryId: 't3', offsetChars: offset, maxCharsPerMessage: 8_000 });
+    const entry = page.messages.find((m) => m.entryId === 't3');
+    assert.ok(entry);
+    rebuilt += entry.text.replace(/…$/, '');
+    offset = page.nextOffsetChars;
+  }
+  assert.equal(rebuilt, longPayload);
+
+  // 5. Fail closed when live worker active branch is unreadable (never fall back to disk JSONL).
+  const origGetWorker = env.host.getSessionWorker.bind(env.host);
+  env.host.getSessionWorker = (id) => id === session.id ? {
+    metadata: { file: session.file, cwd: env.root },
+    request: async () => undefined,
+    runtime: { session: { sessionManager: { getEntries: () => { throw new Error('corrupt live leaf'); }, getLeafId: () => 'a5' } } },
+  } : origGetWorker(id);
+  try {
+    await assert.rejects(env.api.read({ sessionId: 'current', callerSessionId: session.id }), { code: 'unreadable' });
+    await assert.rejects(env.api.search({ query: 'disk-only-answer', sessionId: 'current', callerSessionId: session.id }), { code: 'unreadable' });
+  } finally {
+    env.host.getSessionWorker = origGetWorker;
+  }
+
+  // 6. Branch-bound .live.json visible to "current" read + search when branchLeafId matches, ignored after rewind.
+  let leafId = 'a5';
+  const liveSidecar = {
+    updatedAt: Date.now(),
+    branchLeafId: 'a5',
+    entries: [{
+      type: 'message',
+      id: 'live-turn-a',
+      timestamp: new Date().toISOString(),
+      message: { role: 'assistant', content: [{ type: 'text', text: 'streaming-banana-progress' }], stopReason: 'toolUse', timestamp: Date.now() },
+    }],
+  };
+  await writeFile(`${session.file}.live.json`, JSON.stringify(liveSidecar), 'utf8');
+  env.host.getSessionWorker = (id) => id === session.id ? {
+    metadata: { file: session.file, cwd: env.root },
+    request: async () => undefined,
+    isBusy: true,
+    runtime: { session: { isStreaming: true, sessionManager: { getEntries: () => entries, getLeafId: () => leafId, getSessionName: () => 'Live Test' } } },
+  } : origGetWorker(id);
+  try {
+    const liveRead = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 3 });
+    assert.ok(liveRead.messages.some((m) => m.entryId === 'live-turn-a' && m.text.includes('streaming-banana-progress')));
+    const liveSearch = await env.api.search({ query: 'streaming-banana-progress', sessionId: 'current', callerSessionId: session.id });
+    assert.equal(liveSearch.results.length, 1);
+    assert.equal(liveSearch.results[0].hits[0].entryId, 'live-turn-a');
+
+    // Rewind active branch leaf so branchLeafId ('a5') no longer matches ('a4'): stale sidecar must be ignored.
+    leafId = 'a4';
+    const afterRewindRead = await env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 5 });
+    assert.ok(!afterRewindRead.messages.some((m) => m.text.includes('streaming-banana-progress')));
+    const afterRewindSearch = await env.api.search({ query: 'streaming-banana-progress', sessionId: 'current', callerSessionId: session.id });
+    assert.equal(afterRewindSearch.results.length, 0);
+
+    // A hosted live worker whose runtime lacks a readable sessionManager must fail closed, never fall back to disk.
+    env.host.getSessionWorker = (id) => id === session.id ? {
+      request: async () => undefined,
+      isBusy: false,
+      runtime: { session: {} },
+    } : origGetWorker(id);
+    await assert.rejects(() => env.api.read({ sessionId: 'current', callerSessionId: session.id, messages: 3 }), { code: 'unreadable' });
+    await assert.rejects(() => env.api.search({ query: 'streaming-banana-progress', sessionId: 'current', callerSessionId: session.id }), { code: 'unreadable' });
+  } finally {
+    env.host.getSessionWorker = origGetWorker;
+    await rm(`${session.file}.live.json`, { force: true });
+  }
 });

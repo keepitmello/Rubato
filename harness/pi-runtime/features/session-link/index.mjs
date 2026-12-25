@@ -6,8 +6,8 @@ export const SESSION_LINK_FACTORY_NAME = "session-link";
  * `sessionLink` is the engine's handle (pi-server session-link.mjs); absent outside the engine.
  * `companion` gives the companion's tool set (createSessionTools).
  */
-export function createSessionLinkFactories({ sessionLink, companion = false, env = process.env } = {}) {
-  return [{ name: SESSION_LINK_FACTORY_NAME, factory: (pi) => installSessionLink(pi, { sessionLink, companion, env }) }];
+export function createSessionLinkFactories({ sessionLink, companion = false, env = process.env, externalBridge = false } = {}) {
+  return [{ name: SESSION_LINK_FACTORY_NAME, factory: (pi) => installSessionLink(pi, { sessionLink, companion, env, externalBridge }) }];
 }
 
 export { installSessionLink } from "./extension.mjs";

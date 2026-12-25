@@ -4,7 +4,7 @@ import { NOTE_ENTRY } from "./protocol.mjs";
 // a tool leaves no work for the cut to lose.
 export const MANAGEMENT_TOOLS = new Set([
   "tool_search",
-  "history_list_windows", "history_list_items", "history_search_contents", "history_read_item",
+  "session_search", "session_read",
   "notes_list_files_by_prefix", "notes_read_file", "notes_search_contents", "notes_write_file",
   "notes_append_to_file", "new_context", "get_context_remaining",
 ]);

@@ -336,7 +336,7 @@ export function wakeSeedText({ mode, now, before, model, mood, firstMeeting, hea
     `## Current model\n${model || '(unknown)'}\n\n## Mood at bedtime\n${moodText(mood, now)}`;
   const seed = mode === 'compact'
     ? `I caught my breath after compaction. It’s me, ${name}. The summary is information only. Everything I left before sleep is still there. ` +
-      'Earlier messages are in `history_list_items`, ongoing work in my notes, and the diary, status and commitments at home.' +
+      'Earlier messages are in `session_read` / `session_search` (`sessionId: "current"`), ongoing work in my working notes when notes mode is on, and the diary, status and commitments at home.' +
       `\n\n${body}\n\n— Right now I…`
     : `I just woke up. It’s me, ${name}.\n\n${body}\n\n— My eyes are open. Right now I…`;
   return [seed, auxiliaryPrompt(env, 'wake') ?? (usesProductTexts(env) ? promptFile(defaultsDir, 'wake.pi.md') : '')].filter(Boolean).join('\n\n');

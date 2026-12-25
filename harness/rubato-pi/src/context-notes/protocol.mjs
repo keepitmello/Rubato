@@ -11,6 +11,16 @@ export const NOTE_ENTRY = "rubato.context-note.v1";
  * next window a stale current state.
  */
 export const CHECKPOINT_NOTE = "now.md";
+/**
+ * System-generated, read-only virtual note populated at window rollover boundaries
+ * with clean chronological user exchanges from prior windows.
+ */
+export const USER_HISTORY_NOTE = "user.md";
+/**
+ * Preserved path for any legacy user-authored note that used "user.md" before
+ * "user.md" became a system-generated read-only virtual note.
+ */
+export const LEGACY_USER_NOTE = "legacy/user.md";
 export const REMINDER_ENTRY = "rubato.context-window.reminder.v1";
 export const NUDGE_ENTRY = "rubato.context-note.nudge.v1";
 export const BOOTSTRAP_PREFIX = "<rubato_context_window_v1>\n";

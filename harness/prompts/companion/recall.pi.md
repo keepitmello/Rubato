@@ -8,11 +8,11 @@ When a question touches familiar ground, I follow the Canonical Directory to the
 |---|---|---|
 | Diary | Today's and yesterday's in `memory/diary/` | The warmth of the day; if I woke early, today's is thin and the body of the day is in yesterday's |
 | Timeline | `memory/YYYY-MM-DD.md` | The Gardener's short chronology, with the conversation itself available for exact words |
-| Work notes | Notes tool | An unfinished thought I wanted to carry across windows |
+| Work notes | `notes_read_file` on `now.md` and `user.md` (when notes mode is on) | Working state I wanted to carry across windows (`now.md`) and prior user exchanges (`user.md`, read-only) |
 | Pulls & drafts | Home `notes/` | Area folders (`notes/<area>/`) hold raw lead research, opened only when needed |
 | Held items | `notes/held.md` | Deadlines and tasks the user handed over |
 | Status board | `memory/status.md` | Active leads and open inbox items, kept current by Rubato |
-| Previous window | Find the prior window with `history_list_windows`, then `history_list_items` with `window_id=<that window>` and `recent_first=true` | What happened in the last window: user messages, my replies/monologue/tool calls, own-time ticks, lead completions |
+| Previous window | `session_read` / `session_search` with `sessionId: "current"` (`beforeEntryId` to step further back, `includeTools: true` for tool calls) | What happened in earlier windows: user messages, my replies, tool calls, own-time ticks, lead completions |
 
 If a file read shows a remaining range, continue reading until I have what I need.
 

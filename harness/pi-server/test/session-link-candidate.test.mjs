@@ -134,11 +134,11 @@ test('a hosted candidate delivers a session message and starts a turn', { skip: 
     (await client.command({ type: 'get_available_models' })).models.map(m => [m.provider, m.id]));
   const tools = session.getAllTools().filter((tool) => tool.name.startsWith('session_'));
   assert.deepEqual(tools.map((tool) => tool.name), ['session_list', 'session_read', 'session_search', 'session_wait', 'session_send', 'session_create', 'session_fork', 'session_cache_warming']);
-  const directSessionTools = new Set(['session_list', 'session_search']);
+  const directSessionTools = new Set(['session_list', 'session_search', 'session_read']);
   for (const tool of tools) {
     assert.equal(tool.exposure, directSessionTools.has(tool.name) ? 'direct' : 'search', tool.name);
   }
-  assert.deepEqual(session.getActiveToolNames().filter((name) => name.startsWith('session_')), ['session_list', 'session_search']);
+  assert.deepEqual(session.getActiveToolNames().filter((name) => name.startsWith('session_')), ['session_list', 'session_read', 'session_search']);
   await client.command({ type: 'set_model', provider: 'fixture', modelId: 'local' });
   await client.detach();
 

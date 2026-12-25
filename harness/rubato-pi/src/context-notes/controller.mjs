@@ -13,7 +13,7 @@ import { ContextNotesStore, databasePath } from "./store.mjs";
 import { messageListBytes, requestByteSize, REQUEST_BYTE_WARNING, REQUEST_BYTE_CHECKPOINT, REQUEST_BYTE_LIMIT,
   REQUEST_BYTE_REFUSAL, usesAcpHistory } from "./request-budget.mjs";
 import { SOURCE, CHECKPOINT_NOTE, INIT_ENTRY, NOTE_ENTRY, NUDGE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, initialWindow, nextWindow,
-  branchWindow, decodeBootstrap, encodeBootstrap, isWindowCompaction, lastUserId, messageText, notePath } from "./protocol.mjs";
+  USER_HISTORY_NOTE, branchWindow, decodeBootstrap, encodeBootstrap, isWindowCompaction, lastUserId, messageText, notePath } from "./protocol.mjs";
 
 /**
  * Process-global hook attached to `sessionManager` by multi-step single-turn transports
@@ -30,10 +30,11 @@ Include original item IDs. Only ${CHECKPOINT_NOTE} saved after the latest user m
 checkpoint; other notes are references.`;
 
 const NEW_WINDOW_TEXT = `A new window continues the same session, files, jobs and pending inputs.
-Compare the historical exchanges with the saved working state: distinguish current requirements
+After a window change, read "${CHECKPOINT_NOTE}" (your saved working state) and "${USER_HISTORY_NOTE}" (auto-generated read-only prior user exchanges) with notes_read_file before answering.
+Compare the prior exchanges with the saved working state: distinguish current requirements
 and completion criteria from past goals, and the current subtask from the outcome.
-This is not the full record. Recover missing details or permissions from this branch with
-history_list_items (origin=instructions), history_search_contents and history_read_item.
+Neither file is the full record. Recover fuller earlier assistant replies, tool outputs,
+permissions, or images from this session with session_search and session_read (sessionId: "current").
 Read missing notes with notes_read_file. Recheck live state before relying on it to act or report.
 Surface a storage, checkpoint or transition failure and keep the old window.`;
 
@@ -334,6 +335,7 @@ export class ContextNotesController {
       }
       this.indexedActiveWindow = activeWindow;
       const boundary = branch.findLast((entry) => entry.type === "compaction" && entry.details?.source === SOURCE);
+      const boundaryIndex = boundary ? branch.lastIndexOf(boundary) : -1;
       this.restorationIndex = branch.findLastIndex(this.isRestorationBoundary);
       // Admission estimates use the engine's current context, not the full
       // historical branch (which may contain earlier legacy compactions).
@@ -343,8 +345,10 @@ export class ContextNotesController {
       const nudges = new Set(findNudges(branch, this.window.windowId));
       // Branch order is the order the notices were first sent; keep it for co-anchored ones.
       this.anchoredEntries = branch.filter((entry) => nudges.has(entry) || entry === this.reminderEntry);
-      this.bootstrap = boundary?.summary ?? encodeBootstrap(this.window,
-        branch.find((entry) => entry.customType === INIT_ENTRY)?.data?.hint ?? "No notes yet.");
+      this.bootstrap = this.restorationIndex >= 0 && this.restorationIndex > boundaryIndex
+        ? encodeBootstrap(this.window, this.store.hint({ companionNewWindow: true, atOrdinal: this.restorationIndex }))
+        : (boundary?.summary ?? encodeBootstrap(this.window,
+          branch.find((entry) => entry.customType === INIT_ENTRY)?.data?.hint ?? "No notes yet."));
     }
     this.indexedBranch = branch;
     this.indexedWindowId = this.window.windowId;
@@ -522,12 +526,11 @@ export class ContextNotesController {
       const index = reminderIndex(event.messages, entry);
       anchored.set(index, [...(anchored.get(index) ?? []), entry]);
     }
-    const carrier = this.restorationIndex >= 0
-      ? `${this.bootstrap}\n${this.store.restorationAt(this.restorationIndex)}` : this.bootstrap;
+    const carrier = this.bootstrap;
     const isCarrier = (message) => {
       if (message.role !== "user") return false;
       const text = messageText(message);
-      return text === this.bootstrap || text === carrier;
+      return text === carrier;
     };
     const occurrences = new Map();
     // References and images are properties of the original message, never selected
@@ -561,7 +564,6 @@ export class ContextNotesController {
     const index = messages.findIndex(isCarrier);
     const content = [{ type: "text", text: carrier }];
     if (index < 0) messages.unshift({ role: "user", timestamp: 0, content });
-    else if (this.restorationIndex >= 0) messages[index] = { ...messages[index], content };
     // Include annotations, bootstrap, reminder and tool schemas in the fallback
     // estimate. Dry-run preparations are not billable provider requests.
     this.admit(messages);
@@ -604,6 +606,9 @@ export class ContextNotesController {
     operationId = operationId ? `${this.window.windowId}:${assistantId}:${operationId}` : undefined;
     const previous = this.store.noteForOperation(operationId);
     const path = notePath(params.path);
+    if (path === USER_HISTORY_NOTE) {
+      throw new Error(`${USER_HISTORY_NOTE}는 문맥 전환 시 Rubato가 자동으로 생성하는 읽기 전용 노트예요. 작업 상태와 메모는 ${CHECKPOINT_NOTE}나 다른 노트에 저장해 주세요.`);
+    }
     if (typeof params.text !== "string") throw new Error("노트 내용은 문자열이어야 해요.");
     const operationFingerprint = createHash("sha256").update(JSON.stringify([path, params.text, append])).digest("hex");
     if (previous) {
@@ -650,9 +655,11 @@ export class ContextNotesController {
    */
   carryOverHint(old, requestBytes = 1500) {
     const entry = this.store.branch.findLast((e) => e.type === "message" && e.message?.role === "user");
-    // Verified inputs are already in the packet; preserve a legacy unclassified
+    // Verified inputs are already in user.md; preserve a legacy unclassified
     // excerpt only when it would otherwise be absent.
-    if (entry && originOf(entry, this.store.receiver) !== "unknown") return this.store.hint({ previousWindowId: old.windowId });
+    if (entry && originOf(entry, this.store.receiver) !== "unknown") {
+      return this.store.hint({ previousWindowId: old.windowId, noCheckpoint: true });
+    }
     const text = entry ? messageText(entry.message) : "";
     let excerpt = "";
     for (const char of text) {
@@ -660,9 +667,9 @@ export class ContextNotesController {
       excerpt += char;
     }
     const carried = excerpt
-      ? `Unverified legacy input${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: history_list_items role=user window_id=${old.windowId} recent_first=true.`
+      ? `Unverified legacy input${excerpt.endsWith("…") ? " up to the cut" : ""}:\n${excerpt}\nFull text: session_read sessionId="current".`
       : "The window filled before a note covered the latest work.";
-    const notes = this.store.hint({ maxBytes: 4000 - Buffer.byteLength(carried) - 1 });
+    const notes = this.store.hint({ previousWindowId: old.windowId, noCheckpoint: true, maxBytes: 4000 - Buffer.byteLength(carried) - 1 });
     return `${carried}\n${notes}`;
   }
 
@@ -695,13 +702,17 @@ export class ContextNotesController {
     if (!note && reason !== "hard") throw new Error("새 사용자 요청을 반영한 노트가 없어서 문맥 전환을 중단했어요. 노트를 갱신해 주세요.");
     // A fresh note has nothing after it but management calls, however early it was saved.
     if (reason !== "hard") assertCheckpointFresh(this.store.branch, note);
+    let freshCheckpoint = Boolean(note);
+    if (note && reason === "hard") {
+      try { assertCheckpointFresh(this.store.branch, note); } catch { freshCheckpoint = false; }
+    }
     if (typeof ctx.applyCompaction !== "function" || typeof ctx.getMessageRevision !== "function") {
       throw new Error("설치된 엔진에 문맥 교체 인터페이스가 없어요.");
     }
     this.transitioning = true;
     try {
       const window = nextWindow(old);
-      const summary = encodeBootstrap(window, note ? this.store.hint({ previousWindowId: old.windowId }) : this.carryOverHint(old));
+      const summary = encodeBootstrap(window, freshCheckpoint ? this.store.hint({ previousWindowId: old.windowId }) : this.carryOverHint(old));
       this.pi.appendEntry(PREPARE_ENTRY, { window, source: SOURCE });
       this.refresh(ctx, true);
       const marker = this.store.branch.findLast((e) => e.customType === PREPARE_ENTRY && e.data?.window?.windowId === window.windowId);

@@ -30,7 +30,7 @@ RUBATO_TEST_CONTEXT_NOTES_ENGINE=1 \
 
 이후 로컬 개발 에이전트는 **실제 AgentSession + 시험용 모델 응답**으로 통합 검사를 추가·실행해요. 기존 `harness/rubato-pi/test/helpers/mock-openai.mjs`와 공급자 요청 수집 관례를 먼저 확인해 재사용해요. 새 비공개 통신 형식을 추측해 구현하지 않아요.
 
-시험용 응답은 순서대로 `notes_write_file`, `new_context`, `notes_read_file`, `history_search_contents`, `history_read_item`을 호출하게 해요. 생성 텍스트의 품질은 검사하지 않고 아래 사실을 자동 단언해요.
+시험용 응답은 순서대로 `notes_write_file`, `new_context`, `notes_read_file`, `session_search`, `session_read`를 호출하게 해요. 생성 텍스트의 품질은 검사하지 않고 아래 사실을 자동 단언해요.
 
 1. 노트 쓰기 성공이 모델에 전달되기 전에 원문 세션 파일에 노트가 있어야 해요.
 2. `new_context`는 도구 실행 중간에 현재 입력을 지우지 않고 묶음이 끝나면 적용해야 해요.

@@ -138,21 +138,21 @@ test('both roles expose lazy native tools, not the other role or hidden tools', 
 test('agy lead always-loads Rubato direct tools and skips deferred and session-record tools', () => {
   const definition = (name, exposure = 'direct') => ({ ...tool(name), exposure });
   const session = {
-    getCallableToolNames: () => ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search', 'history_read_item', 'notes_write_file', 'new_context'],
+    getCallableToolNames: () => ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search', 'session_read', 'notes_write_file', 'new_context'],
     getAllTools: () => [
       definition('read'),
       definition('bash'),
       definition('apply_patch'),
       definition('tool_search'),
       definition('memory_search'),
-      definition('history_read_item'),
+      definition('session_read'),
       definition('notes_write_file'),
       definition('new_context'),
       definition('browser_agent', 'search'),
       definition('private', 'hidden'),
     ],
   };
-  assert.deepEqual(agyLeadAlwaysLoadTools(session), ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search']);
+  assert.deepEqual(agyLeadAlwaysLoadTools(session), ['read', 'bash', 'apply_patch', 'tool_search', 'memory_search', 'session_read']);
 });
 
 test('MCP-owned search tools are callable before discovery without exposing hidden or activation-blocked tools', () => {
@@ -320,10 +320,10 @@ test('provider MCP endpoints isolate turns and close on cancellation', async () 
 });
 
 test('the in-memory bridge session hides tools that need a saved transcript', () => {
-  for (const name of ['notes_write_file', 'notes_read_file', 'history_list_items', 'history_read_item', 'new_context', 'get_context_remaining']) {
+  for (const name of ['notes_write_file', 'notes_read_file', 'notes_list_files_by_prefix', 'notes_search_contents', 'notes_append_to_file', 'new_context', 'get_context_remaining']) {
     assert.equal(isSessionRecordTool(name), true, name);
   }
-  for (const name of ['read', 'bash', 'session_list', 'memory_search', 'todo']) assert.equal(isSessionRecordTool(name), false, name);
+  for (const name of ['read', 'bash', 'session_list', 'session_read', 'session_search', 'memory_search', 'todo']) assert.equal(isSessionRecordTool(name), false, name);
 });
 
 test('deferredInvoker lists only the alwaysLoad tools plus call_tool, all alwaysLoad, and routes deferred calls with authority checks', async () => {

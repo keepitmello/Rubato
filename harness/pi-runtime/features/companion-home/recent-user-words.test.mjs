@@ -60,13 +60,13 @@ function project(branch, messages) {
   return onContext({ messages }, { sessionManager: { getBranch: () => branch } })?.messages ?? messages;
 }
 
-test("fresh companion model switch falls back only without an active notes restoration carrier", () => {
+test("fresh companion model switch suppresses inline recent-user-words in notes mode and falls back in summary mode", () => {
   const boundary = { ...cut(""), details: { source: "new-window", window: 1 } };
   const branch = [user("original", true), boundary];
   const summary = { role: "compactionSummary", summary: "" };
   const wake = { role: "custom", content: "wake" };
   const carrier = { role: "user", content: [{ type: "text", text:
-    '<rubato_context_window_v1>\n{}\n</rubato_context_window_v1>\n<rubato_restoration_v1>\noriginal\n</rubato_restoration_v1>' }] };
+    '<rubato_context_window_v1>\n{"firstWindowId":"w","previousWindowId":null,"windowId":"w","number":0,"hint":"Read user.md"}\n</rubato_context_window_v1>' }] };
   const fallback = project(branch, [summary, wake]);
   assert.equal(fallback.length, 3);
   assert.equal(rows(fallback[1].content[0].text)[0].text, "original");

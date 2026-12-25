@@ -452,6 +452,12 @@ test('statev2 wins over empty legacy DB; archived ACP and Pi share the index; de
   const entryId = found.results[0].hits[0].entryId;
   assert.equal(entryId, 'msg-new');
   assert.equal((await appThreads.read('thread-agy-1', { entryId, count: 2, chars: 200 })).around, entryId);
+  const page1 = await appThreads.read('thread-agy-1', { entryId: 'msg-1', count: 2, chars: 5, offsetChars: 0, tools: false });
+  assert.equal(page1.nextOffsetChars, 5);
+  assert.equal(page1.messages[0].offsetChars, 0);
+  assert.ok(page1.messages[0].totalChars > 5);
+  const page2 = await appThreads.read('thread-agy-1', { entryId: 'msg-1', count: 2, chars: 5, offsetChars: page1.nextOffsetChars, tools: false });
+  assert.equal(page2.messages[0].offsetChars, 5);
   assert.equal(index.prepare('SELECT COUNT(*) n FROM writes').get().n, 1);
   db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at='2026-12-03'");
   assert.deepEqual(await ids('PKCE'), ['pi-search']);

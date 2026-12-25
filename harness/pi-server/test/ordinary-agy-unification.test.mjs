@@ -438,10 +438,16 @@ test('a Rubato read hook keeps the MCP reader, unrelated hooks do not', async t 
   }
 });
 
-test('all 11 context-notes tools are in alwaysLoad in deterministic order across ordinary, Segno, and scheduled AGY routes', async () => {
+test('all 7 context-notes tools and session_read are in alwaysLoad (and retired history_* are absent) across ordinary, Segno, and scheduled AGY routes', async () => {
   // Static prefix verification
   assert.deepEqual(COMPANION_ALWAYS_LOAD.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
   assert.deepEqual(SESSION_ALWAYS_LOAD.slice(-CONTEXT_NOTES_TOOL_NAMES.length), [...CONTEXT_NOTES_TOOL_NAMES]);
+  assert.equal(SESSION_ALWAYS_LOAD.includes('session_read'), true);
+  assert.equal(COMPANION_ALWAYS_LOAD.includes('session_read'), true);
+  for (const retired of ['history_list_windows', 'history_list_items', 'history_search_contents', 'history_read_item']) {
+    assert.equal(SESSION_ALWAYS_LOAD.includes(retired), false, `${retired} absent from SESSION_ALWAYS_LOAD`);
+    assert.equal(COMPANION_ALWAYS_LOAD.includes(retired), false, `${retired} absent from COMPANION_ALWAYS_LOAD`);
+  }
 
   const captured = {};
   const cases = [

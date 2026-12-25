@@ -99,13 +99,13 @@ function passage(text, terms, max) {
 
 // Document frequency is per distinct conversation, not per message. Don't infer a
 // stopword from the first few sessions on a new profile.
-function weigh(db, terms, tools, size, singleTerm = terms.length === 1) {
+function weigh(db, terms, tools, size, singleTerm = terms.length === 1, scoped = false) {
   const frequency = db.prepare(`SELECT COUNT(DISTINCT s.id) AS n FROM messages m
     JOIN entries e ON e.rowid=m.rowid JOIN sources s ON s.key=e.source WHERE messages MATCH ?`);
   for (const term of terms) {
     const df = frequency.get(filter(term.match, tools)).n;
-    term.weight = isCommon(term.term) || (size >= 10 && df >= size * 0.55) ? 0
-      : Math.log((size + 1) / Math.max(1, df));
+    term.weight = isCommon(term.term) || (!scoped && size >= 10 && df >= size * 0.55) ? 0
+      : Math.max(scoped ? 0.5 : 0, Math.log((size + 1) / Math.max(1, df)));
     term.rare = df > 0 && df <= Math.max(1, size / 4);
     // A common two-syllable stem on its own needs a noun boundary. Allow
     // broad conjugations when rare or corroborated by another search term.
@@ -117,7 +117,7 @@ function weigh(db, terms, tools, size, singleTerm = terms.length === 1) {
 }
 const filter = (expr, tools) => `${tools ? '{title body calls}' : '{title body}'} : (${expr})`;
 
-function lexical(db, terms, tools, eligible, limits, exactOnly, size) {
+function lexical(db, terms, tools, eligible, limits, exactOnly, size, scoped = false) {
   const groups = new Map();
   const rejected = new Set();
   const compounds = new Map();
@@ -132,7 +132,7 @@ function lexical(db, terms, tools, eligible, limits, exactOnly, size) {
       const clue = stem ? termOf(stem) : term;
       if (clue.term.length >= 2) stems.set(clue.term, clue);
     }
-    weigh(db, [...stems.values()].filter(t => t.weight === undefined), tools, size, false);
+    weigh(db, [...stems.values()].filter(t => t.weight === undefined), tools, size, false, scoped);
   }
   const clues = [...stems.values()].filter(t => t.weight);
   const partial = clues.length >= 3 && clues.some(t => t.rare);
@@ -349,7 +349,7 @@ function queryTerms(query) {
   return text.split(/\s+/).map(termOf).filter(Boolean);
 }
 
-export async function searchIndex(options, { query, sessionId, cwd, exclude, tools = false, limit = options.limits.searchDefault }) {
+export async function searchIndex(options, { query, sessionId, cwd, exclude, tools = false, limit = options.limits.searchDefault, liveSession }) {
   query = query.normalize('NFC');
   const terms = queryTerms(query);
   const empty = { results: [], truncated: false };
@@ -359,7 +359,7 @@ export async function searchIndex(options, { query, sessionId, cwd, exclude, too
   }
   const db = openIndex(options.agentDir);
   try {
-    await refresh(db, { ...options, tools });
+    await refresh(db, { ...options, tools, liveSession });
     const eligible = new Map();
     const ids = new Set();
     let preferredCwd;
@@ -372,20 +372,21 @@ export async function searchIndex(options, { query, sessionId, cwd, exclude, too
       eligible.set(row.key, info);
     }
     if (sessionId !== undefined && !ids.has(sessionId) && !await options.known(sessionId)) return { ...empty, unknown: true };
-    if (!eligible.size || !weigh(db, terms, tools, ids.size)) return empty;
+    const scoped = sessionId !== undefined;
+    if (!eligible.size || !weigh(db, terms, tools, ids.size, terms.length === 1, scoped)) return empty;
     const exactOnly = identifier.test(query);
     const lanes = [{ query, terms }];
     const ko = !exactOnly && await koreanQuery(db, query, options.client, options.timeoutMs);
     if (ko && !identifier.test(ko)) {
       const translated = queryTerms(ko);
-      if (weigh(db, translated, tools, ids.size)) lanes.push({ query: ko, terms: translated });
+      if (weigh(db, translated, tools, ids.size, translated.length === 1, scoped)) lanes.push({ query: ko, terms: translated });
     }
     const vectors = exactOnly ? [] : await semantic(db, lanes.map(l => l.query), options.client, eligible, options.timeoutMs ?? 1400);
     // Qualify each language against its own neighbours, then keep the best
     // surviving evidence per conversation. Never pool their noise floors.
     const byId = new Map();
     for (const [i, lane] of lanes.entries()) {
-      const hits = lexical(db, lane.terms, tools, eligible, options.limits, exactOnly, ids.size);
+      const hits = lexical(db, lane.terms, tools, eligible, options.limits, exactOnly, ids.size, scoped);
       for (const row of rank(db, hits, vectors[i], cwd ? null : preferredCwd, options.limits, lane.terms)) {
         const id = row.result.sessionId ?? row.result.agentId;
         if (!byId.has(id) || row.score > byId.get(id).score) byId.set(id, row);

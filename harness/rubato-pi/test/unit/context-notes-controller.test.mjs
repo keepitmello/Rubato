@@ -285,7 +285,7 @@ test("a new request that overflows the window before any note covers it still re
   assert.equal(f.c.window.number,1); assert.equal(f.sent.length,0); assert.equal(f.abort.signal.aborted,false);
   const hint=decodeBootstrap(f.c.bootstrap).hint;
   assert.match(hint,/Now rewrite question two around the payment work\./);
-  assert.match(hint,/history_list_items role=user/);
+  assert.match(hint,/session_read sessionId="current"/);
   assert.ok(hint.includes(`"${CHECKPOINT_NOTE}"`),"the earlier note is still listed");
 });
 test("past the target line a repair turn that writes no note at all still cuts", async(t)=>{
@@ -545,10 +545,15 @@ test("new-window bootstrap hint directs reading previous-window original items a
   const bootstrap=decodeBootstrap(compaction.summary);
   assert.equal(bootstrap.previousWindowId,oldWindowId);
   assert.match(bootstrap.hint,new RegExp(oldWindowId));
-  assert.match(bootstrap.hint,/history_list_items/);
-  assert.match(bootstrap.hint,/history_read_item/);
+  assert.match(bootstrap.hint,/"now\.md"/);
+  assert.match(bootstrap.hint,/"user\.md"/);
+  assert.match(bootstrap.hint,/notes_read_file/);
+  assert.match(bootstrap.hint,/session_search/);
+  assert.match(bootstrap.hint,/session_read/);
+  assert.doesNotMatch(bootstrap.hint,/history_/);
+  assert.doesNotMatch(GUIDANCE,/history_/);
   assert.doesNotMatch(GUIDANCE,/when needed/i);
-  assert.match(GUIDANCE,/not the full record/i);
+  assert.match(GUIDANCE,/neither file is the full record/i);
 });
 
 test("transition_cancelled is recorded only when a pending transition was actually cancelled", async (t)=>{

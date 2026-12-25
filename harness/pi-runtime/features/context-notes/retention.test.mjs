@@ -186,11 +186,12 @@ test("a session whose archive was removed rebuilds history search and notes from
 
   const second = await open({ ...ws, sessionManager: sdk.SessionManager.open(file, ws.sessionDir) });
   try {
-    const found = await second.tool("history_search_contents", { query: "needle-7c1f", role: "user" });
-    assert.equal(found.items.length, 1);
-    assert.match(found.items[0].truncated_content, /the original request mentions needle-7c1f/);
     assert.equal((await second.tool("notes_read_file", { path: "now.md" })).text, "resume from needle-7c1f");
-    assert.equal((await second.tool("history_list_windows", {})).windows.length, 1);
+    const listed = await second.tool("notes_list_files_by_prefix", {});
+    assert.deepEqual(listed.files.map((f) => f.path), ["now.md"]);
+    for (const retired of ["history_list_windows", "history_list_items", "history_search_contents", "history_read_item"]) {
+      assert.equal(second.session.getAllTools?.().some((t) => t.name === retired) ?? false, false, `${retired} is retired`);
+    }
   } finally { await second.close(); }
   assert.deepEqual(second.errors, []);
   assert.equal(existsSync(archive), true, "the rebuilt archive is kept");
