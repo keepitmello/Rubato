@@ -153,8 +153,12 @@ export function companionCreateBody(
 }
 
 /** The scheduler's engine route for a model on an eligible local Antigravity account. */
+const SCHEDULED_AGY_INSTANCE_ID = /^[\w.:-]+$/;
+const SCHEDULED_AGY_MODEL =
+  /^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]*)?|helium(?:[.-][\w.-]*)?)|claude-(?:opus|sonnet)-5-5(?:-(?:low|medium|high))?)$/;
+
 export function scheduledAgyModelSlug(instanceId: ServerProvider["instanceId"], model: string, instances: InstanceSettings): string | null {
-  if (!/^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(model)) return null;
+  if (!SCHEDULED_AGY_INSTANCE_ID.test(instanceId) || !SCHEDULED_AGY_MODEL.test(model)) return null;
   const isolated = isIsolatedAgy(instances?.[instanceId]?.environment);
   return `rubato-agy-${isolated ? "profile" : "cli"}/${instanceId}/${model}`;
 }

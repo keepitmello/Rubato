@@ -7,6 +7,7 @@ import {
   companionCreateBody,
   companionGeminiStart,
   companionModelAccounts,
+  scheduledAgyModelSlug,
   signedOutCompanionAccounts,
 } from "./rubatoCompanionModelChoice.ts";
 
@@ -91,4 +92,66 @@ it("offers the agy CLI login once however many system prompts run on it, and eac
     ["agy-helena", AGY_CLI_ACCOUNT_LABEL],
     ["agy-rubato-lead-sub", "Antigravity [sub]"],
   ]);
+});
+
+it("builds scheduled Antigravity slugs matching engine validation for CLI and isolated profiles", () => {
+  const instances = {
+    "agy-cli": { environment: [{ name: "RUBATO_LOCAL_AGY_AGENT", value: "lead" }] },
+    "agy-profile": {
+      environment: [
+        { name: "RUBATO_LOCAL_AGY_AGENT", value: "lead" },
+        { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" },
+      ],
+    },
+    "agy.1:work_a": { environment: [{ name: "RUBATO_LOCAL_AGY_AGENT", value: "lead" }] },
+  } as unknown as ServerSettings["providerInstances"];
+
+  expect(scheduledAgyModelSlug("agy-cli" as never, "gemini-4-neon", instances)).toBe(
+    "rubato-agy-cli/agy-cli/gemini-4-neon",
+  );
+  expect(scheduledAgyModelSlug("agy-cli" as never, "gemini-4-hydrogen-medium", instances)).toBe(
+    "rubato-agy-cli/agy-cli/gemini-4-hydrogen-medium",
+  );
+  expect(scheduledAgyModelSlug("agy-cli" as never, "gemini-10-flash", instances)).toBe(
+    "rubato-agy-cli/agy-cli/gemini-10-flash",
+  );
+  expect(scheduledAgyModelSlug("agy-profile" as never, "gemini-helium", instances)).toBe(
+    "rubato-agy-profile/agy-profile/gemini-helium",
+  );
+  expect(scheduledAgyModelSlug("agy-profile" as never, "gemini-helium-high", instances)).toBe(
+    "rubato-agy-profile/agy-profile/gemini-helium-high",
+  );
+  expect(scheduledAgyModelSlug("agy-cli" as never, "claude-opus-5-5", instances)).toBe(
+    "rubato-agy-cli/agy-cli/claude-opus-5-5",
+  );
+  expect(scheduledAgyModelSlug("agy-cli" as never, "claude-opus-5-5-low", instances)).toBe(
+    "rubato-agy-cli/agy-cli/claude-opus-5-5-low",
+  );
+  expect(scheduledAgyModelSlug("agy-cli" as never, "claude-opus-5-5-medium", instances)).toBe(
+    "rubato-agy-cli/agy-cli/claude-opus-5-5-medium",
+  );
+  expect(scheduledAgyModelSlug("agy-profile" as never, "claude-sonnet-5-5-high", instances)).toBe(
+    "rubato-agy-profile/agy-profile/claude-sonnet-5-5-high",
+  );
+  expect(scheduledAgyModelSlug("agy.1:work_a" as never, "gemini-4-neon", instances)).toBe(
+    "rubato-agy-cli/agy.1:work_a/gemini-4-neon",
+  );
+
+  // Reject uppercase, unsupported Claude effort, trailing characters, invalid instance IDs, and legacy models.
+  for (const [id, model] of [
+    ["agy-cli", "Gemini-4-Neon"],
+    ["agy-cli", "CLAUDE-OPUS-5-5"],
+    ["agy-cli", "claude-opus-5-5-minimal"],
+    ["agy-cli", "claude-opus-5-5-xhigh"],
+    ["agy-cli", "claude-sonnet-5-5-max"],
+    ["agy-cli", "gemini-4-neon/extra"],
+    ["agy-cli", "gemini-4-neon\n"],
+    ["bad id", "gemini-4-neon"],
+    ["a/b", "gemini-4-neon"],
+    ["", "gemini-4-neon"],
+    ["agy-cli", "gemini-3-pro"],
+    ["agy-cli", "claude-opus-4-6"],
+  ] as const) {
+    expect(scheduledAgyModelSlug(id as never, model, instances), `${id}/${model}`).toBeNull();
+  }
 });
