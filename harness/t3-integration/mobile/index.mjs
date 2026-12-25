@@ -55,6 +55,8 @@ import { mobileTimelineI18nEdits, mobileTimelineI18nOverlays } from './timeline-
 
 import { mobileLiveStatusEdits, mobileLiveStatusOverlays } from './live-status-edits.mjs';
 
+import { mobileToolDetailEdits, mobileToolDetailOverlays } from './tool-detail-edits.mjs';
+
 const tables = [
   [shellEdits, shellOverlays],
   [tabletEdits, tabletOverlays],
@@ -84,6 +86,7 @@ const tables = [
   [mobileWatchLaterEdits, mobileWatchLaterOverlays],
   [mobileTimelineI18nEdits, mobileTimelineI18nOverlays],
   [mobileLiveStatusEdits, mobileLiveStatusOverlays],
+  [mobileToolDetailEdits, mobileToolDetailOverlays],
 ];
 
 export const mobileOverlays = tables.flatMap(([, overlays]) => overlays);

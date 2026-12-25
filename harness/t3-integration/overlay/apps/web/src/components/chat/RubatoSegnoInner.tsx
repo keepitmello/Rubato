@@ -6,6 +6,7 @@
 // companion/inner.mjs), never written into the thread, so nothing here reaches the phone.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
+import { rawToolDetailLabel, toolDetailRows } from "@t3tools/shared/rubatoToolDetail";
 import { startLiveWorkPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { useRubatoRoomVisible } from "../../hooks/useRubatoRoomVisible";
 
@@ -52,7 +53,30 @@ function Clamped({ text }: { text: string }) {
   );
 }
 
-function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) {
+function ToolDetail({ text, korean, outputOf }: { text: string; korean: boolean; outputOf?: string }) {
+  const [raw, setRaw] = useState(false);
+  const rows = toolDetailRows(text, korean, outputOf);
+  return (
+    <div>
+      <pre data-output={outputOf ? "" : undefined}>
+        {rows ? rows.map(({ label, value }, index) => (
+          <span className="block" key={`${index}:${label}`}>
+            {label ? <span className="text-muted-foreground">{label}{value.includes("\n") ? "\n" : "  "}</span> : null}
+            {value}
+          </span>
+        )) : text}
+      </pre>
+      {rows ? (
+        <button type="button" aria-expanded={raw} data-rubato-segno-more="" onClick={() => setRaw(!raw)}>
+          {rawToolDetailLabel(korean, raw)}
+        </button>
+      ) : null}
+      {rows && raw ? <pre>{text}</pre> : null}
+    </div>
+  );
+}
+
+function ToolRow({ item, korean }: { korean: boolean; item: Extract<SegnoInnerItem, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const state = item.done === undefined ? "running" : item.isError ? "failed" : "done";
   const display = formatCompanionToolDisplay(item.name, item.summary);
@@ -100,8 +124,8 @@ function ToolRow({ item }: { item: Extract<SegnoInnerItem, { kind: "tool" }> }) 
       </button>
       {open ? (
         <div data-rubato-segno-tool-detail="">
-          {item.input ? <pre>{item.input}</pre> : null}
-          {item.output ? <pre data-output="">{item.output}</pre> : null}
+          {item.input ? <ToolDetail text={item.input} korean={korean} /> : null}
+          {item.output ? <ToolDetail text={item.output} korean={korean} outputOf={item.name} /> : null}
         </div>
       ) : null}
     </div>
@@ -115,7 +139,7 @@ function Piece({ item, locale }: { item: SegnoInnerItem; locale: string | undefi
     case "error":
       return <Clamped text={item.text} />;
     case "tool":
-      return <ToolRow item={item} />;
+      return <ToolRow item={item} korean={locale?.startsWith("ko") ?? false} />;
     case "wake":
       return (
         <details data-rubato-segno-wake="">

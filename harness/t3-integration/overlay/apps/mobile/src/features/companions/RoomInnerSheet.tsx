@@ -1,6 +1,7 @@
 // Quiet one-line span summary in the companion room and the bottom sheet that opens when tapped.
 // Mirrors the desktop room's RubatoSegnoInner.tsx wording and placement, using a native pageSheet
 // modal on the phone so reading tool details never disturbs the chat scroll position.
+import { ToolDetail } from "../../lib/ToolDetail";
 import { columnStyle } from "../../lib/rubatoResponsive";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -425,32 +426,34 @@ function ToolRow(props: { readonly item: Extract<RoomInnerItem, { kind: "tool" }
       {open && hasDetail ? (
         <View style={{ paddingLeft: TEXT_START, paddingRight: MARGIN, paddingBottom: 8, gap: 6 }}>
           {item.input ? <CodeBox text={item.input} label={isKorean ? "입력" : "Input"} /> : null}
-          {item.output ? <CodeBox text={item.output} label={isKorean ? "결과" : "Output"} muted /> : null}
+          {item.output ? <CodeBox text={item.output} label={isKorean ? "결과" : "Output"} outputOf={item.name} /> : null}
         </View>
       ) : null}
     </View>
   );
 }
 
-function CodeBox(props: { readonly text: string; readonly label: string; readonly muted?: boolean }) {
+function CodeBox(props: { readonly text: string; readonly label: string; readonly outputOf?: string }) {
   const theme = useUniwindTheme();
   return (
-    <View
-      accessibilityLabel={props.label}
-      style={{ backgroundColor: theme["--color-md-code-bg"], borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 }}
-    >
-      <Text
-        selectable
-        style={{
-          fontSize: 12,
-          lineHeight: 17,
-          fontFamily: MONO,
-          color: props.muted ? theme["--color-foreground-muted"] : theme["--color-md-code-text"],
-        }}
+    <ToolDetail text={props.text} label={props.label} outputOf={props.outputOf}>
+      <View
+        accessibilityLabel={props.label}
+        style={{ backgroundColor: theme["--color-md-code-bg"], borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 }}
       >
-        {props.text}
-      </Text>
-    </View>
+        <Text
+          selectable
+          style={{
+            fontSize: 12,
+            lineHeight: 17,
+            fontFamily: MONO,
+            color: props.outputOf ? theme["--color-foreground-muted"] : theme["--color-md-code-text"],
+          }}
+        >
+          {props.text}
+        </Text>
+      </View>
+    </ToolDetail>
   );
 }
 
