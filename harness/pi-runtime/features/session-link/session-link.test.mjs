@@ -309,6 +309,7 @@ test("session_create picks the model by full or bare id and passes the effort; a
     { provider: "anthropic", id: "claude-opus-5-5" },
     { provider: "anthropic", id: "shared" },
     { provider: "cursor", id: "shared" },
+    { provider: "cursor", id: "grok-4.7-high-fast" },
     { provider: "rubato-companion-acp-roo", id: "gemini-4-neon-medium", api: "rubato-companion-acp" },
   ];
   const withModels = { ...ctx, modelRegistry: { getAvailable: () => models } };
@@ -318,6 +319,8 @@ test("session_create picks the model by full or bare id and passes the effort; a
   assert.match(result.content[0].text, /It runs on anthropic\/claude-opus-5-5 at high effort\./);
   await execute(pi, "session_create", { text: "go2", model: "cursor/shared" }, withModels);
   assert.equal(calls.at(-1).args.model, "cursor/shared");
+  await execute(pi, "session_create", { text: "go-grok", model: "cursor/grok-4.7" }, withModels);
+  assert.equal(calls.at(-1).args.model, "cursor/grok-4.7-high-fast");
   await execute(pi, "session_create", { text: "go3", effort: "low" }, withModels);
   assert.deepEqual(calls.at(-1).args, { from: SELF, cwd: "/work/lead", text: "go3", thinking: "low" }, "effort alone keeps the default model");
 
@@ -326,7 +329,7 @@ test("session_create picks the model by full or bare id and passes the effort; a
   await assert.rejects(
     execute(pi, "session_create", { text: "x", model: "gpt-9" }, withModels),
     (error) => {
-      assert.match(error.message, /not available .*Available: anthropic\/claude-opus-5-5, anthropic\/shared, cursor\/shared\./);
+      assert.match(error.message, /not available .*Available: anthropic\/claude-opus-5-5, anthropic\/shared, cursor\/shared, cursor\/grok-4\.7-high-fast\./);
       assert.doesNotMatch(error.message, /rubato-companion-acp-roo/);
       assert.match(error.message, /Antigravity routes .*agy\/gemini-4-neon.*agy\/gemini-helium/);
       return true;
@@ -499,10 +502,10 @@ test("model-guide runtime injects live allocation on read, gates Agent/team_crea
   resultHook({ toolName: "read", toolCallId: "r1", isError: false, content: [{ type: "text", text: "dispatching" }] });
   await callHook({ toolName: "read", toolCallId: "r2", input: { path: "~/.agents/skills/model-guide/SKILL.md" } });
   const injected = resultHook({ toolName: "read", toolCallId: "r2", isError: false, content: [{ type: "text", text: rawSkill }] });
-  assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/main\/gemini-4-neon \(high\)/);
-  assert.match(injected.content[0].text, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/main\/gemini-helium \(high\)/);
-  assert.match(injected.content[0].text, /- Research: agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-sonnet-5-6 \(high\)/);
-  assert.match(injected.content[0].text, /- Browser & Computer Use: agy\/main\/gemini-helium \(medium\), anthropic\/claude-sonnet-5-6 \(high\)/);
+  assert.match(injected.content[0].text, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(high\)/);
+  assert.match(injected.content[0].text, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-helium \(high\)/);
+  assert.match(injected.content[0].text, /- Research: agy\/gemini-4-neon \(medium\), anthropic\/claude-sonnet-5-6 \(high\)/);
+  assert.match(injected.content[0].text, /- Browser & Computer Use: agy\/gemini-helium \(medium\), anthropic\/claude-sonnet-5-6 \(high\)/);
   assert.doesNotMatch(injected.content[0].text, /- Team owner:|- Subagent main:/);
 
   // 3. Agent & team_create now pass.

@@ -23,7 +23,7 @@ function put(file, content) {
   writeFileSync(file, JSON.stringify(content));
 }
 
-for (const provider of new Set([...Object.keys(PRODUCT_MODEL_ORDER), 'google'])) {
+for (const provider of Object.keys(PRODUCT_MODEL_ORDER)) {
   test(`${provider} alone opens a fresh companion and respects the connected Dream catalog`, async t => {
     const env = fresh(t);
     const open = current => openingCompanionSelection(null, 'segno', current, env);
@@ -42,7 +42,7 @@ for (const provider of new Set([...Object.keys(PRODUCT_MODEL_ORDER), 'google']))
     }
     const selected = open();
     const model = PRODUCT_MODEL_ORDER[provider]?.[0];
-    const expected = model ? `${provider === 'agy' ? 'agy/main' : provider}/${model}`
+    const expected = model ? `${provider}/${model}`
       : recommendedModelsBySeat().leadMain.find(entry => entry.model.startsWith(`${provider}/`)).model;
     assert.equal(selected.model, expected);
     assert.deepEqual(open({ provider: 'unknown', id: 'unknown' }), selected);

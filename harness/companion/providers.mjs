@@ -10,7 +10,7 @@ import { accountHome } from './home.mjs';
 
 // A configured but signed-out instance is not a login. Check presence only,
 // never read the OAuth file. Some local CLI installs use the OS keychain.
-export function agySignedIn({ env, platform = process.platform, model = 'agy/main/check' }) {
+export function agySignedIn({ env, platform = process.platform, model = 'agy/check' }) {
   try {
     const home = accountHome(env, platform);
     const { binaryPath, isolated, profileArgs } = resolveAgyTarget(model, { ...env, HOME: home }, platform);
@@ -43,11 +43,11 @@ export function initialCompanionModel(current, env, hasNativeModel = () => true)
   const active = detectConnectedAuth(authEnv);
   const { stored, recommendedModels } = readAllocation({ env: authEnv, connected: active });
   // Honor the user's Primary pool first. Keep the product's existing order
-  // otherwise, including providers (e.g. Google) known only to allocation.
+  // otherwise, across every connected provider in the catalog.
   const candidates = new Set((stored?.seats.leadMain?.models ?? []).map(entry => entry.model));
   for (const [provider, models] of Object.entries(PRODUCT_MODEL_ORDER)) {
     if (!active.all.has(provider)) continue;
-    for (const id of models) candidates.add(`${provider === 'agy' ? 'agy/main' : provider}/${id}`);
+    for (const id of models) candidates.add(`${provider}/${id}`);
   }
   for (const { model } of recommendedModels.leadMain) candidates.add(model);
   for (const model of candidates) {

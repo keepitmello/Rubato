@@ -32,7 +32,11 @@ let goalPending = false; // true, false, or 'unavailable' (the runtime does not 
 let goalResumeError = null;
 const goalCalls = [];
 // What `set_model` can pick and the efforts each allows; an unsupported effort drops to the nearest lower one.
-const MODELS = { 'fixture/local': ['off'], 'fixture/deep': ['off', 'minimal', 'low', 'medium', 'high'] };
+const MODELS = {
+  'fixture/local': ['off'],
+  'fixture/deep': ['off', 'minimal', 'low', 'medium', 'high'],
+  'cursor/grok-4.7-high-fast': ['off', 'low', 'medium', 'high'],
+};
 // An engine-hosted Antigravity route (`<route provider>/<account>/<gemini>`, hosted-runtime registers it
 // with no reasoning): its effort is the route's, never a Pi thinking level.
 const ROUTE = /^(?:agy|rubato-agy-(?:cli|profile))\/[\w.:-]+\/(?:gemini-|claude-(?:opus|sonnet)-5-5)/;

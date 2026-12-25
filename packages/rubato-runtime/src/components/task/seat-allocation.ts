@@ -51,7 +51,7 @@ const SUBSCRIPTION_CAPABLE_PROVIDERS = new Set(["anthropic", "agy", "openai-code
 
 const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-opus-5-6", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-6", effort: "high" } },
-  { provider: "agy", model: "agy/main/gemini-4-neon", effort: "high", singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" } },
+  { provider: "agy", model: "agy/gemini-4-neon", effort: "high", singleReserve: { model: "agy/gemini-4-neon", effort: "medium" } },
   { provider: "openai-codex", model: "openai-codex/gpt-6.3-astra", effort: "high", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "high" } },
   { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
@@ -59,7 +59,7 @@ const DEFAULT_LEAD_MAIN: readonly DefaultCandidate[] = [
 
 const DEFAULT_LEAD_LIGHT: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-sonnet-5-6", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
-  { provider: "agy", model: "agy/main/gemini-helium", effort: "high", singleReserve: null },
+  { provider: "agy", model: "agy/gemini-helium", effort: "high", singleReserve: null },
   { provider: "openai-codex", model: "openai-codex/gpt-6.2-sol", effort: "medium", singleReserve: { model: "openai-codex/gpt-6.2-sol", effort: "low" } },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
   { provider: "cursor", model: "cursor/grok-4.7", effort: "low", singleReserve: null, standaloneOnly: true },
@@ -69,7 +69,6 @@ const DEFAULT_API_MAIN: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-opus-5-6", effort: "high", singleReserve: { model: "anthropic/claude-sonnet-5-6", effort: "high" } },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
-  { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -80,7 +79,6 @@ const DEFAULT_API_LIGHT: readonly DefaultCandidate[] = [
   { provider: "anthropic", model: "anthropic/claude-sonnet-5-6", effort: "high", singleReserve: { model: "anthropic/claude-haiku-5-5", effort: "high" } },
   { provider: "b-ai", model: "b-ai/deepseek-v4.1-flash", effort: null, singleReserve: null },
   { provider: "opengateway", model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: null, singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: null } },
-  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -229,12 +227,13 @@ function matchCatalogModel(model: string, availableSet: ReadonlySet<string> | nu
 }
 
 function normalizeEntry(raw: unknown): SeatEntry | null {
-  const model = typeof raw === "string"
+  const rawModel = typeof raw === "string"
     ? raw.trim()
     : raw !== null && typeof raw === "object" && typeof (raw as { model?: unknown }).model === "string"
       ? (raw as { model: string }).model.trim()
       : ""
-  if (!model || !model.includes("/")) return null
+  if (!rawModel || !rawModel.includes("/")) return null
+  const model = rawModel.replace(/^agy\/(?:main|default)\/([^/\s]+)$/i, "agy/$1")
   const rawEffort = raw !== null && typeof raw === "object" ? (raw as { effort?: unknown }).effort : null
   const effort = typeof rawEffort === "string" && EFFORTS.has(rawEffort) ? rawEffort : null
   return { model, effort }
@@ -329,7 +328,6 @@ function detectConnectedFromCatalogAndEnv(availableModels: readonly string[], en
   if (!disabled.has("anthropic") && env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic")
   if (!disabled.has("b-ai") && (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim())) api.add("b-ai")
   if (!disabled.has("opengateway") && env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway")
-  if (!disabled.has("google") && (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim())) api.add("google")
   if (!disabled.has("xai") && env.XAI_API_KEY?.trim()) api.add("xai")
   if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) api.add("nanogpt")
   if (!disabled.has("kiro") && env.KIRO_API_KEY?.trim()) api.add("kiro")

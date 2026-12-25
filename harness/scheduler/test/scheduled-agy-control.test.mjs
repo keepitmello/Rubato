@@ -24,6 +24,37 @@ test('a lost engine while attaching a scheduled agy session is not an account pr
     ['failed', 'created', 'start-failed', 'Engine disconnected']);
 });
 
+test('scheduler maps presented catalog aliases like cursor/grok-4.7 to their live launch model', async () => {
+  const selected = [];
+  const row = { id: 'run-cursor', title: 'Cursor Grok test' };
+  await executeRun({
+    engine: {
+      connect: async () => ({
+        create: async () => ({ sessionId: 'cursor-session' }),
+        attach: async () => {},
+        detach: async () => {},
+        close: async () => {},
+        subscribeSession: async () => async () => {},
+        snapshot: async () => ({ sequence: 0 }),
+        command: async (cmd) => {
+          if (cmd.type === 'get_available_models') return { models: [{ provider: 'cursor', id: 'grok-4.7-high-fast' }] };
+          if (cmd.type === 'set_model') { selected.push(`${cmd.provider}/${cmd.modelId}`); return {}; }
+          if (cmd.type === 'get_state') return { isStreaming: false, isCompacting: false, pendingMessageCount: 0, model: { provider: 'cursor', id: 'grok-4.7-high-fast' } };
+          if (cmd.type === 'get_messages') return { messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'ok' }] }] };
+          return {};
+        },
+      }),
+    },
+    row,
+    task: { cwd: import.meta.dirname, model: 'cursor/grok-4.7', prompt: 'hi' },
+    update: (patch) => Object.assign(row, patch),
+    quietMs: 1,
+    pollMs: 1,
+  });
+  assert.deepEqual(selected, ['cursor/grok-4.7-high-fast']);
+  assert.equal(row.status, 'success');
+});
+
 test('scheduled model replay, explicit switch refusal and missing login reach the RPC caller',
   { skip: !process.env.RUBATO_TEST_CANDIDATE }, async t => {
     const root = await mkdtemp('/tmp/rb-agy-control-');

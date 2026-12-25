@@ -92,9 +92,9 @@ const DEFAULT_LEAD_MAIN = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-4-neon",
+    model: "agy/gemini-4-neon",
     effort: "high",
-    singleReserve: { model: "agy/main/gemini-4-neon", effort: "medium" },
+    singleReserve: { model: "agy/gemini-4-neon", effort: "medium" },
   },
   {
     provider: "openai-codex",
@@ -126,7 +126,7 @@ const DEFAULT_LEAD_LIGHT = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-helium",
+    model: "agy/gemini-helium",
     effort: "high",
     singleReserve: null,
   },
@@ -159,9 +159,9 @@ const DEFAULT_WORKER_MAIN = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-4-neon",
+    model: "agy/gemini-4-neon",
     effort: "medium",
-    singleReserve: { model: "agy/main/gemini-helium", effort: "medium" },
+    singleReserve: { model: "agy/gemini-helium", effort: "medium" },
   },
   {
     provider: "anthropic",
@@ -193,7 +193,7 @@ const DEFAULT_WORKER_LIGHT = Object.freeze([
   },
   {
     provider: "agy",
-    model: "agy/main/gemini-helium",
+    model: "agy/gemini-helium",
     effort: "medium",
     singleReserve: null,
   },
@@ -232,7 +232,6 @@ const DEFAULT_API_MAIN = Object.freeze([
     effort: "high",
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
   },
-  { provider: "google", model: "google/gemini-4-hydrogen", effort: "high", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "high", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -252,7 +251,6 @@ const DEFAULT_API_LIGHT = Object.freeze([
     effort: "high",
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-eco", effort: "low" },
   },
-  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -272,7 +270,6 @@ const DEFAULT_API_WORKER_LIGHT = Object.freeze([
     effort: "low",
     singleReserve: { model: "opengateway/deepseek/deepseek-v4.1-flash-ultrafast", effort: "high" },
   },
-  { provider: "google", model: "google/gemini-4-hydrogen", effort: "medium", singleReserve: null },
   { provider: "google-vertex", model: "google-vertex/gemini-4-argon", effort: "medium", singleReserve: null },
   { provider: "opencode", model: "opencode/muse-spark-1.3-contributor-free", effort: null, singleReserve: null },
   { provider: "xai", model: "xai/grok-4.7", effort: "low", singleReserve: null },
@@ -389,7 +386,10 @@ function cleanText(value) {
 
 function cleanModel(value) {
   const model = typeof value === "string" ? value.trim() : "";
-  return model.length <= 200 && MODEL_ID.test(model) ? model : null;
+  if (model.length > 200 || !MODEL_ID.test(model)) return null;
+  // Canonicalize legacy main/default Antigravity prefixes to the bare `agy/<slug>` form
+  // while keeping explicit secondary account aliases (`agy/sub/<slug>`, etc.) intact.
+  return model.replace(/^agy\/(?:main|default)\/([^/\s]+)$/i, "agy/$1");
 }
 
 export function normalizeEntry(raw) {
@@ -588,7 +588,6 @@ export function detectConnectedAuth(env = process.env, { claudeSetupToken, agyRe
   if (!disabled.has("anthropic") && env.ANTHROPIC_API_KEY?.trim()) api.add("anthropic");
   if (!disabled.has("b-ai") && (env.B_AI_API_KEY?.trim() || env.DEEPSEEK_API_KEY?.trim())) api.add("b-ai");
   if (!disabled.has("opengateway") && env.OPENGATEWAY_API_KEY?.trim()) api.add("opengateway");
-  if (!disabled.has("google") && (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim())) api.add("google");
   if (!disabled.has("xai") && env.XAI_API_KEY?.trim()) api.add("xai");
   if (!disabled.has("nanogpt") && env.NANOGPT_API_KEY?.trim()) api.add("nanogpt");
   if (!disabled.has("kiro") && env.KIRO_API_KEY?.trim()) api.add("kiro");

@@ -35,8 +35,8 @@ const OPUS = "anthropic/claude-opus-5-6";
 const OPUS_SUB = "anthropic/claude-opus-5-6-sub";
 const SONNET = "anthropic/claude-sonnet-5-6";
 const HAIKU = "anthropic/claude-haiku-5-5";
-const NEON = "agy/main/gemini-4-neon";
-const HELIUM = "agy/main/gemini-helium";
+const NEON = "agy/gemini-4-neon";
+const HELIUM = "agy/gemini-helium";
 const ASTRA = "openai-codex/gpt-6.3-astra";
 const SOL = "openai-codex/gpt-6.1-sol";
 const SOL62 = "openai-codex/gpt-6.2-sol";
@@ -93,6 +93,20 @@ test("normalizing keeps valid models and efforts, migrates legacy usual/reserve 
   assert.deepEqual(seats.leadMain, {
     models: [{ model: OPUS, effort: "high" }, { model: NEON, effort: null }, { model: OPUS_SUB, effort: "high" }],
   });
+  // Legacy `agy/main/<slug>` and `agy/default/<slug>` canonicalize to `agy/<slug>`, while secondary accounts stay explicit.
+  const canonical = normalizeAllocation({
+    seats: {
+      leadMain: { models: [{ model: "agy/main/gemini-4-neon", effort: "high" }, { model: "agy/sub/gemini-4-neon", effort: "medium" }] },
+      leadLight: { models: [{ model: "agy/default/gemini-helium", effort: "high" }] },
+    },
+    rules: [{ kind: "avoid", seat: "verifier", models: ["agy/main/gemini-4-neon"] }],
+  });
+  assert.deepEqual(canonical.seats.leadMain.models, [
+    { model: "agy/gemini-4-neon", effort: "high" },
+    { model: "agy/sub/gemini-4-neon", effort: "medium" },
+  ]);
+  assert.deepEqual(canonical.seats.leadLight.models, [{ model: "agy/gemini-helium", effort: "high" }]);
+  assert.deepEqual(canonical.rules, [{ kind: "avoid", seat: "verifier", models: ["agy/gemini-4-neon"] }]);
   assert.deepEqual(seats.leadLight, {
     models: [{ model: SONNET, effort: "high" }, { model: NEON, effort: "low" }],
   });
@@ -179,17 +193,17 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual(agyCodex.seats.leadMain.models, [{ model: NEON, effort: "high" }, { model: ASTRA, effort: "high" }]);
   assert.deepEqual(agyCodex.seats.workerMain.models, [{ model: SOL62, effort: "medium" }, { model: NEON, effort: "medium" }]);
 
-  // 8. API-only fallbacks (DeepSeek / OpenGateway / Google / xAI / NanoGPT)
-  const apiMulti = defaultAllocation({ subscription: new Set(), api: new Set(["b-ai", "google", "xai", "nanogpt"]) });
+  // 8. API-only fallbacks (DeepSeek / OpenGateway / Google Vertex / xAI / NanoGPT)
+  const apiMulti = defaultAllocation({ subscription: new Set(), api: new Set(["b-ai", "google-vertex", "xai", "nanogpt"]) });
   assert.deepEqual(apiMulti.seats.leadMain.models, [
     { model: "b-ai/deepseek-v4.1-flash", effort: null },
-    { model: "google/gemini-4-hydrogen", effort: "high" },
+    { model: "google-vertex/gemini-4-argon", effort: "high" },
     { model: "xai/grok-4.7", effort: "low" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
   assert.deepEqual(apiMulti.seats.workerMain.models, [
     { model: "b-ai/deepseek-v4.1-flash", effort: null },
-    { model: "google/gemini-4-hydrogen", effort: "high" },
+    { model: "google-vertex/gemini-4-argon", effort: "high" },
     { model: "xai/grok-4.7", effort: "low" },
     { model: "nanogpt/z-ai/glm-5.3-uncensored", effort: "low" },
   ]);
@@ -212,7 +226,7 @@ test("a fresh install starts from its connected providers across all 8 combinati
   assert.deepEqual([...detectConnected({ HOME: home })].sort(), ["agy", "anthropic"]);
   assert.deepEqual(
     [...detectConnected({ HOME: home, DEEPSEEK_API_KEY: "d", GEMINI_API_KEY: "g", XAI_API_KEY: "x", NANOGPT_API_KEY: "n", OPENGATEWAY_API_KEY: "o" })].sort(),
-    ["agy", "anthropic", "b-ai", "google", "nanogpt", "opengateway", "xai"],
+    ["agy", "anthropic", "b-ai", "nanogpt", "opengateway", "xai"],
   );
   const { stored, allocation, recommendedModels } = readAllocation({ env: { HOME: home } });
   assert.equal(stored, null);
@@ -520,8 +534,8 @@ test("injectModelGuideAllocation injects live pool allocation + cached quota int
     quotaLine: "Claude 45% | Neon 88% | Recommend: Neon > Claude",
   });
   assert.match(renderedSpread, /## Current allocation\n\nModel allocation from Settings › Models/);
-  assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/main\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
-  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/main\/gemini-4-neon \(low\)/);
+  assert.match(renderedSpread, /- Primary models: anthropic\/claude-opus-5-6 \(high\), agy\/gemini-4-neon \(medium\), anthropic\/claude-opus-5-6-sub \(high\)/);
+  assert.match(renderedSpread, /- Light models: anthropic\/claude-sonnet-5-6 \(high\), agy\/gemini-4-neon \(low\)/);
   // Legacy per-role avoid rule (verifier) still surfaces as an exception line; duplicated non-overridden roles are omitted.
   assert.match(renderedSpread, /- Team verifier: .*; never openai-codex\/gpt-6\.3-astra, openai-codex\/gpt-6\.1-sol/);
   assert.doesNotMatch(renderedSpread, /- Team owner:/);

@@ -15,6 +15,7 @@ import { SessionClient } from './client.mjs';
 import { createFollower, writeFollowReport } from './companion-follow.mjs';
 import { externalNotice } from './external-follow.mjs';
 import { scheduledAgy } from './scheduled-agy.mjs';
+import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { readSessionMetadata } from './session-metadata.mjs';
 import { AWAITED_WAKES_REQUEST, GOAL_PENDING_REQUEST, GOAL_RESUME_REQUEST, GOAL_START_REQUEST, PENDING_WORK_REQUEST, UI_METHODS } from './contracts.mjs';
 import { sideChatEntries } from '../../pi-runtime/features/session-link/side-chat.mjs';
@@ -1508,7 +1509,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         } catch { /* fall back to default model if allocation cannot be read */ }
       }
       if (model !== undefined && /^rubato-companion-acp(?:[-/]|$)/i.test(model)) {
-        throw fail('invalid', `model "${model}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon or agy/main/gemini-4-neon instead`);
+        throw fail('invalid', `model "${model}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon or agy/gemini-helium instead`);
       }
       let agy;
       if (model !== undefined) {
@@ -1537,8 +1538,21 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
             return;
           }
           if (model !== undefined) {
-            const split = model.indexOf('/');
-            await worker.request({ type: 'set_model', provider: model.slice(0, split), modelId: model.slice(split + 1) });
+            const candidates = [...new Set([launchProductModel(model), ...productCatalogAliases(model)])];
+            let lastError;
+            let selectedModel = false;
+            for (const candidate of candidates) {
+              const split = candidate.indexOf('/');
+              try {
+                await worker.request({ type: 'set_model', provider: candidate.slice(0, split), modelId: candidate.slice(split + 1) });
+                selectedModel = true;
+                break;
+              } catch (error) {
+                lastError = error;
+                if (!/model not found/i.test(String(error?.message ?? error))) throw error;
+              }
+            }
+            if (!selectedModel && lastError) throw lastError;
           }
           if (thinking !== undefined) await worker.request({ type: 'set_thinking_level', level: thinking });
           const state = await worker.request({ type: 'get_state' });

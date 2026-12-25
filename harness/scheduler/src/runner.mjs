@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
+import { launchProductModel, productCatalogAliases } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { COMPANION_TARGET, appendConditionOutput, evaluateCondition } from '../../../packages/schedule-core/src/index.mjs';
 import { readState as readCompanionState } from '../../companion/companion.mjs';
 import { companionEnv } from '../../companion/registry.mjs';
@@ -82,15 +83,26 @@ export function verdictFromMessages(messages, { noReply = 'turn-error' } = {}) {
 
 async function configure(client, task) {
   if (task.model) {
-    const split = task.model.indexOf('/');
-    const provider = task.model.slice(0, split);
-    const modelId = task.model.slice(split + 1);
+    const candidates = [...new Set([launchProductModel(task.model), ...productCatalogAliases(task.model)])];
     // Say which model is missing before asking for it, rather than relaying the engine's
     // selection error. "Available" means signed in too.
     const { models } = await client.command({ type: 'get_available_models' }) ?? {};
-    if (Array.isArray(models) && !models.some((model) => model?.provider === provider && model?.id === modelId)) {
-      throw new Error(`Model ${task.model} is not available (unknown model, or its provider is not signed in).`);
+    let chosen = candidates[0];
+    if (Array.isArray(models)) {
+      const found = candidates.find((candidate) => {
+        const split = candidate.indexOf('/');
+        const provider = candidate.slice(0, split);
+        const modelId = candidate.slice(split + 1);
+        return models.some((model) => model?.provider === provider && model?.id === modelId);
+      });
+      if (!found) {
+        throw new Error(`Model ${task.model} is not available (unknown model, or its provider is not signed in).`);
+      }
+      chosen = found;
     }
+    const split = chosen.indexOf('/');
+    const provider = chosen.slice(0, split);
+    const modelId = chosen.slice(split + 1);
     try { await client.command({ type: 'set_model', provider, modelId }); }
     catch (error) { throw new Error(`Could not select ${task.model}: ${message(error)}`); }
   }

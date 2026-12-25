@@ -322,9 +322,9 @@ describe("resolveDefaultDreamModels and connected-only dream defaults", () => {
     const connected = new Set(DEFAULT_DREAM_CANDIDATES.map((candidate) => candidate.provider))
     const ladder = resolveDefaultDreamModels({ connected })
     expect(ladder.map(({ model }) => model.split("/")[0])).toEqual([
-      "openai-codex", "agy", "anthropic", "b-ai", "opengateway", "xai", "google", "google-vertex", "opencode", "nanogpt",
+      "openai-codex", "agy", "anthropic", "b-ai", "opengateway", "xai", "google-vertex", "opencode", "nanogpt",
     ])
-    expect(ladder.map(({ thinking }) => thinking)).toEqual(["medium", "medium", "off", "medium", "low", "medium", "medium", "medium", undefined, "low"])
+    expect(ladder.map(({ thinking }) => thinking)).toEqual(["medium", "medium", "off", "medium", "low", "medium", "medium", undefined, "low"])
   })
 
   test("the fallback ladder does not reintroduce disabled providers", () => {

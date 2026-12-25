@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
-import { isSupportedAgyModel } from "./product-model-catalog.mjs";
+import { isSupportedAgyModel, launchProductModel, productCatalogAliases } from "./product-model-catalog.mjs";
 
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
@@ -264,7 +264,7 @@ function isSupportedAgyRoute(wanted) {
 export function resolveModel(requested, ctx) {
   const wanted = requested.trim();
   if (COMPANION_INTERNAL_ROUTE.test(wanted)) {
-    throw new Error(`invalid: model "${requested}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon, agy/main/gemini-4-neon, or agy/gemini-helium instead.`);
+    throw new Error(`invalid: model "${requested}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon or agy/gemini-helium instead.`);
   }
   // Short Antigravity aliases (`agy/gemini-4-neon`, `agy/main/gemini-4-neon`, `agy/sub/gemini-4-neon`)
   // and explicit routes (`rubato-agy-cli/<instanceId>/<slug>`, `rubato-agy-profile/<instanceId>/<slug>`)
@@ -279,15 +279,19 @@ export function resolveModel(requested, ctx) {
     .filter((model) => model?.provider && model?.id && !isCompanionInternalModel(model))
     .map((model) => ({ id: model.id, full: `${model.provider}/${model.id}` }));
   const lower = wanted.toLowerCase();
-  const exact = ids.find((model) => model.full.toLowerCase() === lower);
-  if (exact) return exact.full;
+  const aliasCandidates = [...new Set([launchProductModel(wanted), ...productCatalogAliases(wanted)])];
+  for (const candidate of aliasCandidates) {
+    const candidateLower = candidate.toLowerCase();
+    const matched = ids.find((model) => model.full.toLowerCase() === candidateLower);
+    if (matched) return matched.full;
+  }
   const bare = [...new Set(ids.filter((model) => model.id.toLowerCase() === lower).map((model) => model.full))];
   if (bare.length === 1) return bare[0];
   if (bare.length > 1) throw new Error(`invalid: model "${requested}" is offered by several providers; pass one of: ${bare.join(", ")}`);
   throw new Error(
     `invalid: model "${requested}" is not available (unknown, or its provider is not signed in). ` +
     `Available: ${ids.map((model) => model.full).join(", ") || "none"}. ` +
-    `Antigravity routes (e.g. agy/gemini-4-neon, agy/main/gemini-4-neon, agy/gemini-helium) are resolved separately when Antigravity is configured.`
+    `Antigravity routes (e.g. agy/gemini-4-neon, agy/gemini-helium) are resolved separately when Antigravity is configured.`
   );
 }
 
@@ -631,7 +635,7 @@ function sessionTools(getLink, { companion, externalBridge }) {
           title: { type: "string", minLength: 1, description: "Optional title for the new conversation." },
           tier: { type: "string", enum: ["main", "light"], description: "Seat slot in Settings › Models › Agent allocation (Lead main / Lead light). Pick a model from the pool in Skill(model-guide) when the task or notes call for one, or omit model and pass tier ('main' default, or 'light' for well-scoped execution and checks) to let Rubato pick from the pool. Ignored when an explicit model is passed." },
           model: { type: "string", minLength: 1, description: "Optional explicit model override, as provider/model-id (anthropic/claude-opus-5-6) or just the model id " +
-            "(claude-opus-5-6). Official Antigravity accepts short aliases: agy/gemini-4-neon (main), agy/main/gemini-4-neon, agy/sub/gemini-4-neon, agy/sub2/gemini-4-neon " +
+            "(claude-opus-5-6). Official Antigravity uses agy/gemini-4-neon or agy/gemini-helium for the primary account, and agy/sub/gemini-4-neon or agy/sub2/gemini-4-neon for secondary accounts " +
             "(explicit rubato-agy-cli/ and rubato-agy-profile/ routes also work). " +
             "Omit to auto-pick from Settings › Models via tier (or the user's default). An unavailable model is refused with the list of available ones." },
           effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Optional thinking effort override. Omit to follow the chosen seat's default. " +
