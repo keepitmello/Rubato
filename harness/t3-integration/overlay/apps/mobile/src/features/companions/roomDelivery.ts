@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { roomTasks, type PresentationCard, type RoomDelivery, type RoomPanel, type RoomReadState, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
 import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { useLocale } from "gt-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { RoomItem } from "./roomModel";
 import { startRoomPoll } from "./roomPoll";
@@ -14,12 +14,39 @@ export function useDeliveryCopy() {
   return useCallback((key: keyof typeof dictionary.exact) => ko ? dictionary.exact[key] : key, [ko]);
 }
 
+// The server advances asOf even when nothing on screen changed. Deliver those cursors
+// only to the receipt, keeping the room, list and animated rows off the polling render path.
+function createRoomReading() {
+  let snapshot: RoomReadState | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    publish(value: RoomReadState | null) {
+      if (snapshot === value) return;
+      snapshot = value;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+export function RoomReadReceipt(props: {
+  readonly environmentId: EnvironmentId;
+  readonly companionId: string;
+  readonly state: ReturnType<typeof createRoomReading>;
+  readonly active: boolean;
+  readonly items: readonly RoomItem[];
+}) {
+  const snapshot = useSyncExternalStore(props.state.subscribe, props.state.getSnapshot);
+  useMarkRoomRead(props.environmentId, props.companionId, snapshot, props.active, props.items);
+  return null;
+}
+
 // RoomBody is keyed by environment + thread. Keep the last good content while reconnecting,
 // but never acknowledge a snapshot from the previous visit.
 export function useRoomDelivery(environmentId: EnvironmentId, companionId: string, visible: boolean) {
   const [tasks, setTasks] = useState<readonly RoomTask[]>([]);
   const [cards, setCards] = useState<readonly PresentationCard[]>([]);
-  const [reading, setReading] = useState<RoomReadState | null>(null);
+  const [reading] = useState(createRoomReading);
   const [boundary, setBoundary] = useState<RoomReadState | null>(null);
   const [revision, refresh] = useState(0);
   const chosen = useCallback((card: PresentationCard) => {
@@ -29,7 +56,7 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
   useEffect(() => {
     if (!visible) {
       setBoundary(null);
-      setReading(null);
+      reading.publish(null);
       return;
     }
     return startRoomPoll(5_000, async (signal) => {
@@ -38,10 +65,10 @@ export function useRoomDelivery(environmentId: EnvironmentId, companionId: strin
       if (signal.aborted) return false;
       setCards((old) => JSON.stringify(old) === JSON.stringify(snapshot.presentations) ? old : snapshot.presentations);
       setBoundary((old) => old ?? snapshot);
-      setReading(snapshot);
+      reading.publish(snapshot);
       return 3_000;
     });
-  }, [environmentId, companionId, visible, revision]);
+  }, [environmentId, companionId, visible, revision, reading]);
   useEffect(() => {
     if (!visible) return;
     return startRoomPoll(10_000, async (signal) => {
