@@ -10,7 +10,7 @@ import {
 } from '../../companion/registry.mjs';
 import {
   CALL_EFFORTS, DOCS_CADENCES, DOCS_ROOT_MODES, DREAM_REASONING_LEVELS, HEARTBEAT_MINUTES,
-  HEARTBEAT_JITTER_MINUTES, STEER_ALLOW_KINDS, readSettings, writeSettings,
+  HEARTBEAT_JITTER_MINUTES, STEER_ALLOW_KINDS, VOICE_MODEL_EFFORTS, readSettings, writeSettings,
 } from '../../companion/companion.mjs';
 import { MAX_PROACTIVE_CAP, proactivePreferences, writeProactivePreferences } from '../../companion/home.mjs';
 import {
@@ -34,7 +34,7 @@ function patchOf(patch, shape) {
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(shape, key)) throw new Error('Unknown setting; use show to inspect the available fields.');
     const inner = shape[key];
-    if (key !== 'targets' && inner && typeof inner === 'object' && !Array.isArray(inner)) patchOf(value, inner);
+    if (key !== 'targets' && key !== 'voiceModel' && inner && typeof inner === 'object' && !Array.isArray(inner)) patchOf(value, inner);
   }
   return patch;
 }
@@ -113,7 +113,7 @@ export const companions = {
     create: 'Create and enable a companion with optional modelSelection:{instanceId,model}.',
     delete: 'Remove companionId and its app-created home. The built-in companion cannot be deleted.',
     model: 'Switch the running companionId to modelSelection:{instanceId,model,options?}; freshContext?:boolean.',
-    settings: 'Set companionId, patch matching settings in show (enabled, heartbeat.quietHours, greetings.morningTime/nightTime (HH:MM), dream, call.effort, etc.).',
+    settings: 'Set companionId, patch matching settings in show (enabled, heartbeat.quietHours, greetings.morningTime/nightTime (HH:MM), dream, call.effort, call.voiceModel, etc.).',
     propose: 'Create a persona review for companionId, items:[{piece,label,before,after}]. Reuse reviewId to revise an open card.',
     'decide-proposal': 'Only for the user’s explicit choice, never the companion itself. Supply companionId, proposalId, applyIds and declineIds covering the shown revision, optional reasons keyed by declined ID. Flat cards use proposalId as their sole item ID.',
     preferences: 'Set companionId, text for proactive outreach preferences.',
@@ -150,7 +150,8 @@ export const companions = {
         instanceId: 'Use the configured Rubato provider instance ID for provider/model slugs. For a bare Gemini model ID use its Antigravity account instance ID.',
         heartbeatEveryMinutes: HEARTBEAT_MINUTES,
         heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES, maxDailyCap: MAX_PROACTIVE_CAP,
-        callEffort: CALL_EFFORTS, callFields: callKeys, steerAllow: STEER_ALLOW_KINDS,
+        callEffort: CALL_EFFORTS, voiceModelEffort: VOICE_MODEL_EFFORTS,
+        callVoiceModels: rows[0]?.callVoiceModels ?? [], callFields: callKeys, steerAllow: STEER_ALLOW_KINDS,
         docsCadence: DOCS_CADENCES, docsRootMode: DOCS_ROOT_MODES, dreamReasoning: DREAM_REASONING_LEVELS },
     };
   },

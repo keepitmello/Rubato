@@ -1,19 +1,43 @@
 // Settings › Companions: what this phone calls each companion (user 3efe742c). A blank field goes
 // back to the Korean default; the Mac and the desktop keep their own names. Below, for each
-// companion that takes calls, how much it thinks on a call; that one is the Mac's setting, the
-// same as the desktop's Settings › Companion.
+// companion that takes calls, its dedicated voice-call model and thinking effort; those are the
+// Mac's settings, the same as the desktop's Settings › Companion.
 import { useEffect, useState } from "react";
 import { Alert, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { ServerConfig } from "@t3tools/contracts";
+import {
+  AGY_CLI_ACCOUNT_LABEL,
+  companionModelAccounts,
+  isCompanionEngineModel,
+  signedOutCompanionAccounts,
+} from "@t3tools/shared/rubatoCompanionModelChoice";
+import { agyUnifiedAccountAliases } from "@t3tools/shared/rubatoAgyAccounts";
+import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
 import { CompanionAvatar } from "./CompanionAvatar";
 import { companionRename, DEFAULT_COMPANION_NAMES, renameCompanion, useCompanionNames } from "./companionNames";
-import { CALL_EFFORTS, saveCallEffort, useCompanions, type CallEffort, type CompanionEntry } from "./companionsStore";
+import {
+  CALL_EFFORTS,
+  VOICE_MODEL_EFFORTS,
+  saveCallEffort,
+  saveCallVoiceModel,
+  useCompanions,
+  type CallEffort,
+  type CallVoiceModel,
+  type CallVoiceModelOption,
+  type CompanionEntry,
+  type VoiceModelEffort,
+} from "./companionsStore";
 import { copy } from "./copy";
 
 const EFFORT_COPY: Record<CallEffort, { readonly label: string; readonly detail: string }> = {
@@ -23,33 +47,224 @@ const EFFORT_COPY: Record<CallEffort, { readonly label: string; readonly detail:
   high: { label: copy.callEffortHigh, detail: copy.callEffortHighDetail },
 };
 
-function CallThinkingSection(props: { readonly companion: CompanionEntry; readonly titled: boolean }) {
-  const { companion } = props;
-  const choose = (effort: CallEffort) => {
-    if (effort === companion.callEffort) return;
-    saveCallEffort(companion, effort).catch((error: unknown) =>
-      {
-        console.warn("[CompanionNamesSettingsScreen] saveCallEffort failed:", error);
-        Alert.alert(copy.saveFailed, copy.retryHint);
-      },
-    );
+interface VoiceModelGroup {
+  readonly label: string;
+  readonly items: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
+}
+
+function voiceModelGroupLabel(slug: string, agyLabels?: ReadonlyMap<string, string | null>): string {
+  const slash = slug.indexOf("/");
+  const route = slash > 0 ? slug.slice(0, slash) : slug;
+  if (route === "agy") {
+    const parts = slug.split("/");
+    const segment = parts.length >= 3 ? parts[1] : undefined;
+    if (segment && segment !== "main" && segment !== "default") {
+      const resolved = agyLabels?.get(segment);
+      if (resolved === null) return "Antigravity";
+      return `Antigravity · ${resolved ?? segment}`;
+    }
+    return "Antigravity";
+  }
+  return rubatoProviderLabel(route);
+}
+
+function buildMobileVoiceModelGroups(
+  config: ServerConfig | null | undefined,
+  fallbackModels: readonly CallVoiceModelOption[] | undefined,
+  currentModel: string | null,
+): { readonly groups: readonly VoiceModelGroup[]; readonly labelOf: (slug: string) => string } {
+  const providers = config?.providers ?? [];
+  const instances = config?.settings.providerInstances;
+  const accountNames = config?.settings.rubatoAccountNames;
+  const rubatoEngine = providers.find(
+    (provider) =>
+      provider.driver === "rubato-pi" &&
+      provider.enabled &&
+      provider.installed !== false &&
+      provider.availability !== "unavailable",
+  );
+  const signedOut = signedOutCompanionAccounts(providers, instances, accountNames);
+  const rubatoModels = (rubatoEngine?.models ?? []).filter((model) => isCompanionEngineModel(model.slug, signedOut));
+  const geminiAccounts = companionModelAccounts(providers, instances, signedOut);
+  const agyAliases = agyUnifiedAccountAliases(instances, accountNames);
+  const agyLabels = new Map<string, string | null>();
+  for (const route of agyAliases.values()) {
+    agyLabels.set(route.alias, route.primary ? null : route.label);
+    agyLabels.set(route.ownerInstanceId, route.primary ? null : route.label);
+  }
+  for (const account of geminiAccounts) {
+    if (!agyLabels.has(account.instanceId)) {
+      agyLabels.set(account.instanceId, account.label === AGY_CLI_ACCOUNT_LABEL ? null : account.label);
+    }
+  }
+
+  const groups = new Map<string, Array<{ readonly slug: string; readonly name: string }>>();
+  const names = new Map<string, string>();
+  const add = (groupLabel: string, slug: string, name: string) => {
+    if (names.has(slug)) return;
+    names.set(slug, name);
+    const list = groups.get(groupLabel) ?? [];
+    list.push({ slug, name });
+    groups.set(groupLabel, list);
   };
+
+  for (const model of rubatoModels) {
+    add(voiceModelGroupLabel(model.slug, agyLabels), model.slug, model.name);
+  }
+  for (const account of geminiAccounts) {
+    const isPrimaryCli = account.label === AGY_CLI_ACCOUNT_LABEL;
+    const aliasEntry = [...agyAliases.values()].find((entry) => entry.ownerInstanceId === account.instanceId);
+    const displayLabel = aliasEntry ? (aliasEntry.primary ? null : aliasEntry.label) : (isPrimaryCli ? null : account.label);
+    for (const model of account.models) {
+      if (displayLabel === null) {
+        const slug = `agy/${model.slug}`;
+        if (names.has(`agy/main/${model.slug}`) || (aliasEntry && names.has(`agy/${aliasEntry.alias}/${model.slug}`))) continue;
+        add("Antigravity", slug, model.name);
+      } else {
+        const slug = `agy/${account.instanceId}/${model.slug}`;
+        if (names.has(`agy/${displayLabel}/${model.slug}`) || (aliasEntry && names.has(`agy/${aliasEntry.alias}/${model.slug}`))) continue;
+        add(`Antigravity · ${displayLabel}`, slug, model.name);
+      }
+    }
+  }
+  if (groups.size === 0 && fallbackModels?.length) {
+    for (const entry of fallbackModels) {
+      add(entry.group ?? voiceModelGroupLabel(entry.model, agyLabels), entry.model, entry.name);
+    }
+  }
+  if (currentModel && !names.has(currentModel)) {
+    const shortName = currentModel.split("/").at(-1) ?? currentModel;
+    add(voiceModelGroupLabel(currentModel, agyLabels), currentModel, shortName);
+  }
+
+  return {
+    groups: [...groups.entries()].map(([label, items]) => ({ label, items })),
+    labelOf: (slug: string) => names.get(slug) ?? slug,
+  };
+}
+
+function CallSettingsSection(props: { readonly companion: CompanionEntry; readonly titled: boolean }) {
+  const { companion } = props;
+  const config = useRemoteEnvironmentRuntime(companion.environmentId)?.serverConfig;
+  const [sheet, setSheet] = useState<"model" | "effort" | null>(null);
+  const voiceModel = companion.callVoiceModel;
+  const { groups, labelOf } = buildMobileVoiceModelGroups(
+    config,
+    companion.callVoiceModels,
+    voiceModel?.model ?? null,
+  );
+
+  const persistVoiceModel = (next: CallVoiceModel | null) => {
+    setSheet(null);
+    if (
+      (next === null && voiceModel === null) ||
+      (next !== null && voiceModel !== null && next.model === voiceModel.model && next.effort === voiceModel.effort)
+    ) {
+      return;
+    }
+    saveCallVoiceModel(companion, next).catch((error: unknown) => {
+      console.warn("[CompanionNamesSettingsScreen] saveCallVoiceModel failed:", error);
+      Alert.alert(copy.saveFailed, copy.retryHint);
+    });
+  };
+
+  const chooseCallEffort = (effort: CallEffort) => {
+    setSheet(null);
+    if (effort === companion.callEffort) return;
+    saveCallEffort(companion, effort).catch((error: unknown) => {
+      console.warn("[CompanionNamesSettingsScreen] saveCallEffort failed:", error);
+      Alert.alert(copy.saveFailed, copy.retryHint);
+    });
+  };
+
+  const chooseVoiceEffort = (effort: VoiceModelEffort) => {
+    if (!voiceModel) return;
+    persistVoiceModel({ model: voiceModel.model, effort });
+  };
+
   return (
-    <SettingsSection
-      title={props.titled ? `${companion.title} · ${copy.callThinking}` : copy.callThinking}
-      footer={copy.callThinkingFooter}
-    >
-      {CALL_EFFORTS.map((effort, index) => (
-        <ListChoiceRow
-          key={effort}
-          label={EFFORT_COPY[effort].label}
-          description={EFFORT_COPY[effort].detail}
-          selected={companion.callEffort === effort}
-          separated={index > 0}
-          onPress={() => choose(effort)}
+    <>
+      <SettingsSection
+        title={props.titled ? `${companion.title} · ${copy.voiceCall}` : copy.voiceCall}
+        footer={voiceModel ? copy.callVoiceModelOnFooter : copy.callVoiceModelOffFooter}
+      >
+        <ListRow
+          label={copy.callVoiceModel}
+          description={voiceModel ? copy.callVoiceModelActiveDetail : copy.callVoiceModelSameDetail}
+          detail={voiceModel ? labelOf(voiceModel.model) : copy.callEffortConversation}
+          onPress={() => setSheet("model")}
         />
-      ))}
-    </SettingsSection>
+        <View className="ml-4 h-[0.5px] bg-border" />
+        <ListRow
+          label={voiceModel ? copy.callVoiceEffort : copy.callThinking}
+          description={voiceModel ? copy.callVoiceEffortDetail : EFFORT_COPY[companion.callEffort].detail}
+          detail={voiceModel ? EFFORT_COPY[voiceModel.effort].label : EFFORT_COPY[companion.callEffort].label}
+          onPress={() => setSheet("effort")}
+        />
+      </SettingsSection>
+      {sheet === "model" ? (
+        <Sheet title={copy.callVoiceModel} onClose={() => setSheet(null)}>
+          <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-5 px-4 pt-2 pb-8">
+            <ListSection>
+              <ListChoiceRow
+                label={copy.callEffortConversation}
+                description={copy.callVoiceModelSameDetail}
+                selected={voiceModel === null}
+                onPress={() => persistVoiceModel(null)}
+              />
+            </ListSection>
+            {groups.length > 0 ? (
+              groups.map((group) => (
+                <ListSection key={group.label} title={group.label}>
+                  {group.items.map((item, index) => (
+                    <ListChoiceRow
+                      key={item.slug}
+                      label={item.name}
+                      selected={voiceModel?.model === item.slug}
+                      separated={index > 0}
+                      onPress={() => persistVoiceModel({ model: item.slug, effort: voiceModel?.effort ?? "medium" })}
+                    />
+                  ))}
+                </ListSection>
+              ))
+            ) : (
+              <Text textRole="footnote" className="px-4 text-foreground-muted">
+                {copy.callVoiceNoModels}
+              </Text>
+            )}
+          </ScrollView>
+        </Sheet>
+      ) : null}
+      {sheet === "effort" ? (
+        <Sheet title={voiceModel ? copy.callVoiceEffort : copy.callThinking} onClose={() => setSheet(null)}>
+          <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-5 px-4 pt-2 pb-8">
+            <ListSection footer={voiceModel ? copy.callVoiceEffortDetail : copy.callThinkingFooter}>
+              {voiceModel
+                ? VOICE_MODEL_EFFORTS.map((effort, index) => (
+                    <ListChoiceRow
+                      key={effort}
+                      label={EFFORT_COPY[effort].label}
+                      description={EFFORT_COPY[effort].detail}
+                      selected={voiceModel.effort === effort}
+                      separated={index > 0}
+                      onPress={() => chooseVoiceEffort(effort)}
+                    />
+                  ))
+                : CALL_EFFORTS.map((effort, index) => (
+                    <ListChoiceRow
+                      key={effort}
+                      label={EFFORT_COPY[effort].label}
+                      description={EFFORT_COPY[effort].detail}
+                      selected={companion.callEffort === effort}
+                      separated={index > 0}
+                      onPress={() => chooseCallEffort(effort)}
+                    />
+                  ))}
+            </ListSection>
+          </ScrollView>
+        </Sheet>
+      ) : null}
+    </>
   );
 }
 
@@ -109,7 +324,7 @@ export function CompanionNamesSettingsScreen() {
           ))}
         </SettingsSection>
         {callers.map((companion) => (
-          <CallThinkingSection
+          <CallSettingsSection
             key={`call:${companion.environmentId}:${companion.id}`}
             companion={companion}
             titled={callers.length > 1 || companions.length > 1}

@@ -61,8 +61,15 @@ export async function settingsView(service, { env = process.env, showPairingCode
   return {
     companion: status.settings,
     proactivePreferences: proactivePreferences(env),
-    choices: { heartbeatEveryMinutes: HEARTBEAT_MINUTES, heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES,
-      maxDailyCap: MAX_PROACTIVE_CAP, steerAllow: status.steerAllow },
+    choices: {
+      heartbeatEveryMinutes: HEARTBEAT_MINUTES,
+      heartbeatJitterMinutes: HEARTBEAT_JITTER_MINUTES,
+      maxDailyCap: MAX_PROACTIVE_CAP,
+      steerAllow: status.steerAllow,
+      callEffort: status.callEfforts,
+      voiceModelEffort: status.voiceModelEfforts,
+      ...(Array.isArray(status.callVoiceModels) ? { callVoiceModels: status.callVoiceModels } : {}),
+    },
     ...(withTelegram ? { telegram: await telegramView(service, { showPairingCode }) } : {}),
     pieces: pieces.map((piece) => ({
       id: piece.id,
@@ -126,7 +133,7 @@ export function unknownFields(patch, shape, prefix = '') {
     const name = `${prefix}${key}`;
     if (!shape || typeof shape !== 'object' || !(key in shape)) { out.push(name); continue; }
     const inner = shape[key];
-    if (name === 'reply.targets') continue;
+    if (name === 'reply.targets' || name === 'companion.reply.targets' || name === 'call.voiceModel' || name === 'companion.call.voiceModel') continue;
     if (value && typeof value === 'object' && !Array.isArray(value) && inner && typeof inner === 'object' && !Array.isArray(inner))
       out.push(...unknownFields(value, inner, `${name}.`));
   }

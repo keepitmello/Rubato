@@ -17,12 +17,14 @@ import {
   listConfiguredAgyModels,
   resolveCompanionAgy,
 } from './companion-agy.mjs';
+import { VOICE_FRONT_OPEN_EVENT, openCompanionVoiceFront } from './companion-voice-front.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
 const AGY_STEER_SUB = Symbol('rubato.hosted.agy-steer-sub');
 const AGY_USER_STEER = Symbol('rubato.hosted.agy-user-steer');
+const VOICE_FRONT_SUB = Symbol('rubato.hosted.voice-front-sub');
 export const AGY_RESTORE_ERROR = Symbol('rubato.hosted.agy-restore-error');
 /**
  * The model and thinking level the branch held before the runtime opened. Opening resolves the
@@ -234,6 +236,49 @@ export function installAgyLiveUserSteer(runtime, getRoute = () => runtime?.[AGY_
     session._queueSteer = originalQueueSteer;
     session[AGY_USER_STEER] = undefined;
   };
+}
+
+/**
+ * Connects `call.mjs` inside a companion runtime to the engine's ephemeral voice-front runner
+ * (`companion-voice-front.mjs`) over the session eventBus, without touching the main session's
+ * model, effort, or history.
+ */
+export function installCompanionVoiceFrontBridge(runtime, {
+  env = process.env,
+  cwd,
+  agentDir,
+  openVoiceFront = openCompanionVoiceFront,
+} = {}) {
+  const bus = runtime?.session?.resourceLoader?.eventBus;
+  if (!bus || typeof bus.on !== 'function' || runtime[VOICE_FRONT_SUB]) return () => {};
+  const unsubscribe = bus.on(VOICE_FRONT_OPEN_EVENT, (req) => {
+    if (!req || typeof req !== 'object' || req.promise) return;
+    req.promise = openVoiceFront({
+      voiceModel: req.voiceModel,
+      callId: req.callId,
+      config: req.config,
+      env: req.env ?? env,
+      runtime,
+      cwd: cwd ?? runtime.session?.sessionManager?.getCwd?.(),
+      agentDir,
+      onDelegate: req.onDelegate,
+      onError: req.onError,
+      signal: req.signal,
+    });
+  });
+  const cleanup = () => {
+    if (typeof unsubscribe === 'function') unsubscribe();
+    runtime[VOICE_FRONT_SUB] = undefined;
+  };
+  runtime[VOICE_FRONT_SUB] = cleanup;
+  const originalDispose = runtime.dispose;
+  if (typeof originalDispose === 'function') {
+    runtime.dispose = (...args) => {
+      cleanup();
+      return originalDispose.apply(runtime, args);
+    };
+  }
+  return cleanup;
 }
 
 // One engine process is a profile boundary. Do not let a second caller repin
@@ -538,6 +583,9 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
           const entries = runtime.session.sessionManager.getBranch();
           const routeEntry = entries.findLast(entry => entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY);
           if (metadata.companion || routeEntry) {
+            if (metadata.companion) {
+              installCompanionVoiceFrontBridge(runtime, { env: scope.env, cwd: metadata.cwd, agentDir });
+            }
             try {
               if (routeEntry) {
                 scheduled = scheduledAgy(routeEntry.data.model, routeEntry.data.thinking);

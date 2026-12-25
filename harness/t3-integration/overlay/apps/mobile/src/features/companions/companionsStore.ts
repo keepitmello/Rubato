@@ -17,11 +17,14 @@ import Storage from "expo-sqlite/kv-store";
 import { callApi, type CallableCompanion } from "./callStore";
 import {
   COMPANIONS_CACHE_KEY,
+  decodeCallVoiceModel,
   decodeCompanions,
   encodeCompanions,
   knownThreadId,
   sameCompanionsSnapshot,
   type CallEffort,
+  type CallVoiceModel,
+  type CallVoiceModelOption,
   type CompanionEntry,
 } from "./companionModel";
 import { decodeOnboarding } from "./onboardingModel";
@@ -49,12 +52,25 @@ interface CompanionStatus {
   readonly avatarVersion?: number | null;
   readonly pictureSet?: boolean;
   readonly onboarding?: unknown;
-  readonly settings?: { readonly enabled?: boolean; readonly call?: { readonly effort?: CallEffort } };
+  readonly settings?: {
+    readonly enabled?: boolean;
+    readonly call?: { readonly effort?: CallEffort; readonly voiceModel?: CallVoiceModel | null };
+  };
   /** Whether it takes voice calls at all; its call settings only mean something then. */
   readonly calls?: boolean;
+  /** Selectable models for the dedicated voice-call model picker. */
+  readonly callVoiceModels?: readonly CallVoiceModelOption[];
 }
 
-export { CALL_EFFORTS, type CallEffort, type CompanionEntry } from "./companionModel";
+export {
+  CALL_EFFORTS,
+  VOICE_MODEL_EFFORTS,
+  type CallEffort,
+  type CallVoiceModel,
+  type CallVoiceModelOption,
+  type CompanionEntry,
+  type VoiceModelEffort,
+} from "./companionModel";
 
 interface CompanionsView {
   readonly companions: readonly CompanionEntry[];
@@ -164,6 +180,8 @@ async function loadEnvironment(environmentId: EnvironmentId): Promise<CompanionE
         callable: callable.find((entry) => entry.id === item.id) ?? null,
         calls: item.calls === true,
         callEffort: item.settings?.call?.effort ?? "medium",
+        callVoiceModel: decodeCallVoiceModel(item.settings?.call?.voiceModel),
+        ...(Array.isArray(item.callVoiceModels) ? { callVoiceModels: item.callVoiceModels } : {}),
         activeModelSelection: item.activeModelSelection ?? null,
       };
     }),
@@ -184,6 +202,24 @@ export async function saveCallEffort(companion: CompanionEntry, effort: CallEffo
     put(status.settings?.call?.effort ?? effort);
   } catch (error) {
     put(companion.callEffort);
+    throw error;
+  }
+}
+
+/** Saves the optional dedicated voice-call model (or null for same-as-chat) in the Mac's companion settings. */
+export async function saveCallVoiceModel(companion: CompanionEntry, voiceModel: CallVoiceModel | null): Promise<void> {
+  const same = (item: CompanionEntry) => item.environmentId === companion.environmentId && item.id === companion.id;
+  const put = (value: CallVoiceModel | null) =>
+    publish({ companions: view.companions.map((item) => (same(item) ? { ...item, callVoiceModel: value } : item)) });
+  put(voiceModel);
+  try {
+    const status = await companionCall<CompanionStatus>(companion.environmentId, "save-settings", {
+      companionId: companion.id,
+      patch: { call: { voiceModel } },
+    });
+    put(decodeCallVoiceModel(status.settings?.call?.voiceModel));
+  } catch (error) {
+    put(companion.callVoiceModel);
     throw error;
   }
 }
@@ -212,7 +248,7 @@ export async function createCompanion(environmentId: EnvironmentId, selection: C
         {
           environmentId, id, title: copy.newCompanion, macTitle: null, sessionId: null, threadId: null, art: null,
           avatarVersion: null, callsUser: null, since: null, onboarding: decodeOnboarding({ items: [] }),
-          callable: null, calls: false, callEffort: "medium",
+          callable: null, calls: false, callEffort: "medium", callVoiceModel: null,
         },
       ],
     });

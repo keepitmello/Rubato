@@ -356,3 +356,37 @@ test('show exposes update metadata and overridesDefault; acknowledge requires a 
   assert.equal(ack.pieces.find((p) => p.id === 'companion').defaultChanged, undefined);
   assert.equal(readFileSync(path.join(box.env.RUBATO_COMPANION_HOME, 'prompt', 'companion.md'), 'utf8'), '# Legacy override\n');
 });
+
+test('companion_settings shows call.voiceModel choices and round-trips set, effort update, and clear', async (t) => {
+  const box = setup(t, { telegram: false });
+  box.transcript([appEntry('u1', '통화 전용 모델 헬륨으로 바꿔줘')]);
+  const shown = await box.call({ action: 'show' });
+  assert.equal(shown.settings.companion.call.voiceModel, null);
+  assert.deepEqual(shown.settings.choices.callEffort, ['conversation', 'low', 'medium', 'high']);
+  assert.deepEqual(shown.settings.choices.voiceModelEffort, ['low', 'medium', 'high']);
+  assert.ok(Array.isArray(shown.settings.choices.callVoiceModels));
+
+  const setRes = await box.call({
+    action: 'change',
+    change: { companion: { call: { voiceModel: { model: 'agy/gemini-helium', effort: 'medium' } } } },
+  });
+  assert.deepEqual(setRes.settings.companion.call.voiceModel, { model: 'agy/gemini-helium', effort: 'medium' });
+  assert.deepEqual(readSettings(box.env).call.voiceModel, { model: 'agy/gemini-helium', effort: 'medium' });
+
+  const effortRes = await box.call({
+    action: 'change',
+    change: { companion: { call: { voiceModel: { effort: 'low' } } } },
+  });
+  assert.deepEqual(effortRes.settings.companion.call.voiceModel, { model: 'agy/gemini-helium', effort: 'low' });
+
+  await assert.rejects(
+    box.call({ action: 'change', change: { companion: { call: { voiceModel: { model: 'agy/gemini-helium', bogus: 1 } } } } }),
+    (error) => error.code === 'invalid',
+  );
+
+  const cleared = await box.call({
+    action: 'change',
+    change: { companion: { call: { voiceModel: null } } },
+  });
+  assert.equal(cleared.settings.companion.call.voiceModel, null);
+});

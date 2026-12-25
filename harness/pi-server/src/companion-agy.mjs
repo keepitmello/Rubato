@@ -913,16 +913,21 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
   sessionId, forkSessionId, forkMessageId, slotId, speedStore, speedStateDir, spawnProcess = spawn, now = Date.now,
   availableCommandsWaitMs = AVAILABLE_COMMANDS_WAIT_MS,
   unreadyReopenDelaysMs = UNREADY_SESSION_REOPEN_DELAYS_MS,
-  cancelGraceMs = CANCEL_GRACE_MS }) {
+  cancelGraceMs = CANCEL_GRACE_MS,
+  voiceFront = false }) {
   signal?.throwIfAborted();
   const isSession = Boolean(scheduled || ordinary);
-  const mcpName = mcp?.name || (isSession ? 'rubato_session' : 'rubato_companion');
-  nativeRead = Boolean(nativeRead);
-  const description = isSession ? 'Rubato lead' : 'Rubato companion';
+  const mcpName = mcp?.name || (voiceFront ? 'rubato_voice_front' : isSession ? 'rubato_session' : 'rubato_companion');
+  nativeRead = voiceFront ? false : Boolean(nativeRead);
+  const description = voiceFront ? 'Rubato companion voice call' : isSession ? 'Rubato lead' : 'Rubato companion';
   const nativeReadNote = nativeRead
     ? ' Use the native `read_file` tool directly to read files and media — it natively reads images, PDFs, audio files, and videos (both frames and audio tracks) without external tools.'
     : '';
-  const preamble = isSession
+  const preamble = voiceFront
+    ? `Use only the live voice-call tools on the scoped MCP server \`${mcpName}\`: ` +
+      '`call_say`, `call_pass`, `delegate_to_companion`, and the read-only memory lookup tools declared there. ' +
+      'Only `call_say` is spoken aloud; `call_pass` yields silently. Other MCP servers and built-in tools are not part of this toolset.'
+    : isSession
     ? `Use the Rubato tools on the session-scoped MCP server \`${mcpName}\`. Core workspace tools are already loaded; discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`).${nativeReadNote}`
     : `Rubato tools for this conversation are on the companion-scoped MCP server \`${mcpName}\`. ` +
       `Discover deferred Rubato tools with \`tool_search\` and call them via \`call_tool\` (\`name\`, \`arguments\`). ` +
@@ -1217,10 +1222,14 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
             for (const dispatch of active.waiting.splice(0)) dispatch();
             active.unavailableTools = [];
             result = await (active.running = connection.request('session/prompt', { sessionId, prompt: [{ type: 'text', text:
-              `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
-              `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
-              'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
-              'If you cannot continue with those tools, explain the blocker to the user.' }] }));
+              voiceFront
+                ? `That tool is unavailable during this live call and was not executed. ` +
+                  `Use only the tools on \`${mcpName}\` (call_say, call_pass, read-only memory lookup, or delegate_to_companion). ` +
+                  'For any action or execution, briefly acknowledge with call_say and call delegate_to_companion.'
+                : `The previous tool was unavailable in this Rubato conversation and was not executed. ` +
+                  `Continue using only the tools on the session-scoped MCP server \`${mcpName}\`; ` +
+                  'discover tools with its tool_search if needed. Do not repeat already completed actions. ' +
+                  'If you cannot continue with those tools, explain the blocker to the user.' }] }));
             while (active.steeredQueue.length) result = await active.steeredQueue.shift();
             signal?.throwIfAborted();
             if (active.unavailableTools.length) {

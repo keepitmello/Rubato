@@ -20,6 +20,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInnerReader, sessionFile } from './inner.mjs';
+import { availableVoiceModels } from './voice-models.mjs';
 import { settlementRow, listPresentations, markRead, readPresentation, readPresence } from '../../../companion/presentations.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -150,6 +151,8 @@ export function createCompanionService(options = {}) {
     throw new CompanionRequestError(500, 'companion-unavailable', `The companion module could not load: ${error.message}`);
   }));
 
+  const listVoiceModels = options.listVoiceModels ?? availableVoiceModels;
+
   const status = (companion) => ({
     id: env.RUBATO_COMPANION_ID || 'segno',
     title: companion.readProfile?.(env)?.facts?.name || env.RUBATO_COMPANION_TITLE || companion.COMPANION_TITLE,
@@ -161,6 +164,8 @@ export function createCompanionService(options = {}) {
     // only mean something then.
     calls: callsOn(),
     callEfforts: companion.CALL_EFFORTS,
+    voiceModelEfforts: companion.VOICE_MODEL_EFFORTS,
+    callVoiceModels: listVoiceModels(env),
   });
   const callsOn = () => {
     try { return JSON.parse(env.RUBATO_COMPANION_CALL || '{}').enabled === true; }

@@ -262,3 +262,41 @@ it("shows major update badges, companion override warning, cumulative notes, and
   await act(async () => rowEl.querySelector<HTMLButtonElement>('[data-rubato-companion-ack="companion"]')!.click());
   expect(fake.calls.find((call) => call.action === "acknowledge-update")?.body).toEqual({ companionId: "segno", id: "companion" });
 });
+
+it("renders Voice calls controls cleanly for same-as-chat and dedicated voice-call model states", async () => {
+  const callVoiceModels = [
+    { model: "agy/gemini-helium", name: "Helium", provider: "agy", group: "Antigravity" },
+    { model: "anthropic/claude-haiku-5-5", name: "Haiku 5.5", provider: "anthropic", group: "Anthropic" },
+  ];
+  fake.companions = [
+    row("segno", "Segno", {
+      calls: true,
+      callEfforts: ["conversation", "low", "medium", "high"],
+      voiceModelEfforts: ["low", "medium", "high"],
+      callVoiceModels,
+      settings: { ...settings, call: { effort: "medium", voiceModel: null } },
+    }),
+    row("roo", "Roo", {
+      calls: true,
+      callEfforts: ["conversation", "low", "medium", "high"],
+      voiceModelEfforts: ["low", "medium", "high"],
+      callVoiceModels,
+      settings: { ...settings, call: { effort: "medium", voiceModel: { model: "agy/gemini-helium", effort: "low" } } },
+    }),
+  ];
+  const host = await mount();
+  await vi.waitFor(() => expect(host.querySelector("#rubato-companion-call")).not.toBeNull());
+  const sameSection = host.querySelector("#rubato-companion-call")!;
+  expect(sameSection.textContent).toContain("Voice calls");
+  expect(sameSection.querySelector("#rubato-companion-call-voice-model")?.textContent).toContain("Same as chat");
+  expect(sameSection.querySelector("#rubato-companion-call-effort")).not.toBeNull();
+  expect(sameSection.querySelector("#rubato-companion-call-voice-effort")).toBeNull();
+
+  // Switching to companion with dedicated voiceModel shows model label + dedicated effort row.
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-rubato-companion-item="roo"]')!.click());
+  await vi.waitFor(() => expect(host.querySelector('[data-rubato-companion-detail="roo"]')).not.toBeNull());
+  const dedicatedSection = host.querySelector("#rubato-companion-call")!;
+  expect(dedicatedSection.querySelector("#rubato-companion-call-voice-model")?.textContent).toContain("Helium");
+  expect(dedicatedSection.querySelector("#rubato-companion-call-voice-effort")?.textContent).toContain("Low");
+  expect(dedicatedSection.querySelector("#rubato-companion-call-effort")).toBeNull();
+});

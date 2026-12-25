@@ -92,6 +92,37 @@ export function askFirstText(settings) {
  */
 export const CALL_EFFORTS = Object.freeze(['conversation', 'low', 'medium', 'high']);
 /**
+ * `call.voiceModel` names an optional dedicated fast model for live voice calls (intent
+ * companion-call-voice-front). Null keeps the call on the main companion session as before.
+ * Normalized stored shape when enabled: `{ model: "<provider>/<id>", effort: "low" | "medium" | "high" }`.
+ */
+export const VOICE_MODEL_EFFORTS = Object.freeze(['low', 'medium', 'high']);
+export const DEFAULT_VOICE_MODEL_EFFORT = 'medium';
+const VOICE_MODEL_ID = /^[A-Za-z0-9][\w.-]*\/[^\s]{1,200}$/;
+const INTERNAL_AGY_PREFIX = 'rubato-companion-acp';
+
+function validVoiceModelId(raw) {
+  const model = typeof raw === 'string' ? raw.trim() : '';
+  if (!VOICE_MODEL_ID.test(model)) return null;
+  const provider = model.slice(0, model.indexOf('/'));
+  if (provider.startsWith(INTERNAL_AGY_PREFIX)) return null;
+  return model;
+}
+
+export function normalizeVoiceModel(value) {
+  if (value == null || value === '' || value === 'off') return null;
+  if (typeof value === 'string') {
+    const model = validVoiceModelId(value);
+    return model ? { model, effort: DEFAULT_VOICE_MODEL_EFFORT } : null;
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  if (Object.keys(value).some((key) => key !== 'model' && key !== 'effort')) return null;
+  const model = validVoiceModelId(value.model);
+  if (!model) return null;
+  if (value.effort !== undefined && !VOICE_MODEL_EFFORTS.includes(value.effort)) return null;
+  return { model, effort: value.effort ?? DEFAULT_VOICE_MODEL_EFFORT };
+}
+/**
  * `dream.docs` is the dream's second job, document upkeep (dream/docs.mjs, dream/docs.md): how often
  * it comes (`cadence`) and the folders or files it tends (`roots`). Each root is `{ path, mode }`:
  * `edit` changes it in place and is only for a place inside the companion's home; `branch` works in
@@ -182,7 +213,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   greetings: Object.freeze({ enabled: true, morning: true, night: true, morningTime: '09:07', nightTime: '00:07' }),
   schedule: Object.freeze({ sources: Object.freeze([]) }),
   location: Object.freeze({ source: '' }),
-  call: Object.freeze({ effort: 'medium' }),
+  call: Object.freeze({ effort: 'medium', voiceModel: null }),
   dream: Object.freeze({ models: Object.freeze([]), docs: Object.freeze({ cadence: 'weekly', roots: Object.freeze([
     Object.freeze({ path: './memory/work', mode: 'edit' }),
     Object.freeze({ path: './prompt', mode: 'report' }),
@@ -308,7 +339,10 @@ export function normalizeSettings(value, env = process.env) {
     schedule: { sources },
     location: { source: typeof location.source === 'string' && location.source.trim().length <= LOCATION_SOURCE_LIMIT
       ? location.source.trim() : DEFAULT_SETTINGS.location.source },
-    call: { effort: CALL_EFFORTS.includes(call.effort) ? call.effort : DEFAULT_SETTINGS.call.effort },
+    call: {
+      effort: CALL_EFFORTS.includes(call.effort) ? call.effort : DEFAULT_SETTINGS.call.effort,
+      voiceModel: normalizeVoiceModel(call.voiceModel),
+    },
     dream: { models: normalizeDreamModels(input.dream?.models), docs: normalizeDocs(input.dream?.docs, env) },
     reply: { targets: normalizeReplyTargets(input.reply?.targets) },
     steer: { allow: steerAllow },
@@ -363,10 +397,48 @@ export function writeSettings(patch, env = process.env) {
     }
   }
   const call = patch.call;
+  let nextVoiceModel = current.call.voiceModel;
   if (call !== undefined) {
-    if (!call || typeof call !== 'object') throw new TypeError('call must be an object');
+    if (!call || typeof call !== 'object' || Array.isArray(call)) throw new TypeError('call must be an object');
     if (call.effort !== undefined && !CALL_EFFORTS.includes(call.effort))
       throw new TypeError(`call.effort must be one of ${CALL_EFFORTS.join(', ')}`);
+    if (call.voiceModel !== undefined) {
+      const vm = call.voiceModel;
+      if (vm === null || vm === '' || vm === 'off') {
+        nextVoiceModel = null;
+      } else if (typeof vm === 'string') {
+        const model = validVoiceModelId(vm);
+        if (!model) {
+          throw new TypeError('call.voiceModel must be null, "off", "<provider>/<id>", or { model, effort }');
+        }
+        nextVoiceModel = { model, effort: DEFAULT_VOICE_MODEL_EFFORT };
+      } else if (vm && typeof vm === 'object' && !Array.isArray(vm)) {
+        const extra = Object.keys(vm).filter((key) => key !== 'model' && key !== 'effort');
+        if (extra.length) {
+          throw new TypeError(`call.voiceModel takes only model and effort, not ${extra.join(', ')}`);
+        }
+        if (vm.effort !== undefined && !VOICE_MODEL_EFFORTS.includes(vm.effort)) {
+          throw new TypeError(`call.voiceModel.effort must be one of ${VOICE_MODEL_EFFORTS.join(', ')}`);
+        }
+        if (vm.model !== undefined) {
+          const model = validVoiceModelId(vm.model);
+          if (!model) {
+            throw new TypeError('call.voiceModel.model must be "<provider>/<id>"');
+          }
+          nextVoiceModel = { model, effort: vm.effort ?? DEFAULT_VOICE_MODEL_EFFORT };
+        } else {
+          if (!current.call.voiceModel?.model) {
+            throw new TypeError('call.voiceModel.model must be "<provider>/<id>"');
+          }
+          if (vm.effort === undefined) {
+            throw new TypeError('call.voiceModel must specify model or effort');
+          }
+          nextVoiceModel = { model: current.call.voiceModel.model, effort: vm.effort };
+        }
+      } else {
+        throw new TypeError('call.voiceModel must be null, "off", "<provider>/<id>", or { model, effort }');
+      }
+    }
   }
   const location = patch.location;
   if (location !== undefined) {
@@ -462,7 +534,7 @@ export function writeSettings(patch, env = process.env) {
       quietHours: { ...current.heartbeat.quietHours, ...(heartbeat?.quietHours ?? {}) },
     },
     greetings: { ...current.greetings, ...greetings }, schedule: { ...current.schedule, ...schedule },
-    location: { ...current.location, ...location }, call: { ...current.call, ...call },
+    location: { ...current.location, ...location }, call: { ...current.call, ...call, voiceModel: nextVoiceModel },
     dream: { ...current.dream, ...dream, docs: { ...current.dream.docs, ...dream?.docs } },
     reply: { targets: mergedReplyTargets },
     steer: { allow: steer?.allow !== undefined ? steer.allow : current.steer.allow },

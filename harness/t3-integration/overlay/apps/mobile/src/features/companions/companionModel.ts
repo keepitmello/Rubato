@@ -13,6 +13,24 @@ import { decodeOnboarding, type Onboarding } from "./onboardingModel";
 export type CallEffort = "conversation" | "low" | "medium" | "high";
 export const CALL_EFFORTS: readonly CallEffort[] = ["conversation", "low", "medium", "high"];
 
+/** Dedicated voice-call model effort levels (harness/companion/companion.mjs VOICE_MODEL_EFFORTS). */
+export type VoiceModelEffort = "low" | "medium" | "high";
+export const VOICE_MODEL_EFFORTS: readonly VoiceModelEffort[] = ["low", "medium", "high"];
+
+/** Normalized dedicated voice-call model setting (`settings.call.voiceModel`). */
+export interface CallVoiceModel {
+  readonly model: string;
+  readonly effort: VoiceModelEffort;
+}
+
+/** One selectable voice-call model returned by the Mac companion service. */
+export interface CallVoiceModelOption {
+  readonly model: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly group?: string;
+}
+
 export interface CompanionEntry {
   readonly environmentId: EnvironmentId;
   readonly id: string;
@@ -38,6 +56,10 @@ export interface CompanionEntry {
   /** Whether it takes voice calls, and how much it thinks on one. */
   readonly calls: boolean;
   readonly callEffort: CallEffort;
+  /** Optional dedicated voice-call model; null keeps live calls on the main companion session. */
+  readonly callVoiceModel: CallVoiceModel | null;
+  /** Selectable models for the voice-call model picker, refreshed live from the Mac. */
+  readonly callVoiceModels?: readonly CallVoiceModelOption[];
   /** The active model selection persisted on the companion's session, when set. */
   readonly activeModelSelection?: CompanionModelSelection | null;
 }
@@ -49,7 +71,7 @@ export const COMPANIONS_CACHE_KEY = "rubato.companions.v1";
  * state and only a fresh answer may say yes.
  */
 export function encodeCompanions(companions: readonly CompanionEntry[]): string {
-  return JSON.stringify(companions.map(({ callable: _callable, ...entry }) => entry));
+  return JSON.stringify(companions.map(({ callable: _callable, callVoiceModels: _callVoiceModels, ...entry }) => entry));
 }
 
 /** Faces can be megabytes of base64. Compare their strings directly without copying them
@@ -66,6 +88,17 @@ export function sameCompanionsSnapshot(a: readonly CompanionEntry[], b: readonly
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const textOrNull = (value: unknown): string | null => (text(value) ? value : null);
+
+/** Decodes a normalized `{ model, effort }` voice-call model, or null when absent or invalid. */
+export function decodeCallVoiceModel(value: unknown): CallVoiceModel | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const model = typeof record.model === "string" ? record.model.trim() : "";
+  if (!model || !model.includes("/") || model.startsWith("rubato-companion-acp")) return null;
+  const rawEffort = record.effort;
+  if (rawEffort !== undefined && !VOICE_MODEL_EFFORTS.includes(rawEffort as VoiceModelEffort)) return null;
+  return { model, effort: (rawEffort as VoiceModelEffort | undefined) ?? "medium" };
+}
 
 /** The kept list, without any entry that does not read as one; empty for anything else. */
 export function decodeCompanions(stored: string | null): CompanionEntry[] {
@@ -97,6 +130,7 @@ export function decodeCompanions(stored: string | null): CompanionEntry[] {
       callable: null,
       calls: item.calls === true,
       callEffort: CALL_EFFORTS.includes(item.callEffort as CallEffort) ? (item.callEffort as CallEffort) : "medium",
+      callVoiceModel: decodeCallVoiceModel(item.callVoiceModel),
     }];
   });
 }

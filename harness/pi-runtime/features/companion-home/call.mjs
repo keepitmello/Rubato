@@ -12,12 +12,14 @@ import { buildEnvelope, SESSION_MESSAGE_TYPE } from "../session-link/message.mjs
 export const CALL_SAY_TOOL = "call_say";
 export const CALL_PASS_TOOL = "call_pass";
 export const CALL_TOOLS = Object.freeze([CALL_SAY_TOOL, CALL_PASS_TOOL]);
+export const DELEGATE_TO_COMPANION_TOOL = "delegate_to_companion";
+export const VOICE_FRONT_OPEN_EVENT = "rubato.call.voice-front.open";
 /**
  * Tools that hand work to another session or agent. When one succeeds during a call, the call
  * hears a `handoff` event and plays its cue (harness/companion/call-agent/cues.mjs).
  */
 export const CALL_HANDOFF_TOOLS = Object.freeze(["session_create", "session_send", "Agent", "AgentSend", "team_create",
-  "browser_agent", "deep_research", "gemini_task"]);
+  "browser_agent", "deep_research", "gemini_task", DELEGATE_TO_COMPANION_TOOL]);
 /** Rings the person; it is not a move inside a call turn, so it is not one of CALL_TOOLS. */
 export const CALL_USER_TOOL = "call_user";
 /** The call service (harness/companion/call-agent/control.mjs) that rings the person's devices. */
@@ -35,6 +37,42 @@ const NOTED_CUTS_KEPT = 200;
  */
 export const CALL_EFFORTS = Object.freeze(["conversation", "low", "medium", "high"]);
 export const DEFAULT_CALL_EFFORT = "medium";
+/**
+ * Optional dedicated fast voice-call front model, from `call.voiceModel` in settings.json.
+ * Mirrors VOICE_MODEL_EFFORTS / normalizeVoiceModel in harness/companion/companion.mjs.
+ */
+export const VOICE_MODEL_EFFORTS = Object.freeze(["low", "medium", "high"]);
+export const DEFAULT_VOICE_MODEL_EFFORT = "medium";
+const VOICE_MODEL_ID = /^[A-Za-z0-9][\w.-]*\/[^\s]{1,200}$/;
+const INTERNAL_AGY_PREFIX = "rubato-companion-acp";
+const MAX_MERGE_TURNS = 24;
+const MAX_MERGE_LINE_CHARS = 240;
+const MAX_MERGE_CHARS = 5000;
+
+export function normalizeCallVoiceModel(value) {
+  if (value == null || value === "" || value === "off") return null;
+  const parseId = raw => {
+    const model = typeof raw === "string" ? raw.trim() : "";
+    if (!VOICE_MODEL_ID.test(model)) return null;
+    if (model.slice(0, model.indexOf("/")).startsWith(INTERNAL_AGY_PREFIX)) return null;
+    return model;
+  };
+  if (typeof value === "string") {
+    const model = parseId(value);
+    return model ? { model, effort: DEFAULT_VOICE_MODEL_EFFORT } : null;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return null;
+  if (Object.keys(value).some(key => key !== "model" && key !== "effort")) return null;
+  const model = parseId(value.model);
+  if (!model) return null;
+  if (value.effort !== undefined && !VOICE_MODEL_EFFORTS.includes(value.effort)) return null;
+  return { model, effort: value.effort ?? DEFAULT_VOICE_MODEL_EFFORT };
+}
+
+const clipText = (value, max) => {
+  const s = String(value ?? "").trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+};
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const text = value => ({ type: "text", text: value });
 const voice = value => `[voice] ${value}`;
@@ -120,7 +158,7 @@ function normalizeCall(config = {}) {
 }
 
 /** Every stateful object lives in this factory, never in a shared module-global singleton. */
-export function createCompanionCall(pi, { env = process.env, config = callConfig(env), onError = () => {}, registry } = {}) {
+export function createCompanionCall(pi, { env = process.env, config = callConfig(env), onError = () => {}, registry, createVoiceFront } = {}) {
   // Direct transport callers historically supply just host and port.
   if (config.enabled === undefined) config = { ...config, enabled: true };
   const home = companionHomeFor(env);
@@ -134,8 +172,12 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     effortFile = path.join(stateDir, "effort.json");
   }
   configure(config);
-  let server, ctx, active, call, starting, closed = false, briefed = false, admission = Promise.resolve();
+  let server, ctx, active, activeVoiceTurn = null, call, starting, closed = false, briefed = false, admission = Promise.resolve();
   let briefTransport = null;
+  // Delegations dispatched from a voice front to the main companion session; survives hangup so
+  // late results route cleanly to chat (`reply`) when the call has already ended.
+  const pendingDelegations = new Map();
+  let hadPostCallReply = false;
   const isAgy = () => ctx?.model?.api === "rubato-companion-acp";
   // MCP can't terminate ACP's prompt. Its final acknowledgement isn't work, but
   // the next call input must wait for a new run rather than steer that acknowledgement.
@@ -176,6 +218,160 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const effort = JSON.parse(readFileSync(path.join(home, "settings.json"), "utf8"))?.call?.effort;
       return CALL_EFFORTS.includes(effort) ? effort : DEFAULT_CALL_EFFORT;
     } catch { return DEFAULT_CALL_EFFORT; }
+  }
+  function callVoiceModel() {
+    try {
+      const raw = JSON.parse(readFileSync(path.join(home, "settings.json"), "utf8"))?.call?.voiceModel;
+      return normalizeCallVoiceModel(raw);
+    } catch { return null; }
+  }
+  function openDelegations(callId) {
+    return [...pendingDelegations.values()].filter(item =>
+      (!callId || item.callId === callId) && !item.spokenInCall && !item.sentToChat && item.status !== "failed");
+  }
+  function buildVoiceCallEndSummary(current) {
+    const seconds = Math.max(1, Math.round((Date.now() - current.startedAt) / 1000));
+    const userLabel = config.userLabel || "user";
+    const companionLabel = config.companionLabel || env.RUBATO_COMPANION_TITLE || "companion";
+    const lines = [`[voice] 통화 종료 (약 ${seconds}초)`];
+    const log = current.voiceLog.filter(item => typeof item?.text === "string" && item.text.trim());
+    if (log.length > 0) {
+      const kept = log.slice(-MAX_MERGE_TURNS);
+      const omitted = log.length - kept.length;
+      lines.push("통화 대화 기록:");
+      if (omitted > 0) lines.push(`- (앞선 ${omitted}개 발화 생략)`);
+      for (const item of kept) {
+        const who = item.role === "user" ? userLabel : companionLabel;
+        const tag = item.fromMain ? " (본체 발화)" : "";
+        lines.push(`- ${who}${tag}: ${clipText(item.text.replace(/\s+/g, " "), MAX_MERGE_LINE_CHARS)}`);
+      }
+    }
+    if (current.delegations.length > 0) {
+      lines.push("통화 중 위임 작업:");
+      for (const item of current.delegations) {
+        const state = item.spokenInCall ? "통화 중 전달 완료"
+          : item.sentToChat ? "채팅 전달 완료"
+          : item.status === "failed" ? "실패"
+          : "진행 중";
+        lines.push(`- [${item.id}] (${state}) ${clipText(item.task, 160)}`);
+      }
+      if (current.delegations.some(item => !item.spokenInCall && !item.sentToChat && item.status !== "failed")) {
+        lines.push("진행 중인 위임 작업이 끝나면 통화가 이미 종료됐으니 결과를 채팅(`reply`)으로 자연스럽게 전해줘.");
+      }
+    }
+    if (config.recordTranscripts !== false) {
+      lines.push(`전체 녹취: ${path.join(transcriptDir, `${localDate()}.md`)}`);
+    }
+    return clipText(lines.join("\n"), MAX_MERGE_CHARS);
+  }
+  function handleDelegation(originCall, { task, context, urgency } = {}) {
+    const trimmedTask = typeof task === "string" ? task.trim() : "";
+    if (!trimmedTask) throw new Error("task is required");
+    const id = `del-${randomUUID().slice(0, 8)}`;
+    const delegation = {
+      id,
+      callId: originCall.id,
+      task: trimmedTask,
+      context: typeof context === "string" ? context.trim() : "",
+      urgency: urgency === "urgent" ? "urgent" : "normal",
+      createdAt: Date.now(),
+      status: "dispatched",
+      spokenInCall: false,
+      sentToChat: false,
+    };
+    originCall.delegations.push(delegation);
+    pendingDelegations.set(id, delegation);
+    while (pendingDelegations.size > 20) pendingDelegations.delete(pendingDelegations.keys().next().value);
+    if (call === originCall) callEvent({ t: "handoff", tool: DELEGATE_TO_COMPANION_TOOL });
+
+    const userLabel = config.userLabel || "user";
+    const companionLabel = config.companionLabel || env.RUBATO_COMPANION_TITLE || "companion";
+    const recent = originCall.voiceLog.slice(-6).map(item =>
+      `- ${item.role === "user" ? userLabel : companionLabel}: ${clipText(item.text.replace(/\s+/g, " "), 200)}`);
+    const promptLines = [
+      `[voice] 실시간 통화 중 위임된 요청 (${id})`,
+      `요청: ${trimmedTask}`,
+      ...(delegation.context ? [`추가 맥락: ${delegation.context}`] : []),
+      ...(recent.length ? ["방금 통화 흐름:", ...recent] : []),
+      "통화가 아직 열려 있을 때 결과나 중요한 진행이 나오면 `call_say`로 자연스럽게 짧게 말해줘.",
+      "통화가 이미 끝났거나 링크·상세 정리가 필요하면 `reply`로 채팅에 자연스럽게 남겨줘.",
+    ];
+    const delegationText = promptLines.join("\n");
+    const messageId = randomUUID();
+    const busy = ctx?.isIdle?.() === false;
+    let status = "started";
+    if (busy) {
+      if (isAgy()) {
+        const liveSteer = { text: delegationText, messageId, accepted: false };
+        pi.events?.emit?.("rubato.acp.steer", liveSteer);
+        if (liveSteer.accepted) {
+          system(delegationText, { triggerTurn: false, messageId });
+          status = "steered";
+        } else {
+          // `deliverAs: "followUp"` runs right after the active turn settles (`agent.followUp`),
+          // whereas `deliverAs: "nextTurn"` would stall until an unrelated future user prompt().
+          system(delegationText, { triggerTurn: true, deliverAs: "followUp", messageId });
+          status = "queued";
+        }
+      } else {
+        system(delegationText, { triggerTurn: true, deliverAs: "steer", messageId });
+        status = "steered";
+      }
+    } else {
+      system(delegationText, { triggerTurn: true, messageId });
+    }
+    return { id, status };
+  }
+  function startVoiceFront(current) {
+    const abort = new AbortController();
+    current.voiceFrontAbort = abort;
+    const req = {
+      callId: current.id,
+      voiceModel: current.voiceModel,
+      config,
+      env,
+      onDelegate: payload => handleDelegation(current, payload),
+      onError,
+      signal: abort.signal,
+    };
+    let promise = null;
+    if (typeof createVoiceFront === "function") {
+      promise = Promise.resolve().then(() => createVoiceFront(req));
+    } else if (typeof pi.events?.emit === "function") {
+      pi.events.emit(VOICE_FRONT_OPEN_EVENT, req);
+      if (req.promise) promise = Promise.resolve(req.promise);
+    }
+    if (!promise) {
+      current.voiceFrontFailed = true;
+      return;
+    }
+    current.voiceFrontPromise = promise.then(front => {
+      if (!front || typeof front.runTurn !== "function") {
+        current.voiceFrontFailed = true;
+        return null;
+      }
+      if (call !== current || closed || abort.signal.aborted) {
+        try { front.close?.(); } catch (error) { onError(error); }
+        return null;
+      }
+      current.voiceFront = front;
+      current.usedVoiceFront = true;
+      return front;
+    }, error => {
+      if (call === current && !abort.signal.aborted) {
+        current.voiceFrontFailed = true;
+        onError(error);
+      }
+      return null;
+    });
+  }
+  async function resolveVoiceFront(current) {
+    if (!current || !current.voiceModel || current.voiceFrontFailed) return null;
+    if (current.voiceFront) return current.voiceFront;
+    if (!current.voiceFrontPromise) return null;
+    const front = await current.voiceFrontPromise;
+    if (call !== current || closed) return null;
+    return front;
   }
   function restoreEffort() {
     if (isAgy()) return;
@@ -223,6 +419,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   function finish(turn, reason, status = "completed") {
     if (turn.closed) return;
     if (active === turn) active = undefined;
+    if (activeVoiceTurn === turn) activeVoiceTurn = null;
     clearTimeout(turn.timer);
     const result = reason ? { t: "error", message: reason }
       : { t: "done", text: turn.said.trim(), source: turn.said.trim() ? CALL_SAY_TOOL
@@ -232,6 +429,9 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     turn.closed = true;
     if (turn.said.trim() && turn.sayId) noteSpoken(turn.sayId, turn.said);
     if (turn.said.trim()) transcript(config.companionLabel || env.RUBATO_COMPANION_TITLE || "companion", turn.said.trim());
+    if (turn.said.trim() && turn.voiceFrontCall) {
+      turn.voiceFrontCall.voiceLog.push({ role: "companion", text: turn.said.trim(), at: Date.now() });
+    }
     try { writeJson(turn.file, { ...turn.receipt, status, result, endedAt: Date.now() }); } catch (error) { onError(error); }
     turn.response.end();
   }
@@ -302,13 +502,27 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     const current = call; call = undefined; briefed = false; briefTransport = null;
     clearInterval(current.timer);
     try { clearCapability("call", current.owner, env); } catch (error) { onError(error); }
+    try { current.voiceFrontAbort?.abort(); } catch (error) { onError(error); }
+    try { current.voiceFront?.close?.(); } catch (error) { onError(error); }
+    current.voiceFront = null;
     // Hanging up ends what the call hears, not what the companion is doing.
+    if (activeVoiceTurn) {
+      const vt = activeVoiceTurn;
+      finish(vt, "call ended", "interrupted");
+      try { vt.abortController?.abort(); } catch (error) { onError(error); }
+    }
     if (active) finish(active, "call ended", "interrupted");
     between.clear();
-    restoreEffort();
+    if (current.enteredEffort) restoreEffort();
     try {
-      system(`[voice] 통화 종료 (약 ${Math.max(1, Math.round((Date.now() - current.startedAt) / 1000))}초)`,
-        ctx?.isIdle?.() === false ? { deliverAs: "nextTurn" } : {});
+      if (current.usedVoiceFront) {
+        // Persist append-only call summary without `deliverAs: "nextTurn"` so Pi flushes it to
+        // sessionManager cleanly at turn end (`_pendingCustomMessages`) even mid-delegation.
+        system(buildVoiceCallEndSummary(current));
+      } else {
+        system(`[voice] 통화 종료 (약 ${Math.max(1, Math.round((Date.now() - current.startedAt) / 1000))}초)`,
+          ctx?.isIdle?.() === false ? { deliverAs: "nextTurn" } : {});
+      }
     } catch (error) { onError(error); }
     current.response.end();
     // Finish the HTTP acknowledgement before closing the old port.
@@ -376,6 +590,18 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     callEvent({ t: "say_end", sayId: held.sayId });
     if (held.committed.trim() && id) noteSpoken(id, held.committed);
     if (held.committed.trim()) transcript(config.companionLabel || env.RUBATO_COMPANION_TITLE || "companion", held.committed.trim());
+    if (held.committed.trim() && call?.usedVoiceFront) {
+      const spokenText = held.committed.trim();
+      call.voiceLog.push({ role: "companion", text: spokenText, at: Date.now(), fromMain: true });
+      try { call.voiceFront?.noteMainUpdate?.(spokenText); } catch (error) { onError(error); }
+      call.hadMainSpeech = true;
+      if (!working()) {
+        for (const item of openDelegations(call.id)) {
+          item.spokenInCall = true;
+          item.status = "completed";
+        }
+      }
+    }
     authorize(id, CALL_SAY_TOOL);
     return true;
   }
@@ -437,15 +663,27 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       if (request.method === "GET" && url.pathname === "/call/health") {
         const health = { ok: true, runtime: "pi", sessionId: ctx?.sessionManager?.getSessionId?.(),
           model: ctx?.model?.id, contextTokens: ctx?.getContextUsage?.()?.tokens,
-          busy: Boolean(active) || working(), briefed, briefTransport };
+          busy: Boolean(active || activeVoiceTurn) || working(), briefed, briefTransport,
+          ...(call?.voiceModel ? { voiceModel: call.voiceModel } : {}) };
         if (url.searchParams.get("watch") !== "1") return json(response, 200, health);
         const id = url.searchParams.get("callId")?.trim();
         if (!id) return json(response, 422, { error: "callId is required" });
         endCall(); stream(response);
-        call = { id, owner: randomUUID(), response, startedAt: Date.now() };
+        const vm = callVoiceModel();
+        call = {
+          id, owner: randomUUID(), response, startedAt: Date.now(),
+          voiceModel: vm, usedVoiceFront: false, voiceFront: null, voiceFrontPromise: null,
+          voiceFrontAbort: null, voiceFrontFailed: false, voiceLog: [], delegations: [], enteredEffort: false,
+          hadMainSpeech: false,
+        };
         renewCapability("call", call.owner, { env });
-        enterCallEffort();
-        response.write(JSON.stringify({ ...health, callId: id }) + "\n");
+        if (vm) {
+          startVoiceFront(call);
+        } else {
+          enterCallEffort();
+          call.enteredEffort = true;
+        }
+        response.write(JSON.stringify({ ...health, callId: id, ...(vm ? { voiceModel: vm } : {}) }) + "\n");
         const current = call;
         current.timer = setInterval(() => {
           try {
@@ -463,6 +701,13 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       if (url.pathname === "/call/end") return json(response, 200,
         { ok: true, ended: !input.callId || input.callId === call?.id ? endCall() : false });
       if (url.pathname === "/call/cancel") {
+        if (activeVoiceTurn && input.turnId && activeVoiceTurn.clientId === input.turnId) {
+          const vt = activeVoiceTurn;
+          const shouldAbort = !vt.said.trim() && vt.toolsBeforeSay.length === 0;
+          finish(vt, "cancelled by call client", "interrupted");
+          if (shouldAbort) try { vt.abortController?.abort(); } catch (error) { onError(error); }
+          return json(response, 200, { ok: true, cancelled: true });
+        }
         const turn = active;
         const cancelled = Boolean(turn && input.turnId && turn.clientId === input.turnId);
         if (cancelled) {
@@ -478,7 +723,8 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const cut = !opportunity && input.cut && typeof input.cut === "object" ? input.cut : null;
       if (!opportunity && !heard) return json(response, 422, { error: "text is required" });
       await aborting;
-      if (opportunity && (!call || active || working()))
+      const front = await resolveVoiceFront(call);
+      if (opportunity && (!call || (front ? Boolean(activeVoiceTurn) : (Boolean(active) || working()))))
         return json(response, 409, { error: "no idle active call for an opportunity" });
       const clientId = typeof input.turnId === "string" && input.turnId.trim() ? input.turnId.trim() : randomUUID();
       const file = safe(ledgerFile(clientId));
@@ -495,6 +741,12 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         return;
       }
       // Cancel the superseded turn; abort only if it is still a pure, unspoken ghost generation.
+      if (activeVoiceTurn) {
+        const prevVoice = activeVoiceTurn;
+        const shouldAbort = !prevVoice.said.trim() && prevVoice.toolsBeforeSay.length === 0;
+        finish(prevVoice, "superseded by a new call turn", "interrupted");
+        if (shouldAbort) try { prevVoice.abortController?.abort(); } catch (error) { onError(error); }
+      }
       if (active) {
         const previous = active;
         const shouldAbort = canAbortGhost(previous);
@@ -511,6 +763,84 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       receipt = { clientId, digest, bootId, status: "running", sessionId: ctx?.sessionManager?.getSessionId?.(), startedAt: Date.now() };
       writeJson(file, receipt, true);
       stream(response);
+      if (front) {
+        const currentCall = call;
+        const abortController = new AbortController();
+        const turn = {
+          clientId, file, receipt, messageId, prompt, kind: opportunity ? "opportunity" : "reply",
+          ownsRun: false, startedOwnRun: false, assistantDone: false, response, closed: false, armed: true,
+          said: "", seen: new Map(), toolsBeforeSay: [], abortController, voiceFrontCall: currentCall,
+        };
+        activeVoiceTurn = turn;
+        turn.timer = setTimeout(() => {
+          if (activeVoiceTurn === turn) {
+            finish(turn, "call turn timed out", "interrupted");
+            try { abortController.abort(); } catch (error) { onError(error); }
+          }
+        }, timeoutMs);
+        response.on("close", () => {
+          if (activeVoiceTurn !== turn) return;
+          const shouldAbort = !turn.said.trim() && turn.toolsBeforeSay.length === 0;
+          finish(turn, undefined, "interrupted");
+          if (shouldAbort) try { abortController.abort(); } catch (error) { onError(error); }
+        });
+        const cutNote = !opportunity && cut ? cutNoteFor(cut) : null;
+        if (!opportunity) {
+          noteCompanionActivity({ env });
+          transcript(config.userLabel || "user", heard);
+          currentCall.voiceLog.push({ role: "user", text: heard, at: Date.now() });
+        }
+        void front.runTurn({
+          prompt,
+          cutNote,
+          opportunity,
+          transport,
+          turnId: clientId,
+          signal: abortController.signal,
+          callbacks: {
+            onThinking: (kind, contentIndex) => {
+              if (activeVoiceTurn === turn && !turn.closed) eventTiming(turn, kind, { contentIndex });
+            },
+            onSayDelta: (index, value) => {
+              if (activeVoiceTurn !== turn || turn.closed) return;
+              if (!turn.firstChar) { turn.firstChar = true; eventTiming(turn, "call_say_first_char"); }
+              commit(turn, index, value, false);
+            },
+            onSayFinal: (index, value, id) => {
+              if (activeVoiceTurn !== turn || turn.closed) return;
+              if (!turn.firstChar) { turn.firstChar = true; eventTiming(turn, "call_say_first_char"); }
+              commit(turn, index, value, true);
+              turn.sayId = id;
+            },
+            onPass: () => {
+              if (activeVoiceTurn === turn && !turn.closed) turn.passed = true;
+            },
+            onToolStart: (toolName, toolCallId) => {
+              if (activeVoiceTurn !== turn || turn.closed) return;
+              turn.toolsBeforeSay.push(toolName);
+              callEvent({ t: "work", busy: true });
+              eventTiming(turn, "tool_execution_start", { toolName, toolCallId });
+            },
+            onToolEnd: (toolName, toolCallId, isError) => {
+              if (activeVoiceTurn !== turn || turn.closed) return;
+              eventTiming(turn, "tool_execution_end", { toolName, toolCallId, ...(isError ? { isError: true } : {}) });
+            },
+          },
+        }).then(() => {
+          if (activeVoiceTurn === turn && !working()) callEvent({ t: "work", busy: false });
+          if (activeVoiceTurn === turn && !turn.closed) {
+            for (const [index, held] of turn.seen) commit(turn, index, held.latest, true);
+            finish(turn);
+          }
+        }, error => {
+          if (activeVoiceTurn === turn && !working()) callEvent({ t: "work", busy: false });
+          if (activeVoiceTurn === turn && !turn.closed) {
+            onError(error);
+            finish(turn, error?.message || "voice front turn failed", "interrupted");
+          }
+        });
+        return;
+      }
       const turn = { clientId, file, receipt, messageId, prompt, kind: opportunity ? "opportunity" : "reply",
         ownsRun: false, startedOwnRun: false, assistantDone: false, response, closed: false, armed: false, said: "", seen: new Map(), toolsBeforeSay: [] };
       active = turn;
@@ -545,6 +875,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     } catch (error) {
       onError(error);
       if (active?.response === response) finish(active, error.message, "interrupted");
+      else if (activeVoiceTurn?.response === response) finish(activeVoiceTurn, error.message, "interrupted");
       else if (!response.headersSent) json(response, error.status ?? 500, { error: error.message });
       else response.end();
     }
@@ -563,7 +894,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   });
   function delivered(name) {
     const result = name === CALL_PASS_TOOL ? "Passed silently on the call." : "Delivered on the call.";
-    if (isAgy() && !activeTools.size) {
+    if (isAgy() && !activeTools.size && !call?.usedVoiceFront) {
       closingReply = true;
       callEvent({ t: "work", busy: false });
       return { terminate: true, content: [text(`${result} End this turn now without further text or tool calls.`)] };
@@ -595,7 +926,12 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
         if (!turn && name === CALL_SAY_TOOL) {
           if (abortingGhost) return { isError: true, content: [text("Not spoken: this voice turn was cancelled.")] };
           if (typeof args?.text !== "string" || !args.text.trim()) return { isError: true, content: [text("Nothing to say.")] };
-          if (!sayBetween(`run:${id}`, args.text, true, null)) return { isError: true, content: [text("No call is open, so nothing was spoken.")] };
+          if (!sayBetween(`run:${id}`, args.text, true, null)) {
+            const hadDelegation = openDelegations().length > 0;
+            return { isError: true, content: [text(hadDelegation
+              ? "The call has already ended, so nothing was spoken. Deliver this update to the user in chat with reply instead."
+              : "No call is open, so nothing was spoken.")] };
+          }
           return delivered(name);
         }
         if (!turn && name === CALL_PASS_TOOL) {
@@ -721,6 +1057,11 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     if (closed) return;
     closed = true;
     clearInterval(polling);
+    if (activeVoiceTurn) {
+      const vt = activeVoiceTurn;
+      finish(vt, "companion session is closing", "interrupted");
+      try { vt.abortController?.abort(); } catch (error) { onError(error); }
+    }
     if (active) finish(active, "companion session is closing", "interrupted");
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     abortingGhost = false;
@@ -833,6 +1174,19 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     }
     if (kind === "tool_execution_end" && !event.isError && CALL_HANDOFF_TOOLS.includes(event.toolName))
       callEvent({ t: "handoff", tool: event.toolName });
+    if (kind === "tool_execution_end" && !event.isError && event.toolName === "reply") {
+      const closedOpen = openDelegations().filter(item => !call || call.id !== item.callId);
+      if (closedOpen.length > 0) {
+        hadPostCallReply = true;
+        if (!working()) {
+          for (const item of closedOpen) {
+            item.sentToChat = true;
+            item.status = "completed";
+          }
+          hadPostCallReply = false;
+        }
+      }
+    }
     if (!active?.armed || CALL_TOOLS.includes(event.toolName)) return;
     if (kind === "tool_execution_start") active.toolsBeforeSay.push(event.toolName);
     eventTiming(active, kind, { toolName: event.toolName, toolCallId: event.toolCallId, ...(event.isError ? { isError: true } : {}) });
@@ -840,7 +1194,23 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   pi.on("agent_settled", () => {
     activeTools.clear();
     abortingGhost = false;
-    callEvent({ t: "work", busy: false });
+    if (!activeVoiceTurn) callEvent({ t: "work", busy: false });
+    if (call?.usedVoiceFront && call.hadMainSpeech) {
+      for (const item of openDelegations(call.id)) {
+        item.spokenInCall = true;
+        item.status = "completed";
+      }
+      call.hadMainSpeech = false;
+    }
+    if (hadPostCallReply) {
+      for (const item of openDelegations()) {
+        if (!call || call.id !== item.callId) {
+          item.sentToChat = true;
+          item.status = "completed";
+        }
+      }
+      hadPostCallReply = false;
+    }
     if (pendingGhost) { const ghost = pendingGhost; pendingGhost = null; ghost.finishEntry(); }
     const waiters = settleWaiters; settleWaiters = [];
     for (const resolve of waiters) resolve();

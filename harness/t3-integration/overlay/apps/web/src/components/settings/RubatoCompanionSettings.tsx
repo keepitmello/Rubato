@@ -31,12 +31,18 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider, ServerSettings } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  companionModelAccounts, companionGeminiStart, isCompanionEngineModel, signedOutCompanionAccounts,
+  AGY_CLI_ACCOUNT_LABEL,
+  companionModelAccounts,
+  companionGeminiStart,
+  isCompanionEngineModel,
+  signedOutCompanionAccounts,
 } from "@t3tools/shared/rubatoCompanionModelChoice";
+import { agyUnifiedAccountAliases } from "@t3tools/shared/rubatoAgyAccounts";
 import { compareProposal } from "@t3tools/shared/rubatoProposal";
+import { rubatoProviderLabel } from "@t3tools/shared/rubatoProviderLabels";
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../../state/server";
 
 import { cn } from "../../lib/utils";
@@ -55,6 +61,7 @@ import {
   useUiText,
   waitForCompanionRoom,
   type CallEffort,
+  type CallVoiceModelOption,
   type CompanionChoice,
   type CompanionPiece,
   type CompanionPieceId,
@@ -63,6 +70,7 @@ import {
   type CompanionSummaries,
   type TelegramHeldMessage,
   type TelegramStatus,
+  type VoiceModelEffort,
 } from "../../state/rubatoCompanion";
 import {
   selectExternalCompanion,
@@ -123,6 +131,15 @@ const CALL_EFFORT_LABELS: Record<CallEffort, string> = {
   medium: "Medium reasoning",
   high: "High reasoning",
 };
+
+const VOICE_MODEL_EFFORT_LABELS: Record<VoiceModelEffort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
+
+const DEFAULT_VOICE_MODEL_EFFORTS: readonly VoiceModelEffort[] = ["low", "medium", "high"];
+const SAME_AS_CHAT_VOICE_MODEL = "__same_as_chat__";
 
 /** The summary cards' row names (contract `summaries` keys); the text in them is the companion's. */
 const WHO_ROWS: Record<string, string> = { line: "In a line", nature: "Nature", speech: "Speech", bond: "Between us" };
@@ -808,6 +825,245 @@ function CompanionModelSection({
           }
         />
       ) : null}
+    </Section>
+  );
+}
+
+interface VoiceModelGroup {
+  readonly label: string;
+  readonly items: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
+}
+
+function voiceModelGroupLabel(slug: string, agyLabels?: ReadonlyMap<string, string | null>): string {
+  const slash = slug.indexOf("/");
+  const route = slash > 0 ? slug.slice(0, slash) : slug;
+  if (route === "agy") {
+    const parts = slug.split("/");
+    const segment = parts.length >= 3 ? parts[1] : undefined;
+    if (segment && segment !== "main" && segment !== "default") {
+      const resolved = agyLabels?.get(segment);
+      if (resolved === null) return "Antigravity";
+      return `Antigravity · ${resolved ?? segment}`;
+    }
+    return "Antigravity";
+  }
+  return rubatoProviderLabel(route);
+}
+
+function buildCallVoiceModelGroups(
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  settings: ServerSettings | null | undefined,
+  fallbackModels: readonly CallVoiceModelOption[] | undefined,
+  currentModel: string | null,
+): { readonly groups: readonly VoiceModelGroup[]; readonly labelOf: (slug: string) => string } {
+  const rubatoEngine = (providers ?? []).find(
+    (provider) =>
+      provider.driver === "rubato-pi" &&
+      provider.enabled &&
+      provider.installed !== false &&
+      provider.availability !== "unavailable",
+  );
+  const signedOut = signedOutCompanionAccounts(providers ?? [], settings?.providerInstances, settings?.rubatoAccountNames);
+  const rubatoModels = (rubatoEngine?.models ?? []).filter((model) => isCompanionEngineModel(model.slug, signedOut));
+  const geminiAccounts = companionModelAccounts(providers ?? [], settings?.providerInstances, signedOut);
+  const agyAliases = agyUnifiedAccountAliases(settings?.providerInstances, settings?.rubatoAccountNames);
+  const agyLabels = new Map<string, string | null>();
+  for (const route of agyAliases.values()) {
+    agyLabels.set(route.alias, route.primary ? null : route.label);
+    agyLabels.set(route.ownerInstanceId, route.primary ? null : route.label);
+  }
+  for (const account of geminiAccounts) {
+    if (!agyLabels.has(account.instanceId)) {
+      agyLabels.set(account.instanceId, account.label === AGY_CLI_ACCOUNT_LABEL ? null : account.label);
+    }
+  }
+
+  const groups = new Map<string, Array<{ readonly slug: string; readonly name: string }>>();
+  const names = new Map<string, string>();
+  const add = (groupLabel: string, slug: string, name: string) => {
+    if (names.has(slug)) return;
+    names.set(slug, name);
+    const list = groups.get(groupLabel) ?? [];
+    list.push({ slug, name });
+    groups.set(groupLabel, list);
+  };
+
+  for (const model of rubatoModels) {
+    add(voiceModelGroupLabel(model.slug, agyLabels), model.slug, model.name);
+  }
+  for (const account of geminiAccounts) {
+    const isPrimaryCli = account.label === AGY_CLI_ACCOUNT_LABEL;
+    const aliasEntry = [...agyAliases.values()].find((entry) => entry.ownerInstanceId === account.instanceId);
+    const displayLabel = aliasEntry ? (aliasEntry.primary ? null : aliasEntry.label) : (isPrimaryCli ? null : account.label);
+    for (const model of account.models) {
+      if (displayLabel === null) {
+        const slug = `agy/${model.slug}`;
+        if (names.has(`agy/main/${model.slug}`) || (aliasEntry && names.has(`agy/${aliasEntry.alias}/${model.slug}`))) continue;
+        add("Antigravity", slug, model.name);
+      } else {
+        const slug = `agy/${account.instanceId}/${model.slug}`;
+        if (names.has(`agy/${displayLabel}/${model.slug}`) || (aliasEntry && names.has(`agy/${aliasEntry.alias}/${model.slug}`))) continue;
+        add(`Antigravity · ${displayLabel}`, slug, model.name);
+      }
+    }
+  }
+  if (groups.size === 0 && fallbackModels?.length) {
+    for (const entry of fallbackModels) {
+      add(entry.group ?? voiceModelGroupLabel(entry.model, agyLabels), entry.model, entry.name);
+    }
+  }
+  if (currentModel && !names.has(currentModel)) {
+    const shortName = currentModel.split("/").at(-1) ?? currentModel;
+    add(voiceModelGroupLabel(currentModel, agyLabels), currentModel, shortName);
+  }
+
+  return {
+    groups: [...groups.entries()].map(([label, items]) => ({ label, items })),
+    labelOf: (slug: string) => names.get(slug) ?? slug,
+  };
+}
+
+function CompanionCallSettingsSection({
+  companion,
+  busy,
+  save,
+}: {
+  companion: CompanionChoice;
+  busy: boolean;
+  save: (patch: CompanionSettingsPatch) => Promise<boolean>;
+}) {
+  const providers = useAtomValue(primaryServerProvidersAtom);
+  const serverSettings = useAtomValue(primaryServerSettingsAtom);
+  const call = companion.settings.call;
+  const voiceModel = call.voiceModel ?? null;
+  const { groups, labelOf } = buildCallVoiceModelGroups(
+    providers,
+    serverSettings,
+    companion.callVoiceModels,
+    voiceModel?.model ?? null,
+  );
+  const voiceModelEfforts = companion.voiceModelEfforts ?? DEFAULT_VOICE_MODEL_EFFORTS;
+
+  return (
+    <Section
+      id="rubato-companion-call"
+      title="Voice calls"
+      footer={
+        voiceModel
+          ? "Actions and heavy work still hand off to your main conversation seamlessly."
+          : "A dedicated voice-call model answers faster without disturbing your main conversation."
+      }
+    >
+      <Row
+        id="rubato-companion-call-voice-model"
+        title="Voice-call model"
+        description={
+          voiceModel
+            ? "Handles live voice replies while keeping your main conversation untouched"
+            : "Uses the conversation model during calls"
+        }
+        control={
+          <Select
+            value={voiceModel?.model ?? SAME_AS_CHAT_VOICE_MODEL}
+            disabled={busy}
+            onValueChange={(next) => {
+              if (typeof next !== "string") return;
+              if (next === SAME_AS_CHAT_VOICE_MODEL) {
+                if (voiceModel !== null) void save({ call: { voiceModel: null } });
+                return;
+              }
+              if (next === voiceModel?.model) return;
+              void save({ call: { voiceModel: { model: next, effort: voiceModel?.effort ?? "medium" } } });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-auto min-w-44 max-w-64"
+              aria-label="Voice-call model"
+              disabled={busy}
+            >
+              <SelectValue>
+                {voiceModel ? <span translate="no">{labelOf(voiceModel.model)}</span> : "Same as chat"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value={SAME_AS_CHAT_VOICE_MODEL}>Same as chat</SelectItem>
+              {groups.map((group) => (
+                <SelectGroup key={group.label}>
+                  <SelectGroupLabel>
+                    <span translate="no">{group.label}</span>
+                  </SelectGroupLabel>
+                  {group.items.map((item) => (
+                    <SelectItem key={item.slug} value={item.slug}>
+                      <span translate="no">{item.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {voiceModel ? (
+        <Row
+          id="rubato-companion-call-voice-effort"
+          title="Voice-call thinking effort"
+          description="Applies only to the voice-call model; your main conversation stays unchanged"
+          control={
+            <Select
+              value={voiceModel.effort}
+              disabled={busy}
+              onValueChange={(next) => {
+                if (typeof next === "string" && next !== voiceModel.effort) {
+                  void save({ call: { voiceModel: { model: voiceModel.model, effort: next as VoiceModelEffort } } });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-28"
+                aria-label="Voice-call thinking effort"
+                disabled={busy}
+              >
+                <SelectValue>{VOICE_MODEL_EFFORT_LABELS[voiceModel.effort] ?? voiceModel.effort}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {voiceModelEfforts.map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {VOICE_MODEL_EFFORT_LABELS[effort] ?? effort}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : (
+        <Row
+          id="rubato-companion-call-effort"
+          title="Thinking level on calls"
+          description="Less thinking answers sooner"
+          control={
+            <Select
+              value={call.effort}
+              disabled={busy}
+              onValueChange={(next) => {
+                if (typeof next === "string") void save({ call: { effort: next as CallEffort } });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking level on calls" disabled={busy}>
+                <SelectValue>{CALL_EFFORT_LABELS[call.effort]}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(companion.callEfforts ?? (Object.keys(CALL_EFFORT_LABELS) as CallEffort[])).map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {CALL_EFFORT_LABELS[effort]}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      )}
     </Section>
   );
 }
@@ -1624,6 +1880,8 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
 
       <CompanionModelSection companion={companion} environmentId={environmentId} threadId={threadId} />
 
+      {companion.calls ? <CompanionCallSettingsSection companion={companion} busy={busy} save={save} /> : null}
+
       <AskFirstSection settings={settings} busy={busy} language={language} save={save} />
 
       <Section id="rubato-companion-life" title="Life">
@@ -1651,32 +1909,6 @@ function CompanionDetail({ companion }: { companion: CompanionChoice }) {
             )
           }
         />
-        {companion.calls ? (
-          <Row
-            id="rubato-companion-call-effort"
-            title="Thinking level on calls"
-            description="Less thinking answers sooner"
-            control={
-              <Select
-                value={settings.call.effort}
-                onValueChange={(next) => {
-                  if (typeof next === "string") void save({ call: { effort: next as CallEffort } });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-auto min-w-36" aria-label="Thinking level on calls" disabled={busy}>
-                  <SelectValue>{CALL_EFFORT_LABELS[settings.call.effort]}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {(companion.callEfforts ?? (Object.keys(CALL_EFFORT_LABELS) as CallEffort[])).map((effort) => (
-                    <SelectItem key={effort} value={effort}>
-                      {CALL_EFFORT_LABELS[effort]}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        ) : null}
       </Section>
 
       <ConnectionsSection companion={companion} title={name} />

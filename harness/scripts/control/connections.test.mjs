@@ -43,6 +43,8 @@ test('lifecycle and companion-scoped settings use the registry and its validator
   const { choices, values } = await companions.show(ctx, { companionId });
   assert.deepEqual(values[0].modelSelection, modelSelection);
   assert.ok(Array.isArray(choices.models));
+  assert.deepEqual(choices.voiceModelEffort, ['low', 'medium', 'high']);
+  assert.ok(Array.isArray(choices.callVoiceModels));
   assert.match(choices.instanceId, /provider\/model.*Antigravity account/);
   assert.equal(values[0].settings.enabled, true);
   const patch = { heartbeat: { everyMinutes: choices.heartbeatEveryMinutes.at(-1) }, call: { effort: choices.callEffort.at(-1) } };
@@ -50,8 +52,30 @@ test('lifecycle and companion-scoped settings use the registry and its validator
   await companions.change(ctx, 'preferences', { companionId, text: 'No morning check-in.' });
   const [after] = (await companions.show(ctx, { companionId })).values;
   assert.equal(after.proactivePreferences, 'No morning check-in.');
-  assert.deepEqual(after.settings.call, patch.call);
+  assert.deepEqual(after.settings.call, { ...patch.call, voiceModel: null });
   assert.equal(after.settings.heartbeat.everyMinutes, patch.heartbeat.everyMinutes);
+  // Dedicated voice-call model round-trip: set, update effort in place, clear with null and "off", reject invalid.
+  const enabledVoice = await companions.change(ctx, 'settings', {
+    companionId,
+    patch: { call: { voiceModel: { model: 'agy/gemini-helium', effort: 'low' } } },
+  });
+  assert.deepEqual(enabledVoice.settings.call.voiceModel, { model: 'agy/gemini-helium', effort: 'low' });
+  const tunedVoice = await companions.change(ctx, 'settings', {
+    companionId,
+    patch: { call: { voiceModel: { effort: 'high' } } },
+  });
+  assert.deepEqual(tunedVoice.settings.call.voiceModel, { model: 'agy/gemini-helium', effort: 'high' });
+  const clearedNull = await companions.change(ctx, 'settings', {
+    companionId,
+    patch: { call: { voiceModel: null } },
+  });
+  assert.equal(clearedNull.settings.call.voiceModel, null);
+  assert.equal(clearedNull.settings.call.effort, patch.call.effort, 'clearing voiceModel preserves call.effort');
+  await companions.change(ctx, 'settings', { companionId, patch: { call: { voiceModel: 'anthropic/claude-haiku-5-5' } } });
+  const clearedOff = await companions.change(ctx, 'settings', { companionId, patch: { call: { voiceModel: 'off' } } });
+  assert.equal(clearedOff.settings.call.voiceModel, null);
+  await assert.rejects(companions.change(ctx, 'settings', { companionId, patch: { call: { voiceModel: 'rubato-companion-acp/gemini-helium' } } }));
+  await assert.rejects(companions.change(ctx, 'settings', { companionId, patch: { call: { voiceModel: { model: 'agy/gemini-helium', extra: true } } } }));
   await assert.rejects(companions.change(ctx, 'settings', { companionId, patch: { heartbeat: { everyMinutes: -1 } } }));
   await assert.rejects(companions.change(ctx, 'settings', { companionId, patch: { enable: true } }));
   assert.equal((await companions.change(ctx, 'delete', { companionId })).removedHome, true);

@@ -151,7 +151,7 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   writeSettings({ call: { effort: 'low' } }, env);
   writeSettings({ location: { source: ' ~/.claude/roo-channel/state/user.json ' } }, env);
   assert.deepEqual(readSettings(env), { enabled: true, heartbeat: { ...DEFAULT_SETTINGS.heartbeat, everyMinutes: 45 }, greetings: { ...DEFAULT_SETTINGS.greetings, enabled: false },
-    schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low' },
+    schedule: { sources: [{ kind: 'ics', location: 'https://cal.example/me.ics' }, { kind: 'markdown', location: '~/plan.md' }] }, location: { source: '~/.claude/roo-channel/state/user.json' }, call: { effort: 'low', voiceModel: null },
     dream: DEFAULT_SETTINGS.dream,
     reply: { targets: {} },
     steer: { allow: [] },
@@ -180,6 +180,32 @@ test('saved settings merge over what is stored and refuse what the page cannot o
   assert.throws(() => writeSettings({ heartbeat: { everyMinutes: 7 } }, env), /everyMinutes/);
   assert.throws(() => writeSettings({ enabled: 'yes' }, env), /enabled/);
   assert.throws(() => writeSettings({ call: { effort: 'max' } }, env), /call\.effort/);
+  // call.voiceModel validation and normalization
+  assert.equal(readSettings(env).call.voiceModel, null);
+  writeSettings({ call: { voiceModel: { model: 'agy/gemini-helium', effort: 'medium' } } }, env);
+  assert.deepEqual(readSettings(env).call.voiceModel, { model: 'agy/gemini-helium', effort: 'medium' });
+  // Updating effort alone keeps existing model
+  writeSettings({ call: { voiceModel: { effort: 'low' } } }, env);
+  assert.deepEqual(readSettings(env).call.voiceModel, { model: 'agy/gemini-helium', effort: 'low' });
+  // Updating an unrelated setting preserves call.voiceModel
+  writeSettings({ call: { effort: 'high' } }, env);
+  assert.deepEqual(readSettings(env).call.voiceModel, { model: 'agy/gemini-helium', effort: 'low' });
+  // String shorthand normalizes with default medium effort
+  writeSettings({ call: { voiceModel: 'anthropic/claude-haiku-4-5' } }, env);
+  assert.deepEqual(readSettings(env).call.voiceModel, { model: 'anthropic/claude-haiku-4-5', effort: 'medium' });
+  // Clearing with null or 'off' returns to null
+  writeSettings({ call: { voiceModel: 'off' } }, env);
+  assert.equal(readSettings(env).call.voiceModel, null);
+  writeSettings({ call: { voiceModel: { model: 'agy/antigravity-main/gemini-helium' } } }, env);
+  assert.deepEqual(readSettings(env).call.voiceModel, { model: 'agy/antigravity-main/gemini-helium', effort: 'medium' });
+  writeSettings({ call: { voiceModel: null } }, env);
+  assert.equal(readSettings(env).call.voiceModel, null);
+  // Invalid shapes rejected
+  assert.throws(() => writeSettings({ call: { voiceModel: { effort: 'low' } } }, env), /call\.voiceModel\.model/);
+  assert.throws(() => writeSettings({ call: { voiceModel: { model: 'gemini-helium' } } }, env), /call\.voiceModel\.model/);
+  assert.throws(() => writeSettings({ call: { voiceModel: { model: 'rubato-companion-acp/gemini-helium' } } }, env), /call\.voiceModel\.model/);
+  assert.throws(() => writeSettings({ call: { voiceModel: { model: 'agy/gemini-helium', effort: 'xhigh' } } }, env), /call\.voiceModel\.effort/);
+  assert.throws(() => writeSettings({ call: { voiceModel: { model: 'agy/gemini-helium', extra: true } } }, env), /call\.voiceModel takes only/);
   assert.throws(() => writeSettings({ location: 'here' }, env), /location must be an object/);
   writeFileSync(companionPaths(env).settings, '{ broken');
   assert.deepEqual(readSettings(env), DEFAULT_SETTINGS, 'an unreadable file reads as the defaults');

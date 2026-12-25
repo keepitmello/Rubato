@@ -28,7 +28,11 @@ export interface CompanionSettings {
     readonly sources: readonly { readonly kind: "ics" | "markdown"; readonly location: string; readonly name?: string }[];
   };
   /** The companion conversation's effort while a voice call is open; `conversation` keeps its own level. */
-  readonly call: { readonly effort: CallEffort };
+  readonly call: {
+    readonly effort: CallEffort;
+    /** Optional dedicated voice-call front model; null keeps live calls on the main companion session. */
+    readonly voiceModel?: CallVoiceModel | null;
+  };
   /** The dream's document upkeep: how often, and which places it tends (set by talking to the companion). */
   readonly dream?: {
     /** Its own dream ladder; empty means the user's memory.dream.models, then Rubato's own. */
@@ -41,6 +45,23 @@ export interface CompanionSettings {
 
 /** harness/companion/companion.mjs CALL_EFFORTS. */
 export type CallEffort = "conversation" | "low" | "medium" | "high";
+
+/** harness/companion/companion.mjs VOICE_MODEL_EFFORTS. */
+export type VoiceModelEffort = "low" | "medium" | "high";
+
+/** Normalized dedicated voice-call model configuration (`settings.call.voiceModel`). */
+export interface CallVoiceModel {
+  readonly model: string;
+  readonly effort: VoiceModelEffort;
+}
+
+/** One selectable voice-call model returned by the companion service (`callVoiceModels`). */
+export interface CallVoiceModelOption {
+  readonly model: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly group?: string;
+}
 
 /** One rung of a companion's own dream ladder (companion.mjs dream.models): no reasoning means the model's own. */
 export interface CompanionDreamModel {
@@ -70,6 +91,10 @@ export interface CompanionStatus {
   readonly calls?: boolean;
   /** The call efforts the engine accepts. */
   readonly callEfforts?: readonly CallEffort[];
+  /** The effort levels accepted for `call.voiceModel`. */
+  readonly voiceModelEfforts?: readonly VoiceModelEffort[];
+  /** Selectable models for the dedicated voice-call model picker. */
+  readonly callVoiceModels?: readonly CallVoiceModelOption[];
   /** What it calls the person and since when it is with them (ISO date). */
   readonly profile?: { readonly callsUser: string | null; readonly since: string | null };
   /** Moves when its picture changes; null when it has none. */
@@ -223,7 +248,10 @@ export interface CompanionSettingsPatch {
   readonly enabled?: boolean;
   readonly heartbeat?: CompanionSettings["heartbeat"];
   readonly schedule?: Partial<CompanionSettings["schedule"]>;
-  readonly call?: Partial<CompanionSettings["call"]>;
+  readonly call?: {
+    readonly effort?: CallEffort;
+    readonly voiceModel?: CallVoiceModel | string | null;
+  };
   readonly dream?: {
     readonly models?: readonly CompanionDreamModel[];
     readonly docs?: { readonly cadence?: DocsCadence; readonly roots?: readonly DocsRoot[] };

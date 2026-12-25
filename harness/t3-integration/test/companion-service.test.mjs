@@ -406,12 +406,73 @@ test('a companion that takes calls says so, and its thinking on calls is a saved
   assert.equal(byId.other.calls, true);
   assert.equal(byId.segno.calls, true, 'the built-in Segno registry enables calls by default');
   assert.equal(byId.other.settings.call.effort, 'medium');
+  assert.equal(byId.other.settings.call.voiceModel, null);
   assert.deepEqual(byId.other.callEfforts, ['conversation', 'low', 'medium', 'high']);
+  assert.deepEqual(byId.other.voiceModelEfforts, ['low', 'medium', 'high']);
+  assert.ok(Array.isArray(byId.other.callVoiceModels));
   const saved = await service.handle('save-settings', { companionId: 'other', patch: { call: { effort: 'high' } } });
   assert.equal(saved.settings.call.effort, 'high');
   assert.equal(JSON.parse(readFileSync(path.join(other, 'settings.json'), 'utf8')).call.effort, 'high',
     'the file the call bridge reads in the companion home');
+  const savedVoice = await service.handle('save-settings', {
+    companionId: 'other',
+    patch: { call: { voiceModel: { model: 'agy/gemini-helium', effort: 'medium' } } },
+  });
+  assert.deepEqual(savedVoice.settings.call.voiceModel, { model: 'agy/gemini-helium', effort: 'medium' });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(other, 'settings.json'), 'utf8')).call.voiceModel,
+    { model: 'agy/gemini-helium', effort: 'medium' });
+  const clearedVoice = await service.handle('save-settings', { companionId: 'other', patch: { call: { voiceModel: null } } });
+  assert.equal(clearedVoice.settings.call.voiceModel, null);
+  assert.equal(clearedVoice.settings.call.effort, 'high');
   await assert.rejects(service.handle('save-settings', { companionId: 'other', patch: { call: { effort: 'max' } } }), /call\.effort/);
+  await assert.rejects(service.handle('save-settings', { companionId: 'other', patch: { call: { voiceModel: { model: 'agy/gemini-helium', effort: 'xhigh' } } } }), /call\.voiceModel/);
+  await assert.rejects(service.handle('save-settings', { companionId: 'other', patch: { call: { voiceModel: 'rubato-companion-acp/gemini-helium' } } }), /call\.voiceModel/);
+});
+
+test('availableVoiceModels returns primary AGY, isolated AGY accounts, and connected native Pi models', async t => {
+  const { availableVoiceModels } = await import('../src/companion/voice-models.mjs');
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-voice-models-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = path.join(root, 't3-userdata');
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(path.join(stateDir, 'settings.json'), JSON.stringify({
+    providerInstances: {
+      'agy-main': {
+        driver: 'antigravity',
+        enabled: true,
+        displayName: 'Antigravity',
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [{ name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' }],
+      },
+      'agy-sub': {
+        driver: 'antigravity',
+        enabled: true,
+        displayName: 'Work [sub]',
+        config: { binaryPath: '/usr/local/bin/agy', authMethod: 'oauth-personal' },
+        environment: [
+          { name: 'RUBATO_LOCAL_AGY_AGENT', value: 'rubato-lead' },
+          { name: 'RUBATO_LOCAL_AGY_ISOLATED', value: '1' },
+        ],
+      },
+    },
+  }));
+  const env = { HOME: root, RUBATO_T3_STATE_DIR: stateDir };
+  const models = availableVoiceModels(env, {
+    agySignedIn: () => true,
+    detectConnectedAuth: () => ({ all: new Set(['anthropic', 'agy']) }),
+  });
+  assert.ok(models.some(m => m.model === 'agy/gemini-helium' && m.group === 'Antigravity'));
+  assert.ok(models.some(m => m.model === 'agy/agy-sub/gemini-helium' && m.group === 'Antigravity · sub'));
+  assert.ok(models.some(m => m.model === 'anthropic/claude-haiku-5-5' && m.group === 'Anthropic'));
+  assert.ok(!models.some(m => m.provider === 'xai'), 'disconnected providers are excluded');
+
+  const service = createCompanionService({
+    env,
+    defaultsDir,
+    listVoiceModels: () => [{ model: 'agy/gemini-helium', name: 'Helium', provider: 'agy', group: 'Antigravity' }],
+  });
+  const st = await service.handle('status', {});
+  assert.deepEqual(st.callVoiceModels, [{ model: 'agy/gemini-helium', name: 'Helium', provider: 'agy', group: 'Antigravity' }]);
 });
 
 // intent companion-manage: create, the list's profile part, the picture and proposals, as both apps call them.

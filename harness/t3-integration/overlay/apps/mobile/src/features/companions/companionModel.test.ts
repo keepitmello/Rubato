@@ -1,7 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decodeCompanions, encodeCompanions, knownThreadId, sameCompanionsSnapshot, type CompanionEntry } from "./companionModel";
+import {
+  decodeCallVoiceModel,
+  decodeCompanions,
+  encodeCompanions,
+  knownThreadId,
+  sameCompanionsSnapshot,
+  type CompanionEntry,
+} from "./companionModel";
 
 const roo: CompanionEntry = {
   environmentId: "env-mac" as EnvironmentId,
@@ -19,6 +26,7 @@ const roo: CompanionEntry = {
   callable: { id: "roo", title: "Roo", ready: true },
   calls: true,
   callEffort: "low",
+  callVoiceModel: { model: "agy/gemini-helium", effort: "low" },
 };
 
 describe("the kept companion list", () => {
@@ -48,8 +56,23 @@ describe("the kept companion list", () => {
     expect(decodeCompanions(stored)).toEqual([{
       environmentId: "env-mac", id: "segno", title: "segno", macTitle: "segno", sessionId: null, threadId: null,
       art: null, avatarVersion: null, pictureSet: false, callsUser: null, since: null, onboarding: null,
-      callable: null, calls: false, callEffort: "medium",
+      callable: null, calls: false, callEffort: "medium", callVoiceModel: null,
     }]);
+  });
+
+  it("decodes valid callVoiceModel entries and rejects malformed or internal ones", () => {
+    expect(decodeCallVoiceModel({ model: "agy/gemini-helium", effort: "low" })).toEqual({
+      model: "agy/gemini-helium",
+      effort: "low",
+    });
+    expect(decodeCallVoiceModel({ model: "anthropic/claude-haiku-5-5" })).toEqual({
+      model: "anthropic/claude-haiku-5-5",
+      effort: "medium",
+    });
+    expect(decodeCallVoiceModel({ model: "agy/gemini-helium", effort: "xhigh" })).toBeNull();
+    expect(decodeCallVoiceModel({ model: "rubato-companion-acp/gemini-helium", effort: "low" })).toBeNull();
+    expect(decodeCallVoiceModel({ model: "bare-model", effort: "low" })).toBeNull();
+    expect(decodeCallVoiceModel(null)).toBeNull();
   });
 
   it("keeps a nameless new companion nameless, with where its first conversation stands", () => {
