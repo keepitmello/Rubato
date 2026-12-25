@@ -1,8 +1,10 @@
 // At the context threshold, wrap up and compact. Before idle cache expiry, notes-mode
 // sessions save once and keep their window until the next user prompt actually arrives cold.
 // Ordinary summary-mode threads still wrap up and compact while the native cache is warm.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { capabilityActive, companionHomeFor } from "./companion-home.mjs";
 import { cacheSnapshot, resolveCachePolicy } from "./statusline.mjs";
 import { contextStrategy, NOTES_ROLLOVER_STRATEGY, SERVER_COMPACTION_STRATEGY } from "./context-budget.mjs";
@@ -104,6 +106,101 @@ function companionBusy(env, now) {
   } catch (error) {
     // A new companion may not have its first panel yet. Defer on other read failures.
     return error.code !== "ENOENT";
+  }
+}
+
+function resolveT3StateDbPath(env) {
+  if (!env || typeof env !== "object") return null;
+  if (env.RUBATO_T3_STATE_DB !== undefined) {
+    const explicit = String(env.RUBATO_T3_STATE_DB).trim();
+    if (!explicit) return null;
+    const resolved = resolve(explicit);
+    return existsSync(resolved) ? resolved : null;
+  }
+  const stateDir = typeof env.RUBATO_T3_STATE_DIR === "string" ? env.RUBATO_T3_STATE_DIR.trim() : "";
+  const rootEnv =
+    (typeof env.RUBATO_T3_HOME === "string" && env.RUBATO_T3_HOME.trim())
+    || (typeof env.T3CODE_HOME === "string" && env.T3CODE_HOME.trim())
+    || (typeof env.RUBATO_GUI_T3_HOME === "string" && env.RUBATO_GUI_T3_HOME.trim())
+    || "";
+  const dirs = [];
+  if (stateDir) {
+    dirs.push(stateDir);
+  } else if (rootEnv) {
+    dirs.push(join(rootEnv, "userdata"), join(rootEnv, "dev"), rootEnv);
+  } else {
+    const home =
+      (typeof env.HOME === "string" && env.HOME.trim())
+      || (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim())
+      || (env === process.env ? homedir() : "");
+    if (!home) return null;
+    const root = join(home, ".rubato", "t3-home");
+    dirs.push(join(root, "userdata"), join(root, "dev"), root);
+  }
+  for (const dir of dirs) {
+    for (const name of ["statev2.sqlite", "state.sqlite"]) {
+      const file = join(dir, name);
+      if (existsSync(file)) return file;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns true when the T3 app thread bound to `sessionId` is settled, archived, or deleted.
+ * Pre-expiry checkpoints must skip these threads so an idle 25m save never runs on an archived
+ * thread or wakes a settled thread back out of the Settled section.
+ */
+export function isThreadSettledOrArchived(sessionId, { env = process.env } = {}) {
+  if (typeof sessionId !== "string" || !sessionId.trim()) return false;
+  const dbPath = resolveT3StateDbPath(env);
+  if (!dbPath) return false;
+  let db;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA query_only = ON");
+    let row =
+      db.prepare(`
+        SELECT t.archived_at, t.deleted_at,
+          json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+          json_extract(t.payload_json, '$.settledAt') AS settled_at
+        FROM orchestration_v2_projection_provider_threads pt
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = pt.thread_id
+        WHERE pt.driver = 'rubato-pi'
+          AND json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') = ?
+        ORDER BY CASE WHEN t.deleted_at IS NULL THEN 0 ELSE 1 END, pt.updated_at DESC
+        LIMIT 1
+      `).get(sessionId)
+      ?? db.prepare(`
+        SELECT archived_at, deleted_at,
+          json_extract(payload_json, '$.settledOverride') AS settled_override,
+          json_extract(payload_json, '$.settledAt') AS settled_at
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id LIKE ?
+        ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, updated_at DESC
+        LIMIT 1
+      `).get(`import:%:${sessionId}`);
+    if (!row) {
+      try {
+        row = db.prepare(`
+          SELECT t.archived_at, t.deleted_at,
+            json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+            json_extract(t.payload_json, '$.settledAt') AS settled_at
+          FROM provider_session_runtime b
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = b.thread_id
+          WHERE b.provider_name = 'rubato-pi'
+            AND json_extract(b.resume_cursor_json, '$.sessionId') = ?
+          ORDER BY CASE WHEN t.deleted_at IS NULL THEN 0 ELSE 1 END, t.updated_at DESC
+          LIMIT 1
+        `).get(sessionId);
+      } catch { /* legacy table may not exist */ }
+    }
+    if (!row) return false;
+    return row.archived_at != null || row.deleted_at != null || row.settled_override === "settled" || row.settled_at != null;
+  } catch {
+    return false;
+  } finally {
+    try { db?.close(); } catch {}
   }
 }
 
@@ -329,7 +426,12 @@ export function buildAutoCompactWrapUpPrompt(reason, { usageTokens, contextWindo
 const PRESERVE_WRAPUP_INSTRUCTIONS =
   "Preserve the wrap-up summary from the latest assistant turn verbatim: key decisions, changed files, current state, and next steps.";
 
-export function attachAutoCompact(pi, { settingsManager, env = process.env, now = Date.now } = {}) {
+export function attachAutoCompact(pi, {
+  settingsManager,
+  env = process.env,
+  now = Date.now,
+  isSessionInactive = isThreadSettledOrArchived,
+} = {}) {
   let latestCtx = null;
   let preExpiryTimer = null;
   let scheduledAt = null;
@@ -339,6 +441,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
   let lastWarmingStatus = null;
   let notesCheckpointPending = null;
   let notesCheckpointUserIndex = -1;
+  let suppressedByInactive = false;
 
   const clearPreExpiryTimer = () => {
     if (preExpiryTimer !== null) {
@@ -356,6 +459,26 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
   const isCompanion = (ctx, branch) =>
     env.RUBATO_PI_ROLE === "companion" || isCompanionSession(branch, ctx?.model);
   const isEnabled = (branch) => sessionAutoCompactEnabled(branch, readSettings().enabled);
+  const isInactive = (ctx, branch) => {
+    if (isCompanion(ctx, branch)) return false;
+    const sessionId = ctx?.sessionManager?.getSessionId?.();
+    if (typeof sessionId !== "string" || !sessionId) return false;
+    return Boolean(isSessionInactive(sessionId, { env }));
+  };
+  const reconcileInactive = (ctx, branch = readBranch(ctx)) => {
+    if (!ctx || ctx.isIdle?.() === false) return;
+    if (preExpiryTimer !== null) {
+      if (isInactive(ctx, branch)) {
+        clearPreExpiryTimer();
+        suppressedByInactive = true;
+      }
+    } else if (suppressedByInactive && !agentActive && wrapUpPending === null && !compactInFlight && notesCheckpointPending === null) {
+      if (!isInactive(ctx, branch)) {
+        suppressedByInactive = false;
+        schedulePreExpiryIfDue(ctx);
+      }
+    }
+  };
 
   const readWarmingStatus = (ctx) => {
     if (typeof ctx?.getCacheWarmingStatus === "function") return ctx.getCacheWarmingStatus() ?? null;
@@ -371,6 +494,11 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     if (!isEnabled(branch)) return false;
     if (!hasUserInputSinceLastCompaction(branch)) return false;
     const saveOnly = reason === "pre-expiry";
+    if (saveOnly && isInactive(ctx, branch)) {
+      clearPreExpiryTimer();
+      suppressedByInactive = true;
+      return false;
+    }
     const cut = {
       ctx, reason: saveOnly ? "pre-expiry-save" : reason,
       mode: saveOnly ? "checkpoint-only" : "cut", handled: false, checkpointTurnStarted: false,
@@ -411,6 +539,11 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     const branch = readBranch(ctx);
     if (!isEnabled(branch)) return null;
     if (isCompanion(ctx, branch) && !historyNotesEnabled(env)) return null;
+    if (isInactive(ctx, branch)) {
+      suppressedByInactive = true;
+      return null;
+    }
+    suppressedByInactive = false;
     const { lastWorkAssistantAt, saveRequested } = inspectPreExpiryState(branch);
     if (lastWorkAssistantAt === null || saveRequested) return null;
     const usageTokens = ctx.getContextUsage?.()?.tokens;
@@ -511,6 +644,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
   pi.rpc?.handle?.(AUTO_COMPACT_GET_RPC, () => {
     const settings = refreshSettings();
     const branch = latestCtx ? readBranch(latestCtx) : [];
+    if (latestCtx) reconcileInactive(latestCtx, branch);
     return {
       enabled: isEnabled(branch),
       supported: true,
@@ -524,6 +658,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     pi.appendEntry?.(SESSION_AUTO_COMPACT_ENTRY, { enabled });
     if (!enabled) {
       clearPreExpiryTimer();
+      suppressedByInactive = false;
     } else if (latestCtx) {
       schedulePreExpiryIfDue(latestCtx);
     }
@@ -537,6 +672,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
 
   pi.rpc?.handle?.(AUTO_COMPACT_PENDING_RPC, () => {
     refreshSettings();
+    if (latestCtx) reconcileInactive(latestCtx);
     return { active: preExpiryTimer !== null || wrapUpPending !== null || compactInFlight || notesCheckpointPending !== null ? 1 : 0 };
   });
 
@@ -546,6 +682,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     notesCheckpointPending = null;
     notesCheckpointUserIndex = -1;
     lastWarmingStatus = readWarmingStatus(ctx);
+    suppressedByInactive = false;
     // What lived only in memory before a restart comes back from the branch: a wrap-up still
     // waiting for its compaction, or else the pre-expiry timer of an idle session.
     wrapUpPending = wrapUpPendingOnBranch(readBranch(ctx)) ? "resumed" : null;
@@ -560,6 +697,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     notesCheckpointPending = null;
     notesCheckpointUserIndex = -1;
     lastWarmingStatus = null;
+    suppressedByInactive = false;
     latestCtx = null;
   });
 
@@ -573,6 +711,7 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     // User or another turn started: cancel any pending pre-expiry timer.
     agentActive = true;
     clearPreExpiryTimer();
+    suppressedByInactive = false;
   });
 
   pi.on("agent_settled", async (_event, ctx) => {

@@ -3,6 +3,7 @@ import test, { after } from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolvePiRuntime } from "../../resolve-runtime.mjs";
@@ -27,6 +28,7 @@ import {
   hasBuiltInWindowTrigger,
   inspectPreExpiryState,
   isAgyPreExpiryModel,
+  isThreadSettledOrArchived,
   normalizeAutoCompactSettings,
   sessionAutoCompactEnabled,
   shouldTriggerThresholdNudge,
@@ -1418,5 +1420,226 @@ test("AGY deferred checkpoint measures the 90m cold clock from actual checkpoint
   });
   assert.equal(h.compactions.length, 1);
   assert.equal(h.compactions[0].details.reason, "cache-expired");
+  await h.emitPi("session_shutdown");
+});
+
+function createTestT3StateDb(t) {
+  const dir = mkdtempSync(join(tmpdir(), "rubato-auto-compact-t3db-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "statev2.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE orchestration_v2_projection_threads (
+      thread_id TEXT PRIMARY KEY,
+      updated_at TEXT NOT NULL,
+      archived_at TEXT,
+      deleted_at TEXT,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE orchestration_v2_projection_provider_threads (
+      provider_thread_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      driver TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      payload_json TEXT NOT NULL
+    );
+    CREATE TABLE provider_session_runtime (
+      thread_id TEXT PRIMARY KEY,
+      provider_name TEXT NOT NULL,
+      resume_cursor_json TEXT
+    );
+  `);
+  const putThread = (threadId, { archivedAt = null, deletedAt = null, settledOverride = null, settledAt = null, updatedAt = "2026-12-25T20:00:00.000Z" } = {}) => {
+    db.prepare(`
+      INSERT INTO orchestration_v2_projection_threads (thread_id, updated_at, archived_at, deleted_at, payload_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET
+        updated_at = excluded.updated_at,
+        archived_at = excluded.archived_at,
+        deleted_at = excluded.deleted_at,
+        payload_json = excluded.payload_json
+    `).run(threadId, updatedAt, archivedAt, deletedAt, JSON.stringify({ settledOverride, settledAt }));
+  };
+  const bindProviderThread = (threadId, sessionId, { driver = "rubato-pi", updatedAt = "2026-12-25T20:00:00.000Z" } = {}) => {
+    db.prepare(`
+      INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, driver, updated_at, payload_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(provider_thread_id) DO UPDATE SET
+        thread_id = excluded.thread_id,
+        driver = excluded.driver,
+        updated_at = excluded.updated_at,
+        payload_json = excluded.payload_json
+    `).run(`pt:${threadId}:${sessionId}`, threadId, driver, updatedAt, JSON.stringify({ nativeThreadRef: { nativeId: sessionId } }));
+  };
+  const bindLegacy = (threadId, sessionId) => {
+    db.prepare(`
+      INSERT OR REPLACE INTO provider_session_runtime (thread_id, provider_name, resume_cursor_json)
+      VALUES (?, 'rubato-pi', ?)
+    `).run(threadId, JSON.stringify({ kind: "rubato-pi", sessionId }));
+  };
+  t.after(() => { try { db.close(); } catch {} });
+  return { db, dbPath, putThread, bindProviderThread, bindLegacy };
+}
+
+test("isThreadSettledOrArchived reads live WAL state across provider-thread, imported, and legacy bindings", (t) => {
+  const { dbPath, putThread, bindProviderThread, bindLegacy } = createTestT3StateDb(t);
+  const env = { RUBATO_T3_STATE_DB: dbPath };
+
+  putThread("t-active", {});
+  bindProviderThread("t-active", "sess-active");
+  assert.equal(isThreadSettledOrArchived("sess-active", { env }), false);
+
+  // Settled via settledOverride -> inactive; unsettled back to active -> active again.
+  putThread("t-active", { settledOverride: "settled", settledAt: "2026-12-25T20:10:00.000Z" });
+  assert.equal(isThreadSettledOrArchived("sess-active", { env }), true);
+  putThread("t-active", { settledOverride: "active", settledAt: null });
+  assert.equal(isThreadSettledOrArchived("sess-active", { env }), false);
+
+  // Settled via settledAt alone, archived, and deleted.
+  putThread("t-settled-at", { settledAt: "2026-12-25T20:10:00.000Z" });
+  bindProviderThread("t-settled-at", "sess-settled-at");
+  assert.equal(isThreadSettledOrArchived("sess-settled-at", { env }), true);
+
+  putThread("t-archived", { archivedAt: "2026-12-25T20:12:00.000Z" });
+  bindProviderThread("t-archived", "sess-archived");
+  assert.equal(isThreadSettledOrArchived("sess-archived", { env }), true);
+
+  putThread("t-deleted", { deletedAt: "2026-12-25T20:12:00.000Z" });
+  bindProviderThread("t-deleted", "sess-deleted");
+  assert.equal(isThreadSettledOrArchived("sess-deleted", { env }), true);
+
+  // Imported thread without provider_threads row.
+  putThread("import:rubato:srv1:sess-imported", { settledOverride: "settled" });
+  assert.equal(isThreadSettledOrArchived("sess-imported", { env }), true);
+
+  // Legacy V1 binding.
+  putThread("t-legacy", { archivedAt: "2026-12-25T20:12:00.000Z" });
+  bindLegacy("t-legacy", "sess-legacy");
+  assert.equal(isThreadSettledOrArchived("sess-legacy", { env }), true);
+
+  // CLI-only session or disabled lookup stays active (false).
+  assert.equal(isThreadSettledOrArchived("sess-cli-only", { env }), false);
+  assert.equal(isThreadSettledOrArchived("sess-archived", { env: { RUBATO_T3_STATE_DB: "" } }), false);
+  assert.equal(isThreadSettledOrArchived("sess-archived", { env: {} }), false);
+});
+
+test("AGY 25m pre-expiry checkpoint does not run after thread is settled or archived, and resumes cleanly if unsettled", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const { dbPath, putThread, bindProviderThread } = createTestT3StateDb(t);
+  const env = { RUBATO_T3_STATE_DB: dbPath };
+  putThread("t-1", {});
+  bindProviderThread("t-1", "sess-integrated");
+
+  const h = await createIntegratedNotesHarness(t, { env, model: AGY_MODEL, usageTokens: 300_000, now: () => Date.now() });
+  h.addUser("finish task", base);
+  h.addAssistant("all done", { ts: base });
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, base + AGY_PRE_EXPIRY_SAVE_MS);
+  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 1);
+
+  // User settles the thread 2 minutes later. Even if no RPC arrives before 25m, timer firing skips the save.
+  t.mock.timers.tick(2 * MIN);
+  putThread("t-1", { settledOverride: "settled", settledAt: new Date(Date.now()).toISOString() });
+
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS - 2 * MIN);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 0, "settled thread must not fire 25m checkpoint");
+  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().enabled, true, "per-thread auto-compact preference stays intact");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+
+  // If the user later un-settles and sends a new message, normal 25m scheduling resumes.
+  putThread("t-1", { settledOverride: "active", settledAt: null });
+  const nextTurn = Date.now() + MIN;
+  t.mock.timers.tick(MIN);
+  await h.emitPi("agent_start");
+  h.addUser("one more thing", nextTurn);
+  h.addAssistant("done again", { ts: nextTurn });
+  await h.emitPi("agent_settled");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, nextTurn + AGY_PRE_EXPIRY_SAVE_MS);
+
+  // Now user archives the thread while idle: pending-work check immediately clears the timer so idle unload can proceed.
+  putThread("t-1", { archivedAt: new Date(Date.now()).toISOString() });
+  assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  t.mock.timers.tick(AGY_PRE_EXPIRY_SAVE_MS);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 0, "archived thread must not fire 25m checkpoint");
+
+  await h.emitPi("session_shutdown");
+});
+
+test("archived/settled mid-turn or at restart never schedules pre-expiry, and companions are never suppressed", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const { dbPath, putThread, bindProviderThread } = createTestT3StateDb(t);
+  const env = { RUBATO_T3_STATE_DB: dbPath };
+
+  // 1) Archived mid-turn -> agent_settled & session_start never arm pre-expiry (native sliding-TTL model too).
+  putThread("t-mid", { archivedAt: new Date(base).toISOString() });
+  bindProviderThread("t-mid", "sess-mid");
+  const entries = [
+    { type: "message", timestamp: new Date(base).toISOString(), message: { role: "user", timestamp: base, content: "hi" } },
+    {
+      type: "message",
+      timestamp: new Date(base).toISOString(),
+      message: {
+        role: "assistant",
+        timestamp: base,
+        stopReason: "stop",
+        content: "done",
+        usage: { input: 10, cacheRead: 299_980, cacheWrite: 0, output: 10 },
+      },
+    },
+  ];
+  const handlers = new Map();
+  const rpc = new Map();
+  const sent = [];
+  attachAutoCompact(
+    {
+      on: (name, fn) => handlers.set(name, fn),
+      rpc: { handle: (name, fn) => rpc.set(name, fn) },
+      sendMessage: (msg) => sent.push(msg),
+      events: { on() {}, emit() {} },
+    },
+    { settingsManager: { getGlobalSettings: () => ({ compaction: {} }) }, env, now: () => Date.now() },
+  );
+  const ctx = {
+    model: CODEX_MODEL,
+    isIdle: () => true,
+    sessionManager: { getSessionId: () => "sess-mid", getBranch: () => entries },
+    getContextUsage: () => ({ tokens: 300_000, contextWindow: 400_000 }),
+  };
+  await handlers.get("agent_settled")({}, ctx);
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  assert.equal(rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 0);
+
+  handlers.get("session_start")({}, ctx);
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(sent.length, 0);
+
+  // Un-archiving while loaded re-arms cleanly on status reconcile if still warm.
+  putThread("t-mid", { archivedAt: null });
+  const codexBase = Date.now();
+  entries[1].timestamp = new Date(codexBase).toISOString();
+  entries[1].message.timestamp = codexBase;
+  assert.equal(rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, codexBase + 25 * MIN);
+  handlers.get("session_shutdown")();
+
+  // 2) Companion sessions are never suppressed even if a DB row is marked settled/archived.
+  const home = mkdtempSync(join(tmpdir(), "rubato-companion-not-suppressed-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const compEnv = workerEnv({ companion: true, companionId: "segno" }, undefined, { HOME: home, RUBATO_T3_STATE_DB: dbPath });
+  putThread("t-comp", { settledOverride: "settled", archivedAt: new Date(codexBase).toISOString() });
+  bindProviderThread("t-comp", "sess-integrated");
+  const h = await createIntegratedNotesHarness(t, { env: compEnv, model: AGY_COMPANION_MODEL, usageTokens: 300_000, now: () => Date.now() });
+  h.pi.appendEntry(COMPANION_ENTRY, { id: "segno" });
+  h.addUser("check", codexBase);
+  h.addAssistant("ok", { ts: codexBase });
+  await h.emitPi("session_start");
+  assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, codexBase + AGY_PRE_EXPIRY_SAVE_MS);
   await h.emitPi("session_shutdown");
 });
