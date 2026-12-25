@@ -7,7 +7,7 @@ import test from 'node:test';
 import { CALL_SAY_TOOL, createCompanionCall } from '../../../pi-runtime/features/companion-home/call.mjs';
 import { createBridge, createSpeechBetween, cutFrom, TALK_OVER_SECONDS } from '../bridge.mjs';
 import { callableCompanions, resolveCompanion, voiceChoices } from '../companion.mjs';
-import { sanitizeElevenLabsKeyterms, scribeV3LiveUrl, scribeV3LiveWsConnect, transcriptionEngine } from '../agent.mjs';
+import { CompanionVoice, sanitizeElevenLabsKeyterms, scribeV3LiveUrl, scribeV3LiveWsConnect, speakFirst, transcriptionEngine } from '../agent.mjs';
 
 // The companion's real call bridge on a fake session: `say` streams call_say the way a model
 // writes it, `hang` leaves the turn unfinished.
@@ -224,4 +224,138 @@ test('hanging up during the ElevenLabs handshake rejects without an uncaught soc
   controller.abort();
   await rejected;
   await new Promise(resolve => setImmediate(resolve));
+});
+
+test('speakFirst waits for the first sentence before calling session.say so slow openings survive ttsReadIdleTimeout', async t => {
+  const lk = await import('@livekit/agents');
+  const { AudioFrame } = await import('@livekit/rtc-node');
+  lk.initializeLogger({ pretty: false, level: 'silent' });
+
+  class FakeTtsStream extends lk.tts.SynthesizeStream {
+    label = 'fake.TTS';
+    constructor(tts) { super(tts); }
+    async run() {
+      let text = '';
+      for await (const item of this.input) if (typeof item === 'string') text += item;
+      if (text.trim()) {
+        this.queue.put({
+          requestId: 'r1', segmentId: 's1',
+          frame: new AudioFrame(new Int16Array(2400), 24000, 1, 2400),
+          deltaText: text, final: true,
+        });
+      }
+      this.queue.put(lk.tts.SynthesizeStream.END_OF_STREAM);
+    }
+  }
+  class FakeTts extends lk.tts.TTS {
+    label = 'fake.TTS';
+    constructor() { super(24000, 1, { streaming: true }); }
+    synthesize() { throw new Error('unused'); }
+    stream() { return new FakeTtsStream(this); }
+  }
+  class SlotLlm extends lk.llm.LLM {
+    label() { return 'test.slot'; }
+    get model() { return 'slot'; }
+    chat() { throw new Error('unused'); }
+  }
+
+  let frames = 0;
+  const audioOut = new (class extends lk.voice.AudioOutput {
+    constructor() { super(24000, undefined, { pause: false }); }
+    async captureFrame() { frames++; }
+    flush() { this.onPlaybackFinished({ playbackPosition: 0.1, interrupted: false }); }
+    clearBuffer() {}
+  })();
+
+  const session = new lk.voice.AgentSession({
+    llm: new SlotLlm(),
+    tts: new FakeTts(),
+    ttsTextTransforms: null,
+    ttsReadIdleTimeout: 180,
+  });
+  session.output.audio = audioOut;
+  t.after(() => session.close());
+  const agent = new CompanionVoice({
+    companion: { id: 'segno', speakable: text => text },
+    bridge: {}, callId: 'slow-open', timings: { current: null }, report: () => {},
+  });
+  await session.start({ agent });
+
+  const reported = [];
+  const bridge = {
+    async opportunity() {
+      return {
+        events: (async function* () {
+          // Exceeds ttsReadIdleTimeout (180ms); calling session.say() early would drop all audio.
+          await new Promise(resolve => setTimeout(resolve, 320));
+          yield { t: 'delta', text: '여보세요? ' };
+          yield { t: 'delta', text: '잘 들려?' };
+          yield { t: 'done', text: '여보세요? 잘 들려?', source: 'call_say' };
+        })(),
+      };
+    },
+  };
+  await speakFirst({
+    session, bridge, report: (type, text) => reported.push([type, text]),
+    why: 'open', logger: { warn() {} },
+  });
+  for (const end = Date.now() + 2000; frames < 1;) {
+    if (Date.now() > end) assert.fail('slow opening speech was dropped before producing audio');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(frames, 1);
+  assert.deepEqual(reported, [['said', '여보세요? '], ['said', '잘 들려?']]);
+});
+
+test('speakFirst aborts an in-flight opportunity and skips session.say when the person speaks first', async () => {
+  const openingAbort = new AbortController();
+  let bridgeAborted = false;
+  let sayCalls = 0;
+  const bridge = {
+    async opportunity(_why, { signal }) {
+      return {
+        events: (async function* () {
+          await new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              bridgeAborted = true;
+              reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            }, { once: true });
+          });
+        })(),
+      };
+    },
+  };
+  const run = speakFirst({
+    session: { say() { sayCalls++; } },
+    bridge, report: () => {}, why: 'open', logger: { warn() {} },
+    signal: openingAbort.signal,
+  });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  openingAbort.abort();
+  await run;
+  assert.equal(bridgeAborted, true);
+  assert.equal(sayCalls, 0);
+});
+
+test('CompanionVoice.ttsNode propagates cancellation cleanly back to its upstream text stream', async () => {
+  const lk = await import('@livekit/agents');
+  lk.initializeLogger({ pretty: false, level: 'silent' });
+  const originalDefaultTtsNode = lk.voice.Agent.default.ttsNode;
+  let upstreamCancelled = false;
+  const upstream = new ReadableStream({
+    pull() { return new Promise(() => {}); },
+    cancel() { upstreamCancelled = true; },
+  });
+  lk.voice.Agent.default.ttsNode = async (_agent, spoken) => spoken;
+  try {
+    const agent = new CompanionVoice({
+      companion: { id: 'segno', speakable: text => text },
+      bridge: {}, callId: 'cancel-tts', timings: { current: null }, report: () => {},
+    });
+    const out = await agent.ttsNode(upstream, {});
+    await out.cancel('interrupted');
+    assert.equal(upstreamCancelled, true);
+  } finally {
+    lk.voice.Agent.default.ttsNode = originalDefaultTtsNode;
+  }
 });

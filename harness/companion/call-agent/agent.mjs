@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ReadableStream } from 'node:stream/web';
+import { ReadableStream, TransformStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import { AgentSessionEventTypes, AudioByteStream, ServerOptions, cli, defineAgent, inference, llm, log, stt, voice } from '@livekit/agents';
 import * as elevenlabs from '@livekit/agents-plugin-elevenlabs';
@@ -47,11 +47,27 @@ function reporter(callId) {
   };
 }
 
+/** Pulls bridge events until the first speakable sentence, or null when the turn ends without speech. */
+async function waitForFirstSentence(events, { onEnd = () => {} } = {}) {
+  for (;;) {
+    const { value, done } = await events.next();
+    if (done) return null;
+    if (value.t === 'delta' && value.text.trim()) return value.text;
+    if (value.t === 'timing') continue;
+    if (value.t === 'done' || value.t === 'error') { onEnd(value); return null; }
+  }
+}
+
 /** Sentences of a bridge reply as a text stream; `onSentence` hears each one as it goes out. */
-function sentences(events, { onSentence = () => {}, onFirst = () => {}, onEnd = () => {}, onCancel = () => {}, signal } = {}) {
+export function sentences(events, { firstSentence = null, onSentence = () => {}, onFirst = () => {}, onEnd = () => {}, onCancel = () => {}, signal } = {}) {
+  let pending = firstSentence;
   return new ReadableStream({
     async pull(stream) {
       try {
+        if (pending !== null) {
+          const text = pending; pending = null;
+          onFirst(); onSentence(text); stream.enqueue(text); return;
+        }
         for (;;) {
           const { value, done } = await events.next();
           if (done) { stream.close(); return; }
@@ -231,11 +247,12 @@ export async function transcriptionEngine(companion, { vad, env = process.env, w
   return { id: `openai:${LIVE_TRANSCRIPTION_MODEL}`, fallback: null, stt: openAiStt };
 }
 
-class CompanionVoice extends voice.Agent {
-  constructor({ companion, bridge, callId, timings, report, cues }) {
+export class CompanionVoice extends voice.Agent {
+  constructor({ companion, bridge, callId, timings, report, cues, onTurnStart = () => {} }) {
     super({ instructions: '' });
     this.companion = companion; this.bridge = bridge; this.callId = callId; this.timings = timings; this.report = report;
     this.cues = cues;
+    this.onTurnStart = onTurnStart;
   }
 
   async llmNode(chatCtx) {
@@ -249,6 +266,7 @@ class CompanionVoice extends voice.Agent {
     const timing = { callId: this.callId, companion: this.companion.id, turnId, heard, turnAt: Date.now() };
     this.timings.current = timing;
     this.cues?.heard();
+    this.onTurnStart();
     // The companion wrote its whole reply before it played; when the person cut in, its words read
     // back only as far as they were heard.
     const cut = cutFrom(chatCtx.items);
@@ -257,19 +275,24 @@ class CompanionVoice extends voice.Agent {
     const stream = sentences(events, { signal: controller.signal,
       onFirst: () => { timing.firstSentenceAt ??= Date.now(); },
       onSentence: text => void this.report('said', text),
-      onEnd: value => { timing.endedAt = Date.now(); timing.result = value.t === 'done' ? value.source : value.message; this.cues?.turnEnded(); },
+      onEnd: value => {
+        timing.endedAt = Date.now();
+        timing.result = value.t === 'done' ? value.source : value.message;
+        if (value.t === 'error') logger.warn({ heard, error: value.message }, 'companion bridge turn failed');
+        else if (value.t === 'done' && !timing.firstSentenceAt && value.source === 'none') {
+          logger.warn({ heard, source: value.source }, 'companion turn ended without speech');
+        }
+        this.cues?.turnEnded();
+      },
       onCancel: () => { timing.cancelled = true; this.cues?.turnEnded(); controller.abort(); void this.bridge.cancel(turnId); } });
     return stream;
   }
 
   async ttsNode(text, modelSettings) {
     const speakable = this.companion.speakable;
-    const spoken = new ReadableStream({
-      async start(stream) {
-        for await (const part of text) stream.enqueue(speakable(part));
-        stream.close();
-      },
-    });
+    const spoken = text.pipeThrough(new TransformStream({
+      transform(part, controller) { controller.enqueue(speakable(part)); },
+    }));
     return voice.Agent.default.ttsNode(this, spoken, modelSettings);
   }
 }
@@ -278,19 +301,68 @@ class CompanionVoice extends voice.Agent {
  * Opens the call with the companion's own first words. The bridge refuses while the companion is
  * still busy (finishing the turn that placed the call, or anything else), so this asks again until
  * it is free, unless the person spoke first.
+ *
+ * Waits for the first speakable sentence before calling `session.say` so LiveKit's TTS idle
+ * timeout cannot expire while the companion is still thinking (e.g. cold-starting an AGY ACP
+ * turn), and aborts the opportunity request cleanly if the person speaks first.
  */
-async function speakFirst({ session, bridge, report, why, logger, stillFirst = () => true, tries = 40 }) {
+export async function speakFirst({ session, bridge, report, why, logger, stillFirst = () => true, signal, callSignal, retryMs = 500, tries = 40 }) {
   if (process.env.RUBATO_CALL_ECHO === '1') { session.say('여보세요?'); return; }
   for (let attempt = 0; attempt < tries; attempt++) {
     // Once the person has spoken, a late hello would answer nothing.
-    if (!stillFirst()) return;
-    const answer = await bridge.opportunity(why).catch(error => ({ error }));
+    if (signal?.aborted || callSignal?.aborted || !stillFirst()) return;
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    callSignal?.addEventListener('abort', onAbort, { once: true });
+    const answer = await bridge.opportunity(why, { signal: controller.signal }).catch(error => ({ error }));
     if (answer.events) {
-      session.say(sentences(answer.events, { onSentence: text => void report('said', text) }));
+      try {
+        const first = await waitForFirstSentence(answer.events, {
+          onEnd: value => {
+            if (value.t === 'error') logger.warn({ error: value.message }, 'could not open the call');
+          },
+        });
+        signal?.removeEventListener('abort', onAbort);
+        if (!first || controller.signal.aborted || callSignal?.aborted || !stillFirst()) {
+          callSignal?.removeEventListener('abort', onAbort);
+          controller.abort();
+          void answer.events.return?.().catch(() => {});
+          return;
+        }
+        const cleanup = () => callSignal?.removeEventListener('abort', onAbort);
+        session.say(sentences(answer.events, {
+          firstSentence: first,
+          signal: controller.signal,
+          onSentence: text => void report('said', text),
+          onEnd: value => {
+            cleanup();
+            if (value.t === 'error') logger.warn({ error: value.message }, 'opening reply failed');
+          },
+          onCancel: () => { cleanup(); controller.abort(); },
+        }));
+      } catch (error) {
+        signal?.removeEventListener('abort', onAbort);
+        callSignal?.removeEventListener('abort', onAbort);
+        controller.abort();
+        if (!controller.signal.aborted) logger.warn({ error: String(error) }, 'could not open the call');
+      }
       return;
     }
+    signal?.removeEventListener('abort', onAbort);
+    callSignal?.removeEventListener('abort', onAbort);
+    if (controller.signal.aborted || callSignal?.aborted || !stillFirst()) return;
     if (answer.status !== 409) { logger.warn({ error: String(answer.error ?? answer.status) }, 'could not open the call'); return; }
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await new Promise(resolve => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', done);
+        callSignal?.removeEventListener('abort', done);
+        resolve();
+      }, retryMs);
+      const done = () => { clearTimeout(timer); resolve(); };
+      signal?.addEventListener('abort', done, { once: true });
+      callSignal?.addEventListener('abort', done, { once: true });
+    });
   }
 }
 
@@ -339,6 +411,8 @@ export default defineAgent({
     const report = reporter(job.callId);
     // Small sounds for the companion's silences (cues.mjs), on their own track next to its voice.
     let background = null, callOver = false;
+    const callAbort = new AbortController();
+    const openingAbort = new AbortController();
     const cues = createCues({ play: kind => {
       if (!background) return;
       try { background.play(cueFrames(kind)); } catch (error) { logger.warn({ error: String(error), kind }, 'could not play a call cue'); }
@@ -361,7 +435,7 @@ export default defineAgent({
       } });
     cues.work(opened.health.busy);
     ctx.addShutdownCallback(async () => {
-      callOver = true; cues.close(); between.close();
+      callOver = true; callAbort.abort(); openingAbort.abort(); cues.close(); between.close();
       await background?.close().catch(() => {});
       await opened.end(); await report('ended');
     });
@@ -417,6 +491,7 @@ export default defineAgent({
     session.on(AgentSessionEventTypes.UserInputTranscribed, ev => {
       wordsSoFar = ev.transcript;
       if (!ev.isFinal) return;
+      if (ev.transcript?.trim()) openingAbort.abort();
       logger.info({ transcript: ev.transcript }, 'heard');
       void report('heard', ev.transcript);
     });
@@ -424,7 +499,8 @@ export default defineAgent({
     session.on(AgentSessionEventTypes.EotPrediction, ev => record({ callId, companion: companion.id, at: Date.now(),
       detector: turnDetector.model, probability: ev.probability, threshold: ev.threshold, waitMs: ev.delayMs, words: wordsSoFar }, TURN_END_LOG));
 
-    await session.start({ agent: new CompanionVoice({ companion, bridge, callId, timings, report, cues }), room: ctx.room });
+    await session.start({ agent: new CompanionVoice({ companion, bridge, callId, timings, report, cues,
+      onTurnStart: () => openingAbort.abort() }), room: ctx.room });
     sessionStarted();
     logger.info({ companion: companion.id, callId, session: opened.health.sessionId }, 'call open');
     // The cue track publishes alongside the hello; a cue before it is ready is simply not played.
@@ -436,7 +512,7 @@ export default defineAgent({
       error => logger.warn({ error: String(error) }, 'call cues unavailable'));
     // Whoever placed the call, the companion speaks first: it picks up the person's call with its
     // own hello, or opens the one it placed. Its own words each time, read by its own voice.
-    void speakFirst({ session, bridge, report, logger, stillFirst: () => timings.current === null, why: job.calledBy === 'companion'
+    void speakFirst({ session, bridge, report, logger, stillFirst: () => timings.current === null, signal: openingAbort.signal, callSignal: callAbort.signal, why: job.calledBy === 'companion'
       ? ['네가 건 전화를 받았어. 먼저 말해.', job.reason ? `건 이유: ${job.reason}` : ''].filter(Boolean).join(' ')
       : '사용자가 너한테 전화를 걸었고 방금 연결됐어. 전화 받는 사람으로서 먼저 한마디 해.' });
   },

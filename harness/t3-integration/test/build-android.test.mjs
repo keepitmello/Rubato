@@ -120,6 +120,8 @@ test('an APK build keeps the APK and its log, and no native tree', (t) => {
   // LiveKit's WebRTC survives R8, and only in the Android tree (not app.config.ts, the iPhone fingerprint).
   assert.match(proguard, /-keep class livekit\.org\.webrtc\.\*\* \{ \*; \}/);
   assert.match(proguard, /-dontwarn livekit\.org\.jni_zero\.\*\*/);
+  assert.match(proguard, /-keep class com\.twilio\.audioswitch\.\*\* \{ \*; \}/);
+  assert.match(proguard, /-keep class io\.livekit\.reactnative\.expo\.\*\* \{ \*; \}/);
   // Rubato's Android id and icons switch on for this build only (shell-edits.mjs, app.config.ts), with the
   // runtime version taken from the tree before it carries one, keyed past pnpm's store paths.
   assert.equal(prebuildEnv, `1 ${androidRuntime(JSON.parse(FINGERPRINT))}`);

@@ -20,6 +20,7 @@ const native = vi.hoisted(() => ({
   permissionCheck: vi.fn(async (_permission: string) => false),
   permissionRequest: vi.fn(async (_permission: string) => "granted"),
   configureAudio: vi.fn(async (_config: unknown) => {}),
+  setDefaultRemoteAudioTrackVolume: vi.fn(async (_volume: number) => {}),
   startAudioSession: vi.fn(async () => {}),
   stopAudioSession: vi.fn(async () => {}),
   getAudioOutputs: vi.fn(async () => ["earpiece", "speaker"]),
@@ -43,6 +44,10 @@ vi.mock("@livekit/react-native", () => ({
       native.events.push("configureAudio");
       return native.configureAudio(config);
     },
+    setDefaultRemoteAudioTrackVolume: (volume: number) => {
+      native.events.push(`setVolume:${volume}`);
+      return native.setDefaultRemoteAudioTrackVolume(volume);
+    },
     startAudioSession: () => {
       native.events.push("startAudioSession");
       return native.startAudioSession();
@@ -51,7 +56,10 @@ vi.mock("@livekit/react-native", () => ({
       native.events.push("stopAudioSession");
       return native.stopAudioSession();
     },
-    getAudioOutputs: () => native.getAudioOutputs(),
+    getAudioOutputs: () => {
+      native.events.push("getAudioOutputs");
+      return native.getAudioOutputs();
+    },
     selectAudioOutput: (deviceId: string) => native.selectAudioOutput(deviceId),
   },
 }));
@@ -153,6 +161,7 @@ beforeEach(() => {
   native.permissionCheck.mockReset().mockResolvedValue(false);
   native.permissionRequest.mockReset().mockResolvedValue("granted");
   native.configureAudio.mockReset().mockResolvedValue(undefined);
+  native.setDefaultRemoteAudioTrackVolume.mockReset().mockResolvedValue(undefined);
   native.startAudioSession.mockReset().mockResolvedValue(undefined);
   native.stopAudioSession.mockReset().mockResolvedValue(undefined);
   native.getAudioOutputs.mockReset().mockResolvedValue(["earpiece", "speaker"]);
@@ -221,6 +230,7 @@ describe("a call on the phone", () => {
     expect(native.permissionCheck).not.toHaveBeenCalled();
     expect(native.permissionRequest).not.toHaveBeenCalled();
     expect(native.configureAudio).not.toHaveBeenCalled();
+    expect(native.setDefaultRemoteAudioTrackVolume).not.toHaveBeenCalled();
     expect(native.startAudioSession).not.toHaveBeenCalled();
     expect(native.selectAudioOutput).not.toHaveBeenCalled();
     callActions.hangUp();
@@ -236,25 +246,77 @@ describe("Android calls", () => {
     native.hasRubatoCall = false;
   });
 
-  it("requests RECORD_AUDIO, manages AudioSession around connect/disconnect, and defaults speaker off", async () => {
+  it("requests RECORD_AUDIO, manages AudioSession around connect/disconnect, and defaults speaker on when no headset is connected", async () => {
     const { callActions, readCallView } = await store();
     await callActions.dial("mac" as never, "roo", "Roo");
     expect(native.permissionCheck).toHaveBeenCalledWith("android.permission.RECORD_AUDIO");
     expect(native.permissionRequest).toHaveBeenCalledWith("android.permission.RECORD_AUDIO");
     expect(native.configureAudio).toHaveBeenCalledWith({
       android: {
-        preferredOutputList: ["bluetooth", "headset", "earpiece", "speaker"],
+        preferredOutputList: ["bluetooth", "headset", "speaker", "earpiece"],
         audioTypeOptions: ANDROID_COMM_PRESET,
       },
     });
-    expect(native.events).toEqual(["configureAudio", "startAudioSession", "connect", "setMic:true"]);
-    expect(readCallView().current?.speaker).toBe(false);
+    expect(native.setDefaultRemoteAudioTrackVolume).toHaveBeenCalledWith(1);
+    expect(native.events).toEqual([
+      "configureAudio",
+      "setVolume:1",
+      "startAudioSession",
+      "getAudioOutputs",
+      "connect",
+      "setMic:true",
+    ]);
+    expect(readCallView().current?.speaker).toBe(true);
+    // Does not pin speaker via selectAudioOutput so Bluetooth/headset hot-plug still auto-routes.
+    expect(native.selectAudioOutput).not.toHaveBeenCalled();
     expect(readCallView().current?.connectedAt).not.toBeNull();
 
     native.events = [];
     callActions.hangUp();
     await vi.waitFor(() => expect(readCallView().current).toBeNull());
     await vi.waitFor(() => expect(native.events).toEqual(["disconnect", "stopAudioSession"]));
+  });
+
+  it.each([
+    [["bluetooth", "earpiece", "speaker"]],
+    [["headset", "earpiece", "speaker"]],
+  ])("keeps speaker off by default when %j is connected", async (outputs) => {
+    native.getAudioOutputs.mockResolvedValue(outputs);
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current?.speaker).toBe(false);
+    expect(native.selectAudioOutput).not.toHaveBeenCalled();
+  });
+
+  it("waits for Android AudioSwitch outputs before connecting and retries startAudioSession if empty", async () => {
+    native.getAudioOutputs
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValue(["earpiece", "speaker"]);
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(native.startAudioSession).toHaveBeenCalledTimes(3);
+    expect(native.events.indexOf("connect")).toBeGreaterThan(native.events.lastIndexOf("getAudioOutputs"));
+    expect(readCallView().current?.speaker).toBe(true);
+  });
+
+  it("settles after stopAudioSession before starting a rapid follow-up call", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    callActions.hangUp();
+    await vi.waitFor(() => expect(native.stopAudioSession).toHaveBeenCalledTimes(1));
+
+    native.events = [];
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(native.events).toEqual([
+      "configureAudio",
+      "setVolume:1",
+      "startAudioSession",
+      "getAudioOutputs",
+      "connect",
+      "setMic:true",
+    ]);
+    expect(readCallView().current?.speaker).toBe(true);
   });
 
   it("skips permission prompt when RECORD_AUDIO is already granted", async () => {
@@ -356,15 +418,27 @@ describe("Android calls", () => {
     await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenLastCalledWith("bluetooth"));
   });
 
+  it("reverts speaker state when turning speaker off on a speaker-only Android device", async () => {
+    native.getAudioOutputs.mockResolvedValue(["speaker"]);
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current?.speaker).toBe(true);
+
+    callActions.setSpeaker(false);
+    await vi.waitFor(() => expect(readCallView().current?.speaker).toBe(true));
+    expect(native.selectAudioOutput).not.toHaveBeenCalled();
+  });
+
   it("reverts speaker state if Android selectAudioOutput fails", async () => {
     const { callActions, readCallView } = await store();
     await callActions.dial("mac" as never, "roo", "Roo");
+    expect(readCallView().current?.speaker).toBe(true);
     native.selectAudioOutput.mockRejectedValueOnce(new Error("route failed"));
-    callActions.setSpeaker(true);
-    await vi.waitFor(() => expect(readCallView().current?.speaker).toBe(false));
+    callActions.setSpeaker(false);
+    await vi.waitFor(() => expect(readCallView().current?.speaker).toBe(true));
   });
 
-  it("applies an early speaker toggle made before AudioSession starts", async () => {
+  it("applies an early speaker toggle made before AudioSwitch outputs are ready", async () => {
     let releaseConfigure!: () => void;
     native.configureAudio.mockImplementationOnce(
       () => new Promise<void>((resolve) => { releaseConfigure = resolve; }),
@@ -372,11 +446,11 @@ describe("Android calls", () => {
     const { callActions, readCallView } = await store();
     const dialPromise = callActions.dial("mac" as never, "roo", "Roo");
     await vi.waitFor(() => expect(readCallView().current).not.toBeNull());
-    callActions.setSpeaker(true);
+    callActions.setSpeaker(false);
     expect(native.selectAudioOutput).not.toHaveBeenCalled();
     releaseConfigure();
     await dialPromise;
-    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenCalledWith("speaker"));
-    expect(readCallView().current?.speaker).toBe(true);
+    await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenCalledWith("earpiece"));
+    expect(readCallView().current?.speaker).toBe(false);
   });
 });

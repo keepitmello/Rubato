@@ -81,6 +81,12 @@ const sameWords = value => String(value).replace(/\s+/g, " ").trim();
 const optionalText = file => { try { return readFileSync(file, "utf8").trim(); } catch { return ""; } };
 const messageText = message => typeof message?.content === "string" ? message.content.trim()
   : (message?.content ?? []).filter(part => part.type === "text").map(part => part.text).join("").trim();
+export function samePath(left, right, platform = process.platform) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const resolver = platform === "win32" ? path.win32 : path;
+  const a = resolver.resolve(left), b = resolver.resolve(right);
+  return platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 /** Only stable sentences leave a replaceable partial-JSON snapshot; decimals are not sentences. */
 export function stableSentenceCut(value) {
@@ -237,7 +243,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
    */
   function canAbortGhost(turn) {
     return Boolean(
-      turn && turn.kind === "reply" && turn.ownsRun && !turn.assistantDone && !turn.said.trim()
+      turn && (turn.kind === "reply" || turn.kind === "opportunity") && turn.ownsRun && !turn.assistantDone && !turn.said.trim()
       && turn.toolsBeforeSay.length === 0 && activeTools.size === 0
       && typeof ctx?.abort === "function"
       && (!turn.armed || ctx?.isIdle?.() === false)
@@ -276,13 +282,13 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const entryWaitMs = Math.min(timeoutMs, config.pendingGhostTimeoutMs ?? 5_000);
       const finishEntry = () => { clearTimeout(entryTimer); releaseOuter(); };
       const entryTimer = setTimeout(() => {
-        if (pendingGhost?.prompt !== turn.prompt) return;
+        if (pendingGhost?.messageId !== turn.messageId) return;
         pendingGhost = null;
         abortingGhost = false;
         releaseOuter();
       }, entryWaitMs);
       entryTimer.unref?.();
-      pendingGhost = { prompt: turn.prompt, entryTimer, releaseOuter, finishEntry };
+      pendingGhost = { kind: turn.kind, prompt: turn.prompt, messageId: turn.messageId, entryTimer, releaseOuter, finishEntry };
       aborting = aborting.then(() => outer);
       return true;
     }
@@ -518,7 +524,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
       const dispatch = () => {
         const busy = ctx?.isIdle?.() === false;
         const live = isAgy() && busy;
-        turn.ownsRun = !opportunity && !busy;
+        turn.ownsRun = !busy;
         const note = (value, steer = false) => {
           const id = system(value, steer && busy && !live ? { triggerTurn: true, deliverAs: "steer" } : {});
           if (live) (turn.notes ??= []).push({ text: value, messageId: id });
@@ -675,7 +681,7 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
     const stat = statSync(registry, { throwIfNoEntry: false });
     const stamp = stat ? `${stat.ino}:${stat.ctimeMs}:${stat.size}` : "missing";
     if (stamp !== revision) {
-      const profile = listCompanions(env).find(p => p.id === env.RUBATO_COMPANION_ID && p.home === home);
+      const profile = listCompanions(env).find(p => p.id === env.RUBATO_COMPANION_ID && samePath(p.home, home));
       const next = normalizeCall(profile?.call);
       if (next.host !== config.host || next.port !== config.port) await dropListener();
       if (closed) return;
@@ -739,11 +745,18 @@ export function createCompanionCall(pi, { env = process.env, config = callConfig
   pi.on("message_start", (event, context) => {
     ctx = context;
     if (event.message?.role === "assistant") between.clear();
-    if (event.message?.role === "user" && pendingGhost) {
+    const isGhostCandidate = pendingGhost && (
+      event.message?.role === "user"
+      || (pendingGhost.kind === "opportunity" && event.message?.customType === SESSION_MESSAGE_TYPE)
+    );
+    if (isGhostCandidate) {
       const ghost = pendingGhost;
       pendingGhost = null;
       clearTimeout(ghost.entryTimer);
-      if (messageText(event.message) === ghost.prompt) {
+      const matches = ghost.kind === "opportunity"
+        ? event.message?.customType === SESSION_MESSAGE_TYPE && event.message.details?.messageId === ghost.messageId
+        : event.message?.role === "user" && messageText(event.message) === ghost.prompt;
+      if (matches) {
         const wait = waitForAgentSettle(timeoutMs);
         void triggerAbortNow(wait).finally(ghost.releaseOuter);
         return;

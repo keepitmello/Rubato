@@ -129,8 +129,8 @@ export function createBridge({ url, token = null, fetch: call = globalThis.fetch
    * A machine-opened chance for the companion to speak first. Resolves to `{ events }` when it
    * took it, or `{ status }` when the bridge refused (409 while the companion is still busy).
    */
-  async function opportunity(reason, { turnId = randomUUID() } = {}) {
-    const response = await post('/call/opportunity', { reason, turnId });
+  async function opportunity(reason, { turnId = randomUUID(), signal } = {}) {
+    const response = await post('/call/opportunity', { reason, turnId }, signal);
     if (!response.ok) { await response.body?.cancel(); return { status: response.status }; }
     return { events: ndjson(response.body) };
   }

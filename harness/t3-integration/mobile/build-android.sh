@@ -112,7 +112,9 @@ pnpm_run exec expo prebuild --clean --platform android --no-install >/dev/null
 # app.config.ts: that file is in the iPhone's update fingerprint, and an Android-only rule there would
 # keep over-the-air updates from reaching the iPhone builds already installed.
 printf '%s\n' '-keep class livekit.org.webrtc.** { *; }' '-keep class livekit.org.jni_zero.** { *; }' \
-  '-dontwarn livekit.org.jni_zero.**' >> android/app/proguard-rules.pro
+  '-dontwarn livekit.org.jni_zero.**' \
+  '-keep class com.twilio.audioswitch.** { *; }' \
+  '-keep class io.livekit.reactnative.expo.** { *; }' >> android/app/proguard-rules.pro
 printf '\napply from: "%s"\n' "$(np "$HERE/rubato-android.gradle")" >> android/settings.gradle
 version_code="$(( $(date +%s) / 60 ))"
 gradle_extra+=(-PrubatoVersionCode="$version_code" -PrubatoSigning="$(np "$keys/keystore.properties")")

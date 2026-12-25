@@ -31,13 +31,26 @@ export const IDLE_RING_POLL_MS = 15_000;
 export const CONNECT_MS = 20_000;
 /** How long an answer from the lock screen waits for the app to reach a Mac. */
 const ANSWER_WAIT_MS = 12_000;
-/** Android call output order: matches iOS CallKit default (earpiece unless headset/bluetooth). */
-const ANDROID_PREFERRED_OUTPUTS: ("bluetooth" | "headset" | "earpiece" | "speaker")[] = [
+/**
+ * Android call output order: bluetooth/headset first, otherwise speakerphone (matching
+ * @livekit/react-native's default), since Android has no CallKit/proximity-earpiece flow and the
+ * person watches CallScreen while talking. Tapping Speaker switches to earpiece when available.
+ */
+const ANDROID_PREFERRED_OUTPUTS: ("bluetooth" | "headset" | "speaker" | "earpiece")[] = [
   "bluetooth",
   "headset",
-  "earpiece",
   "speaker",
+  "earpiece",
 ];
+/**
+ * In @livekit/react-native 3.1.0, startAudioSession/stopAudioSession are void native calls that
+ * post AudioSwitch setup/teardown to the Main Looper, and AudioDeviceCallback populates outputs
+ * asynchronously. Polling getAudioOutputs waits for both AudioSwitch activation and device
+ * discovery, and recovers if a prior stopAudioSession cleared AudioSwitch after start().
+ */
+const ANDROID_AUDIO_READY_ATTEMPTS = 12;
+const ANDROID_AUDIO_READY_STEP_MS = 50;
+const ANDROID_AUDIO_STOP_SETTLE_MS = 60;
 
 async function ensureAndroidMicPermission(): Promise<boolean> {
   if (Platform.OS !== "android") return true;
@@ -51,23 +64,61 @@ async function ensureAndroidMicPermission(): Promise<boolean> {
   }
 }
 
-async function applyAndroidSpeaker(on: boolean): Promise<void> {
+async function waitForAndroidAudioOutputs(isCurrent: () => boolean): Promise<string[]> {
+  for (let attempt = 0; attempt < ANDROID_AUDIO_READY_ATTEMPTS; attempt++) {
+    if (!isCurrent()) return [];
+    let outputs: string[] = [];
+    try {
+      outputs = await AudioSession.getAudioOutputs();
+    } catch {
+      outputs = [];
+    }
+    if (outputs.length > 0) return outputs;
+    if (attempt < ANDROID_AUDIO_READY_ATTEMPTS - 1) {
+      await wait(ANDROID_AUDIO_READY_STEP_MS);
+      if (!isCurrent()) return [];
+      // No-op when AudioSwitch is already constructed; recreates it if a late stop() cleared it.
+      await AudioSession.startAudioSession().catch(() => undefined);
+    }
+  }
+  return [];
+}
+
+async function applyAndroidSpeaker(
+  on: boolean,
+  knownOutputs?: string[],
+  isStillWanted?: () => boolean,
+): Promise<void> {
+  let outputs = knownOutputs ?? [];
+  if (outputs.length === 0) {
+    try {
+      outputs = await AudioSession.getAudioOutputs();
+    } catch {
+      outputs = [];
+    }
+  }
+  if (outputs.length === 0) {
+    outputs = await waitForAndroidAudioOutputs(() => (isStillWanted ? isStillWanted() : androidAudioSessionActive));
+  }
+  if (isStillWanted && !isStillWanted()) return;
   if (on) {
+    if (outputs.length > 0 && !outputs.includes("speaker")) {
+      throw new Error("speaker output unavailable");
+    }
     await AudioSession.selectAudioOutput("speaker");
     return;
-  }
-  let outputs: string[] = [];
-  try {
-    outputs = await AudioSession.getAudioOutputs();
-  } catch {
-    outputs = [];
   }
   const target = outputs.includes("bluetooth")
     ? "bluetooth"
     : outputs.includes("headset")
       ? "headset"
-      : "earpiece";
-  await AudioSession.selectAudioOutput(target);
+      : outputs.includes("earpiece")
+        ? "earpiece"
+        : null;
+  if (outputs.length > 0 && target === null) {
+    throw new Error("non-speaker output unavailable");
+  }
+  await AudioSession.selectAudioOutput(target ?? "earpiece");
 }
 
 /** PushKit delivers incoming rings even while the app is open, so periodic idle polling is unnecessary. */
@@ -159,6 +210,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let room: Room | null = null;
 let androidAudioSessionActive = false;
+let androidAudioReady = false;
+let androidSpeakerTouched = false;
+let androidLastStoppedAt = 0;
 /**
  * Holds off T3's deferred app-update restart (it waits out foreground handoffs) while a call is on:
  * a restart reloads the JavaScript, which drops the call's audio while CallKit still shows the call.
@@ -174,6 +228,8 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   room = next;
+  androidAudioReady = false;
+  androidSpeakerTouched = false;
   releaseUpdateHold ??= beginForegroundHandoff();
   publish({
     error: null,
@@ -216,6 +272,11 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
   });
   try {
     if (Platform.OS === "android") {
+      const sinceStop = Date.now() - androidLastStoppedAt;
+      if (androidLastStoppedAt > 0 && sinceStop < ANDROID_AUDIO_STOP_SETTLE_MS) {
+        await wait(ANDROID_AUDIO_STOP_SETTLE_MS - sinceStop);
+        if (room !== next) return;
+      }
       await AudioSession.configureAudio({
         android: {
           preferredOutputList: ANDROID_PREFERRED_OUTPUTS,
@@ -223,11 +284,25 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
         },
       });
       if (room !== next) return;
+      await AudioSession.setDefaultRemoteAudioTrackVolume?.(1);
+      if (room !== next) return;
       androidAudioSessionActive = true;
       await AudioSession.startAudioSession();
       if (room !== next) return;
-      if (view.current?.speaker) {
-        void applyAndroidSpeaker(true).catch(() => undefined);
+      const outputs = await waitForAndroidAudioOutputs(() => room === next);
+      if (room !== next) return;
+      androidAudioReady = true;
+      if (androidSpeakerTouched && view.current) {
+        const wanted = view.current.speaker;
+        void applyAndroidSpeaker(wanted, outputs, () => room === next && view.current?.speaker === wanted).catch(() => {
+          if (room === next && view.current?.speaker === wanted) {
+            publish({ current: { ...view.current, speaker: !wanted } });
+          }
+        });
+      } else if (!outputs.includes("bluetooth") && !outputs.includes("headset") && outputs.includes("speaker")) {
+        // Reflect AudioSwitch's speaker default without pinning userSelectedAudioDevice so
+        // bluetooth/headset hot-plug continues to auto-route.
+        update(next, { speaker: true });
       }
     }
     await next.connect(joined.url, joined.token);
@@ -256,11 +331,16 @@ async function finish(reason: RubatoCallEndReason) {
   const stopAndroidAudio = androidAudioSessionActive;
   room = null;
   androidAudioSessionActive = false;
+  androidAudioReady = false;
+  androidSpeakerTouched = false;
   releaseUpdateHold?.();
   releaseUpdateHold = null;
   if (current) publish({ current: null, minimized: false, version: view.version + 1 });
   await ending?.disconnect().catch(() => undefined);
-  if (stopAndroidAudio) await AudioSession.stopAudioSession().catch(() => undefined);
+  if (stopAndroidAudio) {
+    await AudioSession.stopAudioSession().catch(() => undefined);
+    androidLastStoppedAt = Date.now();
+  }
   if (!current) return;
   if (current.call.uuid) RubatoCall?.endCall(current.call.uuid, reason);
   await callApi.hangup(current.environmentId, current.call.id).catch(() => undefined);
@@ -555,9 +635,10 @@ export const callActions = {
     if (!view.current) return;
     publish({ current: { ...view.current, speaker: on } });
     if (Platform.OS === "android" && !RubatoCall) {
-      if (!androidAudioSessionActive) return;
+      androidSpeakerTouched = true;
+      if (!androidAudioReady) return;
       const target = room;
-      void applyAndroidSpeaker(on).catch(() => {
+      void applyAndroidSpeaker(on, undefined, () => room === target && view.current?.speaker === on).catch(() => {
         if (room === target && view.current?.speaker === on) {
           publish({ current: { ...view.current, speaker: !on } });
         }

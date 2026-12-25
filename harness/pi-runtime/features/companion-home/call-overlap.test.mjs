@@ -12,7 +12,7 @@ import test, { after } from "node:test";
 
 import { loadPiFeatures } from "../../feature-catalog.mjs";
 import { stagePiRuntime } from "../../stage-runtime.mjs";
-import { CALL_PASS_TOOL, CALL_SAY_TOOL, CALL_USER_TOOL, createCompanionCall, createCompanionCallFactories } from "./call.mjs";
+import { CALL_PASS_TOOL, CALL_SAY_TOOL, CALL_USER_TOOL, createCompanionCall, createCompanionCallFactories, samePath } from "./call.mjs";
 import { companionEnv } from "./registry.mjs";
 import { COMPANION_AGY_PROVIDER, COMPANION_ALWAYS_LOAD } from "../../../pi-server/src/companion-agy.mjs";
 import { installAgyLiveUserSteer } from "../../../pi-server/src/hosted-runtime.mjs";
@@ -459,4 +459,53 @@ test("a reply the person cut off is reported via an append-only system note with
   const cutMsg = call.requests[1].find((message) => JSON.stringify(message).includes("끼어들어 끊겼어"));
   assert.ok(cutMsg, "append-only cut note reaches the model right ahead of the person's line");
   assert.match(JSON.stringify(cutMsg), /좀 풀리는 중이면 다행이다\./);
+});
+
+test("ACP aborts an unspoken opening opportunity when the caller speaks so stale greeting speech cannot block the real reply", async (t) => {
+  const { hold, session, turn, post, watch, mcp, setScript, requests } = await acpCall(t, "acp-opp-ghost");
+  let oppAborted = false;
+  const steers = [];
+  const route = {
+    steer({ text }) { steers.push(text); return true; },
+    steerAbsorbed: () => Promise.resolve(true),
+    markSteered() {},
+  };
+  t.after(installAgyLiveUserSteer({ session }, () => route));
+  const second = hold();
+  setScript([
+    (_model, _context, options) => {
+      const held = hold();
+      options?.signal?.addEventListener("abort", () => {
+        oppAborted = true;
+        held.stream.push({ type: "error", reason: "aborted", error: { role: "assistant", content: [], api: COMPANION_AGY_PROVIDER,
+          provider: `${COMPANION_AGY_PROVIDER}-segno`, model: "gemini-4-neon-high",
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "aborted", timestamp: Date.now() } });
+      }, { once: true });
+      return held.stream;
+    },
+    () => second.stream,
+  ]);
+  await watch("acp-opp");
+  const opp = await post("opportunity", { reason: "opening hello" });
+  assert.equal(opp.status, 200);
+  await until(() => requests.length === 1);
+  // Caller speaks while the opening opportunity is still thinking (no speech or tools yet).
+  const reply = await turn("여보세요 세뇨야 내 목소리 들려?", "caller-1");
+  await until(() => requests.length === 2);
+  assert.equal(oppAborted, true, "unspoken opportunity is aborted cleanly instead of live-steered");
+  assert.deepEqual(steers, [], "caller turn starts fresh after abort rather than steering the unspoken opportunity");
+  const sayResult = await mcp.call(CALL_SAY_TOOL, { text: "응, 잘 들려!" });
+  assert.equal(sayResult.isError, undefined, "caller reply call_say succeeds without closingReply rejection");
+  const replyEvents = await eventsOf(reply);
+  assert.equal(replyEvents.at(-1).text, "응, 잘 들려!");
+  second.settle();
+  await until(() => session.isIdle);
+  await post("end");
+});
+
+test("samePath matches Windows companion homes regardless of drive-letter casing", () => {
+  assert.equal(samePath("c:\\Users\\wy\\.rubato\\companion", "C:\\Users\\wy\\.rubato\\companion", "win32"), true);
+  assert.equal(samePath("/Users/wy/.rubato/companion", "/Users/WY/.rubato/companion", "darwin"), false);
 });
