@@ -16,7 +16,7 @@ import {
   innerBlocks,
   innerTimeRange,
   spanDuration,
-  spanSummaryParts,
+  spanActivityLabel,
   toolDuration,
   toolRowDisplay,
   wakeLabel,
@@ -174,14 +174,8 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
   readonly onOpen: (place: RoomSpanPlace, summary: RoomSpanSummary | null) => void;
 }) {
   const isKorean = phoneLocale().startsWith("ko");
-  const theme = useUniwindTheme();
-  const live = props.place.placement === "live";
-  const parts = useMemo(
-    () => spanSummaryParts(props.summary, { live, isKorean }),
-    [props.summary, live, isKorean],
-  );
-  if (parts.length === 0) return null;
-  const label = parts.join(" · ");
+  const label = spanActivityLabel(props.summary, { live: props.place.placement === "live", isKorean });
+  if (!label) return null;
   const top = props.place.placement === "attached" ? 6 : 8;
   const bottom = props.place.placement === "attached" ? 2 : 6;
 
@@ -210,9 +204,6 @@ export const RoomSpanLine = memo(function RoomSpanLine(props: {
         weight="semibold"
         tintColorClassName="text-foreground-muted"
       />
-      {live ? (
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme["--color-primary"] }} />
-      ) : null}
       <Text
         className="text-foreground-muted"
         style={{ fontSize: 12.5, lineHeight: 16, flexShrink: 1 }}

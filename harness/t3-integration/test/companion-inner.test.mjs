@@ -75,6 +75,14 @@ test('the file is read as it grows, a line cut mid-character included', async (t
   assert.deepEqual((await reader.items()).map((item) => item.text), ['하나', '둘']);
 });
 
+test('speaking between bubbles contributes neither tools nor elapsed work', () => {
+  const answers = ['reply', 'say', 'present', 'call_say', 'mcp_rubato_companion_reply']
+    .map((name, at) => ({ kind: 'tool', name, at, done: at + 10 }));
+  assert.deepEqual(spanSummary(answers), spanSummary([]));
+  const read = { kind: 'tool', name: 'read', at: 2, done: 3 };
+  assert.deepEqual(spanSummary([...answers, read]), spanSummary([read]));
+});
+
 test('spans split at the bubble times: a reply\'s own call lands before its bubble, and one span runs on after the last', () => {
   const items = [{ kind: 'wake', at: 5 }, { kind: 'thinking', at: 12 }, { kind: 'tool', at: 20, done: 26 }, { kind: 'text', at: 31 }];
   const spans = splitSpans(items, [10, 20, 30]);
@@ -147,8 +155,9 @@ test('the room asks the companion service for span summaries and one span\'s pie
   assert.deepEqual(await post('inner', { boundaries: [1000] }), { spans: [null, null] }, 'no conversation yet');
   writeState({ sessionId: 'S9' }, env);
   const { spans } = await post('inner', { boundaries: [1000, 1300] });
-  assert.deepEqual(spans.map((span) => span && [span.wakes, span.thinking, span.tools]), [[1, 1, 0], [0, 0, 1], [0, 0, 0]]);
-  assert.deepEqual(spans[0].wakeKinds, { heartbeat: 1 }, 'the line names what woke it');
+  assert.deepEqual(spans.map((span) => span && [span.wakes, span.thinking, span.tools]), [[1, 1, 0], [0, 0, 0], [0, 0, 0]]);
+  assert.deepEqual(spans[1], spanSummary([]), 'the reply is in the full log only');
+  assert.deepEqual(spans[0].wakeKinds, { heartbeat: 1 });
   const { items } = await post('inner-items', { after: 1000, until: 1300 });
   assert.deepEqual(items.map((item) => item.name), ['reply']);
   assert.deepEqual((await post('inner-items', { until: 1000 })).items.map((item) => item.kind), ['wake', 'thinking']);

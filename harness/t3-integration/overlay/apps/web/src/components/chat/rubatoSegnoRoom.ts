@@ -467,7 +467,7 @@ export function segnoSpans(items: ReadonlyArray<SegnoChatItem>, options: { writi
       index: bubbles.length,
       after: bubbles.at(-1)?.at ?? after ?? null,
       until: null,
-      placement: options.writing ? "live" : "quiet",
+      placement: segnoIsWriting(items, options.writing) ? "live" : "quiet",
     },
   };
 }
@@ -485,11 +485,7 @@ export function spanDuration(ms: number, locale: string | undefined): string {
   return rest === 0 ? unit(hours, "hour") : `${unit(hours, "hour")} ${unit(rest, "minute")}`;
 }
 
-/**
- * What woke the companion, by its kind (control-tower.mjs notify `what`, the scheduler, a voice call), as the
- * folded line and the opened span name it. Each kind has its own name: only a heartbeat is called one
- * (user ffaeed47).
- */
+/** What woke the companion, shown in the opened activity log. */
 export const WAKE_LABELS: Readonly<Record<string, string>> = {
   heartbeat: "Check-in",
   greeting: "Greeting",
@@ -504,36 +500,3 @@ export const WAKE_LABELS: Readonly<Record<string, string>> = {
 };
 /** A kind this room does not know yet. */
 export const OTHER_WAKE = "Other";
-
-/** The wakes of a span, one name and count per kind, in the order they first came. */
-export function wakeCounts(summary: {
-  readonly wakes: number;
-  readonly wakeKinds?: Readonly<Record<string, number>> | undefined;
-}): { label: string; count: number }[] {
-  const counts = new Map<string, number>();
-  let named = 0;
-  for (const [kind, count] of Object.entries(summary.wakeKinds ?? {})) {
-    if (count <= 0) continue;
-    const label = WAKE_LABELS[kind] ?? OTHER_WAKE;
-    counts.set(label, (counts.get(label) ?? 0) + count);
-    named += count;
-  }
-  // A bridge older than the kinds says only how many.
-  if (summary.wakes > named) counts.set(OTHER_WAKE, (counts.get(OTHER_WAKE) ?? 0) + summary.wakes - named);
-  return [...counts].map(([label, count]) => ({ label, count }));
-}
-
-/** The counts a span's line shows besides its wakes, each its own phrase so the interface translates it. */
-export function spanCounts(summary: {
-  readonly thinking: number;
-  readonly text: number;
-  readonly tools: number;
-  readonly messages: number;
-}): string[] {
-  const words: string[] = [];
-  const thoughts = summary.thinking + summary.text;
-  if (summary.messages > 0) words.push(summary.messages === 1 ? "1 message" : `${summary.messages} messages`);
-  if (thoughts > 0) words.push(thoughts === 1 ? "1 thought" : `${thoughts} thoughts`);
-  if (summary.tools > 0) words.push(summary.tools === 1 ? "1 tool" : `${summary.tools} tools`);
-  return words;
-}

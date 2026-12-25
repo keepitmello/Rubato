@@ -33,8 +33,8 @@ vi.mock("../ui/sidebar", () => ({ useSidebar: () => ({ open: false }) }));
 vi.mock("./RubatoSegnoPanel", () => ({ useSegnoPanelOpen: () => [false, vi.fn()] }));
 vi.mock("../../state/rubatoSidebarCompanionWork", () => ({ useCompanionThreadPlacements: () => ({}) }));
 const spanState = vi.hoisted(() => ({ summaries: [] as unknown[] }));
-vi.mock("./RubatoSegnoInner", () => ({
-  RubatoSegnoSpanLine: () => null,
+vi.mock("./RubatoSegnoInner", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./RubatoSegnoInner")>(),
   useSegnoSpanSummaries: () => spanState.summaries,
   useCompanionLiveWork: () => null,
 }));
@@ -261,6 +261,7 @@ it("puts a conversation Segno launched below the reply it led to, and a committe
       : child.textContent?.includes("고쳤어") ? "reply" : null,
   ).filter(Boolean);
   expect(order).toEqual(["reply", "card", "memory"]);
+  expect(lane.querySelector("[data-rubato-segno-span-line]")).toBeNull();
   const line = host.querySelector("[data-rubato-segno-memory-change]")!;
   expect(line.textContent).toContain("Memory changed · “공방 셀러 컨택은 도윤 전화 먼저”");
   expect(host.querySelectorAll("[data-rubato-segno-memory-change]")).toHaveLength(1);
@@ -349,10 +350,12 @@ it("opens the single live line to steps and elapsed time, then replaces it with 
   expect(line.textContent).toBe("Thinking…");
   expect(line.closest("[data-rubato-segno-bubble]")).toBeNull();
   expect(host.querySelectorAll("[data-rubato-live-status]")).toHaveLength(1);
+  expect(host.querySelector("[data-rubato-segno-span-line]")).toBeNull();
   act(() => line.click());
   expect(line.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector("[data-rubato-segno-line]")).not.toBeNull();
   expect(host.querySelector("[data-rubato-segno-elapsed]")?.textContent).toBeTruthy();
+  expect(host.querySelector("[data-rubato-segno-lines] [data-rubato-segno-span-line]")?.textContent).toBe("View activity");
   act(() => line.click());
   expect(line.getAttribute("aria-expanded")).toBe("false");
   expect(host.querySelector("[data-rubato-segno-lines]")).toBeNull();

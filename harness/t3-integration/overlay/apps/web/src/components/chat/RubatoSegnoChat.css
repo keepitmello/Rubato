@@ -476,8 +476,7 @@
 }
 
 /* ---- What the companion did between bubbles (RubatoSegnoInner.tsx, user f8828a9f) ----
-   One quiet line that opens in place, always at the left edge (user f7c42421): under a reply, on its
-   own when the work led to no reply, and under the writing dots while the companion works. */
+   The activity log opens at the left edge between bubbles or inside the live status. */
 [data-rubato-segno-span] {
   --rubato-inner-dim: color-mix(in oklab, var(--muted-foreground) 82%, transparent);
   --rubato-inner-rule: color-mix(in oklab, var(--border) 90%, transparent);
@@ -496,8 +495,8 @@
   width: fit-content;
   max-width: 100%;
   padding: 0.15rem 0.6rem 0.15rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  border-radius: var(--rb-radius-control);
+  border: 0.5px solid transparent;
   background: transparent;
   color: var(--rubato-inner-dim);
   font-size: 0.75rem;
@@ -532,17 +531,6 @@
 [data-rubato-segno-span][data-open] [data-rubato-segno-chevron] {
   transform: rotate(45deg) translate(-1px, -1px);
 }
-[data-rubato-segno-live-dot] {
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 50%;
-  background: var(--primary);
-  animation: rubato-segno-live 1.4s ease-in-out infinite;
-}
-@keyframes rubato-segno-live {
-  50% { opacity: 0.35; }
-}
-
 /* The opened span: a thread of pieces hanging off a hairline, oldest first. */
 [data-rubato-segno-inner-panel] {
   align-self: stretch;
@@ -762,7 +750,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-rubato-segno-live-dot],
   [data-rubato-segno-menu] {
     animation: none;
   }

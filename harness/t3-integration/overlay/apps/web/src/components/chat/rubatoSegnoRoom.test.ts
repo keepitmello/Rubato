@@ -22,11 +22,8 @@ import {
   segnoTurnMarks,
   segnoTurnStart,
   segnoTypingLines,
-  spanCounts,
   spanDuration,
-  OTHER_WAKE,
   WAKE_LABELS,
-  wakeCounts,
   type SegnoChatMessageInput,
 } from "./rubatoSegnoRoom";
 
@@ -282,6 +279,7 @@ describe("the work between bubbles (user f8828a9f)", () => {
     expect(spans.before.get("c")).toEqual({ index: 2, after: at(60_000), until: at(120_000), placement: "quiet" });
     expect(spans.tail).toEqual({ index: 3, after: at(120_000), until: null, placement: "quiet" });
     expect(segnoSpans(items, { writing: true, partial: false }).tail.placement).toBe("live");
+    expect(segnoSpans([], { writing: true, partial: false }).tail.placement).toBe("quiet");
   });
 
   it("does not read the whole conversation before the first loaded bubble while earlier history is not loaded", () => {
@@ -291,20 +289,12 @@ describe("the work between bubbles (user f8828a9f)", () => {
   });
 
   it("names each kind of wake by its own name; only a heartbeat is called one (user ffaeed47)", () => {
-    const mixed = wakeCounts({ wakes: 4, wakeKinds: { inbox: 1, heartbeat: 2, call: 1 } });
-    expect(mixed.map((entry) => entry.count)).toEqual([1, 2, 1]);
-    expect(new Set(mixed.map((entry) => entry.label)).size).toBe(3);
-    expect(wakeCounts({ wakes: 2, wakeKinds: { wake: 1, someday: 1 } })).toEqual([
-      { label: WAKE_LABELS.wake, count: 1 },
-      { label: OTHER_WAKE, count: 1 },
-    ]);
-    expect(wakeCounts({ wakes: 1 })).toEqual([{ label: OTHER_WAKE, count: 1 }]);
-    expect(wakeCounts({ wakes: 0, wakeKinds: {} })).toEqual([]);
+    expect(new Set([WAKE_LABELS.inbox, WAKE_LABELS.heartbeat, WAKE_LABELS.call]).size).toBe(3);
   });
 
-  it("names the counts one phrase each, and the time in the room's language", () => {
-    expect(spanCounts({ thinking: 1, text: 1, tools: 1, messages: 0 })).toEqual(["2 thoughts", "1 tool"]);
-    expect(spanCounts({ thinking: 0, text: 0, tools: 0, messages: 1 })).toEqual(["1 message"]);
+  it("names the activity link and elapsed time in the room's language", () => {
+    expect(dictionary.exact["View activity"]).toBe("활동 보기");
+    expect(spanDuration(392 * 60_000, "ko-KR")).toBe("6시간 32분");
     expect(spanDuration(41_000, "en-US")).toBe("41s");
     expect(spanDuration(200, "en-US")).toBe("1s");
     expect(spanDuration(3 * 60_000, "en-US")).toBe("3m");

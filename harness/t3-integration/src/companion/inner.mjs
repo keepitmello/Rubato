@@ -373,6 +373,7 @@ export function spanSummary(items) {
     if (item.kind === 'thinking') summary.thinking += 1;
     else if (item.kind === 'text') summary.text += 1;
     else if (item.kind === 'tool') {
+      if (ANSWER_TOOLS.has(canonicalCompanionToolName(item.name).toLowerCase())) continue;
       summary.tools += 1;
       // The conversations it started (a card each) and the records it committed (one grey line each).
       if (item.launch) summary.launches.push(launchCard(item));

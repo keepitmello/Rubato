@@ -1,6 +1,6 @@
 // Pure span-splitting and summary formatting for what the companion did between room bubbles,
 // matching desktop RubatoSegnoInner.tsx / rubatoSegnoRoom.ts.
-import type { RoomItem } from "./roomModel";
+import { companionTyping, type RoomItem } from "./roomModel";
 
 /** What a companion did in one span between its room's bubbles (bridge companion/inner.mjs). */
 export interface RoomSpanSummary {
@@ -74,7 +74,7 @@ export function roomSpans(items: ReadonlyArray<RoomItem>, options: { writing: bo
       index: bubbles.length,
       after: bubbles.at(-1)?.at ?? after ?? null,
       until: null,
-      placement: options.writing ? "live" : "quiet",
+      placement: companionTyping(items, options.writing) ? "live" : "quiet",
     },
   };
 }
@@ -120,55 +120,16 @@ export function spanDuration(ms: number, isKorean: boolean): string {
   return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
-/** The wake counts of a span, one name and count per kind, in arrival order. */
-export function spanWakeCounts(
-  summary: Pick<RoomSpanSummary, "wakes" | "wakeKinds">,
-  isKorean: boolean,
-): { label: string; count: number }[] {
-  const counts = new Map<string, number>();
-  let named = 0;
-  for (const [kind, count] of Object.entries(summary.wakeKinds ?? {})) {
-    if (count <= 0) continue;
-    const label = wakeLabel(kind, isKorean);
-    counts.set(label, (counts.get(label) ?? 0) + count);
-    named += count;
-  }
-  if (summary.wakes > named) {
-    const other = isKorean ? "기타" : "Other";
-    counts.set(other, (counts.get(other) ?? 0) + summary.wakes - named);
-  }
-  return [...counts].map(([label, count]) => ({ label, count }));
-}
-
-/** Parts for the quiet one-line summary, matching the desktop room's wording. */
-export function spanSummaryParts(
+/** Only background work belongs between bubbles. The live status has its own disclosure. */
+export function spanActivityLabel(
   summary: RoomSpanSummary | null | undefined,
-  options: { live: boolean; isKorean: boolean },
-): string[] {
-  const empty = !summary || summary.from === null;
-  if (empty && !options.live) return [];
-  const { isKorean } = options;
-  const parts: string[] = [];
-  if (options.live) parts.push(isKorean ? "지금 하는 중" : "Working now");
-  if (summary && !empty) {
-    for (const { label, count } of spanWakeCounts(summary, isKorean)) {
-      parts.push(`${label} ${count}`);
-    }
-    if (summary.messages > 0) {
-      parts.push(isKorean ? `메시지 ${summary.messages}` : summary.messages === 1 ? "1 message" : `${summary.messages} messages`);
-    }
-    const thoughts = summary.thinking + summary.text;
-    if (thoughts > 0) {
-      parts.push(isKorean ? `생각 ${thoughts}` : thoughts === 1 ? "1 thought" : `${thoughts} thoughts`);
-    }
-    if (summary.tools > 0) {
-      parts.push(isKorean ? `도구 ${summary.tools}` : summary.tools === 1 ? "1 tool" : `${summary.tools} tools`);
-    }
-    if (summary.from !== null && summary.to !== null) {
-      parts.push(spanDuration(summary.to - summary.from, isKorean));
-    }
-  }
-  return parts;
+  { live, isKorean }: { live: boolean; isKorean: boolean },
+): string | null {
+  const label = isKorean ? "활동 보기" : "View activity";
+  if (live) return label;
+  if (!summary || !(summary.wakes > 0 || summary.messages > 0)) return null;
+  const elapsed = summary.from !== null && summary.to !== null ? summary.to - summary.from : 0;
+  return elapsed >= 1000 ? `${label} · ${spanDuration(elapsed, isKorean)}` : label;
 }
 
 /** Strips internal MCP prefixes so tool names read cleanly inside the bottom sheet. */

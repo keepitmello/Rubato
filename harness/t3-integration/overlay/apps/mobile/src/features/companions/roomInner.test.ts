@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
+// @vitest-environment jsdom
+import { act, createElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { RoomInnerSheet, RoomSpanLine } from "./RoomInnerSheet";
+import { postRubato } from "./rubatoHttp";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { innerBlocks, innerTimeRange, roomSpans, spanDuration, spanSummaryParts, toolDisplayName, toolDuration, toolRowDisplay, wakeLabel } from "./roomInner";
-import type { RoomItem } from "./roomModel";
+import { innerBlocks, innerTimeRange, roomSpans, spanDuration, spanActivityLabel, toolDisplayName, toolDuration, toolRowDisplay } from "./roomInner";
+import { roomItems, type RoomItem } from "./roomModel";
 
 function bubble(overrides: Partial<Extract<RoomItem, { kind: "bubble" }>> & { id: string; side: "me" | "companion"; at: number }): RoomItem {
   return {
@@ -52,58 +58,83 @@ describe("roomSpans", () => {
     expect(spans.boundaries).toEqual([]);
     expect(spans.tail).toEqual({ index: 0, after: null, until: null, placement: "quiet" });
   });
+
+  it("does not put the live link outside the status while a call replaces it", () => {
+    const items = roomItems([], [{
+      id: "call", uuid: "00000000-0000-4000-8000-000000000000", companion: "roo", title: "Roo",
+      direction: "outgoing", status: "active", reason: null, createdAt: 1, answeredAt: 2,
+      endedAt: null, transcript: [],
+    }]);
+    expect(roomSpans(items, { writing: true, partial: false }).tail.placement).toBe("quiet");
+  });
 });
 
-describe("spanSummaryParts", () => {
-  it("matches desktop Korean wording for wakes, thoughts, tools, and duration", () => {
-    const parts = spanSummaryParts(
-      {
-        thinking: 10,
-        text: 4,
-        tools: 14,
-        wakes: 4,
-        wakeKinds: { sleep: 1, wake: 1, recall: 1, heartbeat: 1 },
-        messages: 0,
-        from: 0,
-        to: 28 * 60_000,
-      },
-      { live: false, isKorean: true },
-    );
-    expect(parts).toHaveLength(7);
-    expect(parts.slice(0, 4)).toEqual(["sleep", "wake", "recall", "heartbeat"].map((kind) => `${wakeLabel(kind, true)} 1`));
-    expect(parts[4]).toContain("14");
-    expect(parts[5]).toContain("14");
-    expect(parts[6]).toBe("28분");
+vi.mock("./copy", () => ({ phoneLocale: () => "ko-KR" }));
+vi.mock("./rubatoHttp", () => ({ postRubato: vi.fn() }));
+vi.mock("../../lib/ToolDetail", () => ({ ToolDetail: () => null }));
+vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: ({ children }: { children: ReactNode }) => children }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  View: ({ children }: { children: ReactNode }) => children,
+  Modal: ({ children }: { children: ReactNode }) => children,
+  ScrollView: ({ children }: { children: ReactNode }) => children,
+  ActivityIndicator: () => null,
+  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) =>
+    createElement("button", { onClick: onPress }, children),
+}));
+
+describe("activity disclosure", () => {
+  const normal = { thinking: 9, text: 1, tools: 13, wakes: 0, messages: 0, from: 0, to: 392 * 60_000 };
+  it("omits missing and subsecond times, and leaves elapsed time to the live status", () => {
+    const options = { live: false, isKorean: false };
+    const message = { ...normal, messages: 1 };
+    expect(spanActivityLabel(null, options)).toBeNull();
+    expect(spanActivityLabel(message, options)).toBe("View activity · 6h 32m");
+    expect(spanActivityLabel({ ...message, from: null }, options)).toBe("View activity");
+    expect(spanActivityLabel({ ...message, to: 999 }, options)).toBe("View activity");
+    expect(spanActivityLabel({ ...message, to: 1000 }, options)).toBe("View activity · 1s");
+    expect(spanActivityLabel(normal, { ...options, live: true })).toBe("View activity");
   });
 
-  it("formats English wording and prepends Working now when live", () => {
-    const parts = spanSummaryParts(
-      {
-        thinking: 1,
-        text: 0,
-        tools: 2,
-        wakes: 1,
-        wakeKinds: { schedule: 1 },
-        messages: 1,
-        from: 10_000,
-        to: 51_000,
-      },
-      { live: true, isKorean: false },
-    );
-    expect(parts).toHaveLength(6);
-    expect(parts[0]).toBeTruthy();
-    expect(parts[1]).toBe(`${wakeLabel("schedule", false)} 1`);
-    expect(parts[2]).toContain("1");
-    expect(parts[3]).toContain("1");
-    expect(parts[4]).toContain("2");
-    expect(parts[5]).toBe("41s");
-  });
-
-  it("returns empty for an idle empty span, and Working now for a live empty span", () => {
-    expect(spanSummaryParts(null, { live: false, isKorean: true })).toEqual([]);
-    const liveEmpty = spanSummaryParts(null, { live: true, isKorean: true });
-    expect(liveEmpty).toHaveLength(1);
-    expect(liveEmpty[0]).toBeTruthy();
+  it("hides chat work and passes the tapped background span to the activity sheet", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const place = { index: 1, after: 0, until: normal.to, placement: "attached" } as const;
+    const onOpen = vi.fn();
+    try {
+      act(() => root.render(createElement(RoomSpanLine, { place, summary: normal, onOpen })));
+      expect(host.childElementCount).toBe(0);
+      const summary = { ...normal, wakes: 1 };
+      act(() => root.render(createElement(RoomSpanLine, { place, summary, onOpen })));
+      expect(host.textContent).toBe("활동 보기 · 6시간 32분");
+      act(() => host.querySelector("button")!.click());
+      expect(onOpen).toHaveBeenCalledWith(place, summary);
+      vi.mocked(postRubato).mockResolvedValueOnce({ items: [
+        { kind: "wake", what: "schedule", text: "", at: 1 },
+        { kind: "thinking", text: "Check files", at: 2 },
+        { kind: "tool", id: "t", name: "bash", summary: "pwd", input: "", at: 3, done: 4 },
+      ] });
+      const [selectedPlace, selectedSummary] = onOpen.mock.calls[0]!;
+      await act(async () => root.render(createElement(RoomInnerSheet, {
+        environmentId: "mac" as EnvironmentId, companionId: "room", onClose: vi.fn(),
+        selected: { place: selectedPlace, summary: selectedSummary },
+      })));
+      expect(host.textContent).toContain("예약 작업");
+      expect(host.textContent).toContain("Check files");
+      expect(host.textContent).toContain("pwd");
+      const live = { ...place, until: null, placement: "live" } as const;
+      act(() => root.render(createElement(RoomSpanLine, { place: live, summary: null, onOpen })));
+      expect(host.textContent).toBe("활동 보기");
+      act(() => host.querySelector("button")!.click());
+      expect(onOpen).toHaveBeenLastCalledWith(live, null);
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 });
 

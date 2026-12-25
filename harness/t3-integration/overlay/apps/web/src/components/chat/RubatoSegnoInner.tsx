@@ -1,9 +1,4 @@
-// What the companion did between the room's bubbles (user f8828a9f): one quiet line that opens in
-// place, always at the room's left edge (user f7c42421). The line under a reply holds the work behind
-// it; a line of its own holds work that led to no reply (a heartbeat, a greeting it kept to itself);
-// the line under the writing dots is what it does right now. The room stays a chat log of the person's messages and the companion's replies:
-// these pieces are read from the conversation's session file when the room asks (bridge
-// companion/inner.mjs), never written into the thread, so nothing here reaches the phone.
+// Background work opens in place between bubbles. During a turn the same log opens from Writing.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 import { rawToolDetailLabel, toolDetailRows } from "@t3tools/shared/rubatoToolDetail";
@@ -22,10 +17,8 @@ import {
   OTHER_WAKE,
   sameSegnoLive,
   segnoLive,
-  spanCounts,
   spanDuration,
   WAKE_LABELS,
-  wakeCounts,
   type SegnoLive,
   type SegnoSpanPlace,
 } from "./rubatoSegnoRoom";
@@ -200,7 +193,8 @@ export function RubatoSegnoSpanLine(props: {
   const live = place.placement === "live";
   const runsOn = place.until === null;
   const version = summary ? `${summary.from}:${summary.to}:${summary.tools}:${summary.thinking}:${summary.text}` : "";
-  const visible = useRubatoRoomVisible(open);
+  const show = live || (summary != null && (summary.wakes > 0 || summary.messages > 0));
+  const visible = useRubatoRoomVisible(open && show);
 
   useEffect(() => {
     if (!visible || !environmentId || !companionId) return;
@@ -225,31 +219,15 @@ export function RubatoSegnoSpanLine(props: {
     // A span that ends at a bubble is read again only when its summary moved.
   }, [visible, environmentId, companionId, place.after, place.until, runsOn, version]);
 
-  const empty = !summary || summary.from === null;
-  if (empty && !live) return null;
-  const counts = summary && !empty ? spanCounts(summary) : [];
-  const wakes = summary && !empty ? wakeCounts(summary) : [];
-  const duration =
-    summary && summary.from !== null && summary.to !== null ? spanDuration(summary.to - summary.from, locale) : null;
+  if (!show) return null;
+  const elapsed = !live && summary && summary.from !== null && summary.to !== null ? summary.to - summary.from : 0;
 
   return (
     <div data-rubato-segno-span="" data-placement={place.placement} data-open={open ? "" : undefined}>
       <button type="button" data-rubato-segno-span-line="" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span data-rubato-segno-chevron="" aria-hidden="true" />
-        {live ? <span data-rubato-segno-live-dot="" aria-hidden="true" /> : null}
-        {live ? <span data-part="">Working now</span> : null}
-        {/* The name is its own element, so the interface translates it; the count stays a number. */}
-        {wakes.map(({ label, count }) => (
-          <span key={`wake:${label}`} data-part="">
-            <span>{label}</span> {count}
-          </span>
-        ))}
-        {counts.map((word) => (
-          <span key={word} data-part="">
-            {word}
-          </span>
-        ))}
-        {duration ? <span data-part="">{duration}</span> : null}
+        <span data-part="">View activity</span>
+        {elapsed >= 1000 ? <span data-part="">{spanDuration(elapsed, locale)}</span> : null}
       </button>
       {open ? (
         items === null ? (
