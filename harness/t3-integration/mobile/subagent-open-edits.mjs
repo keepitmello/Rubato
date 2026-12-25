@@ -11,6 +11,7 @@ export const mobileSubagentOpenOverlays = [
   'apps/mobile/src/features/threads/rubatoThreadAgentsModel.ts',
   'apps/mobile/src/features/threads/rubatoThreadAgentsModel.test.ts',
   'apps/mobile/src/features/threads/rubatoThreadAgents.ts',
+  'apps/mobile/src/features/threads/rubatoThreadAgents.test.ts',
   'apps/mobile/src/features/threads/RubatoThreadAgentsSheetBody.tsx',
   'apps/mobile/src/features/threads/rubatoMobileSpawnModel.ts',
   'apps/mobile/src/features/threads/rubatoMobileSpawnModel.test.ts',
