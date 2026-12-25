@@ -253,7 +253,8 @@ function summarize(entry, maxChars, { tools = false, offsetChars = 0, forceInclu
 }
 
 /** What a waiter compares: the newest completed answer, and whether the user is needed. */
-function progressOf(branch, following) {
+function progressOf(branch, followPreviewChars) {
+  const following = followPreviewChars !== undefined;
   const final = branch.findLast(isFinal);
   const latest = branch.findLast((entry) => isAssistant(entry) && textOf(entry.message.content));
   const tool = branch.findLast((entry) => isAssistant(entry) && entry.message.content?.some?.((part) => part?.type === 'toolCall'));
@@ -267,7 +268,7 @@ function progressOf(branch, following) {
   const finalContent = final?.message.content;
   const finalText = finalTextOf(finalContent);
   const inlineTool = Array.isArray(finalContent) && finalContent.some((part) => part?.type === 'toolCall');
-  const previewChars = following ? LIMITS.followPreviewChars : LIMITS.charsDefault;
+  const previewChars = followPreviewChars ?? LIMITS.charsDefault;
   return {
     ...(following && final?.message.stopReason === 'stop' ? {
       // Only tool steps on this branch since the last input/end can vouch for a send in this turn.
@@ -1065,12 +1066,12 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
     listeners.set(id, { worker, stop: () => worker.off('event', onEvent) });
   }
   /** `seen` carries the last parse per file, so an unchanged transcript is not read again. */
-  async function progress(id, seen, following = false) {
+  async function progress(id, seen, followPreviewChars) {
     let file;
     try { file = await locate(id); }
     catch (error) {
       const appProg = await need().appThreads?.progress(id, {
-        following, charsDefault: LIMITS.charsDefault, followPreviewChars: LIMITS.followPreviewChars, textCharsLimit: LIMITS.textChars,
+        following: followPreviewChars !== undefined, charsDefault: LIMITS.charsDefault, followPreviewChars, textCharsLimit: LIMITS.textChars,
       });
       if (!appProg) throw error;
       const { status: appStatus, pending: appPending, ...rest } = appProg;
@@ -1085,13 +1086,13 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       const { branch } = await readBranch(file, (entries) => entries.some(isFinal));
       const live = isRunning ? await readLiveEntries(file, now()) : null;
       const merged = mergeLiveEntries(branch, live);
-      parsed = { leaf: branch.at(-1)?.id ?? null, ...progressOf(merged.entries, following) };
+      parsed = { leaf: branch.at(-1)?.id ?? null, ...progressOf(merged.entries, followPreviewChars) };
       seen.set(id, { key, progress: parsed });
     }
     return parsed;
   }
-  async function snapshot(id, seen, listeners, asked, following = false) {
-    const prog = await progress(id, seen, following);
+  async function snapshot(id, seen, listeners, asked, followPreviewChars) {
+    const prog = await progress(id, seen, followPreviewChars);
     if (prog.appStatus !== undefined) {
       const { appStatus, appPending = [], ...rest } = prog;
       const ids = asked.get(id) ?? asked.set(id, []).get(id);
@@ -1177,7 +1178,8 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       followsOn: (id) => !external && !fromCompanion(id),
       inspect: async (id, record) => {
         const described = await describe(id);
-        const current = await snapshot(id, seen, listeners, asked, true);
+        // Only companions get a separate full-answer file; keep ordinary app leads' report window.
+        const current = await snapshot(id, seen, listeners, asked, external ? LIMITS.charsDefault : LIMITS.followPreviewChars);
         const handoff = record?.messageId && current.final ? await handoffOrder(id, record.messageId, current.final.entryId, orders) : undefined;
         const goal = await goalOf(id);
         return { ...current, title: described.title, cwd: described.cwd, ...(handoff ? { handoff } : {}), ...(goal ? { goal } : {}) };
