@@ -1,3 +1,6 @@
+import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
+import { companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
+
 import type {
   ConditionState,
   Destination,
@@ -6,6 +9,7 @@ import type {
   ScheduledTask,
   ScheduleKind,
   ScheduleLang,
+  ScheduleModelChoice,
   ScheduleRun,
   ScheduleScope,
   ScheduleStatusFilter,
@@ -941,4 +945,50 @@ export function parseRunsResponse(raw: unknown): { readonly revision: number; re
     revision: typeof raw.revision === "number" && Number.isFinite(raw.revision) ? raw.revision : 0,
     runs,
   };
+}
+
+export interface ScheduleModelOptionInput {
+  readonly selection: {
+    readonly instanceId: ServerProvider["instanceId"];
+    readonly model: string;
+  };
+  readonly providerDriver: string;
+  readonly providerLabel: string;
+  readonly label: string;
+  readonly shortName?: string | undefined;
+  readonly isHidden?: boolean | undefined;
+  readonly isUnavailable?: boolean | undefined;
+}
+
+export function scheduleModelChoices(
+  options: readonly ScheduleModelOptionInput[],
+  providers: Parameters<typeof companionModelAccounts>[0],
+  instances: ServerSettings["providerInstances"] | undefined,
+): readonly ScheduleModelChoice[] {
+  const agyAccountLabels = new Map(
+    companionModelAccounts(providers, instances).map((account) => [account.instanceId, account.label]),
+  );
+  const seen = new Set<string>();
+  const out: ScheduleModelChoice[] = [];
+  for (const option of options) {
+    if (option.isHidden || option.isUnavailable) continue;
+    const { instanceId, model } = option.selection;
+    // The scheduler runs the engine, not the T3 provider instance used by the composer.
+    const slug = option.providerDriver === "rubato-pi"
+      ? model
+      : option.providerDriver === "antigravity" && agyAccountLabels.has(instanceId)
+        ? scheduledAgyModelSlug(instanceId, model, instances)
+        : null;
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push({
+      slug,
+      name: option.shortName || option.label,
+      providerLabel:
+        option.providerDriver === "antigravity"
+          ? (agyAccountLabels.get(instanceId) ?? option.providerLabel)
+          : option.providerLabel,
+    });
+  }
+  return out;
 }

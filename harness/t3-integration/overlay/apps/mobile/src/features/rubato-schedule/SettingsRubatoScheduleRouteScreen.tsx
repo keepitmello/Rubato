@@ -27,6 +27,7 @@ import {
   filterTasks,
   folderBasename,
   formatRelativeTime,
+  scheduleModelChoices,
   targetLabel,
 } from "./scheduleLogic";
 import { ScheduleStatusTag } from "./ScheduleStatusTag";
@@ -70,22 +71,11 @@ export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreat
 
   const models = useMemo<readonly ScheduleModelChoice[]>(() => {
     if (!serverConfig) return [];
-    const options = buildModelOptions(serverConfig, null, undefined, null).filter(
-      (option) => !option.isHidden && !option.isUnavailable,
+    return scheduleModelChoices(
+      buildModelOptions(serverConfig, null, undefined, null),
+      serverConfig.providers,
+      serverConfig.settings.providerInstances,
     );
-    const seen = new Set<string>();
-    const out: ScheduleModelChoice[] = [];
-    for (const option of options) {
-      const slug = `${option.selection.instanceId}/${option.selection.model}`;
-      if (seen.has(slug)) continue;
-      seen.add(slug);
-      out.push({
-        slug,
-        name: option.shortName || option.label,
-        providerLabel: option.providerLabel,
-      });
-    }
-    return out;
   }, [serverConfig]);
 
   const modelNameOf = useCallback(

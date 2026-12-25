@@ -1,3 +1,5 @@
+import type { ServerSettings } from "@t3tools/contracts";
+import { AGY_CLI_ACCOUNT_LABEL } from "@t3tools/shared/rubatoCompanionModelChoice";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const httpMocks = vi.hoisted(() => ({
@@ -43,6 +45,7 @@ import {
   parseTaskList,
   reasonLabel,
   runStatusTone,
+  scheduleModelChoices,
   targetLabel,
   taskFormFromTask,
   tildePath,
@@ -277,5 +280,161 @@ describe("rubato-schedule parsing & API client", () => {
       code: "unavailable",
       status: 0,
     });
+  });
+});
+
+describe("rubato-schedule model option mapping", () => {
+  it("maps native rubato-pi and eligible Antigravity options with normalized labels and filtering", () => {
+    const agent = (value: string) => ({ name: "RUBATO_LOCAL_AGY_AGENT", value });
+    const instances = {
+      "agy-helena": { displayName: "헬레나", environment: [agent("helena")] },
+      "agy-rubato-lead": { displayName: "Antigravity", environment: [agent("rubato-lead")] },
+      "agy-sub": {
+        displayName: "Antigravity [sub]",
+        environment: [agent("rubato-lead"), { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1" }],
+      },
+      "agy-remote": { displayName: "Remote", environment: [] },
+    } as unknown as ServerSettings["providerInstances"];
+
+    const agyModels = [
+      { slug: "gemini-4-neon", name: "Neon 4" },
+      { slug: "claude-opus-5-5-high", name: "Opus 5.5 High" },
+      { slug: "gemini-3-pro", name: "Legacy 3" },
+    ];
+    const providers = [
+      {
+        instanceId: "agy-helena" as never,
+        driver: "antigravity" as const,
+        enabled: true,
+        installed: true,
+        status: "ready" as const,
+        availability: "available" as const,
+        displayName: "헬레나",
+        models: agyModels,
+      },
+      {
+        instanceId: "agy-rubato-lead" as never,
+        driver: "antigravity" as const,
+        enabled: true,
+        installed: true,
+        status: "ready" as const,
+        availability: "available" as const,
+        displayName: "Antigravity",
+        models: agyModels,
+      },
+      {
+        instanceId: "agy-sub" as never,
+        driver: "antigravity" as const,
+        enabled: true,
+        installed: true,
+        status: "ready" as const,
+        availability: "available" as const,
+        displayName: "Antigravity [sub]",
+        models: agyModels,
+      },
+      {
+        instanceId: "agy-remote" as never,
+        driver: "antigravity" as const,
+        enabled: true,
+        installed: true,
+        status: "ready" as const,
+        availability: "available" as const,
+        displayName: "Remote",
+        models: agyModels,
+      },
+    ] as unknown as Parameters<typeof scheduleModelChoices>[1];
+
+    const options = [
+      {
+        selection: { instanceId: "rubato" as never, model: "anthropic/claude-opus-5-5" },
+        providerDriver: "rubato-pi",
+        providerLabel: "Rubato",
+        label: "Claude Opus 5.5",
+        shortName: "Opus 5.5",
+      },
+      // Duplicate rubato-pi slug should be dropped.
+      {
+        selection: { instanceId: "rubato-2" as never, model: "anthropic/claude-opus-5-5" },
+        providerDriver: "rubato-pi",
+        providerLabel: "Rubato",
+        label: "Duplicate Opus",
+      },
+      // Hidden and unavailable options should be excluded.
+      {
+        selection: { instanceId: "rubato" as never, model: "openai/gpt-6-hidden" },
+        providerDriver: "rubato-pi",
+        providerLabel: "Rubato",
+        label: "Hidden",
+        isHidden: true,
+      },
+      {
+        selection: { instanceId: "rubato" as never, model: "openai/gpt-6-down" },
+        providerDriver: "rubato-pi",
+        providerLabel: "Rubato",
+        label: "Unavailable",
+        isUnavailable: true,
+      },
+      // Non-Rubato, non-Antigravity provider should be excluded.
+      {
+        selection: { instanceId: "codex-cli" as never, model: "gpt-6.2-sol" },
+        providerDriver: "codex",
+        providerLabel: "Codex",
+        label: "GPT 6.2 Sol",
+      },
+      // Shared CLI login uses normalized account.label ("Antigravity"), not first agent name ("헬레나").
+      {
+        selection: { instanceId: "agy-helena" as never, model: "gemini-4-neon" },
+        providerDriver: "antigravity",
+        providerLabel: "헬레나",
+        label: "Neon 4",
+        shortName: "",
+      },
+      // Duplicate CLI route should be dropped.
+      {
+        selection: { instanceId: "agy-helena" as never, model: "gemini-4-neon" },
+        providerDriver: "antigravity",
+        providerLabel: "헬레나",
+        label: "Neon 4 Duplicate",
+      },
+      // Secondary instance sharing the CLI login is not offered by companionModelAccounts.
+      {
+        selection: { instanceId: "agy-rubato-lead" as never, model: "gemini-4-neon" },
+        providerDriver: "antigravity",
+        providerLabel: "Antigravity",
+        label: "Neon 4 Secondary",
+      },
+      // Isolated profile keeps its own display label and uses rubato-agy-profile prefix.
+      {
+        selection: { instanceId: "agy-sub" as never, model: "claude-opus-5-5-high" },
+        providerDriver: "antigravity",
+        providerLabel: "Antigravity [sub]",
+        label: "Opus 5.5 High",
+        shortName: "Opus High",
+      },
+      // Legacy or unsupported model slug rejected by scheduledAgyModelSlug.
+      {
+        selection: { instanceId: "agy-sub" as never, model: "gemini-3-pro" },
+        providerDriver: "antigravity",
+        providerLabel: "Antigravity [sub]",
+        label: "Legacy 3",
+      },
+      // Antigravity instance without RUBATO_LOCAL_AGY_AGENT is excluded.
+      {
+        selection: { instanceId: "agy-remote" as never, model: "gemini-4-neon" },
+        providerDriver: "antigravity",
+        providerLabel: "Remote",
+        label: "Remote Neon",
+      },
+    ];
+
+    expect(scheduleModelChoices(options, providers, instances)).toEqual([
+      { slug: "anthropic/claude-opus-5-5", name: "Opus 5.5", providerLabel: "Rubato" },
+      { slug: "rubato-agy-cli/agy-helena/gemini-4-neon", name: "Neon 4", providerLabel: AGY_CLI_ACCOUNT_LABEL },
+      {
+        slug: "rubato-agy-profile/agy-sub/claude-opus-5-5-high",
+        name: "Opus High",
+        providerLabel: "Antigravity [sub]",
+      },
+    ]);
   });
 });
