@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Fast local preflight before tagging a release:
-// 1. Runs apply.test.mjs (verifies every edited T3 file is registered in upstream.json).
+// 1. Runs apply.test.mjs (verifies every edited T3 file is registered in upstream.json) and fast harness tests.
 // 2. Applies the full Rubato overlay onto a clean detached worktree of the pinned T3 commit
-//    (never mutates ~/.rubato/t3-source, cleans up immediately, ~5s total).
-// 3. Runs fast harness unit tests (media-retain, etc.).
+//    (never mutates ~/.rubato/t3-source, cleans up immediately).
+// 3. Runs mobile overlay anchor/undo & style checks (`T3_SOURCE=<worktree>`) and verifies clean `--remove` roundtrip.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -41,6 +41,17 @@ if (existsSync(path.join(t3Source, '.git'))) {
     run('git', ['-C', t3Source, 'worktree', 'add', '--detach', worktreeDir, pinnedCommit]);
     run('node', ['harness/t3-integration/apply.mjs', '--t3', worktreeDir]);
     run('node', ['harness/t3-integration/apply.mjs', '--t3', worktreeDir, '--verify']);
+    run('node', [
+      '--test',
+      'harness/t3-integration/test/mobile-shell.test.mjs',
+      'harness/t3-integration/test/mobile-style.test.mjs',
+      'harness/t3-integration/test/mobile-settings-redesign.test.mjs',
+    ], { env: { ...process.env, T3_SOURCE: worktreeDir } });
+    run('node', ['harness/t3-integration/apply.mjs', '--t3', worktreeDir, '--remove']);
+    const dirty = execFileSync('git', ['-C', worktreeDir, 'status', '--porcelain'], { encoding: 'utf8' }).trim();
+    if (dirty) {
+      throw new Error(`Clean --remove roundtrip left modified files in T3 worktree:\n${dirty}`);
+    }
   } finally {
     try {
       execFileSync('git', ['-C', t3Source, 'worktree', 'remove', '--force', worktreeDir], { stdio: 'ignore' });

@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 import { mobileEdits, mobileOverlays } from '../mobile/index.mjs';
 import { mobileDefaultModelEdits } from '../mobile/default-model-edits.mjs';
-import { mobileSettingsRedesignOverlays } from '../mobile/settings-redesign-edits.mjs';
+import {
+  mobileSettingsRedesignEdits,
+  mobileSettingsRedesignOverlays,
+} from '../mobile/settings-redesign-edits.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const overlayRoot = path.join(here, '../overlay');
@@ -41,10 +44,15 @@ test('every mobile settings redesign overlay file exists on disk and is register
 test('no duplicate anchors exist across mobile settings edit targets', () => {
   for (const target of [
     'apps/mobile/src/Stack.tsx',
+    'apps/mobile/src/components/ui/ScreenScrollView.tsx',
     'apps/mobile/src/features/settings/SettingsRouteScreen.tsx',
+    'apps/mobile/src/features/settings/components/SettingsScreen.tsx',
+    'apps/mobile/src/features/settings/components/SettingsSection.tsx',
+    'apps/mobile/src/features/settings/components/SettingsRow.tsx',
+    'apps/mobile/src/features/settings/components/SettingsProjectOverridesSection.tsx',
+    'apps/mobile/src/features/settings/components/BranchNamingSettings.tsx',
     'apps/mobile/src/features/settings/components/settings-page-targets.ts',
     'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.tsx',
-    'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx',
     'apps/mobile/src/i18n/I18nProvider.tsx',
   ]) {
     const changes = mobileEdits[target] ?? [];
@@ -56,23 +64,74 @@ test('no duplicate anchors exist across mobile settings edit targets', () => {
   }
 });
 
-test('Default model is promoted out of Threads and T3 remnants are removed from server controls', () => {
+test('mobile settings redesign keeps upstream edit anchors thin and pin-bump resilient', () => {
+  assert.equal(
+    mobileSettingsRedesignEdits['apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx'],
+    undefined,
+    'upstream SettingsServerControlsRouteScreen.test.tsx should require zero edits',
+  );
+  for (const [target, edits] of Object.entries(mobileSettingsRedesignEdits)) {
+    const maxAllowedLines = target === 'apps/mobile/src/Stack.tsx' ? 3 : 1;
+    for (const [anchor] of edits) {
+      const lines = anchor.replace(/\n$/, '').split('\n').length;
+      assert.ok(
+        lines <= maxAllowedLines,
+        `anchor in ${target} spans ${lines} lines (limit ${maxAllowedLines}): ${anchor.slice(0, 80)}`,
+      );
+    }
+  }
+});
+
+test('Default model is promoted out of Threads and composite screens compose upstream routes', () => {
   assert.deepEqual(mobileDefaultModelEdits, {});
+
+  // Server controls route file gets only the tiny ManagedPolicyNotice gate (no big JSX rewrites).
   const serverEdits = (mobileEdits['apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.tsx'] ?? [])
     .map(([, to]) => to)
     .join('\n');
-  assert.match(serverEdits, /AutoCompactSettingsSection/);
-  assert.match(serverEdits, /ThreadListVisibilitySettings/);
-  assert.match(serverEdits, /RubatoBranchNamingSettings/);
-  assert.match(serverEdits, /SettingsArchive/);
+  assert.match(serverEdits, /useRubatoSuppressChromeNotice/);
   assert.doesNotMatch(serverEdits, /DefaultModelSettingsSection/);
   assert.doesNotMatch(serverEdits, /enableAgentBrowserAccess/);
   assert.doesNotMatch(serverEdits, /branchNameInstructions/);
 
+  // BranchNamingSettings delegates to RubatoBranchNamingSettings at its primitive entry.
+  const branchEdits = (mobileEdits['apps/mobile/src/features/settings/components/BranchNamingSettings.tsx'] ?? [])
+    .map(([, to]) => to)
+    .join('\n');
+  assert.match(branchEdits, /RubatoBranchNamingSettings/);
+
+  // Composite pages compose real upstream route screens + Rubato sections.
+  const compositeSource = readFileSync(
+    path.join(
+      overlayRoot,
+      'apps/mobile/src/features/rubato-settings-shell/RubatoMobileCompositeSettingsPages.tsx',
+    ),
+    'utf8',
+  );
+  for (const symbol of [
+    'AutoCompactSettingsSection',
+    'ThreadListVisibilitySettings',
+    'SettingsArchive',
+    'SettingsFollowUpRouteScreen',
+    'SettingsKeyboardRouteScreen',
+    'SettingsAppearanceRouteScreen',
+    'SettingsNavigationRouteScreen',
+    'SettingsProjectGroupingRouteScreen',
+    'SettingsThreadsRouteScreen',
+    'SettingsEnvironmentSourceControlRouteScreen',
+    'SettingsWorktreesRouteScreen',
+    'SettingsEnvironmentMaintenanceRouteScreen',
+  ]) {
+    assert.match(compositeSource, new RegExp(`\\b${symbol}\\b`), `composite pages must compose ${symbol}`);
+  }
+
   const stackEdits = (mobileEdits['apps/mobile/src/Stack.tsx'] ?? [])
     .map(([, to]) => to)
     .join('\n');
-  assert.match(stackEdits, /SettingsLabs:\s*createNativeStackScreen\(\{\s*screen:\s*SettingsEnvironmentMaintenanceRouteScreen/);
+  assert.match(stackEdits, /SettingsLabs:\s*createNativeStackScreen\(\{\s*screen:\s*RubatoAdvancedSettingsRouteScreen/);
+  assert.match(stackEdits, /SettingsThreads:\s*createNativeStackScreen\(\{\s*screen:\s*RubatoSessionsAndThreadsRouteScreen/);
+  assert.match(stackEdits, /SettingsEnvironmentSourceControl:\s*createNativeStackScreen\(\{\s*screen:\s*RubatoGitAndWorktreesRouteScreen/);
+  assert.match(stackEdits, /SettingsWorktrees:\s*createNativeStackScreen\(\{\s*screen:\s*RubatoGitAndWorktreesRouteScreen/);
   assert.match(stackEdits, /SettingsScheduledTaskNew:\s*createNativeStackScreen\(\{\s*screen:\s*SettingsRubatoScheduleNewRouteScreen/);
   assert.match(stackEdits, /SettingsScheduledTaskEdit:\s*createNativeStackScreen\(\{\s*screen:\s*SettingsRubatoScheduleRouteScreen/);
 });

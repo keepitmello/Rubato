@@ -49,3 +49,12 @@ export function rubatoSettingsRouteTitle(routeName: string, locale: string): str
   const english = RUBATO_SETTINGS_ROUTE_TITLES[routeName];
   return english === undefined ? undefined : resolveRubatoSettingsCopy(english, locale);
 }
+
+export function rubatoRouteTitleOption(
+  routeName: string,
+  locale: string,
+  fallback: string | undefined,
+): { readonly title: string } | Record<string, never> {
+  const title = rubatoSettingsRouteTitle(routeName, locale) ?? fallback;
+  return title === undefined ? {} : { title };
+}

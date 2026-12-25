@@ -124,6 +124,10 @@ jobs:
           git -C "${T3_DIR}" checkout --detach "${{ steps.meta.outputs.t3_pin }}"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}"
           node harness/t3-integration/apply.mjs --t3 "${T3_DIR}" --verify
+          T3_SOURCE="${T3_DIR}" node --test \
+            harness/t3-integration/test/mobile-shell.test.mjs \
+            harness/t3-integration/test/mobile-style.test.mjs \
+            harness/t3-integration/test/mobile-settings-redesign.test.mjs
 
           CURRENT_TAG=""
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -170,6 +174,14 @@ jobs:
             --prev-has-android-apk "${PREV_HAS_APK}" \
             --github-output "$GITHUB_OUTPUT" \
             --github-summary "$GITHUB_STEP_SUMMARY"
+
+          # Verify clean unapply roundtrip only after release planning finishes hashing the applied tree.
+          node harness/t3-integration/apply.mjs --t3 "${T3_DIR}" --remove
+          if [[ -n "$(git -C "${T3_DIR}" status --porcelain)" ]]; then
+            echo "ERROR: apply.mjs --remove did not restore a clean pinned T3 tree" >&2
+            git -C "${T3_DIR}" status --short >&2
+            exit 1
+          fi
 
   build-macos:
     name: Build macOS (arm64)

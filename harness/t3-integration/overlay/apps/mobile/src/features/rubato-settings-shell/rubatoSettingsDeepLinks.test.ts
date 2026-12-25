@@ -69,7 +69,13 @@ describe("mobile Settings deep-link resolution", () => {
   }
 
   it.each([
-    ["settings/labs", "SettingsLabs", "SettingsEnvironmentMaintenanceRouteScreen"],
+    ["settings/labs", "SettingsLabs", "RubatoAdvancedSettingsRouteScreen"],
+    ["settings/maintenance", "SettingsEnvironmentMaintenance", "RubatoAdvancedSettingsRouteScreen"],
+    ["settings/thread-preferences", "SettingsThreads", "RubatoSessionsAndThreadsRouteScreen"],
+    ["settings/new-threads", "SettingsEnvironmentNewThreads", "RubatoSessionsAndThreadsRouteScreen"],
+    ["settings/agent-behavior", "SettingsEnvironmentAgentBehavior", "RubatoSessionsAndThreadsRouteScreen"],
+    ["settings/source-control", "SettingsEnvironmentSourceControl", "RubatoGitAndWorktreesRouteScreen"],
+    ["settings/worktrees", "SettingsWorktrees", "RubatoGitAndWorktreesRouteScreen"],
     ["settings/scheduled-tasks", "SettingsScheduledTasks", "SettingsRubatoScheduleRouteScreen"],
     ["settings/scheduled-tasks/new", "SettingsScheduledTaskNew", "SettingsRubatoScheduleNewRouteScreen"],
     ["settings/provider-accounts", "SettingsProviderAccounts", "SettingsRubatoProvidersRouteScreen"],
@@ -103,6 +109,10 @@ describe("mobile Settings deep-link resolution", () => {
       "SettingsFollowUpRouteScreen",
       "SettingsAppearanceRouteScreen",
       "SettingsProjectGroupingRouteScreen",
+      "SettingsThreadsRouteScreen",
+      "SettingsEnvironmentSourceControlRouteScreen",
+      "SettingsWorktreesRouteScreen",
+      "SettingsEnvironmentMaintenanceRouteScreen",
     ]) {
       expect(boundScreens.has(removed), `Stack.tsx must not bind ${removed}`).toBe(false);
     }
