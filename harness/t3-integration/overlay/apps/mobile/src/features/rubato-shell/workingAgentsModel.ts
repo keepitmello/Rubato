@@ -1,6 +1,39 @@
 // Phone thread list: the companion block is independent of any shelf.
 import { workingMember, type WorkingAgent } from "@t3tools/shared/rubatoWorkingAgents";
 
+type AgentRows = ReadonlyMap<string, readonly WorkingAgent[]>;
+
+/** A board poll builds fresh arrays. Reuse each unchanged roster, not just an unchanged board. */
+export function reconcileWorkingAgentRows(previous: AgentRows, incoming: Map<string, readonly WorkingAgent[]>): AgentRows {
+  let changed = incoming.size !== previous.size;
+  for (const [key, agents] of incoming) {
+    const old = previous.get(key);
+    if (old && JSON.stringify(old) === JSON.stringify(agents)) incoming.set(key, old);
+    else changed = true;
+  }
+  return changed ? incoming : previous;
+}
+
+/** The lead shelf reads only these thread keys; an ordinary thread changing must not wake the whole list. */
+export function selectWorkingAgentRows(keys: readonly string[], readBoard: () => AgentRows) {
+  let seen: AgentRows | undefined;
+  let selected = new Map<string, readonly WorkingAgent[]>();
+  return (): AgentRows => {
+    const next = readBoard();
+    if (seen !== next) {
+      seen = next;
+      if (keys.some((key) => next.get(key) !== selected.get(key))) {
+        selected = new Map();
+        for (const key of keys) {
+          const agents = next.get(key);
+          if (agents) selected.set(key, agents);
+        }
+      }
+    }
+    return selected;
+  };
+}
+
 /** Resolve the deepest open branch still on the board; a settled branch returns to its parent. */
 export function workingInspection(agents: readonly WorkingAgent[], trail: readonly string[]) {
   for (let i = trail.length - 1; i >= 0; i--) {
