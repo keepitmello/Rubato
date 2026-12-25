@@ -1,6 +1,6 @@
 ---
 name: gpt-image-gen
-description: MUST read before creating or editing images. Covers when to use image_create versus image_edit, prompt structure from subject to background, verbatim text rendering, how edits drift and how to hold them, anti-patterns, and what to do when the safety system rejects a prompt.
+description: Read before creating or editing images with image_create or image_edit — covers tool choice, prompt structure, edit chains, and safety fallbacks.
 ---
 
 # GPT Image Generation

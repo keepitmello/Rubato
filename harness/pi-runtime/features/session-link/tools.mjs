@@ -408,12 +408,6 @@ function sessionTools(getLink, { companion, externalBridge }) {
         "A conversation's session also carries cache and contextTokens, as in session_list. " +
         "A subagent's lastActivityAt is when its transcript last grew (a message, a tool result or a notification): " +
         "one still running whose lastActivityAt is long past is waiting or stuck, not working. " +
-        "entryId (from session_search or an earlier read) reads the one turn holding that entry instead (always including the targeted entry, with optional offsetChars to page long text in full). " +
-        "beforeEntryId steps backwards through older messages before that entryId (useful for browsing earlier context windows). " +
-        "includeTools adds each tool call's input, tool outputs, and runtime wakes/notices/custom messages, clipped. " +
-        "includeImage with entryId attaches one image from that entry by zero-based imageIndex (up to 4,000,000 base64 characters; png/jpeg/gif/webp). " +
-        "view \"notes\" reads its context notes; view \"board\" reads the shared board and latest team " +
-        "messages of the team runs it led or belongs to. " +
         "When inspecting another conversation, read once to understand it. " + (companion
           ? "Its progress and its end reach you as messages, so do not read it again to follow it; "
           : "To follow its progress use session_wait, not repeated session_read, ") +
@@ -424,8 +418,8 @@ function sessionTools(getLink, { companion, externalBridge }) {
         required: ["sessionId"],
         properties: {
           sessionId: { type: "string", minLength: 1, description: `"current" for this conversation's active branch, a conversation's session id from session_list or session_search, ${COMPANION_TARGET_HINT}, or a subagent's or team member's st_ id: the agentId Agent returned goes here.` },
-          view: { type: "string", enum: ["messages", "notes", "board"], description: "messages (default), notes or board." },
-          entryId: { type: "string", minLength: 1, description: "Read the turn holding this entry instead of the recent messages." },
+          view: { type: "string", enum: ["messages", "notes", "board"], description: "messages (default), notes (context notes), or board (shared board and latest team messages)." },
+          entryId: { type: "string", minLength: 1, description: "Read the turn holding this entry (from session_search or an earlier read) instead of recent messages." },
           beforeEntryId: { type: "string", minLength: 1, description: "Page backwards: read messages strictly older than this entryId (cannot be combined with entryId)." },
           offsetChars: integer("With entryId: Unicode character offset into the targeted entry's text (default 0). Follow returned nextOffsetChars to read long entries in full.", 0, Number.MAX_SAFE_INTEGER),
           includeTools: { type: "boolean", description: "Include tool call inputs, tool outputs, and runtime wakes/notices/custom messages, each clipped to maxCharsPerMessage." },
