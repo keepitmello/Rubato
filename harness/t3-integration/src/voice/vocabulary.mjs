@@ -13,8 +13,8 @@
 //   RECENT_TERM_DAYS 가 지나면 빠진다.
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
+import { resolveVoiceHome } from './gateway.mjs';
 
 /** 힌트로 보낼 용어의 상한. 일레븐랩스 실시간 100개 상한에 맞춘다. */
 export const DICTATION_TERMS_MAX = 100;
@@ -39,7 +39,7 @@ const CORRECTION_MAX_WORDS = 4;
 export function memoryRoot(env = process.env) {
   const override = env.RUBATO_MEMORY_HOME;
   if (typeof override === 'string' && override.trim() !== '') return path.resolve(override);
-  return path.join(env.HOME ?? homedir(), '.rubato', 'memory');
+  return path.join(resolveVoiceHome(env), '.rubato', 'memory');
 }
 
 export function dictationTermsPath(env = process.env) {

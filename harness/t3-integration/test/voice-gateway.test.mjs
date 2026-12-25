@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_AI_GATEWAY_URL, resolveAiGatewayUrl, resolveVoiceDeviceId } from '../src/voice/gateway.mjs';
+import path from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { DEFAULT_AI_GATEWAY_URL, resolveAiGatewayUrl, resolveVoiceDeviceId, resolveVoiceHome } from '../src/voice/gateway.mjs';
+import { voiceConfigPath, voiceElevenLabsApiKey } from '../src/voice/settings.mjs';
+import { memoryRoot } from '../src/voice/vocabulary.mjs';
+import { createVoiceRuntime } from '../src/voice/runtime.mjs';
 import { transcribeAudio } from '../src/voice/transcribe.mjs';
-import { LIVE_CALLS_URL, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../src/voice/live.mjs';
+import { ELEVENLABS_LIVE_MODEL, LIVE_CALLS_URL, LIVE_TRANSCRIPTION_MODEL, mintLiveTranscription } from '../src/voice/live.mjs';
 import { cleanupTranscript } from '../src/voice/cleanup.mjs';
 import { handleVoiceRequest } from '../src/voice/http.mjs';
 import { fixture } from './voice-fixture.mjs';
@@ -222,4 +228,84 @@ test('cleanupTranscript falls back to gateway /v1/voice/cleanup when no apiKey i
   assert.equal(calls[0].url, 'https://gw.example.com/v1/voice/cleanup');
   assert.equal(calls[0].init.headers['x-rubato-device-id'], 'rubato-device-1234');
   assert.equal(calls[0].body.transcript, '루바또 테스트');
+});
+
+test('Windows env without HOME or with MSYS HOME resolves USERPROFILE across gateway, settings, and vocabulary', () => {
+  assert.equal(
+    resolveVoiceHome({ USERPROFILE: 'C:\\Users\\alice' }, { platform: 'win32' }),
+    'C:\\Users\\alice',
+  );
+  assert.equal(
+    resolveVoiceHome({ HOME: '', USERPROFILE: 'C:\\Users\\alice' }, { platform: 'win32' }),
+    'C:\\Users\\alice',
+  );
+  assert.equal(
+    resolveVoiceHome({ HOME: '/c/Users/alice', USERPROFILE: 'C:\\Users\\alice' }, { platform: 'win32' }),
+    'C:\\Users\\alice',
+  );
+  assert.equal(
+    resolveVoiceHome({ HOME: 'C:\\Users\\explicit', USERPROFILE: 'C:\\Users\\alice' }, { platform: 'win32' }),
+    'C:\\Users\\explicit',
+  );
+  const winEnv = { HOME: '', USERPROFILE: '/tmp/win-user-profile' };
+  assert.equal(voiceConfigPath(winEnv), path.join('/tmp/win-user-profile', '.rubato', 'voice.json'));
+  assert.equal(memoryRoot(winEnv), path.join('/tmp/win-user-profile', '.rubato', 'memory'));
+  assert.equal(
+    resolveVoiceDeviceId({ USERPROFILE: '/tmp/win-user-profile' }),
+    resolveVoiceDeviceId({ HOME: '', USERPROFILE: '/tmp/win-user-profile' }),
+  );
+  // Non-process env without HOME/USERPROFILE must not read the host user's ElevenLabs config file.
+  assert.equal(voiceElevenLabsApiKey(null, {}), null);
+});
+
+test('createVoiceRuntime mints an ElevenLabs live token via the built-in gateway on a Windows-style env without voice.json', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'voice-win-gw-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const requests = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), headers: init?.headers, body: JSON.parse(String(init?.body ?? '{}')) });
+    return Response.json({
+      provider: 'elevenlabs',
+      clientSecret: 'gw-win-live-token',
+      model: ELEVENLABS_LIVE_MODEL,
+      keyterms: ['Rubato'],
+    });
+  };
+  t.after(() => { globalThis.fetch = previousFetch; });
+
+  const f = fixture();
+  t.after(() => f.service.close());
+  const env = { HOME: '', USERPROFILE: dir, RUBATO_AI_GATEWAY_URL: 'https://gw.example.com' };
+  const runtime = createVoiceRuntime({
+    configPath: voiceConfigPath(env),
+    statePath: path.join(dir, 'voice-state.json'),
+    env,
+    environmentId: 'win-env',
+    dispatch: f.dispatch,
+    readThread: f.readThread,
+    readRun: f.readRun,
+    appendNotice: () => Promise.resolve(),
+    readProject: () => Promise.resolve(null),
+    listThreads: () => Promise.resolve([]),
+  });
+  t.after(() => runtime.close());
+
+  const response = await runtime.handle(
+    new Request('http://127.0.0.1/rubato/voice/live', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ providers: ['elevenlabs', 'openai'] }),
+    }),
+    true,
+  );
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.provider, 'elevenlabs');
+  assert.equal(payload.clientSecret, 'gw-win-live-token');
+  assert.equal(payload.model, ELEVENLABS_LIVE_MODEL);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://gw.example.com/v1/voice/live-token');
+  assert.equal(requests[0].headers['x-rubato-device-id'], resolveVoiceDeviceId(env));
+  assert.deepEqual(requests[0].body.providers, ['elevenlabs', 'openai']);
 });

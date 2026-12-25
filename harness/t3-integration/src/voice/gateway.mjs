@@ -8,6 +8,20 @@ export const DEFAULT_AI_GATEWAY_URL = 'https://rubato-ai-gateway.keepitmello.wor
 const DISABLED_VALUES = new Set(['', '0', 'off', 'none', 'false', 'disabled']);
 
 /**
+ * Resolve the user's home directory across POSIX and Windows.
+ * On Windows, ignores Unix-style MSYS HOME values (e.g. `/c/Users/...`) and empty strings in favor of USERPROFILE.
+ */
+export function resolveVoiceHome(env = process.env, { platform = process.platform, fallback = homedir } = {}) {
+  const home = typeof env?.HOME === 'string' ? env.HOME.trim() : '';
+  if (home && (platform !== 'win32' || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i.test(home))) {
+    return home;
+  }
+  const profile = typeof env?.USERPROFILE === 'string' ? env.USERPROFILE.trim() : '';
+  if (profile) return profile;
+  return typeof fallback === 'function' ? fallback() : (fallback ?? null);
+}
+
+/**
  * Resolve the Rubato AI gateway base URL, or null when explicitly disabled.
  * Unset -> DEFAULT_AI_GATEWAY_URL. Explicitly empty / "off" / "none" -> null.
  */
@@ -24,6 +38,6 @@ export function resolveAiGatewayUrl(env = process.env) {
 export function resolveVoiceDeviceId(env = process.env) {
   const explicit = typeof env?.RUBATO_DEVICE_ID === 'string' ? env.RUBATO_DEVICE_ID.trim() : '';
   if (/^[A-Za-z0-9._:-]{8,64}$/.test(explicit)) return explicit;
-  const seed = `${hostname()}:${env?.HOME ?? env?.USERPROFILE ?? homedir()}`;
+  const seed = `${hostname()}:${resolveVoiceHome(env)}`;
   return `rubato-${createHash('sha256').update(seed).digest('hex').slice(0, 24)}`;
 }

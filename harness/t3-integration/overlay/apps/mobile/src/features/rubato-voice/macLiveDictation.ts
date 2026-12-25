@@ -5,7 +5,7 @@
 // settings stay on the Mac. It replaces Apple's on-device transcriber for every composer (threads,
 // new tasks, companion rooms, scheduled tasks), since all run through VoiceInputProvider.
 import { AudioDeviceModule, RTCPeerConnection, mediaDevices } from "@livekit/react-native-webrtc";
-import { NativeEventEmitter, NativeModules } from "react-native";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   VoiceTranscriptionError,
   type VoiceRecorderStatus,
@@ -19,9 +19,10 @@ import {
   type LiveMicrophone,
 } from "@t3tools/shared/rubatoLiveDictation";
 import { fetch } from "expo/fetch";
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
-import { savedMacHeaders } from "../companions/rubatoHttp";
+import { readPrepared, savedMacHeaders } from "../companions/rubatoHttp";
 import { macFetch } from "../rubato-push/sync";
 import { macVoiceFailureMessage, macVoiceUnpairedMessage } from "./macVoiceFailures";
 
@@ -80,15 +81,27 @@ type MacConnection = {
   readonly access: { readonly authorize: (method: "POST", url: string, rejected?: string) => Promise<Record<string, string>> };
 };
 
-/** The Mac to dictate through: the first paired one (its credentials come per request, savedMacHeaders). */
+/**
+ * The host to dictate through: prefer an actively connected paired host (using its resolved
+ * httpBaseUrl), falling back to the first saved connection.
+ */
 function pickMac(connections: ReadonlyArray<SavedRemoteConnection>): MacConnection | null {
-  const connection = connections[0];
-  return connection
-    ? {
-        baseUrl: connection.httpBaseUrl.replace(/\/+$/, ""),
-        access: { authorize: (method, url, rejected) => savedMacHeaders(connection, method, url, rejected) },
-      }
-    : null;
+  if (connections.length === 0) return null;
+  let chosen: SavedRemoteConnection | null = null;
+  let preparedUrl: string | null = null;
+  for (const candidate of connections) {
+    const prepared = readPrepared(candidate.environmentId as EnvironmentId);
+    if (prepared) {
+      chosen = candidate;
+      preparedUrl = prepared.httpBaseUrl;
+      break;
+    }
+  }
+  const connection = chosen ?? connections[0]!;
+  return {
+    baseUrl: (preparedUrl ?? connection.httpBaseUrl).replace(/\/+$/, ""),
+    access: { authorize: (method, url, rejected) => savedMacHeaders(connection, method, url, rejected) },
+  };
 }
 
 /** T3's controller shows a transcription error's own message, so the Mac's reason reaches the composer. */
@@ -107,12 +120,18 @@ type LiveKitAudioSinks = {
   createAudioSinkListener(peerConnectionId: number, trackId: string): string;
   deleteAudioSinkListener(tag: string, peerConnectionId: number, trackId: string): unknown;
 };
-let liveKitEvents: NativeEventEmitter | null = null;
+let liveKitEvents: { readonly module: unknown; readonly emitter: NativeEventEmitter } | null = null;
+function getLiveKitEvents(nativeModule: unknown): NativeEventEmitter {
+  if (!liveKitEvents || liveKitEvents.module !== nativeModule) {
+    liveKitEvents = { module: nativeModule, emitter: new NativeEventEmitter(nativeModule as never) };
+  }
+  return liveKitEvents.emitter;
+}
 
 /**
- * The microphone through iOS WebRTC: local recording starts the audio engine (and its echo and noise
- * processing), and LiveKit's audio sink hands every 10 ms of it to JS as 16-bit PCM. Nothing waits for
- * OpenAI, so what is said while dictation connects is kept.
+ * The microphone through WebRTC on iOS and Android: LiveKit's audio sink hands every 10 ms of
+ * captured audio to JS as 16-bit PCM. Nothing waits for transcription to connect, so what is said
+ * while dictation connects is kept.
  *
  * Local recording alone runs the engine but feeds no sink: on a real iPhone the microphone ran for
  * 9 s and not one piece reached JS, so OpenAI got an empty buffer (2026-11-22). WebRTC processes
@@ -120,10 +139,15 @@ let liveKitEvents: NativeEventEmitter | null = null;
  * phone itself, which is up in a fraction of a second over the device's own addresses. Both the
  * microphone's sink and the received copy (silenced, so it is not played) are heard; the first that
  * delivers is used, so no piece arrives twice.
+ *
+ * Platform split: @livekit/react-native-webrtc's AudioDeviceModule is iOS/macOS-only and throws on
+ * Android. On iOS, startLocalRecording() kicks off AVAudioEngine immediately; on Android,
+ * JavaAudioDeviceModule (configured by @livekit/react-native-expo-plugin) starts WebRtcAudioRecord
+ * automatically once the loopback RTCPeerConnection negotiates and begins sending the audio track.
  * Everything here is in the native build already (@livekit/react-native-webrtc 150,
  * @livekit/react-native 3).
  */
-async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
+export async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone> {
   const sinks = NativeModules.LivekitReactNativeModule as LiveKitAudioSinks | undefined;
   if (!sinks) throw failed("Dictation needs the app's audio module. Update the app.");
   // Dictation has no speaker playback; disabling WebRTC AEC/NS/AGC preserves Korean consonant transients.
@@ -134,16 +158,24 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
   const track = stream.getAudioTracks()[0];
   if (!track) {
     for (const each of stream.getTracks()) each.stop();
+    try {
+      (stream as { release?: () => void }).release?.();
+    } catch {}
     throw failed("No microphone is available.");
   }
+  const isAndroid = Platform.OS === "android";
   const listeners: Array<{ readonly tag: string; readonly pcId: number; readonly trackId: string }> = [];
   let source: string | null = null;
   let sourceLastAt = 0;
+  let sending: RTCPeerConnection | null = null;
+  let receiving: RTCPeerConnection | null = null;
+  let localRecordingStarted = false;
+  let stopped = false;
   const listen = (pcId: number, trackId: string) => {
     listeners.push({ tag: sinks.createAudioSinkListener(pcId, trackId), pcId, trackId });
   };
-  liveKitEvents ??= new NativeEventEmitter(NativeModules.LivekitReactNativeModule);
-  const subscription = liveKitEvents.addListener("LK_AUDIO_DATA", (event: { readonly id?: string; readonly data?: string }) => {
+  const events = getLiveKitEvents(NativeModules.LivekitReactNativeModule);
+  const subscription = events.addListener("LK_AUDIO_DATA", (event: { readonly id?: string; readonly data?: string }) => {
     if (typeof event.data !== "string" || !listeners.some((each) => each.tag === event.id)) return;
     const now = Date.now();
     if (source === null || (event.id !== source && now - sourceLastAt > 500)) {
@@ -157,12 +189,6 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
     // Each piece is 10 ms, so its length gives the rate.
     sink(samples, samples.length * 100);
   });
-  // -1: the microphone's own track, after processing.
-  listen(-1, track.id);
-
-  const sending = new RTCPeerConnection();
-  const receiving = new RTCPeerConnection();
-  let stopped = false;
   const stop = () => {
     if (stopped) return;
     stopped = true;
@@ -172,63 +198,105 @@ async function openPhoneMicrophone(sink: LiveAudioSink): Promise<LiveMicrophone>
         sinks.deleteAudioSinkListener(each.tag, each.pcId, each.trackId);
       } catch {}
     }
-    sending.close();
-    receiving.close();
-    void AudioDeviceModule.stopLocalRecording().catch(() => {});
-    for (const each of stream.getTracks()) each.stop();
+    try {
+      sending?.close();
+    } catch {}
+    try {
+      receiving?.close();
+    } catch {}
+    if (localRecordingStarted && !isAndroid) {
+      void AudioDeviceModule.stopLocalRecording().catch(() => {});
+    }
+    for (const each of stream.getTracks()) {
+      try {
+        each.stop();
+      } catch {}
+    }
+    try {
+      (stream as { release?: () => void }).release?.();
+    } catch {}
   };
   try {
-    await AudioDeviceModule.startLocalRecording();
+    // -1: the microphone's own track, after processing (AudioRecordSamplesDispatcher on Android,
+    // local audio renderer on iOS).
+    listen(-1, track.id);
+
+    const sendPeer = new RTCPeerConnection();
+    const recvPeer = new RTCPeerConnection();
+    sending = sendPeer;
+    receiving = recvPeer;
+
+    if (!isAndroid) {
+      await AudioDeviceModule.startLocalRecording();
+      localRecordingStarted = true;
+    }
+    // Queue ICE candidates until each peer finishes setRemoteDescription so host candidates are never dropped.
+    let receivingRemoteReady = false;
+    let sendingRemoteReady = false;
+    const pendingForReceiving: Array<unknown> = [];
+    const pendingForSending: Array<unknown> = [];
+    sendPeer.addEventListener("icecandidate", (event) => {
+      if (!event.candidate || stopped) return;
+      if (receivingRemoteReady) {
+        recvPeer.addIceCandidate(event.candidate).catch(() => {});
+      } else {
+        pendingForReceiving.push(event.candidate);
+      }
+    });
+    recvPeer.addEventListener("icecandidate", (event) => {
+      if (!event.candidate || stopped) return;
+      if (sendingRemoteReady) {
+        sendPeer.addIceCandidate(event.candidate).catch(() => {});
+      } else {
+        pendingForSending.push(event.candidate);
+      }
+    });
+    recvPeer.addEventListener("track", (event) => {
+      const received = event.track;
+      if (stopped || !received || received.kind !== "audio") return;
+      try {
+        received._setVolume(0);
+      } catch {}
+      try {
+        listen(received._peerConnectionId, received.id);
+      } catch {}
+    });
+    sendPeer.addTrack(track, stream);
+    const negotiateLoopback = async () => {
+      const offer = await sendPeer.createOffer({});
+      if (stopped) return;
+      await sendPeer.setLocalDescription(offer);
+      if (stopped) return;
+      await recvPeer.setRemoteDescription(offer);
+      if (stopped) return;
+      receivingRemoteReady = true;
+      for (const candidate of pendingForReceiving.splice(0)) {
+        if (!stopped) recvPeer.addIceCandidate(candidate as never).catch(() => {});
+      }
+      const answer = await recvPeer.createAnswer();
+      if (stopped) return;
+      await recvPeer.setLocalDescription(answer);
+      if (stopped) return;
+      await sendPeer.setRemoteDescription(answer);
+      if (stopped) return;
+      sendingRemoteReady = true;
+      for (const candidate of pendingForSending.splice(0)) {
+        if (!stopped) sendPeer.addIceCandidate(candidate as never).catch(() => {});
+      }
+    };
+    if (isAndroid) {
+      // On Android, negotiating the loopback peer is what starts WebRtcAudioRecord; await it so
+      // negotiation failures surface immediately instead of stalling silently.
+      await negotiateLoopback();
+    } else {
+      // Not awaited on iOS: the microphone is already started via AudioDeviceModule.startLocalRecording().
+      void negotiateLoopback().catch(() => {});
+    }
+    return { stop };
   } catch (error) {
     stop();
     throw failed(error instanceof Error ? error.message : "The microphone could not start.");
   }
-  // Queue ICE candidates until each peer finishes setRemoteDescription so host candidates are never dropped.
-  let receivingRemoteReady = false;
-  let sendingRemoteReady = false;
-  const pendingForReceiving: Array<unknown> = [];
-  const pendingForSending: Array<unknown> = [];
-  sending.addEventListener("icecandidate", (event) => {
-    if (!event.candidate || stopped) return;
-    if (receivingRemoteReady) {
-      receiving.addIceCandidate(event.candidate).catch(() => {});
-    } else {
-      pendingForReceiving.push(event.candidate);
-    }
-  });
-  receiving.addEventListener("icecandidate", (event) => {
-    if (!event.candidate || stopped) return;
-    if (sendingRemoteReady) {
-      sending.addIceCandidate(event.candidate).catch(() => {});
-    } else {
-      pendingForSending.push(event.candidate);
-    }
-  });
-  receiving.addEventListener("track", (event) => {
-    const received = event.track;
-    if (stopped || !received || received.kind !== "audio") return;
-    received._setVolume(0);
-    listen(received._peerConnectionId, received.id);
-  });
-  sending.addTrack(track, stream);
-  // Not awaited: the microphone is already heard through its own sink if that delivers.
-  void (async () => {
-    const offer = await sending.createOffer({});
-    await sending.setLocalDescription(offer);
-    await receiving.setRemoteDescription(offer);
-    receivingRemoteReady = true;
-    for (const candidate of pendingForReceiving.splice(0)) {
-      if (!stopped) receiving.addIceCandidate(candidate as never).catch(() => {});
-    }
-    const answer = await receiving.createAnswer();
-    await receiving.setLocalDescription(answer);
-    await sending.setRemoteDescription(answer);
-    sendingRemoteReady = true;
-    for (const candidate of pendingForSending.splice(0)) {
-      if (!stopped) sending.addIceCandidate(candidate as never).catch(() => {});
-    }
-  })().catch(() => {});
-  return { stop };
 }
 
 /**

@@ -9,7 +9,7 @@ import { AudioFrame } from '@livekit/rtc-node';
 import { WebSocketServer } from 'ws';
 import { DEFAULT_SEGNO_VOICE_ID, DEFAULT_VOICE_MODEL } from '../../messenger/store.mjs';
 import { resolveCompanion } from '../companion.mjs';
-import { createTurnDetector, scribeV3LiveWsConnect, transcriptionEngine, turnDetectorOptions, voiceEngine } from '../agent.mjs';
+import { createTurnDetector, isAgentEntrypoint, scribeV3LiveWsConnect, transcriptionEngine, turnDetectorOptions, voiceEngine } from '../agent.mjs';
 import { LIVE_SECRET_TTL_SECONDS, LIVE_TRANSCRIPTION_MODEL } from '../../../t3-integration/src/voice/live.mjs';
 
 initializeLogger({ pretty: false, level: 'silent' });
@@ -159,4 +159,27 @@ test('without personal credentials or gateway, the turn detector starts locally'
   env.RUBATO_AI_GATEWAY_URL = 'off';
   assert.deepEqual(turnDetectorOptions(env), { version: 'v1-mini' });
   assert.equal(createTurnDetector(env).model, 'turn-detector-v1-mini');
+});
+
+test('isAgentEntrypoint matches Windows paths regardless of drive-letter casing or slash direction', () => {
+  assert.equal(
+    isAgentEntrypoint('c:\\Users\\wy\\rubato\\agent.mjs', 'file:///C:/Users/wy/rubato/agent.mjs', 'win32'),
+    true,
+  );
+  assert.equal(
+    isAgentEntrypoint('C:/Users/wy/rubato/agent.mjs', 'file:///C:/Users/wy/rubato/agent.mjs', 'win32'),
+    true,
+  );
+  assert.equal(
+    isAgentEntrypoint('C:\\Users\\wy\\rubato\\other.mjs', 'file:///C:/Users/wy/rubato/agent.mjs', 'win32'),
+    false,
+  );
+  assert.equal(
+    isAgentEntrypoint('/Users/wy/rubato/agent.mjs', 'file:///Users/wy/rubato/agent.mjs', 'darwin'),
+    true,
+  );
+  assert.equal(
+    isAgentEntrypoint('/Users/wy/rubato/Agent.mjs', 'file:///Users/wy/rubato/agent.mjs', 'darwin'),
+    false,
+  );
 });

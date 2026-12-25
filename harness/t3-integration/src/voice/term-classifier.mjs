@@ -2,12 +2,12 @@
 // vocabulary.mjs 가 최근 용어로 바로 힌트에 싣는다 — 사용자 꿈이 하루 한 번 본 목록에 합치기 전에도
 // 다음 받아쓰기부터 맞게 나오게(사용자, 2026-11-24). 모델은 제목 사슬(titles.models)에서 구독으로
 // 가는 것만 쓴다: OpenGateway 는 API 요금이라 건너뛴다(memory/service.mjs 와 같은 제약).
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTitleModels } from '../../../pi-runtime/features/session-title/session-title.mjs';
 import { isAgyModelId } from '../../../../packages/model-core/src/agy-acp-run.mjs';
 import { withStandardToolEnv } from '../../../rubato-pi/src/runtime-paths.mjs';
+import { resolveVoiceHome } from './gateway.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const FALLBACK_MODEL = 'anthropic/claude-haiku-5-5';
@@ -44,7 +44,7 @@ export function termModels(models = loadTitleModels()) {
  * stock engine (stats/stories.mjs runPrint) with this profile's credentials.
  */
 export function createTermClassifier({ env = process.env, run, models = () => termModels() } = {}) {
-  const home = env.HOME ?? homedir();
+  const home = resolveVoiceHome(env);
   const childEnv = withStandardToolEnv(env, { home, ensureAgentDir: true });
   const ask = run ?? (async (request) => {
     const { runPrint, stockEngineLaunch } = await import('../stats/stories.mjs');

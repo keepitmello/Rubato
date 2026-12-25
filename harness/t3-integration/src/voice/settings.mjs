@@ -8,14 +8,14 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { resolveAiGatewayUrl } from './gateway.mjs';
+import { resolveAiGatewayUrl, resolveVoiceHome } from './gateway.mjs';
 
 /** 설정에 모델이 없을 때 쓰는 파일 전사 모델. 근거와 세대 차이는 transcribe.mjs 에 있다. */
 export const DEFAULT_VOICE_MODEL = 'gpt-transcribe';
 
 export function voiceConfigPath(env = process.env) {
   return env.RUBATO_VOICE_CONFIG
-    ?? path.join(env.HOME ?? env.USERPROFILE ?? homedir(), '.rubato', 'voice.json');
+    ?? path.join(resolveVoiceHome(env), '.rubato', 'voice.json');
 }
 
 export class VoiceSettingsError extends Error {
@@ -114,7 +114,7 @@ export function voiceApiKey(config, env = process.env) {
 }
 
 function readElevenLabsConfigFile(env = process.env) {
-  const home = env === process.env ? (env.HOME ?? env.USERPROFILE ?? homedir()) : (env.HOME ?? env.USERPROFILE);
+  const home = resolveVoiceHome(env, { fallback: env === process.env ? homedir : null });
   if (!home) return null;
   try {
     const raw = readFileSync(path.join(home, '.config', 'elevenlabs', 'api_key'), 'utf8').trim();

@@ -442,7 +442,16 @@ export default defineAgent({
   },
 });
 
-if (process.argv[1] === fileURLToPath(import.meta.url))
+export function isAgentEntrypoint(argv1 = process.argv[1], selfUrl = import.meta.url, platform = process.platform) {
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(selfUrl, { windows: platform === 'win32' });
+  if (platform === 'win32') {
+    return path.win32.resolve(argv1).toLowerCase() === path.win32.resolve(selfPath).toLowerCase();
+  }
+  return path.resolve(argv1) === path.resolve(selfPath);
+}
+
+if (isAgentEntrypoint())
   cli.runApp(new ServerOptions({ agent: fileURLToPath(import.meta.url), agentName: AGENT_NAME,
     host: '127.0.0.1', port: Number(process.env.RUBATO_CALL_AGENT_PORT ?? 18791),
     // One person's calls on their own Mac: a busy Mac must not refuse the call.

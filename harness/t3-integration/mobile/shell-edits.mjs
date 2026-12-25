@@ -29,6 +29,7 @@ export const shellOverlays = [
   'apps/mobile/src/features/rubato-shell/threadListVisibilityModel.ts',
   'apps/mobile/src/features/rubato-shell/threadListVisibilityModel.test.ts',
   'apps/mobile/src/features/rubato-voice/macLiveDictation.ts',
+  'apps/mobile/src/features/rubato-voice/macLiveDictation.test.ts',
   'apps/mobile/src/features/rubato-voice/macVoiceFailures.ts',
   'apps/mobile/src/features/rubato-voice/macVoiceFailures.test.ts',
   'apps/mobile/src/features/rubato-shell/companionNotifications.ts',
