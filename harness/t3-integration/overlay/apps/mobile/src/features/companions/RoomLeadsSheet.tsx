@@ -42,6 +42,7 @@ function isUnderWay(thread: EnvironmentThreadShell) {
 }
 
 export function RoomWorkList(props: {
+  visible?: boolean;
   environmentId: EnvironmentId; sessions: ReadonlySet<string>;
   launches?: readonly RoomLaunch[];
   companionId?: string;
@@ -51,8 +52,9 @@ export function RoomWorkList(props: {
   const insets = useSafeAreaInsets();
   const theme = useUniwindTheme();
   const { settleThread } = useThreadListActions();
-  const { companions } = useCompanions(true);
-  const placements = useCompanionThreadPlacements(props.environmentId);
+  const visible = props.visible ?? true;
+  const { companions } = useCompanions(visible);
+  const placements = useCompanionThreadPlacements(visible ? props.environmentId : null);
   const shells = useAtomValue(steadyNavigationThreadShellsAtom);
   const rows = useMemo(() => roomWorkThreads(shells, props.environmentId, props.sessions, (thread) => isUnderWay(thread) ? Math.min(1, priority(thread)) : 2),
     [shells, props.environmentId, props.sessions]);
