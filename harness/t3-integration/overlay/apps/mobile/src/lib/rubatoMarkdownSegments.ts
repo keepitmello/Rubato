@@ -91,6 +91,11 @@ function extractFenceTitle(meta: string | undefined): string | null {
   return value && value.trim().length > 0 ? value.trim() : null;
 }
 
+/** scrollHeight already includes the viewport; feeding extra padding back grows a full-height card every layout. */
+export function mobileHtmlPreviewHeight(scrollHeight: number): number {
+  return Math.max(180, Math.min(560, Math.ceil(scrollHeight)));
+}
+
 /**
  * Wraps an inline `html preview` snippet into a self-contained HTML document with a strict CSP
  * (no network requests or external navigation) and a height reporter for React Native WebView.

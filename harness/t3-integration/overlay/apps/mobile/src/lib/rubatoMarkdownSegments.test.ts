@@ -4,6 +4,7 @@ import {
   buildMobileHtmlPreviewDocument,
   computeMobileTableLayout,
   hasRubatoBlockSegments,
+  mobileHtmlPreviewHeight,
   parseTableCell,
   splitRubatoMarkdownSegments,
 } from "./rubatoMarkdownSegments";
@@ -147,6 +148,14 @@ describe("computeMobileTableLayout", () => {
 });
 
 describe("html preview segments", () => {
+  it("keeps the inline frame still when the browser reports the viewport back", () => {
+    let height = 320;
+    for (let report = 0; report < 30; report++) height = mobileHtmlPreviewHeight(height);
+    expect(height).toBe(320);
+    expect(mobileHtmlPreviewHeight(422.2)).toBe(423);
+    expect(mobileHtmlPreviewHeight(100)).toBe(180);
+    expect(mobileHtmlPreviewHeight(803)).toBe(560);
+  });
   it("splits ```html preview and ```html-preview fences while keeping plain ```html as markdown", () => {
     const md = [
       "앞 설명",
