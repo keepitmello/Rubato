@@ -1,3 +1,4 @@
+import { useAppActive } from "../../lib/appState";
 import { columnStyle } from "../../lib/rubatoResponsive";
 import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScreenProps } from "@react-navigation/native";
 import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
@@ -83,7 +84,7 @@ function ThreadContext({ environmentId, threadId }: SessionActivityParams) {
   } : null} />;
 }
 
-function CacheControls({ environmentId, threadId, companionId }: SessionActivityParams) {
+function CacheControls({ environmentId, threadId, companionId, visible }: SessionActivityParams & { visible: boolean }) {
   const [cache, setCache] = useState<RubatoCacheSnapshot | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [savingWarming, setSavingWarming] = useState(false);
@@ -106,9 +107,11 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
   }, [environmentId, threadId]);
 
   useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
     const tick = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(tick);
-  }, []);
+  }, [visible]);
 
   useEffect(() => () => {
     if (saveHoursTimer.current) clearTimeout(saveHoursTimer.current);
@@ -297,13 +300,13 @@ function CacheControls({ environmentId, threadId, companionId }: SessionActivity
   );
 }
 
-function CompanionWork({ params }: { params: SessionActivityParams & { companionId: string } }) {
+function CompanionWork({ params, visible }: { params: SessionActivityParams & { companionId: string }; visible: boolean }) {
   const navigation = useNavigation();
-  const { ids, launches } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, true, true, undefined, true);
-  return <RoomWorkList environmentId={params.environmentId as EnvironmentId} sessions={ids}
+  const { ids, launches } = useRoomLaunches(params.environmentId as EnvironmentId, params.companionId, params.threadId, visible, true, undefined, true);
+  return <RoomWorkList visible={visible} environmentId={params.environmentId as EnvironmentId} sessions={ids}
     launches={launches}
     companionId={params.companionId}
-    header={<><ThreadContext {...params} /><CacheControls {...params} /></>}
+    header={<><ThreadContext {...params} /><CacheControls {...params} visible={visible} /></>}
     onOpen={(threadId) => {
       const detail = { name: "Thread" as const, params: { environmentId: params.environmentId, threadId } };
       startOpeningDetail(detail);
@@ -311,8 +314,8 @@ function CompanionWork({ params }: { params: SessionActivityParams & { companion
     }} />;
 }
 
-function AgentWork({ params }: { params: SessionActivityParams }) {
-  const snapshot = useSessionActivity(params.environmentId, params.threadId, params.cwd);
+function AgentWork({ params, visible }: { params: SessionActivityParams; visible: boolean }) {
+  const snapshot = useSessionActivity(visible ? params.environmentId : undefined, params.threadId, params.cwd);
   const navigation = useNavigation();
   const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const rows = newest.map((agent) => {
@@ -329,18 +332,17 @@ function AgentWork({ params }: { params: SessionActivityParams }) {
     };
   });
   return <AgentWorkList rows={rows} loading={!snapshot} failed={snapshot?.failed === true}
-    context={<ThreadContext {...params} />} controls={<CacheControls {...params} />} />;
+    context={<ThreadContext {...params} />} controls={<CacheControls {...params} visible={visible} />} />;
 }
 
-function AgentSubWork({ params }: { params: SessionActivityParams & { taskId: string } }) {
+function AgentSubWork({ params, visible }: { params: SessionActivityParams & { taskId: string }; visible: boolean }) {
   const navigation = useNavigation();
-  const focused = useIsFocused();
   const [{ contextUsage, hierarchy }, setActivity] = useState(() => agentActivity(params));
   const [loading, setLoading] = useState(!params.hierarchy);
   const [failed, setFailed] = useState(false);
   const { environmentId, threadId, taskId, cwd } = params;
   useEffect(() => {
-    if (!focused) return;
+    if (!visible) return;
     let version: string | undefined;
     return startRoomPoll(3_000, async (signal) => {
       try {
@@ -354,7 +356,7 @@ function AgentSubWork({ params }: { params: SessionActivityParams & { taskId: st
       }
       if (!signal.aborted) setLoading(false);
     });
-  }, [focused, environmentId, threadId, taskId, cwd]);
+  }, [visible, environmentId, threadId, taskId, cwd]);
 
   const rows = hierarchyChildren(hierarchy, `agent:${taskId}`)
     .filter((node) => node.kind === "agent" && node.taskId)
@@ -435,12 +437,15 @@ function AgentWorkList({ rows, context, controls, loading, failed }: {
 export function SessionActivityScreen(_props: StaticScreenProps<SessionActivityParams>) {
   const { params } = useRoute<RouteProp<Record<string, SessionActivityParams>>>();
   const navigation = useNavigation();
+  const focused = useIsFocused();
+  const active = useAppActive();
+  const visible = focused && active;
   return <View collapsable={false} className="flex-1 bg-sheet">
     <SheetHeader title={l("세션 활동", "Session activity")} onClose={() => navigation.goBack()} />
     <ScreenContent>
-      {params.taskId ? <AgentSubWork key={params.taskId} params={{ ...params, taskId: params.taskId }} />
-        : params.companionId ? <CompanionWork params={{ ...params, companionId: params.companionId }} />
-        : <AgentWork params={params} />}
+      {params.taskId ? <AgentSubWork key={params.taskId} visible={visible} params={{ ...params, taskId: params.taskId }} />
+        : params.companionId ? <CompanionWork visible={visible} params={{ ...params, companionId: params.companionId }} />
+        : <AgentWork visible={visible} params={params} />}
     </ScreenContent>
   </View>;
 }

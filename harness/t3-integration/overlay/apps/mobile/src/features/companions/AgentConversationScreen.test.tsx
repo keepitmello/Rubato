@@ -15,7 +15,7 @@ import type { SessionActivityParams } from "./sessionActivityNavigation";
 const state = vi.hoisted(() => ({
   post: vi.fn(), alert: vi.fn(), dispatch: vi.fn(), feed: vi.fn(), composer: vi.fn(),
   appBar: vi.fn(), thread: vi.fn(), cache: vi.fn(), fetch: vi.fn(), platform: "ios",
-  nativeIcon: vi.fn(),
+  nativeIcon: vi.fn(), focused: true, active: true, launches: vi.fn(), workList: vi.fn(), startPoll: vi.fn(), stopPoll: vi.fn(),
   theme: { "--color-foreground": "black", "--color-border": "white", "--color-primary": "rgb(23, 75, 119)" },
   sheet: null as SessionActivityParams | null,
   routes: [] as { name: string; params?: object }[],
@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ params: state.sheet ?? state.params }),
-  useIsFocused: () => true,
+  useIsFocused: () => state.focused,
   useNavigation: () => ({
     dispatch: state.dispatch,
     getState: () => ({ index: state.routes.length - 1, routes: state.routes }),
@@ -34,6 +34,7 @@ vi.mock("@react-navigation/native", () => ({
     pop: (count: number) => ({ type: "POP", count }),
   },
 }));
+vi.mock("../../lib/appState", () => ({ useAppActive: () => state.active }));
 vi.mock("react-native", () => ({
   Platform: { get OS() { return state.platform; } },
   ScrollView: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -70,8 +71,14 @@ vi.mock("../../lib/mobileTheme", () => ({ themeColorWithAlpha: () => "" }));
 vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: "section" }));
 vi.mock("../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({ startOpeningDetail: vi.fn() }));
-vi.mock("./RoomLeadsSheet", () => ({ RoomWorkList: ({ header }: { header: ReactNode }) => header }));
-vi.mock("./roomLaunches", () => ({ useRoomLaunches: () => ({ ids: new Set(), launches: [] }) }));
+vi.mock("./RoomLeadsSheet", () => ({ RoomWorkList: ({ header, visible }: { header: ReactNode; visible?: boolean }) => {
+  state.workList(visible);
+  return header;
+} }));
+vi.mock("./roomLaunches", () => ({ useRoomLaunches: (...args: unknown[]) => {
+  state.launches(...args);
+  return { ids: new Set(), launches: [] };
+} }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardStickyView: "div" }));
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
@@ -151,7 +158,11 @@ vi.mock("./copy", () => ({ phoneLocale: () => state.locale }));
 vi.mock("./rubatoHttp", () => ({
   postRubato: state.post, awaitPrepared: async () => ({ httpBaseUrl: "http://test" }), rubatoFetch: state.fetch,
 }));
-vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) => { state.poll.mockImplementation(poll); } }));
+vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) => {
+  state.startPoll(delay);
+  state.poll.mockImplementation(poll);
+  return state.stopPoll;
+} }));
 
 const pi = "openai-codex/gpt-6.2-sol";
 const other = "anthropic/claude-opus-4-6";
@@ -209,6 +220,8 @@ beforeEach(() => {
   state.routes = [{ name: "RubatoAgentConversation", params: state.params }];
   state.platform = "ios";
   state.sheet = null;
+  state.active = true;
+  state.focused = true;
   state.cache.mockResolvedValue(null);
   state.inset = 0;
   state.locale = "en";
@@ -238,6 +251,34 @@ async function renderSheet(params: SessionActivityParams) {
   state.sheet = params;
   await act(async () => root.render(<SessionActivityScreen route={{ params }} />));
 }
+
+it("pauses companion work until the sheet is focused and the app is active", async () => {
+  const params = { environmentId: "mac", companionId: "segno", threadId: "room-thread" };
+  for (const [focused, active, expected] of [[true, true, true], [true, false, false],
+    [false, false, false], [false, true, false], [true, true, true]] as const) {
+    state.focused = focused;
+    state.active = active;
+    await renderSheet(params);
+    expect(state.launches.mock.lastCall?.[3]).toBe(expected);
+    expect(state.workList).toHaveBeenLastCalledWith(expected);
+  }
+});
+
+it.each([undefined, "child"])("stops and immediately resumes the visible agent poll (%s)", async (taskId) => {
+  const params = { environmentId: "mac", threadId: "lead", ...(taskId ? { taskId } : {}) };
+  await renderSheet(params);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.active = false;
+  await renderSheet(params);
+  expect(state.stopPoll).toHaveBeenCalledTimes(1);
+  state.focused = false;
+  state.active = true;
+  await renderSheet(params);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.focused = true;
+  await renderSheet(params);
+  expect(state.startPoll).toHaveBeenCalledTimes(2);
+});
 
 it("keeps the title clean and offers a single native, checked work flow menu across every depth", async () => {
   state.locale = "ko";
