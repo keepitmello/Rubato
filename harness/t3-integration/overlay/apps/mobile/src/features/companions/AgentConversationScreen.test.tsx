@@ -15,7 +15,7 @@ import type { SessionActivityParams } from "./sessionActivityNavigation";
 const state = vi.hoisted(() => ({
   post: vi.fn(), alert: vi.fn(), dispatch: vi.fn(), feed: vi.fn(), composer: vi.fn(),
   appBar: vi.fn(), thread: vi.fn(), cache: vi.fn(), fetch: vi.fn(), platform: "ios",
-  nativeIcon: vi.fn(),
+  nativeIcon: vi.fn(), focused: true, active: true, launches: vi.fn(), workList: vi.fn(), startPoll: vi.fn(), stopPoll: vi.fn(),
   theme: { "--color-foreground": "black", "--color-border": "white", "--color-primary": "rgb(23, 75, 119)" },
   sheet: null as SessionActivityParams | null,
   routes: [] as { name: string; params?: object }[],
@@ -23,7 +23,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ params: state.sheet ?? state.params }),
-  useIsFocused: () => true,
+  useIsFocused: () => state.focused,
   useNavigation: () => ({
     dispatch: state.dispatch,
     getState: () => ({ index: state.routes.length - 1, routes: state.routes }),
@@ -34,6 +34,7 @@ vi.mock("@react-navigation/native", () => ({
     pop: (count: number) => ({ type: "POP", count }),
   },
 }));
+vi.mock("../../lib/appState", () => ({ useAppActive: () => state.active }));
 vi.mock("react-native", () => ({
   Platform: { get OS() { return state.platform; } },
   ScrollView: ({ children }: { children: ReactNode }) => <main>{children}</main>,
@@ -151,7 +152,11 @@ vi.mock("./copy", () => ({ phoneLocale: () => state.locale }));
 vi.mock("./rubatoHttp", () => ({
   postRubato: state.post, awaitPrepared: async () => ({ httpBaseUrl: "http://test" }), rubatoFetch: state.fetch,
 }));
-vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) => { state.poll.mockImplementation(poll); } }));
+vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) => {
+  state.startPoll(delay);
+  state.poll.mockImplementation(poll);
+  return state.stopPoll;
+} }));
 
 const pi = "openai-codex/gpt-6.2-sol";
 const other = "anthropic/claude-opus-4-6";
@@ -209,6 +214,8 @@ beforeEach(() => {
   state.routes = [{ name: "RubatoAgentConversation", params: state.params }];
   state.platform = "ios";
   state.sheet = null;
+  state.active = true;
+  state.focused = true;
   state.cache.mockResolvedValue(null);
   state.inset = 0;
   state.locale = "en";
@@ -573,4 +580,19 @@ it("offers each AGY child model once, clamps incompatible effort, and keeps pend
   await poll({ unchanged: true, controllable: false, control: undefined });
   expect(bottomNotice()?.textContent).toMatch(/[가-힣]/);
   expect(host.querySelector("section")).toBeNull();
+});
+
+it("cancels transcript polling while the active agent conversation is backgrounded", () => {
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.active = false;
+  act(render);
+  expect(state.stopPoll).toHaveBeenCalledTimes(1);
+  state.focused = false;
+  state.active = true;
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.focused = true;
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(2);
 });
