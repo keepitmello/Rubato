@@ -383,7 +383,7 @@ test('an external lead gets one automatic report for create, send and fork, boun
   await env.host.threadRequests.settle(requests.map(item => item.id));
   const nextOrigin = { ...origin, runId: 'next-run' };
   // Regular app leads receive the result in this notice, without a companion's full-answer file.
-  const nextAnswer = 'instant ' + 'Build step passed. '.repeat(26) + 'Release remains blocked.';
+  const nextAnswer = 'instant ' + 'Build step passed. '.repeat(45) + 'Release remains blocked.';
   assert.ok(nextAnswer.length > LIMITS.followPreviewChars && nextAnswer.length < LIMITS.charsDefault);
   assert.equal((await call('send', { to: created.sessionId, text: nextAnswer }, nextOrigin)).background, true);
   await until(async () => (await env.host.threadRequests.pending()).length === 1);
