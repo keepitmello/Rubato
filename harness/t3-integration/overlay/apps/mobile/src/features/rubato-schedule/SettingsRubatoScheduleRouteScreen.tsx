@@ -1,3 +1,4 @@
+import { companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, StyleSheet, type TextInputInstance, View } from "react-native";
@@ -73,11 +74,17 @@ export function SettingsRubatoScheduleRouteScreen(props: { readonly initialCreat
     const options = buildModelOptions(serverConfig, null, undefined, null).filter(
       (option) => !option.isHidden && !option.isUnavailable,
     );
+    const instances = serverConfig.settings.providerInstances;
+    const agyAccounts = new Set(companionModelAccounts(serverConfig.providers, instances).map((account) => account.instanceId));
     const seen = new Set<string>();
     const out: ScheduleModelChoice[] = [];
     for (const option of options) {
-      const slug = `${option.selection.instanceId}/${option.selection.model}`;
-      if (seen.has(slug)) continue;
+      const { instanceId, model } = option.selection;
+      // The scheduler runs the engine, not the T3 provider instance used by the composer.
+      const slug = option.providerDriver === "rubato-pi" ? model
+        : option.providerDriver === "antigravity" && agyAccounts.has(instanceId)
+          ? scheduledAgyModelSlug(instanceId, model, instances) : null;
+      if (!slug || seen.has(slug)) continue;
       seen.add(slug);
       out.push({
         slug,

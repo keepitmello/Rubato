@@ -1,6 +1,5 @@
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { companionModelAccounts } from "@t3tools/shared/rubatoCompanionModelChoice";
-import { isIsolatedAgy } from "@t3tools/shared/rubatoAgyAccounts";
+import { companionModelAccounts, scheduledAgyModelSlug } from "@t3tools/shared/rubatoCompanionModelChoice";
 import type {
   ConditionMode,
   ConditionState,
@@ -1491,11 +1490,9 @@ export function scheduleModels(providers: readonly ServerProvider[], instances: 
   const accounts = companionModelAccounts(providers, instances);
   return [...rubato, ...accounts.flatMap((account) => {
     const provider = providers.find((item) => item.instanceId === account.instanceId)!;
-    const isolated = isIsolatedAgy(instances?.[provider.instanceId]?.environment);
-    return provider.models.filter((model) => /^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(model.slug)).map((model) => ({
-      ...choice(model),
-      slug: `rubato-agy-${isolated ? "profile" : "cli"}/${provider.instanceId}/${model.slug}`,
-      name: `${account.label} · ${model.name}`,
-    }));
+    return provider.models.flatMap((model) => {
+      const slug = scheduledAgyModelSlug(provider.instanceId, model.slug, instances);
+      return slug ? [{ ...choice(model), slug, name: `${account.label} · ${model.name}` }] : [];
+    });
   })];
 }

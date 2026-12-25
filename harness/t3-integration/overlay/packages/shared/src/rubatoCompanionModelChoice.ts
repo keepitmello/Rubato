@@ -21,7 +21,7 @@
 // The selection carries no options: the Mac refuses them (harness/companion/registry.mjs
 // validModelSelection), and the account's catalog default effort applies.
 import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { agyAccounts, agyUnifiedAccountAliases } from "./rubatoAgyAccounts.ts";
+import { agyAccounts, agyUnifiedAccountAliases, isIsolatedAgy } from "./rubatoAgyAccounts.ts";
 
 export const COMPANION_GEMINI_DEFAULT_MODEL = "gemini-4-hydrogen";
 const LOCAL_AGY_AGENT = "RUBATO_LOCAL_AGY_AGENT";
@@ -150,4 +150,11 @@ export function companionCreateBody(
   selection: CompanionModelSelection | null,
 ): { readonly modelSelection?: CompanionModelSelection } {
   return selection === null ? {} : { modelSelection: { instanceId: selection.instanceId, model: selection.model } };
+}
+
+/** The scheduler's engine route for a model on an eligible local Antigravity account. */
+export function scheduledAgyModelSlug(instanceId: ServerProvider["instanceId"], model: string, instances: InstanceSettings): string | null {
+  if (!/^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(model)) return null;
+  const isolated = isIsolatedAgy(instances?.[instanceId]?.environment);
+  return `rubato-agy-${isolated ? "profile" : "cli"}/${instanceId}/${model}`;
 }
