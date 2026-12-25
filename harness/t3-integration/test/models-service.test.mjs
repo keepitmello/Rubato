@@ -198,5 +198,10 @@ test("RubatoModelsPage leads with New conversations default model and wires mobi
 
   const mobileEdits = readFileSync(join(TEST_DIR, "../mobile/default-model-edits.mjs"), "utf8");
   assert.match(mobileEdits, /DefaultModelSettingsSection/);
-  assert.match(mobileEdits, /"defaultModelSelection"/);
+  const mobileModelsScreen = readFileSync(
+    join(TEST_DIR, "../overlay/apps/mobile/src/features/rubato-models/SettingsModelsRouteScreen.tsx"),
+    "utf8",
+  );
+  assert.match(mobileModelsScreen, /DefaultModelSettingsSection/);
+  assert.match(mobileModelsScreen, /defaultModelSelection/);
 });

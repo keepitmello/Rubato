@@ -57,6 +57,10 @@ import { mobileLiveStatusEdits, mobileLiveStatusOverlays } from './live-status-e
 
 import { mobileToolDetailEdits, mobileToolDetailOverlays } from './tool-detail-edits.mjs';
 import {
+  mobileSettingsRedesignEdits,
+  mobileSettingsRedesignOverlays,
+} from './settings-redesign-edits.mjs';
+import {
   mobileSessionMessageEdits,
   mobileSessionMessageOverlays,
 } from './session-message-edits.mjs';
@@ -91,6 +95,7 @@ const tables = [
   [mobileTimelineI18nEdits, mobileTimelineI18nOverlays],
   [mobileLiveStatusEdits, mobileLiveStatusOverlays],
   [mobileToolDetailEdits, mobileToolDetailOverlays],
+  [mobileSettingsRedesignEdits, mobileSettingsRedesignOverlays],
   [mobileSessionMessageEdits, mobileSessionMessageOverlays],
 ];
 

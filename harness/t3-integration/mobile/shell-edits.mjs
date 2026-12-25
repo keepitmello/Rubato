@@ -422,16 +422,6 @@ export const shellEdits = {
     ['    threads: launchingThreads,\n    pendingTasks,\n',
       '    threads: visibility.filterThreads(launchingThreads),\n    pendingTasks: visibility.filterProjects(pendingTasks),\n', 'replace'],
   ],
-  'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.tsx': [
-    ['import { SettingsSwitchRow } from "./components/SettingsSwitchRow";\n',
-      'import { ThreadListVisibilitySettings } from "../rubato-shell/threadListVisibility";\n'],
-    ['        {!hasConnectedSelection || reference === null ? (',
-      '        {props.page === "threads" ? <ThreadListVisibilitySettings /> : null}\n', 'before'],
-  ],
-  'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.test.tsx': [
-    ['vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));\n',
-      'vi.mock("../rubato-shell/threadListVisibility", () => ({ ThreadListVisibilitySettings: () => null }));\n'],
-  ],
   // Dictation is live, as on the desktop, unless a voice route is chosen in Settings: the Mac mints
   // a one-time key and the microphone streams to OpenAI over WebRTC (rubato-voice/macLiveDictation.ts).
   // A chosen route (an environment or a cloud key) keeps T3's recorder and transcriber.
@@ -498,9 +488,9 @@ export const shellEdits = {
   // and the desktop use one set of terms.
   'apps/mobile/src/i18n/I18nProvider.tsx': [
     ["import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\n",
-      "import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\n", 'replace'],
+      "import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\nimport { withRubatoMobileCatalog } from \"../features/rubato-settings-shell/rubatoMobileCatalog\";\n", 'replace'],
     ["  ko: () => require(\"./translations/ko.json\"),\n",
-      "  ko: () =>\n    withRubatoWording(\n      require(\"./translations/ko.json\"),\n      require(\"./translations/en.json\"),\n      require(\"@t3tools/shared/rubatoI18n.ko.json\"),\n    ),\n", 'replace'],
+      "  ko: () =>\n    withRubatoMobileCatalog(\n      withRubatoWording(\n        require(\"./translations/ko.json\"),\n        require(\"./translations/en.json\"),\n        require(\"@t3tools/shared/rubatoI18n.ko.json\"),\n      ),\n      require(\"@t3tools/shared/rubatoI18n.ko.json\"),\n    ),\n", 'replace'],
     ["  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},\n",
       "  loadTranslations: async (locale: string) => brandRubatoCatalog(CATALOGS[locale]?.() ?? {}),\n", 'replace'],
   ],
@@ -558,19 +548,6 @@ export const shellEdits = {
   // Legal links open Rubato's own page (store/site, published at rubato-app.pages.dev).
   'apps/mobile/src/features/settings/lib/legal-document-url.ts': [
     ['const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";', 'const DEFAULT_MARKETING_SITE_URL = "https://rubato-app.pages.dev";', 'replace'],
-  ],
-  'apps/mobile/src/features/settings/SettingsRouteScreen.tsx': [
-    ['        serverPage("SettingsThreads", "text.bubble", gt`Threads`),',
-      '        page("SettingsThreads", "text.bubble", gt`Threads`),', 'replace'],
-    // Without T3's cloud this is the list that shows; Rubato's notifications live there too.
-    ["      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}",
-      "      connections={[\n        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),\n        {\n          id: \"SettingsNotifications\",\n          icon: \"bell.badge\",\n          label: gt`Notifications`,\n          target: \"SettingsNotifications\",\n        },\n      ]}", 'replace'],
-    ["        page(\"SettingsAppearance\", \"paintbrush\", gt`Appearance`),\n",
-      "        page(\"SettingsCompanions\", \"person.2\", gt`Companions`),\n"],
-  ],
-  'apps/mobile/src/features/settings/components/settings-page-targets.ts': [
-    ["  \"SettingsLanguage\",\n",
-      "  \"SettingsCompanions\",\n"],
   ],
   // Adding SettingsCompanions brings SETTINGS_PAGE_TARGETS from 25 to 26, past TS's 50-tuple
   // expansion limit on React Navigation's distributive `navigate(screen)` overload.
