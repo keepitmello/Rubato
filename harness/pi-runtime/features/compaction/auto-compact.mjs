@@ -27,11 +27,18 @@ export const MAX_PRE_EXPIRY_MIN_TOKENS = 1_000_000;
 
 export const PRE_EXPIRY_LEAD_MS = 5 * 60_000;
 export const AGY_PRE_EXPIRY_SAVE_MS = 25 * 60_000;
-export const AGY_CACHE_EXPIRY_MS = 120 * 60_000;
+export const AGY_CACHE_EXPIRY_MS = 90 * 60_000;
 const MIN_PRE_EXPIRY_LEAD_MS = 30_000;
 const COMPANION_BUSY_RETRY_MS = 30_000;
 const COMPANION_SESSION_ENTRY = "rubato.companion";
 const CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE = "rubato-context-checkpoint-request";
+const ROLL_ON_RETURN_CUSTOM_TYPES = new Set([
+  "rubato-session-message",
+  "rubato-runtime:wake",
+  "rubato.task.completion",
+  "senpi-terminal:notification",
+  "codemode:detached-eval",
+]);
 
 function clampInt(raw, fallback, min, max) {
   const num = Number(raw);
@@ -98,6 +105,13 @@ function companionBusy(env, now) {
     // A new companion may not have its first panel yet. Defer on other read failures.
     return error.code !== "ENOENT";
   }
+}
+
+function isRollOnReturnTrigger(event) {
+  if (event?.messageType === "user") return true;
+  if (event?.messageType !== "custom") return false;
+  const customType = event.message?.customType;
+  return typeof customType === "string" && ROLL_ON_RETURN_CUSTOM_TYPES.has(customType);
 }
 
 /** A branch override survives changes to the global default. */
@@ -245,23 +259,42 @@ export function computePreExpiryFireAt({
   return Math.max(now + 1_000, warmerExpiry ?? 0, effectiveExpiry - lead);
 }
 
-// A save-only turn refreshes a sliding cache, but must not move AGY's measured
-// two-hour cliff. If a non-save wake turn runs after it, anchor on that newer work
-// reply and allow saving again once idle.
+// A save-only turn reads the full prefix and refreshes AGY's server-side cache clock,
+// so cold-return checks measure from `lastCacheActivityAt` (the completed save reply
+// when one ran, otherwise `lastWorkAssistantAt`). Scheduling the next save still anchors
+// on `lastWorkAssistantAt` so a save-only turn never re-schedules itself. If a non-save
+// wake turn runs after a save, anchor both on that newer work reply and allow saving again.
 export function inspectPreExpiryState(branch) {
+  let lastAssistantAt = null;
   let lastWorkAssistantAt = null;
   let saveRequested = false;
   let sawPostSaveWork = false;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (isCompactionEntry(entry)) break;
-    if (entry.type === "message" && entry.message.role === "user") return { lastWorkAssistantAt, saveRequested };
+    if (entry.type === "message" && entry.message.role === "user") {
+      return {
+        lastWorkAssistantAt,
+        saveRequested,
+        lastCacheActivityAt: lastWorkAssistantAt === null ? null : (lastAssistantAt ?? lastWorkAssistantAt),
+      };
+    }
     if (entry.type === "custom_message") {
       if (entry.customType === CONTEXT_NOTES_CHECKPOINT_REQUEST_TYPE && entry.details?.saveOnly === true) {
         if (!saveRequested && sawPostSaveWork && lastWorkAssistantAt !== null) {
-          return { lastWorkAssistantAt, saveRequested: false };
+          return {
+            lastWorkAssistantAt,
+            saveRequested: false,
+            lastCacheActivityAt: lastAssistantAt ?? lastWorkAssistantAt,
+          };
         }
-        if (saveRequested) return { lastWorkAssistantAt, saveRequested: true };
+        if (saveRequested) {
+          return {
+            lastWorkAssistantAt,
+            saveRequested: true,
+            lastCacheActivityAt: lastWorkAssistantAt === null ? null : (lastAssistantAt ?? lastWorkAssistantAt),
+          };
+        }
         saveRequested = true;
         lastWorkAssistantAt = null;
       } else {
@@ -269,10 +302,12 @@ export function inspectPreExpiryState(branch) {
       }
     } else if (entry.type === "message" && entry.message.role === "assistant"
         && !["error", "aborted"].includes(entry.message.stopReason)) {
-      lastWorkAssistantAt ??= assistantTimestamp(entry);
+      const ts = assistantTimestamp(entry);
+      lastAssistantAt ??= ts;
+      lastWorkAssistantAt ??= ts;
     }
   }
-  return { lastWorkAssistantAt: null, saveRequested: false };
+  return { lastWorkAssistantAt: null, saveRequested: false, lastCacheActivityAt: null };
 }
 
 export function buildAutoCompactWrapUpPrompt(reason, { usageTokens, contextWindow, nudgePercent } = {}) {
@@ -420,15 +455,15 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
   };
 
   pi.on("before_agent_start", async (event, ctx) => {
-    if (event.messageType !== "user") return;
+    if (!isRollOnReturnTrigger(event)) return;
     clearPreExpiryTimer();
     const branch = readBranch(ctx);
     if (!isEnabled(branch) || compactInFlight || notesCheckpointPending !== null || wrapUpPending !== null) return;
-    const { lastWorkAssistantAt } = inspectPreExpiryState(branch);
+    const { lastWorkAssistantAt, lastCacheActivityAt } = inspectPreExpiryState(branch);
     if (lastWorkAssistantAt === null) return;
     const currentNow = now();
     if (isAgyPreExpiryModel(ctx.model)) {
-      if (currentNow - lastWorkAssistantAt < AGY_CACHE_EXPIRY_MS) return;
+      if (currentNow - (lastCacheActivityAt ?? lastWorkAssistantAt) < AGY_CACHE_EXPIRY_MS) return;
     } else {
       if (!resolveSlidingCacheTtlMs(ctx.model)) return;
       const warming = readWarmingStatus(ctx);
@@ -445,8 +480,8 @@ export function attachAutoCompact(pi, { settingsManager, env = process.env, now 
     compactInFlight = true;
     try {
       const result = await cut.promise;
-      if (result?.applied) {
-        ctx.ui?.notify?.("캐시가 만료되기 전에 이전 창의 작업 내용을 저장해 뒀어요. 캐시가 만료돼 이번 메시지부터 새 문맥 창에서 이어가요.", "info");
+      if (result?.applied && event.messageType === "user") {
+        ctx.ui?.notify?.("자리를 비운 사이 작업 내용을 미리 정리해 뒀어요. 이전 대화 캐시가 만료돼 이번 메시지부터 새 문맥 창에서 이어가요.", "info");
       }
     } finally { compactInFlight = false; }
   });

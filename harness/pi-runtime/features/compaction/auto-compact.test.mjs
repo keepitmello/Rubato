@@ -777,7 +777,7 @@ test("history-notes auto-cut passes trigger reason into checkpoint prompt and bl
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].msg.customType, "rubato-context-checkpoint-request");
   assert.equal(h.sent[0].msg.details.reason, "threshold");
-  assert.match(h.sent[0].msg.content, /임계치/);
+  assert.match(h.sent[0].msg.content, /자동 정리 기준/);
   assert.equal(h.rpc.get(AUTO_COMPACT_PENDING_RPC)().active, 1, "checkpoint turn in flight counts as pending");
 
   // Even after manual() returned synchronously ({ requested: true }), a cache-warming event or
@@ -1054,19 +1054,26 @@ for (const [id, model] of [["segno", CODEX_MODEL], ["roo", { ...AGY_COMPANION_MO
     t.mock.timers.tick(AGY_CACHE_EXPIRY_MS);
     h.setIdle(false); // Pi reserved the run but has not yet journalled the prompt.
     const returning = () => h.emitPi("before_agent_start", { messageType: "user" });
+    const wakeReturning = () => h.emitPi("before_agent_start", {
+      messageType: "custom",
+      message: { customType: "rubato-session-message", details: { kind: "wake", what: "heartbeat" } },
+    });
     await h.emitPi("before_agent_start", { messageType: "custom" });
     writePanel(busy, env);
     await returning();
+    await wakeReturning();
     writePanel(free, env);
     renewCapability("call", "voice", { env });
     await returning();
+    await wakeReturning();
     assert.equal(h.compactions.length, 0);
     clearCapability("call", "voice", env);
-    await returning();
+    await wakeReturning();
     assert.equal(h.compactions.length, 1);
     assert.equal(h.compactions[0].details.source, SOURCE);
     assert.equal(h.compactions[0].details.reason, "cache-expired");
     assert.equal(h.sent.length, 1, "no wake turn before the actual user message");
+    assert.equal(h.notices.length, 0, "background wake rollover does not emit user-message toast");
     await h.emitPi("session_shutdown");
   });
 }
@@ -1108,14 +1115,23 @@ test("AGY restart reconstructs the original work timestamp and does not repeat a
     timestamp: new Date(base + 25 * MIN).toISOString(),
   });
   h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved before restart" }, h.ctx);
-  h.addAssistant("Saved.", { ts: base + 25 * MIN + 5_000 });
+  const saveAt = base + 25 * MIN + 5_000;
+  h.addAssistant("Saved.", { ts: saveAt });
 
-  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: base, saveRequested: true });
+  assert.deepEqual(inspectPreExpiryState(h.entries), {
+    lastWorkAssistantAt: base,
+    saveRequested: true,
+    lastCacheActivityAt: saveAt,
+  });
   await h.emitPi("session_start");
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
   assert.equal(h.sent.length, 0);
 
-  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - 60 * MIN);
+  // 89m after checkpoint completion is still warm; 90m after checkpoint completion rolls.
+  t.mock.timers.tick(saveAt + AGY_CACHE_EXPIRY_MS - MIN - Date.now());
+  await h.emitPi("before_agent_start", { messageType: "user" });
+  assert.equal(h.compactions.length, 0);
+  t.mock.timers.tick(MIN);
   assert.equal(h.compactions.length, 0);
   await h.emitPi("before_agent_start", { messageType: "user" });
   assert.equal(h.compactions.length, 1);
@@ -1148,7 +1164,7 @@ test("AGY skips rollover and cold model calls on a stale checkpoint", async (t) 
   });
 
   await h.emitPi("session_start");
-  t.mock.timers.tick(65 * MIN);
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS);
   await h.emitPi("before_agent_start", { messageType: "user" });
   assert.equal(h.compactions.length, 0);
   assert.equal(h.sent.length, 0, "return never triggers a cold model call");
@@ -1179,6 +1195,7 @@ test("AGY skips the save when now.md is already fresh and rolls zero-cost on col
   assert.equal(h.compactions.length, 0, "still does not cut early at 25m");
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
 
+  // Because no save-only model call ran at 25m, expiry counts from the original work reply at base.
   t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - AGY_PRE_EXPIRY_SAVE_MS);
   await h.emitPi("before_agent_start", { messageType: "user" });
   assert.equal(h.compactions.length, 1);
@@ -1316,7 +1333,11 @@ test("AGY re-saves 25m after a background wake turn following an earlier save-on
   await h.emitPi("turn_end", { message: h.entries.at(-1).message });
   await h.emitPi("agent_settled");
 
-  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: wakeAt, saveRequested: false });
+  assert.deepEqual(inspectPreExpiryState(h.entries), {
+    lastWorkAssistantAt: wakeAt,
+    saveRequested: false,
+    lastCacheActivityAt: wakeAt,
+  });
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, wakeAt + AGY_PRE_EXPIRY_SAVE_MS);
 
   // Second save runs at wakeAt + 25m (T=65m) and does NOT loop.
@@ -1326,23 +1347,76 @@ test("AGY re-saves 25m after a background wake turn following an earlier save-on
   assert.equal(h.sent[1].msg.details.saveOnly, true);
   await h.emitPi("agent_start");
   h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "v2 after wake" }, h.ctx);
-  h.addAssistant("saved v2", { ts: Date.now() });
+  const save2At = Date.now();
+  h.addAssistant("saved v2", { ts: save2At });
   await h.emitPi("turn_end", { message: h.entries.at(-1).message });
   await h.emitPi("agent_settled");
   assert.equal(h.rpc.get(AUTO_COMPACT_GET_RPC)().scheduledAt, null);
-  assert.deepEqual(inspectPreExpiryState(h.entries), { lastWorkAssistantAt: wakeAt, saveRequested: true });
+  assert.deepEqual(inspectPreExpiryState(h.entries), {
+    lastWorkAssistantAt: wakeAt,
+    saveRequested: true,
+    lastCacheActivityAt: save2At,
+  });
 
-  // Returning at base + 130m (< wakeAt + 120m) stays in the same window!
-  t.mock.timers.tick(65 * MIN);
+  // Returning 89m after save2At (< save2At + 90m) stays in the same window!
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - MIN);
   h.setIdle(false);
   await h.emitPi("before_agent_start", { messageType: "user" });
-  assert.equal(h.compactions.length, 0, "wake refreshed AGY cache so base+130m is still warm");
+  assert.equal(h.compactions.length, 0, "save2 refreshed AGY cache so save2+89m is still warm");
 
-  // Returning after wakeAt + 120m rolls zero-cost using the fresh v2 note!
-  t.mock.timers.tick(35 * MIN);
+  // Returning at save2At + 90m rolls zero-cost using the fresh v2 note!
+  t.mock.timers.tick(MIN);
   await h.emitPi("before_agent_start", { messageType: "user" });
   assert.equal(h.compactions.length, 1);
   assert.equal(h.sent.length, 2);
   assert.match(h.notices.at(-1), /캐시.*새 문맥 창/);
+  await h.emitPi("session_shutdown");
+});
+
+test("AGY deferred checkpoint measures the 90m cold clock from actual checkpoint completion", async (t) => {
+  const base = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
+  const home = mkdtempSync(join(tmpdir(), "rubato-deferred-save-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = workerEnv({ companion: true, companionId: "segno" }, undefined, { HOME: home });
+  const busy = { leads: [{ sessionId: "working" }], finished: [] };
+  const free = { leads: [], finished: [] };
+  writePanel(busy, env);
+  const h = await createIntegratedNotesHarness(t, { env, model: AGY_COMPANION_MODEL, usageTokens: 300_000, now: () => Date.now() });
+  h.pi.appendEntry(COMPANION_ENTRY, { id: "segno" });
+  h.addUser("start", base);
+  h.addAssistant("waiting", { ts: base });
+  await h.emitPi("session_start");
+
+  // Busy through 25m..40m so the checkpoint is deferred until 40m.
+  t.mock.timers.tick(40 * MIN);
+  writePanel(free, env);
+  t.mock.timers.tick(30_000);
+  await flushMicrotasks();
+  assert.equal(h.sent.length, 1);
+  await h.emitPi("agent_start");
+  h.notesApi.getController(h.ctx).writeNote({ path: CHECKPOINT_NOTE, text: "saved late" }, h.ctx);
+  const savedAt = Date.now();
+  h.addAssistant("saved", { ts: savedAt });
+  await h.emitPi("turn_end", { message: h.entries.at(-1).message });
+  await h.emitPi("agent_settled");
+
+  // At base + 125m (= savedAt + 84.5m < 90m), the cache refreshed at savedAt is still warm.
+  t.mock.timers.tick(AGY_CACHE_EXPIRY_MS - MIN);
+  h.setIdle(false);
+  await h.emitPi("before_agent_start", {
+    messageType: "custom",
+    message: { customType: "rubato-session-message", details: { kind: "wake" } },
+  });
+  assert.equal(h.compactions.length, 0);
+
+  // At savedAt + 90m, the companion wake rolls zero-cost before calling the model.
+  t.mock.timers.tick(MIN);
+  await h.emitPi("before_agent_start", {
+    messageType: "custom",
+    message: { customType: "rubato-session-message", details: { kind: "wake" } },
+  });
+  assert.equal(h.compactions.length, 1);
+  assert.equal(h.compactions[0].details.reason, "cache-expired");
   await h.emitPi("session_shutdown");
 });

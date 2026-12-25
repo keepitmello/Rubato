@@ -256,22 +256,23 @@ test("session_start: Claude and Astra start in notes with client auto-compaction
   assert.equal(override.settingsManager.getCompactionSettings().enabled, true);
 });
 
-for (const { api, returnMinutes, roll, companion = false } of [
-  { api: "rubato-ordinary-acp", returnMinutes: 60, roll: false },
-  { api: "rubato-ordinary-acp", returnMinutes: 125, roll: true },
+for (const { api, returnMinutes, roll, companion = false, wake = false } of [
+  { api: "rubato-ordinary-acp", returnMinutes: 110, roll: false },
+  { api: "rubato-ordinary-acp", returnMinutes: 116, roll: true },
   { api: "openai-codex-responses", returnMinutes: 45, roll: false },
   { api: "openai-codex-responses", returnMinutes: 56, roll: true },
-  { api: "rubato-companion-acp", returnMinutes: 125, roll: true, companion: true },
+  { api: "rubato-companion-acp", returnMinutes: 116, roll: true, companion: true },
+  { api: "rubato-companion-acp", returnMinutes: 116, roll: true, companion: true, wake: true },
   { api: "openai-codex-responses", returnMinutes: 56, roll: true, companion: true },
 ]) {
   const route = `${companion ? "companion" : "ordinary"}-${api}`;
-  test(`staged Pi: ${route} return at ${returnMinutes}m sends the ${roll ? "fresh" : "same"} window to the provider`, async (t) => {
+  test(`staged Pi: ${route} ${wake ? "wake" : "return"} at ${returnMinutes}m sends the ${roll ? "fresh" : "same"} window to the provider`, async (t) => {
     withFreshMode(t, { mode: "history-notes" });
     const base = Date.now();
     const minute = 60_000;
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: base });
     const { session, errors, notices } = await openSession(t, {
-      name: `return-${route}-${returnMinutes}`, persist: true, companion,
+      name: `return-${route}-${returnMinutes}-${wake ? "wake" : "user"}`, persist: true, companion,
       model: { provider: "summary-mode-test", id: "fake-model", api, contextWindow: 1_000_000 },
     });
     const calls = [];
@@ -305,18 +306,26 @@ for (const { api, returnMinutes, roll, companion = false } of [
     assert.ok(!branch().some((entry) => entry.type === "compaction"));
     assert.equal(calls.length, 3);
     order.length = 0;
-    await session.prompt("returning user message", fromPerson);
+    if (wake) {
+      await session.sendCustomMessage(
+        { customType: "rubato-session-message", content: "returning wake message", display: false, details: { kind: "wake", what: "heartbeat" } },
+        { triggerTurn: true },
+      );
+    } else {
+      await session.prompt("returning user message", fromPerson);
+    }
     assert.deepEqual(errors, []);
     assert.deepEqual(order, roll ? ["compaction_end", "provider"] : ["provider"], JSON.stringify(notices));
     const request = calls.at(-1);
     const wire = JSON.stringify(request);
-    assert.equal(wire.match(/returning user message/g)?.length, 1);
+    const incomingText = wake ? "returning wake message" : "returning user message";
+    assert.equal(wire.match(new RegExp(incomingText, "g"))?.length, 1);
     assert.equal(wire.includes("<rubato_restoration_v1>"), false);
     if (!roll) {
       assert.equal(wire.match(/old user request/g)?.length, 1);
       assert.equal(wire.match(/old assistant reply/g)?.length, 1);
     }
-    assert.equal(notices.some(({ message }) => /캐시.*새 문맥 창/.test(message)), roll);
+    assert.equal(notices.some(({ message }) => /캐시.*새 문맥 창/.test(message)), roll && !wake);
     if (roll) {
       const boundary = branch().findLast((entry) => entry.type === "compaction");
       assert.equal(boundary.details.source, "rubato-history-notes-v1");
@@ -330,19 +339,25 @@ for (const { api, returnMinutes, roll, companion = false } of [
       assert.match(hint, /notes_read_file/);
       assert.match(hint, /session_search/);
       assert.match(hint, /session_read/);
-      assert.doesNotMatch(packet, /returning user message|save-note/);
+      assert.doesNotMatch(packet, new RegExp(`${incomingText}|save-note`));
       assert.doesNotMatch(packet, /old user request|State before the cache expires/);
       assert.equal(request[1].role, "user");
-      assert.equal(request[1].content[0].text, "returning user message");
-      assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.message?.role === "user"));
+      assert.match(JSON.stringify(request[1].content), new RegExp(incomingText));
+      if (!wake) {
+        assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.message?.role === "user"));
+      } else {
+        assert.ok(branch().findIndex((e) => e.id === boundary.id) < branch().findLastIndex((e) => e.type === "custom_message" && e.customType === "rubato-session-message"));
+      }
       session.setActiveToolsByName(["notes_read_file"]);
       const readTool = session.agent.state.tools.find((entry) => entry.name === "notes_read_file");
       assert.ok(readTool, "notes_read_file is active on the rolled-over session");
       const userMd = JSON.parse((await readTool.execute("u1", { path: "user.md" }, new AbortController().signal)).content[0].text);
       assert.match(userMd.text, /old user request/);
-      assert.match(userMd.text, /Preceding context for the incoming turn/);
-      assert.match(userMd.text, /old assistant reply/);
-      assert.doesNotMatch(userMd.text, /returning user message|save-note/);
+      if (!wake) {
+        assert.match(userMd.text, /Preceding context for the incoming turn/);
+        assert.match(userMd.text, /old assistant reply/);
+      }
+      assert.doesNotMatch(userMd.text, new RegExp(`${incomingText}|save-note`));
       const nowMd = JSON.parse((await readTool.execute("n1", { path: "now.md" }, new AbortController().signal)).content[0].text);
       assert.match(nowMd.text, /State before the cache expires/);
     }

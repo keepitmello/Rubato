@@ -922,14 +922,23 @@ export class ContextNotesController {
       : effectiveTriggerReason
         ? `${checkpointTriggerNotice(effectiveTriggerReason, this.checkpointSaveOnly)}\n`
         : "";
-    const body = (this.checkpointSaveOnly ? "지금은 체크포인트 저장 전용 턴이에요." : "지금은 체크포인트 전용 턴이에요.") +
-      ` 다른 작업을 진행하지 말고 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 자유롭게 남겨 주세요.\n` +
-      "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
-      "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
-      "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각이에요." +
-      checkpointGap(this.store.branch, this.store.receiver) +
-      (this.checkpointSaveOnly ? "\n지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요." : "\n저장한 뒤 new_context를 호출해 주세요.") +
-      " 다른 모델로 요약하지 마세요.";
+    const saveOnlyClosingGuidance = this.store.receiver.companion
+      ? " 저장이 끝나면 사용자에게 reply로 보내지 말고, 저장 완료 사실만 짧게 남기세요."
+      : " 저장이 끝나면 사용자에게는 파일명이나 내부 용어(now.md, revision_id, 체크포인트, 문맥 창 등)를 꺼내지 말고, 잠시 쉬는 동안 지금까지 진행한 내용을 미리 정리해 뒀으니 편하게 이어서 말해도 된다고 평소 말투로 한 줄만 자연스럽게 남겨 주세요.";
+    const body = this.checkpointSaveOnly
+      ? `다른 작업은 진행하지 말고 지금까지의 흐름을 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 정리해 주세요.\n` +
+        "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
+        "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
+        "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각을 적어 주세요." +
+        checkpointGap(this.store.branch, this.store.receiver) +
+        "\n지금은 문맥 창을 유지하므로 new_context는 호출하지 마세요. 다른 모델로 요약하지 마세요." +
+        saveOnlyClosingGuidance
+      : `지금은 체크포인트 전용 턴이에요. 다른 작업을 진행하지 말고 ${CHECKPOINT_NOTE}에 원문 항목 위치와 함께 자유롭게 남겨 주세요.\n` +
+        "전체 목표와 아직 유효한 사용자 정정·완료 기준(이미 이룬 목표는 완료로 구분), " +
+        "현재 진행과 결정·실패 이유 및 지금 하는 일이 전체 목표에 어떻게 이어지는지, " +
+        "다음 행동과 실행·보고 전에 다시 확인할 외부 상태 및 마지막 확인 시각이에요." +
+        checkpointGap(this.store.branch, this.store.receiver) +
+        "\n저장한 뒤 new_context를 호출해 주세요. 다른 모델로 요약하지 마세요.";
     this.pi.sendMessage({ customType: "rubato-context-checkpoint-request", display: true,
       details: {
         windowId: this.window.windowId,
@@ -990,8 +999,8 @@ export class ContextNotesController {
    * Zero-cost rollover using an already-fresh now.md. Never triggers a model call.
    */
   async rollOnReturn(ctx) {
-    // Called only during user before_agent_start. isIdle() is already false here,
-    // but Pi has not persisted the new user message or entered the model loop.
+    // Called during before_agent_start (user return or idle wake). isIdle() is already false here,
+    // but Pi has not persisted the triggering message or entered the model loop.
     this.refresh(ctx, true);
     if (this.fatal || this.transitioning || this.checkpointRequested || this.pending) {
       return { applied: false, reason: "busy" };
@@ -1026,13 +1035,13 @@ export class ContextNotesController {
 
 function checkpointTriggerNotice(reason, saveOnly = false) {
   if (reason === "pre-expiry") {
-    return "세션이 대기 상태이고 프롬프트 캐시가 곧 만료되어 자동 문맥 정리를 실행해요.";
+    return "잠시 대화가 멈춰 있고 프롬프트 캐시가 곧 만료되어 지금 작업 상태를 정리한 뒤 이어가려고 해요.";
   }
   if (reason === "threshold") {
-    return "문맥 사용량이 자동 정리 임계치에 도달해 자동 문맥 정리를 실행해요.";
+    return "문맥 사용량이 자동 정리 기준에 도달해 지금 작업 상태를 정리한 뒤 이어가려고 해요.";
   }
   if (reason === "pre-expiry-save" || saveOnly) {
-    return "세션이 대기 상태라 캐시가 식기 전에 현재 상태를 먼저 기록해 두려고 해요.";
+    return "대화가 잠시 쉬는 사이에 캐시가 식기 전 현재 작업 상태를 미리 정리해 두려고 해요.";
   }
   return String(reason);
 }

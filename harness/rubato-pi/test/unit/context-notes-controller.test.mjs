@@ -5,9 +5,9 @@ import { contextNotesConfig } from "../../src/context-notes/config.mjs";
 import { CHECKPOINT_NOTE, NOTE_ENTRY, SOURCE, decodeBootstrap, messageText } from "../../src/context-notes/protocol.mjs";
 import { fakeSession } from "../helpers/context-notes-fake.mjs";
 
-function setup(t) {
+function setup(t, { env } = {}) {
   const f=fakeSession(t); f.addMessage("user", "Fix the cache. Preserve the public API.");
-  const c=new ContextNotesController(f.pi,f.ctx,{ requireEngine:false,
+  const c=new ContextNotesController(f.pi,f.ctx,{ requireEngine:false, ...(env ? { env } : {}),
     config:contextNotesConfig({ RUBATO_CONTEXT_WINDOW_TOKENS:"12000" }) });
   t.after(()=>c.close());
   return {...f,c};
@@ -388,6 +388,8 @@ test("saveCheckpoint saves now.md without rolling, accepts closing text reply as
   assert.equal(f.sent.length,1);
   assert.equal(f.sent[0][0].details.saveOnly,true);
   assert.match(f.sent[0][0].content,/new_context는 호출하지 마세요/);
+  assert.match(f.sent[0][0].content,/파일명이나 내부 용어/);
+  assert.doesNotMatch(f.sent[0][0].content,/reply로 보내지 말고/);
   f.append({type:"custom_message",...f.sent[0][0]});
   save(f);
   await f.c.turnEnd({message:{stopReason:"toolUse"}},f.ctx);
@@ -410,6 +412,13 @@ test("saveCheckpoint saves now.md without rolling, accepts closing text reply as
   assert.equal(rolled.applied,true);
   assert.equal(f.c.window.number,1);
   assert.equal(f.sent.length,1);
+});
+test("companion saveCheckpoint asks for a silent internal save without reply", async(t)=>{
+  const f=setup(t,{env:{RUBATO_PI_ROLE:"companion"}});
+  const savedReq=await f.c.saveCheckpoint(f.ctx,{reason:"pre-expiry-save"});
+  assert.equal(savedReq.requested,true);
+  assert.match(f.sent[0][0].content,/사용자에게 reply로 보내지 말고/);
+  assert.doesNotMatch(f.sent[0][0].content,/편하게 이어서 말해도 된다고/);
 });
 test("a failed save-only request neither triggers hard rescue nor leaves a pending checkpoint",async(t)=>{
   const f=setup(t);
