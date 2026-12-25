@@ -1,4 +1,5 @@
-!include "${__FILEDIR__}/../installer/windows/livekit-firewall.nsh"
+!addincludedir "${__FILEDIR__}"
+!include "livekit-firewall.nsh"
 
 !macro customInstall
   !ifndef DO_NOT_CREATE_START_MENU_SHORTCUT
