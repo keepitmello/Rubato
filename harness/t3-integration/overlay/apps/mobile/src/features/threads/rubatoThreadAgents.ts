@@ -1,6 +1,7 @@
 // Rubato: polls GET /rubato/session-state?threadId=... for the open mobile thread and shares the
 // live snapshot between ThreadDetailScreen's floating Agents pill and ThreadAgentsSheet.
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useIsFocused } from "@react-navigation/native";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { useAppActive } from "../../lib/appState";
@@ -73,6 +74,7 @@ export function usePublishedThreadAgents(target: ThreadTarget | null): RubatoMob
 }
 
 export function useRubatoThreadSessionState(target: ThreadTarget | null): RubatoMobileSessionState | null {
+  const focused = useIsFocused();
   const appActive = useAppActive();
   const key = target ? keyOf(target) : null;
   const environmentId = target?.environmentId ?? null;
@@ -80,7 +82,7 @@ export function useRubatoThreadSessionState(target: ThreadTarget | null): Rubato
   const state = usePublishedThreadAgents(target);
 
   useEffect(() => {
-    if (!appActive || !key || !environmentId || !threadId) return;
+    if (!focused || !appActive || !key || !environmentId || !threadId) return;
     const current = polls.get(key);
     if (current) {
       current.owners += 1;
@@ -104,7 +106,7 @@ export function useRubatoThreadSessionState(target: ThreadTarget | null): Rubato
         poll.stop();
       }
     };
-  }, [appActive, environmentId, key, threadId]);
+  }, [focused, appActive, environmentId, key, threadId]);
 
   return state;
 }

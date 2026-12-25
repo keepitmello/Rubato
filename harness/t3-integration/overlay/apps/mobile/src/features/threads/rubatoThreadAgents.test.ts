@@ -7,11 +7,13 @@ import { usePublishedThreadAgents, useRubatoThreadSessionState } from "./rubatoT
 
 const mock = vi.hoisted(() => ({
   active: true,
+  focused: true,
   fetch: vi.fn(async (_host: unknown, url: string, _init: { signal: AbortSignal }) => ({
     ok: true,
     json: async () => ({ agents: [{ taskId: url.split("=").at(-1) }] }),
   })),
 }));
+vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mock.focused }));
 vi.mock("../../lib/appState", () => ({ useAppActive: () => mock.active }));
 vi.mock("../companions/copy", () => ({ phoneLocale: () => "ko" }));
 vi.mock("../companions/rubatoHttp", () => ({
@@ -38,6 +40,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.active = true;
+  mock.focused = true;
   mock.fetch.mockClear();
   host = document.createElement("div");
   root = createRoot(host);
@@ -67,6 +70,23 @@ it("polls once for a visible thread and its inspector, pausing and cancelling on
   mock.active = true;
   await act(async () => { root.render(view(true)); });
   expect(mock.fetch).toHaveBeenCalledTimes(18);
+});
+
+it("stops polling a covered thread while the app stays active and refreshes on return", async () => {
+  await act(async () => { root.render(h(Owner, { room: "a" })); });
+  expect(mock.fetch).toHaveBeenCalledTimes(1);
+  const signal = mock.fetch.mock.calls[0]![2].signal;
+
+  mock.focused = false;
+  await act(async () => { root.render(h(Owner, { room: "a" })); });
+  expect(signal.aborted).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(mock.fetch).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toBe("a");
+
+  mock.focused = true;
+  await act(async () => { root.render(h(Owner, { room: "a" })); });
+  expect(mock.fetch).toHaveBeenCalledTimes(2);
 });
 
 it("releases snapshots of closed threads and keeps identical thread IDs on different hosts independent", async () => {
