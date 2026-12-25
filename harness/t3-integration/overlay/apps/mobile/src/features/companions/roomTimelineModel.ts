@@ -8,6 +8,16 @@ export const RAIL_PITCH = 7.5;
 export const FLIP_HEIGHT = 24;
 export const DAY_HEIGHT = 12;
 
+export const EARLIER_SCROLL_MIN_PX = 360;
+export const EARLIER_SCROLL_VIEWPORT_RATIO = 0.5;
+export const EARLIER_SCROLL_MIN_OFFSET_PX = 24;
+
+export interface InvertedScrollMetrics {
+  readonly offsetY: number;
+  readonly contentHeight: number;
+  readonly viewportHeight: number;
+}
+
 /** Keep the original pitch on sparse days. Short viewports (keyboard) shrink only the pitch. */
 export function railLayout(count: number, available: number) {
   const fixed = 2 * FLIP_HEIGHT + DAY_HEIGHT;
@@ -23,6 +33,55 @@ export function oldestRoomDay(days: readonly CompanionTimelineDay[], pages: numb
   const start = Math.max(0, days.length - ROOM_RECENT_DAYS * pages);
   const requestedIndex = requested ? days.findIndex(day => day.dayKey === requested) : -1;
   return days[requestedIndex < 0 ? start : Math.min(start, requestedIndex)];
+}
+
+/**
+ * Inverted FlatList: offsetY 0 is the newest message at the visual bottom, and
+ * increasing offsetY scrolls up toward older messages (ListFooterComponent).
+ */
+export function nearEarlierEdge({ offsetY, contentHeight, viewportHeight }: InvertedScrollMetrics): boolean {
+  if (!Number.isFinite(offsetY) || !Number.isFinite(contentHeight) || !Number.isFinite(viewportHeight)) return false;
+  if (viewportHeight <= 0 || contentHeight <= 0) return false;
+  const maxOffset = Math.max(0, contentHeight - viewportHeight);
+  const minOffset = maxOffset > 0 ? Math.min(EARLIER_SCROLL_MIN_OFFSET_PX, maxOffset * 0.5) : EARLIER_SCROLL_MIN_OFFSET_PX;
+  if (offsetY <= minOffset) return false;
+  const remaining = contentHeight - (offsetY + viewportHeight);
+  const threshold = Math.max(EARLIER_SCROLL_MIN_PX, viewportHeight * EARLIER_SCROLL_VIEWPORT_RATIO);
+  return remaining <= threshold;
+}
+
+export type EarlierLoadAction =
+  | { readonly kind: "none" }
+  | { readonly kind: "retry-timeline" }
+  | { readonly kind: "set-pages"; readonly pages: number }
+  | { readonly kind: "increment-pages" }
+  | { readonly kind: "load-server" };
+
+export function planEarlierLoad(input: {
+  readonly trigger: "scroll" | "press";
+  readonly busy: boolean;
+  readonly hasError: boolean;
+  readonly hasDestination: boolean;
+  readonly ready: boolean;
+  readonly hasMoreHistory: boolean;
+  readonly morePages: number | null;
+  readonly needPage: boolean;
+  readonly hasTimelineIndex: boolean;
+  readonly hasHiddenFallbackPage: boolean;
+}): EarlierLoadAction {
+  if (input.busy) return { kind: "none" };
+  if (input.trigger === "scroll") {
+    if (input.hasError || input.hasDestination) return { kind: "none" };
+    if (input.needPage && !input.ready) return { kind: "none" };
+  }
+  if (input.trigger === "press" && input.hasError && input.needPage) return { kind: "retry-timeline" };
+  if (input.morePages !== null && !input.hasError) return { kind: "set-pages", pages: input.morePages };
+  if (!input.hasTimelineIndex && input.hasHiddenFallbackPage) return { kind: "increment-pages" };
+  if (input.hasMoreHistory || (input.trigger === "press" && input.hasError)) {
+    if (input.trigger === "scroll" && !input.ready) return { kind: "none" };
+    return { kind: "load-server" };
+  }
+  return { kind: "none" };
 }
 
 export function messageIdOf(item: RoomItem) {

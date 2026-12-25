@@ -87,7 +87,7 @@ import { CompanionAvatar } from "./CompanionAvatar";
 import { forgetCompanionArt, useCompanion, type CompanionEntry } from "./companionsStore";
 import { RoomFind, RoomRail, useRoomFindColors } from "./RoomTimeline";
 import { FIND_HEIGHT, matchingBubbles, matchPieces, messageIdOf } from "./roomTimelineModel";
-import { useRoomJump, useRoomTimeline } from "./useRoomTimeline";
+import { useRoomHistoryScroll, useRoomJump, useRoomTimeline, type LoadThroughOutcome } from "./useRoomTimeline";
 import { companionWelcome } from "@t3tools/shared/rubatoCompanionTimelineUi";
 import { copy, copyFor, dateFormat, phoneLocale } from "./copy";
 import { EdgeFade } from "./EdgeFade";
@@ -901,12 +901,16 @@ function RoomBody(props: {
         ),
     [composer.selectedThreadFeed, composer.selectedThreadQueuedMessages],
   );
-  const loadThrough = useCallback(async (throughEntryId: string) => {
+  const loadThrough = useCallback(async (throughEntryId: string): Promise<LoadThroughOutcome> => {
     const result = await loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId, throughEntryId } });
-    return result._tag === "Success" && result.value._tag !== "error";
+    return result._tag === "Success" ? result.value._tag : "error";
+  }, [loadEarlier, props.environmentId, props.threadId]);
+  const loadServerPage = useCallback(async (): Promise<LoadThroughOutcome> => {
+    const result = await loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId } });
+    return result._tag === "Success" ? result.value._tag : "error";
   }, [loadEarlier, props.environmentId, props.threadId]);
   const timeline = useRoomTimeline({ environmentId: props.environmentId, threadId: props.threadId, visible, pages: historyPages,
-    messages, hasEarlier: history.hasMoreHistory, loading: history.loading, loadThrough });
+    messages, hasEarlier: history.hasMoreHistory, loading: history.loading, ready: detailStatus === "live", loadThrough });
   // Older servers without a day index retain the original page-based room.
   const after = useMemo(() => timeline.firstAt === undefined ? roomLaunchAfter(messages, historyPages, history.hasMoreHistory)
     : timeline.morePages === null && !history.hasMoreHistory ? undefined : timeline.firstAt - 1,
@@ -1021,23 +1025,39 @@ function RoomBody(props: {
     visible && detailStatus === "live" && atBottom && !selected && !selectedSpan && !previewOpen &&
     !(progressOpen && tasks.length) && typed.next === null, items);
   const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const reversed = useMemo(() => [...items].reverse(), [items]);
+  const historyScroll = useRoomHistoryScroll({
+    history,
+    ready: detailStatus === "live",
+    timeline,
+    messages,
+    historyPages,
+    setHistoryPages,
+    loadServerPage,
+  });
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     // The list is inverted: its end, the newest message, is offset 0.
-    setAtBottom(event.nativeEvent.contentOffset.y <= 2);
-    const away = event.nativeEvent.contentOffset.y > 320;
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    setAtBottom(contentOffset.y <= 2);
+    const away = contentOffset.y > 320;
     setAwayFromEnd((current) => (current === away ? current : away));
-  }, []);
+    historyScroll.onScroll({
+      offsetY: contentOffset.y,
+      contentHeight: contentSize.height,
+      viewportHeight: layoutMeasurement.height,
+    });
+  }, [historyScroll.onScroll]);
   const toEnd = useCallback(() => {
+    historyScroll.resetScroll();
     timeline.latest();
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [timeline.latest]);
+  }, [historyScroll.resetScroll, timeline.latest]);
   const send = useCallback(() => {
     hapticSend();
     toEnd();
     setPlaceholder(copy.placeholder);
     void composer.onSendMessage();
   }, [composer, toEnd]);
-  const reversed = useMemo(() => [...items].reverse(), [items]);
   // Dragging the room left brings each message's time in from the right, as in Messages; it springs
   // back on release. It lets go at the first move to the right and never starts at the left edge, so
   // the back swipe keeps its own (user b29122dd: with failOffsetX 12 the back swipe stopped working).
@@ -1112,8 +1132,11 @@ function RoomBody(props: {
             itemLayoutAnimation={ROW_LAYOUT}
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onScroll={onScroll}
+            onEndReached={historyScroll.onEndReached}
+            onEndReachedThreshold={0.5}
+            onContentSizeChange={historyScroll.onContentSizeChange}
             onTouchStart={() => dismissIndex.current?.()}
-            onScrollBeginDrag={() => { dismissIndex.current?.(); timeline.startScroll(); }}
+            onScrollBeginDrag={() => { dismissIndex.current?.(); timeline.startScroll(); historyScroll.onScrollBeginDrag(); }}
             onViewableItemsChanged={timeline.onViewableItemsChanged}
             onScrollToIndexFailed={retryJump}
             scrollEventThrottle={32}
@@ -1134,22 +1157,9 @@ function RoomBody(props: {
               <View style={{ paddingBottom: headerHeight + 10 }}>
                 {after === undefined && !history.hasMoreHistory && !history.error ? null : (
                   <Pressable accessibilityRole="button" className="min-h-11 items-center justify-center"
-                    disabled={history.loading}
-                    onPress={() => {
-                      if (timeline.morePages !== null && !history.error) {
-                        setHistoryPages(timeline.morePages);
-                      } else if (timeline.firstAt === undefined && roomLaunchAfter(messages, historyPages, false) !== undefined) {
-                        setHistoryPages((pages) => pages + 1);
-                      } else {
-                        void loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId } })
-                          .then((result) => {
-                            if (result._tag === "Success" && result.value._tag !== "error") {
-                              setHistoryPages((pages) => pages + 1);
-                            }
-                          });
-                      }
-                    }}>
-                    <Text className="text-sm text-primary">{history.loading ? gt`Loading…` :
+                    disabled={historyScroll.loading}
+                    onPress={historyScroll.onPressEarlier}>
+                    <Text className="text-sm text-primary">{historyScroll.loading ? gt`Loading…` :
                       history.error ? gt`Try again` : gt`Load earlier messages`}</Text>
                   </Pressable>
                 )}
