@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 
 import { DELIVERY_MODES, TEXT_CHARS } from "./message.mjs";
+import { isSupportedAgyModel } from "./product-model-catalog.mjs";
 
 // The conversation tools. Each one is a thin call into the engine's `sessionLink`; the engine
 // owns every rule about targets, rate limits and sizes and refuses by throwing an error with a
@@ -233,6 +234,28 @@ function toolCwd(ctx) {
   return ctx?.cwd ?? ctx?.sessionManager?.getCwd?.();
 }
 
+const COMPANION_INTERNAL_ROUTE = /^rubato-companion-acp(?:[-/]|$)/i;
+
+function isCompanionInternalModel(model) {
+  const provider = typeof model?.provider === "string" ? model.provider : "";
+  const api = typeof model?.api === "string" ? model.api : "";
+  return COMPANION_INTERNAL_ROUTE.test(provider) || api === "rubato-companion-acp";
+}
+
+function isSupportedAgyRoute(wanted) {
+  if (wanted.startsWith("agy/")) {
+    const parts = wanted.split("/");
+    if (parts.length === 2) return isSupportedAgyModel(parts[1]);
+    if (parts.length === 3) return /^[\w.:-]+$/.test(parts[1]) && isSupportedAgyModel(parts[2]);
+    return false;
+  }
+  if (/^rubato-agy-(?:cli|profile)\//.test(wanted)) {
+    const parts = wanted.split("/");
+    return parts.length === 3 && /^[\w.:-]+$/.test(parts[1]) && isSupportedAgyModel(parts[2]);
+  }
+  return false;
+}
+
 /**
  * The model to start a conversation on, from "provider/model-id" or a bare model id, matched
  * without case against the models this engine can call right now (signed-in providers). A bare
@@ -240,25 +263,32 @@ function toolCwd(ctx) {
  */
 export function resolveModel(requested, ctx) {
   const wanted = requested.trim();
+  if (COMPANION_INTERNAL_ROUTE.test(wanted)) {
+    throw new Error(`invalid: model "${requested}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon, agy/main/gemini-4-neon, or agy/gemini-helium instead.`);
+  }
   // Short Antigravity aliases (`agy/gemini-4-neon`, `agy/main/gemini-4-neon`, `agy/sub/gemini-4-neon`)
   // and explicit routes (`rubato-agy-cli/<instanceId>/<slug>`, `rubato-agy-profile/<instanceId>/<slug>`)
   // are mounted by the host runtime from the session header rather than listed in pi's modelRegistry.
-  const agyRouteSlug = "(?:gemini-(?:(?:[4-9]|[1-9]\\d+)(?:[.-][\\w.-]+)?|helium(?:[.-][\\w.-]+)?)|claude-(?:opus|sonnet)-5-5(?:-(?:low|medium|high))?)";
-  if (new RegExp(`^agy\\/(?:[\\w.:-]+\\/)?${agyRouteSlug}$`).test(wanted)) return wanted;
-  if (new RegExp(`^rubato-agy-(?:cli|profile)\\/[\\w.:-]+\\/${agyRouteSlug}$`).test(wanted)) return wanted;
+  if (isSupportedAgyRoute(wanted)) return wanted;
   const available = ctx?.modelRegistry?.getAvailable?.();
   if (!Array.isArray(available)) {
     if (/^[^/\s]+\/\S+$/.test(wanted)) return wanted;
     throw new Error(`invalid: pass model as "provider/model-id" (got "${requested}")`);
   }
-  const ids = available.filter((model) => model?.provider && model?.id).map((model) => ({ id: model.id, full: `${model.provider}/${model.id}` }));
+  const ids = available
+    .filter((model) => model?.provider && model?.id && !isCompanionInternalModel(model))
+    .map((model) => ({ id: model.id, full: `${model.provider}/${model.id}` }));
   const lower = wanted.toLowerCase();
   const exact = ids.find((model) => model.full.toLowerCase() === lower);
   if (exact) return exact.full;
   const bare = [...new Set(ids.filter((model) => model.id.toLowerCase() === lower).map((model) => model.full))];
   if (bare.length === 1) return bare[0];
   if (bare.length > 1) throw new Error(`invalid: model "${requested}" is offered by several providers; pass one of: ${bare.join(", ")}`);
-  throw new Error(`invalid: model "${requested}" is not available (unknown, or its provider is not signed in). Available: ${ids.map((model) => model.full).join(", ") || "none"}`);
+  throw new Error(
+    `invalid: model "${requested}" is not available (unknown, or its provider is not signed in). ` +
+    `Available: ${ids.map((model) => model.full).join(", ") || "none"}. ` +
+    `Antigravity routes (e.g. agy/gemini-4-neon, agy/main/gemini-4-neon, agy/gemini-helium) are resolved separately when Antigravity is configured.`
+  );
 }
 
 /** An engine refusal as the model sees it: `<code>: <engine message>`. */

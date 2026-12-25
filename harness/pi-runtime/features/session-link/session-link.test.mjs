@@ -305,7 +305,12 @@ test("session_create picks the model by full or bare id and passes the effort; a
       ...(args.model || args.thinking ? { model: args.model ?? "anthropic/claude-opus-5-5", thinking: args.thinking ?? null } : {}) }),
   });
   const pi = install(link);
-  const models = [{ provider: "anthropic", id: "claude-opus-5-5" }, { provider: "anthropic", id: "shared" }, { provider: "cursor", id: "shared" }];
+  const models = [
+    { provider: "anthropic", id: "claude-opus-5-5" },
+    { provider: "anthropic", id: "shared" },
+    { provider: "cursor", id: "shared" },
+    { provider: "rubato-companion-acp-roo", id: "gemini-4-neon-medium", api: "rubato-companion-acp" },
+  ];
   const withModels = { ...ctx, modelRegistry: { getAvailable: () => models } };
 
   let result = await execute(pi, "session_create", { text: "go", model: "Claude-Opus-5-5", effort: "high" }, withModels);
@@ -318,7 +323,27 @@ test("session_create picks the model by full or bare id and passes the effort; a
 
   const before = calls.length;
   await assert.rejects(execute(pi, "session_create", { text: "x", model: "shared" }, withModels), /several providers; pass one of: anthropic\/shared, cursor\/shared/);
-  await assert.rejects(execute(pi, "session_create", { text: "x", model: "gpt-9" }, withModels), /not available .*Available: anthropic\/claude-opus-5-5, anthropic\/shared, cursor\/shared/);
+  await assert.rejects(
+    execute(pi, "session_create", { text: "x", model: "gpt-9" }, withModels),
+    (error) => {
+      assert.match(error.message, /not available .*Available: anthropic\/claude-opus-5-5, anthropic\/shared, cursor\/shared\./);
+      assert.doesNotMatch(error.message, /rubato-companion-acp-roo/);
+      assert.match(error.message, /Antigravity routes .*agy\/gemini-4-neon.*agy\/gemini-helium/);
+      return true;
+    },
+  );
+  await assert.rejects(
+    execute(pi, "session_create", { text: "x", model: "rubato-companion-acp-roo/gemini-4-neon-medium" }, withModels),
+    /companion-only internal route.*agy\/gemini-4-neon/,
+  );
+  await assert.rejects(
+    execute(pi, "session_create", { text: "x", model: "gemini-4-neon-medium" }, withModels),
+    (error) => {
+      assert.match(error.message, /not available/);
+      assert.doesNotMatch(error.message, /rubato-companion-acp-roo/);
+      return true;
+    },
+  );
   assert.equal(calls.length, before);
   assert.deepEqual(pi.tools.get("session_create").parameters.properties.effort.enum, [...EFFORT_LEVELS]);
 
@@ -333,6 +358,10 @@ test("session_create picks the model by full or bare id and passes the effort; a
   assert.equal(calls.at(-1).args.model, "agy/gemini-4-neon");
   result = await execute(pi, "session_create", { text: "neon main", model: "agy/main/gemini-4-neon", effort: "medium" }, withModels);
   assert.equal(calls.at(-1).args.model, "agy/main/gemini-4-neon");
+  result = await execute(pi, "session_create", { text: "helium short", model: "agy/gemini-helium", effort: "high" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/gemini-helium");
+  result = await execute(pi, "session_create", { text: "helium main", model: "agy/main/gemini-helium", effort: "high" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/main/gemini-helium");
   result = await execute(pi, "session_create", { text: "agy opus", model: "agy/main/claude-opus-5-5", effort: "high" }, withModels);
   assert.equal(calls.at(-1).args.model, "agy/main/claude-opus-5-5");
   result = await execute(pi, "session_create", { text: "agy sonnet", model: "agy/claude-sonnet-5-5", effort: "medium" }, withModels);

@@ -419,8 +419,18 @@ test('create selects the model and effort before the first message, and reports 
 
   await assert.rejects(env.api.create({ from: a.id, cwd: env.root, text: 'x', model: 'deep' }), { code: 'invalid', message: /provider\/model-id/ });
   await assert.rejects(env.api.create({ from: a.id, cwd: env.root, text: 'y', thinking: 'huge' }), { code: 'invalid', message: /thinking must be one of/ });
+  const filesBeforeCompanionRoute = (await readdir(env.sessionsDir)).length;
+  await assert.rejects(
+    env.api.create({ from: a.id, cwd: env.root, text: 'companion route', model: 'rubato-companion-acp-roo/gemini-4-neon-medium' }),
+    { code: 'invalid', message: /companion-only internal route/ },
+  );
+  assert.equal((await readdir(env.sessionsDir)).length, filesBeforeCompanionRoute, 'refusing a companion-only internal route creates no empty conversation');
   await assert.rejects(env.api.create({ from: a.id, cwd: env.root, text: 'z', model: 'fixture/missing' }),
     { code: 'invalid', message: /but its first message was not delivered: could not select fixture\/missing: Model not found/ });
+  // Failed delivery releases the duplicate guard so retrying immediately with a valid model succeeds.
+  const retried = await env.api.create({ from: a.id, cwd: env.root, text: 'z', model: 'fixture/deep' });
+  assert.equal(retried.model, 'fixture/deep');
+  assert.deepEqual((await env.deliveries(retried.sessionId)).map((item) => item.data.text), ['z']);
 });
 
 test('safety: oversized text, self-send, unknown target, duplicate and rate limits are refused before delivery', async (t) => {

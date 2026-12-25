@@ -801,7 +801,9 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
    * there (pair and inbound caps), without counting twice against its sender.
    */
   function received(from, to, text) {
-    recent.push({ from, to, text, at: now(), alias: true });
+    const record = { from, to, text, at: now(), alias: true };
+    recent.push(record);
+    return () => { const index = recent.indexOf(record); if (index >= 0) recent.splice(index, 1); };
   }
   async function withClient(work) {
     const { socketPath, serverId, onError } = need();
@@ -1505,6 +1507,9 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           }
         } catch { /* fall back to default model if allocation cannot be read */ }
       }
+      if (model !== undefined && /^rubato-companion-acp(?:[-/]|$)/i.test(model)) {
+        throw fail('invalid', `model "${model}" is a companion-only internal route and cannot be used for a new conversation; pass an Antigravity alias such as agy/gemini-4-neon or agy/main/gemini-4-neon instead`);
+      }
       let agy;
       if (model !== undefined) {
         try { agy = scheduledAgy(model, thinking); }
@@ -1521,7 +1526,7 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
         release();
         throw fail('invalid', `Could not create a conversation in ${cwd}: ${error?.message ?? error}`);
       }
-      received(from, created.sessionId, text);
+      const releaseReceived = received(from, created.sessionId, text);
       let selected;
       const select = model === undefined && thinking === undefined ? undefined : async (worker) => {
         try {
@@ -1555,7 +1560,11 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
       // so the lead marks those parts of its plan (message.mjs).
       if (origin.companion === true) first.askFirst = askFirstText(readSettings(companionEnv(origin.companionId, need().env)));
       try { await deliver(created.sessionId, first, start); }
-      catch (error) { throw fail(error.code ?? 'delivery_failed', `Created conversation ${created.sessionId}, but its first message was not delivered: ${error.message}`); }
+      catch (error) {
+        release();
+        releaseReceived();
+        throw fail(error.code ?? 'delivery_failed', `Created conversation ${created.sessionId}, but its first message was not delivered: ${error.message}`);
+      }
       if (fromCompanion(from)) need().followerFor(from).follow(created.sessionId, from);
       const background = followExternal(created.sessionId, { messageId: first.messageId });
       const described = await describe(created.sessionId);
