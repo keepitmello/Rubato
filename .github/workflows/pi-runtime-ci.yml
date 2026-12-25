@@ -142,13 +142,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: stock-pi-pty-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json') }}
+          key: stock-pi-pty-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'packages/rubato-config-core/package.json') }}
           restore-keys: |
             stock-pi-pty-npm-${{ runner.os }}-
       - name: Install runtime and server dependencies
         run: |
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
+          npm --prefix packages/rubato-config-core install --workspaces=false --ignore-scripts --no-save --no-package-lock --no-audit --no-fund --prefer-offline
       - name: Run native senpi-pty tests on macOS
         working-directory: harness/pi-runtime
         run: |
