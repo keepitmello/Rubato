@@ -1,6 +1,6 @@
 # Common prompting core
 
-These patterns apply across current Claude models unless a model delta overrides them.
+These patterns apply across capable models unless a model- or host-specific delta overrides them.
 
 ## Solve the behavior problem before polishing prose
 

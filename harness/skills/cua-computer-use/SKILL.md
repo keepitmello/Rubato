@@ -14,7 +14,7 @@ Cua Driver's own installed `cua-driver` skill (`~/.cua-driver/skills/cua-driver/
 
 ## Preferred path in Rubato
 
-In Rubato, find `computer_use` with `tool_search` and hand the desktop GUI task to it instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back a compact fact card (target app/window, actions performed, verified final state, and paths to any saved logs or screenshots), keeping raw window trees and long dumps out of the main context.
+In Rubato, hand the desktop GUI task directly to `computer_use` instead of driving `cua-driver` step-by-step from the main conversation (and never use blind UI-input shell hacks such as `osascript` `System Events`, `cliclick`, or PowerShell `SendKeys`, which Rubato's tool policy structurally blocks). Rubato runs an isolated Cua Driver worker with its own session label and brings back a compact fact card (target app/window, actions performed, verified final state, and paths to any saved logs or screenshots), keeping raw window trees and long dumps out of the main context.
 
 - Omit `tier`. All desktop tasks use the Browser & Computer Use pool in Settings › Models. For allocation and model overrides, see `model-guide`.
 - Desktop tasks share one lease across apps and conversations. Other tasks wait until the active worker finishes.

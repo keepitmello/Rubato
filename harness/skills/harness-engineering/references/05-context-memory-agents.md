@@ -34,7 +34,7 @@ Caution accumulates. Notes and memories collect cautions over time, some written
 
 ## Claude Code instructions
 
-`CLAUDE.md`, rules and auto memory provide context; they are not enforcement. Keep project instructions concise, specific and current; keep the always-loaded file under roughly 200 lines and move detailed workflows into skills or referenced files. Use hooks, tests, permissions and sandboxing for limits that must hold even when the model is wrong. When the model keeps missing a rule, see "Start with the actual behavior and delivered instructions" in `SKILL.md`. Confirm what actually loaded with `/context` or configuration diagnostics; `/doctor prompt-audit` runs Anthropic's prompt audit over Claude Code instruction files.
+`CLAUDE.md`, rules and auto memory provide context; they are not enforcement. Keep project instructions concise, specific and current; keep the always-loaded file under roughly 200 lines and move detailed workflows into skills or referenced files. Use hooks, tests, permissions and sandboxing for limits that must hold even when the model is wrong. When the model keeps missing a rule, see "Start from actual behavior, delivered inputs, and provenance" in `SKILL.md`. Confirm what actually loaded with `/context` or configuration diagnostics; `/doctor prompt-audit` runs Anthropic's prompt audit over Claude Code instruction files.
 
 ## Skills
 

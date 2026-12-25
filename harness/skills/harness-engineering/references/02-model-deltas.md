@@ -1,6 +1,6 @@
 # Current model deltas
 
-Apply the common core first, then only the delta for the actual target model. Facts below were checked on 2026-12-09 against the official `claude-api` skill (`shared/model-migration.md`, `shared/models.md`) and the per-model prompting guides. Exact IDs, prices, betas and platform availability move fastest: re-check the live page before quoting one to a user or emitting API code.
+Apply the common core first, then only the delta for the actual target model. The per-model deltas below cover the **Claude 5 family** (checked 2026-12-09 against the official `claude-api` skill `shared/model-migration.md`, `shared/models.md`, and per-model prompting guides). For Gemini, GPT/Codex, or other models, keep the common core and verify current provider docs and host tool-surface mechanics (such as MCP deferred-tool search, thinking controls, and caching) instead of transferring Claude-specific deltas. Exact IDs, prices, betas and platform availability move fastest: re-check the live page before quoting one to a user or emitting API code.
 
 A model's section is layered: Opus 5.5 builds on Opus 5, Sonnet 5.5 on Sonnet 5, Fable 5.2 on Fable 5.1. Read the target's section and the base it names.
 

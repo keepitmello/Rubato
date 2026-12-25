@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { Type } from "typebox";
 import { defineTool } from "../host-sdk.mjs";
+import { computerUseSupportedOnPlatform } from "./computer-use-config.mjs";
 import { BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, RESEARCH_COMPLETION, WORKER_STOP, researchJobs } from "./jobs.mjs";
 import { UNCONFIRMED_SHUTDOWN } from "./worker-control.mjs";
 import { registerDeviceTools } from "./device.mjs";
@@ -136,7 +137,7 @@ function completion(job, result) {
 		+ (result.artifact ? `\nArtifact: ${result.artifact}` : "");
 }
 
-export function registerResearchTools(pi, jobs = researchJobs()) {
+export function registerResearchTools(pi, jobs = researchJobs(), { platform = process.platform } = {}) {
 	pi.on("session_start", (_event, ctx) => {
 		const previouslyAnnounced = new Set(
 			ctx.sessionManager.getEntries()
@@ -210,7 +211,8 @@ export function registerResearchTools(pi, jobs = researchJobs()) {
 		{ exposure: "direct" }));
 	pi.registerTool(tool(COMPUTER_USE, "Computer Use",
 		"Operate the macOS or Windows desktop GUI asynchronously in an isolated Cua Driver worker via screen observation, accessibility controls, keyboard, and mouse. Specify the goal, target window or screen context, allowed mutations, and what final state to verify and return. Uses the Browser & Computer Use model pool unless an explicit model is passed; pass continue_id from a completed run to resume the worker and recheck the desktop.",
-		computerUseParameters));
+		computerUseParameters,
+		{ exposure: computerUseSupportedOnPlatform(platform) ? "direct" : "search" }));
 	pi.registerTool(tool(DEEP_RESEARCH, "Deep Research",
 		"Ask ChatGPT Pro for deep research, independent judgment, synthesis, or diagnosis. Provide the question and optionally the exact files to send. Rubato packages and submits them and returns the result asynchronously. After a possible submission it recovers the same run, rather than resending. Different questions each open their own conversation and can run at the same time; two or three at once is reliable.",
 		deepParameters));
