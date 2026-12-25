@@ -73,7 +73,9 @@ test("the Windows shared engine gets headroom, without passing a heap override t
   assert.deepEqual(actual.args, ["--supervised"]);
   // Derive the reference from the running Node, including any job/container constraint
   // and the version-specific young generation. The fixture need not have 32 GiB.
-  const memoryMiB = Math.floor((process.constrainedMemory() || totalmem()) / 2**20);
+  const constrained = process.constrainedMemory();
+  const effectiveMemory = constrained > 0 && constrained < totalmem() ? constrained : totalmem();
+  const memoryMiB = Math.floor(effectiveMemory / 2**20);
   const expected = execFileSync(process.execPath, [
     `--max-old-space-size=${Math.floor(memoryMiB / 2)}`, "-p", "require('node:v8').getHeapStatistics().heap_size_limit / 2**20",
   ], { env: { ...env, NODE_OPTIONS: actual.options }, encoding: "utf8" });

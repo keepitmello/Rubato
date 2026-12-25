@@ -175,7 +175,7 @@ test('without Segno or a coding UI, the resident runs the real due CLI and consu
   const spawned = Promise.withResolvers();
   const service = start({
     env, agentDir: path.join(home, 'agent'), signal: new AbortController().signal,
-    host: { dreamHomes: () => [] }, onError: error => failures.push(error.message),
+    host: { dreamHomes: () => [] }, onError: error => { failures.push(error.message); spawned.reject(error); },
     spawn(command, args, options) {
       const child = spawn(command, args, { ...options, cwd: home, stdio: ['ignore', 'ignore', 'pipe'] });
       let error = '';

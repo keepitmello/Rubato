@@ -38,17 +38,23 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Cache npm packages
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.0'
+      - name: Cache npm and bun packages
         uses: actions/cache@v4
         with:
-          path: ~/.npm
-          key: dual-runtime-npm-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'harness/companion/call-agent/package.json', 'packages/rubato-config-core/package.json') }}
+          path: |
+            ~/.npm
+            ~/.bun/install/cache
+          key: dual-runtime-deps-${{ runner.os }}-${{ hashFiles('harness/pi-runtime/package-lock.json', 'harness/pi-server/package-lock.json', 'harness/companion/call-agent/package.json', 'packages/rubato-config-core/package.json', 'bun.lock') }}
           restore-keys: |
-            dual-runtime-npm-${{ runner.os }}-
+            dual-runtime-deps-${{ runner.os }}-
       - name: Install isolated Pi server dependencies
         # pi-server loads Rubato's engine features from harness/pi-runtime (session titles,
         # providers), so their dependencies have to be there too.
         run: |
+          bun install --frozen-lockfile --ignore-scripts
           npm --prefix harness/pi-server ci --ignore-scripts --workspaces=false --no-audit --no-fund --prefer-offline
           npm --prefix harness/pi-runtime ci --workspaces=false --ignore-scripts --no-audit --no-fund --prefer-offline
           # The companion's call-stack test loads the LiveKit adapter.

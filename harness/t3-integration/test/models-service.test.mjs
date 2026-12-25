@@ -26,7 +26,8 @@ test("neither the model service nor Settings offers a separate Guide model", asy
   assert.equal(res.status, 404);
   const page = readFileSync(join(SETTINGS_DIR, "RubatoModelsPage.tsx"), "utf8");
   assert.doesNotMatch(page, /rubatoGuide|Rubato Guide|guideStatus|rubato-worker-models/);
-  assert.match(page, /<RubatoTitleModelsSection[\s\S]*?<DreamLink[\s\S]*?rubato-other-models/);
+  assert.match(page, /<RubatoTitleModelsSection[\s\S]*?<DefaultDreamSettings[\s\S]*?rubato-other-models/);
+  assert.match(page, /<DreamLink\b/);
   assert.doesNotMatch(page, /DreamModelsEditor/);
 });
 
@@ -52,7 +53,7 @@ test("models service reads, saves and resets the agent allocation", async (t) =>
   }));
   assert.equal(res.status, 200);
   const saved = await res.json();
-  assert.deepEqual(saved.stored.seats.verifier.models, [{ model: "agy/main/gemini-4-neon", effort: "medium" }]);
+  assert.deepEqual(saved.stored.seats.verifier.models, [{ model: "agy/gemini-4-neon", effort: "medium" }]);
   assert.equal(saved.stored.seats.owner, null);
   assert.deepEqual(JSON.parse(readFileSync(allocationPath, "utf8")).rules, [{ kind: "approval", models: ["anthropic/claude-fable-5-2"] }]);
 
@@ -85,7 +86,7 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
   assert.equal(legacy.defaultsUpdate.available, true);
   assert.deepEqual(legacy.stored.seats.leadMain.models.map((e) => e.model), [
     "anthropic/claude-opus-5-5",
-    "agy/main/gemini-4-neon",
+    "agy/gemini-4-neon",
     "openai-codex/gpt-6.3-astra",
   ]);
 
@@ -100,7 +101,7 @@ test("models service migrates legacy spreadQuota/reserve, handles versioned defa
   assert.deepEqual(adopted.stored.rules, [{ kind: "note", text: "Keep my note." }]);
   assert.deepEqual(adopted.allocation.seats.leadMain.models, [
     { model: "anthropic/claude-opus-5-6", effort: "high" },
-    { model: "agy/main/gemini-4-neon", effort: "high" },
+    { model: "agy/gemini-4-neon", effort: "high" },
     { model: "openai-codex/gpt-6.3-astra", effort: "high" },
   ]);
   assert.deepEqual(adopted.allocation.seats.workerMain, adopted.defaults.seats.workerMain);

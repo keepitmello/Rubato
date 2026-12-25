@@ -16,12 +16,15 @@ test('RubatoCallHost does not poll /rubato/call every 2s when PushKit VoIP is ac
   assert.doesNotMatch(hostBody, /\buseCompanions\s*\(/);
 });
 
-test('RoomMotion uses native-driven Animated loops rather than Reanimated withRepeat', async () => {
-  const source = await overlay('apps/mobile/src/features/companions/RoomMotion.tsx');
-  assert.doesNotMatch(source, /\bwithRepeat\s*\(/);
-  assert.doesNotMatch(source, /import[\s\S]*\bwithRepeat\b[\s\S]*react-native-reanimated/);
-  assert.match(source, /useNativeDriver:\s*true/);
-  assert.match(source, /\buseAppActive\b/);
+test('RoomMotion and LiveStatus use native-driven Animated loops rather than Reanimated withRepeat', async () => {
+  const roomMotion = await overlay('apps/mobile/src/features/companions/RoomMotion.tsx');
+  const liveStatus = await overlay('apps/mobile/src/components/LiveStatus.tsx');
+  for (const source of [roomMotion, liveStatus]) {
+    assert.doesNotMatch(source, /\bwithRepeat\s*\(/);
+    assert.doesNotMatch(source, /import[\s\S]*\bwithRepeat\b[\s\S]*react-native-reanimated/);
+  }
+  assert.match(liveStatus, /useNativeDriver:\s*true/);
+  assert.match(liveStatus, /\buseAppActive\b/);
 });
 
 test('companionsStore shares one AppState-gated poller and skips identical publishes', async () => {

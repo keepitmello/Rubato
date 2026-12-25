@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   VOICE_FRONT_ALLOWED_TOOLS,
@@ -41,6 +42,7 @@ function makeTempEnv(t) {
     RUBATO_COMPANION_TITLE: 'Segno',
     RUBATO_COMPANION_HOME: home,
     RUBATO_DEFAULT_COMPANION_HOME: home,
+    RUBATO_PROMPTS_DIR: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../prompts'),
     RUBATO_COMPANIONS_FILE: path.join(root, 'companions.json'),
   };
   return { root, home, agentDir, env };

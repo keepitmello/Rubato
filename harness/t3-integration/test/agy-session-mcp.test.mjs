@@ -735,7 +735,10 @@ test('tools/list answers from the last good list when the live registry is slow'
     const slowLive = new Promise(resolve => { release = resolve; });
     assert.deepEqual(await listToolsWithCache(() => slowLive, { ...opts, waitMs: 20 }), [{ name: 'a' }]);
     release([{ name: 'b' }]);
-    await new Promise(resolve => setTimeout(resolve, 50));
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && JSON.parse(readFileSync(cachePath, 'utf8')).tools?.[0]?.name !== 'b') {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
     assert.deepEqual(JSON.parse(readFileSync(cachePath, 'utf8')).tools, [{ name: 'b' }]);
     // A list saved by other server code is never served.
     assert.deepEqual(await listToolsWithCache(slowList([{ name: 'c' }]), { cachePath, stamp: 'v2', waitMs: 10 }), [{ name: 'c' }]);
