@@ -60,8 +60,54 @@ describe("rubato-memory frontmatter & naming", () => {
     const body = memoryEditorDraft(memoryEditorContent({ ...full, text: changed }));
     expect(memoryEditorContent(body)).toBe(changed);
     expect(memoryEditorContent({ ...body, text: body.text + "Next" })).toBe(changed + "Next");
-    expect(memoryEditorContent(memoryEditorDraft("---\ntitle: T\n---"))).toBe("---\ntitle: T\n---");
   });
+
+  it.each(["---not a closing line\nBody", "----\nBody", "---\r", "---\rBody"])(
+    "does not split or rewrite a draft ending in %j",
+    (suffix) => {
+      const content = `---\ntitle: T\n${suffix}`;
+      expect(parseFrontmatter(content)).toEqual({
+        rawFrontmatter: null,
+        description: null,
+        body: content,
+      });
+      const body = memoryEditorDraft(content);
+      const full = memoryEditorDraft(memoryEditorContent(body), true);
+      expect(full.text).toBe(content);
+      expect(memoryEditorContent(memoryEditorDraft(memoryEditorContent(full)))).toBe(content);
+    },
+  );
+
+  it.each(["\n", "\r\n"])("ends empty frontmatter before a body horizontal rule (%j)", (newline) => {
+    const header = `---${newline}---`;
+    const body = `Body${newline}${newline}---${newline}${newline}After`;
+    const content = header + newline + body;
+    expect(parseFrontmatter(header)).toEqual({ rawFrontmatter: header, description: null, body: "" });
+    expect(parseFrontmatter(content)).toEqual({ rawFrontmatter: header + newline, description: null, body });
+    expect(memoryEditorContent(memoryEditorDraft(content))).toBe(content);
+  });
+
+  it("saves the exact Raw edit after invalidating the closing delimiter and returning to Body", () => {
+    const original = "---\ndescription: old\n---\n\nBody";
+    const full = memoryEditorDraft(memoryEditorContent(memoryEditorDraft(original)), true);
+    const changed = full.text.replace("\n---\n", "\n---not closed\n");
+    const body = memoryEditorDraft(memoryEditorContent({ ...full, text: changed }));
+    expect(body.text).toBe(changed);
+    expect(memoryEditorContent(body)).toBe(changed);
+  });
+
+  it.each(["\n", "\r\n"])("preserves the frontmatter's line ending when adding a body (%j)", (newline) => {
+    const header = `---${newline}title: T${newline}---`;
+    const draft = memoryEditorDraft(header);
+    expect(memoryEditorContent(draft)).toBe(header);
+    expect(memoryEditorContent({ ...draft, text: "Body" })).toBe(header + newline + "Body");
+    expect(memoryEditorContent({ ...draft, text: newline + "Body" })).toBe(header + newline + newline + "Body");
+
+    const terminated = memoryEditorDraft(header + newline);
+    expect(memoryEditorContent(terminated)).toBe(header + newline);
+    expect(memoryEditorContent({ ...terminated, text: newline + "Body" })).toBe(header + newline + newline + "Body");
+  });
+
   it("parses and reassembles frontmatter without losing metadata", () => {
     const raw = `---\ndescription: "Prefers concise replies"\n---\n\n# Reply style\n\nKeep answers short.\n`;
     const parsed = parseFrontmatter(raw);

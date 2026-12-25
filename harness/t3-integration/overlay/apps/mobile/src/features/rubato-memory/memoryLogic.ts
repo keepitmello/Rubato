@@ -207,13 +207,14 @@ export function friendlyStoreLabel(
 }
 
 export function parseFrontmatter(raw: string): ParsedFrontmatter {
-  const match = /^(---\r?\n[\s\S]*?\r?\n---\r?\n?)/.exec(raw);
+  // Consume whole metadata lines up to the first standalone closing delimiter.
+  const match = /^---\r?\n((?:[^\n]*\n)*?)---(?:\r?\n|$)/.exec(raw);
   if (!match) {
     return { rawFrontmatter: null, description: null, body: raw };
   }
-  const rawFrontmatter = match[1]!;
+  const rawFrontmatter = match[0];
   const body = raw.slice(rawFrontmatter.length);
-  const inner = rawFrontmatter.replace(/^---\r?\n/, "").replace(/\r?\n---\r?\n?$/, "");
+  const inner = match[1]!;
   let description: string | null = null;
   for (const line of inner.split(/\r?\n/)) {
     const field = /^description\s*:\s*(.*)$/.exec(line);
@@ -228,7 +229,8 @@ export function parseFrontmatter(raw: string): ParsedFrontmatter {
 export function reassembleFrontmatter(rawFrontmatter: string | null, body: string): string {
   if (!rawFrontmatter) return body;
   if (!body || rawFrontmatter.endsWith("\n")) return rawFrontmatter + body;
-  return `${rawFrontmatter}\n${body}`;
+  const newline = rawFrontmatter.endsWith("\r\n---") ? "\r\n" : "\n";
+  return rawFrontmatter + newline + body;
 }
 
 /** Changing the editor view must not change the Markdown that will be saved. */
