@@ -69,6 +69,7 @@ import { ThreadFeed } from "../threads/ThreadFeed";
 import type { ThreadContentPresentation } from "../threads/threadContentPresentation";
 import { phoneLocale } from "./copy";
 import { startRoomPoll } from "./roomPoll";
+import { useAppActive } from "../../lib/appState";
 import { postRubato } from "./rubatoHttp";
 
 export type AgentConversationParams = {
@@ -136,6 +137,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const { params } = useRoute<RouteProp<Record<string, AgentConversationParams>>>();
   const navigation = useNavigation();
   const focused = useIsFocused();
+  const active = useAppActive();
   const resolve = useMessages();
   const locale = useLocale();
   const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
@@ -153,7 +155,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
   const [sent, setSent] = useState(0);
 
   useEffect(() => {
-    if (!focused) return;
+    if (!focused || !active) return;
     let saved: readonly AgentTranscriptItem[] = NO_ITEMS;
     let version: string | undefined;
     return startRoomPoll(POLL_MS.working, async (signal) => {
@@ -179,7 +181,7 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
       setFailed(false);
       return (isAgentControlWorking(result.control) ?? agentTurnOpen(next)) ? POLL_MS.working : POLL_MS.waiting;
     });
-  }, [focused, params, sent]);
+  }, [focused, active, params, sent]);
 
   const items = transcript ?? NO_ITEMS;
   const live = isAgentControlWorking(control)

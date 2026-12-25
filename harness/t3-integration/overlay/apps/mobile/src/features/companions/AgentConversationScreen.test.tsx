@@ -615,3 +615,18 @@ it("offers each AGY child model once, clamps incompatible effort, and keeps pend
   expect(bottomNotice()?.textContent).toMatch(/[가-힣]/);
   expect(host.querySelector("section")).toBeNull();
 });
+
+it("cancels transcript polling while the active agent conversation is backgrounded", () => {
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.active = false;
+  act(render);
+  expect(state.stopPoll).toHaveBeenCalledTimes(1);
+  state.focused = false;
+  state.active = true;
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(1);
+  state.focused = true;
+  act(render);
+  expect(state.startPoll).toHaveBeenCalledTimes(2);
+});
