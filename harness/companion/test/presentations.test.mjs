@@ -12,6 +12,7 @@ import {
   renderPresentationMarkdown,
   savePresentation,
 } from '../presentations.mjs';
+import { MAX_DETAILS_NESTING } from '../presentation-markdown.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const promptsDir = path.join(repoRoot, 'harness', 'prompts', 'companion');
@@ -117,13 +118,123 @@ test('renderPresentationMarkdown escapes raw HTML and blocks script, event handl
 
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
-  assert.ok(html.includes('<span class="md-link">정상 링크</span>'));
+  assert.ok(html.includes('<span class="md-link">정상 링크 <code class="md-link-url">https://example.com/report</code></span>'));
   assert.ok(html.includes('외부 이미지'));
   assert.ok(html.includes('&lt;/code&gt;&lt;script&gt;x()&lt;/script&gt;'));
 
   // Deeply nested blockquotes do not overflow the stack.
   const deep = renderPresentationMarkdown(`${'> '.repeat(64)}깊은 인용`);
   assert.ok(deep.includes('깊은 인용'));
+});
+
+test('renderPresentationMarkdown renders safe http/https links as non-clickable copyable text without fake hyperlink styling', () => {
+  const md = [
+    '- [배포 리포트](https://example.com/report)',
+    '- [https://example.com/same](https://example.com/same)',
+    '- [https://example.com](https://example.com)',
+    '- [로컬 미리보기](http://localhost:3000/preview)',
+    '- [인증 포함](https://user:pass@example.com/secret)',
+    '- [자바스크립트](javascript:alert(1))',
+  ].join('\n');
+
+  const html = renderPresentationMarkdown(md);
+  assert.doesNotMatch(html, /<a\b/i);
+  assert.doesNotMatch(html, /\.md-link\{[^}]*text-decoration\s*:\s*underline/i);
+  assert.doesNotMatch(html, /\.md-link\{[^}]*color\s*:\s*var\(--accent\)/i);
+  assert.match(html, /\.rubato-md \.md-link-url\{[^}]*color:var\(--muted\)/);
+
+  assert.ok(html.includes('<span class="md-link">배포 리포트 <code class="md-link-url">https://example.com/report</code></span>'));
+  assert.ok(html.includes('<li><span class="md-link"><code class="md-link-url">https://example.com/same</code></span></li>'));
+  assert.ok(html.includes('<li><span class="md-link"><code class="md-link-url">https://example.com/</code></span></li>'));
+  assert.ok(html.includes('<span class="md-link">로컬 미리보기 <code class="md-link-url">http://localhost:3000/preview</code></span>'));
+  assert.ok(html.includes('<li>인증 포함</li>'));
+  assert.ok(html.includes('<li>자바스크립트</li>'));
+  assert.doesNotMatch(html, /user:pass|javascript:/i);
+});
+
+test('renderPresentationMarkdown supports safe <details>/<summary> blocks with theme styling and rejects unsafe HTML/attributes', () => {
+  const md = [
+    '요약 문장이 먼저 나와.',
+    '',
+    '<details>',
+    '<summary>**세부 항목** (`3건`)</summary>',
+    '',
+    '- 첫 번째 항목',
+    '- 두 번째 항목',
+    '',
+    '| 항목 | 결과 |',
+    '| --- | ---: |',
+    '| 빌드 | 통과 |',
+    '',
+    '</details>',
+    '',
+    '<details open>',
+    '<summary>펼쳐 둔 메모</summary>',
+    '바로 보이는 설명이야.',
+    '</details>',
+    '',
+    '<details><summary>한 줄 접기</summary>간단한 **본문**</details>',
+    '',
+    '```html',
+    '<details><summary>코드 안</summary>그대로 보여야 해</details>',
+    '```',
+  ].join('\n');
+
+  const html = renderPresentationMarkdown(md);
+  assert.match(html, /\.rubato-md details\{[^}]*background:var\(--paper\)/);
+  assert.match(html, /\.rubato-md summary\{[^}]*background:var\(--raised\)/);
+  assert.match(html, /<details><summary><span class="md-summary-label"><strong>세부 항목<\/strong> \(<code>3건<\/code>\)<\/span><\/summary><div class="md-details-body"><ul><li>첫 번째 항목<\/li><li>두 번째 항목<\/li><\/ul><div class="md-table-wrap"><table>/);
+  assert.match(html, /<details open><summary><span class="md-summary-label">펼쳐 둔 메모<\/span><\/summary><div class="md-details-body"><p>바로 보이는 설명이야\.<\/p><\/div><\/details>/);
+  assert.match(html, /<details><summary><span class="md-summary-label">한 줄 접기<\/span><\/summary><div class="md-details-body"><p>간단한 <strong>본문<\/strong><\/p><\/div><\/details>/);
+  assert.ok(html.includes('<pre><code>&lt;details&gt;&lt;summary&gt;코드 안&lt;/summary&gt;그대로 보여야 해&lt;/details&gt;</code></pre>'));
+
+  // XSS, arbitrary attributes, missing summary, and unclosed tags must be escaped.
+  const unsafe = [
+    '<details onclick="alert(1)"><summary>bad1</summary>x</details>',
+    '',
+    '<details open="open"><summary>bad2</summary>x</details>',
+    '',
+    '<details open ontoggle="alert(2)">',
+    '<summary>bad3</summary>',
+    'body',
+    '</details>',
+    '',
+    '<details>',
+    '<summary onclick="alert(3)">bad4</summary>',
+    'body',
+    '</details>',
+    '',
+    '<details>',
+    'summary 없음',
+    '</details>',
+    '',
+    '<details>',
+    '<summary>닫히지 않은 블록</summary>',
+    '본문만 있음',
+    '',
+    '<details><summary><script>alert(4)</script></summary><img src=x onerror=alert(5)></details>',
+  ].join('\n');
+
+  const unsafeHtml = renderPresentationMarkdown(unsafe);
+  assert.doesNotMatch(unsafeHtml, /<script\b/i);
+  assert.doesNotMatch(unsafeHtml, /<img\b/i);
+  assert.doesNotMatch(unsafeHtml, /<[^>]+\son[a-z]+\s*=/i);
+  assert.ok(unsafeHtml.includes('&lt;details onclick=&quot;alert(1)&quot;&gt;'));
+  assert.ok(unsafeHtml.includes('&lt;details open=&quot;open&quot;&gt;'));
+  assert.ok(unsafeHtml.includes('&lt;details open ontoggle=&quot;alert(2)&quot;&gt;'));
+  assert.ok(unsafeHtml.includes('&lt;summary onclick=&quot;alert(3)&quot;&gt;'));
+  assert.ok(unsafeHtml.includes('&lt;details&gt;\nsummary 없음\n&lt;/details&gt;'));
+  assert.ok(unsafeHtml.includes('&lt;summary&gt;닫히지 않은 블록&lt;/summary&gt;'));
+  assert.match(unsafeHtml, /<details><summary><span class="md-summary-label">&lt;script&gt;alert\(4\)&lt;\/script&gt;<\/span><\/summary><div class="md-details-body"><p>&lt;img src=x onerror=alert\(5\)&gt;<\/p><\/div><\/details>/);
+
+  // Nesting beyond MAX_DETAILS_NESTING falls back cleanly to escaped text.
+  const depth = MAX_DETAILS_NESTING + 3;
+  const nestedMd = `${'<details>\n<summary>단계</summary>\n'.repeat(depth)}끝\n${'</details>\n'.repeat(depth)}`;
+  const nestedHtml = renderPresentationMarkdown(nestedMd);
+  const openedCount = (nestedHtml.match(/<details>/g) ?? []).length;
+  assert.equal(openedCount, MAX_DETAILS_NESTING);
+  assert.ok(nestedHtml.includes('&lt;details&gt;'));
+  assert.ok(nestedHtml.includes('끝'));
 });
 
 test('renderPresentationMarkdown handles worst-case adversarial inline inputs in linear time while preserving valid trailing links and code spans', () => {
@@ -135,6 +246,13 @@ test('renderPresentationMarkdown handles worst-case adversarial inline inputs in
     { name: 'link with backtick parity flip', input: '*a [x `](u) '.repeat(10_000), expectSubstr: '*a x `' },
     { name: 'image with backtick parity flip', input: '*a ![x `](u) '.repeat(9_200), expectSubstr: '*a x `' },
     { name: 'heading trailing hash backtrack', input: `# a${' '.repeat(120_000)}#x`, expectSubstr: '<h1>a' },
+    { name: 'unclosed details storm', input: '<details>\n<summary>a</summary>\n'.repeat(4_000), expectSubstr: '&lt;details&gt;' },
+    {
+      name: 'deeply nested details',
+      input: `${'<details>\n<summary>a</summary>\n'.repeat(2_000)}leaf\n${'</details>\n'.repeat(2_000)}`,
+      expectSubstr: 'leaf',
+    },
+    { name: 'wide details open tag spaces', input: `<details${' '.repeat(120_000)}>x`, expectSubstr: '&lt;details' },
   ];
   for (const { name, input, expectSubstr } of cases) {
     const start = performance.now();
@@ -148,8 +266,8 @@ test('renderPresentationMarkdown handles worst-case adversarial inline inputs in
   const edgeHtml = renderPresentationMarkdown(
     '[ [정상 링크](https://example.com) / [a](( [둘째 링크](https://example.com) / *a `b*` / __굵게__',
   );
-  assert.match(edgeHtml, /\[ <span class="md-link">정상 링크<\/span>/);
-  assert.match(edgeHtml, /\[a\]\(\( <span class="md-link">둘째 링크<\/span>/);
+  assert.match(edgeHtml, /\[ <span class="md-link">정상 링크 <code class="md-link-url">https:\/\/example\.com\/<\/code><\/span>/);
+  assert.match(edgeHtml, /\[a\]\(\( <span class="md-link">둘째 링크 <code class="md-link-url">https:\/\/example\.com\/<\/code><\/span>/);
   assert.match(edgeHtml, /\*a <code>b\*<\/code>/);
   assert.match(edgeHtml, /<strong>굵게<\/strong>/);
 });
@@ -198,7 +316,7 @@ test('companion prompts, default-update-notes, and visual-delivery align on shor
   const notes = JSON.parse(readFileSync(path.join(promptsDir, 'default-update-notes.json'), 'utf8'));
 
   // Delivery: 1-line start-of-work ack allowed; mid-work narration / routine pings / unread catch-up still suppressed.
-  assert.match(delivery, /directly assigns work.*1-line acknowledgement.*no mid-work progress narration.*no routine completion ping.*no catch-up pile/);
+  assert.match(delivery, /directly assigns work.*1-line acknowledgement.*no mid-work progress narration.*no routine background completion ping.*no catch-up pile/);
   // Delivery: 1-2 line (max 3) bubble cap + mandatory plain-language translation across reply and present.
   assert.match(delivery, /1–2 line bubble \(max 3 lines\)/);
   assert.match(delivery, /Across both `reply` and `present`, I translate internal IDs.*report section labels.*calques into natural everyday sentences/);
@@ -224,4 +342,6 @@ test('companion prompts, default-update-notes, and visual-delivery align on shor
   assert.match(visual, /translate internal IDs, code names, and report section labels/);
   assert.match(visual, /1 clear takeaway \+ 2–4 focused sections.*3–4 summary boxes or comparison columns.*never cram 10\+ tiny boxes/);
   assert.match(visual, /Use `present` with lightweight `markdown` by default.*Switch to free-form responsive `html`/);
+  assert.match(visual, /collapsible `<details><summary>` blocks/);
+  assert.match(visual, /Links inside `present` `markdown` render as copyable text \(non-clickable under CSP\)/);
 });

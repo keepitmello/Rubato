@@ -445,7 +445,10 @@ export function createRuntimeSeatModelResolver(
     const avoided = new Set<string>()
     for (const rule of stored?.rules ?? []) {
       if (rule.kind === "avoid" && "seat" in rule && (rule.seat === input.seat || rule.seat === sourceId) && Array.isArray(rule.models)) {
-        for (const m of rule.models) avoided.add(m)
+        for (const model of rule.models) {
+          const entry = normalizeEntry(model)
+          if (entry) avoided.add(entry.model)
+        }
       }
     }
 

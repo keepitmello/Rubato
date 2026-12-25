@@ -426,21 +426,34 @@ test("staged stock SDK executes webfetch and look_at, and keeps the image tools 
 	session = undefined;
 });
 
-test("registerResearchTools exposes browser_agent directly, keeps specialized workers deferred, and frames computer_use broadly", async () => {
+test("registerResearchTools exposes browser_agent and supported-OS computer_use directly, keeps other specialized workers deferred, and frames computer_use broadly", async () => {
 	const { registerResearchTools } = await import("./src/research/index.mjs");
-	const registered = new Map();
-	const fakePi = {
-		on() {},
-		rpc: { handle() {} },
-		registerTool(def) { registered.set(def.name, def); },
+	const registerFor = (platform) => {
+		const registered = new Map();
+		const fakePi = {
+			on() {},
+			rpc: { handle() {} },
+			registerTool(def) { registered.set(def.name, def); },
+		};
+		registerResearchTools(fakePi, { open() {}, close() {}, active: () => [], undelivered: 0 }, { platform });
+		return registered;
 	};
-	registerResearchTools(fakePi, { open() {}, close() {}, active: () => [], undelivered: 0 });
 
-	assert.equal(registered.get("browser_agent")?.exposure, "direct");
-	for (const deferred of ["computer_use", "deep_research", "gemini_task", "worker_stop"]) {
-		assert.equal(registered.get(deferred)?.exposure, "search", `${deferred} should stay deferred`);
+	for (const desktopOs of ["darwin", "win32"]) {
+		const registered = registerFor(desktopOs);
+		assert.equal(registered.get("browser_agent")?.exposure, "direct", `browser_agent should be direct on ${desktopOs}`);
+		assert.equal(registered.get("computer_use")?.exposure, "direct", `computer_use should be direct on ${desktopOs}`);
+		for (const deferred of ["deep_research", "gemini_task", "worker_stop"]) {
+			assert.equal(registered.get(deferred)?.exposure, "search", `${deferred} should stay deferred on ${desktopOs}`);
+		}
 	}
-	const cuDesc = registered.get("computer_use")?.description ?? "";
+
+	const linuxRegistered = registerFor("linux");
+	assert.equal(linuxRegistered.get("browser_agent")?.exposure, "direct");
+	for (const deferred of ["computer_use", "deep_research", "gemini_task", "worker_stop"]) {
+		assert.equal(linuxRegistered.get(deferred)?.exposure, "search", `${deferred} should stay deferred on linux`);
+	}
+	const cuDesc = registerFor("darwin").get("computer_use")?.description ?? "";
 	assert.match(cuDesc, /desktop GUI/i);
 	assert.match(cuDesc, /accessibility|screen/i);
 	assert.doesNotMatch(cuDesc, /native desktop app/i);

@@ -15,7 +15,7 @@ Use it when the main quality bottleneck is breadth, recall or freshness. Hand al
 
 Give Aside the whole browser-bound outcome. It plans the steps and controls the browser. Ask for a compact fact card at the end (outcome, key figures/dates, source links, contradictions, and collection gaps) so long browser prose does not flood the caller's context; when evidence is extensive, have it put full tables or quotes in a detail section or file path. Plain text only.
 
-In Rubato, find `browser_agent` with `tool_search` and use it for the handoff. Rubato brings the result back to this conversation; do not poll it, restart it in Bash, or resend the same task. Separate tasks can run at the same time. The CLI instructions below cover hosts without the tool and direct session control.
+In Rubato, hand the browser task directly to `browser_agent`. Rubato brings the result back to this conversation; do not poll it, restart it in Bash, or resend the same task. Separate tasks can run at the same time. The CLI instructions below cover hosts without the tool and direct session control.
 
 Start Aside Browser before running CLI commands. (Use `aside -h` to see how.)
 

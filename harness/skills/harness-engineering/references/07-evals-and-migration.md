@@ -99,6 +99,7 @@ Use blind comparison for subjective deliverables when feasible.
 | Stops after planning or announces the next step | completion | observable done state, name the early stops to avoid, durable task ledger |
 | Stops early with hand-off notes | resource signal | visible budget or context countdown too small; resize or remove it |
 | Too many tool calls | effort/tool overlap/boosters | lower effort, remove boosters and rituals, clarify tool boundaries |
+| Ignores a specialized or deferred tool and improvises via shell or a visible alternative | tool exposure | expose primary-modality tools directly instead of adding prompt emphasis; keep only secondary tools behind tool search |
 | Too many subagents | delegation | review delegation lines, then the subagent tool's description |
 | Wrong JSON shape | schema | structured outputs, simpler schema |
 | Repeats failed action | recovery | actionable errors with `is_error`, strategy-change rule |

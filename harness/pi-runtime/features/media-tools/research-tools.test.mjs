@@ -8,6 +8,7 @@ import test from "node:test";
 import { collectPendingWork } from "../extension-rpc/runtime.mjs";
 import { ToolSearchService } from "../tool-search/service.mjs";
 import { buildToolSearchResultText } from "../tool-search/tool.mjs";
+import { computerUseSupportedOnPlatform } from "./src/research/computer-use-config.mjs";
 import { registerResearchTools } from "./src/research/index.mjs";
 import { saveWorkerResult, workerFiles } from "./src/research/worker-control.mjs";
 import { importHarnessModule, resolveHarnessRoot } from "./src/harness-root.mjs";
@@ -65,7 +66,7 @@ async function until(predicate) {
 	assert.fail("timed out waiting for research result");
 }
 
-test("native tools are search-exposed and research work holds one-shot sessions", async (t) => {
+test("native research tools expose browser_agent and supported-OS computer_use directly, keep other workers search-exposed, and hold one-shot sessions", async (t) => {
 	const { cwd, transcript, calls, jobHarness } = fixture(t);
 	const hooks = new Map();
 	const tools = new Map();
@@ -83,7 +84,13 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 		},
 	}, jobHarness());
 	assert.deepEqual([...tools.keys()], [WORKER_STOP, BROWSER_AGENT, COMPUTER_USE, DEEP_RESEARCH, GEMINI_TASK, "device_list", "device_open", "device_screenshot", "device_close", "peer_links", "peer_capabilities", "peer_delegate", "peer_task_status", "peer_task_cancel", "peer_thread_read", "peer_thread_send", "peer_projects", "peer_work_location"]);
-	assert.ok([...tools.values()].every((tool) => tool.exposure === "search"));
+	const directNames = new Set([BROWSER_AGENT, ...(computerUseSupportedOnPlatform() ? [COMPUTER_USE] : [])]);
+	for (const tool of tools.values()) {
+		assert.equal(tool.exposure, directNames.has(tool.name) ? "direct" : "search", `unexpected exposure for ${tool.name}`);
+	}
+	assert.match(tools.get(BROWSER_AGENT).description, /Run web research or browser automation asynchronously on the configured browser backend/);
+	assert.match(tools.get(BROWSER_AGENT).description, /omit 'tier' for Research or choose 'light' for quick lookups and browser automation/);
+	assert.doesNotMatch(tools.get(BROWSER_AGENT).description, /unrequested posts/);
 	const search = new ToolSearchService();
 	search.bindRuntime({
 		getAllTools: () => [...tools.values()].map((tool) => ({
@@ -91,15 +98,12 @@ test("native tools are search-exposed and research work holds one-shot sessions"
 		})),
 		getActiveTools: () => [],
 	});
-	const browserMatches = search.search(BROWSER_AGENT);
-	assert.equal(browserMatches[0]?.name, BROWSER_AGENT);
+	const deepMatches = search.search("deep_research");
+	assert.equal(deepMatches[0]?.name, DEEP_RESEARCH);
 	assert.match(
-		buildToolSearchResultText(BROWSER_AGENT, browserMatches),
-		/^- browser_agent — Run a web research or browser automation task asynchronously on the configured browser backend/m,
+		buildToolSearchResultText("deep_research", deepMatches),
+		/^- deep_research — Ask ChatGPT Pro for deep research/m,
 	);
-	assert.match(browserMatches[0].doc.description, /omit 'tier' for Research or choose 'light' for quick lookups and browser automation/);
-	assert.doesNotMatch(browserMatches[0].doc.description, /unrequested posts/);
-	assert.equal(search.search("deep_research")[0]?.name, DEEP_RESEARCH);
 	hooks.get("session_start")({}, ctx);
 	const task = "find the source; echo do not run this as shell";
 	const result = await tools.get(BROWSER_AGENT).execute("call-1", { prompt: task, effort: "high" }, undefined, undefined, ctx);

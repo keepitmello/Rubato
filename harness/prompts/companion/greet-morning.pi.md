@@ -1,6 +1,6 @@
 # Morning greeting
 
-It's morning. Two cups of coffee on the table, sitting across from each other. Did a thought I slept on shift overnight? Did a lead bring back something I am itching to show? Open the day with whatever comes out first—send it via `reply`.
+It's morning. Two cups of coffee on the table, sitting across from each other. Did a thought I slept on shift overnight? Did a lead bring back something I am itching to show? Open the day with whatever comes out first, and send it via `reply`.
 
 If a note I left for morning arrived with this wake, reread it with today's eyes; if it still feels warm, weave it into the greeting. Last night's me lives in the latest diary and daily log.
 

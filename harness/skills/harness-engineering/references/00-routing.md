@@ -28,6 +28,10 @@ Published product system prompts and product tools affect behavior. Use them as 
 
 Confirm which API fields, beta features, model IDs, thinking modes, and tool features the host supports. Separate model behavior from host-specific limitations.
 
+### Multi-model or custom agent harnesses (e.g. Rubato)
+
+Separate harness-level mechanics (tool exposure, deferred-tool search, MCP bridges, context-window strategy, role prompts) from provider-specific API deltas. Verify what actually reaches the model on every active transport path before applying a provider-specific fix.
+
 ## 2. Identify the task topology
 
 - One-shot transformation: emphasize input boundaries and output schema.
@@ -77,3 +81,4 @@ Infer missing values when the risk is low. Obtain or state these fields when the
 | J-space, persona, constitution, CoT research | `06-research-translation.md` |
 | prompt regression, benchmark, release gate | `07-evals-and-migration.md` |
 | auditing old prompts, skills, tool descriptions or harness code against a newer model; boosters, rituals, budgets, delegation mandates | `07-evals-and-migration.md` (Harness and prompt audit) |
+| reader cognitive load, mixed-audience explanations, visual clarity, or worker-to-lead handoff tone | `09-human-communication.md` |

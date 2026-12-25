@@ -37,7 +37,7 @@ export const AWAIT_GRACE_MS = 3_000;
 /** A notice that cannot be delivered is dropped after this many tries. */
 export const NOTICE_TRIES = 5;
 /** Inline preview character cap for companion-follow notices; longer answers write a report file. */
-export const FOLLOW_PREVIEW_CHARS = 450;
+export const FOLLOW_PREVIEW_CHARS = 750;
 
 /** What the companion reads about how the work ended. */
 export function noticeText(outcome, current, reportLine = '') {

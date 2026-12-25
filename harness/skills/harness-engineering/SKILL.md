@@ -16,7 +16,7 @@ Before proposing wording edits, match the task to the entry points below and **r
 | Auditing an existing prompt, skill, tool description, or harness; regression diagnosis; production evals or model migration | `references/07-evals-and-migration.md` |
 | Subagents, delegation, multi-agent work, long context, memory, Claude Code, or long-running loops | `references/05-context-memory-agents.md` |
 | Reader cognitive load, mixed-audience explanations, visual clarity, or worker-to-lead style anchoring | `references/09-human-communication.md` |
-| Model-specific behavior or migration | `references/02-model-deltas.md` |
+| Model-specific behavior or migration (Claude 5-family deltas and non-Claude caveats) | `references/02-model-deltas.md` |
 | Thinking, effort, latency, or token control | `references/03-thinking-effort.md` |
 | Tools, JSON schemas, citations, or user-facing progress | `references/04-tools-and-outputs.md` |
 | J-space, persona, chain-of-thought, constitutions, or other Anthropic research | `references/06-research-translation.md` |

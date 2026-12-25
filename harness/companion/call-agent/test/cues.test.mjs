@@ -129,4 +129,5 @@ test('the companion bridge tells an open call when its companion works, rests an
   await call.end();
   assert.deepEqual(events, [{ t: 'work', busy: true }, { t: 'handoff', tool: 'session_create' }, { t: 'work', busy: false }]);
   assert.ok(CALL_HANDOFF_TOOLS.includes('browser_agent'));
+  assert.ok(CALL_HANDOFF_TOOLS.includes('computer_use'));
 });

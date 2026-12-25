@@ -19,7 +19,7 @@ export const VOICE_FRONT_OPEN_EVENT = "rubato.call.voice-front.open";
  * hears a `handoff` event and plays its cue (harness/companion/call-agent/cues.mjs).
  */
 export const CALL_HANDOFF_TOOLS = Object.freeze(["session_create", "session_send", "Agent", "AgentSend", "team_create",
-  "browser_agent", "deep_research", "gemini_task", DELEGATE_TO_COMPANION_TOOL]);
+  "browser_agent", "computer_use", "deep_research", "gemini_task", DELEGATE_TO_COMPANION_TOOL]);
 /** Rings the person; it is not a move inside a call turn, so it is not one of CALL_TOOLS. */
 export const CALL_USER_TOOL = "call_user";
 /** The call service (harness/companion/call-agent/control.mjs) that rings the person's devices. */

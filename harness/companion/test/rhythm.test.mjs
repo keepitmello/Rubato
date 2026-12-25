@@ -2,7 +2,7 @@
 // (~/.claude/roo-channel). The Roo file a test follows is named in the test.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1137,4 +1137,22 @@ test('custom greeting times respect quiet hours, then deliver once even with Own
   assert.equal(k.of('greeting').length, 1);
   await k.poke(at(21, 21, 15));
   assert.equal(k.of('greeting').length, 2);
+});
+
+test('bundled companion prompts under harness/prompts/companion contain zero em-dashes', () => {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.pi.md')) files.push(full);
+    }
+  };
+  walk(defaultsDir);
+  assert.ok(files.length > 0, 'expected bundled companion prompt files');
+  assert.ok(files.some((file) => file.endsWith(path.join('new', 'onboarding.pi.md'))), 'expected nested new/ prompts to be checked');
+  for (const file of files) {
+    const rel = path.relative(defaultsDir, file);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /—/, `${rel} must not contain em-dashes (—)`);
+  }
 });

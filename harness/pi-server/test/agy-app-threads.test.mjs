@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createAppThreadStore } from '../src/app-threads.mjs';
+import { FOLLOW_PREVIEW_CHARS } from '../src/companion-follow.mjs';
 import { createSessionLink, LIMITS } from '../src/session-link.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { createThreadRequests } from '../src/thread-requests.mjs';
@@ -151,7 +152,7 @@ test('ACP app progress selects the reply from merged content, without making too
   ] }), 'msg-2');
   project(answer);
   const complete = await progress();
-  assert.equal(LIMITS.followPreviewChars, 450);
+  assert.equal(LIMITS.followPreviewChars, FOLLOW_PREVIEW_CHARS);
   assert.equal(LIMITS.charsDefault, 1200);
   assert.deepEqual(complete.final, { entryId: 'msg-2', text: `${prefix}…`, fullText: answer });
   assert.deepEqual(complete.repeatOf, { steps: ['msg-2'], text: answer });
