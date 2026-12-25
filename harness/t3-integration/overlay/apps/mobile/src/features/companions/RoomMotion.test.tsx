@@ -2,12 +2,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { CompanionLiveStatus } from "./RoomMotion";
+import { CompanionLiveStatus, usePendingFade } from "./RoomMotion";
 import { copyFor } from "./copy";
 import { roomLiveWork } from "./roomModel";
 
 const motion = vi.hoisted(() => ({
-  reduced: true, start: vi.fn(), stop: vi.fn(), phase: { interpolate: () => 0, setValue: vi.fn() },
+  reduced: true, timing: vi.fn((target: number) => target), start: vi.fn(), stop: vi.fn(), phase: { interpolate: () => 0, setValue: vi.fn() },
 }));
 vi.mock("react-native", () => ({
   Animated: {
@@ -21,9 +21,19 @@ vi.mock("react-native", () => ({
     children: ReactNode; onPress: () => void; accessibilityState: { expanded: boolean };
   }) => <button onClick={onPress} aria-expanded={accessibilityState.expanded}>{children}</button>,
 }));
-vi.mock("react-native-reanimated", () => ({
-  default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> }, FadeIn: { duration: () => null }, FadeOut: { duration: () => null },
-}));
+vi.mock("react-native-reanimated", async () => {
+  const { useRef } = await import("react");
+  return {
+    default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> }, FadeIn: { duration: () => null }, FadeOut: { duration: () => null },
+    useSharedValue(initial: number) {
+      const value = useRef(initial);
+      return useRef({ get: () => value.current, set: (next: number) => { value.current = next; } }).current;
+    },
+    useAnimatedStyle: (style: () => unknown) => style(),
+    withTiming: motion.timing,
+    Easing: { out: (easing: unknown) => easing, quad: (t: number) => t * t },
+  };
+});
 vi.mock("react-native-svg", () => ({ default: () => null, Circle: () => null, Path: () => null }));
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => undefined }));
 vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced, useAppActive: () => true }));
@@ -65,6 +75,35 @@ it("shows just the running target or localized thinking, disclosing steps, elaps
   } finally {
     act(() => root.unmount());
     motion.reduced = true;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("mounts history at rest and animates only an actual pending transition", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  function Fade({ pending }: { pending: boolean }) {
+    usePendingFade(pending);
+    return null;
+  }
+  const page = (start: number, lastPending: boolean) => act(() => {
+    root.render(Array.from({ length: 32 - start }, (_, i) => {
+      const id = start + i;
+      return <Fade key={id} pending={id === 31 && lastPending} />;
+    }));
+  });
+  motion.timing.mockClear();
+  try {
+    page(0, true);
+    page(-20, true);
+    expect(motion.timing).not.toHaveBeenCalled();
+    page(-20, false);
+    expect(motion.timing.mock.calls.map(([target]) => target)).toEqual([1]);
+    page(-20, false);
+    page(-20, true);
+    expect(motion.timing.mock.calls.map(([target]) => target)).toEqual([1, 0.6]);
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });
