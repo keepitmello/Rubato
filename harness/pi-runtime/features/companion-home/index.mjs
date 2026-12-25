@@ -403,19 +403,22 @@ export function createCompanionHomeFactories({ sessionLink, env = process.env } 
         description:
           "Show a card in this chat alongside a short reply for work completion reports, multi-item summaries, tables, " +
           "comparisons, decisions, or visuals. Pass either lightweight markdown (default for reports, summaries, and " +
-          "tables; rendered safely with the app's live theme) or self-contained responsive html (for custom layouts, " +
-          "charts, or interactive visuals; see visual-delivery), not both. Write card content in plain everyday language " +
-          "without raw internal IDs or untranslated jargon. Reusing a key replaces that card and its actions in place. " +
-          "Returns a card receipt, not a decision: opening or interacting with the view never answers. Only a separate " +
-          "native choose button sends the confirmed reply; open buttons open HTTPS links. Missing, empty, or oversized " +
-          "body, passing both markdown and html, invalid actions, or an update during a choice fail.",
+          "tables; rendered safely with the app's live theme, including <details><summary> blocks) or self-contained " +
+          "responsive html (for custom layouts, charts, or interactive visuals; see visual-delivery), not both. Write " +
+          "card content in plain everyday language without raw internal IDs or untranslated jargon. Reusing a key " +
+          "replaces that card and its actions in place. Returns a card receipt, not a decision: opening or interacting " +
+          "with the view never answers. Only a separate native choose button sends the confirmed reply; clickable " +
+          "https:// links belong in native open actions (links inside markdown render as non-clickable copyable text " +
+          "under sandboxed CSP; send local http:// or clickable dual PC/mobile links in reply or as copyable URLs). " +
+          "Missing, empty, or oversized body, passing both markdown and html, invalid actions, or an update during a " +
+          "choice fail.",
         parameters: {
           type: "object", additionalProperties: false, required: ["key", "title", "takeaway"],
           properties: {
             key: { type: "string", minLength: 1, maxLength: 120, description: "Stable key for this card in this room; reusing it replaces the card in place." },
             title: { type: "string", minLength: 1, maxLength: 160, description: "One-line takeaway title in plain language." },
             takeaway: { type: "string", minLength: 1, maxLength: 400, description: "One-line conclusion shown on the collapsed card." },
-            markdown: { type: "string", minLength: 1, maxLength: MARKDOWN_LIMIT, description: "Lightweight markdown (headings, lists, bold/italic, inline code, blockquotes, horizontal rules, tables) safely rendered with the live theme. Provide either markdown or html, not both." },
+            markdown: { type: "string", minLength: 1, maxLength: MARKDOWN_LIMIT, description: "Lightweight markdown (headings, lists, bold/italic, inline code, blockquotes, horizontal rules, tables, and <details><summary> collapsible blocks) safely rendered with the live theme. Links render as copyable non-clickable text under CSP; put clickable https:// links in actions and local http:// or clickable dual PC/mobile links in reply or as copyable URLs. Provide either markdown or html, not both." },
             html: { type: "string", minLength: 1, maxLength: HTML_LIMIT, description: "Self-contained responsive HTML for custom layouts, charts, or interactive visuals; see visual-delivery. Provide either markdown or html, not both." },
             actions: { type: "array", maxItems: 12, items: {
               type: "object", additionalProperties: false, required: ["id", "kind", "label"],

@@ -11,6 +11,7 @@ import { RpcWorker } from '../src/rpc-worker.mjs';
 import { startSessionServer } from '../src/host.mjs';
 import { SessionClient } from '../src/client.mjs';
 import { createSessionLink, leadAllocationLine, COLD_SEND_TOKENS, LIMITS, TAIL_BYTES } from '../src/session-link.mjs';
+import { FOLLOW_PREVIEW_CHARS } from '../src/companion-follow.mjs';
 import { SCHEDULED_AGY_ENTRY } from '../src/scheduled-agy.mjs';
 import { LEAD_ACK } from '../../pi-runtime/features/session-link/message.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
@@ -1062,7 +1063,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const channel = { ...handoff, details: { kind: 'channel', from: { isUser: true }, text: 'Return this literal' } };
   const call = assistant('', { stopReason: 'toolUse', tools: ['session_send'] });
   const request = '배포를 승인할까?';
-  assert.equal(LIMITS.followPreviewChars, 450);
+  assert.equal(LIMITS.followPreviewChars, FOLLOW_PREVIEW_CHARS);
   assert.equal(LIMITS.charsDefault, 1200);
   const prefix = 'x'.repeat(LIMITS.followPreviewChars);
   const merged = (reply, stopReason = 'stop') => {
@@ -1072,7 +1073,8 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   };
   const preview = (text) => `Finished its turn.\n\nIts answer:\n${text}`;
   const detail = `${prefix}${'x'.repeat(LIMITS.textChars)}\nRisks: quota.\nDetails: evidence/report.md`;
-  const midLength = 'm'.repeat(600); // > 450 follow preview cap, < 1200 session_read default
+  const compliantCard = 'c'.repeat(650); // <= 700 handoff return cap, arrives intact without truncation
+  const midLength = 'm'.repeat(LIMITS.followPreviewChars + 150); // > 750 follow preview cap, < 1200 session_read default
   const quota = assistant('', { stopReason: 'error' });
   quota.message.errorMessage = '429: provider quota exceeded';
   const tool = toolResult('permission denied');
@@ -1096,6 +1098,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
     [[handoff, call, assistant('first'), user('again?'), assistant(request)], request],
     [[handoff, call, assistant(prefix + request)], prefix + '…', prefix + request],
     [[handoff, merged(prefix)], preview(prefix), prefix, null],
+    [[handoff, merged(compliantCard)], preview(compliantCard), compliantCard, null],
     [[handoff, merged(midLength)], preview(`${midLength.slice(0, LIMITS.followPreviewChars)}…`), midLength, midLength],
     [[handoff, merged(detail)], preview(prefix + '…'), undefined, detail],
     [[handoff, call, quota], quota.message.errorMessage],
@@ -1147,7 +1150,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const appBody = notices.find((n) => n.data.from.sessionId === appId).data.text.split('\n\nChat read state (')[0];
   assert.equal(appBody, `${preview(prefix + '…')}\n\nFull answer: ${appReport}`);
   assert.equal(await readFile(appReport, 'utf8'), detail);
-  // session_read must still default to 1200 chars, NOT the 450-char companion-follow preview cap.
+  // session_read must still default to 1200 chars, NOT the 750-char companion-follow preview cap.
   const midLeadId = [...expected.entries()].find(([, item]) => item.report === midLength)?.[0];
   assert.ok(midLeadId);
   const readBack = await env.api.read({ sessionId: midLeadId });
@@ -1156,7 +1159,7 @@ test("the follower folds bare handoff acks and identifies only the current turn'
   const pureMidLead = await writeSession(env.sessionsDir, env.root, [handoff, assistant(midLength)]);
   await env.listed(pureMidLead.id);
   const pureRead = await env.api.read({ sessionId: pureMidLead.id });
-  assert.equal(pureRead.messages.findLast((m) => m.role === 'assistant').text, midLength, '600-char reply is not truncated by session_read');
+  assert.equal(pureRead.messages.findLast((m) => m.role === 'assistant').text, midLength, `${midLength.length}-char reply is not truncated by session_read`);
 });
 
 test("two companions that each sent the other a message hear each answer once and do not wake each other with every later end", async (t) => {

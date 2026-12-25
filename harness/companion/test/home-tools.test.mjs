@@ -156,6 +156,11 @@ test('reply records what Segno said, and sent_messages preserves historical tran
   const present = tools.get('present');
   assert.deepEqual(present.parameters.required, ['key', 'title', 'takeaway']);
   assert.ok(present.parameters.properties.markdown && present.parameters.properties.html);
+  assert.match(present.description, /<details><summary>/);
+  assert.match(present.description, /non-clickable copyable text/);
+  assert.match(present.description, /clickable https:\/\/ links belong in native open actions/);
+  assert.match(present.parameters.properties.markdown.description, /<details><summary>/);
+  assert.match(present.parameters.properties.markdown.description, /copyable non-clickable text under CSP/);
   const answer = await reply.execute('c1', { text: '좋은 아침! 오늘 마감 하나 있어.' });
   // No length/content blocking on reply.execute (user decision pending).
   const longDraft = '첫째 줄\n둘째 줄\n셋째 줄\n넷째 줄\n다섯째 줄 — 복붙용 초안도 막히지 않아야 해.';

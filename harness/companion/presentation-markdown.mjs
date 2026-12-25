@@ -1,8 +1,10 @@
 // Safe, zero-dependency Markdown-to-HTML renderer for companion presentation cards.
-// Escapes all raw HTML, emits zero scripts or external URLs, and styles output
-// exclusively with the host's injected theme CSS variables.
+// Escapes raw HTML (except strictly validated <details>/<summary> blocks), emits zero
+// scripts or external URLs, and styles output exclusively with the host's injected
+// theme CSS variables.
 
 export const MARKDOWN_LIMIT = 128_000;
+export const MAX_DETAILS_NESTING = 4;
 
 const MARKDOWN_STYLE = `<style>
 .rubato-md{max-width:68ch;margin:0 auto;padding:var(--gap);line-height:1.65;color:var(--ink);word-break:keep-all;overflow-wrap:break-word}
@@ -29,7 +31,19 @@ const MARKDOWN_STYLE = `<style>
 .rubato-md blockquote p{margin:.35em 0}
 .rubato-md blockquote strong{color:var(--ink)}
 .rubato-md hr{border:0;border-top:1px solid var(--line);margin:1.25em 0}
-.rubato-md .md-link{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.rubato-md .md-link{color:var(--ink)}
+.rubato-md .md-link-url{color:var(--muted);font-size:.84em;overflow-wrap:anywhere}
+.rubato-md details{margin:.9em 0;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.rubato-md summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:.55em;min-height:var(--hit,44px);padding:10px 14px;font-weight:600;color:var(--ink);background:var(--raised);user-select:none;-webkit-tap-highlight-color:transparent}
+.rubato-md summary::-webkit-details-marker{display:none}
+.rubato-md summary::before{content:"▸";flex:0 0 auto;color:var(--muted);font-size:.9em;line-height:1;transition:transform .15s ease,color .15s ease}
+.rubato-md summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.rubato-md .md-summary-label{min-width:0;flex:1}
+.rubato-md details[open]>summary{border-bottom:1px solid var(--line)}
+.rubato-md details[open]>summary::before{transform:rotate(90deg);color:var(--accent)}
+.rubato-md .md-details-body{padding:12px 14px}
+.rubato-md .md-details-body>:first-child{margin-top:0}
+.rubato-md .md-details-body>:last-child{margin-bottom:0}
 .rubato-md .md-table-wrap{margin:.9em 0;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper)}
 .rubato-md table{width:100%;border-collapse:collapse;font-size:.92em;font-variant-numeric:tabular-nums}
 .rubato-md th,.rubato-md td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:break-word}
@@ -38,6 +52,8 @@ const MARKDOWN_STYLE = `<style>
 @media (max-width:520px){
 .rubato-md th,.rubato-md td{padding:8px 10px}
 .rubato-md pre{padding:10px 12px}
+.rubato-md summary{padding:10px 12px}
+.rubato-md .md-details-body{padding:10px 12px}
 }
 </style>`;
 
@@ -261,7 +277,8 @@ function renderInline(text, depth = 0) {
       }
     }
 
-    // Links [label](url): never emit active href or javascript:/data: URIs.
+    // Links [label](url): render safe http(s) links as non-clickable copyable URLs;
+    // never emit active <a href> or javascript:/data: URIs under sandboxed CSP.
     if (ch === '[') {
       const closeBracket = matchingBracket(i);
       if (closeBracket > i && text[closeBracket + 1] === '(') {
@@ -270,7 +287,17 @@ function renderInline(text, depth = 0) {
           const label = text.slice(i + 1, closeBracket);
           const rawUrl = text.slice(closeBracket + 2, closeParen);
           const renderedLabel = renderInline(label, depth + 1);
-          out += safeHttpUrl(rawUrl) ? `<span class="md-link">${renderedLabel}</span>` : renderedLabel;
+          const safeUrl = safeHttpUrl(rawUrl);
+          if (safeUrl) {
+            const trimmedLabel = label.trim();
+            const sameAsUrl = !trimmedLabel || trimmedLabel === safeUrl || safeHttpUrl(trimmedLabel) === safeUrl;
+            const urlCode = `<code class="md-link-url">${escapeHtml(safeUrl)}</code>`;
+            out += sameAsUrl
+              ? `<span class="md-link">${urlCode}</span>`
+              : `<span class="md-link">${renderedLabel} ${urlCode}</span>`;
+          } else {
+            out += renderedLabel;
+          }
           i = closeParen + 1;
           continue;
         }
@@ -408,12 +435,170 @@ function parseTableAlignments(headerLine, sepLine) {
   return { headerCells, alignments };
 }
 
-function startsBlock(lines, index) {
+function parseDetailsOpenTag(line) {
+  let pos = 0;
+  while (pos < 3 && line[pos] === ' ') pos++;
+  if (line.slice(pos, pos + 8).toLowerCase() !== '<details') return null;
+  const next = line[pos + 8];
+  if (next !== '>' && next !== ' ' && next !== '\t') return null;
+  const gt = line.indexOf('>', pos + 8);
+  if (gt < 0) return null;
+  const attr = line.slice(pos + 8, gt).trim();
+  if (attr !== '' && attr.toLowerCase() !== 'open') return null;
+  return { open: attr.length > 0, rest: line.slice(gt + 1) };
+}
+
+function parseSummaryOpenTag(text) {
+  const trimmed = text.trimStart();
+  if (trimmed.slice(0, 8).toLowerCase() !== '<summary') return null;
+  const next = trimmed[8];
+  if (next !== '>' && next !== ' ' && next !== '\t') return null;
+  const gt = trimmed.indexOf('>', 8);
+  if (gt < 0) return null;
+  if (trimmed.slice(8, gt).trim() !== '') return null;
+  return trimmed.slice(gt + 1);
+}
+
+function parseInlineSummary(text) {
+  const afterOpen = parseSummaryOpenTag(text);
+  if (afterOpen === null) return null;
+  const closeMatch = /<\/summary>/i.exec(afterOpen);
+  if (!closeMatch) return null;
+  const closeIdx = closeMatch.index;
+  const summary = afterOpen.slice(0, closeIdx).trim();
+  if (!summary) return null;
+  return { summary, rest: afterOpen.slice(closeIdx + 10) };
+}
+
+function isDetailsCloseLine(line) {
+  let pos = 0;
+  while (pos < 3 && line[pos] === ' ') pos++;
+  return line.slice(pos).trimEnd().toLowerCase() === '</details>';
+}
+
+function isSummaryCloseLine(line) {
+  let pos = 0;
+  while (pos < 3 && line[pos] === ' ') pos++;
+  return line.slice(pos).trimEnd().toLowerCase() === '</summary>';
+}
+
+function buildDetailsMatchMap(lines) {
+  const n = lines.length;
+  const nextNonBlank = new Int32Array(n + 1);
+  const nextSummaryClose = new Int32Array(n + 1);
+  nextNonBlank[n] = n;
+  nextSummaryClose[n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    nextNonBlank[i] = lines[i].trim() ? i : nextNonBlank[i + 1];
+    nextSummaryClose[i] = isSummaryCloseLine(lines[i]) ? i : nextSummaryClose[i + 1];
+  }
+
+  const matches = new Map();
+  const stack = [];
+  let fenceCloseRe = null;
+  for (let i = 0; i < n; i++) {
+    const line = lines[i];
+    if (fenceCloseRe) {
+      if (fenceCloseRe.test(line)) fenceCloseRe = null;
+      continue;
+    }
+    const fence = line.match(FENCE_RE);
+    if (fence) {
+      const marker = fence[1];
+      fenceCloseRe = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}[ \\t]*$`);
+      continue;
+    }
+
+    const openTag = parseDetailsOpenTag(line);
+    if (openTag) {
+      if (!openTag.rest.trim()) {
+        stack.push({ index: i, open: openTag.open, inlineSummary: null, firstBodyLine: '' });
+        continue;
+      }
+      const sum = parseInlineSummary(openTag.rest);
+      if (sum) {
+        const closeMatch = /<\/details>/i.exec(sum.rest);
+        if (closeMatch) {
+          const closePos = closeMatch.index;
+          const afterClose = sum.rest.slice(closePos + 10);
+          if (
+            !afterClose.trim() &&
+            !/<\/details>/i.test(afterClose) &&
+            !/<details/i.test(sum.rest)
+          ) {
+            matches.set(i, {
+              open: openTag.open,
+              summary: sum.summary,
+              firstBodyLine: sum.rest.slice(0, closePos),
+              bodyStart: i + 1,
+              bodyEnd: i + 1,
+              nextIndex: i + 1,
+            });
+          }
+        } else if (!/<details/i.test(sum.rest)) {
+          stack.push({ index: i, open: openTag.open, inlineSummary: sum.summary, firstBodyLine: sum.rest });
+        }
+      }
+      continue;
+    }
+
+    if (isDetailsCloseLine(line) && stack.length > 0) {
+      const opener = stack.pop();
+      if (opener.inlineSummary !== null) {
+        matches.set(opener.index, {
+          open: opener.open,
+          summary: opener.inlineSummary,
+          firstBodyLine: opener.firstBodyLine,
+          bodyStart: opener.index + 1,
+          bodyEnd: i,
+          nextIndex: i + 1,
+        });
+        continue;
+      }
+      const summaryIdx = nextNonBlank[opener.index + 1];
+      if (summaryIdx < i) {
+        const inlineSum = parseInlineSummary(lines[summaryIdx]);
+        if (inlineSum) {
+          matches.set(opener.index, {
+            open: opener.open,
+            summary: inlineSum.summary,
+            firstBodyLine: inlineSum.rest,
+            bodyStart: summaryIdx + 1,
+            bodyEnd: i,
+            nextIndex: i + 1,
+          });
+          continue;
+        }
+        const afterOpen = parseSummaryOpenTag(lines[summaryIdx]);
+        if (afterOpen !== null && !afterOpen.trim()) {
+          const closeSum = nextSummaryClose[summaryIdx + 1];
+          if (closeSum > summaryIdx && closeSum < i && closeSum - summaryIdx <= 10) {
+            const summaryText = lines.slice(summaryIdx + 1, closeSum).join('\n').trim();
+            if (summaryText && !/<\/?(?:details|summary)\b/i.test(summaryText)) {
+              matches.set(opener.index, {
+                open: opener.open,
+                summary: summaryText,
+                firstBodyLine: '',
+                bodyStart: closeSum + 1,
+                bodyEnd: i,
+                nextIndex: i + 1,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+  return matches;
+}
+
+function startsBlock(lines, index, getDetailsMatch) {
   const line = lines[index];
   if (!line || !line.trim()) return true;
   if (FENCE_RE.test(line) || HEADING_RE.test(line) || HR_RE.test(line) || QUOTE_RE.test(line) || LIST_RE.test(line)) {
     return true;
   }
+  if (getDetailsMatch && getDetailsMatch(index)) return true;
   if (index + 1 < lines.length && parseTableAlignments(line, lines[index + 1])) return true;
   return false;
 }
@@ -498,8 +683,19 @@ function parseList(lines, startIndex, depth = 0) {
   return { html: `${openTag}${renderedItems}</${tag}>`, nextIndex: i };
 }
 
-function renderBlocks(lines, depth = 0) {
+function renderBlocks(lines, depth = 0, detailsDepth = 0) {
   const blocks = [];
+  const allowDetails = detailsDepth < MAX_DETAILS_NESTING && depth < MAX_NESTING;
+  let detailsMatches = null;
+  const getDetailsMatch = allowDetails
+    ? (index) => {
+        if (!detailsMatches) {
+          if (!parseDetailsOpenTag(lines[index])) return undefined;
+          detailsMatches = buildDetailsMatchMap(lines);
+        }
+        return detailsMatches.get(index);
+      }
+    : null;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -518,6 +714,27 @@ function renderBlocks(lines, depth = 0) {
       }
       if (i < lines.length) i++;
       blocks.push(`<pre><code>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    // Safe collapsible <details><summary>...</summary>...</details> block
+    const detailsMatch = getDetailsMatch ? getDetailsMatch(i) : undefined;
+    if (detailsMatch) {
+      const bodyLines = [];
+      if (detailsMatch.firstBodyLine && detailsMatch.firstBodyLine.trim()) {
+        bodyLines.push(detailsMatch.firstBodyLine.trimStart());
+      }
+      for (let j = detailsMatch.bodyStart; j < detailsMatch.bodyEnd; j++) {
+        bodyLines.push(lines[j]);
+      }
+      const bodyHtml = bodyLines.length
+        ? renderBlocks(bodyLines, depth + 1, detailsDepth + 1)
+        : '';
+      const openAttr = detailsMatch.open ? ' open' : '';
+      const summaryHtml = `<summary><span class="md-summary-label">${renderInline(detailsMatch.summary)}</span></summary>`;
+      const contentHtml = bodyHtml ? `<div class="md-details-body">${bodyHtml}</div>` : '';
+      blocks.push(`<details${openAttr}>${summaryHtml}${contentHtml}</details>`);
+      i = detailsMatch.nextIndex;
       continue;
     }
 
@@ -548,7 +765,7 @@ function renderBlocks(lines, depth = 0) {
         i++;
       }
       const inner = depth < MAX_NESTING
-        ? renderBlocks(quoteLines, depth + 1)
+        ? renderBlocks(quoteLines, depth + 1, detailsDepth)
         : `<p>${renderInline(quoteLines.join('\n'))}</p>`;
       blocks.push(`<blockquote>${inner}</blockquote>`);
       continue;
@@ -563,7 +780,7 @@ function renderBlocks(lines, depth = 0) {
         const head = `<thead><tr>${headerCells.map((cell, idx) => `<th${cellAlign(idx)}>${renderInline(cell)}</th>`).join('')}</tr></thead>`;
         i += 2;
         const rows = [];
-        while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !FENCE_RE.test(lines[i]) && !HEADING_RE.test(lines[i]) && !QUOTE_RE.test(lines[i]) && !HR_RE.test(lines[i])) {
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !FENCE_RE.test(lines[i]) && !HEADING_RE.test(lines[i]) && !QUOTE_RE.test(lines[i]) && !HR_RE.test(lines[i]) && !(getDetailsMatch && getDetailsMatch(i))) {
           const rawCells = splitTableRow(lines[i]);
           const cells = Array.from({ length: headerCells.length }, (_, idx) => rawCells[idx] ?? '');
           rows.push(`<tr>${cells.map((cell, idx) => `<td${cellAlign(idx)}>${renderInline(cell)}</td>`).join('')}</tr>`);
@@ -586,7 +803,7 @@ function renderBlocks(lines, depth = 0) {
     // Paragraph
     const para = [line.trimEnd()];
     i++;
-    while (i < lines.length && !startsBlock(lines, i)) {
+    while (i < lines.length && !startsBlock(lines, i, getDetailsMatch)) {
       para.push(lines[i].trimEnd());
       i++;
     }
