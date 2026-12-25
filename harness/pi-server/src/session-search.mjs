@@ -214,18 +214,22 @@ async function koreanQuery(db, query, client, timeoutMs = 3000) {
 
 // One bounded request, newest missing samples first. No network inside a write
 // transaction. Failed requests leave samples pending, never poison the cache.
-async function semantic(db, queries, client, eligible, timeoutMs) {
+async function semantic(db, queries, client, eligible, timeoutMs, scoped) {
   if (!client?.embed || !eligible.size) return [];
   const { embed, model } = client;
   let timer;
   try {
     const pending = [];
     const seen = new Set();
+    // A targeted conversation lookup already knows its source keys. Read only
+    // those turns from SQLite instead of loading the whole embedding index.
+    const keys = scoped ? [JSON.stringify([...eligible.keys()])] : [];
+    const pendingScope = scoped ? 's.key IN (SELECT value FROM json_each(?)) AND ' : '';
     // Restrict egress to in-scope conversations, including on the first search
     // for one archived thread. Select only missing content hashes.
     for (const row of db.prepare(`SELECT key,t.first,t.hash FROM turns t JOIN sources s ON s.key=t.source
-      WHERE NOT EXISTS (SELECT 1 FROM embeddings v WHERE v.model=? AND v.hash=t.hash)
-      ORDER BY updated DESC,key,t.first DESC`).iterate(model)) {
+      WHERE ${pendingScope}NOT EXISTS (SELECT 1 FROM embeddings v WHERE v.model=? AND v.hash=t.hash)
+      ORDER BY updated DESC,key,t.first DESC`).iterate(...keys, model)) {
       if (!eligible.has(row.key) || seen.has(row.hash)) continue;
       pending.push(row);
       seen.add(row.hash);
@@ -254,8 +258,11 @@ async function semantic(db, queries, client, eligible, timeoutMs) {
     // thread must not fill every slot or cancel one another's confidence.
     let complete = true;
     const scratch = new Float32Array(dims);
+    // The original table scan visits turns by rowid; retain that order so
+    // equally close turns keep the same anchors with the source index.
+    const turnScope = scoped ? ' WHERE t.source IN (SELECT value FROM json_each(?)) ORDER BY t.rowid' : '';
     for (const { key, first, last, vector } of db.prepare(`SELECT t.source AS key,t.first,t.last,v.vector FROM turns t
-      LEFT JOIN embeddings v ON v.hash=t.hash AND v.model=?`).iterate(model)) {
+      LEFT JOIN embeddings v ON v.hash=t.hash AND v.model=?${turnScope}`).iterate(model, ...keys)) {
       const info = eligible.get(key);
       if (!info) continue;
       const v = unpackVector(vector, scratch);
@@ -381,7 +388,7 @@ export async function searchIndex(options, { query, sessionId, cwd, exclude, too
       const translated = queryTerms(ko);
       if (weigh(db, translated, tools, ids.size, translated.length === 1, scoped)) lanes.push({ query: ko, terms: translated });
     }
-    const vectors = exactOnly ? [] : await semantic(db, lanes.map(l => l.query), options.client, eligible, options.timeoutMs ?? 1400);
+    const vectors = exactOnly ? [] : await semantic(db, lanes.map(l => l.query), options.client, eligible, options.timeoutMs ?? 1400, scoped);
     // Qualify each language against its own neighbours, then keep the best
     // surviving evidence per conversation. Never pool their noise floors.
     const byId = new Map();

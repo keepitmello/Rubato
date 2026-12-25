@@ -536,3 +536,32 @@ test('verification regressions: multi-term single new stem, translation cache hy
   assert.equal(reopened.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(reopened.prepare('SELECT count(*) n FROM embeddings').get().n, 0, 'corrupt rows dropped cleanly');
 });
+
+test('scoped semantic search preserves backfill, warm results and tied anchors without changing cross-conversation search', async t => {
+  const calls = [];
+  const { add, results } = fixture(t, async texts => {
+    calls.push(texts);
+    return texts.map(s => s === 'delivery window' || /배송/.test(s) ? [1, 0] : /출고/.test(s) ? [0.94, Math.sqrt(1 - 0.94 ** 2)] : [0, 1]);
+  });
+  const file = add('target', '', '배송 예정');
+  appendFileSync(file, [
+    message('a', '내일부터', 'assistant'),
+    message('u2', '배송 확정'),
+  ].map(line).join(''));
+  const other = add('other', '', '출고 일정');
+  for (let i = 0; i < BACKFILL + 10; i++) add('bg' + i, '', '잡담 ' + i);
+  utimesSync(other, new Date(), new Date(Date.now() + 4000));
+  const query = 'delivery window';
+  const scope = { sessionId: 'target' };
+  const scoped = await results(query, scope);
+  assert.deepEqual(scoped.map(r => r.sessionId), ['target']);
+  assert.deepEqual(scoped[0].hits.map(h => h.entryId), ['u', 'a', 'u2']);
+  assert.deepEqual(calls[0], [query, '배송 확정', '배송 예정\n내일부터']);
+  assert.deepEqual(await results(query, scope), scoped);
+  assert.deepEqual(calls.at(-1), [query]);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await results(query)).map(r => r.sessionId), ['target', 'other']);
+  }
+  assert.deepEqual(await results(query, scope), scoped);
+  assert.deepEqual(calls.at(-1), [query]);
+});
