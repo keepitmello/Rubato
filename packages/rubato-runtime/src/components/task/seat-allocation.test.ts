@@ -3,10 +3,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createRuntimeSeatModelResolver } from "./seat-allocation"
+import { createRuntimeSeatModelResolver, modelPool, providerFamily } from "./seat-allocation"
 
 describe("createRuntimeSeatModelResolver", () => {
   test("#given connected catalog and no stored file #when resolving subagentMain/Light and cross-family verifier #then maps agy/main to catalog agy slug and prefers different family", () => {
+    expect(modelPool("agy/gemini-4-neon")).toBe("Neon")
+    expect(modelPool("agy/main/gemini-4-neon")).toBe("Neon")
+    expect(modelPool("agy/claude-opus-5-5")).toBeNull()
+    expect(modelPool("agy/main/claude-opus-5-5")).toBeNull()
+    expect(modelPool("agy/default/claude-sonnet-5-5")).toBeNull()
+    expect(modelPool("agy/sub/claude-opus-5-5")).toBeNull()
+    expect(providerFamily("agy/claude-opus-5-5")).toBe("anthropic")
+    expect(providerFamily("agy/main/claude-sonnet-5-5")).toBe("anthropic")
+    expect(providerFamily("agy/main/gemini-4-neon")).toBe("google")
     const dir = mkdtempSync(join(tmpdir(), "rubato-seat-alloc-"))
     try {
       const env = { HOME: dir, RUBATO_AGENT_ALLOCATION_CONFIG: join(dir, "agent-allocation.json") }

@@ -41,12 +41,19 @@ test('do not accept missing profiles that agy itself silently falls back for', (
   assert.equal(hasLocalAgyAgent(listing, '내 에이전트'), true);
 });
 
-test('picker preserves the native model slug and name, and shows only Gemini 4+ and Helium models', () => {
+test('picker preserves native Gemini names, labels Antigravity Claude 5.5 models, and filters out unsupported slugs', () => {
   const neon = { slug: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', isDefault: true };
   const helium = { slug: 'gemini-helium-high', name: 'Gemini Helium (High)' };
   const flash38 = { slug: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' };
-  const other = { slug: 'claude-opus-5-5', name: 'Claude' };
-  assert.deepEqual(localAgyModels([neon, helium, flash38, other], 'Antigravity'), [neon, helium]);
+  const opus = { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5' };
+  const sonnet = { slug: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' };
+  const other = { slug: 'claude-opus-4-6', name: 'Claude Opus 4.6' };
+  assert.deepEqual(localAgyModels([neon, helium, flash38, opus, sonnet, other], 'Antigravity'), [
+    neon,
+    helium,
+    { slug: 'claude-opus-5-5', name: 'Opus 5.5 (Antigravity)' },
+    { slug: 'claude-sonnet-5-5', name: 'Sonnet 5.5 (Antigravity)' },
+  ]);
   assert.deepEqual(localAgyModels([], 'Antigravity'), []);
 });
 

@@ -35,7 +35,7 @@ const goalCalls = [];
 const MODELS = { 'fixture/local': ['off'], 'fixture/deep': ['off', 'minimal', 'low', 'medium', 'high'] };
 // An engine-hosted Antigravity route (`<route provider>/<account>/<gemini>`, hosted-runtime registers it
 // with no reasoning): its effort is the route's, never a Pi thinking level.
-const ROUTE = /^(?:agy|rubato-agy-(?:cli|profile))\/[\w.:-]+\/gemini-/;
+const ROUTE = /^(?:agy|rubato-agy-(?:cli|profile))\/[\w.:-]+\/(?:gemini-|claude-(?:opus|sonnet)-5-5)/;
 const levelsOf = (name) => MODELS[name] ?? (ROUTE.test(name) ? ['off'] : undefined);
 let model = 'fixture/local';
 let thinkingLevel = 'off';

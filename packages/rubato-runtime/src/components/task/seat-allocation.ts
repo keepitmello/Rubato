@@ -105,6 +105,8 @@ export function modelPool(model: string): string | null {
     return lane ? `Claude ${lane[1]}` : "Claude"
   }
   if (provider === "agy") {
+    const slug = rest.at(-1)?.toLowerCase() ?? ""
+    if (!slug.startsWith("gemini-")) return null
     return rest.length === 1 || rest[0] === "main" || rest[0] === "default" ? "Neon" : null
   }
   return null

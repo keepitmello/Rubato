@@ -36,7 +36,7 @@ export const PRODUCT_MODEL_ORDER = Object.freeze({
     "claude-fable-5",
     "claude-opus-4-6",
   ]),
-  agy: Object.freeze(["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-helium", "gemini-4-hydrogen"]),
+  agy: Object.freeze(["gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-helium", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5"]),
   xai: Object.freeze(["grok-4.7"]),
   "google-vertex": Object.freeze(["gemini-4-argon"]),
   kiro: Object.freeze(["gpt-5.6-sol", "claude-opus-5"]),
@@ -101,10 +101,19 @@ const AGY_MODEL_LABELS = Object.freeze({
   "gemini-4-argon": "Argon 4",
   "gemini-helium": "Helium",
   "gemini-4-hydrogen": "Hydrogen 4",
+  "claude-opus-5-5": "Opus 5.5 (Antigravity)",
+  "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",
 });
 
 const AGY_ACCOUNT_SEGMENT = /^[\w.:-]+$/;
 export const AGY_GEMINI_MODEL = /^gemini-(?:\d[\w.-]*|helium(?:[.-][\w.-]*)?)$/;
+export const AGY_CLAUDE_EFFORTS = Object.freeze(["low", "medium", "high"]);
+export const AGY_CLAUDE_MODEL = /^claude-(?:opus|sonnet)-5-5(?:-(?:low|medium|high))?$/;
+export const AGY_SUPPORTED_MODEL = new RegExp(`(?:${AGY_GEMINI_MODEL.source})|(?:${AGY_CLAUDE_MODEL.source})`);
+
+export function isSupportedAgyModel(model) {
+  return typeof model === "string" && AGY_SUPPORTED_MODEL.test(model);
+}
 
 export function parseAgyCatalogId(id) {
   if (typeof id !== "string") return { account: null, model: "" };
@@ -168,7 +177,7 @@ export function isProductCatalogRow(item) {
     const { account, model } = parseAgyCatalogId(item.id);
     if (account !== null && !AGY_ACCOUNT_SEGMENT.test(account)) return false;
     const order = PRODUCT_MODEL_ORDER.agy ?? [];
-    return order.includes(model) || (Boolean(item.agyAccount) && AGY_GEMINI_MODEL.test(model));
+    return order.includes(model) || (Boolean(item.agyAccount) && isSupportedAgyModel(model));
   }
   const order = PRODUCT_MODEL_ORDER[item.provider] ?? [];
   return order.includes(item.id) || order.includes(productCatalogBaseId(item.id));

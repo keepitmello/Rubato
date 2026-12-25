@@ -4,6 +4,7 @@ import { createModelCapabilities, formatModelSlugName } from "@t3tools/shared/mo
 import {
   AGY_CHILD_MODEL_SLUGS,
   agyChildEffortLevels,
+  agyChildModelLabel,
   normalizeAgentModelForRunner,
   type AgentControlState,
   type AgentRunnerFamily,
@@ -35,7 +36,7 @@ const effortLabel = (level: string, fallback: string) => {
 function agyModel(slug: string): ServerProviderModel {
   return {
     slug,
-    name: formatModelSlugName(slug.slice("agy/".length)),
+    name: agyChildModelLabel(slug) ?? formatModelSlugName(slug.slice("agy/".length)),
     isCustom: false,
     capabilities: createModelCapabilities({
       optionDescriptors: [{

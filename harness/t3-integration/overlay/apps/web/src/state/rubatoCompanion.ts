@@ -805,8 +805,8 @@ export async function switchCompanionModelWithPrompt(
   return true;
 }
 
-const AGY_EFFORT_SUFFIX = /^(gemini-.+)-(low|medium|high|xhigh|max)$/;
-const UNIFIED_AGY_EFFORT_SUFFIX = /^(agy\/(?:[^/]+\/)?gemini-.+)-(low|medium|high|xhigh|max)$/;
+const AGY_EFFORT_SUFFIX = /^((?:gemini-.+|claude-(?:opus|sonnet)-5-5))-(low|medium|high|xhigh|max)$/;
+const UNIFIED_AGY_EFFORT_SUFFIX = /^(agy\/(?:[^/]+\/)?(?:gemini-.+|claude-(?:opus|sonnet)-5-5))-(low|medium|high|xhigh|max)$/;
 
 /** Converts a persisted `{ instanceId, model }` companion selection into a T3 composer ModelSelection. */
 export function companionModelSelectionForUi(

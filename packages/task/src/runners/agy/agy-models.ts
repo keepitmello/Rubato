@@ -5,13 +5,15 @@ import path from "node:path"
 
 export const AGY_PROVIDER_ID = "agy"
 
-/** Gemini models exposed to Rubato's Agent tool through the user's official `agy` CLI. */
+/** Models exposed to Rubato's Agent tool through the user's official `agy` CLI. */
 export const AGY_AGENT_MODELS = Object.freeze([
   `${AGY_PROVIDER_ID}/gemini-4-neon`,
   `${AGY_PROVIDER_ID}/gemini-4-carbon`,
   `${AGY_PROVIDER_ID}/gemini-helium`,
   `${AGY_PROVIDER_ID}/gemini-4-hydrogen`,
   `${AGY_PROVIDER_ID}/gemini-4-argon`,
+  `${AGY_PROVIDER_ID}/claude-opus-5-5`,
+  `${AGY_PROVIDER_ID}/claude-sonnet-5-5`,
 ] as const)
 
 const AGY_MODEL_SET = new Set<string>(AGY_AGENT_MODELS)

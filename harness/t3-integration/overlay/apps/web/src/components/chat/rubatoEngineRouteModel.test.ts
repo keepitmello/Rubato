@@ -77,6 +77,22 @@ describe("a Rubato thread on an engine-hosted Antigravity route (rubatoEngineRou
     expect(withEngineRouteModel(providers, { instanceId: "rubato" as never, model: "anthropic/claude-opus-5-5" })).toBe(providers);
     expect(withEngineRouteModel(providers, { instanceId: "agy-rubato-lead-sub" as never, model: "gemini-4-neon" })).toBe(providers);
     expect(withEngineRouteModel(providers, null)).toBe(providers);
+    const claudeRouted = withEngineRouteModel(providers, {
+      instanceId: "rubato" as never,
+      model: "agy/sub/claude-opus-5-5",
+      options: [{ id: "thought_level", value: "high" }],
+    });
+    expect(claudeRouted[0]!.models.at(-1)).toMatchObject({
+      slug: "agy/sub/claude-opus-5-5",
+      name: "Opus 5.5 (Antigravity) (sub)",
+      subProvider: "Antigravity",
+    });
+    const claudeDefault = withEngineRouteModel(providers, {
+      instanceId: "rubato" as never,
+      model: "agy/default/claude-sonnet-5-5",
+      options: [{ id: "thought_level", value: "medium" }],
+    });
+    expect(claudeDefault[0]!.models.at(-1)?.name).toBe("Sonnet 5.5 (Antigravity)");
   });
 
   it("preserves ordinary unified Pi-AGY catalog entries with full selectable reasoningEffort options", () => {

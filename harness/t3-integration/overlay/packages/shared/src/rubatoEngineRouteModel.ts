@@ -15,7 +15,11 @@
 import type { ModelSelection, ServerProvider, ServerProviderModel } from "@t3tools/contracts";
 import { createModelCapabilities, formatModelSlugName } from "./model.ts";
 
-const ROUTE = /^(agy|rubato-agy-(?:cli|profile))\/([\w.:-]+)\/(gemini-\d[\w.-]*)$/;
+const ROUTE = /^(agy|rubato-agy-(?:cli|profile))\/([\w.:-]+)\/(gemini-(?:\d[\w.-]*|helium(?:[.-][\w.-]*)?)|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?)$/;
+const ROUTE_CLAUDE_LABELS: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "Opus 5.5 (Antigravity)",
+  "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",
+};
 const EFFORT_OPTION = "thought_level";
 /** What the pickers call the account the engine resolves `agy/default/...` to. */
 const DEFAULT_ACCOUNT_LABEL = "Antigravity";
@@ -67,9 +71,12 @@ export function engineRouteModel(
       : typeof effort === "string"
         ? capitalized(effort)
         : null;
+  const baseSlug = route.slug.toLowerCase().replace(/-(?:minimal|low|medium|high|xhigh|max)$/, "");
+  const baseName = listed?.name ?? ROUTE_CLAUDE_LABELS[baseSlug] ?? formatModelSlugName(route.slug);
+  const name = baseName.endsWith(`(${account})`) ? baseName : `${baseName} (${account})`;
   return {
     slug: selection.model,
-    name: `${listed?.name ?? formatModelSlugName(route.slug)} (${account})`,
+    name,
     subProvider: "Antigravity",
     isCustom: false,
     capabilities: createModelCapabilities({

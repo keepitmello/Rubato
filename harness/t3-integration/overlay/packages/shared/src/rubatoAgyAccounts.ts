@@ -221,7 +221,7 @@ const EFFORT_OPTION_IDS = new Set([
   "reasoning_effort",
 ]);
 const ORDINARY_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const LEGACY_THINKING_SUFFIX = /^(gemini-\d[\w.-]*?)-(minimal|low|medium|high|xhigh|max)$/i;
+const LEGACY_THINKING_SUFFIX = /^((?:gemini-(?:\d[\w.-]*?|helium)|claude-(?:opus|sonnet)-5-5))-(minimal|low|medium|high|xhigh|max)$/i;
 
 type PickerInstances = Readonly<Record<string, (AgyInstanceInput & { readonly driver?: unknown }) | null | undefined>>;
 

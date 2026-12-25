@@ -6,14 +6,19 @@
  * turn continues that same session; it carries the route as its model and the effort as
  * `thought_level`, the option id the composer shows an Antigravity effort under.
  */
+import { isSupportedAgyModel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
 
 export const ROUTE_EFFORT_OPTION = 'thought_level';
 
-const ROUTE_MODEL = /^(?:agy|rubato-agy-(?:cli|profile))\/[\w.:-]+\/gemini-\d[\w.-]*$/;
+const ROUTE_PREFIX = /^(?:agy|rubato-agy-(?:cli|profile))\/([\w.:-]+)\/([^/]+)$/;
 
 /** Whether a Pi model ("provider/id") is an engine-hosted Antigravity route. */
-export const isEngineRouteModel = (model) => typeof model === 'string' && ROUTE_MODEL.test(model);
+export const isEngineRouteModel = (model) => {
+  if (typeof model !== 'string') return false;
+  const match = ROUTE_PREFIX.exec(model);
+  return match !== null && isSupportedAgyModel(match[2]);
+};
 
 /**
  * The thread selection of a session list row (pi-server session-metadata `agyModel`, `agyThinking`):

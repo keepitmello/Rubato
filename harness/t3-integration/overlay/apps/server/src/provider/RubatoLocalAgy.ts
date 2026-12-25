@@ -229,11 +229,28 @@ export async function linkLocalAgyProfileConfig(
   try { await linkOrSkip("mcp_config.json", "file"); } catch { /* best-effort */ }
 }
 
+const LOCAL_AGY_SUPPORTED_MODEL =
+  /^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i;
+const LOCAL_AGY_CLAUDE_LABELS: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "Opus 5.5 (Antigravity)",
+  "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",
+};
+
 export function localAgyModels<Model extends { readonly slug: string; readonly name: string }>(
   models: ReadonlyArray<Model>,
   _agentLabel?: string,
 ): ReadonlyArray<Model> {
-  return models.filter((model) => /^gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))/i.test(model.slug));
+  return models
+    .filter((model) => LOCAL_AGY_SUPPORTED_MODEL.test(model.slug))
+    .map((model) => {
+      const match = /^(claude-(?:opus|sonnet)-5-5)(?:-(minimal|low|medium|high|xhigh|max))?$/i.exec(model.slug);
+      if (!match) return model;
+      const label = LOCAL_AGY_CLAUDE_LABELS[match[1]!.toLowerCase()];
+      if (!label) return model;
+      const effort = match[2];
+      const name = effort ? `${label} (${effort[0]!.toUpperCase()}${effort.slice(1).toLowerCase()})` : label;
+      return { ...model, name };
+    });
 }
 
 // `agy agents` prints one agent per line; agy silently falls back to its default for an unknown name.

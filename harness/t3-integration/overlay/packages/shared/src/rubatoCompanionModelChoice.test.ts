@@ -27,6 +27,16 @@ it("prefers Hydrogen Medium without changing the native default or an explicit m
   expect(companionGeminiStart(accounts)).toEqual({ instanceId, model: medium });
   expect(companionCreateBody(null)).toEqual({});
   expect(companionCreateBody({ instanceId, model: neon })).toEqual({ modelSelection: { instanceId, model: neon } });
+  const withClaude = companionModelAccounts([{
+    ...provider,
+    models: [
+      ...provider.models,
+      { slug: "claude-opus-5-5", name: "Opus 5.5 (Antigravity)" },
+      { slug: "claude-sonnet-5-5", name: "Sonnet 5.5 (Antigravity)" },
+      { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
+    ],
+  }], settings);
+  expect(withClaude[0]?.models.map((m) => m.slug)).toEqual([neon, medium, "claude-opus-5-5", "claude-sonnet-5-5"]);
 });
 
 it("does not opt into a disabled account or fall back to a different model", () => {

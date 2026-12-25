@@ -243,8 +243,9 @@ export function resolveModel(requested, ctx) {
   // Short Antigravity aliases (`agy/gemini-4-neon`, `agy/main/gemini-4-neon`, `agy/sub/gemini-4-neon`)
   // and explicit routes (`rubato-agy-cli/<instanceId>/<slug>`, `rubato-agy-profile/<instanceId>/<slug>`)
   // are mounted by the host runtime from the session header rather than listed in pi's modelRegistry.
-  if (/^agy\/(?:[\w.:-]+\/)?gemini-(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?$/.test(wanted)) return wanted;
-  if (/^rubato-agy-(cli|profile)\/[\w.:-]+\/gemini-(?:[4-9]|[1-9]\d+)(?:[.-][\w.-]+)?$/.test(wanted)) return wanted;
+  const agyRouteSlug = "(?:gemini-(?:(?:[4-9]|[1-9]\\d+)(?:[.-][\\w.-]+)?|helium(?:[.-][\\w.-]+)?)|claude-(?:opus|sonnet)-5-5(?:-(?:low|medium|high))?)";
+  if (new RegExp(`^agy\\/(?:[\\w.:-]+\\/)?${agyRouteSlug}$`).test(wanted)) return wanted;
+  if (new RegExp(`^rubato-agy-(?:cli|profile)\\/[\\w.:-]+\\/${agyRouteSlug}$`).test(wanted)) return wanted;
   const available = ctx?.modelRegistry?.getAvailable?.();
   if (!Array.isArray(available)) {
     if (/^[^/\s]+\/\S+$/.test(wanted)) return wanted;

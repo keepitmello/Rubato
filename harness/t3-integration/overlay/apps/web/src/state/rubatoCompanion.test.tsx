@@ -47,7 +47,8 @@ vi.mock("./rubatoHttp", () => ({
     if (action === "companions") return { companions: [
       { id: "segno", title: "Segno", home: "/segno", sessionId: "s1", settings: fake.saved.get("segno") ?? settings,
         activeModelSelection: { instanceId: "rubato", model: "agy/main/gemini-4-neon-xhigh" } },
-      { id: "other", title: "Other", home: "/original-repo", sessionId: "s2", settings: fake.saved.get("other") ?? settings },
+      { id: "other", title: "Other", home: "/original-repo", sessionId: "s2", settings: fake.saved.get("other") ?? settings,
+        activeModelSelection: { instanceId: "rubato", model: "agy/main/claude-opus-5-5" } },
     ] };
     if (action === "thread") return { threadId: body.sessionId === "s1" ? "thread-1" : "thread-2" };
     if (action === "pieces") return { pieces: [] };
@@ -62,21 +63,35 @@ vi.mock("./rubatoHttp", () => ({
   },
 }));
 
-import { RubatoCompanionSettingsPanel } from "../components/settings/RubatoCompanionSettings";
+import { defaultCompanionAgyEffort, RubatoCompanionSettingsPanel } from "../components/settings/RubatoCompanionSettings";
 import { acceptCompanionStatus, companionComposerSettings, companionForThread, companionModelSelectionForUi,
   isCompanionThread, rubatoCompanion, selectCompanion, useRubatoCompanion } from "./rubatoCompanion";
 
 let dispose: (() => void) | undefined;
 afterEach(() => { dispose?.(); fake.saved.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("decodes both kinds of Gemini effort without splitting a native model", () => {
-  for (const [model, id] of [["agy/main/gemini-4-neon", "reasoningEffort"], ["gemini-4-neon", "thought_level"]]) {
+it("decodes both kinds of Antigravity effort without splitting a native model", () => {
+  for (const [model, id] of [
+    ["agy/main/gemini-4-neon", "reasoningEffort"],
+    ["gemini-4-neon", "thought_level"],
+    ["agy/main/claude-opus-5-5", "reasoningEffort"],
+    ["claude-sonnet-5-5", "thought_level"],
+  ]) {
     expect(companionModelSelectionForUi({ instanceId: "route", model: `${model}-high` })).toEqual({
       instanceId: "route", model, options: [{ id, value: "high" }],
     });
   }
   const native = { instanceId: "rubato", model: "provider/model-high" };
   expect(companionModelSelectionForUi(native)).toEqual(native);
+  const nativeClaude = { instanceId: "rubato", model: "anthropic/claude-opus-5-5-high" };
+  expect(companionModelSelectionForUi(nativeClaude)).toEqual(nativeClaude);
+  expect(defaultCompanionAgyEffort("agy/main/claude-opus-5-5")).toBe("high");
+  expect(defaultCompanionAgyEffort("agy/sub/claude-sonnet-5-5")).toBe("high");
+  expect(defaultCompanionAgyEffort("claude-sonnet-5-5")).toBe("high");
+  expect(defaultCompanionAgyEffort("agy/main/gemini-4-neon")).toBe("high");
+  expect(defaultCompanionAgyEffort("agy/main/gemini-helium")).toBe("high");
+  expect(defaultCompanionAgyEffort("agy/main/gemini-4-hydrogen")).toBe("medium");
+  expect(defaultCompanionAgyEffort("agy/main/gemini-4-carbon")).toBe("medium");
 });
 
 it("the rendered list switches homes and subsequent settings requests without changing the sibling", async () => {
@@ -110,6 +125,7 @@ it("the rendered list switches homes and subsequent settings requests without ch
   expect(current.status?.home).toBe("/original-repo");
   expect(current.threadId).toBe("thread-2");
   expect(host.querySelector("#rubato-companion")?.textContent ?? host.textContent).toContain("Other");
+  expect(host.querySelector('[aria-label="Thinking effort"]')?.textContent).toContain("High");
   const reachOut = host.querySelector<HTMLElement>('#rubato-companion-life [aria-label="Reach out"]')!;
   await act(async () => reachOut.click());
   expect(fake.calls.findLast(item => item.action === "save-settings")?.body).toEqual({

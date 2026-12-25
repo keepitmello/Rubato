@@ -649,6 +649,12 @@ function CompanionStrip({
 const COMPANION_AGY_EFFORTS = ["low", "medium", "high"] as const;
 const COMPANION_AGY_XHIGH_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 const COMPANION_AGY_XHIGH_MODELS = new Set(["gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"]);
+const COMPANION_AGY_HIGH_DEFAULT_MODELS = new Set(["gemini-4-neon", "gemini-helium", "claude-opus-5-5", "claude-sonnet-5-5"]);
+
+export function defaultCompanionAgyEffort(model: string): "medium" | "high" {
+  const slug = model.trim().split("/").at(-1)?.toLowerCase() ?? "";
+  return COMPANION_AGY_HIGH_DEFAULT_MODELS.has(slug) ? "high" : "medium";
+}
 const COMPANION_AGY_EFFORT_LABELS: Record<string, string> = {
   low: "Low",
   medium: "Medium",
@@ -684,7 +690,7 @@ function CompanionModelSection({
   const active = companionModelSelectionForUi(companion.activeModelSelection);
   const activeBaseModel = active?.model ?? "";
   const effortValue = active?.options?.[0]?.value;
-  const activeEffort = typeof effortValue === "string" ? effortValue : "medium";
+  const activeEffort = typeof effortValue === "string" ? effortValue : defaultCompanionAgyEffort(activeBaseModel);
   const activeValue = active ? `${active.instanceId}\u0000${activeBaseModel}` : "";
   const isActiveGemini = Boolean(
     active && (active.model.startsWith("agy/") || geminiAccounts.some((account) => account.instanceId === active.instanceId)),
@@ -750,7 +756,14 @@ function CompanionModelSection({
               const instanceId = raw.slice(0, sep);
               const model = raw.slice(sep + 1);
               const gemini = model.startsWith("agy/") || geminiAccounts.some((account) => account.instanceId === instanceId);
-              void switchTo(instanceId, model, gemini ? (isActiveGemini ? activeEffort : "medium") : undefined);
+              const targetSlug = model.split("/").at(-1) ?? "";
+              const defaultEffort = defaultCompanionAgyEffort(model);
+              const nextEffort = gemini
+                ? (isActiveGemini
+                    ? (activeEffort === "xhigh" && !COMPANION_AGY_XHIGH_MODELS.has(targetSlug) ? "high" : activeEffort)
+                    : defaultEffort)
+                : undefined;
+              void switchTo(instanceId, model, nextEffort);
             }}
           >
             <SelectTrigger

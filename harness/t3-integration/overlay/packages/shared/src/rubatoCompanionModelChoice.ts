@@ -54,7 +54,8 @@ type ProviderSnapshot = Pick<
 };
 type InstanceSettings = ServerSettings["providerInstances"] | undefined;
 
-const isGemini = (slug: string) => /^gemini-/i.test(slug);
+const isSupportedAgyCompanionModel = (slug: string) =>
+  /^(?:gemini-|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(slug);
 
 function environmentValue(instances: InstanceSettings, instanceId: string, name: string): string | null {
   const environment = (instances as Record<string, { readonly environment?: unknown } | undefined> | undefined)?.[instanceId]
@@ -109,7 +110,7 @@ export function companionModelAccounts(
     const loginOwner = environmentValue(instances, provider.instanceId, LOCAL_AGY_LOGIN);
     if (isolated && loginOwner !== null && loginOwner !== provider.instanceId) continue;
     const models = provider.models
-      .filter((model) => isGemini(model.slug))
+      .filter((model) => isSupportedAgyCompanionModel(model.slug))
       .map((model) => ({ slug: model.slug, name: model.name }));
     if (models.length === 0) continue;
     if (!isolated) cliLoginOffered = true;

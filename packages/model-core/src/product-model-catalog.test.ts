@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  AGY_GEMINI_MODEL,
   CURSOR_GROK_BASE_ID,
   CURSOR_GROK_DEFAULT_FAST_ID,
   CURSOR_GROK_PRESENTED_ID,
@@ -10,6 +11,7 @@ import {
   catalogSlugs,
   expandProductCatalogVisibility,
   isProductCatalogSlug,
+  isSupportedAgyModel,
   launchProductModel,
   productCatalogIdentity,
   productCatalogLabel,
@@ -231,11 +233,21 @@ describe("product model catalog", () => {
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-helium" })).toBe("Helium")
     expect(productCatalogLabel({ provider: "agy", id: "sub/gemini-helium" })).toBe("Helium [sub]")
     expect(productCatalogLabel({ provider: "agy", id: "main/gemini-4-hydrogen" })).toBe("Hydrogen 4")
+    expect(productCatalogLabel({ provider: "agy", id: "main/claude-opus-5-5" })).toBe("Opus 5.5 (Antigravity)")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/claude-opus-5-5" })).toBe("Opus 5.5 (Antigravity) [sub]")
+    expect(productCatalogLabel({ provider: "agy", id: "sub2/claude-opus-5-5" })).toBe("Opus 5.5 (Antigravity) [sub2]")
+    expect(productCatalogLabel({ provider: "agy", id: "main/claude-sonnet-5-5" })).toBe("Sonnet 5.5 (Antigravity)")
+    expect(productCatalogLabel({ provider: "agy", id: "sub/claude-sonnet-5-5" })).toBe("Sonnet 5.5 (Antigravity) [sub]")
     expect(productCatalogLabel({
       provider: "agy",
       id: "agy-rubato-lead-work/gemini-4-neon",
       agyAccount: { primary: false, label: "회사" },
     })).toBe("Neon 4 [회사]")
+    expect(productCatalogLabel({
+      provider: "agy",
+      id: "agy-rubato-lead-work/claude-opus-5-5",
+      agyAccount: { primary: false, label: "회사" },
+    })).toBe("Opus 5.5 (Antigravity) [회사]")
     expect(isProductCatalogSlug("agy/main/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/main/gemini-4-carbon")).toBe(true)
     expect(isProductCatalogSlug("agy/main/gemini-helium")).toBe(true)
@@ -243,12 +255,31 @@ describe("product model catalog", () => {
     expect(isProductCatalogSlug("agy/sub/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/gemini-4-neon")).toBe(true)
     expect(isProductCatalogSlug("agy/gemini-4-carbon")).toBe(true)
+    expect(isProductCatalogSlug("agy/claude-opus-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/main/claude-opus-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/sub/claude-opus-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/claude-sonnet-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/main/claude-sonnet-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/sub/claude-sonnet-5-5")).toBe(true)
+    expect(isProductCatalogSlug("agy/main/claude-opus-4-6")).toBe(false)
+    expect(isProductCatalogSlug("agy/main/claude-opus-5-6")).toBe(false)
+    expect(AGY_GEMINI_MODEL.test("gemini-4-neon")).toBe(true)
+    expect(AGY_GEMINI_MODEL.test("claude-opus-5-5")).toBe(false)
+    expect(isSupportedAgyModel("claude-opus-5-5")).toBe(true)
+    expect(isSupportedAgyModel("claude-sonnet-5-5")).toBe(true)
+    expect(isSupportedAgyModel("claude-opus-5-5-high")).toBe(true)
+    expect(isSupportedAgyModel("claude-opus-5-5-xhigh")).toBe(false)
+    expect(isSupportedAgyModel("claude-sonnet-5-5-minimal")).toBe(false)
+    expect(isSupportedAgyModel("claude-opus-5-6")).toBe(false)
     expect(isProductCatalogSlug("google-antigravity/gemini-4-neon")).toBe(false)
 
     const rows = [
       { provider: "agy", id: "sub2/gemini-4-neon" },
+      { provider: "agy", id: "sub/claude-opus-5-5" },
       { provider: "agy", id: "sub/gemini-4-argon" },
       { provider: "anthropic", id: `${OPUS}-sub` },
+      { provider: "agy", id: "main/claude-sonnet-5-5" },
+      { provider: "agy", id: "main/claude-opus-5-5" },
       { provider: "agy", id: "main/gemini-4-hydrogen" },
       { provider: "agy", id: "main/gemini-helium" },
       { provider: "agy", id: "sub/gemini-4-neon" },
@@ -263,10 +294,13 @@ describe("product model catalog", () => {
       "agy/main/gemini-4-carbon",
       "agy/main/gemini-helium",
       "agy/main/gemini-4-hydrogen",
+      "agy/main/claude-opus-5-5",
+      "agy/main/claude-sonnet-5-5",
       `anthropic/${OPUS}-sub`,
       "agy/sub/gemini-4-neon",
       "agy/sub2/gemini-4-neon",
       "agy/sub/gemini-4-argon",
+      "agy/sub/claude-opus-5-5",
     ])
   })
 

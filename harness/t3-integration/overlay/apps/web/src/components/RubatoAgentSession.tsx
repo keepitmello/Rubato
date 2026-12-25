@@ -13,6 +13,7 @@ import {
   AGY_CHILD_MODEL_SLUGS,
   agentModelRunner,
   agyChildEffortLevels,
+  agyChildModelLabel,
   clampAgentEffortForModel,
   flattenAgentHierarchy,
   hierarchyAncestors,
@@ -208,7 +209,7 @@ export function agentModelChoices(
   if (runner === "agy") {
     return AGY_CHILD_MODEL_SLUGS.map((slug) => ({
       slug,
-      name: formatModelSlugName(slug.slice("agy/".length)),
+      name: agyChildModelLabel(slug) ?? formatModelSlugName(slug.slice("agy/".length)),
       isCustom: false,
       capabilities: createModelCapabilities({
         optionDescriptors: [{

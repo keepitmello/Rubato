@@ -41,7 +41,8 @@ const work = provider({
   models: [
     { slug: "gemini-4-neon", name: "Gemini 4 Neon" },
     { slug: HYDROGEN, name: "Gemini 4 Hydrogen" },
-    { slug: "claude-opus-5-5", name: "Claude via AGY" },
+    { slug: "claude-opus-5-5", name: "Opus 5.5 (Antigravity)" },
+    { slug: "claude-opus-4-6", name: "Unsupported Claude" },
   ],
 });
 const cloudAgy = provider({
@@ -105,7 +106,7 @@ describe("roomModelMenu", () => {
           { title: "xAI", items: ["Grok 4.7"] },
         ],
       },
-      { title: "Gemini · Work", items: ["Gemini 4 Neon", "Gemini 4 Hydrogen (Default)"] },
+      { title: "Gemini · Work", items: ["Gemini 4 Neon", "Gemini 4 Hydrogen (Default)", "Opus 5.5 (Antigravity)"] },
     ]);
   });
 
@@ -123,7 +124,8 @@ describe("roomModelMenu", () => {
     const offered = rows.map((row) => row.id);
     expect(offered.some((id) => id.startsWith("rubato-pi-sub\u0000"))).toBe(false);
     expect(offered.some((id) => id.includes("rubato-companion-acp"))).toBe(false);
-    expect(offered.some((id) => id.endsWith("\u0000claude-opus-5-5"))).toBe(false);
+    expect(offered.some((id) => id.endsWith("\u0000claude-opus-5-5"))).toBe(true);
+    expect(offered.some((id) => id.endsWith("\u0000claude-opus-4-6"))).toBe(false);
     expect(offered.some((id) => id.startsWith("codex\u0000") || id.startsWith("antigravity\u0000"))).toBe(false);
   });
 

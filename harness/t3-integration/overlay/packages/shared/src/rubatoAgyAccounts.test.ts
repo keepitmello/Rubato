@@ -274,6 +274,42 @@ describe("unified AGY migration & favorites normalization", () => {
       model: "agy/sub2/gemini-4-neon",
       options: [{ id: "reasoningEffort", value: "high" }],
     });
+
+    const claudeProviders: ReadonlyArray<UnifiedAgyProviderLike> = [
+      {
+        instanceId: "rubato",
+        driver: "rubato-pi",
+        enabled: true,
+        models: [
+          {
+            slug: "agy/main/claude-opus-5-5",
+            capabilities: { optionDescriptors: [{ id: "reasoningEffort", type: "select", options: [{ id: "low" }, { id: "medium" }, { id: "high" }] }] },
+          },
+          {
+            slug: "agy/sub/claude-sonnet-5-5",
+            capabilities: { optionDescriptors: [{ id: "reasoningEffort", type: "select", options: [{ id: "low" }, { id: "medium" }, { id: "high" }] }] },
+          },
+        ],
+      },
+    ];
+    const claudeMapped = mapLegacyLocalAgySelection(
+      { instanceId: "agy-rubato-lead-sub2", model: "claude-opus-5-5-high" },
+      { instances, accountNames, providers: claudeProviders },
+    );
+    expect(claudeMapped?.selection).toEqual({
+      instanceId: "rubato",
+      model: "agy/main/claude-opus-5-5",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
+    const claudeSubMapped = mapLegacyLocalAgySelection(
+      { instanceId: "agy-rubato-lead-sub-helena", model: "claude-sonnet-5-5", options: [{ id: "thought_level", value: "xhigh" }] },
+      { instances, accountNames, providers: claudeProviders },
+    );
+    expect(claudeSubMapped?.selection).toEqual({
+      instanceId: "rubato",
+      model: "agy/sub/claude-sonnet-5-5",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
   });
 
   it("leaves non-local Antigravity selections and environments without unified agy/* untouched", () => {

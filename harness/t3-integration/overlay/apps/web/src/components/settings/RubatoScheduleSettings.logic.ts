@@ -1335,7 +1335,7 @@ export function scheduleModels(providers: readonly ServerProvider[], instances: 
   return [...rubato, ...accounts.flatMap((account) => {
     const provider = providers.find((item) => item.instanceId === account.instanceId)!;
     const isolated = isIsolatedAgy(instances?.[provider.instanceId]?.environment);
-    return provider.models.filter((model) => /^gemini-(?:[4-9]|[1-9]\d+)(?:[.-]|$)/i.test(model.slug)).map((model) => ({
+    return provider.models.filter((model) => /^(?:gemini-(?:(?:[4-9]|[1-9]\d+)(?:[.-]|$)|helium(?:[.-]|$))|claude-(?:opus|sonnet)-5-5(?:-(?:minimal|low|medium|high|xhigh|max))?$)/i.test(model.slug)).map((model) => ({
       ...choice(model),
       slug: `rubato-agy-${isolated ? "profile" : "cli"}/${provider.instanceId}/${model.slug}`,
       name: `${account.label} · ${model.name}`,

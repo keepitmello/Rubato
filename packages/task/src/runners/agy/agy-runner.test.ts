@@ -811,8 +811,23 @@ describe("createAgyManagedRunner", () => {
     const wrapped = wrapRunnerWithAgy(base, agy)
     await wrapped.start(makeSpec("/tmp", { model: "xai/grok-4.7" }))
     await wrapped.start(makeSpec("/tmp", { model: "agy/gemini-4-neon" }))
-    expect(calls).toEqual(["base:xai/grok-4.7", "agy:agy/gemini-4-neon"])
+    await wrapped.start(makeSpec("/tmp", { model: "agy/claude-opus-5-5" }))
+    await wrapped.start(makeSpec("/tmp", { model: "agy/claude-sonnet-5-5" }))
+    expect(calls).toEqual([
+      "base:xai/grok-4.7",
+      "agy:agy/gemini-4-neon",
+      "agy:agy/claude-opus-5-5",
+      "agy:agy/claude-sonnet-5-5",
+    ])
     expect(AGY_AGENT_MODELS.every((id) => isAgyAgentModel(id))).toBe(true)
+    expect(AGY_AGENT_MODELS).toContain("agy/claude-opus-5-5")
+    expect(AGY_AGENT_MODELS).toContain("agy/claude-sonnet-5-5")
+    for (const model of ["agy/claude-opus-5-5", "agy/claude-sonnet-5-5"]) {
+      expect(isAgyEffort(model, "low")).toBe(true)
+      expect(isAgyEffort(model, "medium")).toBe(true)
+      expect(isAgyEffort(model, "high")).toBe(true)
+      expect(isAgyEffort(model, "xhigh")).toBe(false)
+    }
     expect(isAgyAgentModel("google-vertex/gemini-4-argon")).toBe(false)
   })
 

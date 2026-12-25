@@ -463,6 +463,8 @@ test('availableVoiceModels returns primary AGY, isolated AGY accounts, and conne
   });
   assert.ok(models.some(m => m.model === 'agy/gemini-helium' && m.group === 'Antigravity'));
   assert.ok(models.some(m => m.model === 'agy/agy-sub/gemini-helium' && m.group === 'Antigravity · sub'));
+  assert.ok(models.some(m => m.model === 'agy/claude-opus-5-5' && m.name === 'Opus 5.5 (Antigravity)' && m.group === 'Antigravity'));
+  assert.ok(models.some(m => m.model === 'agy/agy-sub/claude-sonnet-5-5' && m.name === 'Sonnet 5.5 (Antigravity)' && m.group === 'Antigravity · sub'));
   assert.ok(models.some(m => m.model === 'anthropic/claude-haiku-5-5' && m.group === 'Anthropic'));
   assert.ok(!models.some(m => m.provider === 'xai'), 'disconnected providers are excluded');
 

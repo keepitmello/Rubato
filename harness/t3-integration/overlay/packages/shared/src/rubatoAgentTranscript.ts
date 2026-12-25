@@ -133,7 +133,19 @@ export const AGY_CHILD_MODEL_SLUGS = [
   "agy/gemini-helium",
   "agy/gemini-4-hydrogen",
   "agy/gemini-4-argon",
+  "agy/claude-opus-5-5",
+  "agy/claude-sonnet-5-5",
 ] as const;
+
+const AGY_CHILD_MODEL_LABELS: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "Opus 5.5 (Antigravity)",
+  "claude-sonnet-5-5": "Sonnet 5.5 (Antigravity)",
+};
+
+export function agyChildModelLabel(slug: string): string | null {
+  const bare = slug.trim().split("/").at(-1)?.toLowerCase() ?? "";
+  return AGY_CHILD_MODEL_LABELS[bare] ?? null;
+}
 
 export function isAgyAgentModelSlug(model: string | null | undefined): boolean {
   const trimmed = model?.trim() ?? "";

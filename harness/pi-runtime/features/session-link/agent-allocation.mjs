@@ -1037,7 +1037,11 @@ export function modelPool(model) {
     const lane = /-(sub\d*)$/.exec(rest.join("/"));
     return lane ? `Claude ${lane[1]}` : "Claude";
   }
-  if (provider === "agy") return rest.length === 1 || ["main", "default"].includes(rest[0]) ? "Neon" : null;
+  if (provider === "agy") {
+    const slug = rest.at(-1)?.toLowerCase() ?? "";
+    if (!slug.startsWith("gemini-")) return null;
+    return rest.length === 1 || ["main", "default"].includes(rest[0]) ? "Neon" : null;
+  }
   return null;
 }
 

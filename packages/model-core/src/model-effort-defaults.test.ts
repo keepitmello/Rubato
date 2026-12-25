@@ -41,6 +41,12 @@ describe("configuredModelEffort", () => {
     ["agy/main/gemini-helium", "high"],
     ["agy/sub/gemini-4-hydrogen", "medium"],
     ["agy/sub2/gemini-4-argon", "medium"],
+    ["agy/claude-opus-5-5", "high"],
+    ["agy/claude-sonnet-5-5", "high"],
+    ["agy/main/claude-opus-5-5", "high"],
+    ["agy/sub/claude-sonnet-5-5", "high"],
+    ["google-antigravity/claude-opus-5-5", "high"],
+    ["google-antigravity/claude-sonnet-5-5", "high"],
     [`google-vertex/${VERTEX_ARGON}`, "medium"],
   ] as const)("#given %s #then the seeded default is %s", (model, effort) => {
     expect(configuredModelEffort(model)).toBe(effort)

@@ -45,9 +45,12 @@ it("offers Gemini 4+ once per official login, with its catalog reasoning options
   const hydrogen = { slug: "gemini-4-hydrogen", name: "Hydrogen", capabilities: {
     optionDescriptors: [{ id: "reasoningEffort", type: "select", options }],
   } };
+  const opus = { slug: "claude-opus-5-5", name: "Opus 5.5 (Antigravity)", capabilities: {
+    optionDescriptors: [{ id: "reasoningEffort", type: "select", options }],
+  } };
   const providers = ["lead", "another-agent", "work"].map(instanceId => ({
     instanceId, driver: "antigravity", enabled: true, status: "ready", displayName: "Work",
-    models: [hydrogen, { slug: "gemini-3-test", name: "Older" }],
+    models: [hydrogen, opus, { slug: "gemini-3-test", name: "Older" }, { slug: "claude-opus-4-6", name: "Unsupported" }],
   }));
   const settings = Object.fromEntries(providers.map(({ instanceId }) => [instanceId, { environment: [
     { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead" },
@@ -55,7 +58,9 @@ it("offers Gemini 4+ once per official login, with its catalog reasoning options
   ] }]));
   expect(scheduleModels(providers as never, settings as never)).toEqual([
     { slug: `rubato-agy-cli/lead/${hydrogen.slug}`, name: "Antigravity · Hydrogen", reasoning: options },
+    { slug: `rubato-agy-cli/lead/${opus.slug}`, name: "Antigravity · Opus 5.5 (Antigravity)", reasoning: options },
     { slug: `rubato-agy-profile/work/${hydrogen.slug}`, name: "Work · Hydrogen", reasoning: options },
+    { slug: `rubato-agy-profile/work/${opus.slug}`, name: "Work · Opus 5.5 (Antigravity)", reasoning: options },
   ]);
 });
 

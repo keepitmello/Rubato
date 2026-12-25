@@ -15,6 +15,7 @@ import {
   formatSeatPicks,
   injectModelGuideAllocation,
   modelPool,
+  providerFamily,
   mutateAllocationNotes,
   normalizeAllocation,
   orderSeat,
@@ -390,7 +391,14 @@ test("orderSeat and resolveSeatCandidates order pools by quota headroom, drop ex
   assert.equal(modelPool(OPUS_SUB), "Claude sub");
   assert.equal(modelPool(NEON), "Neon");
   assert.equal(modelPool("agy/sub/gemini-4-neon"), null);
+  assert.equal(modelPool("agy/claude-opus-5-5"), null);
+  assert.equal(modelPool("agy/main/claude-opus-5-5"), null);
+  assert.equal(modelPool("agy/default/claude-sonnet-5-5"), null);
+  assert.equal(modelPool("agy/sub/claude-sonnet-5-5"), null);
   assert.equal(modelPool(ASTRA), null);
+  assert.equal(providerFamily("agy/claude-opus-5-5"), "anthropic");
+  assert.equal(providerFamily("agy/main/claude-sonnet-5-5"), "anthropic");
+  assert.equal(providerFamily("agy/main/gemini-4-neon"), "google");
 
   const neonAhead = [
     { label: "Claude", out: false, tier: 0, score: 9 },

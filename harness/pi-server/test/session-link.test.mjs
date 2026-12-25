@@ -1590,6 +1590,19 @@ test('create writes SCHEDULED_AGY_ENTRY for Antigravity Neon models and returns 
     env.api.create({ from: segno.id, cwd: env.root, text: 'bad', model: 'rubato-agy-cli/bad-slug' }),
     { code: 'invalid' },
   );
+  await assert.rejects(
+    env.api.create({ from: segno.id, cwd: env.root, text: 'bad claude effort', model: 'agy/main/claude-opus-5-5', thinking: 'xhigh' }),
+    { code: 'invalid' },
+  );
+  const createdClaude = await env.api.create({
+    from: segno.id,
+    cwd: env.root,
+    title: 'Claude worker',
+    text: 'check claude',
+    model: 'agy/main/claude-opus-5-5',
+    thinking: 'high',
+  });
+  assert.equal(createdClaude.thinking, 'high');
 });
 
 test('read and list include in-flight .live.json progress while a session is running and ignore it once idle', async (t) => {

@@ -3,7 +3,7 @@ import { inflateSync } from "node:zlib";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { AGY_CHILD_MODEL_SLUGS, type AgentControlState, type AgentHierarchy, type AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
+import { AGY_CHILD_MODEL_SLUGS, agyChildModelLabel, type AgentControlState, type AgentHierarchy, type AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import type { AppBarProps } from "../../components/ui/AppBar.types";
 import { getContextRingImageSource } from "../rubato-cache/contextRingImage";
@@ -155,7 +155,7 @@ vi.mock("./roomPoll", () => ({ startRoomPoll: (delay: number, poll: () => void) 
 
 const pi = "openai-codex/gpt-6.2-sol";
 const other = "anthropic/claude-opus-4-6";
-const [neon, carbon, helium, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
+const [neon, carbon, helium, hydrogen, argon, opus, sonnet] = AGY_CHILD_MODEL_SLUGS;
 const lead = { id: "lead", projectId: "project", modelSelection: { instanceId: "rubato", model: other } };
 const config = {
   environment: { label: "Mac" },
@@ -520,12 +520,14 @@ it.each([
   { model: hydrogen, effort: "xhigh" },
   { model: carbon, effort: "high" },
   { model: argon, effort: "high" },
+  { model: opus, effort: "high" },
+  { model: sonnet, effort: "high" },
 ])("sends $effort when switching from Neon xhigh to $model", async ({ model, effort }) => {
   act(render);
   await poll({ control: { ...running, runner: "agy", model: neon, effort: "xhigh" } });
   await click("Settings");
   state.post.mockResolvedValueOnce({ model, effort });
-  await click(formatModelSlugName(model.slice("agy/".length)));
+  await click(agyChildModelLabel(model) ?? formatModelSlugName(model.slice("agy/".length)));
   expect(state.post).toHaveBeenLastCalledWith("mac", "/rubato/agents", "setModel", { ...target, model, effort });
 });
 
@@ -534,7 +536,15 @@ it("offers each AGY child model once, clamps incompatible effort, and keeps pend
   const agy = { ...running, runner: "agy", model: neon, effort: "xhigh" } as const;
   await poll({ control: agy });
   await click("Settings");
-  expect(rows("Model")).toEqual(["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini Helium", "Gemini 4 Hydrogen", "Gemini 4 Argon"]);
+  expect(rows("Model")).toEqual([
+    "Gemini 4 Neon",
+    "Gemini 4 Carbon",
+    "Gemini Helium",
+    "Gemini 4 Hydrogen",
+    "Gemini 4 Argon",
+    "Opus 5.5 (Antigravity)",
+    "Sonnet 5.5 (Antigravity)",
+  ]);
   expect(rows("Reasoning")).toEqual(["Low", "Medium", "High", "Extra High"]);
   state.post.mockResolvedValueOnce({ model: carbon, effort: "high", pending: true });
   await click("Gemini 4 Carbon");

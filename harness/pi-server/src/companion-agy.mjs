@@ -6,7 +6,7 @@ import { accountHome } from '../../companion/home.mjs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { AGY_GEMINI_MODEL, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { isSupportedAgyModel, PRODUCT_MODEL_ORDER, productCatalogLabel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 import { AGY_CONTEXT_WINDOW, agyEffectiveContextWindow } from '../../rubato-pi/src/context-budget.mjs';
 import { isCompanionWindowBoundary as isAgyWindowBoundary } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { assertRequestWireBytes, usesAcpHistory } from '../../rubato-pi/src/context-notes/request-budget.mjs';
@@ -432,7 +432,7 @@ export async function sameReadTarget(a, b, { platform = process.platform, resolv
 }
 // A model id that carries its effort (`gemini-4-neon-high`, how older Antigravity catalogs list it):
 // any effort a route can be created at, so a suffixed request means the same as that effort asked separately.
-const EFFORT_SUFFIX = new RegExp(`^(gemini-.+)-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
+const EFFORT_SUFFIX = new RegExp(`^((?:gemini-.+|claude-(?:opus|sonnet)-5-5))-(${SCHEDULED_AGY_EFFORTS.join('|')})$`);
 
 /** Thinking levels exposed in Rubato pickers for an Antigravity Gemini model. */
 export function agyThinkingLevelMap(model) {
@@ -495,7 +495,7 @@ export async function listConfiguredAgyAccounts(env = process.env) {
     const isolated = /^(1|true)$/i.test(flags.get('RUBATO_LOCAL_AGY_ISOLATED') ?? '');
     const rawLabel = agyAccountRawLabel(instanceId, inst, accountNames);
     const customModels = Array.isArray(inst?.config?.customModels)
-      ? inst.config.customModels.filter((m) => typeof m === 'string' && AGY_GEMINI_MODEL.test(m.trim())).map((m) => m.trim())
+      ? inst.config.customModels.filter((m) => typeof m === 'string' && isSupportedAgyModel(m.trim())).map((m) => m.trim())
       : [];
     const profile = agyInstanceProfile(instanceId, inst, state, home);
     const command = resolveAgyBinaryPath(inst, { env, stateDir: state }) ?? String(inst?.config?.binaryPath ?? '').trim();
@@ -541,10 +541,18 @@ export async function listConfiguredAgyAccounts(env = process.env) {
   });
 }
 
-/** Unified Pi catalog rows for every configured AGY Google account and Gemini model. */
+/** Unified Pi catalog rows for every configured AGY Google account and supported Antigravity model. */
 export async function listConfiguredAgyModels(env = process.env) {
   const accounts = await listConfiguredAgyAccounts(env);
-  const baseModels = PRODUCT_MODEL_ORDER.agy ?? ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-helium', 'gemini-4-hydrogen'];
+  const baseModels = PRODUCT_MODEL_ORDER.agy ?? [
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-4-argon',
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+  ];
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const rows = [];
   for (const account of accounts) {
@@ -552,10 +560,10 @@ export async function listConfiguredAgyModels(env = process.env) {
     for (const custom of account.customModels) {
       if (!models.includes(custom)) models.push(custom);
     }
-    for (const geminiModel of models) {
+    for (const agyModel of models) {
       // Key unified picker selections by immutable provider instanceId so renaming an account
       // updates its display label without breaking saved threads or switching accounts (#58).
-      const id = `${account.instanceId}/${geminiModel}`;
+      const id = `${account.instanceId}/${agyModel}`;
       const agyAccount = {
         instanceId: account.instanceId,
         alias: account.alias,
@@ -568,11 +576,16 @@ export async function listConfiguredAgyModels(env = process.env) {
         name: productCatalogLabel({ provider: 'agy', id, agyAccount }),
         api: 'rubato-ordinary-acp',
         reasoning: true,
-        thinkingLevelMap: agyThinkingLevelMap(geminiModel),
-        startThinkingLevel: (geminiModel === 'gemini-4-neon' || geminiModel === 'gemini-helium') ? 'high' : 'medium',
+        thinkingLevelMap: agyThinkingLevelMap(agyModel),
+        startThinkingLevel: (
+          agyModel === 'gemini-4-neon'
+          || agyModel === 'gemini-helium'
+          || agyModel === 'claude-opus-5-5'
+          || agyModel === 'claude-sonnet-5-5'
+        ) ? 'high' : 'medium',
         input: ['text', 'image'],
         contextWindow: AGY_CONTEXT_WINDOW,
-        maxTokens: geminiModel === 'gemini-helium' ? 131_072 : 65_536,
+        maxTokens: agyModel === 'gemini-helium' ? 131_072 : 65_536,
         cost,
         agyAccount,
       });
@@ -620,7 +633,7 @@ function resolveAgyInstanceEntry(instances, selection, accountNames) {
 
 export async function resolveCompanionAgy(selection, env = process.env) {
   if (!selection || selection.model.includes('/')) return null;
-  if (!AGY_GEMINI_MODEL.test(selection.model)) throw new Error('Choose a Gemini model from Antigravity.');
+  if (!isSupportedAgyModel(selection.model)) throw new Error('Choose a supported model from Antigravity.');
   const { home, state } = t3StateDirOf(env);
   const settings = JSON.parse(await readFile(path.join(state, 'settings.json'), 'utf8'));
   const { resolvedId, instance } = resolveAgyInstanceEntry(settings.providerInstances, selection, settings.rubatoAccountNames);
@@ -1069,7 +1082,7 @@ export async function openCompanionAgy({ account, scheduled, ordinary = false, n
           const result = await connection.request('session/set_config_option',
             { sessionId, configId: selected.config.id, value: selected.model });
           if (result.configOptions?.find(c => c.id === selected.config.id)?.currentValue !== selected.model)
-            throw new Error('Antigravity did not accept the selected Gemini model');
+            throw new Error('Antigravity did not accept the selected model');
           configOptions = result.configOptions;
         } else await connection.request('session/set_model', { sessionId, modelId: selected.model });
       }

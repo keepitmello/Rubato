@@ -16,7 +16,7 @@ import { TURN_RETRY_SUPPRESSION_PREFIX } from '../../pi-runtime/features/provide
 import { AGY_CONTEXT_WINDOW, GROK_HARD_TOKENS } from '../../rubato-pi/src/context-budget.mjs';
 import {t3Modules} from './t3-source.mjs';
 import { CODEX_ULTRAFAST_MODEL_IDS } from '../../../packages/model-core/src/product-model-catalog.mjs';
-import { SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
+import { SCHEDULED_AGY_CLAUDE_EFFORTS, SCHEDULED_AGY_EFFORTS, scheduledAgy } from '../../pi-server/src/scheduled-agy.mjs';
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 const fixture = fileURLToPath(new URL('../../pi-server/test/fixtures/rpc.mjs', import.meta.url));
 const until = async (predicate) => { for (let i=0;i<500;i++) { if (await predicate()) return; await delay(10); } throw new Error('Condition did not settle'); };
@@ -1156,8 +1156,8 @@ test('every route form, Gemini model shape and effort crosses the engine from it
   const { root, bridge, external } = await setup(t);
   const forms = (model) => [`agy/${model}`, `agy/sub/${model}`, `rubato-agy-cli/agy-rubato-lead/${model}`,
     `rubato-agy-profile/agy-rubato-lead-sub2/${model}`];
-  const models = ['gemini-4-argon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4.1-neon', 'gemini-10-neon'];
-  const efforts = [...SCHEDULED_AGY_EFFORTS, null];
+  const models = ['gemini-4-argon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4.1-neon', 'gemini-10-neon', 'claude-opus-5-5', 'claude-sonnet-5-5'];
+  const effortsFor = (model) => [...(model.startsWith('claude-') ? SCHEDULED_AGY_CLAUDE_EFFORTS : SCHEDULED_AGY_EFFORTS), null];
   const records = [];
   const connection = await bridge.openRpc({ threadId: 'route-matrix', cwd: root, onRecord: (record) => records.push(record) });
   t.after(() => connection.close());
@@ -1170,11 +1170,14 @@ test('every route form, Gemini model shape and effort crosses the engine from it
     return reply;
   };
   const made = [];
-  for (const model of models) for (const agyModel of forms(model)) for (const thinking of efforts)
-    made.push({ model, agyModel, thinking, created: await external.create({ cwd: root, agy: { model: agyModel, thinking } }) });
+  for (const model of models) {
+    const modelEfforts = effortsFor(model);
+    for (const agyModel of forms(model)) for (const thinking of modelEfforts)
+      made.push({ model, agyModel, thinking, first: thinking === modelEfforts[0], created: await external.create({ cwd: root, agy: { model: agyModel, thinking } }) });
+  }
   const listed = await bridge.inventory();
   let crossed = 0;
-  for (const { model, agyModel, thinking, created } of made) {
+  for (const { model, agyModel, thinking, first, created } of made) {
     const row = listed.find((item) => item.sessionId === created.sessionId);
     assert.deepEqual([row.agyModel, row.agyThinking], [agyModel, thinking ?? undefined]);
     const selection = bridge.engineModelSelection(row);
@@ -1182,11 +1185,12 @@ test('every route form, Gemini model shape and effort crosses the engine from it
     assert.deepEqual(selection, { model: `${route.provider}/${route.instanceId}/${model}`,
       options: thinking ? [{ id: 'thought_level', value: thinking }] : [] }, `${agyModel} ${thinking}`);
     // A worker per route (form and model); every effort's selection crosses to it, named and legacy.
-    if (thinking !== efforts[0]) continue;
+    if (!first) continue;
     assert.equal((await ask({ type: 'switch_session', sessionPath: created.sessionId })).success, true);
     const split = selection.model.indexOf('/');
     assert.equal((await ask({ type: 'set_model', provider: selection.model.slice(0, split), modelId: selection.model.slice(split + 1) })).success, true);
-    for (const effort of SCHEDULED_AGY_EFFORTS) for (const named of [true, false]) {
+    const validEfforts = model.startsWith('claude-') ? SCHEDULED_AGY_CLAUDE_EFFORTS : SCHEDULED_AGY_EFFORTS;
+    for (const effort of validEfforts) for (const named of [true, false]) {
       const reply = await ask({ type: 'rubato_selection', ...(named ? { model: selection.model } : {}),
         options: [{ id: 'thought_level', value: effort }] });
       assert.deepEqual([reply.success, reply.error], [true, undefined], `${agyModel} ${effort} named=${named}`);
@@ -1196,7 +1200,9 @@ test('every route form, Gemini model shape and effort crosses the engine from it
       crossed++;
     }
   }
-  assert.deepEqual([made.length, crossed], [models.length * 4 * efforts.length, models.length * 4 * SCHEDULED_AGY_EFFORTS.length * 2]);
+  const expectedMade = models.reduce((sum, model) => sum + 4 * effortsFor(model).length, 0);
+  const expectedCrossed = models.reduce((sum, model) => sum + 4 * (model.startsWith('claude-') ? SCHEDULED_AGY_CLAUDE_EFFORTS.length : SCHEDULED_AGY_EFFORTS.length) * 2, 0);
+  assert.deepEqual([made.length, crossed], [expectedMade, expectedCrossed]);
 });
 
 test('a session list row on an Antigravity route becomes the thread selection its engine runs', () => {
@@ -1209,6 +1215,11 @@ test('a session list row on an Antigravity route becomes the thread selection it
   assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/gemini-4-neon' }), { model:'agy/default/gemini-4-neon', options:[] });
   assert.deepEqual(bridge.engineModelSelection({ agyModel:'rubato-agy-profile/agy-sub/gemini-4-neon', agyThinking:'high' }),
     { model:'rubato-agy-profile/agy-sub/gemini-4-neon', options:[{ id:'thought_level', value:'high' }] });
+  assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/main/claude-opus-5-5', agyThinking:'high' }),
+    { model:'agy/main/claude-opus-5-5', options:[{ id:'thought_level', value:'high' }] });
+  assert.deepEqual(bridge.engineModelSelection({ agyModel:'agy/claude-sonnet-5-5' }),
+    { model:'agy/default/claude-sonnet-5-5', options:[] });
+  assert.equal(bridge.engineModelSelection({ agyModel:'agy/main/claude-opus-5-5', agyThinking:'xhigh' }), null);
   assert.equal(bridge.engineModelSelection({}), null);
   assert.equal(bridge.engineModelSelection({ agyModel:'agy/main/not-a-gemini' }), null);
 });

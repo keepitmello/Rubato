@@ -69,6 +69,12 @@ function isGeminiHelium(model: string): boolean {
   return (provider === "google" || provider === "google-antigravity" || provider === "agy") && id === "gemini-helium"
 }
 
+/** Antigravity opens Claude Opus 5.5 and Sonnet 5.5 at thought_level "high" (low/medium/high). */
+function isAntigravityClaude(model: string): boolean {
+  const { provider, id } = providerAndId(model)
+  return (provider === "google-antigravity" || provider === "agy") && (id === "claude-opus-5-5" || id === "claude-sonnet-5-5")
+}
+
 /**
  * Seeded model-owned effort. Callers omit effort unless they need a manual override.
  *
@@ -79,7 +85,7 @@ export function configuredModelEffort(model: string): ConfiguredModelEffort | un
   if (typeof model !== "string" || model.trim().length === 0) return undefined
   if (/^(?:anthropic\/)?claude-(?:opus|sonnet)-5-6(?:-sub2?)?$/i.test(model)) return "medium"
   if (isSolModel(model) || isAntigravityFlash(model) || isGemini4Argon(model) || isGemini4Carbon(model) || isGemini4Hydrogen(model)) return "medium"
-  if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model) || isGeminiHelium(model)) return "high"
+  if (isClaudeOpus5Model(model) || isClaudeFable5Model(model) || isGrok47Model(model) || isAntigravityNeon(model) || isGeminiHelium(model) || isAntigravityClaude(model)) return "high"
   return undefined
 }
 

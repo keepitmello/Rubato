@@ -22,6 +22,11 @@ export const CURSOR_GROK_PRESENTED_ID: string = catalog.CURSOR_GROK_PRESENTED_ID
 export const CURSOR_GROK_BASE_ID: string = catalog.CURSOR_GROK_BASE_ID
 export const CURSOR_GROK_DEFAULT_FAST_ID: string = catalog.CURSOR_GROK_DEFAULT_FAST_ID
 export const CURSOR_GROK_LIVE_IDS: readonly string[] = catalog.CURSOR_GROK_LIVE_IDS
+export const AGY_GEMINI_MODEL: RegExp = catalog.AGY_GEMINI_MODEL
+export const AGY_CLAUDE_EFFORTS: readonly string[] = catalog.AGY_CLAUDE_EFFORTS
+export const AGY_CLAUDE_MODEL: RegExp = catalog.AGY_CLAUDE_MODEL
+export const AGY_SUPPORTED_MODEL: RegExp = catalog.AGY_SUPPORTED_MODEL
+export const isSupportedAgyModel: (model: unknown) => boolean = catalog.isSupportedAgyModel
 
 export const catalogSlugs: () => string[] = catalog.catalogSlugs
 export const isProductCatalogRow: (item: ProductCatalogItem | null | undefined) => boolean = catalog.isProductCatalogRow

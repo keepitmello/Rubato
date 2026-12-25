@@ -40,15 +40,45 @@ import {
 import { scheduledAgy } from '../src/scheduled-agy.mjs';
 import { installModelGuideRuntime, MODEL_GUIDE_REFRESH_BLOCK } from '../../pi-runtime/features/session-link/model-guide-runtime.mjs';
 
-test('scheduled, ordinary and companion AGY accept the same custom Gemini slugs as discovery', () => {
-  for (const model of ['gemini-3.8-flash', 'gemini-2.5-pro', 'gemini-helium']) {
+test('scheduled, ordinary and companion AGY accept the same supported Gemini and Claude 5.5 slugs as discovery', () => {
+  for (const model of ['gemini-3.8-flash', 'gemini-2.5-pro', 'gemini-helium', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5-high', 'claude-sonnet-5-5-medium']) {
     const selection = scheduledAgy(`agy/work/${model}`);
     assert.equal(selection.model, model);
     assert.equal(scheduledAgy(`rubato-agy-cli/work/${model}`).model, model);
     assert.deepEqual(parseOrdinaryAgyModel('agy', `work/${model}`).selection, selection);
     assert.deepEqual(normalizeCompanionAgySelection({ instanceId: 'rubato', model: `agy/work/${model}` }), selection);
   }
+  for (const base of ['claude-opus-5-5', 'claude-sonnet-5-5']) {
+    const session = { configOptions: [
+      { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon' }, { value: base }] },
+      { id: 'thought_level', category: 'thought_level', currentValue: 'high', options: ['low', 'medium', 'high'].map(value => ({ value })) },
+    ] };
+    assert.deepEqual(acpModelSelection(session, `${base}-medium`, { thinking: null }), {
+      model: base, current: 'gemini-4-neon', config: session.configOptions[0], effort: 'medium',
+    });
+    assert.deepEqual(acpModelSelection(session, base, undefined, 'low'), {
+      model: base, current: 'gemini-4-neon', config: session.configOptions[0], effort: 'low',
+    });
+  }
   assert.throws(() => scheduledAgy('agy/work/gemini-foo'), /Invalid/);
+  assert.throws(() => scheduledAgy('agy/work/claude-opus-4-6'), /Invalid/);
+  assert.throws(() => scheduledAgy('agy/work/claude-opus-5-6'), /Invalid/);
+  for (const route of [
+    'agy/claude-opus-5-5',
+    'agy/main/claude-opus-5-5',
+    'agy/sub/claude-sonnet-5-5',
+    'rubato-agy-profile/work/claude-opus-5-5',
+  ]) {
+    for (const effort of ['low', 'medium', 'high', null, undefined]) {
+      assert.equal(scheduledAgy(route, effort).thinking, effort ?? null);
+    }
+    for (const bad of ['xhigh', 'max', 'minimal', 'off']) {
+      assert.throws(() => scheduledAgy(route, bad), /Invalid scheduled Antigravity effort/);
+    }
+  }
+  for (const suffixed of ['agy/main/claude-opus-5-5-xhigh', 'agy/sub/claude-sonnet-5-5-max', 'agy/claude-opus-5-5-minimal']) {
+    assert.throws(() => scheduledAgy(suffixed), /Invalid scheduled Antigravity selection/);
+  }
 });
 
 function makeSessionManager(id = 'ordinary-session') {
@@ -1733,8 +1763,15 @@ test('sole isolated sub2 account keeps its [sub2] picker label and refuses legac
       ['agy-rubato-lead-sub2/gemini-4-argon', 'Argon 4 [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/gemini-helium', 'Helium [sub2]', false, 'sub2'],
       ['agy-rubato-lead-sub2/gemini-4-hydrogen', 'Hydrogen 4 [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/claude-opus-5-5', 'Opus 5.5 (Antigravity) [sub2]', false, 'sub2'],
+      ['agy-rubato-lead-sub2/claude-sonnet-5-5', 'Sonnet 5.5 (Antigravity) [sub2]', false, 'sub2'],
     ],
   );
+  for (const slug of ['claude-opus-5-5', 'claude-sonnet-5-5']) {
+    const row = models.find((m) => m.id === `agy-rubato-lead-sub2/${slug}`);
+    assert.equal(row?.startThinkingLevel, 'high');
+    assert.deepEqual(row?.thinkingLevelMap, { low: 'low', medium: 'medium', high: 'high' });
+  }
 
   for (const mainModel of ['agy/main/gemini-4-neon', 'agy/default/gemini-4-neon']) {
     await assert.rejects(

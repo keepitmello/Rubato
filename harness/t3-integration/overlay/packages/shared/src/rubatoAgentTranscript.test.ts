@@ -6,6 +6,7 @@ import {
   agentTurnItems,
   agentTurnOpen,
   agyChildEffortLevels,
+  agyChildModelLabel,
   clampAgentEffortForModel,
   flattenAgentHierarchy,
   hierarchyAncestors,
@@ -80,19 +81,24 @@ describe("agent controls", () => {
     for (const model of ["agy/gemini-4-neon", "agy/account/gemini-helium", "agy/account/gemini-4-hydrogen"]) {
       expect(agyChildEffortLevels(model)).toEqual(["low", "medium", "high", "xhigh"]);
     }
-    for (const model of ["gemini-4-carbon", "agy/gemini-4-argon", "unknown"]) {
+    for (const model of ["gemini-4-carbon", "agy/gemini-4-argon", "agy/claude-opus-5-5", "agy/claude-sonnet-5-5", "unknown"]) {
       expect(agyChildEffortLevels(model)).toEqual(["low", "medium", "high"]);
     }
+    expect(agyChildModelLabel("agy/claude-opus-5-5")).toBe("Opus 5.5 (Antigravity)");
+    expect(agyChildModelLabel("agy/claude-sonnet-5-5")).toBe("Sonnet 5.5 (Antigravity)");
+    expect(agyChildModelLabel("agy/gemini-4-neon")).toBeNull();
   });
 
   it("carries Neon xhigh to Helium and Hydrogen but steps down to high for Carbon and Argon", () => {
-    const [neon, carbon, helium, hydrogen, argon] = AGY_CHILD_MODEL_SLUGS;
+    const [neon, carbon, helium, hydrogen, argon, opus, sonnet] = AGY_CHILD_MODEL_SLUGS;
     const effort = clampAgentEffortForModel(neon, "xhigh");
     expect(effort).toBe("xhigh");
     expect(clampAgentEffortForModel(helium, effort)).toBe("xhigh");
     expect(clampAgentEffortForModel(hydrogen, effort)).toBe("xhigh");
     expect(clampAgentEffortForModel(carbon, effort, [])).toBe("high");
     expect(clampAgentEffortForModel(argon, effort)).toBe("high");
+    expect(clampAgentEffortForModel(opus, effort)).toBe("high");
+    expect(clampAgentEffortForModel(sonnet, effort)).toBe("high");
     expect(clampAgentEffortForModel(neon, effort, ["low", "medium"])).toBe("medium");
   });
 

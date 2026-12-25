@@ -333,6 +333,12 @@ test("session_create picks the model by full or bare id and passes the effort; a
   assert.equal(calls.at(-1).args.model, "agy/gemini-4-neon");
   result = await execute(pi, "session_create", { text: "neon main", model: "agy/main/gemini-4-neon", effort: "medium" }, withModels);
   assert.equal(calls.at(-1).args.model, "agy/main/gemini-4-neon");
+  result = await execute(pi, "session_create", { text: "agy opus", model: "agy/main/claude-opus-5-5", effort: "high" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/main/claude-opus-5-5");
+  result = await execute(pi, "session_create", { text: "agy sonnet", model: "agy/claude-sonnet-5-5", effort: "medium" }, withModels);
+  assert.equal(calls.at(-1).args.model, "agy/claude-sonnet-5-5");
+  result = await execute(pi, "session_create", { text: "agy profile opus", model: "rubato-agy-profile/agy-rubato-lead-sub/claude-opus-5-5", effort: "high" }, withModels);
+  assert.equal(calls.at(-1).args.model, "rubato-agy-profile/agy-rubato-lead-sub/claude-opus-5-5");
 });
 
 test("session_create prints Quota line when the engine returns a quota summary", async () => {

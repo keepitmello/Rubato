@@ -1,4 +1,4 @@
-import { AGY_GEMINI_MODEL } from '../../../packages/model-core/src/product-model-catalog.mjs';
+import { AGY_CLAUDE_EFFORTS, AGY_CLAUDE_MODEL, isSupportedAgyModel } from '../../../packages/model-core/src/product-model-catalog.mjs';
 
 // This entry is written with the session header, before inventory can open the thread.
 export const SCHEDULED_AGY_ENTRY = 'rubato.scheduled-agy';
@@ -6,7 +6,19 @@ export const SCHEDULED_ACCOUNT_ERROR = 'Could not open scheduled Antigravity acc
 
 /** The efforts an Antigravity route can be created at; the route keeps it for the session. */
 export const SCHEDULED_AGY_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'off']);
+export const SCHEDULED_AGY_CLAUDE_EFFORTS = AGY_CLAUDE_EFFORTS;
 const THINKING = new Set(SCHEDULED_AGY_EFFORTS);
+const CLAUDE_THINKING = new Set(SCHEDULED_AGY_CLAUDE_EFFORTS);
+
+function validateScheduledEffort(model, slug, thinking) {
+  if (thinking == null) return;
+  if (!THINKING.has(thinking)) {
+    throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
+  }
+  if (AGY_CLAUDE_MODEL.test(slug) && !CLAUDE_THINKING.has(thinking)) {
+    throw new Error(`Invalid scheduled Antigravity effort "${thinking}" for ${model}; supported: ${SCHEDULED_AGY_CLAUDE_EFFORTS.join(', ')}`);
+  }
+}
 
 export function scheduledAgy(model, thinking) {
   if (typeof model !== 'string') return null;
@@ -15,17 +27,20 @@ export function scheduledAgy(model, thinking) {
   }
   if (/^agy\//.test(model)) {
     const parts = model.split('/');
-    if (parts.length === 2 && AGY_GEMINI_MODEL.test(parts[1])) {
+    if (parts.length === 2 && isSupportedAgyModel(parts[1])) {
+      validateScheduledEffort(model, parts[1], thinking);
       return { provider: 'agy', instanceId: 'default', alias: 'default', model: parts[1], thinking: thinking ?? null };
     }
-    if (parts.length === 3 && /^[\w.:-]+$/.test(parts[1]) && AGY_GEMINI_MODEL.test(parts[2])) {
+    if (parts.length === 3 && /^[\w.:-]+$/.test(parts[1]) && isSupportedAgyModel(parts[2])) {
+      validateScheduledEffort(model, parts[2], thinking);
       return { provider: 'agy', instanceId: parts[1], alias: parts[1], model: parts[2], thinking: thinking ?? null };
     }
     throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
   }
   if (!/^rubato-agy-(cli|profile)\//.test(model)) return null;
   const [provider, instanceId, slug, ...extra] = model.split('/');
-  if (extra.length || !/^[\w.:-]+$/.test(instanceId) || !AGY_GEMINI_MODEL.test(slug ?? ''))
+  if (extra.length || !/^[\w.:-]+$/.test(instanceId) || !isSupportedAgyModel(slug ?? ''))
     throw new Error(`Invalid scheduled Antigravity selection: ${model}`);
+  validateScheduledEffort(model, slug, thinking);
   return { provider, instanceId, model: slug, isolated: provider.endsWith('-profile'), thinking: thinking ?? null };
 }
