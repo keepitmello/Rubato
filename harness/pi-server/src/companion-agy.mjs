@@ -1971,7 +1971,15 @@ export function createCompanionAgyProvider({ account, companionId, scheduled, or
                 const turn = currentTurn;
                 if (!turn) throw new Error('No active companion turn');
                 turn.signal.throwIfAborted();
-                return deliverToAgy(turn, name, turn.executeTool(name, args, {
+                // AGY's MCP client aborts any single tool call at 3 minutes. Keeping bash's ~60s
+                // foreground auto-detach enabled prevents long commands from hitting that ceiling
+                // while preserving timeout as the detached process's kill deadline.
+                let effectiveArgs = args;
+                if (name === 'bash' && args && typeof args === 'object' && !Array.isArray(args) && args.wait_for_exit) {
+                  const { wait_for_exit: _ignored, ...rest } = args;
+                  effectiveArgs = rest;
+                }
+                return deliverToAgy(turn, name, turn.executeTool(name, effectiveArgs, {
                   ...toolOptions,
                   signal: toolOptions?.signal ? AbortSignal.any([turn.signal, toolOptions.signal]) : turn.signal,
                 }));

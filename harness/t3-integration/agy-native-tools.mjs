@@ -1589,7 +1589,12 @@ export async function openAgyNativeTools({ cwd = process.cwd(), env = process.en
       signal: active.signal,
       listTools: () => listSessionMcpTools(session, { nativeRead }).filter(tool => !isSessionRecordTool(tool.name)).map(tool => withSlimToolDescription(tool)),
       executeTool: async (name, args, options) => {
-        const result = await session.executeTool(name, args, options);
+        let effectiveArgs = args;
+        if (name === 'bash' && args && typeof args === 'object' && !Array.isArray(args) && args.wait_for_exit) {
+          const { wait_for_exit: _ignored, ...rest } = args;
+          effectiveArgs = rest;
+        }
+        const result = await session.executeTool(name, effectiveArgs, options);
         return childWake && name === 'read' && !result.isError
           ? deliverAgyChildMedia(result, childWake, options.signal) : result;
       },

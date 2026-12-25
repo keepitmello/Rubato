@@ -1597,3 +1597,57 @@ test('mid-turn new_context ends an AGY ACP turn cleanly, exposes completedToolId
   }
 });
 
+test('AGY MCP strips wait_for_exit on bash calls so foreground auto-detach stays below AGY 3m ceiling', async () => {
+  let mcpExecute;
+  const recorded = [];
+  const entries = [{ id: 'u1', type: 'message', message: { role: 'user', content: 'run collect' } }];
+  const route = createCompanionAgyProvider({
+    companionId: 'ordinary-bash-detach',
+    ordinary: true,
+    account: { model: 'gemini-4-neon-high' },
+    sessionManager: {
+      getSessionId: () => 'ordinary-bash-detach',
+      getBranch: () => entries,
+      getEntries: () => entries,
+      appendCustomEntry() {},
+    },
+    createAssistantMessageEventStream: () => {
+      let done;
+      const promise = new Promise(r => { done = r; });
+      return { push() {}, end(out) { done(out); }, result: promise };
+    },
+    getCurrentSystemPrompt: () => 'Lead prompt',
+    markResolved: () => {},
+    open: async () => ({
+      sessionId: 'native-bash-detach',
+      closed: false,
+      close() { this.closed = true; },
+      async prompt() {
+        await mcpExecute('bash', { command: 'python3 collect.py', timeout: 1200, wait_for_exit: true }, {});
+        await mcpExecute('eval', { code: '1+1', wait_for_exit: true }, {});
+      },
+    }),
+  });
+
+  const stream = route.config.streamSimple(route.config.models[0], {
+    messages: [{ role: 'user', content: 'run collect' }],
+  }, {
+    providerExecCwd: '/tmp',
+    providerOpenSessionMcp: async ({ executeTool }) => {
+      mcpExecute = executeTool;
+      return { url: 'http://localhost/mcp', headers: [{ value: 'tok' }], close() {} };
+    },
+    providerExecuteTool: async (name, args) => {
+      recorded.push({ name, args });
+      return { content: [{ type: 'text', text: 'ok' }] };
+    },
+  });
+
+  await stream.result;
+  assert.deepEqual(recorded, [
+    { name: 'bash', args: { command: 'python3 collect.py', timeout: 1200 } },
+    { name: 'eval', args: { code: '1+1', wait_for_exit: true } },
+  ]);
+  route.close();
+});
+
