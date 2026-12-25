@@ -140,6 +140,15 @@ describe("schedule form", () => {
     expect(inputFromForm({ ...emptyForm(now) })).toBeNull();
   });
 
+  it("can save a session task in a Windows project folder selected on the host", () => {
+    for (const cwd of ["C:\\work\\Rubato", "D:/work/Rubato", "\\\\server\\share\\Rubato"]) {
+      const form = filled({ cwd, systemPromptMode: "inline", systemPromptText: "Review the project" });
+      expect(validateForm(form).cwd).toBeUndefined();
+      expect(inputFromForm(form)).toMatchObject({ cwd, systemPrompt: { text: "Review the project" } });
+    }
+    expect(inputFromForm(filled({ cwd: "C:relative" }))).toBeNull();
+  });
+
   it("trims the text it sends and drops reasoning when the default model is chosen", () => {
     expect(inputFromForm(filled({ model: null, thinking: "high" }))).toEqual({
       name: "Morning digest",

@@ -194,7 +194,7 @@ export const COPY = {
   errors: {
     name: "Enter a task name.",
     cwd: "Choose a project folder.",
-    cwdAbsolute: "Use an absolute path starting with /.",
+    cwdAbsolute: "Enter the full path to the project folder.",
     prompt: "Enter a prompt for the session.",
     message: "Enter a message to send.",
     conversation: "Enter the conversation ID.",
@@ -364,7 +364,7 @@ export const COPY_KO: ScheduleCopy = {
   errors: {
     name: "작업 이름을 입력하세요.",
     cwd: "프로젝트 폴더를 선택하세요.",
-    cwdAbsolute: "/로 시작하는 전체 경로를 입력하세요.",
+    cwdAbsolute: "프로젝트 폴더의 전체 경로를 입력하세요.",
     prompt: "프롬프트를 입력하세요.",
     message: "보낼 메시지를 입력하세요.",
     conversation: "대화 ID를 입력하세요.",
@@ -696,7 +696,8 @@ export function validateTaskForm(form: TaskForm, lang: ScheduleLang = "en"): Tas
   if (form.destination === "session") {
     const cwd = form.cwd.trim();
     if (cwd === "") errors.cwd = copy.errors.cwd;
-    else if (!cwd.startsWith("/")) errors.cwd = copy.errors.cwdAbsolute;
+    // The folder is on the paired host, not the phone.
+    else if (!/^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i.test(cwd)) errors.cwd = copy.errors.cwdAbsolute;
     if (form.prompt.trim() === "") errors.prompt = copy.errors.prompt;
   } else {
     if (form.destination === "conversation" && form.conversation.trim() === "") {
