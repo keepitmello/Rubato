@@ -15,12 +15,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import {
   buildMobileHtmlPreviewDocument,
+  mobileHtmlPreviewHeight,
   type RubatoHtmlPreviewSegment,
 } from "../lib/rubatoMarkdownSegments";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
-const MIN_INLINE_HEIGHT = 180;
-const MAX_INLINE_HEIGHT = 560;
 const DEFAULT_INLINE_HEIGHT = 320;
 
 function allowIsolatedPreviewUrl(url: string): boolean {
@@ -70,7 +69,7 @@ export function RubatoHtmlPreviewBlock(props: {
       Number.isFinite(parsed.height) &&
       parsed.height > 0
     ) {
-      setHeight(Math.max(MIN_INLINE_HEIGHT, Math.min(MAX_INLINE_HEIGHT, Math.ceil(parsed.height) + 8)));
+      setHeight(mobileHtmlPreviewHeight(parsed.height));
     }
   };
 
