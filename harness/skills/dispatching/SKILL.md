@@ -48,7 +48,7 @@ Read `references/follow-ups.md` when feedback revises a choice inside the brief'
 
 ## While it is out
 
-Let it work—notices arrive on their own; do not poll transcripts, logs, or result files. Time and spend stay with you: if a long-running or unattended worker goes silently well past its expected milestone, do a single liveness check of the real process or job state; if it is trapped in a dead wait or stalled loop, wake it once with only the factual operational state (never dictating its next debugging command), and stop it when continuing no longer pays. When it reports a block, respond at the brief level (decision, boundary, peer evidence).
+Let it work—notices arrive on their own; do not poll transcripts, logs, or result files. Time and spend stay with you: if a worker runs longer than the work warrants, ask what it is doing and what blocks it—or if an unattended run goes silent well past its expected milestone, do a single liveness check of the real process or job state and wake a dead-wait loop once with only factual operational state (never dictating its next debugging command)—and stop it when continuing no longer pays. When it reports a block, respond at the brief level (decision, boundary, peer evidence).
 
 ## Reviewing the return
 
