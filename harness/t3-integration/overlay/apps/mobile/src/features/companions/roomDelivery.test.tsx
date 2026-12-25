@@ -6,7 +6,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
+import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./roomDelivery";
 import { roomItems } from "./roomModel";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 
@@ -64,8 +64,8 @@ it("polls only while active, waits for the bottom and cancels a pending receipt 
   state.post.mockImplementation(async (_env, _route, action) => action === "panel" ? { leads: [], finished: [] } : snapshot);
   function Room({ visible, bottom }: { visible: boolean; bottom: boolean }) {
     const { reading, cards } = useRoomDelivery(env, "segno", visible);
-    useMarkRoomRead(env, "segno", reading, visible && bottom, roomItems([], [], 250, [], [], cards));
-    return null;
+    return <RoomReadReceipt environmentId={env} companionId="segno" state={reading}
+      active={visible && bottom} items={roomItems([], [], 250, [], [], cards)} />;
   }
   const render = async (visible: boolean, bottom: boolean) => act(async () => root.render(<Room visible={visible} bottom={bottom} />));
   const tick = async (ms = 800) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -89,6 +89,35 @@ it("polls only while active, waits for the bottom and cancels a pending receipt 
   await tick(3_000);
   await tick();
   expect(state.post.mock.calls.filter(([, , action]) => action === "markRead")).toHaveLength(2);
+});
+
+it("keeps the room content steady through idle read-cursor refreshes", async () => {
+  vi.useFakeTimers();
+  let asOf = snapshot.asOf;
+  state.post.mockImplementation(async (_env, _route, action) => {
+    if (action === "panel") return { leads: [], finished: [] };
+    if (action === "markRead") return {};
+    asOf += 3_000;
+    return { ...snapshot, unreadCount: 0, asOf };
+  });
+  let roomRenders = 0;
+  function Room() {
+    roomRenders += 1;
+    const { reading, cards } = useRoomDelivery(env, "segno", true);
+    return <RoomReadReceipt environmentId={env} companionId="segno" state={reading}
+      active items={roomItems([], [], 250, [], [], cards)} />;
+  }
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const reads = (action: string) => state.post.mock.calls.filter(([, , kind]) => kind === action).length;
+  await act(async () => root.render(<Room />));
+  await tick(6_000);
+  const renders = roomRenders;
+  const polls = reads("presentations");
+  expect(reads("markRead")).toBe(1);
+  for (let i = 0; i < 20; i += 1) await tick(3_000);
+  expect(reads("presentations") - polls).toBe(20);
+  expect(roomRenders).toBe(renders);
+  expect(reads("markRead")).toBe(1);
 });
 
 it("polls active titles without reply text, then drops the dock when the last lead finishes", async () => {

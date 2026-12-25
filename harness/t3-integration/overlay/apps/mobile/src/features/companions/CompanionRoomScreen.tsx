@@ -53,7 +53,7 @@ import { useRoomLaunches } from "./roomLaunches";
 import { roomTaskHeadline, roomTaskStatus, type RoomTask } from "@t3tools/shared/rubatoRoomDelivery";
 import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
-import { unreadRow, useDeliveryCopy, useMarkRoomRead, useRoomDelivery } from "./roomDelivery";
+import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
 import { useGT, useLocale } from "gt-react-native";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -1022,9 +1022,8 @@ function RoomBody(props: {
   const label = useDeliveryCopy();
   const unread = useMemo(() => unreadRow(items, boundary), [items, boundary]);
   const [atBottom, setAtBottom] = useState(true);
-  useMarkRoomRead(props.environmentId, props.companionId, reading,
-    visible && detailStatus === "live" && atBottom && !selected && !selectedSpan && !previewOpen &&
-    !(progressOpen && tasks.length) && typed.next === null, items);
+  const canRead = visible && detailStatus === "live" && atBottom && !selected && !selectedSpan && !previewOpen &&
+    !(progressOpen && tasks.length) && typed.next === null;
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const reversed = useMemo(() => [...items].reverse(), [items]);
   const historyScroll = useRoomHistoryScroll({
@@ -1117,6 +1116,13 @@ function RoomBody(props: {
   );
   return (
     <>
+      <RoomReadReceipt
+        environmentId={props.environmentId}
+        companionId={props.companionId}
+        state={reading}
+        active={canRead}
+        items={items}
+      />
       <GestureDetector gesture={timeDrag}>
         <View style={{ flex: 1 }}>
           <RoomHits value={hits}>
