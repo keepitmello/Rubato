@@ -1,10 +1,44 @@
 import { describe, expect, it } from "vite-plus/test";
-import { workingAgentsBySession, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
+import { type WorkingAgent, workingAgentsBySession, workingMember } from "@t3tools/shared/rubatoWorkingAgents";
 
-import { companionIconSvg, withCompanionWork, workingInspection, workingFilterCount } from "./workingAgentsModel";
+import {
+  companionIconSvg,
+  reconcileWorkingAgentRows,
+  selectWorkingAgentRows,
+  withCompanionWork,
+  workingFilterCount,
+  workingInspection,
+} from "./workingAgentsModel";
 
 const thread = (key: string) => ({ type: "list-thread", key });
 const shelf = (type: string, count = 1) => ({ type, key: type, count, expanded: true, disabled: false });
+
+it("a board change only replaces the affected thread roster and matching lead shelf", () => {
+  const base: WorkingAgent = { id: "a", hostSessionId: "s", team: null, name: null, model: null, doing: "read", cwd: null };
+  const board = (ordinary: string, lead: string) => new Map<string, readonly WorkingAgent[]>([
+    ["mac/ordinary", [{ ...base, doing: ordinary }]],
+    ["mac/lead", [{ ...base, children: [{ ...base, id: "child", doing: lead }] }]],
+  ]);
+  let rows: ReadonlyMap<string, readonly WorkingAgent[]> = board("read", "poll");
+  const readShelf = selectWorkingAgentRows(["mac/lead"], () => rows);
+  const readEmpty = selectWorkingAgentRows([], () => rows);
+  const first = rows;
+  const shelf = readShelf();
+  const empty = readEmpty();
+  expect(reconcileWorkingAgentRows(rows, board("read", "poll"))).toBe(rows);
+  rows = reconcileWorkingAgentRows(rows, board("write", "poll"));
+  expect(rows.get("mac/ordinary")).not.toBe(first.get("mac/ordinary"));
+  expect(rows.get("mac/lead")).toBe(first.get("mac/lead"));
+  expect(readShelf()).toBe(shelf);
+  expect(readEmpty()).toBe(empty);
+  rows = reconcileWorkingAgentRows(rows, board("write", "done"));
+  expect(readShelf().get("mac/lead")?.[0]?.children?.[0]?.doing).toBe("done");
+  const removed = new Map([["pc/lead", [base]]]);
+  rows = reconcileWorkingAgentRows(rows, removed);
+  expect(readShelf().size).toBe(0);
+  expect(readShelf()).toBe(readShelf());
+  expect(rows.has("pc/lead")).toBe(true);
+});
 
 it("replaces the member rows only while its selected agent is working, including imported companion leads", () => {
   const node = { lifecycle: "live", turnOpen: true, model: null, task: null, narration: null, pendingTool: null };

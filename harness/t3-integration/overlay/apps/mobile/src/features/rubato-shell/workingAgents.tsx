@@ -54,7 +54,14 @@ import { phoneLocale } from "../companions/copy";
 import { awaitPrepared, postRubato, rubatoFetch } from "../companions/rubatoHttp";
 import { startRoomPoll } from "../companions/roomPoll";
 import { dismissMobileWorkingLeads, useMobileWorkingDismissed } from "./threadListVisibility";
-import { companionIconSvg, withCompanionWork, workingFilterCount, workingInspection } from "./workingAgentsModel";
+import {
+  companionIconSvg,
+  reconcileWorkingAgentRows,
+  selectWorkingAgentRows,
+  withCompanionWork,
+  workingFilterCount,
+  workingInspection,
+} from "./workingAgentsModel";
 
 const l = (ko: string, en: string) => (phoneLocale().startsWith("ko") ? ko : en);
 const POLL_MS = 5_000;
@@ -82,12 +89,10 @@ function subscribeAgents(listener: () => void) {
 }
 const readAgents = () => agentsByThread;
 
-function publishAgents(next: ReadonlyMap<string, readonly WorkingAgent[]>) {
-  const same =
-    next.size === agentsByThread.size &&
-    [...next].every(([key, agents]) => JSON.stringify(agents) === JSON.stringify(agentsByThread.get(key)));
-  if (same) return;
-  agentsByThread = next;
+function publishAgents(next: Map<string, readonly WorkingAgent[]>) {
+  const merged = reconcileWorkingAgentRows(agentsByThread, next);
+  if (merged === agentsByThread) return;
+  agentsByThread = merged;
   for (const listener of agentListeners) listener();
 }
 
@@ -151,7 +156,9 @@ export function useWorkingAgentsPoll(
 }
 
 function useThreadAgents(environmentId: string, threadId: string): readonly WorkingAgent[] {
-  return useSyncExternalStore(subscribeAgents, readAgents, readAgents).get(threadKey(environmentId, threadId)) ?? NO_AGENTS;
+  const key = threadKey(environmentId, threadId);
+  const read = () => agentsByThread.get(key) ?? NO_AGENTS;
+  return useSyncExternalStore(subscribeAgents, read, read);
 }
 
 // ---- folds -------------------------------------------------------------------------------------
@@ -475,7 +482,11 @@ function usePhoneCompanionLeads(
   visible: boolean,
   workingOnly: boolean,
 ): PhoneCompanionLeads {
-  const agents = useSyncExternalStore(subscribeAgents, readAgents, readAgents);
+  const read = useMemo(
+    () => selectWorkingAgentRows(work.map(({ thread }) => threadKey(thread.environmentId, thread.id)), readAgents),
+    [work],
+  );
+  const agents = useSyncExternalStore(subscribeAgents, read, read);
   const { companions } = useCompanions(visible);
   const dismissedByEnvironment = useMobileWorkingDismissed();
   const [now, setNow] = useState(() => Date.now());
