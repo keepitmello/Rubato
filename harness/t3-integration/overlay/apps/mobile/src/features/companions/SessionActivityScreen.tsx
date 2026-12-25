@@ -315,7 +315,7 @@ function CompanionWork({ params, visible }: { params: SessionActivityParams & { 
 }
 
 function AgentWork({ params, visible }: { params: SessionActivityParams; visible: boolean }) {
-  const snapshot = useSessionActivity(visible ? params.environmentId : undefined, params.threadId, params.cwd);
+  const snapshot = useSessionActivity(params.environmentId, params.threadId, params.cwd);
   const navigation = useNavigation();
   const newest = [...(snapshot?.agents ?? [])].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const rows = newest.map((agent) => {

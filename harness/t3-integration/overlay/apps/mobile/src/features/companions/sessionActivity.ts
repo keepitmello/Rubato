@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { hierarchyChildren, type AgentHierarchy, type AgentTranscript } from "@t3tools/shared/rubatoAgentTranscript";
 import { useIsFocused } from "@react-navigation/native";
+import { useAppActive } from "../../lib/appState";
 import { useEffect, useState } from "react";
 
 import { awaitPrepared, postRubato, rubatoFetch } from "./rubatoHttp";
@@ -92,13 +93,14 @@ async function fetchSessionActivitySnapshot(
 
 export function useSessionActivity(environmentId: string | undefined, threadId: string | undefined, cwd?: string | null) {
   const focused = useIsFocused();
+  const active = useAppActive();
   const key = JSON.stringify([environmentId, threadId, cwd]);
   const [snapshot, setSnapshot] = useState<Partial<SessionActivitySnapshot> & {
     key: string;
     failed?: boolean;
   }>();
   useEffect(() => {
-    if (!focused || !environmentId || !threadId) return;
+    if (!focused || !active || !environmentId || !threadId) return;
     return startRoomPoll(3_000, async (signal) => {
       try {
         const result = await fetchSessionActivitySnapshot(environmentId, threadId, cwd, signal);
@@ -111,6 +113,6 @@ export function useSessionActivity(environmentId: string | undefined, threadId: 
         }));
       }
     });
-  }, [focused, environmentId, threadId, cwd, key]);
+  }, [focused, active, environmentId, threadId, cwd, key]);
   return snapshot?.key === key ? snapshot : null;
 }
