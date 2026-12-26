@@ -356,11 +356,21 @@ export function companionEntry(branch, threadId, { messageId, text, createdAt } 
  * the first input the engine took in after the app sent it, `{ entryId: null }` when there is
  * none. A failed turn's message cannot be in the engine, so its cut takes nothing sent before it.
  */
-export function companionCut(branch, threadId, { messageId, text, createdAt, failed = false } = {}) {
-  const entryId = failed ? null : companionEntry(branch, threadId, { messageId, text, createdAt });
-  if (entryId !== null) return { entryId };
+export function companionCut(branch, threadId, { messageId, text, createdAt, failed = false, truncated = false } = {}) {
   const at = Date.parse(createdAt);
   const from = Number.isFinite(at) ? at - (failed ? 0 : PROMPT_SKEW_MS) : Number.NEGATIVE_INFINITY;
+  if (truncated && (!branch?.length || branch[0].parentId != null)) {
+    // The first later input can be in the missing prefix. Only an exact message id is safe
+    // when the search window begins before the first entry we actually received.
+    const firstAt = Number(branch?.[0]?.message?.timestamp ?? Date.parse(branch?.[0]?.timestamp));
+    if (!(firstAt < from)) {
+      const exact = failed ? null : companionEntry(branch, threadId, { messageId });
+      if (exact !== null) return { entryId: exact };
+      throw new Error('That message falls outside the available history; no rewind was applied');
+    }
+  }
+  const entryId = failed ? null : companionEntry(branch, threadId, { messageId, text, createdAt });
+  if (entryId !== null) return { entryId };
   const next = (branch ?? []).find((entry) => (entry?.type === 'custom_message'
     || (entry?.type === 'message' && entry.message?.role === 'user'))
     && Number(entry.message?.timestamp ?? Date.parse(entry.timestamp)) > from);
@@ -853,8 +863,10 @@ export class RubatoPiBridge {
    */
   async rewindBeforeMessage({ threadId, sessionId, messageId, text, createdAt, failed = false }) {
     return this.withSession(threadId, sessionId, async (client) => {
-      const find = async () => companionCut(activeBranch(await client.command({ type: 'get_entries' })), threadId,
-        { messageId, text, createdAt, failed });
+      const find = async () => {
+        const listing = await client.command({ type: 'get_entries' });
+        return companionCut(activeBranch(listing), threadId, { messageId, text, createdAt, failed, truncated: listing?.rubatoTruncated });
+      };
       // Nothing the engine took in after the message was sent: the engine is already there.
       if ((await find()).entryId === null) return { entryId: null };
       // The room has no Stop for the companion's own work (a wake, a retry), and that work comes

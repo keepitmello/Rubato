@@ -89,6 +89,9 @@ export function replyBefore(branch, entryId) {
   const at = branch.findIndex((entry) => entry.id === entryId);
   if (at < 0) throw new Error('That point is not on this conversation\'s current branch');
   const reply = branch.slice(0, at).findLast((entry) => entry.type === 'message' && entry.message?.role === 'assistant');
+  // A suffix with a missing parent is not the start of the conversation. An empty keep list
+  // tells the engine to rewind all the way to its first input, not just to this suffix.
+  if (!reply && branch[0]?.parentId != null) throw new Error('The reply before that point is outside the available history');
   return reply ? messageFingerprint(reply.message) : null;
 }
 
