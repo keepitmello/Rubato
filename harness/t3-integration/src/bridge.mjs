@@ -10,6 +10,7 @@ import { applySelectionOptions, catalogForPicker, serviceTierPrompts } from './m
 import { engineRouteSelection, piSelectionOptions } from './engine-route.mjs';
 import { controlCommandFor, rewriteSkillMentions, surfaceFromPiCommands } from './commands.mjs';
 import { recordLoadedCode } from './code-fingerprint.mjs';
+import { ARCHIVE_ENTRY } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { RubatoRpcConnection, transportFailure, ENGINE_RUN_TEXT, STEP_CONTINUE_TEXT, activeBranch, queuedMessagesInOrder, replyBefore, stepBatch } from './rpc-connection.mjs';
 import { SessionStateFold, readSessionCache } from './session-state.mjs';
 import { resolveSessionPrompt, SessionPromptError } from './session-prompts.mjs';
@@ -359,10 +360,14 @@ export function companionEntry(branch, threadId, { messageId, text, createdAt } 
 export function companionCut(branch, threadId, { messageId, text, createdAt, failed = false, truncated = false } = {}) {
   const at = Date.parse(createdAt);
   const from = Number.isFinite(at) ? at - (failed ? 0 : PROMPT_SKEW_MS) : Number.NEGATIVE_INFINITY;
-  if (truncated && (!branch?.length || branch[0].parentId != null)) {
+  // After archive rollover the active file has a new root. Its preamble carries old
+  // settings, not the messages before the archive boundary.
+  const archive = branch?.find(entry => entry.type === 'custom' && entry.customType === ARCHIVE_ENTRY);
+  if (archive || (truncated && (!branch?.length || branch[0].parentId != null))) {
     // The first later input can be in the missing prefix. Only an exact message id is safe
     // when the search window begins before the first entry we actually received.
-    const firstAt = Number(branch?.[0]?.message?.timestamp ?? Date.parse(branch?.[0]?.timestamp));
+    const firstAt = archive ? Date.parse(archive.timestamp)
+      : Number(branch?.[0]?.message?.timestamp ?? Date.parse(branch?.[0]?.timestamp));
     if (!(firstAt < from)) {
       const exact = failed ? null : companionEntry(branch, threadId, { messageId });
       if (exact !== null) return { entryId: exact };
