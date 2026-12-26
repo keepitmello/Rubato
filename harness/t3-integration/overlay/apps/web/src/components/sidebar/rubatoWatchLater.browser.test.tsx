@@ -9,7 +9,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useS
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import appCss from "../../index.css?inline";
 import { setUiLanguage } from "../../rubatoI18n";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigEnvironmentIds, useServerConfigs } from "../../state/entities";
 import { makeThreadFixture } from "../../test-fixtures";
 import { applyThemePalette } from "../../themePalette";
 import Sidebar from "../Sidebar";
@@ -72,6 +72,7 @@ it("shows the Korean Watch Later drawer before pins, row actions, and a single M
     settings: { threadGroupsEnabled: true }, providers: [],
   } as unknown as EnvironmentServerConfig;
   vi.mocked(useServerConfigs).mockReturnValue(new Map([[environmentId, config]]));
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
   vi.mocked(useThreadRouteTarget).mockReturnValue(null);
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null, activeThread: null, defaultProjectRef: { environmentId, projectId },

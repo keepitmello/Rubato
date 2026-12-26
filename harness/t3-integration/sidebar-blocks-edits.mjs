@@ -232,7 +232,13 @@ export const sidebarBlocksEdits = {
   // v0.1.11 renders the shelf headers from their own file; the header stays the
   // handle for moving its section.
   'apps/web/src/components/sidebar/SidebarListMarkers.tsx': [
-    ['        data-testid={`sidebar-${shelf}-shelf-toggle`}\n',
+    ['  "data-testid"?: string;\n',
+      '  "data-rubato-block-handle"?: string | undefined;\n'],
+    ['      data-testid={props["data-testid"]}\n',
+      '      data-rubato-block-handle={props["data-rubato-block-handle"]}\n'],
+    ['      data-testid={`sidebar-${props.marker}`}\n      className={cn("relative mx-0.5 h-8", props.className)}\n',
+      '      data-rubato-block-handle={props.count === 0 ? shelf : undefined}\n'],
+    ['        data-testid={props.count > 0 ? `sidebar-${shelf}-shelf-toggle` : undefined}\n',
       '        data-rubato-block-handle={shelf}\n'],
     // The sections without rows of their own are markers too (rubato-recent,
     // rubato-title, rubato-settled-more).

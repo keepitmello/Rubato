@@ -159,9 +159,10 @@ export const phoneEdits = {
       + '      yield* input.consumeProof;\n'
       + '      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });\n',
       'replace'],
-    ['    verify,\n    issueWebSocketToken,\n    verifyWebSocketToken,\n',
+    ['    verify,\n    verifyActive,\n    issueWebSocketToken,\n    verifyWebSocketToken,\n',
       '    // Rubato: an old-only grant reads files again (RubatoLegacyGrants.ts, phone-edits.mjs).\n'
         + '    verify: Effect.fn("RubatoLegacyGrants.verify")((token) => Effect.map(verify(token), restoreLegacyFileRead)),\n'
+        + '    verifyActive,\n'
         + '    issueWebSocketToken,\n'
         + '    verifyWebSocketToken: Effect.fn("RubatoLegacyGrants.verifyWebSocketToken")((token) =>\n'
         + '      Effect.map(verifyWebSocketToken(token), restoreLegacyFileRead)),\n',

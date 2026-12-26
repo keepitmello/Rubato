@@ -17,19 +17,6 @@
 export const mobileNavbarOverlays = [];
 
 export const mobileNavbarEdits = {
-  "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx": [
-    [
-      "        // Chats that is already selected opens on its list, like any selected tab pressed again.\n" +
-        "        fromAnotherTab:\n" +
-        "          Platform.OS === \"ios\" &&\n" +
-        "          (workspace?.isTabActive(\"threads\") !== true ||\n" +
-        "            routes.some((route) => route.name === \"Settings\")),",
-      "        // Rubato: on the iPhone, switching back to Threads from Companions/Usage stays on the\n" +
-        "        // thread list so UIKit keeps the bottom tab bar and does not push a dismissed thread key.\n" +
-        "        fromAnotherTab: false,",
-      "replace",
-    ],
-  ],
   "apps/mobile/src/features/layout/workspace/useSystemWorkspaceTabBar.ts": [
     ["  // The compact glass picker reserves the trailing edge for a separate compose button.\n  return (\n    Platform.OS === \"ios\" &&\n    deviceType !== \"pad\" &&",
       "  // The compact glass picker reserves the trailing edge for a separate compose button.\n  // Rubato: the iPhone keeps UIKit's tab bar (WorkspaceNativeTabs), as before v0.1.11.\n  return (\n    Platform.OS === \"ios\" &&\n    deviceType !== \"pad\" &&\n    deviceType !== \"phone\" &&", 'replace'],

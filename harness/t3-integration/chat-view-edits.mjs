@@ -64,7 +64,7 @@ export const chatViewEdits = {
       '                  rubatoAgents={agentPanelModel}\n                  onOpenThread={onOpenRelatedThreadStable}\n'],
 
     [
-      '          widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}\n',
+      '          // `undefined` selects the hook\'s single app-wide key.\n          widthStorageKey={\n            settings.sharedPanelWidth ? undefined : `t3code:preview-panel-width:${activeThreadKey}`\n          }\n',
       '          // Rubato: one width for every thread (right-panel-edits.mjs).\n          widthStorageKey="rubato:right-panel-width"\n',
       'replace',
     ],
@@ -99,14 +99,11 @@ export const chatViewEdits = {
       '')],
     // A run a step rewind cut continues from the card, not with T3's Resume prompt.
     [lines(
-      '  const resumableRunId =',
-      '    !isServerThread || serverProjection === null',
-      '      ? null',
-      '      : deriveResumableRunId(serverProjection, serverRuntime);',
+      '  const resumableRunId = isServerThread ? (serverRunState?.resumableRunId ?? null) : null;',
       ''), lines(
       '  const resumableRunId = (() => {',
       '    if (!isServerThread || serverProjection === null) return null;',
-      '    const runId = deriveResumableRunId(serverProjection, serverRuntime);',
+      '    const runId = serverRunState?.resumableRunId ?? null;',
       '    // Rubato: a step rewind cut this run; its card continues it (RubatoStepRewind.tsx).',
       '    return runId !== null && isStepCutRun(serverProjection.runs, runId) ? null : runId;',
       '  })();',
@@ -156,8 +153,8 @@ export const chatViewEdits = {
         + '    rightPanelOpen && !shouldUsePlanSidebarSheet && !rubatoCompanionOverlay;\n',
       'replace'],
     ['  const panelLayoutControls = (\n', '  const panelLayoutControls = rubatoCompanionOverlay ? null : (\n', 'replace'],
-    ['        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n',
-      '        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          sheet={shouldUsePlanSidebarSheet}\n          companionOverlay={rubatoCompanionOverlay}\n',
+    ['        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          threadRef={activeThreadRef}\n          sheet={shouldUsePlanSidebarSheet}\n',
+      '        <ChatRightPanel\n          ref={rightPanelTabsRef}\n          threadRef={activeThreadRef}\n          sheet={shouldUsePlanSidebarSheet}\n          companionOverlay={rubatoCompanionOverlay}\n',
       'replace'],
     // Segno's thread is a chat room (chat/RubatoSegnoChat.tsx, user f38c36a6): it reads the same
     // timeline as the ordinary one and draws it as bubbles. Every other thread keeps the timeline.
@@ -165,7 +162,7 @@ export const chatViewEdits = {
     // the confirmed revert, no dialog. Its pencil edit answers to the thread's edit host
     // (RubatoMessageEdit.tsx, user 97580a28). v0.1.11 resolves the entries inside
     // chat/ThreadTimeline.tsx, so ChatView names the room here and ThreadTimeline draws it.
-    ['                <ThreadTimeline\n                  pendingApprovals={pendingApprovals}\n',
+    ['                <ThreadTimeline\n                  turnNavigationRef={turnNavigationRef}\n                  pendingApprovals={pendingApprovals}\n',
       '                <ThreadTimeline\n'
         + '                  rubatoSegno={\n'
         + '                    rubatoCompanionOverlay\n'
@@ -177,6 +174,7 @@ export const chatViewEdits = {
         + '                        }\n'
         + '                      : null\n'
         + '                  }\n'
+        + '                  turnNavigationRef={turnNavigationRef}\n'
         + '                  pendingApprovals={pendingApprovals}\n',
       'replace'],
     // The room floats its own "Scroll to end", from its own scroll (RubatoSegnoChat.tsx).

@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { AgentContextUsage } from "@t3tools/shared/rubatoAgentTranscript";
-import * as Option from "effect/Option";
 import { useMemo } from "react";
 import { Pressable } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -15,7 +14,7 @@ import Svg, { Circle } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { useEnvironmentThread } from "../../state/threads";
+import { useQuietThreadStructure, useQuietVisibleTurnItems } from "../../state/use-thread-detail";
 import { rubatoCacheIsCold, type RubatoCacheSnapshot } from "./coldCacheGuard";
 import {
   formatActiveCount,
@@ -46,17 +45,23 @@ interface ContextRingInput {
 
 function useContextRingAppearance(input: ContextRingInput) {
   const readThread = input.usage === undefined;
-  const projection = Option.getOrNull(
-    useEnvironmentThread(
-      readThread ? (input.environmentId || null) as EnvironmentId | null : null,
-      readThread ? (input.threadId || null) as ThreadId | null : null,
-    ).data,
+  const ref = useMemo(
+    () =>
+      readThread && input.environmentId && input.threadId
+        ? {
+            environmentId: input.environmentId as EnvironmentId,
+            threadId: input.threadId as ThreadId,
+          }
+        : null,
+    [readThread, input.environmentId, input.threadId],
   );
+  const projection = useQuietThreadStructure(ref)?.projection;
+  const visibleTurnItems = useQuietVisibleTurnItems(ref);
   const provider = projection?.providerThreads.find(
     ({ id }) => id === projection.thread.activeProviderThreadId,
   );
   const usage = readThread ? deriveLatestContextWindowSnapshot(
-    projection?.visibleTurnItems ?? [],
+    visibleTurnItems,
     latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, provider),
     provider,
   ) : null;

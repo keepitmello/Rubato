@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { RUBATO_THEMES } from '../overlay/packages/shared/src/rubatoThemes.ts';
 
@@ -65,14 +66,11 @@ test('all soft-envelope themes keep the sidebar behind the canvas and climb one 
 });
 
 test('Ocean and Ocean Reverse place only colors T3 Ocean already has', { skip: !process.env.T3_SOURCE }, async () => {
-  const source = await readFile(path.join(process.env.T3_SOURCE, 'packages/shared/src/themePalettes.ts'), 'utf8');
-  const start = source.indexOf('export const OCEAN_THEME: ThemeDefinition = {');
-  assert.notEqual(start, -1, "T3's Ocean definition is gone; this check has nothing to compare with");
-  const block = source.slice(start, source.indexOf('\n};\n', start));
-  const [lightBlock, darkBlock] = block.split('    dark: {');
-  const values = (text) => Object.fromEntries([...text.matchAll(/(\w+): "(oklch\([^"]+\))"/g)].map(([, role, value]) => [role, value]));
-  const t3Light = values(lightBlock);
-  const t3Dark = new Set(Object.values(values(darkBlock)));
+  const palettesUrl = pathToFileURL(path.join(process.env.T3_SOURCE, 'packages/shared/src/themePalettes.ts')).href;
+  const { OCEAN_THEME } = await import(palettesUrl);
+  assert.ok(OCEAN_THEME?.colors && OCEAN_THEME?.variants?.dark, "T3's Ocean definition is gone; this check has nothing to compare with");
+  const t3Light = OCEAN_THEME.colors;
+  const t3Dark = new Set(Object.values(OCEAN_THEME.variants.dark));
 
   // The surfaces, lines and the one accent come from Ocean. Only muted text and the
   // placeholder may move, to keep T3's contrast on Ocean Reverse's brighter canvas.

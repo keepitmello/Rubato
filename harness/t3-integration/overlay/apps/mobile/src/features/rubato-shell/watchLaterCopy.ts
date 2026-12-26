@@ -8,9 +8,11 @@ const labels = [
   "Settle", "Unsettle", "Select", "Pin", "Unpin", "Rename", "Archive",
 ] as const;
 
+export type WatchLaterKey = (typeof labels)[number] | "Unsave";
+
 export function watchLaterCopy(locale: string) {
   const ko = locale.startsWith("ko");
-  return (key: typeof labels[number] | "Unsave") => {
+  return (key: WatchLaterKey) => {
     if (!ko) return key;
     if (key === "Unsave") return "꺼내기";
     return dictionary.exact[key];

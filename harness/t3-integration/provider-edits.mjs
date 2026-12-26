@@ -18,6 +18,7 @@ export const providerOverlays = [
   'apps/server/src/RubatoServiceRoute.ts',
   'apps/web/src/state/rubatoAuth.ts',
   'apps/web/src/rubatoAccountModelOrder.ts',
+  'packages/client-runtime/src/rubatoAccountModelOrder.ts',
   'apps/web/src/rubatoAccountLabel.ts',
   'apps/web/src/components/settings/RubatoProvidersSettings.tsx',
   'apps/web/src/components/settings/rubatoProviders.logic.ts',
@@ -39,45 +40,6 @@ export const providerOverlays = [
   'apps/web/src/components/settings/RubatoEffortSettings.logic.test.ts',
   'apps/web/src/components/chat/RubatoEffortScope.tsx',
 ];
-
-const t3RouteImports = [
-  'import { useGT } from "gt-react";',
-  '',
-  'import { ProviderSettingsPanel } from "../components/settings/ProviderSettingsPanel";',
-  'import { useSettingsScope } from "../components/settings/SettingsScopeContext";',
-].join('\n');
-
-const t3RouteBody = [
-  'function SettingsProvidersRoute() {',
-  '  const target = Route.useSearch();',
-  '  const { environment, scope } = useSettingsScope();',
-  '  const gt = useGT();',
-  '  if (!environment) {',
-  '    return (',
-  '      <p className="p-8 text-sm text-muted-foreground">',
-  '        {scope.kind === "environment"',
-  '          ? gt`Reconnect ${{ label: scope.label }} to set up its providers.`',
-  '          : gt`Connect an environment to set up its providers.`}',
-  '      </p>',
-  '    );',
-  '  }',
-  '  return (',
-  '    <ProviderSettingsPanel',
-  '      environmentId={environment.environmentId}',
-  '      {...(target.instanceId ? { instanceId: target.instanceId } : {})}',
-  '      projectIds={',
-  '        scope.kind === "project" || scope.kind === "checkout"',
-  '          ? scope.members',
-  '              .filter((member) => member.environmentId === environment.environmentId)',
-  '              .map((member) => member.id)',
-  '          : []',
-  '      }',
-  '      scoped',
-  '    />',
-  '  );',
-  '}',
-  '',
-].join('\n');
 
 export const providerEdits = {
   // First run: the agents are Rubato's own connections (Claude Code, Codex, Antigravity ACP), since
@@ -103,8 +65,8 @@ export const providerEdits = {
     ['            </div>\n            <TelemetryNotice environmentId={environmentId} />',
       '            </div>}\n            <TelemetryNotice environmentId={environmentId} />', 'replace'],
   ],
-  'apps/web/src/modelOrdering.ts': [
-    ['import * as Arr from "effect/Array";', 'import { rubatoAccountModelRank } from "./rubatoAccountModelOrder";\n'],
+  'packages/client-runtime/src/modelOrdering.ts': [
+    ['import * as Arr from "effect/Array";', 'import { rubatoAccountModelRank } from "./rubatoAccountModelOrder.ts";\n'],
     ['  return Arr.sort(models, Order.combineAll(orders));', '  return Arr.sort(models, Order.combineAll([Order.mapInput(Order.Number, (model: T) => rubatoAccountModelRank(model.slug)), ...orders]));', 'replace'],
     ['  return Arr.sort(items, Order.combineAll(orders));', '  return Arr.sort(items, Order.combineAll([Order.mapInput(Order.Number, (item: T) => rubatoAccountModelRank(item.slug)), ...orders]));', 'replace'],
   ],
@@ -184,8 +146,18 @@ export const providerEdits = {
       'replace',
     ],
     [
-      "          <ModelPickerSidebar\n            selectedInstanceId={selectedInstanceId}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={sidebarInstanceEntries}\n            showFavorites\n            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(lockedDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: lockedDisabledInstanceIds,",
-      "          <ModelPickerSidebar\n            selectedInstanceId={railIdOf(selectedInstanceId)}\n            onSelectInstance={handleSelectInstance}\n            onFocusSearch={focusSearchInput}\n            instanceEntries={railEntries}\n            onReorderInstances={pickerOrder.saveOrder}\n            showFavorites\n            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}\n            {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}\n            {...(railDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: railDisabledInstanceIds,",
+      "            selectedInstanceId={selectedInstanceId}\n",
+      "            selectedInstanceId={railIdOf(selectedInstanceId)}\n",
+      'replace',
+    ],
+    [
+      "            instanceEntries={sidebarInstanceEntries}\n",
+      "            instanceEntries={railEntries}\n            onReorderInstances={pickerOrder.saveOrder}\n",
+      'replace',
+    ],
+    [
+      "            {...(lockedDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: lockedDisabledInstanceIds,\n",
+      "            {...(railDisabledInstanceIds\n              ? {\n                  disabledInstanceIds: railDisabledInstanceIds,\n",
       'replace',
     ],
     [
@@ -204,13 +176,13 @@ export const providerEdits = {
   ],
   // The desktop's settings and picker and the phone's thread settings group Antigravity logins alike.
   'packages/shared/package.json': [
-    ['    "./pullRequestAnchor": {\n',
+    ['    "./pullRequestAnchor": "./src/pullRequestAnchor.ts",\n',
       '    "./rubatoAgyAccounts": {\n      "types": "./src/rubatoAgyAccounts.ts",\n      "import": "./src/rubatoAgyAccounts.ts"\n    },\n' +
       '    "./rubatoProviderLabels": {\n      "types": "./src/rubatoProviderLabels.ts",\n      "import": "./src/rubatoProviderLabels.ts"\n    },\n'],
   ],
   'apps/web/src/routes/_chat.settings.providers.tsx': [
-    [t3RouteImports, 'import { RubatoProvidersSettingsPanel } from "../components/settings/RubatoProvidersSettings";', 'replace'],
-    [t3RouteBody, '', 'replace'],
+    ['import { createFileRoute } from "@tanstack/react-router";\n',
+      'import { RubatoProvidersSettingsPanel } from "../components/settings/RubatoProvidersSettings";\n'],
     ['  component: SettingsProvidersRoute,\n', '  component: RubatoProvidersSettingsPanel,\n', 'replace'],
   ],
   // Under the picker's levels: a level picked here stays in this conversation; the default is on this page.

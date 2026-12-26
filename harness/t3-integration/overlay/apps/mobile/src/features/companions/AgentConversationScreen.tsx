@@ -37,6 +37,7 @@ import { useSharedValue } from "react-native-reanimated";
 
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -98,11 +99,12 @@ function MemberLaunchCard({ child, parent }: { child: AgentLaunch; parent: Agent
   const navigation = useNavigation();
   const theme = useUniwindTheme();
   const resolve = useMessages();
+  const formattingLocale = useFormattingLocale();
   const ko = phoneLocale().startsWith("ko");
   const live = child.status === "running";
   const failed = child.status === "failed";
   const now = useVisibleElapsedClock(live ? child.startedAt ?? null : null);
-  const elapsed = !child.startedAt ? null : live ? formatLiveDuration(now - child.startedAt, resolve)
+  const elapsed = !child.startedAt ? null : live ? formatLiveDuration(now - child.startedAt, resolve, formattingLocale)
     : child.endedAt ? formatDuration(child.endedAt - child.startedAt, resolve) : null;
   const status = live ? (ko ? "작업 중" : "Working") : failed ? (ko ? "실패" : "Failed")
     : child.status === "completed" ? (ko ? "완료" : "Completed") : child.status === "stopped" ? (ko ? "중지됨" : "Stopped") : null;
@@ -433,9 +435,10 @@ export function AgentConversationScreen(_props: StaticScreenProps<AgentConversat
                     await textOnly();
                     return true;
                   }}
-                  onNativePasteText={async (paste) =>
-                    insertComposerDraftText(draftKey, paste.text, { text: paste.value, ...paste.selection })
-                  }
+                  onNativePasteText={async (paste) => {
+                    insertComposerDraftText(draftKey, paste.text, { text: paste.value, ...paste.selection });
+                    return true;
+                  }}
                   onRemoveDraftImage={() => undefined}
                   onStopThread={stopAgent}
                   onResumeQueue={null}

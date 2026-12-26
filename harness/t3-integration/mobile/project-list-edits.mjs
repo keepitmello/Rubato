@@ -125,8 +125,8 @@ export const mobileProjectListEdits = {
     ],
   ],
   'apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx': [
-    ['import { m } from "../../i18n/messages";\n',
-      'import { m } from "../../i18n/messages";\n'
+    ['import { projectEnvironment } from "../../state/projects";\n',
+      'import { projectEnvironment } from "../../state/projects";\n'
         + 'import { SettingsProjectList } from "../rubato-projects/SettingsProjectList";\n',
       'replace'],
     [

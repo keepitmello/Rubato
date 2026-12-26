@@ -24,7 +24,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { mSource } from "gt-react";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
 import { RubatoProjectPresence } from "../RubatoProjectPresence";
 import type { RubatoThreadGroupItem } from "./rubatoThreadGroupScope";
@@ -40,7 +41,7 @@ import {
 /** "3m", "2d": how long since a project last moved. */
 export function activityLabel(ms: number | undefined): string {
   if (!ms) return "";
-  const label = formatRelativeTimeLabel(new Date(ms).toISOString());
+  const label = formatRelativeTimeLabel(new Date(ms).toISOString(), mSource);
   if (label === "just now") return "now";
   return label.endsWith(" ago") ? label.slice(0, -4) : label;
 }

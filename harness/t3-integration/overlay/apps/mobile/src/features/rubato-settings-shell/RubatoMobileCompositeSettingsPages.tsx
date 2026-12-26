@@ -33,6 +33,7 @@ import {
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "../settings/SettingsServerControlsRouteScreen";
+import { MachineBetaSection } from "../settings/ThreadSettingsSections";
 import { RubatoMobileSettingsScope } from "./rubatoMobileSectionFilter";
 import { useRubatoSettingsCopy } from "./rubatoSettingsCopy";
 import { useRubatoServerSettingsCoordinator } from "./rubatoSettingsWriteCoordinator";
@@ -205,14 +206,22 @@ export function RubatoGitAndWorktreesRouteScreen() {
           >
             <SettingsWorktreesRouteScreen />
           </RubatoMobileSettingsScope>
+          <MachineBetaSection
+            title={gt`Fast worktree checkout`}
+            icon="bolt.circle"
+            capability="fastWorktreeCheckout"
+            setting="fastWorktreeCheckout"
+            description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
+          />
         </>
       )}
     </RubatoMobileSettingsPage>
   );
 }
 
-/** Dev & System › Advanced: upstream Maintenance settings + Archive entry. */
+/** Dev & System › Advanced: upstream Maintenance settings + DB pruning + Archive entry. */
 export function RubatoAdvancedSettingsRouteScreen() {
+  const gt = useGT();
   const t = useRubatoSettingsCopy();
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
@@ -220,6 +229,13 @@ export function RubatoAdvancedSettingsRouteScreen() {
       <RubatoMobileSettingsScope>
         <SettingsEnvironmentMaintenanceRouteScreen />
       </RubatoMobileSettingsScope>
+      <MachineBetaSection
+        title={gt`Delete old tool calls`}
+        icon="trash"
+        capability="deleteOldToolCalls"
+        setting="deleteOldToolCalls"
+        description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+      />
       <SettingsSection title={t("Archive")}>
         <SettingsRow icon="archivebox" label={t("Archived threads")} target="SettingsArchive" />
       </SettingsSection>

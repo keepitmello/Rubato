@@ -7,7 +7,7 @@ export const composerSendOverlays = [
 
 export const composerSendEdits = {
   'apps/web/src/components/chat/useComposerSend.ts': [
-    ['import { msg } from "gt-react";\n', 'import * as rubatoSend from "./rubatoComposerSend";\n'],
+    ['import { type M, useMessages, msg } from "gt-react";\n', 'import * as rubatoSend from "./rubatoComposerSend";\n'],
     ['interface ComposerSendInput {', 'interface ComposerSendInput extends rubatoSend.SendContext {', 'replace'],
     ['    // Where side chats are unavailable, `/side` text can still be a literal answer.',
       '    if (!(await rubatoSend.landRewind(routeThreadKey))) return;\n'],

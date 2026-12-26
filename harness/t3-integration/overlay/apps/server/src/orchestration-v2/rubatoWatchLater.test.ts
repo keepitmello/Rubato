@@ -10,16 +10,16 @@ import * as Schema from "effect/Schema";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { migrateWatchLater } from "../RubatoWatchLaterMigration.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 import { layerFromAdapters } from "./ProviderAdapterRegistry.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
-const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("No provider process needed for shelf changes"),
 };

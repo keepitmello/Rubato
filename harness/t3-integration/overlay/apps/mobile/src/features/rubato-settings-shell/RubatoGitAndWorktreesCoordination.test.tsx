@@ -182,6 +182,7 @@ vi.mock("../pull-requests/pullRequestGlyphs", () => ({
 }));
 vi.mock("../settings/ThreadSettingsSections", () => ({
   AutoSettleSettingsRows: () => null,
+  MachineBetaSection: () => null,
 }));
 vi.mock("../rubato-ai-settings/AutoCompactSettingsSection", () => ({
   AutoCompactSettingsSection: () => null,

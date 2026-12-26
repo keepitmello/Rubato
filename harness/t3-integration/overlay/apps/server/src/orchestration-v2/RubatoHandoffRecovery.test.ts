@@ -32,8 +32,8 @@ import * as Stream from "effect/Stream";
 
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -73,7 +73,7 @@ function makeTestAdapter(input: {
   readonly injectsHistory?: boolean;
   readonly getModelContextWindow?: (selection: ModelSelection) => number | undefined;
   readonly readContextTokens?: Effect.Effect<number | undefined>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+}): ProviderAdapter.ProviderAdapter["Service"] {
   return {
     instanceId: input.instanceId,
     driver: input.driver,
@@ -81,7 +81,7 @@ function makeTestAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -96,7 +96,7 @@ function makeTestAdapter(input: {
           updatedAt: now,
           lastError: null,
         };
-        const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: input.instanceId,
           driver: input.driver,
           providerSessionId: sessionInput.providerSessionId,
@@ -139,7 +139,7 @@ function makeTestAdapter(input: {
           ...(input.injectedHistory === undefined
             ? {}
             : {
-                injectHistory: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+                injectHistory: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
                   Ref.update(input.injectedHistory!, (current) => [
                     ...current,
                     ...historyResponseItems(history.messages, history.context),
@@ -245,7 +245,7 @@ function makeTestAdapter(input: {
                   failure: null,
                   threadDisposition: "reusable",
                 },
-              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) {
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
                 yield* PubSub.publish(events, event);
               }
             }),
@@ -278,7 +278,7 @@ describe("Rubato handoff recovery", () => {
             makeTestAdapter({
               instanceId: CODEX_MODEL_SELECTION.instanceId,
               driver: CODEX_DRIVER,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               modelSelection: CODEX_MODEL_SELECTION,
               responseByRunOrdinal: { 1: "Original partial work" },
               capturedTurns,
@@ -286,7 +286,7 @@ describe("Rubato handoff recovery", () => {
             makeTestAdapter({
               instanceId: CLAUDE_MODEL_SELECTION.instanceId,
               driver: CLAUDE_DRIVER,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               modelSelection: CLAUDE_MODEL_SELECTION,
               responseByRunOrdinal: {},
               capturedTurns,
@@ -421,7 +421,7 @@ describe("Rubato handoff recovery", () => {
             makeTestAdapter({
               instanceId: CODEX_MODEL_SELECTION.instanceId,
               driver: CODEX_DRIVER,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               modelSelection: CODEX_MODEL_SELECTION,
               responseByRunOrdinal: { 1: "Original work", 3: "Codex follow-up" },
               capturedTurns,
@@ -429,7 +429,7 @@ describe("Rubato handoff recovery", () => {
             makeTestAdapter({
               instanceId: CLAUDE_MODEL_SELECTION.instanceId,
               driver: CLAUDE_DRIVER,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               modelSelection: CLAUDE_MODEL_SELECTION,
               // Saved text past the window (T3 counts 4 bytes a token: 40k tokens in a
               // 32k window); the session compacted it away.

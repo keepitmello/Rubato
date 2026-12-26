@@ -49,7 +49,7 @@ const serverSettingsFixture = {
         { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead", sensitive: false },
         { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1", sensitive: false },
       ],
-      config: {},
+      config: { binaryPath: "" },
     },
     "agy-rubato-lead-sub": {
       driver: ProviderDriverKind.make("antigravity"),
@@ -59,7 +59,7 @@ const serverSettingsFixture = {
         { name: "RUBATO_LOCAL_AGY_AGENT", value: "rubato-lead", sensitive: false },
         { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1", sensitive: false },
       ],
-      config: {},
+      config: { binaryPath: "/usr/local/bin/agy" },
     },
     "agy-rubato-lead-sub-helena": {
       driver: ProviderDriverKind.make("antigravity"),
@@ -70,7 +70,7 @@ const serverSettingsFixture = {
         { name: "RUBATO_LOCAL_AGY_ISOLATED", value: "1", sensitive: false },
         { name: "RUBATO_LOCAL_AGY_LOGIN", value: "agy-rubato-lead-sub", sensitive: false },
       ],
-      config: {},
+      config: { binaryPath: "/usr/local/bin/agy" },
     },
     "antigravity-plain": {
       driver: ProviderDriverKind.make("antigravity"),

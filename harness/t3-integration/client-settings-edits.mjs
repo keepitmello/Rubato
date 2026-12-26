@@ -1,6 +1,9 @@
 const sharedDev = `      remark-rehype:
         specifier: 'catalog:'
         version: 11.1.2
+      unicode-segmenter:
+        specifier: 0.17.3
+        version: 0.17.3
       unified:
         specifier: 'catalog:'
         version: 11.0.5
@@ -59,6 +62,7 @@ export const clientSettingsEdits = {
     ['    return Option.getOrNull(yield* clientSettings.get);', '    return Option.getOrElse(yield* clientSettings.get, () => DEFAULT_CLIENT_SETTINGS);', 'replace'],
     ['import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS }', `import { patchRubatoClient } from "@t3tools/shared/rubatoClientSettings";
 import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
+import { isPackagedRubato } from "../../rubato/RubatoEngineLifecycle.ts";
 `],
     ['  payload: ClientSettingsSchema,', `  payload: Schema.Union([
     Schema.Struct({ patch: Schema.Record(Schema.String, Schema.Unknown) }),
@@ -67,10 +71,18 @@ import { DesktopEnvironment } from "../../app/DesktopEnvironment.ts";
     [`function* (settings) {
     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
-    yield* clientSettings.set(settings);`, `function* (input) {
+    const tray = yield* DesktopTray.DesktopTray;
+    yield* clientSettings.set(settings);
+    applyRubatoSidebarMaterial(settings.sidebarMaterial);
+    yield* snapShot.configure(settings);
+    yield* tray.configure(settings.keepRunningInTray);`, `function* (input) {
     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+    const tray = yield* DesktopTray.DesktopTray;
     const { clientSettingsPath } = yield* DesktopEnvironment;
     const settings = yield* patchRubatoClient(clientSettingsPath,
-      "patch" in input ? input.patch : Schema.encodeSync(ClientSettingsSchema)(input));`, 'replace'],
+      "patch" in input ? input.patch : Schema.encodeSync(ClientSettingsSchema)(input));
+    applyRubatoSidebarMaterial(settings.sidebarMaterial);
+    yield* snapShot.configure(settings);
+    if (!isPackagedRubato()) yield* tray.configure(settings.keepRunningInTray);`, 'replace'],
   ],
 };

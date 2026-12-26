@@ -113,7 +113,7 @@ export const shellEdits = {
       + 'const RUBATO_WIDGETS = true;\n\n'],
     ['  slug: "t3-code",', '  slug: "rubato",', 'replace'],
     // Rubato's own version line; build-ios.sh stamps the build number.
-    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.1",', '  version: "1.0.0",', 'replace'],
+    ['  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",', '  version: "1.0.0",', 'replace'],
     ['  icon: variant.assets.appIcon,\n  userInterfaceStyle', '  icon: RUBATO_ICON,\n  userInterfaceStyle', 'replace'],
     // T3's Expo project serves T3's JavaScript; a Rubato binary loads only Rubato's (EAS Update,
     // mobile/update-mobile.sh), from the production channel.
@@ -122,8 +122,8 @@ export const shellEdits = {
     ['    icon: variant.assets.iosIcon,', '    icon: RUBATO_ICON,', 'replace'],
     // Companion messages as Communication Notifications, and the App Group the app shares with
     // its notification service extension (targets/notification-service) and CallKit.
-    ['      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],\n',
-      '      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],\n      ...(RUBATO_NOTIFICATION_EXTENSION\n        ? {\n            "com.apple.developer.usernotifications.communication": true,\n            "com.apple.security.application-groups": ["group.com.keepitmello.rubato"],\n          }\n        : {}),\n', 'replace'],
+    ['      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],\n',
+      '      "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],\n      ...(RUBATO_NOTIFICATION_EXTENSION\n        ? {\n            "com.apple.developer.usernotifications.communication": true,\n            "com.apple.security.application-groups": ["group.com.keepitmello.rubato"],\n          }\n        : {}),\n', 'replace'],
     ['      NSAppTransportSecurity: {\n        NSAllowsArbitraryLoads: true,\n      },\n',
       '      NSAppTransportSecurity: {\n        NSAllowsArbitraryLoads: true,\n      },\n      NSUserActivityTypes: ["INSendMessageIntent"],\n', 'replace'],
     // Rubato's team; Clerk's applinks/webcredentials domain belongs to T3's login, the hosted app
@@ -144,12 +144,10 @@ export const shellEdits = {
     ['      enabled: !isIosPersonalTeamBuild,\n      extensionBundleIdentifier', '      enabled: false,\n      extensionBundleIdentifier', 'replace'],
     ['    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],\n    "expo-web-browser",',
       '    // Rubato: no Clerk; the phone signs in to no T3 account.\n    "expo-web-browser",', 'replace'],
-    ['        microphonePermission: "Allow T3 Code to use your microphone for voice input.",\n        recordAudioAndroid: true,',
-      '        microphonePermission:\n          "Rubato uses the microphone for calls with your companions and for dictation.",\n        recordAudioAndroid: true,', 'replace'],
-    ['        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.\n        microphonePermission: "Allow T3 Code to use your microphone for voice input.",',
-      '        // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.\n        microphonePermission:\n          "Rubato uses the microphone for calls with your companions and for dictation.",', 'replace'],
-    ['        cameraPermission:\n          "Allow T3 Code to use your camera to scan pairing QR codes and take photos to attach.",',
-      '        cameraPermission:\n          "Allow Rubato to use your camera to scan the pairing QR code from your Mac, take photos to attach, and take a companion\'s picture.",', 'replace'],
+    ['const microphonePermission =\n  "Allow T3 Code to use your microphone for voice input and video recording.";',
+      'const microphonePermission =\n  "Rubato uses the microphone for calls with your companions, voice input, and video recording.";', 'replace'],
+    ['        cameraPermission:\n          "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",',
+      '        cameraPermission:\n          "Allow Rubato to use your camera to scan the pairing QR code from your Mac, capture photos and videos to attach, and take a companion\'s picture.",', 'replace'],
     [
       '      "expo-splash-screen",\n'
       + '      {\n'
@@ -299,18 +297,17 @@ export const shellEdits = {
   // T3's storage tests are about storage: the one-time Usage placement above has its own tests
   // (usageTabPlacement.test.ts), so here it moves nothing and its flag is left out of the result.
   'apps/mobile/src/lib/storage.test.ts': [
-    ['import { loadPreferences, savePreferencesPatch } from "../persistence/imperative";\n',
-      'import { loadPreferences as loadSavedPreferences, savePreferencesPatch } from "../persistence/imperative";\n\n'
-      + 'vi.mock("../features/rubato-shell/usageTabPlacement", () => ({ placeUsageTab: () => ({}) }));\n'
-      + 'const loadPreferences = async () => {\n'
-      + '  const { rubatoUsageTabPlaced: _placed, ...preferences } = await loadSavedPreferences();\n'
-      + '  return preferences;\n'
-      + '};\n', 'replace'],
+    ['const loadPreferences = Store.pipe(Effect.flatMap((store) => store.load));\n',
+      'vi.mock("../features/rubato-shell/usageTabPlacement", () => ({ placeUsageTab: () => ({}) }));\n'
+      + 'const loadPreferences = Store.pipe(\n'
+      + '  Effect.flatMap((store) => store.load),\n'
+      + '  Effect.map(({ rubatoUsageTabPlaced: _placed, ...preferences }) => preferences),\n'
+      + ');\n', 'replace'],
   ],
   // The phone's floating tab picker draws its tabs natively, by name.
   'apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift': [
-    ["    let labels = [\n      \"threads\": \"Chats\", \"pullRequests\": \"PRs\",",
-      "    let labels = [\n      \"companions\": \"Companions\", \"threads\": \"Threads\", \"pullRequests\": \"PRs\",", 'replace'],
+    ['    for tab in ["threads", "pullRequests", "issues", "workflows", "usage", "settings"] {',
+      '    for tab in ["companions", "threads", "pullRequests", "issues", "workflows", "usage", "settings"] {', 'replace'],
     ["    let symbols = [\n      \"threads\": \"text.bubble\",",
       "    let symbols = [\n      \"companions\": \"bubble.left.and.bubble.right\", \"threads\": \"chevron.left.forwardslash.chevron.right\",", 'replace'],
     ["      if tab == \"threads\" { item.selectedImage = tabIcon(UIImage(systemName: \"text.bubble.fill\")) }",
@@ -326,8 +323,8 @@ export const shellEdits = {
   // A new Android build from the paired desktop opens Android's installer (RubatoApkInstallerModule.kt,
   // features/rubato-shell/androidUpdate.ts). Android-only: the iPhone's fingerprint reads the module's ios/ alone.
   'apps/mobile/modules/t3-native-controls/expo-module.config.json': [
-    ['      "expo.modules.t3nativecontrols.T3SecretInputModule"\n',
-      '      "expo.modules.t3nativecontrols.T3SecretInputModule",\n      "expo.modules.t3nativecontrols.RubatoApkInstallerModule"\n', 'replace'],
+    ['      "expo.modules.t3nativecontrols.T3StoreUpdateModule"\n',
+      '      "expo.modules.t3nativecontrols.T3StoreUpdateModule",\n      "expo.modules.t3nativecontrols.RubatoApkInstallerModule"\n', 'replace'],
   ],
   'apps/mobile/modules/t3-native-controls/android/src/main/AndroidManifest.xml': [
     ['<manifest xmlns:android="http://schemas.android.com/apk/res/android" />',
@@ -427,13 +424,19 @@ export const shellEdits = {
   // A chosen route (an environment or a cloud key) keeps T3's recorder and transcriber.
   'apps/mobile/src/features/voice-input/VoiceInputProvider.tsx': [
     ["import { getLocalVoiceTranscriber } from \"../../native/voiceTranscription\";\n",
-      "import { getLocalVoiceTranscriber } from \"../../native/voiceTranscription\";\nimport { savedConnectionsByIdAtom } from \"../../state/use-remote-environment-registry\";\nimport { createMacLiveDictation } from \"../rubato-voice/macLiveDictation\";\n", 'replace'],
+      "import { getLocalVoiceTranscriber } from \"../../native/voiceTranscription\";\nimport { savedConnectionsByIdAtom } from \"../../state/use-remote-environment-registry\";\nimport { createRubatoVoiceRouting } from \"../rubato-voice/macLiveDictation\";\n", 'replace'],
     ["  if (route) return route.transcriber !== null;\n  const transcriber = get(localVoiceTranscriberAtom);\n  return transcriber !== null && transcriber !== \"checking\";",
       "  if (route) return route.transcriber !== null;\n  // Rubato: the Mac transcribes, so the button is always there; with no Mac paired, starting says so.\n  return true;", 'replace'],
     ["  const recorder = createLazyVoiceRecorder({\n",
       "  const upstreamRecorder = createLazyVoiceRecorder({\n", 'replace'],
-    ["  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    canStart: (rawAudio) =>\n      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      if (route) return route.transcriber;\n      const transcriber = registry.get(localVoiceTranscriberAtom);\n      return transcriber === \"checking\" ? null : transcriber;\n    },\n    requestPermission: permission.requestPermission,\n    configureRecording: async () => {\n",
-      "  const live = createMacLiveDictation(\n    () => Object.values(registry.get(savedConnectionsByIdAtom)),\n    (status) => session.controller.handleRecorderStatus(status),\n    () => session.dictationContext,\n    () => session.dictationKeyterms,\n  );\n  const routed = () => registry.get(voiceRouteAtom) !== null;\n  const recorder = {\n    get uri() {\n      return routed() ? upstreamRecorder.uri : live.recorder.uri;\n    },\n    prepareToRecordAsync: (signal?: AbortSignal) =>\n      routed() ? upstreamRecorder.prepareToRecordAsync(signal) : live.recorder.prepareToRecordAsync(),\n    record: () =>\n      routed() ? upstreamRecorder.record() : live.recorder.record({ forDuration: 600 }),\n    stop: () => (routed() ? upstreamRecorder.stop() : live.recorder.stop()),\n    getStatus: () => (routed() ? upstreamRecorder.getStatus() : live.recorder.getStatus()),\n    release: () => {\n      upstreamRecorder.release();\n      live.recorder.release();\n    },\n  };\n  const session: VoiceInputSession = new VoiceInputSession({\n    recorder,\n    canStart: (rawAudio) =>\n      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),\n    getTranscriber: () => {\n      const route = registry.get(voiceRouteAtom);\n      return route ? route.transcriber : live.transcriber;\n    },\n    // The Mac's key is minted while the microphone permission is checked.\n    requestPermission: () => {\n      if (!routed()) live.warm();\n      return permission.requestPermission();\n    },\n    configureRecording: async () => {\n      // WebRTC sets up and releases the audio session itself; T3's setup would take it over.\n      if (!routed()) return;\n", 'replace'],
+    ["  const session: VoiceInputSession = new VoiceInputSession({\n",
+      "  const routed = () => registry.get(voiceRouteAtom) !== null;\n  const { live, recorder } = createRubatoVoiceRouting({\n    upstreamRecorder,\n    routed,\n    getConnections: () => Object.values(registry.get(savedConnectionsByIdAtom)),\n    onRecorderStatus: (status) => session.controller.handleRecorderStatus(status),\n    getDictationContext: () => session.dictationContext,\n    getDictationKeyterms: () => session.dictationKeyterms,\n  });\n"],
+    ["      const transcriber = registry.get(localVoiceTranscriberAtom);\n      return transcriber === \"checking\" ? null : transcriber;\n",
+      "      return live.transcriber;\n", 'replace'],
+    ["    requestPermission: permission.requestPermission,\n",
+      "    // The Mac's key is minted while the microphone permission is checked.\n    requestPermission: () => {\n      if (!routed()) live.warm();\n      return permission.requestPermission();\n    },\n", 'replace'],
+    ["    configureRecording: async () => {\n",
+      "    configureRecording: async () => {\n      // WebRTC sets up and releases the audio session itself; T3's setup would take it over.\n      if (!routed()) return;\n", 'replace'],
     ["    deleteRecording: (uri) => new File(uri).delete(),",
       "    deleteRecording: (uri) =>\n      uri.startsWith(\"live:\") ? live.deleteRecording(uri) : new File(uri).delete(),", 'replace'],
   ],
@@ -486,7 +489,7 @@ export const shellEdits = {
   // Korean: T3's catalog with Rubato's wording wherever Rubato's dictionary has the same English, the
   // same overlay the desktop loads (packages/shared rubatoWording.ts, i18n-edits.mjs), so the phone
   // and the desktop use one set of terms.
-  'apps/mobile/src/i18n/I18nProvider.tsx': [
+  'apps/mobile/src/i18n/initializeI18n.ts': [
     ["import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\n",
       "import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from \"./locales\";\nimport { brandRubatoCatalog, withRubatoWording } from \"@t3tools/shared/rubatoWording\";\nimport { withRubatoMobileCatalog } from \"../features/rubato-settings-shell/rubatoMobileCatalog\";\n", 'replace'],
     ["  ko: () => require(\"./translations/ko.json\"),\n",
@@ -548,12 +551,6 @@ export const shellEdits = {
   // Legal links open Rubato's own page (store/site, published at rubato-app.pages.dev).
   'apps/mobile/src/features/settings/lib/legal-document-url.ts': [
     ['const DEFAULT_MARKETING_SITE_URL = "https://t3.codes";', 'const DEFAULT_MARKETING_SITE_URL = "https://rubato-app.pages.dev";', 'replace'],
-  ],
-  // Adding SettingsCompanions brings SETTINGS_PAGE_TARGETS from 25 to 26, past TS's 50-tuple
-  // expansion limit on React Navigation's distributive `navigate(screen)` overload.
-  'apps/mobile/src/features/settings/components/SettingsRow.tsx': [
-    ['      else navigation.navigate(props.target);\n',
-      '      else (navigation.navigate as (screen: SettingsPageTarget) => void)(props.target);\n', 'replace'],
   ],
   'apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx': [
     ['import { SettingsScreen } from "./components/SettingsScreen";\n',
@@ -635,8 +632,8 @@ export const shellEdits = {
       + 'function T3ProviderIcon(props: ProviderIconProps) {', 'replace'],
     ['export function ProviderInstanceIcon(props: {\n  readonly iconUrl?: string | null;\n',
       'export function ProviderInstanceIcon(props: {\n  readonly iconUrl?: string | null;\n  readonly model?: string | null;\n', 'replace'],
-    ['<ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={props.size} />',
-      '<ProviderIcon\n          iconUrl={props.iconUrl}\n          model={props.model}\n          provider={props.provider}\n          size={props.size}\n        />', 'replace'],
+    ['<ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={size} />',
+      '<ProviderIcon\n          iconUrl={props.iconUrl}\n          model={props.model}\n          provider={props.provider}\n          size={size}\n        />', 'replace'],
   ],
   // The composer's model chip (thread and new task).
   'apps/mobile/src/components/ComposerModelControl.tsx': [

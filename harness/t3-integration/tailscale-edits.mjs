@@ -23,8 +23,8 @@ export const tailscaleEdits = {
   // already running do not have `tailscale` on this process's PATH. Resolve known install paths
   // directly and pass TAILSCALE_BE_CLI=1 on macOS so Tailscale.app runs in headless CLI mode.
   'packages/tailscale/src/tailscale.ts': [
-    ['import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";\n',
-      'import { existsSync } from "node:fs";\nimport { ExecutionEnvironmentDescriptor } from "@t3tools/contracts";\n', 'replace'],
+    ['import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";\n',
+      'import { existsSync } from "node:fs";\nimport { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";\n', 'replace'],
     ['const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>\n  platform === "win32" ? "tailscale.exe" : "tailscale";\n',
       [
         'const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "tailscale.exe" =>',
@@ -83,7 +83,7 @@ export const tailscaleEdits = {
     ['          advertisedHost: "192.168.1.20",\n          tailscaleServeEnabled: false,\n',
       '          advertisedHost: "192.168.1.20",\n          tailscaleServeEnabled: true,\n', 'replace'],
   ],
-  'apps/web/src/components/settings/ConnectionsSettings.logic.ts': [
+  'packages/client-runtime/src/environmentAccess.ts': [
     ['  return (\n    availableEndpoints.find((endpoint) => endpoint.isDefault) ??\n',
       '  // Rubato: Tailscale first, so a phone paired once keeps working away from home (tailscale-edits.mjs).\n'
         + '  return (\n'
@@ -101,7 +101,7 @@ export const tailscaleEdits = {
         + '    visibleDesktopAdvertisedEndpoints,\n'
         + '    defaultAdvertisedEndpointKey,\n'
         + '  );\n', 'replace'],
-    ['          : missingTailscaleEndpointDescription(desktopServerExposureState, m)\n',
-      '          : <RubatoTailscaleSetup hint={missingTailscaleEndpointDescription(desktopServerExposureState, m)} />\n', 'replace'],
+    ['              : gt`Start Tailscale to set up HTTPS access through MagicDNS.`\n',
+      '              : <RubatoTailscaleSetup hint={gt`Start Tailscale to set up HTTPS access through MagicDNS.`} />\n', 'replace'],
   ],
 };

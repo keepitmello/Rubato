@@ -4,11 +4,14 @@ import dictionary from "@t3tools/shared/rubatoI18n.ko.json";
 import { useLocale } from "gt-react-native";
 
 const exactDictionary: Readonly<Record<string, string>> = dictionary.exact;
+const MOBILE_EXTRA_KO: Readonly<Record<string, string>> = {
+  "Sharing & access": "공유 및 액세스",
+};
 
 /** Resolve an English label through Rubato's shared Korean dictionary when Korean is active. */
 export function resolveRubatoSettingsCopy(english: string, locale: string): string {
   if (!locale.startsWith("ko")) return english;
-  return exactDictionary[english] ?? english;
+  return exactDictionary[english] ?? MOBILE_EXTRA_KO[english] ?? english;
 }
 
 export function useRubatoSettingsCopy(): (english: string) => string {

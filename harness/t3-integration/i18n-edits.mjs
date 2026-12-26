@@ -31,7 +31,7 @@ export const i18nOverlays = [
 
 export const i18nEdits = {
   'packages/shared/package.json': [
-    ['    "./png": {\n',
+    ['    "./png": "./src/png.ts",\n',
       '    "./rubatoWording": {\n      "types": "./src/rubatoWording.ts",\n      "import": "./src/rubatoWording.ts"\n    },\n    "./rubatoI18n.ko.json": "./src/rubatoI18n.ko.json",\n'],
   ],
   'apps/web/src/i18n/initializeI18n.ts': [
@@ -41,23 +41,24 @@ export const i18nEdits = {
       '  return locale === "ko" ? loadRubatoKorean(module.default) : brandRubatoCatalog(module.default);\n', 'replace'],
   ],
   'apps/web/src/i18n/messages.ts': [
-    ['import { DEFAULT_LOCALE } from "./locales";\n',
-      'import { brandRubatoText } from "./rubatoWording";\n'],
-    ['export const m = ((message, values) => (getCurrentMessages() ?? mFallback)(message, values)) as M;\n',
-      'export const m = ((message, values) =>\n  brandRubatoText((getCurrentMessages() ?? mFallback)(message, values))) as M;\n', 'replace'],
+    ['import type { M, Msg } from "gt-react";\n',
+      'import { mSource, type M, type Msg } from "gt-react";\nimport { brandRubatoText } from "./rubatoWording";\n',
+      'replace'],
+    ['export type MessageResolver = M;\n',
+      'export type MessageResolver = M;\nexport const m = ((message, values) => brandRubatoText(mSource(message, values))) as M;\n',
+      'replace'],
   ],
   'apps/web/src/i18n/runtime.ts': [
-    ['import { setActiveLocale } from "./messages";\n',
+    ['import { onLocaleChange, setLocale } from "gt-react";\n',
       'import { followLocale } from "../rubatoI18n";\n'],
-    ['  return getTranslationsSnapshot(locale).then(activate, activate);\n',
-      [
-        '  return getTranslationsSnapshot(locale)',
-        '    .then(activate, activate)',
-        "    // Rubato's own text follows, before main.tsx's first render on a Korean start.",
-        '    .then(() => followLocale(snapshot.locale));',
-        '',
-      ].join('\n'),
+    ['  let next = selection.formattingLocale;\n',
+      '  let next = selection.formattingLocale;\n  let activeLocale: string = selection.catalogLocale;\n',
       'replace'],
+    ['    await setLocale(DEFAULT_LOCALE);\n    next = undefined;\n',
+      '    await setLocale(DEFAULT_LOCALE);\n    activeLocale = DEFAULT_LOCALE;\n    next = undefined;\n',
+      'replace'],
+    ['  started = true;\n  applyFormatting(next);\n',
+      "  // Rubato's own text follows, before main.tsx's first render on a Korean start.\n  await followLocale(activeLocale);\n  if (requested !== selection) return;\n"],
   ],
   'apps/desktop/src/i18n/messages.ts': [
     ['import { initializeGT, setLocale } from "gt-i18n";\n',
@@ -91,9 +92,9 @@ export const i18nEdits = {
   ],
   'apps/desktop/src/settings/DesktopClientSettings.ts': [
     ['import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";\n',
-      'import { withRubatoUiLanguage } from "./rubatoUiLanguage.ts";\n'],
-    ['    Object.hasOwn(document, "settings") ? document.settings : document,\n',
-      '    withRubatoUiLanguage(Object.hasOwn(document, "settings") ? document.settings : document),\n',
+      'import { withRubatoUiLanguageJson } from "./rubatoUiLanguage.ts";\n'],
+    ['        onSome: (raw) =>\n          decodeClientSettingsJson(raw).pipe(\n',
+      '        onSome: (raw) =>\n          decodeClientSettingsJson(withRubatoUiLanguageJson(raw)).pipe(\n',
       'replace'],
   ],
 };

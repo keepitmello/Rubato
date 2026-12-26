@@ -41,8 +41,11 @@ test('all timeline edits apply and reverse exactly against the pinned upstream',
       text = text.replace(anchor, mode === 'replace' ? change : change + anchor);
     }
     if (file.endsWith('TimelineWorkGroupRows.tsx')) {
-      assert.doesNotMatch(text, /thoughtPreviewMarkdown|liveThoughtLine|liveAnswerPreview/);
-      for (const part of ['RubatoLiveStatusLine', 'TimelinePendingApprovalRow', 'BackgroundWorktreeSetupChip',
+      const liveWork = text.slice(text.indexOf('LiveWorkEntryTimelineRow'));
+      const thinking = text.slice(text.indexOf('ThinkingTimelineRow'));
+      assert.ok(liveWork.indexOf('<RubatoLiveWorkRow') > 0 && liveWork.indexOf('<RubatoLiveWorkRow') < liveWork.indexOf('thoughtPreviewMarkdown'));
+      assert.ok(thinking.indexOf('<RubatoLiveStatusLine') > 0 && thinking.indexOf('<RubatoLiveStatusLine') < thinking.indexOf('liveAnswerPreview ??'));
+      for (const part of ['RubatoLiveStatusLine', 'RubatoLiveWorkRow', 'TimelinePendingApprovalRow', 'BackgroundWorktreeSetupChip',
         'CompactingLabel', 'WorkGroupHeader', 'RubatoStepRewindButton', 'ReasoningTraceContent']) assert.ok(text.includes(`<${part}`));
     }
     for (const [anchor, change, mode] of [...edits].reverse()) {

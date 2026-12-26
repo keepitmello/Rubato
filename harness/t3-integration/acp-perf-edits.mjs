@@ -32,10 +32,9 @@ export const acpPerfEdits = {
           });`,
       `          const nextNodeStatus = nodeStatus(status);
           const previousNodeStatus = previousStatus === undefined ? undefined : nodeStatus(previousStatus);
-          const rawInput = toolCall.data.rawInput;
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const changes = structuredFileChanges(toolCall);
-          const rawInputRecord = unknownRecord(rawInput);
+          const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const inputVariant =
             typeof rawInputRecord?.variant === "string"
               ? rawInputRecord.variant.trim().toLowerCase()
@@ -102,50 +101,16 @@ export const acpPerfEdits = {
       'replace',
     ],
     [
-      `          const rawInput = toolCall.data.rawInput;
-          const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
-          const changes = structuredFileChanges(toolCall);
-          const path = changes[0]?.path ?? pathFromToolCall(toolCall);
-          const diffText =
-            acpToolCallDiffPatch(toolCall.data.content) ?? textFromUnknown(rawOutput);
-          const rawInputRecord = unknownRecord(rawInput);
-          const inputVariant =
-            typeof rawInputRecord?.variant === "string"
-              ? rawInputRecord.variant.trim().toLowerCase()
-              : "";
+      `          const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
+          const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
-          const outputCommand =
-            typeof rawOutputRecord?.command === "string" &&
-            rawOutputRecord.command.trim().length > 0
-              ? rawOutputRecord.command.trim()
-              : undefined;
-          const monitorCommand =
-            (typeof rawInputRecord?.command === "string" && rawInputRecord.command.trim().length > 0
-              ? rawInputRecord.command.trim()
-              : undefined) ?? outputCommand;
-          const outputIsBashResult =
-            typeof rawOutputRecord?.type === "string" &&
-            rawOutputRecord.type.trim().toLowerCase() === "bash" &&
-            commandExitCode(rawOutput) !== undefined;
-          const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
           const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
             embeddedTerminalCommands: embeddedTerminalCommands(
               context.nativeThreadId,
               toolCall.toolCallId,
             ),
           });`,
-      `          const path = changes[0]?.path ?? pathFromToolCall(toolCall);
-          const diffText =
-            acpToolCallDiffPatch(toolCall.data.content) ?? textFromUnknown(rawOutput);
-          const outputCommand =
-            typeof rawOutputRecord?.command === "string" &&
-            rawOutputRecord.command.trim().length > 0
-              ? rawOutputRecord.command.trim()
-              : undefined;
-          const monitorCommand =
-            (typeof rawInputRecord?.command === "string" && rawInputRecord.command.trim().length > 0
-              ? rawInputRecord.command.trim()
-              : undefined) ?? outputCommand;`,
+      `          // rawOutput, rawInputRecord, rawOutputRecord, mcpIdentity hoisted above node.updated by acp-perf-edits.mjs`,
       'replace',
     ],
   ],

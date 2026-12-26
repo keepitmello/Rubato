@@ -136,14 +136,14 @@ export const piAdapterEdits = {
     ],
     [
       'import { PI_PROVIDER } from "./adapter.ts";\n',
-      'import { PI_PROVIDER, makePiAdapterV2 } from "./adapter.ts";\n',
+      'import { PI_PROVIDER, makePiAdapter } from "./adapter.ts";\n',
       'replace',
     ],
     ['});\n\ndescribe("PiRpc framing", () => {\n', [
       '  describe("when the connection closes", () => {',
       '    const CLOSED = "Rubato restarted; send your message again.";',
       '    const openWatched = Effect.fnUntraced(function* (fake: FakePi, transportClosedMessage?: string) {',
-      '      const adapter = yield* makePiAdapterV2({',
+      '      const adapter = yield* makePiAdapter({',
       '        instanceId: PI_INSTANCE_ID,',
       '        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '        environment: {},',
@@ -155,7 +155,7 @@ export const piAdapterEdits = {
       '        modelSelection: sel("default"),',
       '        runtimePolicy: BASE_POLICY,',
       '      });',
-      '      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];',
+      '      const seen: Array<ProviderAdapter.ProviderAdapterEvent> = [];',
       '      const stream = yield* runtime.events.pipe(',
       '        Stream.runForEach((event) => Effect.sync(() => seen.push(event))),',
       '        Effect.result,',
@@ -168,7 +168,7 @@ export const piAdapterEdits = {
       '      });',
       '      return { runtime, providerThread, seen, stream };',
       '    });',
-      '    const sessionStatuses = (seen: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>',
+      '    const sessionStatuses = (seen: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>',
       '      seen.flatMap((event) =>',
       '        event.type === "provider_session.updated" ? [event.providerSession.status] : [],',
       '      );',
@@ -249,7 +249,7 @@ export const piAdapterEdits = {
       '  // Rubato: pi-adapter-edits.mjs resumes a stopped run with the caller\'s continue record.',
       '  describe("with a resume record", () => {',
       '    const openResumable = Effect.fnUntraced(function* (fake: FakePi, resumeRecord?: (threadId: string) => Record<string, unknown>) {',
-      '      const adapter = yield* makePiAdapterV2({',
+      '      const adapter = yield* makePiAdapter({',
       '        instanceId: PI_INSTANCE_ID,',
       '        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '        environment: {},',
@@ -313,7 +313,7 @@ export const piAdapterEdits = {
       '  describe("with a turn that shows the engine\'s own run", () => {',
       '    const SHOW_RUN = "Show the run Rubato started.";',
       '    const openShowing = Effect.fnUntraced(function* (fake: FakePi) {',
-      '      const adapter = yield* makePiAdapterV2({',
+      '      const adapter = yield* makePiAdapter({',
       '        instanceId: PI_INSTANCE_ID,',
       '        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '        environment: {},',
@@ -492,7 +492,7 @@ export const piAdapterEdits = {
       '      fake: FakePi,',
       '      existingProviderThread?: OrchestrationV2ProviderThread,',
       '    ) {',
-      '      const adapter = yield* makePiAdapterV2({',
+      '      const adapter = yield* makePiAdapter({',
       '        instanceId: PI_INSTANCE_ID,',
       '        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '        environment: {},',
@@ -574,7 +574,7 @@ export const piAdapterEdits = {
       '          ? copy.spawner.spawn(command)',
       '          : fake.spawner.spawn(command),',
       '      );',
-      '      const adapter = yield* makePiAdapterV2({',
+      '      const adapter = yield* makePiAdapter({',
       '        instanceId: PI_INSTANCE_ID,',
       '        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '        environment: {},',
@@ -639,7 +639,7 @@ export const piAdapterEdits = {
       '        // RubatoPiDriver asks the bridge whether the stream runs on an AGY route; it cannot',
       '        // know before the session attached and read its model.',
       '        let agy = false;',
-      '        const adapter = yield* makePiAdapterV2({',
+      '        const adapter = yield* makePiAdapter({',
       '          instanceId: PI_INSTANCE_ID,',
       '          settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },',
       '          environment: {},',
@@ -662,7 +662,7 @@ export const piAdapterEdits = {
       '    it.effect("upstream Pi without the option keeps its cache-warming window", () =>',
       '      Effect.gen(function* () {',
       '        const fake = yield* makeFakePi();',
-      '        const adapter = yield* makePiAdapter(fake);',
+      '        const adapter = yield* makeFakePiAdapter(fake);',
       '        const runtime = yield* adapter.openSession({',
       '          threadId: THREAD_ID,',
       '          providerSessionId: SESSION_ID,',
@@ -678,6 +678,11 @@ export const piAdapterEdits = {
     ].join('\n')],
   ],
   'packages/provider-pi/src/server/adapter.ts': [
+    [
+      'import type {\n  OrchestrationV2ExecutionNode,\n',
+      'import type {\n  OrchestrationV2ExecutionNode,\n  OrchestrationV2ProviderCapabilities,\n',
+      'replace',
+    ],
     [
       'import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";\n',
       'import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";\n'
@@ -703,42 +708,17 @@ export const piAdapterEdits = {
       'replace',
     ],
     [
-      '          const emittedAt = yield* DateTime.now;\n          const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);\n          yield* emitItemNode(\n            turn,\n            item.nativeItemId,\n            item.kind,\n            streaming ? "running" : "completed",\n            item.startedAt,\n            streaming ? null : emittedAt,\n          );\n          if (item.kind === "assistant_message") {\n            const messageId = idAllocator.derive.messageFromProviderItem({\n              driver: PI_PROVIDER,\n              nativeItemId: item.nativeItemId,\n            });\n            yield* emit({\n              type: "turn_item.updated",\n              driver: PI_PROVIDER,\n              turnItem: {\n                ...base,\n                status: streaming ? "running" : "completed",\n                title: null,\n                completedAt: streaming ? null : emittedAt,\n                type: "assistant_message",\n                messageId,\n                text: item.text,\n                streaming,\n              },\n            });\n',
-      [
-        '          const emittedAt = yield* DateTime.now;',
-        '          const completedAt = streaming ? null : (item.completedAt ?? emittedAt);',
-        '          if (!streaming && item.completedAt === undefined) item.completedAt = completedAt!;',
-        '          const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);',
-        '          yield* emitItemNode(',
-        '            turn,',
-        '            item.nativeItemId,',
-        '            item.kind,',
-        '            streaming ? "running" : "completed",',
-        '            item.startedAt,',
-        '            completedAt,',
-        '          );',
-        '          if (item.kind === "assistant_message") {',
-        '            const messageId = idAllocator.derive.messageFromProviderItem({',
-        '              driver: PI_PROVIDER,',
-        '              nativeItemId: item.nativeItemId,',
-        '            });',
-        '            yield* emit({',
-        '              type: "turn_item.updated",',
-        '              driver: PI_PROVIDER,',
-        '              turnItem: {',
-        '                ...base,',
-        '                status: streaming ? "running" : "completed",',
-        '                title: null,',
-        '                completedAt,',
-        '                type: "assistant_message",',
-        '                ...(item.phase === undefined ? {} : { phase: item.phase }),',
-        '                messageId,',
-        '                text: item.text,',
-        '                streaming,',
-        '              },',
-        '            });',
-        '',
-      ].join('\n'),
+      '          const base = baseItemFields(turn, item.nativeItemId, item.startedAt, emittedAt);\n',
+      '          const completedAt = streaming ? null : (item.completedAt ?? emittedAt);\n          if (!streaming && item.completedAt === undefined) item.completedAt = completedAt!;\n',
+    ],
+    [
+      '              item.startedAt,\n              streaming ? null : emittedAt,\n',
+      '              item.startedAt,\n              completedAt,\n',
+      'replace',
+    ],
+    [
+      '                completedAt: streaming ? null : emittedAt,\n                type: "assistant_message",\n                messageId,\n                text: item.text,\n                streaming,\n',
+      '                completedAt,\n                type: "assistant_message",\n                ...(item.phase === undefined ? {} : { phase: item.phase }),\n                messageId,\n                text: item.text,\n                streaming,\n',
       'replace',
     ],
     [
@@ -816,10 +796,10 @@ export const piAdapterEdits = {
       'replace',
     ],
     [
-      'export interface PiAdapterV2Options {\n',
+      'export interface PiAdapterOptions {\n',
       [
         '/** The upstream capability set, for adapters that start from it (Rubato). */',
-        'export const PI_CAPABILITIES_V2: OrchestrationV2ProviderCapabilities = PiProviderCapabilitiesV2;',
+        'export const PI_CAPABILITIES: OrchestrationV2ProviderCapabilities = PiProviderCapabilities;',
         '',
         '',
       ].join('\n'),
@@ -832,7 +812,7 @@ export const piAdapterEdits = {
         '  readonly driverKind?: ProviderDriverKind;',
         '  /** Replaces spawning `pi --mode rpc` with a connection the caller owns. */',
         '  readonly openConnection?: (',
-        '    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput & { readonly cwd: string },',
+        '    input: ProviderAdapter.ProviderAdapterOpenSessionInput & { readonly cwd: string },',
         '  ) => Effect.Effect<PiRpcConnection, import("./rpc.ts").PiRpcError, import("effect/Scope").Scope>;',
         '  /** What this provider can do, when it is not upstream Pi. */',
         '  readonly capabilities?: OrchestrationV2ProviderCapabilities;',
@@ -844,7 +824,7 @@ export const piAdapterEdits = {
         '    readonly cwd: string;',
         '  }) => Effect.Effect<string, import("./rpc.ts").PiRpcError>;',
         '  /** Answers T3\'s history handoffs natively (true) or leaves them inline (false). */',
-        '  readonly injectHistory?: ProviderAdapter.ProviderAdapterV2SessionRuntime["injectHistory"];',
+        '  readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];',
         '  /** One more record after the model and thinking level, for options upstream Pi has no field for. */',
         '  readonly selectionRecord?: (modelSelection: ModelSelection) => PiRpcRecord | null;',
         '  /**',
@@ -877,7 +857,7 @@ export const piAdapterEdits = {
         '   * Whether a turn\'s message only shows a run the engine already started (Rubato: the',
         '   * inventory\'s engine-run notice). That turn leaves the model and thinking level as they are.',
         '   */',
-        '  readonly showsNativeRun?: (message: ProviderAdapter.ProviderAdapterV2TurnInput["message"]) => boolean;',
+        '  readonly showsNativeRun?: (message: ProviderAdapter.ProviderAdapterTurnInput["message"]) => boolean;',
         '  /** Stops one running Rubato subagent task (Rubato: bridge controlAgent stop). */',
         '  readonly stopSubagent?: (input: {',
         '    readonly threadId: string;',
@@ -893,7 +873,7 @@ export const piAdapterEdits = {
         '  // Rubato: shadow the module constants so a caller-supplied kind and capability',
         '  // set reach every event, ref and session this adapter makes.',
         '  const PI_PROVIDER = options.driverKind ?? PI_DRIVER_KIND;',
-        '  const PiProviderCapabilitiesV2 = options.capabilities ?? PI_CAPABILITIES_V2;',
+        '  const PiProviderCapabilities = options.capabilities ?? PI_CAPABILITIES;',
         '  const providerRef = (',
         '    nativeId: string,',
         '    strength: "strong" | "weak" = "strong",',
@@ -1096,7 +1076,7 @@ export const piAdapterEdits = {
     ],
     [
       '      const resolvePromptPayload = Effect.fnUntraced(function* (',
-      `      const rubatoOriginalAppText = (message: ProviderAdapter.ProviderAdapterV2TurnInput["message"]) =>
+      `      const rubatoOriginalAppText = (message: ProviderAdapter.ProviderAdapterTurnInput["message"]) =>
         ({
           ...(PI_PROVIDER === "rubato-pi" && message.createdBy === "user" && message.rubatoAppText !== undefined &&
           message.senderThreadId === undefined && message.scheduledTaskId === undefined &&
@@ -1316,7 +1296,7 @@ export const piAdapterEdits = {
   // Capture the authored text before T3 adds chip/context envelopes or handoff text.
   'apps/server/src/orchestration-v2/ProviderTurnStartService.ts': [
     [
-      'import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";\n',
+      'import {\n  classifyCodexManagedError,\n  isCodexRejectedAudioInput,\n} from "../provider/CodexManagedErrors.ts";\n',
       'import { extractRubatoSessionDelivery } from "../provider/RubatoSessionPrompt.ts";\n',
     ],
     [
@@ -1341,8 +1321,8 @@ export const piAdapterEdits = {
   // is asked again every idle window, so a runtime that stops asking is released then.
   'packages/provider-core/src/server/ProviderAdapter.ts': [
     [
-      'export const ProviderAdapterV2TurnMessage = Schema.Struct({\n',
-      'export const ProviderAdapterV2TurnMessage = Schema.Struct({\n  rubatoAppText: Schema.optionalKey(Schema.String),\n  rubatoSessionDelivery: Schema.optionalKey(Schema.Unknown),\n',
+      'export const ProviderAdapterTurnMessage = Schema.Struct({\n',
+      'export const ProviderAdapterTurnMessage = Schema.Struct({\n  rubatoAppText: Schema.optionalKey(Schema.String),\n  rubatoSessionDelivery: Schema.optionalKey(Schema.Unknown),\n',
       'replace',
     ],
     [
@@ -1458,13 +1438,13 @@ export const piAdapterEdits = {
   ],
   'packages/provider-pi/src/server.ts': [
     [
-      'export { PI_PROVIDER, PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./server/adapter.ts";\n',
+      'export { PI_PROVIDER, PiAdapterDriver, type PiAdapterDriverEnv } from "./server/adapter.ts";\n',
       [
-        'export { PI_PROVIDER, PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./server/adapter.ts";',
+        'export { PI_PROVIDER, PiAdapterDriver, type PiAdapterDriverEnv } from "./server/adapter.ts";',
         'export {',
-        '  PI_CAPABILITIES_V2,',
-        '  makePiAdapterV2,',
-        '  type PiAdapterV2Options,',
+        '  PI_CAPABILITIES,',
+        '  makePiAdapter,',
+        '  type PiAdapterOptions,',
         '} from "./server/adapter.ts";',
         'export { PiRpcError, type PiRpcConnection, type PiRpcRecord } from "./server/rpc.ts";',
         '',

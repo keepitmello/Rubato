@@ -19,7 +19,7 @@ import { useThreadActions } from "../../hooks/useThreadActions";
 import { readEnvironmentScope } from "../../state/session";
 import { threadTriagePermitted } from "../../state/use-orchestration-command";
 import { forkThread, threadCanFork } from "./rubatoThreadFork";
-import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigEnvironmentIds, useServerConfigs } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useRubatoCompanion } from "../../state/rubatoCompanion";
 import { useStatusBoard } from "../../state/rubatoStatusBoard";
@@ -153,6 +153,7 @@ describe("Working docked at the bottom of the sidebar", () => {
     vi.mocked(useServerConfigs).mockReturnValue(new Map([[ENV, {
       environment: { capabilities: {} }, settings: {}, providers: [],
     } as never]]));
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([ENV]));
     vi.mocked(threadCanFork).mockReturnValue(true);
     vi.mocked(forkThread).mockResolvedValue(copy);
     let choice = "pin";
@@ -176,7 +177,7 @@ describe("Working docked at the bottom of the sidebar", () => {
     } finally {
       await screen[Symbol.asyncDispose]();
       restore();
-      for (const mock of [readLocalApi, threadCanFork, forkThread, useThreadActions, readEnvironmentScope, threadTriagePermitted, useServerConfigs]) {
+      for (const mock of [readLocalApi, threadCanFork, forkThread, useThreadActions, readEnvironmentScope, threadTriagePermitted, useServerConfigs, useServerConfigEnvironmentIds]) {
         vi.mocked(mock).mockRestore();
       }
     }

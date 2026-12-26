@@ -32,6 +32,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { resolveTimelineMinimapNavigationInteractive, TIMELINE_MINIMAP_MIN_ITEMS } from "./MessagesTimeline.logic";
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+import { isHorizontalWheel } from "./timelineScrollTarget";
 import {
   RAIL_DAY_ROW_PX,
   RAIL_EDGE_FADE_PX,
@@ -49,7 +50,12 @@ const EXPANDED_WIDTH = "22rem";
 const PREVIEW_EDGE_PX = 48;
 
 export interface RubatoTimelineRailProps {
-  readonly ref?: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
+  readonly ref?: Ref<{
+    setCurrentIndex(index: number | null): void;
+    setAtEnd(atEnd: boolean): void;
+    step(direction: "previous" | "next"): boolean;
+  }>;
+  readonly scrollNode?: HTMLElement | undefined;
   readonly items: ReadonlyArray<TimelineMinimapItem>;
   /** When each item's turn was, in epoch ms, by index; days are named only when they are known. */
   readonly times?: ReadonlyArray<number | null> | undefined;
@@ -59,7 +65,7 @@ export interface RubatoTimelineRailProps {
   readonly hitStripWidth: number;
   readonly currentIndex?: number | null | undefined;
   readonly stripMap: Map<string, HTMLSpanElement>;
-  readonly onWheel: (event: WheelEvent) => void;
+  readonly onWheel?: ((event: WheelEvent) => void) | undefined;
   readonly onSelect: (item: TimelineMinimapItem) => void;
   /** T3's rail marks the end of the conversation; this rail follows the reader instead. */
   readonly atEnd?: boolean | undefined;
@@ -95,6 +101,7 @@ function railIndexOf(target: EventTarget | null): number | null {
 
 export function RubatoTimelineRail({
   ref,
+  scrollNode,
   items,
   times,
   pendingIds,
@@ -107,11 +114,34 @@ export function RubatoTimelineRail({
 }: RubatoTimelineRailProps) {
   const locale = useRailLocale();
   const [imperativeIndex, setImperativeIndex] = useState<number | null>(null);
+  const currentIndex = currentIndexProp !== undefined ? currentIndexProp : imperativeIndex;
+  const currentIndexRef = useRef<number | null>(currentIndex);
+  currentIndexRef.current = currentIndex;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
   useImperativeHandle(ref, () => ({
     setCurrentIndex: setImperativeIndex,
     setAtEnd: () => {},
+    step: (direction) => {
+      const listItems = itemsRef.current;
+      if (listItems.length === 0) return false;
+      const current = currentIndexRef.current;
+      const nextIdx =
+        current === null
+          ? direction === "previous"
+            ? listItems.length - 1
+            : 0
+          : current + (direction === "previous" ? -1 : 1);
+      if (nextIdx < 0 || nextIdx >= listItems.length) return false;
+      const target = listItems[nextIdx];
+      if (!target) return false;
+      setImperativeIndex(nextIdx);
+      onSelectRef.current(target);
+      return true;
+    },
   }));
-  const currentIndex = currentIndexProp !== undefined ? currentIndexProp : imperativeIndex;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -150,12 +180,32 @@ export function RubatoTimelineRail({
         const element = list.current;
         // A rail that scrolls takes the wheel itself; one that fits passes it to the conversation.
         if (element && element.scrollHeight > element.clientHeight + 1 && element.contains(event.target as Node)) return;
-        onWheel(event);
+        if (onWheel) {
+          onWheel(event);
+          return;
+        }
+        if (
+          !scrollNode ||
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.deltaY === 0 ||
+          isHorizontalWheel(event.deltaY, event)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        const pixelsPerUnit =
+          event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? 16
+            : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+              ? scrollNode.clientHeight
+              : 1;
+        scrollNode.scrollBy({ top: event.deltaY * pixelsPerUnit });
       };
       node.addEventListener("wheel", listener, { passive: false });
       return () => node.removeEventListener("wheel", listener);
     },
-    [onWheel],
+    [onWheel, scrollNode],
   );
 
   // A held drag that started on the rail is a scrub; one that started anywhere else is a text

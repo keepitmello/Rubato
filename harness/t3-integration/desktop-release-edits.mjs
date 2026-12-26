@@ -15,10 +15,10 @@ export const desktopReleaseOverlays = [
   'apps/web/src/components/sidebar/RubatoSidebarUpdatePill.tsx',
 ];
 
-// Pin hash for new upstream targets not yet in upstream.json (at commit e305ce735b1616446523182d6b9b661a346db173).
+// Pin hash for new upstream targets not yet in upstream.json (at commit 438d68c65ef346015d14cdc3a0e603b83e75f13a).
 export const desktopReleaseTargetHashes = {
   'apps/desktop/src/updates/DesktopUpdates.ts':
-    '64bc9bd9674804fe4a4f19cf51435456b5b92fa20d823386f60e100a6ead0f36',
+    'c3321c8ddd58053d6eb2cd0e321fe022e704929631a1f1052db5de3c48342483',
 };
 
 const isRubatoRelease = '"electron" in process.versions && isPackagedRubato()';
@@ -215,10 +215,10 @@ export const desktopReleaseEdits = {
   ],
   // T3's "update did not apply" notice reads T3's install record, which a packaged Rubato never
   // writes; Rubato's own notice is on its update button and Settings > About.
-  'apps/web/src/appInit.tsx': [
+  'apps/web/src/AppRoot.tsx': [
     [
-      '  if (isElectron) startDesktopUpdateLaunchNotice();',
-      '  if (isElectron && !window.desktopBridge?.rubatoRelease) startDesktopUpdateLaunchNotice();',
+      '    if (isElectron) stop.push(startDesktopUpdateLaunchNotice(m));',
+      '    if (isElectron && !window.desktopBridge?.rubatoRelease) stop.push(startDesktopUpdateLaunchNotice(m));',
       'replace',
     ],
   ],

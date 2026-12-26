@@ -25,7 +25,7 @@ export interface BuildRubatoSettingsSectionsInput {
 /**
  * Builds the 4-group cognitive Settings layout:
  *   1. AI: Providers, Models, Companion, Chat, Sessions & Threads, Scheduled tasks, Memory
- *   2. Tools & Connections: Connections & Devices, Voice, Browser agent
+ *   2. Tools & Connections: Tools, Connections & Devices, Sharing & access, Voice, Browser agent
  *   3. Appearance & Alerts: Display, Lists & Tabs, Notifications
  *   4. Dev & System: Projects, Git & Worktrees, Advanced, About
  */
@@ -70,9 +70,13 @@ export function buildRubatoSettingsSections(
     {
       title: t("Tools & Connections"),
       rows: [
+        serverPage("SettingsTools", "wrench.and.screwdriver", "Tools"),
         page("SettingsEnvironments", "desktopcomputer", "Connections & Devices", {
           value: `${input.savedConnectionsCount}`,
           valuePosition: "trailing",
+        }),
+        page("SettingsAccess", "person.2", "Sharing & access", {
+          disabled: input.savedConnectionsCount === 0,
         }),
         page("SettingsVoice", "mic", "Voice"),
         page("SettingsBrowserAgent", "globe", "Browser agent"),

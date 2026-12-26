@@ -8,8 +8,12 @@ export const sidebarIntegrationEdits = {
     ['  readonly workingShelfEnabled?: boolean | undefined;\n',
       `  /** Rubato: preserve the inbox ordering policy independently of where live rows appear. */
   readonly workingPlacement?: "standalone" | "inline" | undefined;
+  /** Rubato: ignore legacy snooze timers when Watch Later owns the parked drawer. */
+  readonly disableSnooze?: boolean | undefined;
 `],
-    ['  placePinnedGroups(pinned, active, working);\n',
+    ['    const isSnoozed = effectiveSnoozed(thread, { now: input.now });\n',
+      '    const isSnoozed = input.disableSnooze === true ? false : effectiveSnoozed(thread, { now: input.now });\n', 'replace'],
+    ['  placePinnedGroups(pinned, active);\n',
       `  // Apply after optimistic drops too, before sorting or laying out group headings.
   // Explicitly parked, settled and pinned rows never enter this bucket.
   if (input.workingPlacement && working.length) {
@@ -30,7 +34,7 @@ import { useSidebarCompanionWork } from "../state/rubatoSidebarCompanionWork";
     [`import {
   buildDraftActionMenuItems,
 `,
-      'import { sidebarThreadMenu, handleCompanionAction, forkAndNavigate } from "./sidebar/rubatoSidebarActions";\n'],
+      'import { sidebarThreadMenu, handleCompanionAction, forkAndNavigate, showRubatoMultiSelectMenu } from "./sidebar/rubatoSidebarActions";\n'],
     ['  buildSidebarThreadMenuItems,\n',
       '', 'replace'],
     ['import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";\n',
@@ -47,7 +51,6 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
     ['const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";\n',
       'const WATCH_LATER_EXPANDED_KEY = "rubato:sidebar:watch-later-expanded";\n', 'replace'],
     ['    SNOOZED_SHELF_EXPANDED_KEY,\n', '    WATCH_LATER_EXPANDED_KEY,\n', 'replace'],
-    ['    snoozeEnvironmentIds: serverConfigs,\n', '    snoozeEnvironmentIds: new Set<EnvironmentId>(),\n', 'replace'],
     [`    overrideThread:
       optimisticDrop === null
         ? undefined
@@ -106,20 +109,17 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
       '      viewport && projectFolders === null && activeSection !== "working" && activeSection !== "watchLater" && !draggedGroup\n', 'replace'],
     ['      activeSection === "settled" || activeSection === "snoozed"\n',
       '      activeSection === "settled" || activeSection === "watchLater"\n', 'replace'],
-    ['  // Snooze wakes, the queued-turn grace and the Working shelf\'s exit grace depend\n',
+    ['  // Snooze wakes and the Working shelf\'s exit grace depend on the clock, so the\n',
       `  /** Rubato: threads with an agent at work, which stay in Working (status-board-edits.mjs). */
   readonly rubatoAgentThreads: ReadonlySet<string>;
 `],
     ['  const partition = partitionSidebarThreads({\n',
       '  const rubatoAgentThreads = useWorkingAgentThreadKeys();\n'],
-    ['    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,\n',
+    ['    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,\n',
       '    rubatoAgentThreads,\n'],
-    [`    settledShelfExpanded,
-    toggleSettledShelf: () => setSettledShelfExpanded((value) => !value),
-`,
-      '    workingShelfEnabled,\n'],
     ['    isWorking: inboxObservation.isWorking,\n',
       `    workingPlacement: "standalone",
+    disableSnooze: true,
     isWorking: (thread) =>
       inboxObservation.isWorking(thread) ||
       // Rubato: a thread stays in Working while an agent it started is at work (status-board-edits.mjs).
@@ -131,9 +131,9 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `],
     ['  const scopeGroups = pickableProjectGroups(projectGroups);\n',
       '  const scopeGroups = projectGroups.filter((group) => !group.archived);\n', 'replace'],
-    ['  const threads = useQuietThreadShells(isSearchingThreads);\n',
+    ['  const allThreads = useQuietThreadShells(isSearchingThreads);\n',
       `  // Companion rooms and, by default, the work they start stay out of the sidebar.
-  const threads = useSidebarCompanionWork(useQuietThreadShells(isSearchingThreads));
+  const allThreads = useSidebarCompanionWork(useQuietThreadShells(isSearchingThreads));
 `, 'replace'],
     ['  const searchEnvironmentLabels =\n',
       `  const scope = useRubatoSidebarScope({
@@ -142,12 +142,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
   });
   const { group: rubatoThreadGroup, project: scopedProjectGroup } = scope;
 `],
-    [`    workingShelfExpanded,
-    toggleWorkingShelf,
-`,
-      '    workingShelfEnabled,\n'],
-    ['    threads: listedThreads,\n',
-      '    threads: scope.threads,\n', 'replace'],
+    ['    optimisticDrop,\n    threads: listedThreads,\n',
+      '    optimisticDrop,\n    threads: scope.threads,\n', 'replace'],
     [`      sections: [
         ["pinned", pinnedThreads],
         ["active", projectFolders === null ? activeThreads : []],
@@ -166,6 +162,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
               ["settled", settledShelfExpanded ? renderedSettledThreads : []],
             ],
 `, 'replace'],
+    ['      { section: outline.section, groupId: outline.group.id },\n',
+      '      { section: outline.section === "watchLater" ? "snoozed" : outline.section, groupId: outline.group.id },\n', 'replace'],
     ['        : \'[data-testid="sidebar-pinned-header"]\',\n',
       '        : draggedGroup ? \'[data-testid="sidebar-pinned-header"]\' : \'[data-testid="sidebar-watch-later-header"]\',\n', 'replace'],
     [`      const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
@@ -192,27 +190,7 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `],
     ['        settledCount ===\n',
       '        rubatoBlocks.leadCount +\n'],
-    [`    const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
-    items.push(...pinnedRows);
-    items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
-    items.push({ kind: "marker", marker: "active-placeholder" });
-    items.push(...activeRows);
-    if (workingThreads.length > 0) {
-      items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
-    }
-    if (snoozedThreads.length > 0) {
-      items.push({ kind: "marker", marker: "snoozed-header" });
-      items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
-    }
-    items.push({ kind: "marker", marker: "settled-header" });
-    const settledRows = rowsOf(renderedSettledThreads, "settled");
-    items.push({ kind: "marker", marker: "settled-placeholder" });
-    items.push(...settledRows);
-    return items;
-`,
+    ['    const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];\n',
       `    return rubatoBlocks.buildItems({
       pinned: rowsOf(pinnedThreads, "pinned"),
       active: rowsOf(activeThreads, "active"),
@@ -221,9 +199,9 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
       settled: rowsOf(renderedSettledThreads, "settled"),
       settledMore: settledShelfExpanded && hiddenSettledCount > 0,
     });
-`, 'replace'],
-    ['            buildSidebarThreadMenuItems({\n',
-      '            sidebarThreadMenu(thread, {\n', 'replace'],
+`],
+    ['            buildSidebarThreadMenuItems(\n              {\n',
+      '            sidebarThreadMenu(\n              thread,\n              {\n', 'replace'],
     ...sidebarActionEdits,
     ['          case "rename":\n',
       `          case "fork":
@@ -271,8 +249,8 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `, 'replace'],
     ['      <SidebarChromeHeader isElectron={isElectron} />\n',
       '      {rubatoBlocks.overlay}\n'],
-    ['          <SidebarGroup className="z-[1]">\n',
-      '          <SidebarGroup className="z-[1]" data-rubato-thread-header>\n', 'replace'],
+    ['          <SidebarGroup\n            className="z-[1]"\n',
+      '          <SidebarGroup\n            className="z-[1]"\n            data-rubato-thread-header\n', 'replace'],
     ['                <SidebarProjectScopeMenu\n',
       `                // Rubato: the rail narrows the list on desktop (project-rail-edits.mjs).
                 isMobile ? (
@@ -288,19 +266,17 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
                 ) : null
 `, 'replace'],
     [`              searchQuery={threadSearchQuery}
-              onSearchQueryChange={(value) => {
+              onSearchQueryChange={changeThreadSearch}
 `,
       '              searchFieldRef={rubatoSearchFieldRef}\n'],
-    ['                  id="sidebar-thread-search-results"\n',
-      '                  data-rubato-section="cards"\n'],
     ['          {showEmptyState ? (\n',
       '          {showEmptyState && rubatoBlocks.leadCount === 0 ? (\n', 'replace'],
     ['              ) : scopedProjectGroups.length > 0 ? (\n',
       `              ) : rubatoThreadGroup !== null ? (
                 <span>{\`No threads in \${rubatoThreadGroup.group.name} yet\`}</span>
 `],
-    ['          {!isSearchingThreads ? (\n',
-      '          {!isSearchingThreads && sidebarListItems.length === 0 ? rubatoBlocks.empty : null}\n'],
+    ['          {showThreadList ? (\n',
+      '          {showThreadList && sidebarListItems.length === 0 ? rubatoBlocks.empty : null}\n'],
     ['                  ref={attachTreeRef}\n',
       '                  onPointerDownCapture={rubatoBlocks.onPointerDownCapture}\n'],
     ['                  role="presentation"\n',
@@ -321,11 +297,13 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
     ['                    const items: ReactNode[] = [\n                      <SidebarDraftBlock\n',
       '                    const drafts = (\n                      <SidebarDraftBlock\n', 'replace'],
     [`                        onDraftContextMenu={handleDraftContextMenu}
+                        onFileDropDraft={handleFileDrop}
                       />,
                     ];
                     for (const item of sidebarListItems) {
 `,
       `                        onDraftContextMenu={handleDraftContextMenu}
+                        onFileDropDraft={handleFileDrop}
                       />
                     );
                     const dock = rubatoBlocks.createDock();
@@ -340,32 +318,6 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
 `, 'replace'],
     ['                            contextDrag={isContextDrag}\n',
       '                            {...(!isMobile && rubatoThreadGroup === null ? { onFocusGroup: () => { setProjectScopeKeys([]); setRubatoGroupScope(outline.group.id); } } : {})}\n'],
-    [`                            newThreadDestinations={() =>
-                              threadGroupDestinations({
-                                members: threads.filter(
-                                  (t) => t.group?.id === outline.group.id && t.archivedAt === null,
-                                ),
-                                projectLabel: (projectRef) => {
-                                  const key =
-                                    \`\${projectRef.environmentId}:\${projectRef.projectId}\` as const;
-                                  const project = projectByKey.get(key);
-                                  return project &&
-                                    project.archivedAt == null &&
-                                    connectedEnvironmentIds.includes(projectRef.environmentId) &&
-                                    readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
-                                    readEnvironmentScope(
-                                      projectRef.environmentId,
-                                      AuthOrchestrationOperateScope,
-                                    )
-                                    ? (projectDisplayNameByKey.get(key) ?? project.title)
-                                    : null;
-                                },
-                                environmentLabel: (environmentId) =>
-                                  environmentLabelById.get(environmentId) ?? null,
-                              })
-                            }
-`,
-      '                            newThreadDestinations={() => groupDestinations(outline.group.id)}\n', 'replace'],
     ['                        case "pinned-header":\n',
       `                        case "watch-later-header":
                         case "rubato-recent":
@@ -383,71 +335,23 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
                               label={gt({ context: "sidebar section" })\`Working\`}
                               count={workingThreads.length + rubatoBlocks.leadCount}
 `, 'replace'],
-    [`                        case "snoozed-header":
-                          items.push(
-                            <SidebarSectionHeader
-                              key="snoozed-shelf-header"
-                              marker="snoozed-header"
-                              className={cn(workingThreads.length === 0 && "mt-auto")}
-                              label={gt({ context: "sidebar section" })\`Snoozed\`}
-                              count={snoozedThreads.length}
-                              toggle={{
-                                expanded: snoozedShelfExpanded,
-                                onToggle: toggleSnoozedShelf,
-                              }}
-                            />,
-                          );
-                          break;
-`, '', 'replace'],
     ['                            folderRow ??\n', '                            (section === "watchLater" ? "shelf:watchLater" : undefined) ??\n'],
     [`                              className={cn(
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
 `,
       '                              className={cn(rubatoSpacer === "settled-header" && "mt-auto")}\n', 'replace'],
-    [`                    return items;
-                  })()}
-                  {settledShelfExpanded && hiddenSettledCount > 0 ? (
-                    <li className="list-none">
-                      <button
-                        type="button"
-                        data-sidebar-row="settled:more"
-                        data-sidebar-parent="shelf:settled"
-                        aria-disabled={olderSettledShelf.loading}
-                        onClick={() => {
-                          if (olderSettledShelf.loading) return;
-                          olderSettledShelf.retry();
-                          // A failed page was already counted when it was first asked for.
-                          if (!olderSettledFailed) showMoreSettled();
-                        }}
-                        className={REVEAL_ROW_CLASS_NAME}
-                      >
-                        {/* Plus means "add", so revealing more uses a chevron. */}
-                        <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                        {olderSettledShelf.loading
-                          ? gt\`Loading\`
-                          : olderSettledFailed
-                            ? gt\`Could not load older threads. Retry\`
-                            : gt\`\${plural(
-                                {
-                                  count: Math.min(
-                                    hiddenSettledCount,
-                                    THREAD_LIST_SETTLED_PAGE_COUNT,
-                                  ),
-                                },
-                                {
-                                  one: part\`Show \${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more\`,
-                                  other: part\`Show \${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more\`,
-                                },
-                              )}\`}
-                      </button>
-                    </li>
-                  ) : null}
+    ['                    return items;\n                  })()}\n',
+      '                    if (!draftsPlaced) items.push(drafts);\n                    return dock.render(items, rubatoSpacer === "working-header");\n                  })()}\n', 'replace'],
+    ['                  {settledShelfExpanded && hiddenSettledCount > 0 ? (\n',
+      '                  {false && settledShelfExpanded && hiddenSettledCount > 0 ? (\n', 'replace'],
+  ],
+  'apps/web/src/components/sidebar/SidebarSearchResults.tsx': [
+    [`      id="sidebar-thread-search-results"
+      role="listbox"
+      aria-label={gt\`Thread search results\`}
 `,
-      `                    if (!draftsPlaced) items.push(drafts);
-                    return dock.render(items, rubatoSpacer === "working-header");
-                  })()}
-`, 'replace'],
+      '      data-rubato-section="cards"\n'],
   ],
   'apps/web/src/components/sidebar/SidebarThreadRow.tsx': [
     [`    const multiline = variant === "folder-multiline" || outline;
@@ -460,7 +364,7 @@ import { workingRowLayout } from "./sidebar/rubatoWorkingDensity";
     ['          outline && "relative",\n',
       '          savedChild && props.lastInGroup && "mb-2",\n'],
     ['import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";\n',
-      `import { useRubatoThreadRow } from "./useRubatoThreadRow";
+      `import { RubatoQuickActions, useRubatoThreadRow } from "./useRubatoThreadRow";
 import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";
 `],
     ['import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";\n',
@@ -494,10 +398,13 @@ import { RubatoCacheHoverRow } from "./RubatoCacheCapsule";
     ['        {previousProviderNames.length > 0 ? (\n',
       '        <RubatoCacheHoverRow environmentId={thread.environmentId} threadId={thread.id} />\n'],
     [`export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
+/** Stronger inside a colored group, whose own tint mutes the amber. */
+const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 `,
       `// Rubato: an unsent draft is a state, not a warning (polish-edits.mjs).
 export const draftSurfaceClassName = "bg-transparent hover:bg-sidebar-row-hover";
+const groupedDraftSurfaceClassName = "bg-transparent hover:bg-sidebar-row-hover";
 export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground";
 `, 'replace'],
     ...rowActionEdits,
@@ -558,7 +465,7 @@ export const draftPenClassName = "size-3 shrink-0 text-sidebar-muted-foreground"
             ) : (
               <span
                 className={cn(
-                  "relative ml-auto flex h-6 shrink-0 items-center justify-end",
+                  "relative flex h-6 shrink-0 items-center justify-end",
 `,
       '            {rubatoRow.slimStatus(providerIcon)}\n'],
     ['      </li>\n',

@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
 vi.mock("./AgentModelMark", () => ({ AgentModelMark: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.shells }));
 vi.mock("../../state/threads", () => ({ steadyNavigationThreadShellsAtom: {} }));
-vi.mock("../threads/threadList", () => ({ resolveThreadListStatus: () => "idle" }));
+vi.mock("@t3tools/client-runtime/state/thread-list", () => ({ resolveThreadListStatus: () => "idle" }));
 vi.mock("gt-react-native", () => ({ useGT: () => (text: string) => text }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));

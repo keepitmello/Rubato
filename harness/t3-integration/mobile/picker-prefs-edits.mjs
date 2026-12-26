@@ -19,15 +19,15 @@ export const mobilePickerPrefsEdits = {
       'import { parsePickerSectionStates, type PickerSectionStates } from "../features/threads/rubatoPickerEnhancements";\n',
     ],
     [
-      '  readonly dismissedDatabaseStorageNotices?: readonly string[];\n',
+      '  readonly dismissedStoreUpdate?: string;\n',
       '  /** Rubato: remembered fold states for mobile model-picker provider sections. */\n  readonly rubatoPickerSectionStates?: PickerSectionStates;\n',
     ],
     [
-      '    dismissedDatabaseStorageNotices?: readonly string[];\n',
+      '    dismissedStoreUpdate?: string;\n',
       '    rubatoPickerSectionStates?: PickerSectionStates;\n',
     ],
     [
-      '  if (Array.isArray(parsed.dismissedDatabaseStorageNotices)) {\n',
+      '  if (typeof parsed.dismissedStoreUpdate === "string") {\n',
       '  const rubatoPickerSectionStates = parsePickerSectionStates(parsed.rubatoPickerSectionStates);\n  if (rubatoPickerSectionStates) preferences.rubatoPickerSectionStates = rubatoPickerSectionStates;\n',
     ],
   ],

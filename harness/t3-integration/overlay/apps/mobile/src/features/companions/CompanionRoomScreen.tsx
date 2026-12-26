@@ -55,12 +55,18 @@ import { RoomLaunchCard, useOpenRoomLead } from "./RoomLaunchCard";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./roomDelivery";
 import { openSessionActivity } from "./sessionActivityNavigation";
-import { useGT, useLocale } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { buildThreadFeed, createThreadFeedCache } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { ComposerEditorHandle, ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useComposerDraft } from "../../state/use-composer-drafts";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { useThreadSelection } from "../../state/use-thread-selection";
-import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
+import {
+  useQuietThreadStructure,
+  useSelectedThreadDetailHistory,
+  useSelectedThreadDetailStatus,
+  useTimelineVisibleTurnItems,
+} from "../../state/use-thread-detail";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -799,8 +805,29 @@ function RoomBody(props: {
   readonly closeSearch: () => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
+  const locale = useLocale();
   const [historyPages, setHistoryPages] = useState(1);
-  const { history, status: detailStatus } = useSelectedThreadDetailState();
+  const history = useSelectedThreadDetailHistory();
+  const detailStatus = useSelectedThreadDetailStatus();
+  const detailRef = useMemo(
+    () => ({ environmentId: props.environmentId, threadId: props.threadId }),
+    [props.environmentId, props.threadId],
+  );
+  const timelineVisibleTurnItems = useTimelineVisibleTurnItems(detailRef);
+  const structure = useQuietThreadStructure(detailRef);
+  const [feedCache] = useState(createThreadFeedCache);
+  const selectedThreadFeed = useMemo(
+    () =>
+      buildThreadFeed(timelineVisibleTurnItems, {
+        attempts: structure?.projection.attempts,
+        nodes: structure?.projection.nodes,
+        cache: feedCache,
+        resolve,
+        locale,
+      }),
+    [timelineVisibleTurnItems, structure?.projection.attempts, structure?.projection.nodes, feedCache, resolve, locale],
+  );
   const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   // A room starts no side chats; its follow-ups steer the companion's work (user item 6b6a88c5).
   const composer = useThreadComposerState({ followUpBehavior: "steer", startSideChat: async () => false });
@@ -896,13 +923,13 @@ function RoomBody(props: {
   // reaches it, and only then does the conversation hold it.
   const messages = useMemo<RoomMessageInput[]>(
     () =>
-      appendPendingThreadMessages(composer.selectedThreadFeed, composer.selectedThreadFeed, composer.selectedThreadQueuedMessages)
+      appendPendingThreadMessages(selectedThreadFeed, selectedThreadFeed, composer.selectedThreadQueuedMessages)
         .flatMap((entry) =>
           entry.type === "message"
             ? [entry.pendingMessage ? { ...entry.message, pending: { attachments: entry.pendingMessage.attachments } } : entry.message]
             : [],
         ),
-    [composer.selectedThreadFeed, composer.selectedThreadQueuedMessages],
+    [selectedThreadFeed, composer.selectedThreadQueuedMessages],
   );
   const loadThrough = useCallback(async (throughEntryId: string): Promise<LoadThroughOutcome> => {
     const result = await loadEarlier({ environmentId: props.environmentId, input: { threadId: props.threadId, throughEntryId } });

@@ -94,7 +94,7 @@ test('thread details stay hidden instead of covering the chat, and the button sa
   const toggleTag = /<Toggle\b[\s\S]*?>/.exec(branch)?.[0] ?? '';
   assert.match(toggleTag, /\bdisabled\b/);
   assert.match(toggleTag, /\baria-label=(?:"[^"\n]+"|\{[^}\n]+\})/);
-  assert.doesNotMatch(controls, /PopoverTrigger/);
+  assert.doesNotMatch(controls, /<PopoverTrigger\b/);
 });
 
 test('"Open a surface" fills the right panel with larger rows', { skip: !process.env.T3_SOURCE }, async () => {
@@ -132,7 +132,7 @@ test('sidebar cards stay readable over the see-through material', { skip: !proce
   assert.match(row, /if \(!checkoutThread\.branch \|\| isDefaultBranchName\(checkoutThread\.branch\)\) return null;/);
   assert.match(row, /<SidebarProviderStack\n/);
   // The header carries the marker the New thread rule in rubatoPolish.css selects on.
-  assert.match(sidebar, /<SidebarGroup className="z-\[1\]" data-rubato-thread-header>\n\s+<SidebarThreadHeader\n/);
+  assert.match(sidebar, /<SidebarGroup\s+className="z-\[1\]"\s+data-rubato-thread-header[\s\S]*?<SidebarThreadHeader\n/);
 });
 
 test('New thread leads the sidebar header and New project follows in the muted color', async () => {

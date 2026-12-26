@@ -15,19 +15,6 @@
 // thread's mode itself is untouched; only the control is gone.
 // Below 640px T3 stacks that picker's two panes and leaves the popup as narrow as its content
 // (about 260px), which cuts model names to a letter; there it takes the window's width up to 30rem.
-const leadingControls = [
-  '                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}',
-  '                <div',
-  '                  data-chat-composer-actions="right"',
-  '                  data-chat-composer-transition-actions="true"',
-  '                  data-chat-composer-primary-actions-compact={',
-  '                    isComposerPrimaryActionsCompact ? "true" : "false"',
-  '                  }',
-  '                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"',
-  '                >',
-  '',
-].join('\n');
-
 const footerControls = [
   '                  <div',
   '                    ref={attachExpandedComposerControls}',
@@ -70,13 +57,13 @@ export const composerLayoutEdits = {
     ['import { useComposerProviderModel } from "./useComposerProviderModel";','import { useRubatoComposerModel } from "./useRubatoComposerModel";', 'replace'],
     ['  } = useComposerProviderModel({', '  } = useRubatoComposerModel({', 'replace'],
     [`    candidateInstanceIds: [
-      activeThread?.runtime?.providerInstanceId,
       activeThreadModelSelection?.instanceId,
+      activeThread?.runtime?.providerInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
     lockedInstanceId:
-      activeThread?.runtime?.providerInstanceId ?? activeThreadModelSelection?.instanceId,`,
+      activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,`,
       `    threadId: activeThread?.id,
     runtimeInstanceId: activeThread?.runtime?.providerInstanceId,
     lockedProvider,`, 'replace'],
@@ -89,7 +76,7 @@ export const composerLayoutEdits = {
       '',
     ].join('\n'),
       'replace'],
-    ['      if (item.command === "clear") {\n', [
+    ['      if (item.command === "clear" || item.command === "fork") {\n', [
       '      if (item.command.startsWith("prompt:")) {',
       '        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {',
       '          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),',
@@ -164,7 +151,7 @@ export const composerLayoutEdits = {
     threadRef: routeKind === "server" && routeThreadRef.threadId === activeThreadId ? routeThreadRef : null,
     draftText: prompt,
     composerEditorRef,
-    hiddenThreadRef,
+    hiddenThread,
     readComposerSnapshot,
     promptRef,
     setPrompt,
@@ -179,11 +166,11 @@ export const composerLayoutEdits = {
       '    enabled: voiceInputActive && !activeVoiceInput.preparing,', 'replace'],
     // The Mac app keeps one microphone, Rubato's: T3's own dictation button, its recording
     // capsule and its shortcut stay off there. A browser without the Mac app keeps T3's.
-    ['    speech: speechInput,\n    disabled: dictationDisabled,\n',
-      '    speech: speechInput,\n    disabled: dictationDisabled || isElectron,\n', 'replace'],
+    ['    speech: speechInput,\n    menuOpen: composerSuggestionsVisible,\n    disabled: dictationDisabled,\n',
+      '    speech: speechInput,\n    menuOpen: composerSuggestionsVisible,\n    disabled: dictationDisabled || isElectron,\n', 'replace'],
     ['  const speechControls =\n    showMic || speechInput.state.phase === "error" ? (\n',
       '  const speechControls =\n    (showMic || speechInput.state.phase === "error") && !isElectron ? (\n', 'replace'],
-    ['                <div className={cn(dictationCoversDraft && "opacity-0")}>\n',
+    ['                <ComposerContextActionsContext value={composerContextActions}>\n',
       [
         '                {voiceInput.showsLive ? (',
         '                  <RubatoLiveDictationText',
@@ -198,7 +185,7 @@ export const composerLayoutEdits = {
     ['                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}\n',
       '                    containerClassName={cn(voiceInput.showsLive && "hidden")}\n'],
     // The model leads the row in both composers.
-    [leadingControls,
+    ['                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}\n',
       [
         '                {/* Rubato: the model leads the row, as on v0.1.0 (composer-layout-edits.mjs). */}',
         '                <div',
@@ -209,16 +196,11 @@ export const composerLayoutEdits = {
         '                >',
         '                  {composerControls}',
         '                </div>',
-        '                <div',
-        '                  data-chat-composer-actions="right"',
-        '                  data-chat-composer-transition-actions="true"',
-        '                  data-chat-composer-primary-actions-compact={',
-        '                    isComposerPrimaryActionsCompact ? "true" : "false"',
-        '                  }',
-        '                  className="relative flex shrink-0 flex-nowrap items-center justify-end gap-2"',
-        '                >',
         '',
       ].join('\n'),
+      'replace'],
+    ['                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"\n',
+      '                  className="relative flex shrink-0 flex-nowrap items-center justify-end gap-2"\n',
       'replace'],
     // Speed, mic, call and attach stand before the ring and send.
     [footerControls,

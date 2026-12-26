@@ -7,7 +7,7 @@ export const mobileToolDetailOverlays = [
 
 export const mobileToolDetailEdits = {
   'packages/shared/package.json': [
-    ['    "./messageTimestamp": {\n', '    "./rubatoToolDetail": "./src/rubatoToolDetail.ts",\n'],
+    ['    "./messageTimestamp": "./src/messageTimestamp.ts",\n', '    "./rubatoToolDetail": "./src/rubatoToolDetail.ts",\n'],
   ],
   'apps/mobile/src/features/threads/thread-work-log.tsx': [
     ['import { useTurnItemDetail } from "../../state/queries";\n',

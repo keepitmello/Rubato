@@ -18,6 +18,7 @@ export const RUBATO_HIDDEN_SETTINGS: ReadonlySet<string> = new Set([
   "review-guide-instructions",
   "project-order",
   "cli-command",
+  "keep-running-in-tray",
 ]);
 
 /** Section id of the project list (RubatoProjectListSettings.tsx). */

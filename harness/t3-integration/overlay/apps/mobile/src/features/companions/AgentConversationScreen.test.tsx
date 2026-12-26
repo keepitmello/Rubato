@@ -56,10 +56,10 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("react-native-svg", () => ({ default: "svg", Circle: () => <circle /> }));
-vi.mock("../../state/threads", async () => {
-  const Option = await import("effect/Option");
-  return { useEnvironmentThread: (...args: unknown[]) => { state.thread(...args); return { data: Option.none() }; } };
-});
+vi.mock("../../state/use-thread-detail", () => ({
+  useQuietThreadStructure: (ref: unknown) => { state.thread(ref); return null; },
+  useQuietVisibleTurnItems: () => [],
+}));
 vi.mock("@t3tools/client-runtime/state/context-window", () => ({
   deriveLatestContextWindowSnapshot: () => ({ usedTokens: 190_000, maxTokens: 200_000, usedPercentage: 95 }),
   latestProviderTurnTokenUsage: () => null,
@@ -374,7 +374,7 @@ it.each(["ios", "android"])("uses the agent's reading and direct work count on %
   await poll({ hierarchy, contextUsage: { ...contextUsage, percent: 12 } });
   await poll({ unchanged: true, contextUsage });
   await poll({ unchanged: true });
-  expect(state.thread.mock.calls.every(([env, id]) => env === null && id === null)).toBe(true);
+  expect(state.thread.mock.calls.every(([ref]) => ref === null)).toBe(true);
   const ring = host.querySelector<HTMLButtonElement>('[aria-label="활동, 1, 42%"]')!;
   expect(ring.hasAttribute("data-native-ring")).toBe(platform === "ios");
   expect(ring.querySelectorAll("circle")).toHaveLength(platform === "android" ? 2 : 0);

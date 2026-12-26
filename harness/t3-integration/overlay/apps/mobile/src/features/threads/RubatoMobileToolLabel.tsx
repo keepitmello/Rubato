@@ -14,10 +14,10 @@ export function RubatoMobileToolLabel({
   readonly text: string;
   readonly tone?: "default" | "danger" | "warning";
 }) {
+  const locale = useLocale();
   if (tone !== "default") {
     return <>{text}</>;
   }
-  const locale = useLocale();
   const parts = splitMobileToolLabelHierarchy(text, locale);
   if (parts.verb === undefined && parts.secondary === undefined) {
     return <Text className="text-foreground/85">{parts.primary}</Text>;

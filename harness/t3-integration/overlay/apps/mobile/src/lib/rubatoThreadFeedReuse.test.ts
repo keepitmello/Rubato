@@ -10,7 +10,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, type M } from "gt-react-native";
+import { mSource, type M } from "gt-react-native";
 
 it("reuses an unchanged feed without dropping new rows, a locale switch or an optimistic send", () => {
   const cache = createThreadFeedCache();
@@ -75,7 +75,7 @@ it("localizes Background activity updated and Provider error (even with server-s
     },
   };
   const koResolve = ((message: unknown, values?: Record<string, unknown>) => {
-    const english = String(mFallback(message as Parameters<M>[0], values as Parameters<M>[1]) ?? "");
+    const english = String(mSource(message as Parameters<M>[0], values as Parameters<M>[1]) ?? "");
     if (english === "Provider error") return "프로바이더 오류";
     if (english === "Usage limit reached") return "사용 한도 도달";
     if (english.startsWith("Read ")) return `읽기 ${english.slice(5)}`;
@@ -91,7 +91,7 @@ it("localizes Background activity updated and Provider error (even with server-s
   expect(koSummaries).not.toContain("Background activity updated");
   expect(koSummaries).not.toContain("Provider error");
 
-  const enSummaries = buildThreadFeed(rows, { locale: "en", resolve: mFallback }).flatMap((entry) =>
+  const enSummaries = buildThreadFeed(rows, { locale: "en", resolve: mSource }).flatMap((entry) =>
     entry.type === "activity-group" ? entry.activities.map((activity) => activity.summary) : [],
   );
   expect(enSummaries).toContain("Background activity updated");

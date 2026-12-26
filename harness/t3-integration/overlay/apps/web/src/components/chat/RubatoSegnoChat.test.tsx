@@ -521,9 +521,11 @@ it("keeps the stage intact behind a modal, without a second progress board over 
 });
 
 it("keeps live status CSS separate from turn-start user bubbles", async () => {
-  const { readFileSync } = await import("node:fs");
+  const { existsSync, readFileSync } = await import("node:fs");
   const { resolve } = await import("node:path");
-  const css = readFileSync(resolve(process.cwd(), "src/components/chat/RubatoSegnoChat.css"), "utf8");
+  const localPath = resolve(process.cwd(), "src/components/chat/RubatoSegnoChat.css");
+  const rootPath = resolve(process.cwd(), "apps/web/src/components/chat/RubatoSegnoChat.css");
+  const css = readFileSync(existsSync(localPath) ? localPath : rootPath, "utf8");
   expect(css).not.toContain("[data-rubato-segno-mark]");
   expect(css).toContain("[data-rubato-segno-writing] > button");
   expect(css).not.toContain("[data-rubato-segno-work-mark]");

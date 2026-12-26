@@ -18,7 +18,7 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import * as NodePath from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  PI_CAPABILITIES_V2, PiRpcError, makePiAdapterV2, type PiRpcConnection, type PiRpcRecord,
+  PI_CAPABILITIES, PiRpcError, makePiAdapter, type PiRpcConnection, type PiRpcRecord,
 } from "@t3tools/provider-pi/server";
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -305,14 +305,14 @@ const decodeSnapshot = Schema.decodeUnknownSync(ServerProvider);
  * through its Management service (bridge forkForThread).
  */
 export const RUBATO_CAPABILITIES_V2: OrchestrationV2ProviderCapabilities = {
-  ...PI_CAPABILITIES_V2,
-  sessions: { ...PI_CAPABILITIES_V2.sessions, supportsRuntimeModeSwitchInSession: true },
+  ...PI_CAPABILITIES,
+  sessions: { ...PI_CAPABILITIES.sessions, supportsRuntimeModeSwitchInSession: true },
   // A stopped run resumes on the engine's continue (resumeRecord below), so T3 offers Resume.
-  turns: { ...PI_CAPABILITIES_V2.turns, supportsNativeResume: true },
-  tools: { ...PI_CAPABILITIES_V2.tools, supportsMcpTools: false },
-  approvals: { ...PI_CAPABILITIES_V2.approvals, supportsCommandApproval: false, supportsFileChangeApproval: false },
-  planning: { ...PI_CAPABILITIES_V2.planning, emitsPlanUpdated: true, emitsTodoList: true },
-  subagents: { ...PI_CAPABILITIES_V2.subagents, exposesSubagentThreadIds: true, canCloseSubagents: true },
+  turns: { ...PI_CAPABILITIES.turns, supportsNativeResume: true },
+  tools: { ...PI_CAPABILITIES.tools, supportsMcpTools: false },
+  approvals: { ...PI_CAPABILITIES.approvals, supportsCommandApproval: false, supportsFileChangeApproval: false },
+  planning: { ...PI_CAPABILITIES.planning, emitsPlanUpdated: true, emitsTodoList: true },
+  subagents: { ...PI_CAPABILITIES.subagents, exposesSubagentThreadIds: true, canCloseSubagents: true },
 };
 const piSettings = Schema.decodeSync(PiSettings);
 /**
@@ -423,7 +423,7 @@ export const RubatoPiDriver: ProviderDriver<RubatoPiConfig, any> = {
     );
     const continuationIdentity = defaultProviderContinuationIdentity({driverKind:kind, instanceId});
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    const orchestrationAdapter = yield* makePiAdapterV2({
+    const orchestrationAdapter = yield* makePiAdapter({
       instanceId, settings: piSettings({ enabled }), environment: {}, continuationRequests,
       driverKind: kind, capabilities: RUBATO_CAPABILITIES_V2,
       openConnection: (input) => openRubatoConnection(bridge, { threadId: input.threadId, cwd: input.cwd }),

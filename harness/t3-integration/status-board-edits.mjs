@@ -37,7 +37,7 @@ export const statusBoardOverlays = [
 
 export const statusBoardEdits = {
   'packages/shared/package.json': [
-    ['    "./textDirection": {\n',
+    ['    "./textDirection": "./src/textDirection.ts",\n',
       '    "./rubatoWorkingAgents": {\n      "types": "./src/rubatoWorkingAgents.ts",\n      "import": "./src/rubatoWorkingAgents.ts"\n    },\n'],
   ],
   'apps/server/src/server.ts': [

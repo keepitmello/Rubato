@@ -15,6 +15,7 @@ import { View } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useProject, useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
@@ -77,9 +78,10 @@ function SpawnElapsed(props: {
   const validStart = Number.isFinite(startMs) ? startMs : null;
   const nowMs = useVisibleElapsedClock(props.working && validStart !== null ? validStart : null);
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
   if (validStart === null) return null;
   if (props.working) {
-    const elapsed = formatLiveDuration(Math.max(0, nowMs - validStart), messages);
+    const elapsed = formatLiveDuration(Math.max(0, nowMs - validStart), messages, formattingLocale);
     return elapsed ? (
       <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
     ) : null;

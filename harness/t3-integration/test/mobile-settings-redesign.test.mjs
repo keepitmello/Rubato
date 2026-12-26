@@ -54,6 +54,7 @@ test('no duplicate anchors exist across mobile settings edit targets', () => {
     'apps/mobile/src/features/settings/components/settings-page-targets.ts',
     'apps/mobile/src/features/settings/SettingsServerControlsRouteScreen.tsx',
     'apps/mobile/src/i18n/I18nProvider.tsx',
+    'apps/mobile/src/i18n/initializeI18n.ts',
   ]) {
     const changes = mobileEdits[target] ?? [];
     const anchors = new Set();

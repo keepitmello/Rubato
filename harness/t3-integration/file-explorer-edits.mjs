@@ -198,9 +198,9 @@ export const fileExplorerEdits = {
       'replace'],
     ['import FileBrowserPanel from "./FileBrowserPanel";',
       'import { useFileNavigation } from "./fileNavigationHistory";\n'],
-    ['  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);\n',
+    ['  const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());\n',
       [
-        '  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);',
+        '  const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());',
         '  // Rubato: back and forward through what this panel showed in this thread.',
         '  const navigation = useFileNavigation(',
         '    `${threadRef.environmentId}:${threadRef.threadId}:${cwd}`,',

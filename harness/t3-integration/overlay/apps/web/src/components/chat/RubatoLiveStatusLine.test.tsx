@@ -68,6 +68,6 @@ it("keeps live reasoning inside the disclosure and hands off to approval, failur
     expect(rows([done, { ...done, id: "two" }], undefined, false).map((row) => row.kind)).toContain("turn-fold");
   } finally {
     act(() => root.unmount());
-    initializeGT();
+    initializeGT({ defaultLocale: "en", locales: ["en"] });
   }
 });

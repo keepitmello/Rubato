@@ -102,13 +102,13 @@ export const companionEdits = {
       '  rubatoShowCompanionLeads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),\n'],
   ],
   'packages/shared/package.json': [
-    ['    "./delimitedPreview": {\n',
+    ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
       '    "./rubatoProposal": "./src/rubatoProposal.ts",\n    "./rubatoRoomDelivery": {\n      "types": "./src/rubatoRoomDelivery.ts",\n      "import": "./src/rubatoRoomDelivery.ts"\n    },\n'],
-    ['    "./delimitedPreview": {\n',
+    ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
       '    "./rubatoCompanionTimeline": "./src/rubatoCompanionTimeline.ts",\n    "./rubatoCompanionTimelineUi": "./src/rubatoCompanionTimelineUi.ts",\n'],
-    ['    "./delimitedPreview": {\n',
+    ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
       '    "./rubatoCompanionWorkThreads": {\n      "types": "./src/rubatoCompanionWorkThreads.ts",\n      "import": "./src/rubatoCompanionWorkThreads.ts"\n    },\n'],
-    ['    "./delimitedPreview": {\n',
+    ['    "./delimitedPreview": "./src/delimitedPreview.ts",\n',
       '    "./rubatoReplyBubbles": {\n      "types": "./src/rubatoReplyBubbles.ts",\n      "import": "./src/rubatoReplyBubbles.ts"\n    },\n    "./rubatoRoomPoll": {\n      "types": "./src/rubatoRoomPoll.ts",\n      "import": "./src/rubatoRoomPoll.ts"\n    },\n    "./rubatoCompanionModelChoice": {\n      "types": "./src/rubatoCompanionModelChoice.ts",\n      "import": "./src/rubatoCompanionModelChoice.ts"\n    },\n'],
   ],
   'apps/server/src/server.ts': [
@@ -129,7 +129,7 @@ export const companionEdits = {
       '    if (\n      !isCompanionThread(activeThread.id) &&\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      resolvedDriverKind !== null &&\n', 'replace'],
     ['    if (\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      activeRuntime?.providerInstanceId\n',
       '    if (\n      !isCompanionThread(activeThread.id) &&\n      !supportsProviderSwitchingViaHandoff &&\n      lockedProvider !== null &&\n      activeRuntime?.providerInstanceId\n', 'replace'],
-    ['    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({\n',
+    ['    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason(\n',
       [
         '    if (activeThread && isCompanionThread(activeThread.id)) {',
         '      void switchCompanionModelWithPrompt(activeThread.environmentId, activeThread.id, nextModelSelection).catch((error: unknown) => {',
@@ -141,7 +141,7 @@ export const companionEdits = {
         '      });',
         '      return;',
         '    }',
-        '    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({',
+        '    const modelChangeBlockReason = getStartedThreadModelChangeBlockReason(',
         '',
       ].join('\n'), 'replace'],
     ['import { toastManager } from "../ui/toast";\n',
@@ -255,8 +255,8 @@ export const companionEdits = {
     ['  readonly sheet: boolean;\n',
       '  readonly sheet: boolean;\n  readonly companionOverlay?: boolean;\n',
       'replace'],
-    ['  const {\n    sheet,\n',
-      '  const {\n    sheet,\n    companionOverlay = false,\n',
+    ['  const {\n    threadRef,\n    sheet,\n',
+      '  const {\n    threadRef,\n    sheet,\n    companionOverlay = false,\n',
       'replace'],
     ['  if (!sheet) {\n',
       '  const [companionExpanded, setCompanionExpanded] = useState(false);\n'
@@ -277,6 +277,9 @@ export const companionEdits = {
         + '          mode="sheet"\n'
         + '          hideAddSurface\n'
         + '          inlineSize={inlineSize}\n'
+        + '          previewSessions={previewState.sessions}\n'
+        + '          desktopByTabId={previewState.desktopByTabId}\n'
+        + '          previewRuntimeTabId={resolvePreviewRuntimeTabId}\n'
         + '          onCloseSurface={(surface) => {\n'
         + '            tabs.onCloseSurface(surface);\n'
         + '            if (tabs.surfaces.length <= 1) closeCompanionOverlay();\n'
@@ -301,8 +304,8 @@ export const companionEdits = {
   ],
   // The room in place of the timeline, from the same entries (see the ChatView block above).
   'apps/web/src/components/chat/ThreadTimeline.tsx': [
-    ['import type { ScopedThreadRef } from "@t3tools/contracts";\n',
-      'import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";\n', 'replace'],
+    ['import type { ScopedThreadRef } from "@t3tools/contracts/environment";\n',
+      'import type { MessageId } from "@t3tools/contracts/baseSchemas";\nimport type { ScopedThreadRef } from "@t3tools/contracts/environment";\n', 'replace'],
     ['import { MessagesTimeline } from "./MessagesTimeline";\n',
       'import { RubatoSegnoChat } from "./RubatoSegnoChat";\n'],
     ['  detailLoading,\n  ...timelineProps\n}: ',
@@ -318,11 +321,12 @@ export const companionEdits = {
         + '  } | null;\n'
         + '}) {\n',
       'replace'],
-    ['  return (\n    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />\n',
+    ['  return (\n    <FileLinkOpenerContext value={openFileLinkFromChat}>\n      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />\n',
       [
         '  // Rubato: Segno\'s thread is a chat room (chat/RubatoSegnoChat.tsx, companion-edits.mjs).',
         '  if (rubatoSegno) {',
         '    return (',
+        '      <FileLinkOpenerContext value={openFileLinkFromChat}>',
         '      <RubatoSegnoChat',
         '        entries={displayedEntries}',
         '        working={timelineProps.isWorking}',
@@ -337,6 +341,7 @@ export const companionEdits = {
         '          ? {}',
         '          : { historyControls: timelineProps.historyControls })}',
         '      />',
+        '      </FileLinkOpenerContext>',
         '    );',
         '  }',
         '',
@@ -451,8 +456,9 @@ export const companionEdits = {
         + 'import { isCompanionThread } from "../state/rubatoCompanion";\n'
         + 'import { rubatoPush } from "../state/rubatoPush";\n'],
     ['  const present = (\n', '  const present = async (\n', 'replace'],
-    ['    const active = activeThread();\n',
-      '    const active = activeThread();\n'
+    ['        ? "off"\n        : notificationMode;\n',
+      '        ? "off"\n        : notificationMode;\n'
+        + '    const active = activeThread();\n'
         + '    // Rubato: Segno\'s thread notifies like a messenger (companion-edits.mjs).\n'
         + '    if (kind === "completion" && isCompanionThread(thread.id)) {\n'
         + '      void notifySegnoCompletion({\n'
@@ -481,7 +487,7 @@ export const companionEdits = {
     ['        {activeProject ? (\n', '        {activeProject && !isCompanionThread(activeThreadId) ? (\n', 'replace'],
     ['import { cn } from "~/lib/utils";\n', 'import { isCompanionThread } from "../../state/rubatoCompanion";\n'],
     // The companion's face before its name; it opens the companion's page, where the picture changes.
-    ['        {parentThreadLink ? (\n',
+    ['        {originTitle !== null ? (\n',
       '        {isCompanionThread(activeThreadId) ? (\n'
         + '          <WorkspaceBreadcrumbItem className="shrink-0">\n'
         + '            <RubatoCompanionHeaderFace threadId={activeThreadId} />\n'
@@ -494,16 +500,16 @@ export const companionEdits = {
   // hasUnseenCompletion clears and stays cleared after leaving or restarting.
   'packages/client-runtime/src/state/threadVisits.ts': [
     [
-      '        const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
-        + '        const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n',
-      '        const latestCompletedAt = shell.latestRun?.completedAt ?? null;\n'
-        + '        const latestCompletedAtMs = latestCompletedAt ? Date.parse(latestCompletedAt) : NaN;\n'
-        + '        let visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
-        + '        let updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n'
-        + '        if (latestCompletedAt && latestCompletedAtMs > updatedAtMs) {\n'
-        + '          visitedAt = latestCompletedAt;\n'
-        + '          updatedAtMs = latestCompletedAtMs;\n'
-        + '        }\n',
+      '    const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
+        + '    const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n',
+      '    const latestCompletedAt = shell.latestRun?.completedAt ?? null;\n'
+        + '    const latestCompletedAtMs = latestCompletedAt ? Date.parse(latestCompletedAt) : NaN;\n'
+        + '    let visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;\n'
+        + '    let updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;\n'
+        + '    if (latestCompletedAt && latestCompletedAtMs > updatedAtMs) {\n'
+        + '      visitedAt = latestCompletedAt;\n'
+        + '      updatedAtMs = latestCompletedAtMs;\n'
+        + '    }\n',
       'replace',
     ],
   ],

@@ -9,7 +9,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
-import { useDelegatedUnderParent, useThreadShells } from "../../state/entities";
+import { useDelegatedUnderParent, useVisibleThreadShells } from "../../state/entities";
 import { isCompanionProject, useRubatoCompanion } from "../../state/rubatoCompanion";
 import { useUiStateStore } from "../../uiStateStore";
 import { useRubatoProjectOrder } from "./rubatoProjectOrder";
@@ -39,7 +39,7 @@ export function useRubatoProjectList() {
       ),
     [allGroups, scratchWorkspaceRootFor, companionHomes],
   );
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const localLastVisitedAt = useUiStateStore((store) => store.threadLastVisitedAtById);
   const { list, lastActivity, state, setState } = useRubatoProjectOrder(groups);

@@ -167,6 +167,8 @@ import { readProjects } from "../state/entities";
     (!activeProjectRef || !hasWorkLocation(settings, activeProjectRef));`, 'replace'],
   ],
   'apps/web/src/components/settings/ProjectSettingsPanel.tsx': [
+    ['import { thrownErrorMessage } from "@t3tools/client-runtime/errors";',
+      'import { scopeProjectRef } from "@t3tools/client-runtime/environment";\n'],
     ['import { useEnvironmentsWithScope }', 'import { machineId } from "../../lib/rubatoMachines";\n'],
     ['  const selected = groups.find((group) => group.projectKey === projectKey) ?? null;', `  const catalog = useEnvironments().environments;
   const physicalId = (id: EnvironmentId) => {
@@ -228,7 +230,7 @@ import { useEnvironments } from "../state/environments";
     ['(showEnvironmentPicker || addTargets.length > 0);', '(showEnvironmentPicker || addTargets.length > 0 || !!manageLocations);', 'replace'],
     ['              {addTargets.length > 0 ? (', `              {manageLocations && <MenuItem onClick={manageLocations}>Manage work locations…</MenuItem>}
 `],
-    ['  const addTargets = useAddProjectTargets(activeProject, availableEnvironments);', `  const { environments } = useEnvironments();
+    ['  const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);', `  const { environments } = useEnvironments();
   const hasLink = useClientSettings((settings) => hasWorkLocation(settings, activeProjectRef));
   const openDraft = useNewThreadHandler();
   const manageLocations = !isServerThread && !envLocked && !activeProject?.isScratch && (environments.length > 1 || hasLink)

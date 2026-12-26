@@ -207,8 +207,8 @@ export const mobileCompanionEdits = {
       'before'],
   ],
   'packages/client-runtime/package.json': [
-    ['    "./state/environmentHttpAuth": {\n',
-      '    "./state/rubatoEnvironmentHttp": {\n      "types": "./src/state/rubatoEnvironmentHttp.ts",\n      "default": "./src/state/rubatoEnvironmentHttp.ts"\n    },\n'],
+    ['    "./state/environmentHttpAuth": "./src/state/environmentHttpAuth.ts",\n',
+      '    "./state/rubatoEnvironmentHttp": "./src/state/rubatoEnvironmentHttp.ts",\n'],
   ],
   'apps/mobile/src/features/threads/ThreadFeed.tsx': [
     exported('function MessageAttachmentImage(props: {'),

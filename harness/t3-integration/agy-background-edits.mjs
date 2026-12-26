@@ -74,7 +74,7 @@ export const agyBackgroundEdits = {
       'replace',
     ],
   ],
-  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts': [
+  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts': [
     [
       'import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";\n',
       'import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";\nimport { applyRubatoSessionPrompt } from "../../provider/RubatoBackgroundNotice.ts";\n',
@@ -86,8 +86,8 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      '          reads.reset();\n          return yield* runtime.prompt(payload, promptOptions);\n',
-      '          reads.reset();\n          return yield* runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions);\n',
+      '      const prompt: typeof runtime.prompt = (...args) =>\n        runtime.prompt(...args).pipe(\n',
+      '      const prompt: typeof runtime.prompt = (payload, promptOptions) =>\n        runtime.prompt(applyRubatoSessionPrompt(payload), promptOptions).pipe(\n',
       'replace',
     ],
     [
@@ -98,8 +98,8 @@ export const agyBackgroundEdits = {
   ],
   'apps/server/src/provider/Drivers/AntigravityDriver.ts': [
     [
-      '      profileDirectory,\n      onSessionStarted: (started, cwd, session) =>',
-      '      profileDirectory,\n      rubatoApprovalBridge: localAgyUsesApprovalBridge(environment),\n      onSessionStarted: (started, cwd, session) =>',
+      '          profileDirectory,\n          onSessionStarted: (started, cwd, session) =>',
+      '          profileDirectory,\n          rubatoApprovalBridge: localAgyUsesApprovalBridge(environment),\n          onSessionStarted: (started, cwd, session) =>',
       'replace',
     ],
   ],
@@ -135,7 +135,7 @@ export const agyBackgroundEdits = {
       'replace',
     ],
     [
-      'import { sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";',
+      'import { threadIssueKeysEqual } from "@t3tools/contracts/issue";',
       'import { backgroundOriginOpen, coalesceQueuedBackgroundNotices } from "../provider/RubatoBackgroundNotice.ts";\n',
     ],
     [
@@ -162,7 +162,7 @@ export const agyBackgroundEdits = {
       `      const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );`,
-      ``,
+      `      // Rubato: queuedMessage lookup moved below background notice coalescing (agy-background-edits.mjs).`,
       'replace',
     ],
     [
@@ -203,7 +203,7 @@ export const agyBackgroundEdits = {
       'replace',
     ],
   ],
-  'apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts': [
+  'apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts': [
     [
       '  it.effect("retains finalized ACP prompts until every wire call settles", () =>\n',
       `  it.effect("binds background reports to the exact app run only for the local AGY approval bridge", () =>

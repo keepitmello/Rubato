@@ -46,7 +46,7 @@ const stopEngine = (indent) => [
 export const bundledRuntimeEdits = {
   'apps/desktop/src/app/DesktopApp.ts': [
     ['import { m } from "../i18n/messages.ts";',
-      'import { bootPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
+      'import { bootPackagedRubato, isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
       'import { migrateLegacyLaunchAgentsForApp } from "../rubato/RubatoLegacyMigration.ts";\n' +
       'import { scheduleRubatoUpdateCleanup } from "../rubato/RubatoUpdateCleanup.ts";\n' +
       'import { prepareRubatoBundleForApp } from "../rubato/RubatoUpdateSplash.ts";\n'],
@@ -83,6 +83,19 @@ export const bundledRuntimeEdits = {
         '  }',
         '',
       ].join('\n')],
+    ['  yield* Effect.forkScoped(tray.initialize, {\n    startImmediately: true,\n  });\n',
+      '  if (!isPackagedRubato()) {\n    yield* Effect.forkScoped(tray.initialize, {\n      startImmediately: true,\n    });\n  }\n',
+      'replace'],
+  ],
+  'apps/desktop/src/window/DesktopTray.ts': [
+    ['import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";\n',
+      'import { isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n'],
+    ['        Option.isSome(stored) && stored.value.keepRunningInTray ? applyEnabled : Effect.void,\n',
+      '        !isPackagedRubato() && Option.isSome(stored) && stored.value.keepRunningInTray ? applyEnabled : Effect.void,\n',
+      'replace'],
+    ['        .withPermits(1)(enabled ? applyEnabled : applyDisabled)\n',
+      '        .withPermits(1)(!isPackagedRubato() && enabled ? applyEnabled : applyDisabled)\n',
+      'replace'],
   ],
   'apps/desktop/src/app/DesktopLifecycle.ts': [
     ['import * as DesktopWindow from "../window/DesktopWindow.ts";',
@@ -102,8 +115,8 @@ export const bundledRuntimeEdits = {
       stopEngine('      ') + '      if (environment.isDevelopment && !channelSwitch) {',
       'replace'],
     // An update install closes the windows itself; a hidden window must not hold it up.
-    ['      quit.phase = "allowed";\n      // This event is synchronous',
-      '      quit.phase = "allowed";\n      markRubatoQuitting();\n      // This event is synchronous',
+    ['      quit.phase = "allowed";\n      // The updater\'s quit closes the windows too and waits for them.',
+      '      quit.phase = "allowed";\n      markRubatoQuitting();\n      // The updater\'s quit closes the windows too and waits for them.',
       'replace'],
   ],
   'apps/desktop/src/window/DesktopWindow.ts': [
@@ -111,7 +124,7 @@ export const bundledRuntimeEdits = {
       'import { isPackagedRubato } from "../rubato/RubatoEngineLifecycle.ts";\n' +
       'import { attachRubatoResidency, rubatoTrayIconPath, runRubatoUpdateCheck, setRubatoUpdateCheck } from "../rubato/RubatoTray.ts";\n' +
       'import { checkRubatoReleaseFromMenu } from "../updates/RubatoReleaseUpdates.ts";\n'],
-    ['    window.on("close", () => {\n      runFork(flushBoundsPersist);\n    });\n',
+    ['    window.on("close", (event) => {\n      runFork(flushBoundsPersist);\n',
       [
         '    // Rubato: closing the packaged app\'s window hides it; the menu bar or tray icon keeps the app',
         '    // and its engine running (bundled-runtime-edits.mjs).',

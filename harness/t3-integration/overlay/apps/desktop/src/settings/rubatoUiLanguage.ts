@@ -8,3 +8,20 @@ export function withRubatoUiLanguage(settings: unknown): unknown {
   const legacy: unknown = (settings as { readonly uiLanguage?: unknown }).uiLanguage;
   return legacy === "ko" ? { ...settings, language: "ko" } : settings;
 }
+
+export function withRubatoUiLanguageJson(raw: string): string {
+  if (!raw.includes('"uiLanguage"')) return raw;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return raw;
+    if (Object.hasOwn(parsed, "settings")) {
+      const inner = (parsed as { readonly settings?: unknown }).settings;
+      const next = withRubatoUiLanguage(inner);
+      return next === inner ? raw : JSON.stringify({ ...parsed, settings: next });
+    }
+    const next = withRubatoUiLanguage(parsed);
+    return next === parsed ? raw : JSON.stringify(next);
+  } catch {
+    return raw;
+  }
+}

@@ -30,7 +30,9 @@ describe("buildRubatoSettingsSections", () => {
     ]);
 
     expect(sections[1]!.rows.map((row) => [row.id, row.label, row.value])).toEqual([
+      ["SettingsTools", "Tools", undefined],
       ["SettingsEnvironments", "Connections & Devices", "2"],
+      ["SettingsAccess", "Sharing & access", undefined],
       ["SettingsVoice", "Voice", undefined],
       ["SettingsBrowserAgent", "Browser agent", undefined],
     ]);
@@ -84,7 +86,9 @@ describe("buildRubatoSettingsSections", () => {
       "메모리",
     ]);
     expect(sections[1]!.rows.map((row) => row.label)).toEqual([
+      "도구",
       "연결 및 기기",
+      "공유 및 액세스",
       "음성",
       "브라우저 에이전트",
     ]);
@@ -100,9 +104,11 @@ describe("buildRubatoSettingsSections", () => {
       "정보",
     ]);
 
-    // Only Git & Worktrees requires a connected server target; Advanced stays enabled for Archive.
+    // Server-scoped pages (Tools, Git & Worktrees) require a connected server target; Advanced stays enabled for Archive.
+    const toolsRow = sections[1]!.rows.find((row) => row.id === "SettingsTools");
     const gitRow = sections[3]!.rows.find((row) => row.id === "SettingsEnvironmentSourceControl");
     const advancedRow = sections[3]!.rows.find((row) => row.id === "SettingsEnvironmentMaintenance");
+    expect(toolsRow?.disabled).toBe(true);
     expect(gitRow?.disabled).toBe(true);
     expect(advancedRow?.disabled).toBeUndefined();
 

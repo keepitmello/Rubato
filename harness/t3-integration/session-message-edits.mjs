@@ -79,10 +79,10 @@ export const sessionMessageEdits = {
       'import { rubatoSessionMessageOf } from "./RubatoSessionMessage";\n',
     ],
     [
-      '  const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();\n',
+      '  const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();\n',
       '  const senderTitle =\n'
-      + '    senderShell?.title.trim() ||\n'
-      + '    props.message?.linkedSender?.title.trim() ||\n'
+      + '    useThreadTitle(senderRef, props.environmentId) ||\n'
+      + '    sender?.title?.trim() ||\n'
       + '    (props.message ? rubatoSessionMessageOf(props.message)?.title : undefined);\n',
       'replace',
     ],

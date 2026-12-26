@@ -127,7 +127,7 @@ export const mobileSubagentOpenEdits = {
         + '              if (target === null) return;\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadDetailScreen.tsx': [
-    ['import { useThreadHasSubagents } from "./ThreadAgentsSheet";\n',
+    ['import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";\n',
       'import { useRubatoAgentsPillSegment } from "./rubatoThreadAgents";\n'],
     ['  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);\n',
       '  const rubatoAgentsSegment = useRubatoAgentsPillSegment(props.selectedThreadDetailRef, null);\n'
@@ -138,13 +138,21 @@ export const mobileSubagentOpenEdits = {
       'import { RubatoThreadAgentsSheetBody, useRubatoThreadAgentsSheetView } from "./RubatoThreadAgentsSheetBody";\n'],
     ['  useMountThreadFamily(target, "sheet");\n',
       '  const rubatoAgentsView = useRubatoThreadAgentsSheetView(target);\n'],
-    ['      {sections.length === 0 ? (\n',
-      '      {rubatoAgentsView.handled ? (\n'
-        + '        <RubatoThreadAgentsSheetBody\n'
-        + '          environmentId={target.environmentId}\n'
-        + '          threadId={target.threadId}\n'
-        + '          derived={rubatoAgentsView.derived}\n'
-        + '        />\n'
-        + '      ) : sections.length === 0 ? (\n', 'replace'],
+    ['  const content = (\n    <LegendList\n',
+      '  const content = rubatoAgentsView.handled ? (\n'
+        + '    <NativeScrollView\n'
+        + '      nestedScrollEnabled\n'
+        + '      contentInsetAdjustmentBehavior="automatic"\n'
+        + '      className="flex-1 px-5 pt-2"\n'
+        + '      contentContainerStyle={{ ...columnStyle("activity"), paddingBottom: Math.max(insets.bottom, 16) + 8 }}\n'
+        + '    >\n'
+        + '      <RubatoThreadAgentsSheetBody\n'
+        + '        environmentId={target.environmentId}\n'
+        + '        threadId={target.threadId}\n'
+        + '        derived={rubatoAgentsView.derived}\n'
+        + '      />\n'
+        + '    </NativeScrollView>\n'
+        + '  ) : (\n'
+        + '    <LegendList\n', 'replace'],
   ],
 };

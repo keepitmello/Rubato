@@ -143,7 +143,7 @@ it("keeps desktop controls ordered and sends the focused draft with its attachme
   await userEvent.keyboard("Describe this");
   await mic.click();
   const context = heardContext.mock.lastCall?.[0];
-  expect(context).toBe(`${thread.title}. ${thread.id}: question 0. Answer 0 for ${thread.id}.`);
+  expect(context).toBe(`${thread.id}: question 0.`);
   expect(context).not.toContain("Describe this");
   expect(context).not.toContain("shot.png");
   await expect.element(editor).toHaveTextContent("Describe this aloud");

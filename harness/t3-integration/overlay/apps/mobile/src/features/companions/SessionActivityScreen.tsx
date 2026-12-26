@@ -4,8 +4,7 @@ import { useIsFocused, useNavigation, useRoute, type RouteProp, type StaticScree
 import { deriveLatestContextWindowSnapshot, latestProviderTurnTokenUsage } from "@t3tools/client-runtime/state/context-window";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { hierarchyChildren } from "@t3tools/shared/rubatoAgentTranscript";
-import * as Option from "effect/Option";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, ScrollView, Switch, View, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -21,7 +20,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useEnvironmentThread } from "../../state/threads";
+import { useQuietThreadStructure, useQuietVisibleTurnItems } from "../../state/use-thread-detail";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { AgentModelMark } from "./AgentModelMark";
@@ -73,10 +72,15 @@ function ContextLine({ usage }: { usage: SessionActivityParams["contextUsage"] }
 }
 
 function ThreadContext({ environmentId, threadId }: SessionActivityParams) {
-  const projection = Option.getOrNull(useEnvironmentThread(environmentId as EnvironmentId, threadId as ThreadId).data);
+  const ref = useMemo(
+    () => ({ environmentId: environmentId as EnvironmentId, threadId: threadId as ThreadId }),
+    [environmentId, threadId],
+  );
+  const projection = useQuietThreadStructure(ref)?.projection;
+  const visibleTurnItems = useQuietVisibleTurnItems(ref);
   const provider = projection?.providerThreads.find(({ id }) => id === projection.thread.activeProviderThreadId);
   const usage = deriveLatestContextWindowSnapshot(
-    projection?.visibleTurnItems ?? [], latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, provider), provider,
+    visibleTurnItems, latestProviderTurnTokenUsage(projection?.providerTurns ?? [], projection, provider), provider,
   );
   return <ContextLine usage={usage?.maxTokens && usage.usedTokens !== null ? {
     usedTokens: usage.usedTokens, contextWindow: usage.maxTokens,

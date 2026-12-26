@@ -91,12 +91,35 @@ it.effect("only enabled local AGY replaces the Gemini API daily row", () =>
       row("google", "keychain", [window("daily_gemini-4-hydrogen", 15)]),
       row("openai-codex", "default", [window("primary", 62)]),
     ] };
-    const before = yield* readRubatoUsageSource(stubCheckout(answer, false), []);
-    assert.ok(before);
-    assert.deepEqual(before.accounts.map((account) => account.driver), ["gemini", "codex"]);
-    const current = yield* readRubatoUsageSource(stubCheckout(answer, true), [before]);
+    const previousWithLegacyGemini: UsageLimitSourceSnapshot = {
+      id: RUBATO_USAGE_SOURCE_ID,
+      kind: "rubato",
+      label: "Rubato",
+      checkedAt: CHECKED_AT,
+      accounts: [
+        {
+          id: "Gemini API",
+          driver: "gemini" as never,
+          usageLimits: { checkedAt: CHECKED_AT, windows: [window("daily_gemini-4-hydrogen", 15) as never] },
+        },
+        {
+          id: "Codex",
+          driver: "codex" as never,
+          usageLimits: { checkedAt: CHECKED_AT, windows: [window("primary", 62) as never] },
+        },
+      ],
+    };
+    const disabledFailed = yield* readRubatoUsageSource(
+      stubCheckout(new Error("read failed"), false),
+      [previousWithLegacyGemini],
+    );
+    assert.deepEqual(disabledFailed?.accounts.map((account) => account.driver), ["gemini", "codex"]);
+    const current = yield* readRubatoUsageSource(stubCheckout(answer, true), [previousWithLegacyGemini]);
     assert.deepEqual(current?.accounts.map((account) => account.driver), ["codex"]);
-    const failed = yield* readRubatoUsageSource(stubCheckout(new Error("read failed"), true), [before]);
+    const failed = yield* readRubatoUsageSource(
+      stubCheckout(new Error("read failed"), true),
+      [previousWithLegacyGemini],
+    );
     assert.deepEqual(failed?.accounts.map((account) => account.driver), ["codex"]);
   }),
 );

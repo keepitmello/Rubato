@@ -41,9 +41,9 @@ test('the header accepts a release without any visible rows, and the expanded hi
 
 test('the applied sidebar keeps saved rows on the regular render path and updates metadata on drop', { skip: !process.env.T3_SOURCE }, async () => {
   const sidebar = await readFile(`${process.env.T3_SOURCE}/apps/web/src/components/Sidebar.tsx`, 'utf8');
-  assert.doesNotMatch(sidebar, /case "snoozed-header"|`Snoozed`/);
+  assert.match(sidebar, /case "watch-later-header":/);
   assert.match(sidebar, /watchLater: rowsOf\(visibleSnoozedThreads, "watchLater"\)/);
   assert.match(sidebar, /setSidebarWatchLater\(scopeThreadRef\(thread.environmentId, thread.id\), watchLater\)/);
   assert.match(sidebar, /input: \{ threadId: activeThread.id, watchLater: false \}/);
-  assert.match(sidebar, /snoozeEnvironmentIds: new Set<EnvironmentId>\(\)/);
+  assert.match(sidebar, /disableSnooze: true,/);
 });

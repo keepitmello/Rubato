@@ -99,9 +99,9 @@ export const officeEdits = {
       "(@pierre/highlights@0.5.1)(react@19.3.0)\n      '@rhwp/core':\n        specifier: 0.8.6\n        version: 0.8.6\n      '@t3tools/client-runtime':\n",
       'replace'],
     // packages
-    ["  '@rolldown/binding-android-arm-eabi@1.2.13':\n    resolution:",
+    ["  '@rolldown/binding-android-arm-eabi@1.2.16':\n    resolution:",
       "  '@rhwp/core@0.8.6':\n    resolution: {integrity: sha512-ZMO2QMHbR4v7t86feMWiRJ4QozjjqHDGv4PyzTT4LyMuX1LeUpmQaOHrGLQpbYMJV0IWCYjVRewKqkXx+w16XQ==}\n\n"],
     // snapshots
-    ["  '@rolldown/binding-android-arm-eabi@1.2.13':\n    optional: true", "  '@rhwp/core@0.8.6': {}\n\n"],
+    ["  '@rolldown/binding-android-arm-eabi@1.2.16':\n    optional: true", "  '@rhwp/core@0.8.6': {}\n\n"],
   ],
 };

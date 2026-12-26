@@ -7,7 +7,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { newMessageId, randomUUID } from "../../lib/utils";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
-import { useThreadShells } from "../../state/entities";
+import { useVisibleThreadShells } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { rubatoAgentAllocation } from "../../state/rubatoAgentAllocation";
 import { rubatoOnboarding } from "../../state/rubatoOnboarding";
@@ -60,7 +60,7 @@ export function RubatoOnboardingEntry({
   const openScratch = useOrchestrationCommand(projectEnvironment.openScratch, { reportFailure: false });
   const send = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
-  const existing = useThreadShells().find(t =>
+  const existing = useVisibleThreadShells().find(t =>
     t.environmentId === environmentId && !t.archivedAt && t.id.startsWith(prefix));
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);

@@ -81,9 +81,14 @@ export const permissionEdits = {
     // RubatoPermissions.ts finds the app bundle the same way.
     ['\nfunction macAppBundlePath(executable: string): string | undefined {\n',
       '\nexport function macAppBundlePath(executable: string): string | undefined {\n', 'replace'],
-    ['<header>${escapeHtml(m(msg("↑ Drag T3 Code into the list above")))}</header>\n<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">T3 Code</button>',
-      '<header>${escapeHtml(m(msg("↑ Drag Rubato into the list above")))}</header>\n<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag Rubato to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">Rubato</button>',
+    [
+      '    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),\n    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),\n',
+      '    heading: escapeHtml(m(msg("↑ Drag Rubato into the list above"))),\n    drag: escapeHtml(m(msg("Drag Rubato to System Settings, or click to reveal in Finder"))),\n',
       'replace'],
+  ],
+  'apps/desktop/src/permissions/macPermissionHelper.html': [
+    ['<img src="__icon__" alt="" draggable="false" />T3 Code',
+      '<img src="__icon__" alt="" draggable="false" />Rubato', 'replace'],
   ],
   // The page has no sidebar entry (General links to it, settings-layout-edits.mjs), but the
   // icon table covers every settings path. Upstream already imports ShieldCheckIcon, and the

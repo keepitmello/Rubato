@@ -63,9 +63,9 @@ it("thinks before any tool and keeps the latest finished tool while the turn is 
   const doneTool = { ...tool, status: "completed" as const, exitCode: 0, completedAt: at };
   const finished = liveStatusFeed(rows([doneTool]), "Thinking…", false);
   expect(finished).toHaveLength(1);
-  expect(finished[0]).toMatchObject({ type: "activity-group", activities: [{ groupStandIn: { label: "Running vp" } }] });
+  expect(finished[0]).toMatchObject({ type: "activity-group", activities: [{ groupStandIn: { label: "Ran vp" } }] });
   const doneInGroup = liveStatusFeed(rows([{ ...thought, status: "completed", streaming: false, completedAt: at }, doneTool]), "Thinking…", false);
   expect(doneInGroup).toHaveLength(1);
-  expect(doneInGroup[0]).toMatchObject({ type: "work-toggle", summary: "Running vp", shimmer: true });
+  expect(doneInGroup[0]).toMatchObject({ type: "work-toggle", summary: "Ran vp", shimmer: true });
   expect(doneInGroup[0]).not.toHaveProperty("liveThinking");
 });

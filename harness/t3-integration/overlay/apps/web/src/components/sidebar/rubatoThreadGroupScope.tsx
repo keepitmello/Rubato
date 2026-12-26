@@ -1,6 +1,7 @@
 // Focus one native thread group from the project rail or home group heading.
 import {
   threadGroups as groupThreadsById,
+  type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -11,10 +12,9 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   useDelegatedUnderParent,
   useServerConfigs,
-  useThreadShells,
+  useVisibleThreadShells,
 } from "../../state/entities";
 import { ThreadGroupIcon } from "../ProjectFavicon";
-import type { ThreadGroupDestination } from "../Sidebar.logic";
 
 const SCOPE_STORAGE_KEY = "rubato:threadGroupScope:v1";
 
@@ -163,7 +163,7 @@ export function useRubatoGroupScope(): string | null {
 }
 
 export function useRubatoThreadGroups(): RubatoThreadGroupsState {
-  const shells = useThreadShells();
+  const shells = useVisibleThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const serverConfigs = useServerConfigs();
   const scopeId = useRubatoGroupScope();

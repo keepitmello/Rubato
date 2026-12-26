@@ -59,13 +59,13 @@ export const agyIdleEdits = {
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
-            onlyIfIdleGeneration: input.generation,
+            onlyIfIdleFiber: input.idleFiber,
           }).pipe(`,
       `          yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
-            onlyIfIdleGeneration: input.generation,
+            onlyIfIdleFiber: input.idleFiber,
             keepIf: hasPendingRuntimeRequests,
           }).pipe(`,
       'replace',
@@ -77,6 +77,8 @@ export const agyIdleEdits = {
                 cause,
               }),
             ),
+            // The session has left the live map, so a Stop here would leave its process running.
+            Effect.uninterruptible,
           );`,
       `            Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -84,6 +86,8 @@ export const agyIdleEdits = {
                 cause,
               }),
             ),
+            // The session has left the live map, so a Stop here would leave its process running.
+            Effect.uninterruptible,
           );
           // If keepIf deferred release due to a last-moment approval request, re-arm the idle
           // check so the session still sleeps once that request finishes without another turn.
@@ -92,7 +96,7 @@ export const agyIdleEdits = {
             remaining !== undefined &&
             remaining.runtime === probedRuntime &&
             remaining.busyTurns.size === 0 &&
-            remaining.idleGeneration === input.generation
+            remaining.idleFiber === input.idleFiber
           ) {
             return "retry";
           }`,
@@ -107,9 +111,21 @@ export const agyIdleEdits = {
     ],
     [
       `        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;`,
+          const active = yield* Ref.get(activeTurn);
+          const activeForegroundTurn = active !== null && !active.finalized;
+          // An active non-finalized turn's own prompt is foreground work, not background work;
+          // prompts that outlive their turn (or belong to another turn) still hold the session.
+          for (const owner of pendingWirePrompts.values()) {
+            if (owner !== active || owner.finalized) return true;
+          }`,
       `        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
+          const active = yield* Ref.get(activeTurn);
+          const activeForegroundTurn = active !== null && !active.finalized;
+          // An active non-finalized turn's own prompt is foreground work, not background work;
+          // prompts that outlive their turn (or belong to another turn) still hold the session.
+          for (const owner of pendingWirePrompts.values()) {
+            if (owner !== active || owner.finalized) return true;
+          }
           if (
             flavor.hasExtraPendingBackgroundWork !== undefined &&
             (yield* flavor
@@ -123,7 +139,7 @@ export const agyIdleEdits = {
     [
       `          if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
+            ((agentWork?.state === "running" && !activeForegroundTurn) ||
               agentWork?.state === "requires_action" ||
               agentRequests.size > 0)
           )
@@ -132,13 +148,14 @@ export const agyIdleEdits = {
             return true;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" || agentWork?.state === "requires_action")
+            ((agentWork?.state === "running" && !activeForegroundTurn) ||
+              agentWork?.state === "requires_action")
           )
             return true;`,
       'replace',
     ],
   ],
-  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts': [
+  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts': [
     [
       'import { normalizeRubatoAgyToolCall } from "../../provider/RubatoAgyTools.ts";\n',
       'import { normalizeRubatoAgyToolCall } from "../../provider/RubatoAgyTools.ts";\nimport { hasRubatoAgyPendingWorkEffect } from "../../provider/RubatoAgyIdle.ts";\n',
@@ -271,7 +288,7 @@ export const agyIdleEdits = {
       ].join('\n'),
     ],
   ],
-  'apps/server/src/orchestration-v2/Adapters/AcpAdapterV2.test.ts': [
+  'apps/server/src/orchestration-v2/Adapters/AcpAdapter.test.ts': [
     [
       '  it.effect("retains finalized ACP prompts until every wire call settles", () =>\n',
       [

@@ -47,7 +47,7 @@ test("manual account rows remain last after saved ordering, favorites and search
   const scratch = mkdtempSync(join(tmpdir(), "rb-model-order-"));
   const baseId = `anthropic/${PRODUCT_MODEL_ORDER.anthropic[1]}`;
   try {
-    writeFileSync(join(scratch, "modelOrdering.ts"), patched(original("apps/web/src/modelOrdering.ts"), providerEdits["apps/web/src/modelOrdering.ts"]));
+    writeFileSync(join(scratch, "modelOrdering.ts"), patched(original("packages/client-runtime/src/modelOrdering.ts"), providerEdits["packages/client-runtime/src/modelOrdering.ts"]));
     writeFileSync(join(scratch, "rubatoAccountModelOrder.ts"), readFileSync(new URL("../overlay/apps/web/src/rubatoAccountModelOrder.ts", import.meta.url)));
     symlinkSync(join(source, "apps/web/node_modules"), join(scratch, "node_modules"), "dir");
     const result = execFileSync("bun", ["-e", `

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
-import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 import { rubatoHttpAccess } from "./rubatoHttp";
 
 type Prepared = Parameters<typeof rubatoHttpAccess>[0];
@@ -23,7 +22,6 @@ function stubWindow(origin: string, desktopToken?: string) {
 // carrying credentials never reaches it ("Failed to fetch" in the desktop app).
 describe("Rubato route credentials", () => {
   afterEach(() => {
-    __resetDesktopPrimaryAuthForTests();
     Reflect.deleteProperty(globalThis, "window");
   });
 

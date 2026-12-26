@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { dictationContext, dictationKeyterms } from "@t3tools/shared/rubatoLiveDictation";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
@@ -13,7 +13,7 @@ type Input = Omit<
 > & {
   threadRef: ScopedThreadRef | null;
   composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
-  hiddenThreadRef: RefObject<boolean>;
+  hiddenThread: boolean;
   readComposerSnapshot: () => { value: string; expandedCursor: number };
   promptRef: RefObject<string>;
   setPrompt: (text: string) => void;
@@ -23,7 +23,9 @@ type Input = Omit<
 };
 
 export function useRubatoComposerVoice(input: Input) {
-  const { composerEditorRef, hiddenThreadRef } = input;
+  const { composerEditorRef } = input;
+  const hiddenThreadRef = useRef(input.hiddenThread);
+  hiddenThreadRef.current = input.hiddenThread;
   return useRubatoVoiceInput({
     ownerKey: input.ownerKey,
     environmentId: input.environmentId,

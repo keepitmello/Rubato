@@ -3,7 +3,7 @@
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { expect, it } from "vite-plus/test";
 
-import { endpointDefaultPreferenceKey, selectPairingEndpoint } from "./ConnectionsSettings.logic";
+import { endpointDefaultPreferenceKey, selectPairingEndpoint } from "@t3tools/client-runtime/environment-access";
 
 const core = { id: "desktop-core", label: "This desktop", kind: "core", isAddon: false } as const;
 const tailscale = { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true } as const;

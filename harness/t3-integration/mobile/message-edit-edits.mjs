@@ -18,7 +18,7 @@ export const mobileMessageEditEdits = {
   'apps/mobile/src/state/use-thread-composer-state.ts': [
     ['import { enqueueThreadOutboxMessage } from "./thread-outbox";\n',
       'import { rewindBeforeSend } from "../features/rubato-message-edit/beforeSend";\n'],
-    ['    const contextBlockReason = composerContextSendBlockReason(draft.context);\n',
+    ['    const contextBlockReason = composerContextSendBlockReason(draft.context, resolve);\n',
       '    // Rubato: a sent message under edit rewinds the conversation to just before it first\n'
         + '    // (features/rubato-message-edit). If it cannot now, the edit stays in the composer.\n'
         + '    try {\n'
@@ -51,8 +51,8 @@ export const mobileMessageEditEdits = {
         + '            contentStyle={{ alignItems: "flex-end" }}\n'
         + '          >\n'
         + '          {mediaAttachments.length + pendingMedia.length > 0 ? (\n', 'replace'],
-    ['            </View>\n          ) : null}\n          {bubbleBodyVisible ? (\n            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">\n',
-      '            </View>\n          ) : null}\n          </SentMessageMenu>\n          {bubbleBodyVisible ? (\n            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">\n', 'replace'],
+    ['            </View>\n          ) : null}\n          {bubbleBodyVisible ? null : collapsedProblem}\n',
+      '            </View>\n          ) : null}\n          </SentMessageMenu>\n          {bubbleBodyVisible ? null : collapsedProblem}\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadDetailScreen.tsx': [
     ['import { scopedThreadKey } from "../../lib/scopedEntities";\n',

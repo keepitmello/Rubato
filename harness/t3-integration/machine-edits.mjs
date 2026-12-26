@@ -38,7 +38,7 @@ export const machineEdits = {
 
 `],
   ],
-  'apps/web/src/components/settings/environmentsMap.logic.test.ts': [
+  'packages/client-runtime/src/environmentsMap.test.ts': [
     ['const connectMachine = ', `it("draws links to WSL on the Windows node but keeps the actual linked endpoint", () => {
   const graph = buildFleetGraph({ clientLabel: "Client", now,
     environments: [environment("mac", [link("wsl")]), environment("win")],
@@ -61,11 +61,24 @@ export const machineEdits = {
     return env ? { ...identity, label: machineLabel(env, environments) } : identity;
   });`),
   ],
+  'packages/client-runtime/src/connection/onboarding.ts': [
+    rep(
+      'const preparePairingRegistration = Effect.fn(\n',
+      'export const preparePairingRegistration = Effect.fn(\n',
+    ),
+  ],
   'apps/web/src/components/CommandPaletteLookups.ts': [
     ['import { isDesktopLocalConnectionTarget }', use('machineLabel')],
-    rep('[environment.environmentId, environment.label] as const', '[environment.environmentId, machineLabel(environment, environments)] as const'),
-    rep('label: isPrimary\n            ? gt', 'label: isLocal\n            ? gt'),
-    rep('            : isLocal\n              ? gt`${{ label: environment.label }} (Local)`\n              : environment.label,', '            : machineLabel(environment, environments),'),
+    rep('import { usePrimaryEnvironmentId } from "../state/environments";', 'import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";'),
+    rep(
+      '  const sources = useAtomValue(environmentLocationSourcesAtom);\n',
+      `  const { environments } = useEnvironments();
+  const sources = useAtomValue(environmentLocationSourcesAtom).map((source) => {
+    const env = environments.find((item) => item.environmentId === source.environmentId);
+    return env ? { ...source, label: machineLabel(env, environments), isPrimary: source.isLocal } : source;
+  });
+`,
+    ),
   ],
   'apps/web/src/hooks/useLogicalProjectEnvironments.ts': [
     ['import { workLocationLabel }', use('machineId')],
@@ -122,19 +135,21 @@ export const machineEdits = {
     rep('  const canSubmitBrowsePath =\n    isBrowsing &&', '  const canSubmitBrowsePath =\n    !!routed && isBrowsing &&'),
   ],
   'apps/web/src/hooks/useOpenLocalWorkspace.ts': [
-    rep('import { useEnvironment } from "../state/environments";', `import { useEnvironment, useEnvironments } from "../state/environments";
+    rep('import { readEnvironment, useEnvironmentConnectedWithConfig } from "../state/environments";', `import { readEnvironment, useEnvironmentConnectedWithConfig, useEnvironments } from "../state/environments";
 import { routeMachine } from "../lib/rubatoMachines";
 import { parseWslUncPath } from "../wslPaths";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentShell } from "../state/shell";`),
-    ['  const localEnvironment = ', '  const { environments } = useEnvironments();\n'],
+    ['  const localEnvironmentId = ', '  const { environments } = useEnvironments();\n'],
     rep(`  const open = (request: DesktopAppActivationRequest) =>
     handleDesktopAppActivationRequest(request, {`, `  const open = (request: DesktopAppActivationRequest) => {
+    const localEnvironment = localEnvironmentId !== null ? readEnvironment(localEnvironmentId) : null;
     const target = localEnvironment && routeMachine(localEnvironment, environments, request.workspaceRoot);
     const unc = parseWslUncPath(request.workspaceRoot);
     return handleDesktopAppActivationRequest(unc && target ? {
       ...request, platform: "linux", workspaceRoot: unc.linuxPath,
     } : request, {`),
+    rep('        if (localEnvironmentId === null) return null;\n        const localEnvironment = readEnvironment(localEnvironmentId);\n', ''),
     rep(`          localEnvironment?.connection.phase !== "connected" ||
           localEnvironment.serverConfig === null`, `          !target?.serverConfig || !appAtomRegistry.get(environmentShell.hasSnapshotAtom(target.environmentId))`),
     rep('environmentId: localEnvironment.environmentId,\n          platform: localEnvironment.serverConfig.environment.platform.os,', 'environmentId: target.environmentId,\n          platform: target.serverConfig.environment.platform.os,'),
@@ -142,7 +157,7 @@ import { environmentShell } from "../state/shell";`),
   ],
 
   'apps/web/src/components/settings/ConnectionsSettings.tsx': [
-    ['import { settingsScopeEnvironmentLabel }', use('machineOptions')],
+    ['import { orderPinnedEnvironmentsFirst }', use('machineOptions')],
     rep('  const listedEnvironments = savedEnvironments.filter(\n    (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),\n  );', `  const listedEnvironments = machineOptions(savedEnvironments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
   ), environments);`),
@@ -165,7 +180,7 @@ import { environmentShell } from "../state/shell";`),
   const machineById`),
   ],
   'apps/web/src/state/peerLinks.ts': [
-    ['import { useEnvironmentIdentities, useEnvironments }', use('machineOptions')],
+    ['import { useEnvironmentIdentities, useEnvironmentLabel, useEnvironments }', use('machineOptions')],
     rep('  return supported.filter((environment) => readable.has(environment.environmentId));', '  return machineOptions(supported.filter((environment) => readable.has(environment.environmentId)), environments);'),
     rep('  return linkableMachines({\n    environments,', `  const choices = machineOptions(environments, environments, environmentId);
   return linkableMachines({
@@ -213,11 +228,6 @@ import { environmentShell } from "../state/shell";`),
     ['import { useEnvironments,', use('machineLabel')],
     rep('[entry.environmentId, entry.label]', '[entry.environmentId, machineLabel(entry, environments)]'),
   ],
-  'apps/web/src/components/settings/ProviderSettingsPanel.tsx': [
-    ['import { isDesktopLocalConnectionTarget }', use('machineOptions')],
-    rep('  const options = buildProviderEnvironmentOptions(', '  const options = machineOptions(buildProviderEnvironmentOptions('),
-    rep('    target.environmentIds,\n  );', '    target.environmentIds,\n  ), environments, target.environmentId);'),
-  ],
   'apps/web/src/components/BranchToolbar.tsx': [
     ['import { hasWorkLocation, openWorkLocations }', use('visibleMachines')],
     rep('(environments.length > 1 || hasLink)', '(visibleMachines(environments).length > 1 || hasLink)'),
@@ -242,13 +252,23 @@ import { environmentShell } from "../state/shell";`),
   const environmentIdentities = machineOptions(environments, environments, environmentId);`),
     rep('    ...identity,\n    machine: environmentMachines.', '    environmentId: identity.environmentId, label: identity.label,\n    machine: environmentMachines.'),
   ],
-  'apps/web/src/components/settings/environmentsMap.logic.ts': [
+  'packages/client-runtime/src/environmentsMap.ts': [
     ['  readonly connectMachines?: ReadonlyArray<FleetConnectMachineInput>;', '  readonly displayedEndpoint?: ReadonlyMap<EnvironmentId, EnvironmentId>;\n'],
     rep('      const to = fleetEnvironmentNodeId(link.environmentId);', '      const to = fleetEnvironmentNodeId(input.displayedEndpoint?.get(link.environmentId) ?? link.environmentId);'),
   ],
   'apps/web/src/components/ThreadStatusIndicators.tsx': [
-    rep('import { useEnvironment, usePrimaryEnvironmentId }', use('machineId, machineLabel') + 'import { useEnvironment, useEnvironments, usePrimaryEnvironmentId }'),
-    rep('  const isRemoteThread = thread.environmentId !== primaryEnvironmentId;\n  const remoteEnvLabel = environment?.label ?? null;', `  const { environments } = useEnvironments();
+    rep(`import {
+  useEnvironmentLabel,
+  useEnvironmentMachineKind,
+  usePrimaryEnvironmentId,
+} from "../state/environments";`, use('machineId, machineLabel') + `import {
+  useEnvironment,
+  useEnvironmentMachineKind,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../state/environments";`),
+    rep('  const isRemoteThread = thread.environmentId !== primaryEnvironmentId;\n  const remoteEnvLabel = useEnvironmentLabel(isRemoteThread ? thread.environmentId : null);', `  const { environments } = useEnvironments();
+  const environment = useEnvironment(thread.environmentId);
   const isRemoteThread = (environment ? machineId(environment, environments) : thread.environmentId) !== primaryEnvironmentId;
   const remoteEnvLabel = environment ? machineLabel(environment, environments) : null;`),
   ],

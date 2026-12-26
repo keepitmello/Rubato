@@ -18,6 +18,7 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
+  type ConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import { BearerConnectionTarget } from "../connection/model.ts";
@@ -85,9 +86,17 @@ const authInvalid = () =>
   );
 
 function makeLayer(fetchFn: typeof fetch) {
-  const credentials = ConnectionCredentialStore.layerMemory([
+  const credentialMap = new Map<string, ConnectionCredential>([
     [CONNECTION_ID, new BearerConnectionCredential({ token: "legacy-bearer-token" })],
   ]);
+  const credentials = Layer.succeed(
+    ConnectionCredentialStore.ConnectionCredentialStore,
+    ConnectionCredentialStore.make({
+      get: (id) => Effect.sync(() => Option.fromNullishOr(credentialMap.get(id))),
+      put: (id, credential) => Effect.sync(() => { credentialMap.set(id, credential); }),
+      remove: (id) => Effect.sync(() => { credentialMap.delete(id); }),
+    }),
+  );
   const profiles = Layer.succeed(
     ConnectionProfileStore.ConnectionProfileStore,
     ConnectionProfileStore.make({
@@ -174,7 +183,7 @@ function makeLayer(fetchFn: typeof fetch) {
       }),
     ),
   );
-  const authorization = RemoteEnvironmentAuthorization.layer.pipe(Layer.provideMerge(base));
+  const authorization = RemoteEnvironmentAuthorization.layerWithOptions().pipe(Layer.provideMerge(base));
   return ConnectionResolver.layer.pipe(Layer.provideMerge(authorization));
 }
 

@@ -28,12 +28,16 @@ describe("filterRubatoSettingsSections", () => {
     ["hardware keyboard", "SettingsFollowUp"],
     ["cron", "SettingsScheduledTasks"],
     ["dream", "SettingsMemory"],
+    ["mcp", "SettingsTools"],
+    ["sharing", "SettingsAccess"],
     ["aside", "SettingsBrowserAgent"],
     ["language", "SettingsAppearance"],
     ["thread rows", "SettingsOrganization"],
     ["tab order", "SettingsOrganization"],
     ["branch prefix", "SettingsEnvironmentSourceControl"],
+    ["fast worktree checkout", "SettingsEnvironmentSourceControl"],
     ["archive", "SettingsEnvironmentMaintenance"],
+    ["delete old tool calls", "SettingsEnvironmentMaintenance"],
     ["keep awake", "SettingsEnvironmentMaintenance"],
   ])("finds %s in English under %s", (query, expectedId) => {
     expect(matchIds(englishSections, query)).toContain(expectedId);
@@ -46,12 +50,16 @@ describe("filterRubatoSettingsSections", () => {
     ["리턴 키", "SettingsFollowUp"],
     ["예약 작업", "SettingsScheduledTasks"],
     ["메모리", "SettingsMemory"],
+    ["도구", "SettingsTools"],
+    ["공유", "SettingsAccess"],
     ["브라우저 에이전트", "SettingsBrowserAgent"],
     ["언어", "SettingsAppearance"],
     ["스레드 행", "SettingsOrganization"],
     ["탭 순서", "SettingsOrganization"],
     ["워크트리", "SettingsEnvironmentSourceControl"],
+    ["빠른 워크트리 체크아웃", "SettingsEnvironmentSourceControl"],
     ["아카이브", "SettingsEnvironmentMaintenance"],
+    ["오래된 도구 호출 삭제", "SettingsEnvironmentMaintenance"],
     ["실시간 현황", "SettingsNotifications"],
   ])("finds %s in Korean under %s", (query, expectedId) => {
     expect(matchIds(koreanSections, query)).toContain(expectedId);

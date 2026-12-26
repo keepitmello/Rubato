@@ -18,7 +18,7 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { resolveThreadListStatus } from "../threads/threadList";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-list";
 import {
   moveThreadToCompanion,
   promoteCompanionThread,

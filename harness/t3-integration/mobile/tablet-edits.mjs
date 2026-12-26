@@ -39,9 +39,9 @@ const MAX_CONTENT_WIDTH = MOBILE_COLUMNS.summary.maxWidth;`, 'replace'],
     ['        READABLE_WIDTH_STYLE,\n', '        columnStyle("settings"),\n', 'replace'],
   ],
   [`${src}/features/threads/ThreadAgentsSheet.tsx`]: [
-    ['import { ScrollView, StyleSheet, View } from "react-native";\n', responsive],
-    ['      contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}',
-      '      contentContainerStyle={{ ...columnStyle("activity"), paddingBottom: Math.max(insets.bottom, 16) + 8 }}', 'replace'],
+    ['import { StyleSheet, View } from "react-native";\n', responsive],
+    ['      contentContainerStyle={{\n        paddingHorizontal: 20,\n        paddingTop: 8,\n        paddingBottom: Math.max(insets.bottom, 16) + 8,\n      }}',
+      '      contentContainerStyle={{\n        ...columnStyle("activity"),\n        paddingHorizontal: 20,\n        paddingTop: 8,\n        paddingBottom: Math.max(insets.bottom, 16) + 8,\n      }}', 'replace'],
   ],
   [`${src}/features/layout/WorkspaceEmptyDetail.tsx`]: [
     ['  const settings = props.tab === "settings";\n', '  const companions = props.tab === "companions";\n'],
@@ -122,10 +122,10 @@ export type WorkspaceSelections = SavedSelections & {
     next = { ...next, companions: { name: "CompanionRoom", key: room.key, params } };
   }
 `],
-    ['  const detail =\n    (options.columns && (tab === "threads" || tab === "pullRequests")) || returnsToChat',
+    ['  const detail =\n    options.columns && (tab === "threads" || tab === "pullRequests" || tab === "issues")',
       `  const detail = options.columns && tab === "companions"
     ? selections.companions
-    : (options.columns && (tab === "threads" || tab === "pullRequests")) || returnsToChat`, 'replace'],
+    : options.columns && (tab === "threads" || tab === "pullRequests" || tab === "issues")`, 'replace'],
   ],
   [`${workspace}/workspace-selection-store.ts`]: [
     ['import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";',

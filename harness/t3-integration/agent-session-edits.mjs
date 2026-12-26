@@ -23,7 +23,7 @@ export const agentSessionOverlays = [
 
 export const agentSessionEdits = {
   'packages/shared/package.json': [
-    ['    "./textDirection": {\n',
+    ['    "./textDirection": "./src/textDirection.ts",\n',
       '    "./rubatoSubagentTask": "./src/rubatoSubagentTask.ts",\n'
       + '    "./rubatoAgentTranscript": {\n      "types": "./src/rubatoAgentTranscript.ts",\n      "import": "./src/rubatoAgentTranscript.ts"\n    },\n'],
   ],
@@ -35,7 +35,7 @@ export const agentSessionEdits = {
   ],
   // A launch is a navigation target even after its turn settles, including in Zen.
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
-    ['import { msg, plural, part } from "gt-react";\n',
+    ['import { type M, mSource, msg, plural, part } from "gt-react";\n',
       'import { isRubatoLaunchRow } from "@t3tools/shared/rubatoSubagentTask";\n'],
     ['  if (entry.kind === "event") return entry.projectedItem.item.type !== "subagent";\n',
       '  if (entry.kind === "event") return entry.projectedItem.item.type !== "subagent" || isRubatoLaunchRow(entry.projectedItem.item);\n', 'replace'],

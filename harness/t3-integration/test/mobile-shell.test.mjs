@@ -58,9 +58,10 @@ test('the phone opens on companions, then threads and usage, with pull requests 
   // A phone that saved its tabs before gets Usage third once.
   assert.ok(edited('apps/mobile/src/persistence/mobile-preferences.ts').includes('placeUsageTab(preferences)'));
   assert.ok(edited(`${workspace}workspace-tabs-state.ts`).includes('selectedTab: WorkspaceTab = "companions"'));
-  // The phone's floating tab picker names its tabs natively.
+  // The phone's native sidebar tab bar registers companions alongside threads and uses Rubato symbols.
   const picker = edited('apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift');
-  assert.ok(picker.includes('"companions": "Companions", "threads": "Threads"'));
+  assert.ok(picker.includes('for tab in ["companions", "threads",'));
+  assert.ok(picker.includes('"companions": "bubble.left.and.bubble.right"'));
   // So does Android's tab bar, where a tab it does not name falls to Settings' label and gear.
   const bar = edited('apps/mobile/modules/t3-native-controls/android/src/main/java/expo/modules/t3nativecontrols/T3WorkspaceNavigationModule.kt');
   assert.match(bar, /"companions" -> "Companions"\n {4}"threads" -> "Threads"/);
@@ -107,10 +108,14 @@ test('phone rows place agents summary on the provider logo line (falling back to
   }
 });
 
-test('returning to Threads from another tab on iPhone stays on the list with the tab bar visible', () => {
-  const edits = mobileEdits['apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx'];
-  assert.ok(Array.isArray(edits) && edits.length > 0, 'AdaptiveWorkspaceLayout.tsx edit registered');
-  assert.ok(edits.some(([, addition]) => addition.includes('fromAnotherTab: false,')));
+test('returning to Threads from another tab on iPhone stays on the list with the tab bar visible', {skip: !process.env.T3_SOURCE}, async () => {
+  const pin = JSON.parse(await readFile(new URL('../upstream.json', import.meta.url), 'utf8'));
+  const nav = mobileEdits['apps/mobile/src/features/layout/workspace/workspace-tab-navigation.ts'].reduce(
+    (text, [anchor, addition, mode]) => mode === 'replace' ? text.replace(anchor, addition) : text.replace(anchor, addition + anchor),
+    execFileSync('git', ['-C', process.env.T3_SOURCE, 'show', `${pin.upstreamCommit}:apps/mobile/src/features/layout/workspace/workspace-tab-navigation.ts`], {encoding: 'utf8'}),
+  );
+  assert.ok(!nav.includes('returnsToChat'), 'compact iPhone tabs never auto-reopen a dismissed thread');
+  assert.match(nav, /options\.columns && \(tab === "threads"/);
 });
 
 test('thread composer uses Rubato live words and dictation strip without upstream pill or editor collision', {skip: !process.env.T3_SOURCE}, async () => {

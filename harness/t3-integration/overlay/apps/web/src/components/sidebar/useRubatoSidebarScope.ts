@@ -1,9 +1,8 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 import { useClientSettings } from "../../hooks/useSettings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import type { threadGroupDestinations } from "../Sidebar.logic";
+import type { threadGroupDestinations } from "@t3tools/client-runtime/state/thread-groups";
 import { useRubatoHomeHiddenProjects } from "./RubatoHomeProjectFilter";
 import {
   scopedNewThreadProjectRef,
@@ -43,18 +42,16 @@ export function useRubatoSidebarScope(input: {
         : input.listedThreads,
     recent(options: {
       threads: readonly EnvironmentThreadShell[];
-      serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+      serverConfigs: ReadonlySet<EnvironmentId>;
       workingShelfEnabled: boolean;
       returnedAt: Parameters<typeof selectRecentThreads>[0]["returnedAt"];
       delegatedUnderParent: ReadonlySet<string>;
     }) {
       if (input.allProjects) return [];
-      const capabilities = (thread: EnvironmentThreadShell) =>
-        options.serverConfigs.get(thread.environmentId)?.environment.capabilities;
       return selectRecentThreads({
         threads: home(options.threads),
-        supportsSettlement: (thread) => capabilities(thread)?.threadSettlement === true,
-        supportsSnooze: (thread) => capabilities(thread)?.threadSnooze === true,
+        supportsSettlement: (thread) => options.serverConfigs.has(thread.environmentId),
+        supportsSnooze: () => false,
         workingShelfEnabled: options.workingShelfEnabled,
         returnedAt: options.workingShelfEnabled ? options.returnedAt : undefined,
         now: new Date().toISOString(),

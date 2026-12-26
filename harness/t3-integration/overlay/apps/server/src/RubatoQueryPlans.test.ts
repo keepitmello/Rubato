@@ -181,8 +181,12 @@ it.live("the server's hot reads and the state retention read no large table from
       sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
     )).flat().map((row) => row.detail);
     assert.isTrue(
-      unreadSteersPlan.some((detail) => detail.includes("rubato_turn_items_open_status_idx")),
-      `expected unread-steers to use rubato_turn_items_open_status_idx, got:\n${unreadSteersPlan.join("\n")}`,
+      unreadSteersPlan.some(
+        (detail) =>
+          detail.includes("rubato_turn_items_open_status_idx") ||
+          detail.includes("orchestration_v2_projection_turn_items_active_run_idx"),
+      ),
+      `expected unread-steers to use an open/active turn-items partial index, got:\n${unreadSteersPlan.join("\n")}`,
     );
     assert.isFalse(
       unreadSteersPlan.some((detail) => detail.includes("orchestration_v2_projection_turn_items_user_message_idx")),

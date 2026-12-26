@@ -10,7 +10,7 @@ export const engineRouteModelOverlays = [
 
 export const engineRouteModelEdits = {
   'packages/shared/package.json': [
-    ['    "./socketFrameParts": {\n',
+    ['    "./socketFrameParts": "./src/socketFrameParts.ts",\n',
       '    "./rubatoEngineRouteModel": {\n      "types": "./src/rubatoEngineRouteModel.ts",\n      "import": "./src/rubatoEngineRouteModel.ts"\n    },\n'],
   ],
 };

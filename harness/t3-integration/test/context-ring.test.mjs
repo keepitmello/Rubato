@@ -29,7 +29,7 @@ test('the Mac composer shows only Rubato\'s microphone', skip, async () => {
   const composer = await applied('apps/web/src/components/chat/ChatComposer.tsx');
   // T3's dictation button, capsule and shortcut stay off in the desktop app.
   assert.match(composer, /\(showMic \|\| speechInput\.state\.phase === "error"\) && !isElectron \? \(/);
-  assert.match(composer, /speech: speechInput,\n\s+disabled: dictationDisabled \|\| isElectron,/);
+  assert.match(composer, /speech: speechInput,[\s\S]{0,120}disabled: dictationDisabled \|\| isElectron,/);
   assert.match(composer, /\{isElectron \? \(\n\s+<RubatoVoiceControl/);
 });
 

@@ -33,19 +33,14 @@ export const projectOrderOverlays = [
 
 export const projectOrderEdits = {
   'apps/web/src/hooks/useSidebarProjectGroups.ts': [
-    ['import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";\n',
-      'import { useProjects } from "../state/entities";\n', 'replace'],
-    ['import { orderItemsByPreferredIds, sortSidebarProjectGroups } from "../components/Sidebar.logic";\n',
+    ['import { orderItemsByPreferredIds } from "../components/Sidebar.logic";\n',
       'import { orderItemsByPreferredIds } from "../components/Sidebar.logic";\n'
         + 'import { useRubatoProjectOrder } from "../components/sidebar/rubatoProjectOrder";\n',
       'replace'],
-    ['  // Activity order lags a running thread\'s streaming ticks until its next\n'
-        + '  // real change; reading every tick re-rendered the whole sidebar with it.\n'
-        + '  const threads = useQuietThreadShells();\n'
-        + '  const delegatedUnderParent = useDelegatedUnderParent();\n',
+    ['  const ranks = useProjectSortRanks(sortOrder, "visible");\n',
       '  // Rubato: the shared order reads the threads itself (project-order-edits.mjs).\n', 'replace'],
     [
-      '  return sortSidebarProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);\n',
+      '  return sortLogicalProjectsByRanks(unsortedGroups, ranks);\n',
       '  // Rubato: the shared project order (project-order-edits.mjs).\n  return useRubatoProjectOrder(unsortedGroups).ordered;\n',
       'replace',
     ],
@@ -54,10 +49,9 @@ export const projectOrderEdits = {
     ['} from "lucide-react";\n', '  ListOrderedIcon,\n'],
     ['  useSortedProjectGroups,\n} from "./CommandPaletteLookups";\n',
       '  useRubatoSortedProjectOrder,\n} from "./CommandPaletteLookups";\n'
-        + 'import { inProjectOrder } from "./sidebar/rubatoProjectOrder";\n'
+        + 'import { inProjectOrder, rubatoEnumerateProjectGroups } from "./sidebar/rubatoProjectOrder";\n'
         + 'import { useOpenRubatoProjectList } from "./settings/RubatoProjectListSettings";\n',
       'replace'],
-    ['  newThreadNoProjectIndex,\n', '  // Rubato: the no-project row follows the shared order (project-order-edits.mjs).\n', 'replace'],
     [
       '  const projectGroups = useSortedProjectGroups(environmentLabelById);\n',
       [
@@ -70,31 +64,26 @@ export const projectOrderEdits = {
       'replace',
     ],
     [
-      '  const projectPickerEntries = buildSidebarProjectPickerEntries({\n    groups: pickableProjectGroups(projectGroups),\n    preferredProjectRef: contextualProjectRef,\n  });\n',
+      '  const projectPickerEntries = buildSidebarProjectPickerEntries({\n    groups: pickableProjectGroups(projectGroups),\n',
       '  // Rubato: the shared order holds; neither a pin nor the current project lifts a row.\n'
         + '  const projectPickerEntries = inProjectOrder(\n'
-        + '    buildSidebarProjectPickerEntries({\n      groups: pickableProjectGroups(projectGroups),\n      preferredProjectRef: contextualProjectRef,\n    }),\n'
-        + '    projectGroups,\n'
-        + '  );\n',
+        + '    buildSidebarProjectPickerEntries({\n    groups: pickableProjectGroups(projectGroups),\n',
       'replace',
     ],
     [
-      [
-        '      const noProjectIndex = newThreadNoProjectIndex(',
-        '        projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({',
-        '          isScratch: isScratchProject(',
-        '            targetProject,',
-        '            scratchWorkspaceRootFor(targetProject.environmentId),',
-        '          ),',
-        '          pinned: group.pinned,',
-        '          isPreferred,',
-        '        })),',
-        '      );',
-        '',
-      ].join('\n'),
+      '        id,\n      );\n    },\n  });\n',
+      '        id,\n      );\n    },\n  }), projectGroups);\n',
+      'replace',
+    ],
+    [
+      '      const noProjectIndex = newThreadNoProjectIndex(\n',
+      '      const _upstreamNoProjectIndex = newThreadNoProjectIndex(\n',
+      'replace',
+    ],
+    [
+      '      return [\n        ...projectItems.slice(0, noProjectIndex),\n',
       '      // Rubato: after the projects, so it closes My projects (project-order-edits.mjs).\n'
         + '      const noProjectIndex = projectItems.length;\n',
-      'replace',
     ],
     ['  const {\n    threadItems: allThreadItems,\n',
       [
@@ -170,43 +159,22 @@ export const projectOrderEdits = {
     ],
     // mod+1..9 number My projects and Other projects as one list, as shown.
     [
+      '  const filteredGroups = searchedGroups.map((group) => {\n',
+      '  const _upstreamFilteredGroups = searchedGroups.map((group) => {\n',
+      'replace',
+    ],
+    [
+      '    return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };\n  });\n',
       [
-        '  const filteredGroups = searchedGroups.map((group) => {',
-        '    if (group.value !== NEW_THREAD_IN_GROUP) return group;',
-        '    const jumpItems = new Map(',
-        '      enumerateCommandPaletteItems(',
-        '        group.items.filter(',
-        '          (item): item is CommandPaletteActionItem =>',
-        '            item.kind === "action" &&',
-        '            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&',
-        '            item.value !== addProjectAction.value,',
-        '        ),',
-        '      ).map((item) => [item.value, item] as const),',
-        '    );',
         '    return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };',
         '  });',
-        '',
-      ].join('\n'),
-      [
         '  // Rubato: My projects and Other projects number as one list (project-order-edits.mjs).',
-        '  const rubatoJumpGroups = new Set<string>([NEW_THREAD_IN_GROUP, RUBATO_OTHER_PROJECTS_GROUP]);',
-        '  const rubatoJumpItems = new Map(',
-        '    enumerateCommandPaletteItems(',
-        '      searchedGroups',
-        '        .filter((group) => rubatoJumpGroups.has(group.value))',
-        '        .flatMap((group) => group.items)',
-        '        .filter(',
-        '          (item): item is CommandPaletteActionItem =>',
-        '            item.kind === "action" &&',
-        '            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&',
-        '            item.value !== addProjectAction.value,',
-        '        ),',
-        '    ).map((item) => [item.value, item] as const),',
+        '  const filteredGroups = rubatoEnumerateProjectGroups(',
+        '    searchedGroups,',
+        '    new Set<string>([NEW_THREAD_IN_GROUP, RUBATO_OTHER_PROJECTS_GROUP]),',
+        '    (item): item is CommandPaletteActionItem => item.kind === "action" && item.value !== NEW_THREAD_NO_PROJECT_VALUE && item.value !== addProjectAction.value,',
+        '    enumerateCommandPaletteItems,',
         '  );',
-        '  const filteredGroups = searchedGroups.map((group) => {',
-        '    if (!rubatoJumpGroups.has(group.value)) return group;',
-        '    return { ...group, items: group.items.map((item) => rubatoJumpItems.get(item.value) ?? item) };',
-        '  });',
         '',
       ].join('\n'),
       'replace',
@@ -215,9 +183,9 @@ export const projectOrderEdits = {
   // The palette's and the headline's projects come from here (useSortedProjectGroups), so the
   // shared order replaces T3's project sort once for both.
   'apps/web/src/components/CommandPaletteLookups.ts': [
-    ['import { useProjects, useVisibleThreadShells } from "../state/entities";\n',
-      'import { useProjects } from "../state/entities";\n', 'replace'],
-    ['import { orderItemsByPreferredIds, sortLogicalProjectsForSidebar } from "./Sidebar.logic";\n',
+    ['import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";\n',
+      '', 'replace'],
+    ['import { orderItemsByPreferredIds } from "./Sidebar.logic";\n',
       'import { orderItemsByPreferredIds } from "./Sidebar.logic";\n'
         + 'import { useRubatoProjectOrder } from "./sidebar/rubatoProjectOrder";\n',
       'replace'],
@@ -225,7 +193,9 @@ export const projectOrderEdits = {
       'export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<EnvironmentId, string>) {\n'
         + '  const resolve = useMessages();\n'
         + '  const projects = useProjects();\n'
-        + '  const threads = useVisibleThreadShells();\n',
+        + '  const projectOrder = useUiStateStore((store) => store.projectOrder);\n'
+        + '  const clientSettings = useClientSettings(selectCommandPaletteClientSettings);\n'
+        + '  const ranks = useProjectSortRanks(clientSettings.sidebarProjectSortOrder, "all");\n',
       '// Rubato: the projects in the shared order (project-order-edits.mjs).\n'
         + 'export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<EnvironmentId, string>) {\n'
         + '  return useRubatoSortedProjectOrder(environmentLabelById).ordered;\n'
@@ -236,10 +206,12 @@ export const projectOrderEdits = {
         + '  environmentLabelById: ReadonlyMap<EnvironmentId, string>,\n'
         + ') {\n'
         + '  const resolve = useMessages();\n'
-        + '  const projects = useProjects();\n',
+        + '  const projects = useProjects();\n'
+        + '  const projectOrder = useUiStateStore((store) => store.projectOrder);\n'
+        + '  const clientSettings = useClientSettings(selectCommandPaletteClientSettings);\n',
       'replace',
     ],
-    ['  return sortLogicalProjectsForSidebar(\n    unsortedProjectGroups,\n    threads,\n    clientSettings.sidebarProjectSortOrder,\n  );\n',
+    ['  return sortLogicalProjectsByRanks(unsortedProjectGroups, ranks);\n',
       '  return useRubatoProjectOrder(unsortedProjectGroups);\n', 'replace'],
   ],
   'apps/web/src/components/chat/DraftHeroHeadline.tsx': [
@@ -317,41 +289,11 @@ export const projectOrderEdits = {
   // Before a project is chosen, Settings > Projects is the project list
   // (settings/RubatoProjectListSettings.tsx), with the new-thread screen's project row.
   'apps/web/src/components/settings/ProjectsSettings.tsx': [
-    ['import { ProjectActionsSettings } from "./ProjectActionsSettings";\n',
-      '// Rubato: ProjectActionsSettings stays in ProjectSettingsPanel; unselected view shows RubatoProjectListSettings.\n', 'replace'],
     ['import { SettingsScopeNotice } from "./SettingsScopeNotice";\n',
-      'import { RubatoProjectListSettings } from "./RubatoProjectListSettings";\n', 'replace'],
+      'import { RubatoProjectListSettings } from "./RubatoProjectListSettings";\n'],
     [
-      [
-        '        <SettingsPageContainer className="min-h-full">',
-        '          <div className="flex flex-1 flex-col justify-center gap-4">',
-        '            <PageEmptyState',
-        '              icon={<FolderOpenIcon />}',
-        '              title={gt`Choose a project`}',
-        '              description={gt`Choose a project to manage its name, icon, checkouts and actions.`}',
-        '            >',
-        '              <Button',
-        '                size="sm"',
-        '                variant="outline"',
-        '                onClick={() => openCommandPalette({ open: "add-project" })}',
-        '              >',
-        '                <FolderPlusIcon />',
-        '                <T>Add project</T>',
-        '              </Button>',
-        '            </PageEmptyState>',
-        '            <ImportProjectsSection />',
-        '            {projectScopeMenuGroups(groups, value).length > 0 ? (',
-        '              <SettingsSection title={gt`Your projects`} variant="plain">',
-        '                <SettingsScopeNotice inline target="project" />',
-        '              </SettingsSection>',
-        '            ) : null}',
-        '            <ProjectActionsSettings />',
-        '          </div>',
-        '        </SettingsPageContainer>',
-        '',
-      ].join('\n'),
-      '        // Rubato: the project list and its order (project-order-edits.mjs).\n        <RubatoProjectListSettings />\n',
-      'replace',
+      '  return (\n    <div className="flex min-h-0 flex-1 flex-col">\n',
+      '  if (!(value.project && projectScope) && !unavailable) {\n    // Rubato: the project list and its order (project-order-edits.mjs).\n    return (\n      <div className="flex min-h-0 flex-1 flex-col">\n        <RubatoProjectListSettings />\n      </div>\n    );\n  }\n',
     ],
   ],
 };

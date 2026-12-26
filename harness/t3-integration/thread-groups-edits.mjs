@@ -29,11 +29,11 @@ export const threadGroupsEdits = {
     ['  EllipsisIcon,\n',
       '  EllipsisIcon,\n  Maximize2Icon,\n',
       'replace'],
-    ['import { Button } from "../ui/button";\n',
-      'import { Button } from "../ui/button";\nimport { SharedTooltipTrigger } from "../ui/shared-tooltip";\n',
-      'replace'],
     ['  tint: ProjectIconColor | undefined;\n})',
       '  tint: ProjectIconColor | undefined;\n  /** Rubato: enter single-group focus directly from this header (thread-groups-edits.mjs). */\n  onFocusGroup?: (() => void) | undefined;\n})',
+      'replace'],
+    ['          {threadGroupPinnable(section) ? (\n',
+      '          {section !== "watchLater" && threadGroupPinnable(section) ? (\n',
       'replace'],
     ['        <span\n          className={cn(\n            "absolute top-1 right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",\n            menuOpen && "opacity-100",\n          )}\n        >\n          <MenuTrigger\n',
       [
@@ -83,82 +83,31 @@ export const threadGroupsEdits = {
         '',
       ].join('\n'),
       'replace'],
-    ["import { canSnooze } from \"@t3tools/client-runtime/state/thread-settled\";\n",
-      "import { uiText } from \"../../rubatoI18n\";\n", 'replace'],
-    [`import {
-  pickSnoozePreset,
-  resolveSnoozePresets,
-  snoozeWakeLabel,
-  type SnoozePreset,
-} from "../Sidebar.snooze";
-import { requestCustomSnooze } from "../customSnoozeDialogStore";
-`,
-      "import { snoozeWakeLabel } from \"../Sidebar.snooze\";\n", 'replace'],
+    ['import { Button } from "../ui/button";\n',
+      'import { uiText } from "../../rubatoI18n";\n'],
     ["  AlarmClockOffIcon,\n",
-      "  BookmarkIcon,\n", 'replace'],
-    [`  onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
-  onWake: () => void;
-`,
-      "  onWatchLater: (watchLater: boolean) => void;\n", 'replace'],
+      "  AlarmClockOffIcon,\n  BookmarkIcon,\n", 'replace'],
+    ['  onWake: () => void;\n',
+      '  onWake: () => void;\n  onWatchLater: (watchLater: boolean) => void;\n', 'replace'],
     ["  const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);\n",
-      "  const allWatching = members.every((thread) => thread.watchLater);\n", 'replace'],
-    ["  const { environmentId } = members[0]!;\n",
-      "", 'replace'],
-    [`    if (!snoozed)
-      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
-`,
-      "", 'replace'],
+      "  const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);\n  const allWatching = members.every((thread) => thread.watchLater);\n", 'replace'],
     [`          {snoozed ? (
             <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
-              <AlarmClockOffIcon />
-              <T>Wake group</T>
-            </MenuItem>
-          ) : (
-            <MenuSub>
-              <MenuSubTrigger
-                disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: props.snoozeNow }))
-                }
-              >
-                <ClockIcon />
-                <T>Snooze group</T>
-              </MenuSubTrigger>
-              <MenuSubPopup>
-                {presets.map((preset) => (
-                  <MenuItem
-                    key={preset.id}
-                    onClick={() => {
-                      const choice = pickSnoozePreset(
-                        presets,
-                        preset.id,
-                        props.timestampFormat,
-                        environmentId,
-                        m,
-                      );
-                      if (choice) props.onSnooze(choice);
-                    }}
-                  >
-                    {preset.label}
-                    <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-                  </MenuItem>
-                ))}
-                {presets.length ? <MenuSeparator /> : null}
-                <MenuItem
-                  onClick={async () => {
-                    const choice = await requestCustomSnooze();
-                    if (choice) props.onSnooze(choice);
-                  }}
-                >
-                  <T>Custom…</T>
-                </MenuItem>
-              </MenuSubPopup>
-            </MenuSub>
-          )}
 `,
       `          <MenuItem disabled={!props.canEdit} onClick={() => props.onWatchLater(!allWatching)}>
             <BookmarkIcon />
             {allWatching ? uiText("Remove from Watch Later") : uiText("Watch Later")}
           </MenuItem>
+          {false && (snoozed ? (
+            <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
+`, 'replace'],
+    [`              </MenuSubPopup>
+            </MenuSub>
+          )}
+`,
+      `              </MenuSubPopup>
+            </MenuSub>
+          ))}
 `, 'replace'],
   ],
 };

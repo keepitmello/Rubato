@@ -2,7 +2,7 @@
 // Rubato adds to T3's settings lives here as data. settings-layout-edits.mjs
 // hooks this one module into upstream settingsSearch.ts, SettingsSidebarNav.tsx
 // and SettingsScopeSentence.tsx, so feature modules only patch their own UI.
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import type { ComponentType } from "react";
 import {
   ActivityIcon,
@@ -49,7 +49,7 @@ export const RUBATO_SETTINGS_NAV_PATHS: ReadonlyArray<RubatoSettingsPath> = [
 ];
 
 /** Page titles and search-result section labels for Rubato's routes. */
-export const RUBATO_SETTINGS_SECTION_LABELS: Readonly<Record<RubatoSettingsPath, string>> = {
+export const RUBATO_SETTINGS_SECTION_LABELS: Readonly<Record<RubatoSettingsPath, string | Msg>> = {
   "/settings/onboarding": msg("Getting started"),
   "/settings/models": msg("Models"),
   "/settings/notifications": msg("Notifications & Confirmations"),
@@ -93,7 +93,7 @@ export const RUBATO_SETTINGS_DEVICE_ONLY_PATHS: ReadonlyArray<SettingsPath> = [
 ];
 
 /** Sidebar labels for Rubato's reorganized tabs. */
-export const RUBATO_SETTINGS_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, string>>> = {
+export const RUBATO_SETTINGS_NAV_LABEL_OVERRIDES: Readonly<Partial<Record<SettingsPath, string | Msg>>> = {
   "/settings/companion": msg("Companion"),
   "/settings/threads": msg("Sessions & Threads"),
   "/settings/permissions": msg("Permissions & Computer Use"),

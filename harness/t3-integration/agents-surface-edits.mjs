@@ -116,7 +116,8 @@ export const agentsSurfaceEdits = {
       ''), 'replace'],
   ],
   'apps/web/src/components/chat/RightPanelSurfaceContent.tsx': [
-    ['  ScopedThreadRef,\n', '  ScopedThreadRef,\n  ThreadId,\n', 'replace'],
+    ['import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";\n',
+      'import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";\n', 'replace'],
     ['import SideThreadPane from "./SideThreadPane";\n', lines(
       'import { RubatoAgentsPanel } from "../RubatoAgentsPanel";',
       'import type { AgentPanelModel } from "../rubatoAgentPanelModel";',

@@ -58,28 +58,8 @@ export const draftThreadIdEdits = {
       'replace',
     ],
     [
-      '                    ThreadLaunchError: (cause) =>\n'
-        + '                      new OrchestrationV2ThreadLaunchError({\n'
-        + '                        commandId: input.commandId,\n'
-        + '                        projectId: input.projectId,\n'
-        + '                        message: "Failed to launch thread",\n'
-        + '                        cause,\n'
-        + '                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)\n'
-        + '                          ? { threadIdTaken: true as const }\n'
-        + '                          : {}),\n'
-        + '                      }),\n',
-      '                    ThreadLaunchError: (cause) =>\n'
-        + '                      new OrchestrationV2ThreadLaunchError({\n'
-        + '                        commandId: input.commandId,\n'
-        + '                        projectId: input.projectId,\n'
-        + '                        message: "Failed to launch thread",\n'
-        + '                        ...(launchThreadIdInUse(cause) ? { threadIdInUse: true } : {}),\n'
-        + '                        cause,\n'
-        + '                        ...(isOrchestratorThreadAlreadyExistsError(cause.cause)\n'
-        + '                          ? { threadIdTaken: true as const }\n'
-        + '                          : {}),\n'
-        + '                      }),\n',
-      'replace',
+      '                          ...(isOrchestratorThreadAlreadyExistsError(cause.cause)\n',
+      '                          ...(launchThreadIdInUse(cause) ? { threadIdInUse: true } : {}),\n',
     ],
   ],
   // The launch path ws.ts calls: a second create on a held id is the refusal the client re-keys on.

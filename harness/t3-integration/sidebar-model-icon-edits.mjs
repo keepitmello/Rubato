@@ -67,30 +67,19 @@ export const sidebarModelIconEdits = {
     ],
     [
       '          <ProviderInstanceIcon\n'
-        + '            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n'
-        + '            displayName={entry?.displayName ?? props.instanceId}\n'
-        + '            accentColor={entry?.accentColor}\n'
-        + '            acpRegistryAgentId={entry?.acpRegistryAgentId}\n'
-        + '            acpRegistryIconUrl={entry?.acpRegistryIconUrl}\n'
-        + '            showBadge={showBadge}\n'
-        + '            size="compact"\n'
-        + '            iconClassName={cn(showBadge && "opacity-60")}\n'
-        + '            indicatorBackground="var(--background)"\n'
-        + '          />\n',
+        + '            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n',
       '          {ModelIcon ? (\n'
-        + '            <ModelIcon className={cn("size-3.5 shrink-0", showBadge && "opacity-60")} aria-hidden />\n'
+        + '            <ModelIcon className="size-3.5 shrink-0" aria-hidden />\n'
         + '          ) : (\n'
-        + '            <ProviderInstanceIcon\n'
-        + '              driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n'
-        + '              displayName={entry?.displayName ?? props.instanceId}\n'
-        + '              accentColor={entry?.accentColor}\n'
-        + '              acpRegistryAgentId={entry?.acpRegistryAgentId}\n'
-        + '              acpRegistryIconUrl={entry?.acpRegistryIconUrl}\n'
-        + '              showBadge={showBadge}\n'
-        + '              size="compact"\n'
-        + '              iconClassName={cn(showBadge && "opacity-60")}\n'
-        + '              indicatorBackground="var(--background)"\n'
-        + '            />\n'
+        + '          <ProviderInstanceIcon\n'
+        + '            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}\n',
+      'replace',
+    ],
+    [
+      '            indicatorBackground="var(--background)"\n'
+        + '          />\n',
+      '            indicatorBackground="var(--background)"\n'
+        + '          />\n'
         + '          )}\n',
       'replace',
     ],

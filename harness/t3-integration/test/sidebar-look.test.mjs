@@ -106,8 +106,8 @@ test('mobile thread rows keep titles legible and working status badges vivid', s
 
 test('the desktop only shelves standalone work and the phone keeps work inline', skip, async () => {
   const desktop = await applied('apps/web/src/components/Sidebar.tsx');
-  const phone = await applied('apps/mobile/src/features/threads/threadList.ts');
+  const sharedList = await applied('packages/client-runtime/src/state/threadListLayout.ts');
   assert.match(desktop, /workingPlacement: "standalone"/);
-  assert.match(phone, /workingPlacement: .*"inline"/);
+  assert.match(sharedList, /workingPlacement: .*"inline"/);
   assert.match(desktop, /workingThreads.length \+ rubatoBlocks.leadCount/);
 });

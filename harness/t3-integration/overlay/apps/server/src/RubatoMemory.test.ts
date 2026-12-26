@@ -286,18 +286,19 @@ it("only matches by repository when projectId was omitted, and returns actionabl
 });
 
 it("keeps server IDs when a window has a different saved ID, and registers folders on the linked machine once", async () => {
-  const poll = peer("client_poll", { timeoutMs: 3000 });
-  const result = peer("projects");
-  const { request } = await (await poll).json() as { request: { id: string; command: { kind: string } } };
-  expect(request.command.kind).toBe("list_work_locations");
-  await peer("client_reply", { id: request.id, ok: true, data: {
+  const desktopView = {
     environments: [
       { environmentId: "test", label: "Mac", phase: "connected" },
       { environmentId: "saved", label: "desktop", phase: "available" },
       { environmentId: "ssh", label: "WSL", phase: "connected" },
     ],
     projects: [{ environmentId: "saved", projectId: "stale" }, { environmentId: "ssh", projectId: "work" }],
-  } });
+  };
+  const poll = peer("client_poll", { timeoutMs: 3000 });
+  const result = peer("projects");
+  const { request } = await (await poll).json() as { request: { id: string; command: { kind: string } } };
+  expect(request.command.kind).toBe("list_work_locations");
+  await peer("client_reply", { id: request.id, ok: true, data: desktopView });
   const directory = await (await result).json();
   expect(directory).toMatchObject({
     environments: [
@@ -308,9 +309,14 @@ it("keeps server IDs when a window has a different saved ID, and registers folde
     projects: [{ environmentId: "ssh", projectId: "work" }, { environmentId: "linked", projectId: remoteProject.id }],
   });
   forward.mockClear();
-  const create = await peer("work_location", {
+  const createPoll = peer("client_poll", { timeoutMs: 3000 });
+  const createPromise = peer("work_location", {
     operation: "create_project", targetEnvironmentId: "linked", targetWorkspaceRoot: "C:\\Users\\me\\charts",
   });
+  const { request: createList } = await (await createPoll).json() as { request: { id: string; command: { kind: string } } };
+  expect(createList.command.kind).toBe("list_work_locations");
+  await peer("client_reply", { id: createList.id, ok: true, data: desktopView });
+  const create = await createPromise;
   expect(await create.json()).toEqual({ created: true, project: {
     projectId: "new-id", environmentId: "linked", title: "charts", workspaceRoot: "C:\\Users\\me\\charts",
   } });

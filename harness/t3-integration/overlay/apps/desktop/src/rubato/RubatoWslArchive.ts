@@ -149,3 +149,31 @@ export async function ensureWslRuntimeArchive(options: EnsureWslArchiveOptions):
   inflightDownloads.set(inflightKey, work);
   return work;
 }
+
+export async function resolveRubatoWslArchive(options: {
+  readonly isPackaged: boolean;
+  readonly hasArchive: boolean;
+  readonly archivePath: string;
+  readonly archiveHash: string | null;
+  readonly resourcesPath: string;
+  readonly version: string;
+  readonly env?: NodeJS.ProcessEnv;
+}): Promise<{ readonly path: string; readonly error: string | null }> {
+  if (!options.isPackaged || options.hasArchive || options.archiveHash === null) {
+    return { path: options.archivePath, error: null };
+  }
+  try {
+    const ensured = await ensureWslRuntimeArchive({
+      resourcesPath: options.resourcesPath,
+      expectedSha256: options.archiveHash,
+      version: options.version,
+      ...(options.env ? { env: options.env } : {}),
+    });
+    return { path: ensured.path, error: null };
+  } catch (error) {
+    return {
+      path: options.archivePath,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}

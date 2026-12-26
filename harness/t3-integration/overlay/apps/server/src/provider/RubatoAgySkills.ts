@@ -97,6 +97,7 @@ export const expandAgySkillMentions = Effect.fn("expandAgySkillMentions")(functi
     cwd: input.cwd,
     userHome: input.userHome,
     profileDirectory: input.profileDirectory,
+    expandsHome: true,
   }).pipe(Effect.orElseSucceed(() => [] as const));
 
   const byName = new Map<string, { readonly name: string; readonly path: string }>();

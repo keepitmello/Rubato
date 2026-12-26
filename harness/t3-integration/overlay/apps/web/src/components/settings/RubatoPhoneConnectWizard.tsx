@@ -6,6 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { resolveDirectPairingUrl as resolveDesktopPairingUrl } from "@t3tools/client-runtime/environment-access";
 import {
   AuthAccessWriteScope,
   AuthStandardClientScopes,
@@ -50,7 +51,6 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { resolveDesktopPairingUrl } from "./pairingUrls";
 import { RubatoSettingsGroupSection } from "./RubatoSettingsPatterns";
 
 const FALLBACK_APK_URL =

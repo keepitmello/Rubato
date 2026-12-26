@@ -2,9 +2,10 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import type { CompanionTimeline, CompanionTimelineMatch } from "@t3tools/shared/rubatoCompanionTimeline";
 import { startRoomPoll } from "@t3tools/shared/rubatoRoomPoll";
 import { SearchIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { findStepFromShortcut } from "../../keybindings";
 import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { postRubato } from "../../state/rubatoHttp";
 import { Button } from "../ui/button";
@@ -38,7 +39,8 @@ export function useRoomFind(input: {
   hidden: boolean;
 }) {
   const { threadKey, threadId, environmentId, revision, hidden } = input;
-  const find = useStore(threadFindStoreOf(useOwnerWindow()), (state) =>
+  const ownerWindow = useOwnerWindow();
+  const find = useStore(threadFindStoreOf(ownerWindow), (state) =>
     state.threadKey === threadKey ? state : CLOSED_THREAD_FIND,
   );
   const open = find !== CLOSED_THREAD_FIND && !hidden;
@@ -48,6 +50,7 @@ export function useRoomFind(input: {
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const stepRef = useRef<(delta: 1 | -1) => void>(() => {});
   const data = page?.data;
   const ready = page?.query === query;
   const matches = ready ? page.data.matches : [];
@@ -64,6 +67,30 @@ export function useRoomFind(input: {
     const hit = matches[stepThreadFindIndex(activeIndex, matches.length, delta)];
     if (hit) choose(hit);
   };
+
+  // Companion rooms disable ThreadFind, so useChatShortcuts' window listener calls preventDefault()
+  // on Cmd/Ctrl+G with a null findStepRef before this sibling listener runs. Listen on ownerWindow
+  // (stopPropagation does not block same-target listeners) and step the room's own find bar.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      const delta = findStepFromShortcut(event);
+      if (delta === null) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && !target.closest("[data-thread-find-bar]") && target.closest('[role="search"], [role="searchbox"], input[type="search"]')) {
+        return;
+      }
+      if (ownerWindow.document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) {
+        return;
+      }
+      stepRef.current(delta);
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    ownerWindow.addEventListener("keydown", onKeyDown, true);
+    return () => ownerWindow.removeEventListener("keydown", onKeyDown, true);
+  }, [open, ownerWindow]);
 
   // Cancel superseded days, edits and searches. Refresh sparse classifications after the
   // background worker catches up, even if there has been no new message in the meantime.
@@ -105,8 +132,8 @@ export function useRoomFind(input: {
           onRetry={() => { setError(false); setRetry((n) => n + 1); }}
           navigationId={navigation} settled={ready || error} focusRequestId={find.focusRequestId}
           onQueryChange={(value) => setThreadFindQuery(threadKey, value)}
-          onPrevious={() => step(-1)}
-          onNext={() => step(1)}
+          stepRef={stepRef}
+          onStep={(delta) => step(delta)}
           onClose={() => closeThreadFindIn(threadKey)} />
       </div>
     ) : null,

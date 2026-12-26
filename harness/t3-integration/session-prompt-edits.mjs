@@ -36,8 +36,8 @@ export const sessionPromptEdits = {
   ],
   // `/<prompt name>` is a built-in like /model: chosen in the menu, it never reaches the agent.
   'apps/web/src/composer-logic.ts': [
-    ['export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";',
-      'export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | `prompt:${string}`;', 'replace'],
+    ['export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";',
+      'export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork" | `prompt:${string}`;', 'replace'],
   ],
   // The slash menu moved out of ChatComposer into this hook, which takes its inputs as params.
   'apps/web/src/components/chat/useComposerMenuItems.ts': [

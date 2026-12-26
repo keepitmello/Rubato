@@ -45,7 +45,7 @@ const threadUnwatchLaterCommand = organizeThreads(
 export const threadArchiveEdits = {
   'apps/server/src/cli/thread.ts': [
     ['export const threadCommand = Command.make("thread").pipe(\n', organizeCommands],
-    ['    threadConfigureCommand,\n  ]),\n', `    threadConfigureCommand,
+    ['    makeSettlementCommand("unsettle"),\n  ]),\n', `    makeSettlementCommand("unsettle"),
     threadArchiveCommand,
     threadWatchLaterCommand,
     threadUnwatchLaterCommand,
@@ -77,57 +77,64 @@ export const threadArchiveEdits = {
     ['    ...threadSettlement(projection.thread),\n', '    watchLater: projection.thread.watchLater === true,\n'],
   ],
   'apps/server/src/mcp/toolkits/core.test.ts': [
-    ['cannot act as a thread", () =>\n  Effect.gen', `cannot act as a thread", () => {
-  const writes: Array<unknown> = [];
-  return Effect.gen`, 'replace'],
-    ['    const aboveCeiling = yield* call(\n      "t3_thread_organize",', `    for (const action of ["watch_later", "unwatch_later"]) {
-      const result = yield* call(
-        "t3_thread_organize", { action, threadId: "other-project-thread" }, clientScope("auto"),
-      );
-      expect(result.isError).toBe(false);
-      expect(writes.at(-1)).toMatchObject({
-        type: "thread.metadata.update", threadId: "other-project-thread", watchLater: action === "watch_later",
-      });
-    }
+    ['    const otherThreadId = ThreadId.make("other-project-thread");\n    return Effect.gen(function* () {', `    const otherThreadId = ThreadId.make("other-project-thread");
+    const writes: Array<unknown> = [];
+    return Effect.gen(function* () {`, 'replace'],
+    ['      const aboveCeiling = yield* call(\n        "t3_thread_organize",', `      for (const action of ["watch_later", "unwatch_later"]) {
+        const result = yield* call(
+          "t3_thread_organize", { action, threadId: otherThreadId }, clientScope("auto"),
+        );
+        expect(result.isError).toBe(false);
+        expect(writes.at(-1)).toMatchObject({
+          type: "thread.metadata.update", threadId: otherThreadId, watchLater: action === "watch_later",
+        });
+      }
 
 `],
-    ['            dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),', `            dispatch: (command) => {
-              writes.push(command);
-              return Effect.succeed({ sequence: 7, storedEvents: [] });
-            },`, 'replace'],
-    ['  ),\n);\n\nit.effect("a read-only client reads threads', '  );\n});\n\nit.effect("a read-only client reads threads', 'replace'],
+    ['              projectId: ProjectId.make("other-project"),\n            },\n          ],\n        }),', `              projectId: ProjectId.make("other-project"),
+            },
+          ],
+          wrapThreads: (real) => ({
+            dispatch: (command) =>
+              Effect.sync(() => {
+                writes.push(command);
+              }).pipe(Effect.andThen(real.dispatch(command))),
+          }),
+        }),`, 'replace'],
   ],
   'apps/server/src/cli/thread.test.ts': [
     ['list includes delegated threads across pages and still leaves out subagents',
       'list includes delegated threads, excludes subagents and preserves Watch Later across CLI commands', 'replace'],
     ['    const root = item("root");', `    const writes: Array<unknown> = [];
     const root = { ...item("root"), watchLater: true };`, 'replace'],
-    ['          if (tool === "t3_thread_list") {\n', `          if (tool === "t3_thread_organize") {
-            writes.push(args);
-            if (args.threadId === root.threadId) root.watchLater = args.action === "watch_later";
-            return Effect.succeed({ structuredContent: { sequence: writes.length } });
-          }
-          if (tool === "t3_thread_read") {
-            return Effect.succeed({
-              structuredContent: {
-                thread: {
-                  ...root, activeRunId: null, titleRegeneration: null, branch: null,
-                  worktreePath: null, runCount: 0, pendingRequestCount: 0, archived: false,
-                },
-                recentRuns: [], items: [], nextPosition: null, hasMore: false,
-              },
-            });
-          }
-`],
     ['      ["root", "delegated"],\n    );\n', `      ["root", "delegated"],
     );
+    const withWatchLaterSession = provideToolSession((tool, args) => {
+      if (tool === "t3_thread_organize") {
+        writes.push(args);
+        if (args.threadId === root.threadId) root.watchLater = args.action === "watch_later";
+        return Effect.succeed({ structuredContent: { sequence: writes.length } });
+      }
+      if (tool === "t3_thread_read") {
+        return Effect.succeed({
+          structuredContent: {
+            thread: {
+              ...root, activeRunId: null, titleRegeneration: null, branch: null,
+              worktreePath: null, runCount: 0, pendingRequestCount: 0, archived: false,
+            },
+            recentRuns: [], items: [], nextPosition: null, hasMore: false,
+          },
+        });
+      }
+      return Effect.die(\`unexpected \${tool} call\`);
+    });
     for (const action of ["watch-later", "unwatch-later"]) {
       yield* Command.runWith(threadCommand, { version: "0.0.0" })([
         action, "root", "delegated", "--base-dir", baseDir,
-      ]);
+      ]).pipe(withWatchLaterSession);
       yield* Command.runWith(threadCommand, { version: "0.0.0" })([
         "show", "root", "--messages", "0", "--json", "--base-dir", baseDir,
-      ]);
+      ]).pipe(withWatchLaterSession);
       const shown = JSON.parse(String((yield* TestConsole.logLines).at(-1)));
       assert.strictEqual(shown.thread.watchLater, action === "watch-later");
     }

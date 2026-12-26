@@ -181,8 +181,8 @@ export const stepRewindUiEdits = {
   ],
   // A rewind to a tool step borrows the revert command this hook holds.
   'apps/web/src/components/chat/useTimelineRewind.ts': [
-    ['  AuthOrchestrationOperateScope,\n  type EnvironmentId,\n',
-      '  AuthOrchestrationOperateScope,\n  CommandId,\n  type EnvironmentId,\n', 'replace'],
+    ['import type { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";\n',
+      'import { CommandId, type EnvironmentId, type MessageId, type ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";\n', 'replace'],
     ['import { newThreadId } from "~/lib/utils";\n',
       'import { newThreadId, randomUUID } from "~/lib/utils";\n', 'replace'],
     ['import { openRevertConfirm } from "./ChatOverlayHosts";\n',

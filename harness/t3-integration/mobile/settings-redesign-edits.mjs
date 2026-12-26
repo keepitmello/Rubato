@@ -99,6 +99,14 @@ export const mobileSettingsRedesignEdits = {
     ],
   ],
 
+  'apps/mobile/src/features/settings/ThreadSettingsSections.tsx': [
+    [
+      'function MachineBetaSection({\n',
+      'export function MachineBetaSection({\n',
+      'replace',
+    ],
+  ],
+
   'apps/mobile/src/components/ui/ScreenScrollView.tsx': [
     [
       'import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";\n',
@@ -129,7 +137,7 @@ export const mobileSettingsRedesignEdits = {
 
   'apps/mobile/src/features/settings/components/SettingsRow.tsx': [
     [
-      'import { openSettings } from "../settings-navigation";\n',
+      'import { openSettings, pushSettingsPage } from "../settings-navigation";\n',
       'import {\n  matchesRubatoMobileRowFilter,\n  useRubatoMobileSectionFilter,\n} from "../../rubato-settings-shell/rubatoMobileSectionFilter";\n',
     ],
     [

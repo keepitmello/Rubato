@@ -71,7 +71,6 @@ export const sidebarLookEdits = {
       '// Rubato: the narrow-window picker draws its own settings gear (sidebar-look-edits.mjs).\n', 'replace'],
     ['import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";\n',
       'import { isProjectPinShortcut } from "../ProjectPinButton"; // Rubato: no pin button in the picker\n', 'replace'],
-    ['  type ReactNode,\n', '  type ReactNode,\n  type RefObject,\n', 'replace'],
     ['  readonly onOpenAddProject: () => void;\n',
       '  readonly onOpenAddProject: () => void;\n  /** Rubato: anchor under the search field (sidebar-look-edits.mjs). */\n  readonly anchorRef?: RefObject<HTMLDivElement | null>;\n',
       'replace'],

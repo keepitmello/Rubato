@@ -101,6 +101,7 @@ const hash = (value) => createHash('sha256').update(value).digest('hex');
 const overlays = ['apps/server/src/provider/Drivers/RubatoPiDriver.ts', 'apps/server/src/provider/Drivers/RubatoPiDriver.test.ts', 'apps/server/src/provider/RubatoPiSessions.ts', 'apps/server/src/provider/RubatoPiInventory.ts', 'apps/web/src/components/RubatoIcon.tsx', 'apps/web/src/components/DeepSeekIcon.tsx', 'apps/web/src/components/OpenGatewayIcon.tsx', 'apps/web/src/components/ZhipuIcon.tsx', 'apps/web/src/components/GeminiIcon.tsx', 'apps/web/src/components/chat/rubatoModelIcons.tsx', 'apps/server/src/workspace/createWorkspaceFile.ts', 'apps/web/src/components/files/NewMarkdownNoteDialog.tsx', 'apps/desktop/src/updates/RubatoUpdates.ts', 'apps/web/src/components/desktop/RubatoUpdateDialog.tsx', 'apps/web/src/components/desktop/RubatoAllocationDefaultsNotice.tsx', 'apps/web/src/components/desktop/RubatoAllocationDefaultsNotice.test.tsx', 'apps/web/src/components/settings/RubatoAgentAllocation.test.tsx'];
 overlays.push('apps/web/src/environments/primary/auth.recovery.test.ts');
 overlays.push('apps/web/src/components/chat/rubatoModelIcons.test.ts');
+overlays.push('packages/contracts/src/rubatoIndex.ts');
 // 값이 [anchor, addition] 이면 anchor 앞에 붙이고, [from, to, 'replace'] 면 갈아끼운다.
 // 앱 이름·번들 id·상태 경로는 T3 가 const 로 박아둬서 앞에 덧붙이는 것으로는 못 바꾼다.
 //
@@ -271,6 +272,11 @@ const edits = {
   'packages/contracts/src/project.ts': [
     ['  readonly operationPath?: string;\n  readonly cause?: unknown;\n};', '  readonly operationPath?: string;\n  readonly cause?: unknown;\n  readonly message?: string;\n};', 'replace'],
   ],
+  // Rubato: keep a thin root barrel export so existing Rubato overlays importing from
+  // "@t3tools/contracts" stay intact after upstream moved to subpath-only exports.
+  'packages/contracts/package.json': [
+    ['  "exports": {\n', '  "exports": {\n    ".": "./src/rubatoIndex.ts",\n', 'replace'],
+  ],
   'packages/client-runtime/src/state/projectCommands.ts': [
     ['    writeFile: createEnvironmentRpcCommand(runtime, {',
       '    createFile: createEnvironmentRpcCommand(runtime, {\n      label: "environment-data:projects:create-file",\n      tag: WS_METHODS.projectsCreateFile,\n      scheduler: fileScheduler,\n      concurrency: {\n        mode: "serial",\n        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.cwd, input.relativePath]),\n      },\n    }),\n'],
@@ -285,6 +291,7 @@ const edits = {
   'apps/server/src/workspace/WorkspaceFileSystem.ts': [
     ['import * as WorkspaceEntries from "./WorkspaceEntries.ts";', 'import { createWorkspaceFile } from "./createWorkspaceFile.ts";\n'],
     ['    readonly writeFile: (\n      input: ProjectWriteFileInput,', '    readonly writeFile: (\n      input: ProjectWriteFileInput & { readonly createOnly?: boolean },', 'replace'],
+    ['  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (\n    input: ProjectWriteFileInput,', '  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (\n    input: ProjectWriteFileInput & { readonly createOnly?: boolean },', 'replace'],
     ['    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(',
       [
         '    if (input.createOnly) {',
@@ -319,9 +326,9 @@ const edits = {
       ].join('\n')],
   ],
   'apps/web/src/components/files/FilePreviewPanel.tsx': [
-    ['const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";\n', '// Markdown reading mode is local to the opened file.\n', 'replace'],
+    ['  RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,\n  RENDER_MARKDOWN_STORAGE_KEY,\n', '  // Rubato: markdown reading mode is local to the opened file.\n', 'replace'],
     [
-      '  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(\n    RENDER_MARKDOWN_STORAGE_KEY,\n    false,\n    Schema.Boolean,\n  );',
+      '  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(\n    dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,\n    dialog,\n    Schema.Boolean,\n  );',
       '  // Files open for reading; an explicit line reveal still opens source.\n  const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useState(true);\n  useEffect(() => setRenderMarkdownPreferred(true), [relativePath, revealRequestId]);',
       'replace',
     ],
@@ -339,12 +346,8 @@ const edits = {
     ['\nfunction shouldPublishAgentAwarenessEvent(\n', '\nexport function shouldPublishAgentAwarenessEvent(\n', 'replace'],
     ['    readonly drain: Effect.Effect<void>;\n',
       '    /** Rubato: whether the thread\'s last publish failed and waits on a retry. */\n    readonly publishPending: (threadId: ThreadId) => Effect.Effect<boolean>;\n'],
-    ['    drain: worker.drain,\n',
+    ['    drain: catchUpIdle.await.pipe(Effect.andThen(worker.drain)),\n',
       '    publishPending: Effect.fn("AgentAwarenessRelay.publishPending")((threadId) =>\n      Effect.sync(() => publishRetries.get(threadId)?.timer !== undefined)),\n'],
-  ],
-  // Upstream's idle relay stand-in has to carry the method the relay gains above.
-  'apps/server/src/cloud/CloudLink.lifecycle.test.ts': [
-    ['  drain: Effect.void,\n', '  publishPending: () => Effect.succeed(false),\n'],
   ],
   'apps/server/src/serverRuntimeStartup.ts': [
     ['import { forkParked, forkParkedFiber } from "./serverActivation.ts";\n', 'import { bindRubatoSessionLookup } from "./provider/RubatoPiSessions.ts";\nimport { makeRubatoPiInventory } from "./provider/RubatoPiInventory.ts";\nimport * as Schedule from "effect/Schedule";\n'],
@@ -397,8 +400,8 @@ const edits = {
   // 있으면 Rubato 는 그걸 정본으로 쓴다.
   'apps/server/src/provider/providerStatusCache.ts': [
     [
-      '    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),',
-      '    models:\n      String(input.fallbackProvider.driver) === "rubato-pi" && input.fallbackProvider.models.length > 0\n        ? input.fallbackProvider.models\n        : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),',
+      '  const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);',
+      '  const models =\n    String(input.fallbackProvider.driver) === "rubato-pi" && input.fallbackProvider.models.length > 0\n      ? input.fallbackProvider.models\n      : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);',
       'replace',
     ],
   ],
@@ -420,6 +423,15 @@ const edits = {
     [
       'it.effect(\n  "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",\n',
       '// Rubato leaves this import off unless asked (the AgentSessionImporter edit above); this test asks.\nprocess.env.RUBATO_IMPORT_AGENT_HISTORY = "1";\n\n',
+    ],
+  ],
+  // Register mdast-util-math's `inlineMath` PhrasingContent augmentation directly in markdownLinks.ts
+  // so isolated package typechecks (e.g. @t3tools/desktop) don't fail TS2367 when markdownMath.ts isn't loaded.
+  'packages/shared/src/markdownLinks.ts': [
+    [
+      'import type { PhrasingContent } from "mdast";\n',
+      'import type { PhrasingContent } from "mdast";\nimport type {} from "remark-math";\n',
+      'replace',
     ],
   ],
   // Rubato's engine runs outside T3 with no harness version a policy could pin, like the ACP
@@ -594,8 +606,8 @@ const edits = {
     ['import { ProviderInstanceIcon } from "./ProviderInstanceIcon";', 'import { iconForProviderModel, subProviderLabel } from "./rubatoModelIcons";\n'],
     // The route a Rubato model came in on reads as its company ("OpenAI", not "openai-codex").
     [
-      '            {props.subProvider}\n          </span>',
-      '            {subProviderLabel(props.subProvider, model)}\n          </span>',
+      '              {props.subProvider}\n            </span>',
+      '              {subProviderLabel(props.subProvider, model)}\n            </span>',
       'replace',
     ],
     [
@@ -604,8 +616,12 @@ const edits = {
       'replace',
     ],
     [
-      '      <ProviderInstanceIcon\n        driverKind={props.driverKind}\n        displayName={props.providerDisplayName}\n        accentColor={props.providerAccentColor}\n        acpRegistryAgentId={props.acpRegistryAgentId}\n        acpRegistryIconUrl={props.acpRegistryIconUrl}\n        showBadge={props.showInstanceBadge}\n        className="size-4"\n        iconClassName="size-4"\n        indicatorBackground="var(--popover)"\n        badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"\n      />',
-      '      {ModelVendorIcon ? (\n        <ModelVendorIcon className="size-4 shrink-0" aria-hidden />\n      ) : (\n      <ProviderInstanceIcon\n        driverKind={props.driverKind}\n        displayName={props.providerDisplayName}\n        accentColor={props.providerAccentColor}\n        acpRegistryAgentId={props.acpRegistryAgentId}\n        acpRegistryIconUrl={props.acpRegistryIconUrl}\n        showBadge={props.showInstanceBadge}\n        className="size-4"\n        iconClassName="size-4"\n        indicatorBackground="var(--popover)"\n        badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"\n      />\n      )}',
+      '      <ProviderInstanceIcon\n        driverKind={props.driverKind}',
+      '      {ModelVendorIcon ? (\n        <ModelVendorIcon className="size-4 shrink-0" aria-hidden />\n      ) : (\n',
+    ],
+    [
+      '      />\n      <div className="min-w-0 flex-1 text-left">',
+      '      />\n      )}\n      <div className="min-w-0 flex-1 text-left">',
       'replace',
     ],
   ],
@@ -692,11 +708,6 @@ const edits = {
   // 행의 ↑ 는 queued-message.promote-to-steer 로 스티어가 된다. 그래서 웹 쪽 패치가 없다.
   // 슬래시 메뉴는 줄 중간의 `/` 에서도 열린다(upstream 이 이제 그렇게 한다). Rubato 는
   // `/usr/bin` 같은 경로와 `//` 를 명령으로 보지 않는다 — 두 번째 `/` 가 있으면 건너뛴다.
-  'apps/web/src/composer-logic.ts': [
-    ['  const token = text.slice(tokenStart, cursor);\n  if (token.startsWith("/")) {\n',
-      '  const token = text.slice(tokenStart, cursor);\n  if (token.startsWith("/") && !token.includes("/", 1)) {\n',
-      'replace'],
-  ],
   'packages/shared/src/composerTrigger.ts': [
     ['  const token = text.slice(tokenStart, cursor);\n  if (token.startsWith("/")) {\n',
       '  const token = text.slice(tokenStart, cursor);\n  if (token.startsWith("/") && !token.includes("/", 1)) {\n',
@@ -779,14 +790,15 @@ const edits = {
         '    // invested draft that mint-fresh leaves behind would be unreachable and',
         '    // the half-written prompt would look lost. A plain new-thread request',
         '    // goes back to the project\'s invested draft exactly as the user left',
-        '    // it. Explicit workspace options still mint a fresh draft below.',
+        '    // it. Explicit workspace or prompt options still mint a fresh draft below.',
         '    if (',
         '      reusableStoredDraftThread &&',
         '      !emptyStoredDraftThread &&',
         '      !hasBranchOption &&',
         '      !hasWorktreePathOption &&',
         '      !hasEnvModeOption &&',
-        '      !hasStartFromOriginOption',
+        '      !hasStartFromOriginOption &&',
+        '      options?.prompt === undefined',
         '    ) {',
         '      const opened = {',
         '        draftId: reusableStoredDraftThread.draftId,',
@@ -846,6 +858,16 @@ const edits = {
         '    const opened = await useNewThreadHandler()(projectRef, { envMode: "worktree" });',
         '',
         '    expect(opened).toEqual({ draftId: "draft-delayed", threadId: "thread-delayed" });',
+        '  });',
+        '',
+        '  it("still opens a fresh draft when the caller passes an explicit prompt", async () => {',
+        '    testState.reset(investedDraft);',
+        '    testState.draftStore.getComposerDraft.mockImplementationOnce(() => ({ draftId: "draft-existing", prompt: "half-written" }) as never);',
+        '',
+        '    const opened = await useNewThreadHandler()(projectRef, { prompt: "explicit prompt" });',
+        '',
+        '    expect(opened).toEqual({ draftId: "draft-delayed", threadId: "thread-delayed" });',
+        '    expect(testState.draftStore.setPrompt).toHaveBeenCalledWith("draft-delayed", "explicit prompt");',
         '  });',
         '});',
         '',

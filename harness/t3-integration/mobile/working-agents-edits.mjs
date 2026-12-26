@@ -53,12 +53,12 @@ export const mobileWorkingAgentsEdits = {
       providerIconUrl: provider?.iconUrl,
     };
 `, '    return provider?.iconUrl;\n', 'replace'],
-    ['          nameLabel: providerNameLabel,\n          earlier: props.outline ? [] : providerStack.slice(0, -1),\n',
+    ['          nameLabel: providerNameLabel,\n          earlier: providerStack.slice(0, -1),\n',
       '          nameLabel: null,\n          earlier: [],\n', 'replace'],
-    ['  readonly snoozePresetMinute: string | undefined;\n  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;\n  readonly project: EnvironmentProject | null;\n',
+    ['  readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;\n  readonly project: EnvironmentProject | null;\n',
       '  /** Rubato: the agents this thread runs, folded to one line (rubato-shell/workingAgents.tsx). */\n'
         + '  readonly rubatoAgentsSummary?: ReactNode;\n'],
-    ['    <ThreadRowLines\n      content={rowItemContent}\n      layout={props.outline?.differences.layout ?? rowLayout}\n',
+    ['    <ThreadRowLines\n      content={rowItemContent}\n      layout={\n        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout\n      }\n',
       '    <ThreadRowLines\n      content={rowItemContent}\n      layout={grouped ? PHONE_GROUP_ROW : rowLayout}\n      rubatoAgentsSummary={props.rubatoAgentsSummary}\n', 'replace'],
     ['  readonly belowTitle?: ReactNode;\n}) {\n',
       '  readonly belowTitle?: ReactNode;\n  readonly rubatoAgentsSummary?: ReactNode;\n}) {\n', 'replace'],
@@ -104,8 +104,8 @@ export const mobileWorkingAgentsEdits = {
     ].join('\n')],
     ['  const homeListItems = insertThreadListShelfSpacer(threadListItems);\n',
       '  const homeListItems = insertThreadListShelfSpacer(rubatoListItems);\n', 'replace'],
-    ['  const renderItem = ({ item }: { readonly item: HomeListItem }) => {\n', [
-      '  const renderItem = ({ item }: { readonly item: HomeListItem }) => {',
+    ['  const renderRow = (item: HomeListItem) => {\n', [
+      '  const renderRow = (item: HomeListItem) => {',
       '    if (item.type === "rubato-companion-work") {',
       '      return (',
       '        <PhoneCompanionWork',

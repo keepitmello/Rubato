@@ -48,7 +48,7 @@ const svgFigureBranch = `    if (language === "svg") {
         );
       }
     }
-    if (isRubatoHtmlPreviewFence(language, extractPreCodeMeta(node))) {
+    if (isRubatoHtmlPreviewFence(language, extractPreCodeMeta(node, text))) {
       // Rubato: an interactive inline HTML preview in a sandboxed iframe (reply-visuals-edits.mjs).
       const htmlStreaming = isStreaming && !isClosedCodeFence(node, text, codeBlock.code);
       return (
@@ -74,7 +74,7 @@ export const replyVisualsEdits = {
       'replace'],
   ],
   'apps/mobile/src/lib/markdownDocument.ts': [
-    ['import { isWindowsAbsolutePath } from "@t3tools/shared/path";\n',
+    ['import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";\n',
       'import { RUBATO_TONE_DOTS } from "./rubatoSvgFigure";\n'],
     ['  if (/^<\\/?(?:p|div|details)\\b/i.test(tag)) return blockBreak;\n  return "";\n',
       '  // Rubato: a toned cell shows its dot; the phone cannot colour words (reply-visuals-edits.mjs).\n  if (/^<span\\b/i.test(tag)) return RUBATO_TONE_DOTS[attribute(tag, "data-tone") ?? ""] ?? "";\n'],

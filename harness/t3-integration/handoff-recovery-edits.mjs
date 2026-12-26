@@ -134,7 +134,7 @@ describe("PiRpc framing", () => {
 const KEEPS_NATIVE_SESSION_TEST = `  // Rubato: handoff-recovery-edits.mjs keeps a Rubato thread on its engine session.
   describe("a provider that keeps its native session", () => {
     const openKeeping = Effect.fnUntraced(function* (fake: FakePi, keepsNativeSession: boolean) {
-      const adapter = yield* makePiAdapterV2({
+      const adapter = yield* makePiAdapter({
         instanceId: PI_INSTANCE_ID,
         settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
         environment: {},

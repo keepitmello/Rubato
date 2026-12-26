@@ -43,8 +43,8 @@ const HIDDEN_GATE = "  // Rubato: rows and sections for what Rubato does not run
 
 export const settingsLayoutEdits = {
   'apps/web/src/components/settings/settingsLayout.tsx': [
-    ['import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";\n',
-      'import { createContext, type ComponentPropsWithoutRef, type ReactNode, useCallback, useContext, useMemo } from "react";\n',
+    ['import {\n  createContext,\n  type ComponentPropsWithoutRef,\n  type ReactNode,\n  useContext,\n  useId,\n} from "react";\n',
+      'import {\n  createContext,\n  type ComponentPropsWithoutRef,\n  type ReactNode,\n  useCallback,\n  useContext,\n  useId,\n  useMemo,\n} from "react";\n',
       'replace'],
     ['import { SettingsGroup } from "./SettingsGroup";\n',
       'import { RUBATO_HIDDEN_SETTINGS } from "./rubatoSettingsSurface";\n'
@@ -75,14 +75,14 @@ export const settingsLayoutEdits = {
         + '\n'
         + 'function SettingsRowBody({\n  title,\n  description,\n',
       'replace'],
-    ['export function SettingsPageContainer({\n  children,\n  className,\n',
+    ['export function SettingsPageContainer({\n  banner,\n  children,\n  className,\n',
       'export function SettingsPageContainer(props: Parameters<typeof SettingsPageContainerBody>[0]) {\n'
         + '  // Rubato: composite pages wrap multiple upstream panels inside one container (settings-layout-edits.mjs).\n'
         + '  if (useRubatoNestedSettingsPage()) return <>{props.children}</>;\n'
         + '  return <SettingsPageContainerBody {...props} />;\n'
         + '}\n'
         + '\n'
-        + 'function SettingsPageContainerBody({\n  children,\n  className,\n',
+        + 'function SettingsPageContainerBody({\n  banner,\n  children,\n  className,\n',
       'replace'],
     ['  const clearTargetHash = () => {\n    void navigate({\n      hash: "",\n      replace: true,\n      resetScroll: false,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n  };\n',
       '  const clearTargetHash = useCallback(() => {\n    void navigate({\n      hash: "",\n      replace: true,\n      resetScroll: false,\n      hashScrollIntoView: false,\n      state: { settingsTargetHighlight: true },\n    });\n  }, [navigate]);\n',
@@ -102,8 +102,8 @@ export const settingsLayoutEdits = {
       '  // Rubato: without the rows Rubato hides, and sent to where Rubato keeps a setting (settings-layout-edits.mjs).\n'
         + '  return rubatoSettingsSearchItems(filterAvailableSettingsSearchItems({\n',
       'replace'],
-    ['    hasMcpGatewayEnvironment,\n  });\n}\n',
-      '    hasMcpGatewayEnvironment,\n  }));\n}\n',
+    ['    hasSecretProvidersEnvironment,\n  });\n}\n',
+      '    hasSecretProvidersEnvironment,\n  }));\n}\n',
       'replace'],
   ],
   // Rubato's settings registry (rubatoSettingsRegistry.ts) owns the routes,
@@ -124,9 +124,9 @@ export const settingsLayoutEdits = {
     ['  | "/settings/archived";\n',
       '  | "/settings/archived"\n  | RubatoSettingsPath;\n',
       'replace'],
-    ['export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {\n',
+    ['export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n',
       '// Rubato: Rubato\'s routes and labels join here (rubatoSettingsRegistry.ts).\n'
-        + 'export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {\n'
+        + 'export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {\n'
         + '  ...RUBATO_SETTINGS_SECTION_LABELS,\n', 'replace'],
     ['  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n};\n',
       '  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,\n'
@@ -138,11 +138,11 @@ export const settingsLayoutEdits = {
       '// Rubato: T3\'s own menu, regrouped below (rubatoSettingsRegistry.ts).\n'
         + 'const UPSTREAM_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [\n',
       'replace'],
-    ['const navGroupsWithout = (hidden: ReadonlySet<string>) =>\n',
+    ['/** Built once, so the sidebar gets a stable list. */\nconst NAV_GROUPS_WITHOUT_SECRETS =',
       '// Rubato: the sidebar menu in Rubato\'s 4-group layout (rubatoSettingsRegistry.ts).\n'
         + 'export const SETTINGS_NAV_GROUPS = rubatoSettingsNavGroups(UPSTREAM_SETTINGS_NAV_GROUPS);\n'
         + 'const ALL_SETTINGS_NAV_GROUPS = SETTINGS_NAV_GROUPS;\n\n'
-        + 'const navGroupsWithout = (hidden: ReadonlySet<string>) =>\n', 'replace'],
+        + '/** Built once, so the sidebar gets a stable list. */\nconst NAV_GROUPS_WITHOUT_SECRETS =', 'replace'],
     ['const SETTINGS_SEARCH_ITEMS = [\n',
       'const UPSTREAM_SETTINGS_SEARCH_ITEMS = [\n',
       'replace'],
@@ -171,8 +171,8 @@ export const settingsLayoutEdits = {
       [
         '        normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),',
         "        // Rubato's titles are English literals; in Korean they read from Rubato's dictionary.",
-        '        normalizeSearchText(uiText(mFallback(item.title))),',
-        '        normalizeSearchText(uiText(mFallback(SETTINGS_SECTION_LABELS[item.to]))),',
+        '        normalizeSearchText(uiText(mSource(item.title))),',
+        '        normalizeSearchText(uiText(mSource(SETTINGS_SECTION_LABELS[item.to]))),',
         '',
       ].join('\n'),
       'replace'],
@@ -191,8 +191,8 @@ export const settingsLayoutEdits = {
         + '  ...RUBATO_SETTINGS_NAV_ICONS,\n'
         + '  "/settings/general": Settings2Icon,\n',
       'replace'],
-    ['  const navGroups = settingsNavGroups(\n    useHasSecretProvidersEnvironment(),\n    useHasMcpGatewayEnvironment(),\n  );\n',
-      '  const navGroups = settingsNavGroups(\n    useHasSecretProvidersEnvironment(),\n    useHasMcpGatewayEnvironment(),\n  );\n'
+    ['  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());\n',
+      '  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());\n'
         + '  // Rubato: Getting started leaves the sidebar once dismissed (settings-layout-edits.mjs).\n'
         + '  const onboardingDismissed = useRubatoOnboardingDismissed();\n'
         + '  const visibleNavGroups = onboardingDismissed\n'
@@ -282,9 +282,9 @@ export const settingsLayoutEdits = {
   'apps/web/src/components/settings/settingsScopeNavigation.ts': [
     ['import { movedSettingsPath } from "./settingsSearch";\n',
       'import { isRubatoOnboardingIncomplete } from "../../state/rubatoOnboarding";\n'],
-    ['  if (pathname === "/settings") {\n    throw redirect({ to: "/settings/general", replace: true });\n  }\n',
+    ['  if (pathname === "/settings") {\n    throw redirect({ to: "/settings/general", hash: true, replace: true });\n  }\n',
       '  if (pathname === "/settings") {\n'
-        + '    throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/providers", replace: true });\n'
+        + '    throw redirect({ to: isRubatoOnboardingIncomplete() ? "/settings/onboarding" : "/settings/providers", hash: true, replace: true });\n'
         + '  }\n',
       'replace'],
   ],

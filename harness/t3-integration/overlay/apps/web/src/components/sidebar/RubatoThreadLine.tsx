@@ -10,7 +10,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { cn } from "../../lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { mSource } from "gt-react";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { RUBATO_SIGNAL_LABEL, urgentSignal, type RubatoSignal } from "./rubatoProjectRail.logic";
 
@@ -24,7 +25,7 @@ const SIGNAL_TEXT: Record<RubatoSignal, string> = {
 export function rubatoThreadTimeLabel(
   thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "updatedAt">,
 ): string {
-  const label = formatRelativeTimeLabel(thread.latestUserMessageAt ?? thread.updatedAt);
+  const label = formatRelativeTimeLabel(thread.latestUserMessageAt ?? thread.updatedAt, mSource);
   if (label === "just now") return "now";
   return label.endsWith(" ago") ? label.slice(0, -4) : label;
 }

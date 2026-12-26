@@ -110,7 +110,7 @@ export default function HwpViewer(props: {
   const [pageCount, setPageCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const fail = useStableCallback((cause: unknown) =>
-    setError(previewErrorText(cause, m(msg("Could not read this file.")))),
+    setError(previewErrorText(cause, m(msg("Could not read this file.")), m)),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document fetch for this source and abort it on cleanup.

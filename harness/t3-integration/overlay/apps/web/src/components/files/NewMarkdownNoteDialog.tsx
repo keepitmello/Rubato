@@ -114,7 +114,7 @@ export function NewMarkdownNoteDialog({ target, onClose }: {
         const result = await createFile({ environmentId, input: { cwd: target.cwd, relativePath, contents } });
         if (result._tag !== "Success") throw squashAtomCommandFailure(result);
         const savedPath = result.value.relativePath;
-        setProjectFileQueryData(environmentId, target.cwd, savedPath, contents);
+        setProjectFileQueryData(environmentId, target.cwd, savedPath, contents, "");
         confirmProjectFileQueryData(environmentId, target.cwd, savedPath, contents);
         // A line reveal explicitly opens source, without changing reading defaults.
         useRightPanelStore.getState().openFile(target.threadRef, savedPath, 1);

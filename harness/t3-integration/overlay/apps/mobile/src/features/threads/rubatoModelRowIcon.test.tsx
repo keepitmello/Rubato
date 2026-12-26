@@ -74,7 +74,7 @@ function renderRow(option: ModelOption, showProvider = true) {
       favoritesLoaded
       onToggleFavorite={() => {}}
       showProvider={showProvider}
-      labelNumberOfLines={1}
+      subtitleNumberOfLines={1}
     />,
   );
 }
@@ -115,7 +115,7 @@ describe("ModelRowContent favorite model icons", () => {
       makeOption({
         driver: "antigravity",
         model: "gemini-4-neon",
-        providerBadge: { displayName: "main", showBadge: true },
+        providerBadge: { displayName: "main", initials: "M", showBadge: true },
       }),
     );
 

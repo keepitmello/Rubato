@@ -18,12 +18,12 @@ async function orchestratorRuntime() {
     'orchestration-v2/Orchestrator.ts', 'orchestration-v2/ThreadManagementService.ts', 'orchestration-v2/ProjectionStore.ts',
     'orchestration-v2/EventStore.ts', 'orchestration-v2/EffectOutbox.ts', 'orchestration-v2/ProviderAdapterRegistry.ts',
     '../testkit/ProviderReplayHarness.ts', 'orchestration-v2/CommandReceiptStore.ts', 'persistence/Sqlite.ts',
-    'serverSettings.ts', 'orchestration-v2/Adapters/CodexAdapterV2.ts', 'RubatoVoice.ts',
+    'serverSettings.ts', 'orchestration-v2/Adapters/CodexAdapterSupport.ts', 'RubatoVoice.ts',
   ].map(src));
   const modelSelection = { instanceId: 'codex', model: 'gpt-5.1-codex' };
   const adapter = {
     instanceId: 'codex', driver: 'codex',
-    getCapabilities: () => Effect.succeed(Codex.CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(Codex.CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: 'apply_on_next_turn' }),
     openSession: () => Effect.die('Runs here never reach a provider'),
   };

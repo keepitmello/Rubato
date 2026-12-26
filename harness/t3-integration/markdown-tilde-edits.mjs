@@ -28,8 +28,8 @@ export const markdownTildeEdits = {
       '    ["~https://example.com/name~", `~${link("https://example.com/name~")}`],', 'replace'],
   ],
   'apps/mobile/src/lib/markdownDocument.ts': [
-    ['import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";\n',
-      'import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";\nimport { markdownWithLiteralSingleTildes } from "./rubatoSingleTilde";\n', 'replace'],
+    ['import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";\n',
+      'import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";\nimport { markdownWithLiteralSingleTildes } from "./rubatoSingleTilde";\n', 'replace'],
     ['  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));',
       '  return markdownWithLiteralSingleTildes(markdownWithWindowsPathDestinations(markdownWithHtml(markdown)));', 'replace'],
   ],

@@ -8,7 +8,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { getI18nSnapshot, subscribeI18n } from "../../i18n/runtime";
+import { subscribeUiLanguage, uiLanguage } from "../../rubatoI18n";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import {
   providerInstanceEntriesFor,
@@ -48,7 +48,7 @@ import {
 export function RubatoModelsPage() {
   const navigate = useNavigate();
   const environmentId = useReadyEnvironmentId();
-  const locale = useSyncExternalStore(subscribeI18n, getI18nSnapshot, getI18nSnapshot).locale;
+  const locale = useSyncExternalStore(subscribeUiLanguage, uiLanguage, uiLanguage);
   const tierTitle = (tier: { readonly id: string; readonly label: string }) =>
     tier.id === "fast" && locale === "ko" ? "빠름" : tier.label;
   const noopSaved = useCallback(() => {}, []);
@@ -97,7 +97,7 @@ export function RubatoModelsPage() {
   );
 
   const [showCompare, setShowCompare] = useState(false);
-  const modelDisabledReason = useScopedModelDisabledReason(scopedSettings, providerEntries, false);
+  const modelDisabledReason = useScopedModelDisabledReason("defaultModelSelection", scopedSettings, providerEntries);
 
   const setDefaultModel = (value: ModelSelection | null) => {
     const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;

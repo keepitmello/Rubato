@@ -79,12 +79,8 @@ export const goatPerfEdits = {
   ],
   'apps/web/src/state/threads.ts': [
     [
-      `import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
-import * as Option from "effect/Option";`,
-      `import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";`,
-      'replace',
+      'import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";\n',
+      'import * as DateTime from "effect/DateTime";\n',
     ],
     [
       `const isRunning = (status: string) =>

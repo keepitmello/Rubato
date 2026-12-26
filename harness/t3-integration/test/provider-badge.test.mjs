@@ -19,12 +19,18 @@ function applyFile(relative) {
   return text;
 }
 
-test('web ProviderInstanceIcon shows plain displayName text outside the glyph and hides sidebar badges', { skip: !source }, () => {
+test('web ProviderInstanceIcon shows plain displayName text outside the glyph and hides sidebar badges', { skip: !source }, async () => {
   const webIcon = applyFile('apps/web/src/components/chat/ProviderInstanceIcon.tsx');
-  assert.match(webIcon, /badgePlacement\?: "right" \| "bottom";/);
+  const webBadge = await readFile(
+    new URL('../overlay/apps/web/src/components/chat/RubatoProviderBadge.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(webIcon, /badgePlacement\?: (?:"overlap" \| "corner" \| "inline" \| )?"right" \| "bottom";/);
   assert.match(webIcon, /badgePlacement === "bottom" \? "h-auto max-w-full flex-col gap-0\.5" : "h-auto w-auto gap-1"/);
-  assert.ok(!webIcon.includes('absolute right-0 bottom-0 z-10'), 'external badge must not overlay the glyph');
-  assert.ok(webIcon.includes('{props.displayName}'), 'shows full displayName instead of 2-letter initials');
+  assert.match(webIcon, /<RubatoProviderBadge/);
+  assert.match(webIcon, /\(false as boolean\) && !isCustomEndpoint && props\.showBadge && badgeContent === "none" \?/);
+  assert.ok(!webBadge.includes('absolute right-0 bottom-0 z-10'), 'external badge must not overlay the glyph');
+  assert.ok(webBadge.includes('{props.displayName}'), 'shows full displayName instead of 2-letter initials');
 
   const sidebar = applyFile('apps/web/src/components/chat/ModelPickerSidebar.tsx');
   assert.ok(sidebar.includes('badgePlacement="bottom"'), 'vertical rail puts badge below logo');
@@ -41,9 +47,13 @@ test('web ProviderInstanceIcon shows plain displayName text outside the glyph an
   assert.ok(lifecycleRow.includes('showBadge ? "h-6 w-auto px-1.5" : "size-6"'));
 });
 
-test('mobile ProviderInstanceIcon shows plain displayName text and hides thread-list badges', { skip: !source }, () => {
+test('mobile ProviderInstanceIcon shows plain displayName text and hides thread-list badges', { skip: !source }, async () => {
   const mobileIcon = applyFile('apps/mobile/src/components/ProviderIcon.tsx');
-  const instanceSection = mobileIcon.slice(mobileIcon.indexOf('export function ProviderInstanceIcon'));
+  assert.match(mobileIcon, /export \{ RubatoProviderInstanceIcon as ProviderInstanceIcon \} from "\.\/RubatoProviderInstanceIcon";/);
+  const instanceSection = await readFile(
+    new URL('../overlay/apps/mobile/src/components/RubatoProviderInstanceIcon.tsx', import.meta.url),
+    'utf8',
+  );
   assert.match(instanceSection, /readonly badgePlacement\?: "right" \| "bottom";/);
   assert.match(instanceSection, /flexDirection: badgePlacement === "bottom" \? "column" : "row"/);
   assert.ok(!instanceSection.includes('position: "absolute"'), 'mobile badge must not overlay the glyph');

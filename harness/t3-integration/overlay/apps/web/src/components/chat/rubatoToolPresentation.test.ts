@@ -9,11 +9,12 @@ import {
   formatToolDuration,
   resolveRubatoToolName,
   rubatoToolIconName,
+  rubatoWorkEntryIconName,
   rubatoWorkGroupIconName,
   splitToolLabelHierarchy,
   workEntryDurationLabel,
 } from "./rubatoToolPresentation";
-import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
+import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 
 function makeDynamicTool(
   overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
@@ -171,7 +172,7 @@ describe("rubatoToolPresentation", () => {
         input: { code: "const x = 1 + 2; return x;", summary: "순수 계산 실행" },
       }),
     };
-    expect(workEntryIconName(evalEntry as never)).toBe("code");
+    expect(rubatoWorkEntryIconName(evalEntry as never) ?? workEntryIconName(evalEntry as never)).toBe("code");
     expect(rubatoWorkGroupIconName([evalEntry as never])).toBe("code");
 
     expect(
@@ -197,7 +198,7 @@ describe("rubatoToolPresentation", () => {
       ...evalEntry,
       structuredPayload: makeDynamicTool({ toolName: "memory_search", title: "Search memory" }),
     };
-    expect(workEntryIconName(memEntry as never)).toBe("brain");
+    expect(rubatoWorkEntryIconName(memEntry as never) ?? workEntryIconName(memEntry as never)).toBe("brain");
     expect(
       rubatoWorkGroupIconName([evalEntry as never, memEntry as never, memEntry as never]),
     ).toBe("brain");
@@ -217,7 +218,7 @@ describe("rubatoToolPresentation", () => {
         },
       }),
     };
-    expect(workEntryIconName(mcpProxyEntry as never)).toBe("search");
+    expect(rubatoWorkEntryIconName(mcpProxyEntry as never) ?? workEntryIconName(mcpProxyEntry as never)).toBe("search");
     expect(formatRubatoDynamicToolLabel(mcpProxyEntry.structuredPayload)).toMatch(/^.+ · release notes$/);
 
     expect(classifyBashIcon("rg -n 'foo' src/", "코드 검색")).toBe("search");

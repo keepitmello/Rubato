@@ -41,10 +41,15 @@ export const rubatoCompanionRouteLayer = Layer.unwrap(
     const orchestrator = yield* OrchestratorV2;
     const crypto = yield* SecureRandom.SecureRandom;
     const services = yield* Effect.context<SqlClient.SqlClient | ProviderInstanceRegistry>();
-    const timelineReady = yield* installTimeline(sql).pipe(
-      Effect.as(true),
-      Effect.catch((cause) => Effect.logWarning("Companion timeline unavailable", { cause }).pipe(Effect.as(false))),
-    );
+    const timelineReady =
+      typeof sql.withTransaction === "function"
+        ? yield* installTimeline(sql).pipe(
+            Effect.as(true),
+            Effect.catch((cause) =>
+              Effect.logWarning("Companion timeline unavailable", { cause }).pipe(Effect.as(false)),
+            ),
+          )
+        : false;
     if (timelineReady) {
       const work = Effect.gen(function* () {
         const bridge = yield* rubatoBridge();

@@ -46,8 +46,8 @@ export const watchLaterEdits = {
         `    ...(${thread}.watchLater === undefined ? {} : { watchLater: ${thread}.watchLater }),`)),
   ],
   'apps/server/src/orchestration-v2/Orchestrator.ts': [
-    before('import { sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";',
-      'import { matchesLegacyGroup, watchLaterChange } from "@t3tools/contracts";'),
+    before('  sameThreadGroup,',
+      '  matchesLegacyGroup,\n  watchLaterChange,'),
     // The idle scan and startup migration read candidates outside the thread lock.
     // Never let an intervening save or move be undone by a stale candidate.
     before('    if (command.type === "thread.archive" && thread.archivedAt !== null) {',
@@ -81,11 +81,14 @@ export const watchLaterEdits = {
     // A background task can write to a saved thread. Keep its active override
     // (and hence its exemption from automatic settlement) until the user sends.
     [automaticWake + '\n', '', 'replace'],
-    ['    if (projection.thread.settledOverride !== null) {\n',
+    ['    if (\n      projection.thread.settledOverride !== null &&\n      command.idleCompaction !== "beforeCacheExpires"\n    ) {\n',
       `${automaticWake}
     const sentByUser = command.createdBy === "user" && !automaticWake &&
       command.restartContinuationOfRunId === undefined && command.usageLimitContinuationOfRunId === undefined;
-    if (projection.thread.watchLater ? sentByUser : projection.thread.settledOverride !== null) {
+    if (
+      (projection.thread.watchLater ? sentByUser : projection.thread.settledOverride !== null) &&
+      command.idleCompaction !== "beforeCacheExpires"
+    ) {
 `, 'replace'],
     before('        settledOverride: null,\n        settledAt: null,\n        unsettledAt:',
       '        ...(projection.thread.watchLater ? { watchLater: false } : {}),'),
@@ -102,31 +105,31 @@ export const watchLaterEdits = {
       '        ...(input.watchLater === undefined ? {} : { watchLater: input.watchLater }),'),
   ],
   'packages/client-runtime/src/state/threadCommands.ts': [
-    before('  ORCHESTRATION_V2_WS_METHODS,', '  watchLaterChange,'),
     // Only Watch Later writes need speculative shelf movement; preserve the
     // dispatch and pending-state behavior of the other metadata callers.
-    before('    updateMetadata: createEnvironmentCommand(runtime, {',
-      `    watchLater: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:watch-later",
-      execute: withShellReceipt(updateThreadMetadata),
-      scheduler,
-      concurrency,
-    }),`),
-    before('  return {\n    ...commands,\n    regenerateTitle,',
-      `  const save = optimistic.wrap(commands.watchLater, (thread, input, now) => ({
-    ...thread,
-    ...watchLaterChange(thread, input.watchLater, now),
-  }));
-  const updateMetadata: typeof commands.updateMetadata = {
-    ...commands.updateMetadata,
-    run: (registry, target) =>
-      (target.input.watchLater === undefined ? commands.updateMetadata : save).run(registry, target),
-  };`),
-    after('  return {\n    ...commands,\n    regenerateTitle,', '    updateMetadata,'),
+    before('    updateMetadata: threadCommand("update-metadata", updateThreadMetadata),',
+      '    watchLater: threadCommand("watch-later", updateThreadMetadata),'),
+    after('  const renameMetadata = early(commands.updateMetadata, ThreadShellUpdates.rename);',
+      '  const watchLaterMetadata = optimistic.wrap(commands.watchLater, ThreadShellUpdates.watchLater);'),
+    [
+      '        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(\n',
+      '        (target.input.watchLater !== undefined ? watchLaterMetadata : target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(\n',
+      'replace',
+    ],
+  ],
+  'packages/client-runtime/src/state/threadShellUpdates.ts': [
+    before('import * as DateTime from "effect/DateTime";',
+      'import { watchLaterChange } from "@t3tools/contracts/orchestrationV2";'),
     before('        pendingRuntimeRequest: null,\n        settledOverride: "settled",', clearSaved.slice(4)),
-    before('        settledOverride: input.reason === "user" ? "active" : null,', clearSaved.slice(4)),
-    before('      pinnedAt: thread.pinnedAt ?? now,', clearSaved.slice(6)),
-    before('      activeOrderKey: input.orderKey,', clearSaved.slice(6)),
+    before('    settledOverride: input.reason === "user" ? "active" : null,', clearSaved.slice(8)),
+    before('    pinnedAt: thread.pinnedAt ?? now,', clearSaved.slice(8)),
+    [
+      '  (thread, now) => ({ ...thread, activeOrderKey: input.orderKey, activeOrderAt: now });',
+      '  (thread, now) => ({ ...thread, ...(thread.watchLater ? { watchLater: false } : {}), activeOrderKey: input.orderKey, activeOrderAt: now });',
+      'replace',
+    ],
+    before('export const rename =',
+      'export const watchLater =\n  (input: Pick<UpdateThreadMetadataInput, "watchLater">): ThreadShellUpdate =>\n  (thread, now) => ({\n    ...thread,\n    ...watchLaterChange(thread, input.watchLater, now),\n  });\n'),
   ],
   'packages/client-runtime/src/state/threadCommands.test.ts': [
     after('describe("remote thread lifecycle commands", () => {\n  const actions = [',

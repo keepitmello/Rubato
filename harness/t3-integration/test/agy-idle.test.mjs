@@ -225,7 +225,7 @@ test("agyIdleEdits wire timeout, pending-approval protection, and Rubato MCP pen
   assert.ok(agyIdleOverlays.includes("apps/server/src/provider/RubatoAgyIdle.test.ts"));
   assert.ok(Array.isArray(agyIdleEdits["apps/server/src/orchestration-v2/ProviderSessionManager.ts"]));
   assert.ok(Array.isArray(agyIdleEdits["packages/provider-acp/src/server/adapter.ts"]));
-  assert.ok(Array.isArray(agyIdleEdits["apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts"]));
+  assert.ok(Array.isArray(agyIdleEdits["apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts"]));
 
   // If T3_SOURCE is present, verify the full combined edits transform and reverse cleanly on the pinned commit.
   const t3Source = process.env.T3_SOURCE || "/Users/wy/.rubato/t3-source";
@@ -259,7 +259,7 @@ test("agyIdleEdits wire timeout, pending-approval protection, and Rubato MCP pen
     assert.match(acp, /hasExtraPendingBackgroundWork/);
     assert.match(acp, /\(followsAgentWorkState \|\| flavor\.wakeOnDetachedRequest\) && agentRequests\.size > 0/);
 
-    const agyAdapter = await readFile(path.join(tmp, "apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts"), "utf8");
+    const agyAdapter = await readFile(path.join(tmp, "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts"), "utf8");
     assert.match(agyAdapter, /hasExtraPendingBackgroundWork: \(threadId\) => hasRubatoAgyPendingWorkEffect\(threadId\)/);
 
     const removed = await applyIntegration({ t3: tmp, remove: true });

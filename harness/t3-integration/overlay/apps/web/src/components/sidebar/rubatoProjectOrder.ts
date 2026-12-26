@@ -95,3 +95,29 @@ export function defaultProjectOrderKeys(
     .filter((group) => group.isScratch !== true)
     .flatMap((group) => group.memberProjects.map(getProjectOrderKey));
 }
+
+/** Enumerate My projects and Other projects as one continuous shortcut list in CommandPalette. */
+export function rubatoEnumerateProjectGroups<
+  Item extends { readonly kind: string; readonly value: string },
+  ActionItem extends Item,
+  Group extends { readonly value: string; readonly items: ReadonlyArray<Item> },
+>(
+  searchedGroups: ReadonlyArray<Group>,
+  groupValues: ReadonlySet<string>,
+  isEligible: (item: Item) => item is ActionItem,
+  enumerate: (items: ReadonlyArray<ActionItem>) => ReadonlyArray<ActionItem>,
+): Group[] {
+  const jumpItems = new Map(
+    enumerate(
+      searchedGroups
+        .filter((group) => groupValues.has(group.value))
+        .flatMap((group) => group.items)
+        .filter(isEligible),
+    ).map((item) => [item.value, item] as const),
+  );
+  return searchedGroups.map((group) =>
+    groupValues.has(group.value)
+      ? { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) }
+      : group,
+  );
+}

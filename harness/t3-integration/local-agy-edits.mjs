@@ -39,15 +39,15 @@ export const localAgyOverlays = [
 export const localAgyEdits = {
   // Official agy exposes Rubato's MCP server tools as `Run mcp_rubato-tools_<tool>` with kind
   // `other`. Normalize them into native command/read/file_change/summary rows before projection.
-  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts': [
+  'apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts': [
     [
       '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\n',
       '  normalizeAntigravityToolCall,\n} from "../../provider/acp/AntigravityProtocol.ts";\nimport { normalizeRubatoAgyToolCall } from "../../provider/RubatoAgyTools.ts";\n',
       'replace',
     ],
     [
-      '  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];\n',
-      '  readonly onSessionEvent?: AcpAdapterV2Flavor["onSessionEvent"];\n  readonly rewriteUserText?: AcpAdapterV2Flavor["rewriteUserText"];\n',
+      '  readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];\n',
+      '  readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];\n  readonly rewriteUserText?: AcpAdapterFlavor["rewriteUserText"];\n',
       'replace',
     ],
     [
@@ -68,17 +68,7 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/web/src/components/chat/TimelineToolActivityIcon.tsx': [
-    [
-      '  CircleAlertIcon,\n  EyeIcon,\n',
-      '  CircleAlertIcon,\n  ClockIcon,\n  EyeIcon,\n',
-      'replace',
-    ],
-    [
-      '  HammerIcon,\n  WrenchIcon,\n',
-      '  HammerIcon,\n  ImageIcon,\n  WrenchIcon,\n',
-      'replace',
-    ],
+  'packages/client-runtime/src/work-log/entryIcon.ts': [
     [
       '  | "circle-alert"\n  | "computer"\n',
       '  | "circle-alert"\n  | "clock"\n  | "computer"\n',
@@ -87,6 +77,23 @@ export const localAgyEdits = {
     [
       '  | "hammer"\n  | "message-circle"\n',
       '  | "hammer"\n  | "image"\n  | "message-circle"\n',
+      'replace',
+    ],
+  ],
+  'apps/web/src/components/chat/TimelineToolActivityIcon.tsx': [
+    [
+      'import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";\n',
+      'import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";\nexport type { WorkEntryIconName };\n',
+      'replace',
+    ],
+    [
+      '  CircleAlertIcon,\n  EyeIcon,\n',
+      '  CircleAlertIcon,\n  ClockIcon,\n  EyeIcon,\n',
+      'replace',
+    ],
+    [
+      '  HammerIcon,\n  WrenchIcon,\n',
+      '  HammerIcon,\n  ImageIcon,\n  WrenchIcon,\n',
       'replace',
     ],
     [
@@ -100,27 +107,20 @@ export const localAgyEdits = {
       'replace',
     ],
   ],
-  'apps/web/src/components/chat/TimelineWorkEntryRow.logic.ts': [
-    [
-      'import { type WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
-      'import { type WorkEntryIconName } from "./TimelineToolActivityIcon";\nimport { rubatoWorkEntryIconName } from "./rubatoToolPresentation";\n',
-      'replace',
-    ],
-    [
-      '  if (workEntry.toolSurface) return workEntry.toolSurface;\n',
-      '  if (workEntry.toolSurface) return workEntry.toolSurface;\n  const rubatoIcon = rubatoWorkEntryIconName(workEntry);\n  if (rubatoIcon) return rubatoIcon;\n',
-      'replace',
-    ],
-  ],
   'apps/web/src/components/chat/TimelineWorkEntryRow.tsx': [
     [
       '  thoughtPreviewMarkdown,\n} from "./TimelineWorkEntryRow.logic";\n',
-      '  thoughtPreviewMarkdown,\n} from "./TimelineWorkEntryRow.logic";\nimport { workEntryDurationLabel } from "./rubatoToolPresentation";\nimport { RubatoToolLabel } from "./RubatoToolLabel";\n',
+      '  thoughtPreviewMarkdown,\n} from "./TimelineWorkEntryRow.logic";\nimport { rubatoWorkEntryIconName, workEntryDurationLabel } from "./rubatoToolPresentation";\nimport { RubatoToolLabel } from "./RubatoToolLabel";\n',
       'replace',
     ],
     [
-      '              ) : (\n                previewText\n              )}\n',
-      '              ) : (\n                <RubatoToolLabel text={previewText} />\n              )}\n',
+      '    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);\n',
+      '    showWarningIndicator || showDestructiveRowStyle\n      ? "circle-alert"\n      : (workEntry.toolSurface ?? rubatoWorkEntryIconName(workEntry) ?? workEntryIconName(workEntry));\n',
+      'replace',
+    ],
+    [
+      '              ) : (\n                threadNames.parts.map((part) =>\n                  typeof part === "string" ? part : threadLink(part),\n                )\n              )}\n',
+      '              ) : (\n                threadNames.parts.map((part, idx) =>\n                  typeof part === "string" ? <RubatoToolLabel key={idx} text={part} /> : threadLink(part),\n                )\n              )}\n',
       'replace',
     ],
     [
@@ -132,7 +132,7 @@ export const localAgyEdits = {
   'apps/web/src/components/chat/MessagesTimeline.logic.ts': [
     [
       'import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";\n',
-      'import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";\nimport { rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport { workEntryIconName } from "./TimelineWorkEntryRow.logic";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
+      'import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";\nimport { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";\nimport { rubatoWorkEntryIconName, rubatoWorkGroupIconName } from "./rubatoToolPresentation";\nimport type { WorkEntryIconName } from "./TimelineToolActivityIcon";\n',
       'replace',
     ],
     [
@@ -142,7 +142,7 @@ export const localAgyEdits = {
     ],
     [
       '          const groupToolSurface =\n',
-      '          const groupRubatoIcon =\n            summaryKind === "other" || summaryKind === "mixed"\n              ? rubatoWorkGroupIconName(visibleGroupedEntries, workEntryIconName)\n              : undefined;\n          const groupToolSurface =\n',
+      '          const groupRubatoIcon =\n            summaryKind === "other" || summaryKind === "mixed"\n              ? rubatoWorkGroupIconName(visibleGroupedEntries, (entry) => entry.toolSurface ?? rubatoWorkEntryIconName(entry) ?? workEntryIconName(entry))\n              : undefined;\n          const groupToolSurface =\n',
       'replace',
     ],
     [
@@ -232,8 +232,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '    summaryKind: toolGroupSummaryKind(\n      (live ? [latestActivity] : activities).map((activity) => activity.workEntry),\n    ),\n    ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n',
-      '    ...(() => {\n      const groupSummaryKind = toolGroupSummaryKind(\n        (live ? [latestActivity] : activities).map((activity) => activity.workEntry),\n      );\n      const groupRubatoIcon =\n        groupSummaryKind === "other" ||\n        groupSummaryKind === "mixed" ||\n        groupSummaryKind === "dynamic-tool"\n          ? rubatoMobileWorkGroupIconName(live ? [latestActivity] : activities)\n          : undefined;\n      return {\n        summaryKind: groupSummaryKind,\n        ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n        ...(groupRubatoIcon ? { rubatoIcon: groupRubatoIcon } : {}),\n      };\n    })(),\n',
+      '    summaryKind: toolGroupSummaryKind(headerActivities.map((activity) => activity.workEntry)),\n    ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n',
+      '    ...(() => {\n      const groupSummaryKind = toolGroupSummaryKind(headerActivities.map((activity) => activity.workEntry));\n      const groupRubatoIcon =\n        groupSummaryKind === "other" ||\n        groupSummaryKind === "mixed" ||\n        groupSummaryKind === "dynamic-tool"\n          ? rubatoMobileWorkGroupIconName(headerActivities)\n          : undefined;\n      return {\n        summaryKind: groupSummaryKind,\n        ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),\n        ...(groupRubatoIcon ? { rubatoIcon: groupRubatoIcon } : {}),\n      };\n    })(),\n',
       'replace',
     ],
   ],
@@ -246,8 +246,8 @@ export const localAgyEdits = {
   ],
   'apps/mobile/src/features/threads/thread-work-log.tsx': [
     [
-      'import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";\n',
-      'import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";\nimport { mobileActivityDurationLabel } from "../../lib/rubatoToolPresentation";\nimport { RubatoMobileToolLabel } from "./RubatoMobileToolLabel";\n',
+      'import {\n  CommandOutputNotice,\n  ThreadCommandOutput,\n  useCommandOutputStreaming,\n} from "./thread-command-output";\n',
+      'import {\n  CommandOutputNotice,\n  ThreadCommandOutput,\n  useCommandOutputStreaming,\n} from "./thread-command-output";\nimport { mobileActivityDurationLabel } from "../../lib/rubatoToolPresentation";\nimport { RubatoMobileToolLabel } from "./RubatoMobileToolLabel";\n',
       'replace',
     ],
     [
@@ -266,8 +266,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              >\n                {displayText}\n',
-      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n              >\n                <RubatoMobileToolLabel\n                  text={displayText}\n                  tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n                />\n',
+      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n                wrap={expandedRetry}\n              >\n                {displayText}\n',
+      '              <WorkLogLabel\n                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n                wrap={expandedRetry}\n              >\n                <RubatoMobileToolLabel\n                  text={displayText}\n                  tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}\n                />\n',
       'replace',
     ],
     [
@@ -276,8 +276,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;\n  readonly toolIcon?: ToolActivityIcon;\n',
-      '  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;\n  readonly rubatoIcon?: ThreadFeedActivity["icon"];\n  readonly toolIcon?: ToolActivityIcon;\n',
+      '  readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;\n  readonly toolIcon?: ToolActivityIcon;\n',
+      '  readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;\n  readonly rubatoIcon?: ThreadFeedActivity["icon"];\n  readonly toolIcon?: ToolActivityIcon;\n',
       'replace',
     ],
     [
@@ -296,13 +296,13 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      'interface PsEnvironmentRow {\n  readonly parent: number;\n  readonly group: number;\n  readonly threadId: ThreadId | null;\n}\n',
-      'interface PsEnvironmentRow {\n  readonly parent: number;\n  readonly group: number;\n  readonly threadId: ThreadId | null;\n  readonly command: string;\n}\n',
+      '  readonly mcpServer: boolean;\n  readonly isDevTools: boolean;\n}\n',
+      '  readonly mcpServer: boolean;\n  readonly isDevTools: boolean;\n  readonly command: string;\n}\n',
       'replace',
     ],
     [
-      '      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,\n    });\n',
-      '      threadId: value && !DEVTOOLS_PORT_ARGUMENT.test(match[4]!) ? ThreadId.make(value) : null,\n      command: match[4]!,\n    });\n',
+      '      mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),\n      isDevTools,\n    });\n',
+      '      mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),\n      isDevTools,\n      command: match[4]!,\n    });\n',
       'replace',
     ],
     [
@@ -318,67 +318,19 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '          isAgentCli:\n' +
-        '            isServerSpawnedChild(stat?.parent ?? null, process.pid, launcherPid) ||\n' +
-        '            isServerSpawnedChild(leader?.parent ?? null, process.pid, launcherPid),\n',
-      '          isAgentCli:\n' +
-        '            isServerSpawnedChild(stat?.parent ?? null, process.pid, launcherPid) ||\n' +
-        '            isServerSpawnedChild(leader?.parent ?? null, process.pid, launcherPid) ||\n' +
-        '            isInternalAgentProcess(cmdline),\n',
+      '      return [pid, { threadId, isAgentCli: isAgentCli || startedByAgentCli }] as const;\n',
+      '      return [pid, { threadId, isAgentCli: isAgentCli || startedByAgentCli || isInternalAgentProcess(cmdline) }] as const;\n',
       'replace',
     ],
     [
-      '        [...rows].map(([pid, { parent, group, threadId }]) => [\n' +
-        '          pid,\n' +
-        '          threadId === null\n' +
-        '            ? null\n' +
-        '            : {\n' +
-        '                threadId,\n' +
-        '                isAgentCli:\n' +
-        '                  isServerSpawnedChild(parent, process.pid, launcherPid) ||\n' +
-        '                  isServerSpawnedChild(leaderParent(group), process.pid, launcherPid),\n' +
-        '              },\n' +
-        '        ]),\n',
-      '        [...rows].map(([pid, { parent, group, threadId, command }]) => [\n' +
-        '          pid,\n' +
-        '          threadId === null\n' +
-        '            ? null\n' +
-        '            : {\n' +
-        '                threadId,\n' +
-        '                isAgentCli:\n' +
-        '                  isServerSpawnedChild(parent, process.pid, launcherPid) ||\n' +
-        '                  isServerSpawnedChild(leaderParent(group), process.pid, launcherPid) ||\n' +
-        '                  isInternalAgentProcess(command),\n' +
-        '              },\n' +
-        '        ]),\n',
-      'replace',
-    ],
-  ],
-  // agy 1.5.16 keeps a Google sign-in in one OS keyring entry for every profile, and ignores both
-  // switches T3 sets to avoid it (AGY_ACP_FORCE_FILE_STORAGE, a fake SSH_CONNECTION): a second
-  // account's sign-in replaced the first one's. AGY_CLI_FORCE_FILE_TOKEN_STORAGE keeps it in the
-  // profile's own file, where the usage probe reads it.
-  'apps/server/src/provider/antigravityAuthSupport.ts': [
-    [
-      '  "AGY_ACP_FORCE_FILE_STORAGE",\n',
-      '  "AGY_ACP_FORCE_FILE_STORAGE",\n  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",\n',
+      '        [...rows].map(([pid, { parent, group, threadId, mcpServer }]) => [\n',
+      '        [...rows].map(([pid, { parent, group, threadId, mcpServer, command }]) => [\n',
       'replace',
     ],
     [
-      '    GEMINI_HOME: profile.geminiHome,\n    AGY_ACP_FORCE_FILE_STORAGE: "1",\n',
-      '    GEMINI_HOME: profile.geminiHome,\n    AGY_ACP_FORCE_FILE_STORAGE: "1",\n    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",\n',
-      'replace',
-    ],
-  ],
-  'apps/server/src/provider/antigravityAuthSupport.test.ts': [
-    [
-      '      AGY_ACP_FORCE_FILE_STORAGE: "0",\n',
-      '      AGY_ACP_FORCE_FILE_STORAGE: "0",\n      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",\n',
-      'replace',
-    ],
-    [
-      '        AGY_ACP_FORCE_FILE_STORAGE: "1",\n',
-      '        AGY_ACP_FORCE_FILE_STORAGE: "1",\n        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",\n',
+      '                  (mcpServer && group === pid && startedByAgentCli(parent)),\n',
+      '                  (mcpServer && group === pid && startedByAgentCli(parent)) ||\n' +
+        '                  isInternalAgentProcess(command),\n',
       'replace',
     ],
   ],
@@ -634,17 +586,17 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '      makeRuntime: (cwd) =>\n        makeRuntime({\n',
-      `      makeRuntime: (cwd) =>
-        localAgent
-          ? Effect.fail(
-              new ProviderSetupError({
-                instanceId,
-                operation: "configure",
-                detail: "The local Antigravity agent is for interactive chat only.",
-              }),
-            )
-          : makeRuntime({
+      '            makeRuntime: (cwd) =>\n              makeRuntime({\n',
+      `            makeRuntime: (cwd) =>
+              localAgent
+                ? Effect.fail(
+                    new ProviderSetupError({
+                      instanceId,
+                      operation: "configure",
+                      detail: "The local Antigravity agent is for interactive chat only.",
+                    }),
+                  )
+                : makeRuntime({
 `,
       'replace',
     ],
@@ -655,8 +607,8 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),\n',
-      '        provider\n          .onSessionStarted(started, cwd, session)\n          .pipe(\n            Effect.andThen(authFlow.onSignedInElsewhere),\n            Effect.andThen(recheckLocalLogin),\n          ),\n',
+      '            provider\n              .onSessionStarted(started, cwd, session)\n              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),\n',
+      '            provider\n              .onSessionStarted(started, cwd, session)\n              .pipe(\n                Effect.andThen(authFlow.onSignedInElsewhere),\n                Effect.andThen(recheckLocalLogin),\n              ),\n',
       'replace',
     ],
     [
@@ -873,11 +825,11 @@ export const localAgyEdits = {
       'replace',
     ],
     [
-      'export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
+      'const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
       '  input: ThreadManagement.ThreadManagementSendInput,\n' +
       ') {\n' +
       '  const threads = yield* ThreadManagement.ThreadManagementService;\n',
-      'export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
+      'const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (\n' +
       '  rawInput: ThreadManagement.ThreadManagementSendInput,\n' +
       ') {\n' +
       '  const input = yield* normalizeSendInputForLegacyAgy(rawInput);\n' +

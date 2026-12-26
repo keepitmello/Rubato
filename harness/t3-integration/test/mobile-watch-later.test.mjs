@@ -34,7 +34,7 @@ test('one project chip includes visibility and environment choices even with no 
   assert.match(side, /\{projectFilter\}\s*\{listItems.length === 0/);
   for (const file of ['layout/workspace/WorkspaceListHeader.tsx', 'layout/workspace/WorkspaceListHeader.android.tsx']) {
     const header = applied(file);
-    assert.match(header, /searchHistory.menu/);
+    assert.match(header, /useRememberThreadSearch/);
     assert.doesNotMatch(header, /props.filter/);
   }
 });
@@ -51,19 +51,35 @@ test('both thread surfaces render the drawer and pass the same metadata action',
 });
 
 test('six flat long-press actions and two safe swipe targets', options, () => {
-  const source = applied('threads/thread-list-items.tsx').split('export const ThreadListRow =')[1];
-  const menu = source.split('const menuActions: MenuAction[] = [')[1].split('];')[0];
+  const helper = readFileSync(
+    new URL('../overlay/apps/mobile/src/features/rubato-shell/rubatoThreadRowActions.ts', import.meta.url),
+    'utf8',
+  );
+  const menu = helper.split('const menuActions: MenuAction[] = [')[1].split('];')[0];
   assert.deepEqual([...menu.matchAll(/id: "([^"]+)"/g)].map((match) => match[1]),
     ['settle', 'watch-later', 'pin', 'select', 'rename', 'archive']);
   assert.doesNotMatch(menu, /subactions|delete/);
-  assert.match(source, /fullSwipeAction="primary"[\s\S]*primaryAction=\{primaryAction\}\s+secondaryAction=\{secondaryAction\}/);
-  assert.doesNotMatch(source, /<CustomSnoozeSheet|onDelete=\{handleDelete\}|resolveThreadSwipeButtons/);
+  const source = applied('threads/thread-list-items.tsx').split('export const ThreadListRow =')[1];
+  assert.match(source, /buildRubatoThreadRowActions\(/);
+  assert.match(source, /actions=\{\s*triageOnly\s*\?\s*rubatoRow\.menuActions/);
+  assert.match(source, /onPressAction=\{rubatoRow\.handleMenuAction\}/);
+  assert.match(source, /fullSwipeAction="primary"[\s\S]*primaryAction=\{rubatoRow\.primaryAction\}\s+secondaryAction=\{rubatoRow\.secondaryAction\}/);
+  assert.doesNotMatch(source, /<CustomSnoozeSheet|onDelete=\{handleDelete\}/);
 });
 
 test('full swipe settles active and saved rows; the second button saves or restores', options, () => {
-  const source = applied('threads/thread-list-items.tsx').split('export const ThreadListRow =')[1];
-  // Exercise the applied handlers without mounting the native menu or gesture recognizer.
-  const handlers = stripTypeScriptTypes(source.slice(source.indexOf('const saved ='), source.indexOf('const swipeAccessibilityHint =')));
+  const helper = readFileSync(
+    new URL('../overlay/apps/mobile/src/features/rubato-shell/rubatoThreadRowActions.ts', import.meta.url),
+    'utf8',
+  );
+  const body = stripTypeScriptTypes(
+    helper
+      .replace(/^import[^\n]*\n/gm, '')
+      .replace(/^export /gm, ''),
+  );
+  const build = runInNewContext(`${body}\nbuildRubatoThreadRowActions`, {
+    threadCanArchive: () => true,
+  });
   for (const [variant, watchLater, settlementSupported, first, second] of [
     ['card', false, true, 'Settle', 'Later'],
     ['folder', true, true, 'Settle', 'Unsave'],
@@ -71,35 +87,47 @@ test('full swipe settles active and saved rows; the second button saves or resto
     ['folder', true, false, 'Unsave', undefined],
   ]) {
     const calls = [];
-    const thread = { watchLater, title: 'sample' };
-    const [primary, secondary] = runInNewContext(handlers + '\n[primaryAction, secondaryAction]', {
-      thread, props: { settlementSupported }, variant, inFolder: variant === 'folder',
-      snoozedRow: false, copy: key => key, canOperateThread: true, threadCanArchive: () => true,
-      onSettleThread: row => calls.push(['Settle', row]),
-      onUnsettleThread: row => calls.push(['Unsettle', row]),
-      onWatchLater: ([row], save) => calls.push([save ? 'Later' : 'Unsave', row]),
+    const thread = { environmentId: 'e', id: 't', watchLater, title: 'sample', pinnedAt: null };
+    const row = build({
+      thread, variant, inFolder: variant === 'folder', groupEnd: true, snoozedRow: false,
+      canOperateThread: true, triageOnly: false, settlementSupported, pinningSupported: true,
+      copy: (key) => key,
+      onSettleThread: (r) => calls.push(['Settle', r]),
+      onUnsettleThread: (r) => calls.push(['Unsettle', r]),
+      onWatchLater: ([r], save) => calls.push([save ? 'Later' : 'Unsave', r]),
+      onPinThread: () => {}, onUnpinThread: () => {}, onRenameThread: () => {}, onArchiveThread: () => {},
     });
-    assert.deepEqual([primary.label, secondary?.label], [first, second]);
-    primary.onPress();
-    secondary?.onPress();
-    assert.deepEqual(calls, [first, second].filter(Boolean).map(label => [label, thread]));
+    assert.deepEqual([row.primaryAction?.label, row.secondaryAction?.label], [first, second]);
+    row.primaryAction?.onPress();
+    row.secondaryAction?.onPress();
+    assert.deepEqual(calls, [first, second].filter(Boolean).map((label) => [label, thread]));
   }
 });
 
 test('the single-line folder surface draws the native rail and ends the drawer before pins', options, () => {
+  const helper = readFileSync(
+    new URL('../overlay/apps/mobile/src/features/rubato-shell/rubatoThreadRowActions.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(helper, /const savedChild = saved && input\.inFolder/);
+  assert.match(helper, /savedChild && input\.groupEnd \? "mb-2"/);
   const source = applied('threads/thread-list-items.tsx');
-  assert.match(source, /const savedChild = saved && inFolder/);
+  assert.match(source, /const savedChild = rubatoRow\.savedChild/);
   assert.match(source, /style=\{slimStyle\}\s*>\s*\{savedChild \? \(\s*<ThreadGroupRail end=\{props.groupEnd === true\}/);
   assert.match(source, /savedChild \? "text-\[15px\]"[\s\S]*?numberOfLines=\{1\}/);
-  assert.match(source, /savedChild && props.groupEnd \? "mb-2"/);
   for (const file of ['home/HomeScreen.tsx', 'threads/ThreadNavigationSidebar.tsx']) {
     assert.match(applied(file), /variant=\{item.item.variant\}[\s\S]*?groupEnd=\{item.item.groupEnd\}/);
   }
 });
 
 test('multi-select keeps both directions for mixed sets and never offers delete', options, () => {
+  const model = readFileSync(
+    new URL('../overlay/apps/mobile/src/features/rubato-shell/rubatoSelectionBarModel.ts', import.meta.url),
+    'utf8',
+  );
+  for (const id of ['pin', 'unpin', 'unsettle', 'remove', 'archive']) assert.ok(model.includes('id: "' + id + '"'));
+  assert.doesNotMatch(model, /snooze|regenerate|mark-unread|delete/i);
   const bar = applied('threads/ThreadListSelectionBar.tsx').split('function ThreadListSelectionBar(')[1];
-  for (const id of ['pin', 'unpin', 'unsettle', 'remove', 'archive']) assert.ok(bar.includes('id: "' + id + '"'));
-  assert.match(bar, /props.onWatchLater\(save\)/);
-  assert.doesNotMatch(bar, /snooze|regenerate|mark-unread|delete/i);
+  assert.match(bar, /buildRubatoSelectionBarModel\(/);
+  assert.match(bar, /props\.onWatchLater\(rubato\.save\)/);
 });

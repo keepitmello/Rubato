@@ -17,8 +17,8 @@ export const voiceOverlays = [
 export const voiceEdits = {
   // The live dictation module is shared with the phone (@t3tools/shared/rubatoLiveDictation).
   'packages/shared/package.json': [
-    ['    "./composerTrigger": {\n',
-      '    "./rubatoLiveDictation": {\n      "types": "./src/rubatoLiveDictation.ts",\n      "import": "./src/rubatoLiveDictation.ts"\n    },\n'],
+    ['    "./composerTrigger": "./src/composerTrigger.ts",\n',
+      '    "./rubatoLiveDictation": "./src/rubatoLiveDictation.ts",\n'],
   ],
   // Settings › Voice › Voice input (settings/RubatoVoiceSettings.tsx), found by search.
   'apps/server/src/server.ts': [
@@ -29,8 +29,14 @@ export const voiceEdits = {
   // whether it is in the foreground (its activity report).
   'apps/server/src/ws.ts': [
     ['import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";', 'import { noteVoiceActivity, noteVoiceSubscription } from "./RubatoVoice.ts";\n'],
-    ['        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>\n          Stream.unwrap(\n            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(\n',
-      '        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input, metadata) =>\n          Stream.unwrap(\n            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(\n              Effect.andThen(noteVoiceSubscription({ sessionId: currentSessionId, rpcClientId: metadata.client.id, threadId: input.threadId })),\n', 'replace'],
+    ['export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(\n',
+      'const makeLayerOrchestrationReadWsRpc = (currentSessionId?: AuthSessionId) =>\n  OrchestrationReadWsRpcGroup.toLayer(\n', 'replace'],
+    ['      [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>\n        Stream.unwrap(\n          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(\n',
+      '      [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input, metadata) =>\n        Stream.unwrap(\n          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(\n            Effect.andThen(\n              currentSessionId\n                ? noteVoiceSubscription({ sessionId: currentSessionId, rpcClientId: metadata.client.id, threadId: input.threadId })\n                : Effect.void,\n            ),\n', 'replace'],
+    ['export const layerOrchestrationDispatchWsRpc = (options: {\n',
+      'export const layerOrchestrationReadWsRpc = makeLayerOrchestrationReadWsRpc();\n\n'],
+    ['    layerOrchestrationReadWsRpc,\n',
+      '    makeLayerOrchestrationReadWsRpc(currentSession.sessionId),\n', 'replace'],
     ['        [WS_METHODS.serverReportClientActivity]: (input, metadata) =>\n          Ref.update(rpcClientIds, (clientIds) => {',
       '        [WS_METHODS.serverReportClientActivity]: (input, metadata) =>\n          Ref.update(rpcClientIds, (clientIds) => {\n            noteVoiceActivity({ ...input, sessionId: currentSessionId, rpcClientId: metadata.client.id });', 'replace'],
   ],
@@ -86,8 +92,8 @@ export const voiceEdits = {
       'import { withRubatoVoiceMark } from "@t3tools/shared/rubatoLiveDictation";\n'],
     ['  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n}) {\n',
       '  readonly onChangeSelection: (selection: ComposerEditorSelection) => void;\n  /** Rubato: true where the text goes to people, not a model; no voice mark. */\n  readonly withoutVoiceMark?: boolean;\n}) {\n', 'replace'],
-    ['        (text, selection) => {\n          captured.onChangeDraftMessage(text);\n',
-      '        (committedText, committedSelection) => {\n          const { text, selection } = captured.withoutVoiceMark\n            ? { text: committedText, selection: committedSelection }\n            : withRubatoVoiceMark({ text: committedText, selection: committedSelection });\n          captured.onChangeDraftMessage(text);\n', 'replace'],
+    ['        (text, selection) => {\n          captured.onChangeDraftMessage(text, selection);\n',
+      '        (committedText, committedSelection) => {\n          const { text, selection } = captured.withoutVoiceMark\n            ? { text: committedText, selection: committedSelection }\n            : withRubatoVoiceMark({ text: committedText, selection: committedSelection });\n          captured.onChangeDraftMessage(text, selection);\n', 'replace'],
   ],
   'apps/mobile/src/features/threads/ThreadComposer.tsx': [
     ['  const voiceInput = useVoiceInputController({\n    disabled: composerLocked,',
@@ -106,8 +112,8 @@ export const voiceEdits = {
     ['export type VoiceInputTarget = {\n', 'export type VoiceInputTarget = {\n  readonly dictationContext?: string;\n  readonly dictationKeyterms?: ReadonlyArray<string>;\n', 'replace'],
     ['  get label(): string | null {\n',
       '  get dictationContext(): string {\n    return this.target?.dictationContext ?? "";\n  }\n\n  get dictationKeyterms(): ReadonlyArray<string> {\n    return this.target?.dictationKeyterms ?? [];\n  }\n\n'],
-    ['      // The target\'s selection is fixed at start, so a draft changed since refuses the transcript.\n      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        return draft?.text === this.startText ? draft : null;\n      },\n',
-      '      // Rubato: pass the live draft through so resolveTranscriptCommit merges edits instead of discarding the transcript.\n      readDraft: () => this.target?.readDraft() ?? null,\n', 'replace'],
+    ['      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        const revision = this.target?.readResetGeneration?.() ?? draft?.text;\n        return revision === this.startRevision ? draft : null;\n      },\n',
+      '      // Rubato: pass the live draft through so resolveTranscriptCommit merges edits instead of discarding the transcript,\n      // while still respecting explicit draft reset generations.\n      readDraft: () => {\n        const draft = this.target?.readDraft() ?? null;\n        if (!draft) return null;\n        const resetGeneration = this.target?.readResetGeneration?.();\n        return resetGeneration === undefined || resetGeneration === this.startRevision ? draft : null;\n      },\n', 'replace'],
   ],
   'apps/mobile/src/features/voice-input/voiceInputSession.test.ts': [
     ['  beforeEach(() => resetVoiceInputGlobalsForTests());\n',
@@ -128,7 +134,7 @@ export const voiceEdits = {
   });
 `, 'replace'],
     ['  it.each(["changed", "removed"] as const)(\n    "does not overwrite a %s starting draft",\n    async (change) => {\n      const { session } = createSession();\n      let text: string | null = "first";\n      const commit = vi.fn();\n      await session.start(\n        createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n      );\n      text = change === "removed" ? null : "edited prompt";\n      await session.controller.stop();\n      expect(commit).not.toHaveBeenCalled();\n      expect(session.controller.currentState.error).toContain("draft changed");\n    },\n  );\n',
-      '  it("merges the transcript into a changed starting draft without overwriting edits", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = "edited prompt";\n    await session.controller.stop();\n    expect(commit).toHaveBeenCalledWith("edited prompt spoken text", { start: 25, end: 25 });\n    expect(session.controller.currentState.phase).toBe("idle");\n  });\n\n  it("does not overwrite a removed starting draft", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = null;\n    await session.controller.stop();\n    expect(commit).not.toHaveBeenCalled();\n    expect(session.controller.currentState.error).toContain("draft changed");\n  });\n', 'replace'],
+      '  it("merges the transcript into a changed starting draft without overwriting edits", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = "edited prompt";\n    await session.controller.stop();\n    expect(commit).toHaveBeenCalledWith("edited prompt spoken text", { start: 5, end: 5 }, expect.any(Function));\n    expect(session.controller.currentState.phase).toBe("idle");\n  });\n\n  it("does not overwrite a removed starting draft", async () => {\n    const { session } = createSession();\n    let text: string | null = "first";\n    const commit = vi.fn();\n    await session.start(\n      createVoiceInputTarget("first", () => text, commit, { start: 5, end: 5 }),\n    );\n    text = null;\n    await session.controller.stop();\n    expect(commit).not.toHaveBeenCalled();\n    expect(session.controller.currentState.error).toContain("draft changed");\n  });\n', 'replace'],
   ],
   // A title made from the first message is the person's words.
   'packages/client-runtime/src/operations/threadTitle.ts': [
@@ -141,8 +147,12 @@ export const voiceEdits = {
   'apps/web/src/components/chat/TimelineUserMessageRow.tsx': [
     ['import ChatMarkdown from "../ChatMarkdown";\n',
       'import { rubatoVoiceDisplay } from "@t3tools/contracts";\n'],
-    ['  if (props.text.length === 0) {\n    return null;\n  }\n  return (\n    <ChatMarkdown\n      text={props.text}',
-      '  const voice = rubatoVoiceDisplay(props.text);\n  if (voice.text.length === 0) {\n    return null;\n  }\n  return (\n    <ChatMarkdown\n      text={voice.text}', 'replace'],
+    ['  if (props.text.length === 0) {\n    return null;\n  }\n',
+      '  const voice = rubatoVoiceDisplay(props.text);\n  if (voice.text.length === 0) {\n    return null;\n  }\n', 'replace'],
+    ['  const { text, secrets } = linkPastedSecretReferences(props.text);\n',
+      '  const { text, secrets } = linkPastedSecretReferences(voice.text);\n', 'replace'],
+    ['            copyMarkdown={props.text.slice(secret.start, secret.end)}\n',
+      '            copyMarkdown={voice.text.slice(secret.start, secret.end)}\n', 'replace'],
     ['      className="text-message-foreground user-message-markdown"\n',
       '      className={cn(\n        "text-message-foreground user-message-markdown",\n        voice.voiced && RUBATO_VOICE_UNDERLINE,\n      )}\n', 'replace'],
     ['const UserMessageBody = memo(function UserMessageBody(props: {',
@@ -156,7 +166,7 @@ export const voiceEdits = {
       '    const rawRenderedText = isUser\n      ? withoutVoiceReferences(\n          presentation.text,\n          message.context,\n          attachments.length > 0 ? attachments : pendingAttachments,\n        )\n      : presentation.text;\n    const voice = isUser ? rubatoVoiceDisplay(rawRenderedText) : { text: rawRenderedText, voiced: false };\n    const renderedText = voice.text;\n', 'replace'],
     ['                        <UserMessageContent\n                          text={renderedText}\n',
       '                        {voice.voiced && !message.context?.records.length && !renderedText.includes("t3-context:") ? (\n                          <Text\n                            selectable\n                            style={{\n                              color: styles.nativeTextStyle.color,\n                              fontSize: styles.nativeTextStyle.fontSize,\n                              lineHeight: styles.nativeTextStyle.lineHeight,\n                              fontFamily: styles.nativeTextStyle.fontFamily,\n                              textDecorationLine: "underline",\n                              // A very light line in the bubble\'s own ink under spoken words.\n                              textDecorationColor: rubatoFaintInk(styles.nativeTextStyle.color),\n                            }}\n                          >\n                            {renderedText}\n                          </Text>\n                        ) : (\n                        <UserMessageContent\n                          text={renderedText}\n', 'replace'],
-    ['                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                        />\n                      </CollapsibleUserMessageBody>',
-      '                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                        />\n                        )}\n                      </CollapsibleUserMessageBody>', 'replace'],
+    ['                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                          reply={message.projectedItem}\n                        />\n                      </CollapsibleUserMessageBody>',
+      '                          renderImage={props.renderMarkdownImage}\n                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}\n                          reply={message.projectedItem}\n                        />\n                        )}\n                      </CollapsibleUserMessageBody>', 'replace'],
   ],
 };

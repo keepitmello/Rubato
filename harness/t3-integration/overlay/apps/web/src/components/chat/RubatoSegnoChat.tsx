@@ -74,7 +74,7 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { useThreadFindHighlights } from "./threadFindHighlights";
 import type { MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { railDayTitle } from "./rubatoTimelineRail.logic";
-import { forwardWheelToTimeline } from "./timelineMinimapWheel";
+import { isHorizontalWheel } from "./timelineScrollTarget";
 import {
   arrivals,
   NO_SEGNO_LIVE,
@@ -105,6 +105,25 @@ import { RubatoOnboardingChips, RubatoProposalCard, useCompanionProposals } from
 import { HiddenThreadContext } from "./backgroundThread";
 import { firstUnread, RubatoPresentCard, useReadAtBottom, useRoomDelivery } from "./RubatoPresentModal";
 import { PROGRESS_HEIGHT, RoomPanelContext, RubatoRoomProgress } from "./RubatoRoomProgress";
+
+function forwardWheelToTimeline(event: WheelEvent, timeline: HTMLElement): void {
+  if (
+    event.defaultPrevented ||
+    event.ctrlKey ||
+    event.deltaY === 0 ||
+    isHorizontalWheel(event.deltaY, event)
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const pixelsPerUnit =
+    event.deltaMode === WheelEvent.DOM_DELTA_LINE
+      ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? timeline.clientHeight
+        : 1;
+  timeline.scrollBy({ top: event.deltaY * pixelsPerUnit });
+}
 
 /** Spoken words: a light line in the bubble's own ink, the way ChatGPT marks a dictation. */
 const VOICE_UNDERLINE = {

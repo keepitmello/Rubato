@@ -392,3 +392,46 @@ export function createMacLiveDictation(
     invalidateWarm: live.invalidateWarm,
   };
 }
+
+export interface UpstreamVoiceRecorder<S> {
+  readonly uri: string | null;
+  prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
+  record(): void;
+  stop(): Promise<void>;
+  getStatus(): S | null;
+  release(): void;
+}
+
+export function createRubatoVoiceRouting<S>(input: {
+  readonly upstreamRecorder: UpstreamVoiceRecorder<S>;
+  readonly routed: () => boolean;
+  readonly getConnections: () => ReadonlyArray<SavedRemoteConnection>;
+  readonly onRecorderStatus: (status: VoiceRecorderStatus) => void;
+  readonly getDictationContext: () => string;
+  readonly getDictationKeyterms: () => ReadonlyArray<string>;
+}) {
+  const live = createMacLiveDictation(
+    input.getConnections,
+    input.onRecorderStatus,
+    input.getDictationContext,
+    input.getDictationKeyterms,
+  );
+  const recorder = {
+    get uri() {
+      return input.routed() ? input.upstreamRecorder.uri : live.recorder.uri;
+    },
+    prepareToRecordAsync: (signal?: AbortSignal) =>
+      input.routed()
+        ? input.upstreamRecorder.prepareToRecordAsync(signal)
+        : live.recorder.prepareToRecordAsync(),
+    record: () =>
+      input.routed() ? input.upstreamRecorder.record() : live.recorder.record({ forDuration: 600 }),
+    stop: () => (input.routed() ? input.upstreamRecorder.stop() : live.recorder.stop()),
+    getStatus: () => (input.routed() ? input.upstreamRecorder.getStatus() : live.recorder.getStatus()),
+    release: () => {
+      input.upstreamRecorder.release();
+      live.recorder.release();
+    },
+  };
+  return { live, recorder };
+}

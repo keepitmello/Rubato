@@ -479,12 +479,12 @@ export interface RubatoAdapterExtensionDeps {
   readonly instanceId: ProviderInstanceId;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly providerRef: (nativeId: string, strength?: "strong" | "weak") => OrchestrationV2ProviderRef;
-  readonly emit: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<void>;
+  readonly emit: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<void>;
   readonly getActiveTurnContext: () => RubatoTurnContext | null;
 }
 
 type PlanPayload = Extract<
-  ProviderAdapter.ProviderAdapterV2Event,
+  ProviderAdapter.ProviderAdapterEvent,
   { readonly type: "plan.updated" }
 >["plan"];
 

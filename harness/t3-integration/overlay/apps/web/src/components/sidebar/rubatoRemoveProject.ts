@@ -19,7 +19,7 @@ import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { readLocalApi } from "../../localApi";
 import { uiText } from "../../rubatoI18n";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { useVisibleThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { readEnvironmentScope } from "../../state/session";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -95,7 +95,7 @@ function reportFailure(title: string, error: unknown) {
 /** Asks once, then removes every checkout of the group. Resolves true when it is gone. */
 export function useRubatoRemoveProject() {
   const navigate = useNavigate();
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });

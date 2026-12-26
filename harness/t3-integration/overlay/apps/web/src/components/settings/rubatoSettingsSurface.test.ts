@@ -34,6 +34,9 @@ describe("Rubato on T3's settings", () => {
     expect(byId(ITEMS, "scheduled-tasks")).toBeDefined();
     expect(byId(results, "scheduled-tasks")).toBeUndefined();
     expect(byId(results, "rubato-scheduled-tasks")).toBeDefined();
+    expect(RUBATO_HIDDEN_SETTINGS.has("keep-running-in-tray")).toBe(true);
+    expect(byId(ITEMS, "keep-running-in-tray")).toBeDefined();
+    expect(byId(results, "keep-running-in-tray")).toBeUndefined();
     expect(results.length).toBe(
       ITEMS.length -
         [...RUBATO_HIDDEN_SETTINGS, "scheduled-tasks"].filter((id) => id !== "project-order" && byId(ITEMS, id))

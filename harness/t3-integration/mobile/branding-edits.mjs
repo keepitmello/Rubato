@@ -5,11 +5,21 @@ export const mobileBrandingOverlays = [];
 
 export const mobileBrandingEdits = {
   'apps/mobile/src/i18n/messages.ts': [
-    ['import { getCurrentMessages, mFallback, type M } from "gt-react-native";\n',
-      'import { brandRubatoText } from "@t3tools/shared/rubatoWording";\n'],
     [
-      'export const m = ((message, values) => (getCurrentMessages() ?? mFallback)(message, values)) as M;\n',
-      'export const m = ((message, values) =>\n  brandRubatoText((getCurrentMessages() ?? mFallback)(message, values))) as M;\n',
+      'import type { M } from "gt-react-native";\n\nexport type MessageResolver = M;\n',
+      'import { mSource, type M } from "gt-react-native";\nimport { brandRubatoText } from "@t3tools/shared/rubatoWording";\n\nexport type MessageResolver = M;\n\nlet currentMessages: M = mSource;\nexport function setRubatoMessages(next: M): void {\n  currentMessages = next;\n}\nexport const m = ((message, values) =>\n  brandRubatoText(currentMessages(message, values))) as M;\n',
+      'replace',
+    ],
+  ],
+  'apps/mobile/src/i18n/I18nProvider.tsx': [
+    [
+      'import { getNativeLocales, GTProvider, setLocale } from "gt-react-native";\n',
+      'import { getMessages, getNativeLocales, GTProvider, setLocale } from "gt-react-native";\nimport { setRubatoMessages } from "./messages";\n',
+      'replace',
+    ],
+    [
+      '        await setLocale(catalogLocale);\n      } catch (error) {\n        if (cancelled) return;\n        console.warn("Could not load language", catalogLocale, error);\n        if (started.current) return;\n        await setLocale(DEFAULT_LOCALE);\n        next = DEFAULT_LOCALE;\n      }\n',
+      '        await setLocale(catalogLocale);\n      } catch (error) {\n        if (cancelled) return;\n        console.warn("Could not load language", catalogLocale, error);\n        if (started.current) return;\n        await setLocale(DEFAULT_LOCALE);\n        next = DEFAULT_LOCALE;\n      }\n      setRubatoMessages(await getMessages());\n',
       'replace',
     ],
   ],

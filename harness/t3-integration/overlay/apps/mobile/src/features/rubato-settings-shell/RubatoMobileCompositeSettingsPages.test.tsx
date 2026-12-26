@@ -231,6 +231,11 @@ vi.mock("../settings/SettingsServerControlsRouteScreen", () => ({
   },
   SettingsEnvironmentMaintenanceRouteScreen: () => <div data-testid="upstream-maintenance" />,
 }));
+vi.mock("../settings/ThreadSettingsSections", () => ({
+  MachineBetaSection: ({ setting }: { setting: string }) => (
+    <div data-testid={`machine-beta-${setting}`} />
+  ),
+}));
 
 import {
   GIT_AND_WORKTREE_PROJECT_KEYS,
@@ -438,6 +443,12 @@ describe("RubatoMobileCompositeSettingsPages", () => {
     act(() => root.render(<RubatoAdvancedSettingsRouteScreen />));
     expect(container.querySelector('[data-screen-title="Advanced"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="upstream-maintenance"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="machine-beta-deleteOldToolCalls"]')).not.toBeNull();
     expect(container.querySelector('[data-row-target="SettingsArchive"]')).not.toBeNull();
+  });
+
+  it("surfaces Fast worktree checkout on Git & Worktrees when connected", () => {
+    act(() => root.render(<RubatoGitAndWorktreesRouteScreen />));
+    expect(container.querySelector('[data-testid="machine-beta-fastWorktreeCheckout"]')).not.toBeNull();
   });
 });
