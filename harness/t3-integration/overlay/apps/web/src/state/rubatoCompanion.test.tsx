@@ -94,6 +94,53 @@ it("decodes both kinds of Antigravity effort without splitting a native model", 
   expect(defaultCompanionAgyEffort("agy/main/gemini-4-carbon")).toBe("medium");
 });
 
+it.each([60_000, 3_000])("shares the %ims schedule between consumers mounted at different times", async (delay) => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const roster = vi.spyOn(rubatoCompanion, "companions");
+  const threads = vi.spyOn(rubatoCompanion, "thread");
+  if (delay === 3_000) {
+    fake.saved.set("segno", { enabled: true, heartbeat: { enabled: true }, schedule: { sources: [] } });
+    threads.mockResolvedValue({ threadId: null });
+  }
+  function Viewer() { useRubatoCompanion(); return null; }
+  const root = createRoot(document.createElement("div"));
+  const show = (names: string[]) => act(async () => root.render(<>{names.map(name => <Viewer key={name} />)}</>));
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await show(["rail"]);
+    await tick(delay / 2);
+    const beforeOpen = roster.mock.calls.length;
+    await show(["rail", "room"]);
+    expect(roster).toHaveBeenCalledTimes(beforeOpen + 1);
+    roster.mockClear();
+    threads.mockClear();
+    await tick(2 * delay);
+    // One roster and its two thread lookups on each tick, not once per component.
+    expect([roster.mock.calls.length, threads.mock.calls.length]).toEqual([2, 4]);
+    await show(["room"]);
+    await tick(delay);
+    expect(roster).toHaveBeenCalledTimes(3);
+    if (delay === 3_000) {
+      // The engine has created the room. Leave the quicker startup cadence behind.
+      threads.mockRestore();
+      await tick(delay);
+      roster.mockClear();
+      await tick(30_000);
+      expect(roster).not.toHaveBeenCalled();
+      await tick(30_000);
+      expect(roster).toHaveBeenCalledTimes(1);
+    }
+    await show([]);
+    roster.mockClear();
+    await tick(60_000);
+    expect(roster).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
 it("the rendered list switches homes and subsequent settings requests without changing the sibling", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
