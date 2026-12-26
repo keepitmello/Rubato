@@ -10,7 +10,7 @@ import { RoomReadReceipt, unreadRow, useDeliveryCopy, useRoomDelivery } from "./
 import { roomItems } from "./roomModel";
 import { PresentationRow, RoomPresentation } from "./RoomPresentation";
 
-const state = vi.hoisted(() => ({ post: vi.fn(), web: vi.fn(), alert: vi.fn(), link: vi.fn(), locale: "en" }));
+const state = vi.hoisted(() => ({ post: vi.fn(), web: vi.fn(), alert: vi.fn(), link: vi.fn(), locale: "en", os: "ios" as "ios" | "android" }));
 vi.mock("./rubatoHttp", () => ({ postRubato: state.post }));
 vi.mock("gt-react-native", () => ({ useLocale: () => state.locale }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({}) }));
@@ -21,6 +21,7 @@ vi.mock("react-native-webview", () => ({ WebView: (props: unknown) => { state.we
 vi.mock("react-native", () => {
   const container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
   return {
+    Platform: { get OS() { return state.os; } },
     StyleSheet: { hairlineWidth: 0.5 }, Alert: { alert: state.alert }, Linking: { openURL: state.link },
     Modal: container, View: container, ScrollView: container, ActivityIndicator: () => null,
     Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => <button type="button" onClick={onPress}>{children}</button>,
@@ -41,6 +42,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   state.locale = "en";
+  state.os = "ios";
   vi.resetAllMocks();
 });
 
@@ -185,4 +187,18 @@ it("isolates HTML and requires a native confirmation before one versioned choice
     companionId: "segno", key: card.key, actionId: "yes", updatedAt: card.updatedAt,
   });
   expect(chosen).toHaveBeenCalledTimes(1);
+});
+
+it("omits iOS-only dataDetectorTypes on Android and disables multi-window WebViews", async () => {
+  const page = { ...card, html: "<p>Hi</p>", actions: [] };
+  state.post.mockResolvedValue({ presentation: page });
+  state.os = "android";
+  await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={vi.fn()} onClose={vi.fn()} />));
+  expect(state.web.mock.calls[0]![0]).toMatchObject({ dataDetectorTypes: undefined, setSupportMultipleWindows: false });
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  state.web.mockClear();
+  state.os = "ios";
+  await act(async () => root.render(<RoomPresentation card={card} environmentId={env} companionId="segno" onChosen={vi.fn()} onClose={vi.fn()} />));
+  expect(state.web.mock.calls[0]![0]).toMatchObject({ dataDetectorTypes: "none", setSupportMultipleWindows: false });
 });

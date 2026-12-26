@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { presentationDocument, presentationUrl, type Presentation, type PresentationCard } from "@t3tools/shared/rubatoRoomDelivery";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
@@ -41,12 +41,13 @@ function PresentationCanvas({ html }: { html: string }) {
   }, [html, themeAppearance, theme]);
   // RN hands URLs *outside* originWhitelist to Linking. Route everything through the deny-by-default
   // callback instead. No onMessage bridge: only the native footer below can submit or navigate.
+  // Android's Fabric WebView forwards string dataDetectorTypes raw and crashes on the array spec.
   return <WebView source={source} style={{ flex: 1, backgroundColor: theme["--color-sheet-solid"] }}
     originWhitelist={["*"]} onShouldStartLoadWithRequest={({ url }) => url === "about:blank" || url === "about:srcdoc"}
-    incognito javaScriptEnabled javaScriptCanOpenWindowsAutomatically={false} domStorageEnabled={false}
-    sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} allowFileAccess={false}
+    incognito javaScriptEnabled javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false}
+    domStorageEnabled={false} sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} allowFileAccess={false}
     allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false} mixedContentMode="never"
-    allowsLinkPreview={false} dataDetectorTypes="none" />;
+    allowsLinkPreview={false} dataDetectorTypes={Platform.OS === "ios" ? "none" : undefined} />;
 }
 
 export function RoomPresentation(props: {
