@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BOARD_LIMITS, lifecycleOf, readStatusBoard, sayLine, transcriptFacts } from '../src/status-board/scan.mjs';
 import { createStatusBoardService } from '../src/status-board/service.mjs';
+import { createInspector } from '../../pi-server/src/session-inspect.mjs';
 
 const NOW = Date.parse('2026-11-10T07:00:00.000Z');
 const LEAD = '01a1b592-b752-708d-b41e-9347589cdfbb';
@@ -16,11 +17,11 @@ const said = (text) => ({ type: 'text', text });
 const call = (name, args) => ({ type: 'toolCall', id: `c_${name}`, name, arguments: args });
 const result = (offsetMs) => line({ type: 'message', timestamp: iso(offsetMs), message: { role: 'toolResult', toolCallId: 'c', content: [said('ok')] } });
 
-async function fixture(t) {
+async function fixture(t, stateDirName = 'task') {
   const root = await mkdtemp(path.join(tmpdir(), 'rb-status-board-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cwd = path.join(root, 'project');
-  const state = path.join(cwd, '.rubato', 'task');
+  const state = path.join(cwd, '.rubato', stateDirName);
   const agentDir = path.join(root, 'agent');
   const run = path.join(state, 'teams', 'runtime', 'run-1');
   await mkdir(path.join(run, 'tasks'), { recursive: true });
@@ -321,4 +322,26 @@ test('unchanged teams aged off the board are not parsed; an old active or reopen
   await rename(stateFile + '.tmp', stateFile);
   assert.equal((await scan())[0].status, 'active', 'a replacement can reopen an old run');
   assert.equal((await scan())[0].status, 'active', 'an old timestamp alone is never proof of completion');
+});
+
+test('an upgraded team opens the same member from its lead, its member board and the dashboard', async t => {
+  const f = await fixture(t, 'senpi-task');
+  await writeFile(path.join(f.run, 'state.json'), JSON.stringify({ teamRunId: 'run-1', teamName: 'team',
+    leadSessionId: LEAD, status: 'active', members: [{ name: 'owner', status: 'starting' }] }));
+  await writeFile(path.join(f.run, 'senpi-task-members.json'), JSON.stringify({ owner: 'st_1' }));
+  const inspector = createInspector({ cwds: () => [f.cwd], agentDir: f.agentDir });
+  async function check(id) {
+    await f.record(id, { name: 'team:run-1:owner', status: 'running' });
+    const [lead] = await inspector.boards({ sessionId: LEAD, cwd: f.cwd });
+    assert.equal(lead.members[0].agentId, id);
+    assert.equal(lead.members[0].status, 'running');
+    assert.deepEqual(await inspector.boards({ agentId: id }), [lead]);
+    const { groups } = await readStatusBoard({ cwds: [f.cwd], now: NOW, agentDir: f.agentDir, alive: () => true });
+    assert.equal(groups[0].members[0].lifecycle, 'live');
+    assert.equal(groups[0].members[0].open.agentId, id);
+  }
+  await check('st_1');
+  // Replacing a member writes the current map without removing the old one.
+  await writeFile(path.join(f.run, 'task-members.json'), JSON.stringify({ owner: 'st_2' }));
+  await check('st_2');
 });
