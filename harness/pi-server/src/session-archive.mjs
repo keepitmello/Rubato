@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { ARCHIVE_ENTRY, INIT_ENTRY, MODE_ENTRY, NOTE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
+import { ARCHIVE_ENTRY, ARCHIVE_SUFFIX, INIT_ENTRY, MODE_ENTRY, NOTE_ENTRY, PREPARE_ENTRY, REMINDER_ENTRY, isWindowCompaction } from '../../rubato-pi/src/context-notes/protocol.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { COMPANION_MODEL_ENTRY } from './companion-agy.mjs';
 import { SIDE_CHAT_ENTRY } from '../../pi-runtime/features/session-link/side-chat.mjs';
@@ -16,8 +16,7 @@ import { TITLE_ENTRY } from '../../pi-runtime/features/session-title/session-tit
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
 import { SCHEDULED_AGY_ENTRY } from './scheduled-agy.mjs';
 
-export { ARCHIVE_ENTRY };
-export const ARCHIVE_SUFFIX = '-archive';
+export { ARCHIVE_ENTRY, ARCHIVE_SUFFIX };
 export const DEFAULT_KEEP_WINDOWS = 10;
 /** Runtime hysteresis: archive two windows at a time so every rollover does not rewrite the active file. */
 export const DEFAULT_TRIGGER_WINDOWS = DEFAULT_KEEP_WINDOWS + 2;

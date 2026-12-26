@@ -25,6 +25,7 @@ export const REMINDER_ENTRY = "rubato.context-window.reminder.v1";
 export const NUDGE_ENTRY = "rubato.context-note.nudge.v1";
 /** Marker left in a rotated active session file pointing to immutable archived window segments. */
 export const ARCHIVE_ENTRY = "rubato.archive";
+export const ARCHIVE_SUFFIX = "-archive";
 export const BOOTSTRAP_PREFIX = "<rubato_context_window_v1>\n";
 export const BOOTSTRAP_END = "\n</rubato_context_window_v1>";
 

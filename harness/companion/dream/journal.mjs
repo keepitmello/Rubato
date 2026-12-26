@@ -8,7 +8,7 @@ import { SESSION_MESSAGE_TYPE, SYSTEM_ANCHOR } from '../../pi-runtime/features/s
 import { originOf, sourceText } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { COMPANION_ENTRY } from '../companion.mjs';
 import { isRestartContinuation } from '../answer-check.mjs';
-import { ARCHIVE_SUFFIX } from '../../pi-server/src/session-archive.mjs';
+import { ARCHIVE_SUFFIX } from '../../rubato-pi/src/context-notes/protocol.mjs';
 
 export function scheduledSessionIds(env = process.env) {
   const ids = new Set();
