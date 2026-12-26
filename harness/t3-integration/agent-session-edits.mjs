@@ -7,6 +7,7 @@
 export const agentSessionOverlays = [
   'apps/web/src/components/RubatoAgentSession.tsx',
   'apps/web/src/components/RubatoAgentSession.test.tsx',
+  'apps/web/src/components/RubatoAgentSession.poll.test.tsx',
   'apps/web/src/components/RubatoPanelComposer.tsx',
   'apps/web/src/components/RubatoPanelComposer.test.tsx',
   'apps/web/src/components/rubatoAgentTimeline.ts',
