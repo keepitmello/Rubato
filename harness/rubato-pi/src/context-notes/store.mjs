@@ -4,7 +4,7 @@ import { mkdirSync, lstatSync, chmodSync, rmSync } from "node:fs";
 import { readdir, lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { INSTRUCTIONS, ORIGINS, originOf, userHistoryNote } from "./continuity.mjs";
-import { CHECKPOINT_NOTE, FRESH_COMPANION_WINDOW_SOURCE, INIT_ENTRY, LEGACY_USER_NOTE, NOTE_ENTRY, USER_HISTORY_NOTE, branchWindow,
+import { ARCHIVE_ENTRY, CHECKPOINT_NOTE, FRESH_COMPANION_WINDOW_SOURCE, INIT_ENTRY, LEGACY_USER_NOTE, NOTE_ENTRY, USER_HISTORY_NOTE, branchWindow,
   codepointSlice, isWindowCompaction, messageText, notePath, notePrefix, validateWindow } from "./protocol.mjs";
 
 export function databasePath(agentDir, sessionId) {
@@ -273,6 +273,7 @@ export class ContextNotesStore {
     const archivedNow = [];
     let firstBoundaryIndex = grown ? this.firstBoundaryIndex : -1;
     let lastBoundaryIndex = grown ? this.lastBoundaryIndex : -1;
+    let carriedWindows = null;
     let nextVirtualCache = null;
     let notesDirty = !grown;
     this.transaction(() => {
@@ -284,8 +285,23 @@ export class ContextNotesStore {
         const entry = branch[ordinal];
         if (!entry || typeof entry.id !== "string") throw new Error("식별자가 없는 세션 항목이 있어요.");
         if (isWindowCompaction(entry)) {
+          carriedWindows = null;
           window = validateWindow(entry.details.window);
           putWindow.run(window.windowId, window.firstWindowId, window.previousWindowId, window.number);
+        }
+        if (entry.type === "custom" && entry.customType === ARCHIVE_ENTRY && entry.data?.carriedWindows && typeof entry.data.carriedWindows === "object") {
+          carriedWindows = new Map();
+          for (const [wid, win] of Object.entries(entry.data.carriedWindows)) {
+            const validated = validateWindow(win);
+            if (validated.windowId !== wid) throw new Error("아카이브된 문맥 창 식별자가 일치하지 않아요.");
+            putWindow.run(validated.windowId, validated.firstWindowId, validated.previousWindowId, validated.number);
+            carriedWindows.set(wid, validated);
+          }
+        }
+        if (entry.type === "custom" && entry.customType === ARCHIVE_ENTRY && entry.data?.lastArchivedWindow) {
+          const archived = validateWindow(entry.data.lastArchivedWindow);
+          putWindow.run(archived.windowId, archived.firstWindowId, archived.previousWindowId, archived.number);
+          window = archived;
         }
         if (this.isRolloverBoundary(entry)) {
           if (firstBoundaryIndex < 0) firstBoundaryIndex = ordinal;
@@ -295,7 +311,7 @@ export class ContextNotesStore {
           const data = entry.data;
           const path = notePath(data.path);
           if (typeof data.text !== "string" || Buffer.byteLength(data.text) > this.maxNoteBytes) throw new Error("저장된 노트 크기가 올바르지 않아요.");
-          if (data.windowId !== window.windowId) throw new Error("노트가 기록된 문맥 창과 노트의 식별자가 달라요.");
+          if (data.windowId !== window.windowId && !carriedWindows?.has(data.windowId)) throw new Error("노트가 기록된 문맥 창과 노트의 식별자가 달라요.");
           putNote.run(entry.id, path, data.text, data.windowId, data.throughUserId ?? null, ordinal, data.operationId ?? null);
           const saved = getNote.get(entry.id);
           if (saved.text !== data.text || saved.path !== path || saved.window_id !== data.windowId ||

@@ -20,6 +20,7 @@ import {
 import { VOICE_FRONT_OPEN_EVENT, openCompanionVoiceFront } from './companion-voice-front.mjs';
 import { SCHEDULED_AGY_ENTRY, SCHEDULED_ACCOUNT_ERROR, scheduledAgy } from './scheduled-agy.mjs';
 import { installNativeLiveProgress } from './native-live-progress.mjs';
+import { archiveSessionFile, DEFAULT_KEEP_WINDOWS, DEFAULT_TRIGGER_WINDOWS } from './session-archive.mjs';
 
 const AGY_ROUTE = Symbol('rubato.hosted.agy-route');
 const AGY_DISPOSE = Symbol('rubato.hosted.agy-dispose');
@@ -590,6 +591,11 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
     },
     async createRuntime(metadata, inMemory) {
       if (!inMemory) runMigrations(metadata.cwd);
+      if (!inMemory && metadata.file) {
+        try {
+          archiveSessionFile(metadata.file, { keepWindows: DEFAULT_KEEP_WINDOWS, triggerWindows: DEFAULT_KEEP_WINDOWS + 1 });
+        } catch { /* Never block session open if archive rollover fails. */ }
+      }
       const parsed = parseArgs(buildStockPiArgs(['--mode', 'rpc']));
       const sessionManager = inMemory ?? SessionManager.open(metadata.file, path.dirname(metadata.file));
       if (!inMemory && sessionManager.getSessionId() !== metadata.id) throw new Error('Persisted session identity changed before open');
@@ -694,9 +700,34 @@ export async function loadHostedRuntime({ runtimeRoot, agentDir }) {
         }),
         runRpcMode: (runtime, transport) => scope.run(async () => {
           const pendingAgyModels = new Map();
+          let archivePending = false;
+          const maybeArchiveIdle = () => {
+            if (!archivePending || runtime.session.isStreaming || runtime.session.isCompacting) return;
+            archivePending = false;
+            const manager = runtime.session.sessionManager;
+            const sessionFile = manager?.getSessionFile?.();
+            if (!sessionFile) return;
+            const leafBefore = manager.getLeafId();
+            try {
+              const result = archiveSessionFile(sessionFile, {
+                keepWindows: DEFAULT_KEEP_WINDOWS,
+                triggerWindows: DEFAULT_TRIGGER_WINDOWS,
+                commitGuard: () => !runtime.session.isStreaming && !runtime.session.isCompacting && manager.getLeafId() === leafBefore,
+              });
+              if (result.archived && typeof manager.setSessionFile === 'function') {
+                manager.setSessionFile(sessionFile);
+              }
+            } catch { /* Never fail a live session on background archive rollover. */ }
+          };
           const wrappedTransport = {
             ...transport,
             output: (frame) => {
+              if (frame?.type === 'compaction_end' && !frame.aborted && !frame.errorMessage) {
+                archivePending = true;
+                if (!runtime.session.isStreaming) queueMicrotask(maybeArchiveIdle);
+              } else if (archivePending && frame?.type === 'agent_end') {
+                queueMicrotask(maybeArchiveIdle);
+              }
               if (!metadata.companion && !scheduled) acceptNativeModelResponse(runtime, frame);
               if (metadata.companion && frame?.type === 'response' && frame.command === 'get_state' && frame.success && (runtime[AGY_RESTORE_ERROR] || companionSelection)) {
                 return transport.output({ ...frame, data: { ...frame.data, companionSelection, companionModelError: runtime[AGY_RESTORE_ERROR] } });

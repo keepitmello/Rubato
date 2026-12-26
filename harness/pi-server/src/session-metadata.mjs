@@ -7,6 +7,7 @@ import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/mes
 import { SYSTEM_PROMPT_REPLACEMENT_ENTRY } from '../../pi-runtime/features/session-prompt/patches.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { SCHEDULED_AGY_ENTRY } from './scheduled-agy.mjs';
+import { ARCHIVE_ENTRY } from './session-archive.mjs';
 
 /** Bytes kept from the file's start and from just before the resume point (see `readSessionMetadataFrom`). */
 const EDGE = 256;
@@ -47,6 +48,17 @@ function foldLine(fold, line) {
     if (entry.type === 'custom' && entry.customType === SCHEDULED_AGY_ENTRY && typeof entry.data?.model === 'string') {
       fold.agyModel = entry.data.model;
       fold.agyThinking = typeof entry.data.thinking === 'string' ? entry.data.thinking : undefined;
+    }
+    // Not Pi's: archived older windows preserve total messageCount, firstMessage, and creator.
+    if (entry.type === 'custom' && entry.customType === ARCHIVE_ENTRY && entry.data && typeof entry.data === 'object') {
+      const archived = Number(entry.data.archivedMessages);
+      if (Number.isFinite(archived) && archived > 0) fold.messageCount += archived;
+      if (!fold.firstMessage && typeof entry.data.firstMessage === 'string' && entry.data.firstMessage) {
+        fold.firstMessage = entry.data.firstMessage;
+      }
+      if (!fold.creator && entry.data.creator && typeof entry.data.creator === 'object') {
+        fold.creator = entry.data.creator;
+      }
     }
     // The persisted opening handoff distinguishes a lead from a conversation the companion
     // only messaged later. This also works for leads created before the app showed them.
@@ -186,4 +198,4 @@ function replacementSummary(data) {
  * is thrown away, so changing this reader, any helper in this file, or the side-chat marker it
  * looks for invalidates every saved index without anyone remembering to bump a number. */
 export const SESSION_METADATA_VERSION = createHash('sha256')
-  .update(readFileSync(new URL(import.meta.url))).update('\0').update(SIDE_CHAT_ENTRY).update('\0').update(SYSTEM_PROMPT_REPLACEMENT_ENTRY).update('\0').update(COMPANION_ENTRY).digest('hex').slice(0, 16);
+  .update(readFileSync(new URL(import.meta.url))).update('\0').update(SIDE_CHAT_ENTRY).update('\0').update(SYSTEM_PROMPT_REPLACEMENT_ENTRY).update('\0').update(COMPANION_ENTRY).update('\0').update(ARCHIVE_ENTRY).digest('hex').slice(0, 16);

@@ -8,6 +8,7 @@ import { SESSION_MESSAGE_TYPE, SYSTEM_ANCHOR } from '../../pi-runtime/features/s
 import { originOf, sourceText } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { COMPANION_ENTRY } from '../companion.mjs';
 import { isRestartContinuation } from '../answer-check.mjs';
+import { ARCHIVE_SUFFIX } from '../../pi-server/src/session-archive.mjs';
 
 export function scheduledSessionIds(env = process.env) {
   const ids = new Set();
@@ -30,7 +31,9 @@ function* files(dir, nested = false) {
   for (const entry of entries) {
     const file = path.join(dir, entry.name);
     if (entry.isFile() && file.endsWith('.jsonl')) yield file;
-    if (!nested && entry.isDirectory()) yield* files(file, true);
+    if (!nested && entry.isDirectory() && !entry.name.endsWith('-artifacts') && !entry.name.endsWith(ARCHIVE_SUFFIX)) {
+      yield* files(file, true);
+    }
   }
 }
 

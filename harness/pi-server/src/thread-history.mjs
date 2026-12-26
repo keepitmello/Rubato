@@ -2,6 +2,7 @@ import { open } from 'node:fs/promises';
 import { REPLY_TOOL, SAY_TOOL } from '../../companion/home.mjs';
 import { SESSION_MESSAGE_TYPE } from '../../pi-runtime/features/session-link/message.mjs';
 import { FRAME_BUDGET, PayloadTooLargeError } from './wire.mjs';
+import { ARCHIVE_ENTRY, archiveSegmentPath, isValidSegmentName } from './session-archive.mjs';
 
 // The app imports words, turn boundaries and delivery receipts, not provider inputs.
 // Project each row before retaining it: a single `read` can carry hundreds of frames.
@@ -71,13 +72,22 @@ async function backwards(handle, end, take) {
 
 export const PAGE_BYTES = 2 * 1024 * 1024;
 export async function threadPage({ file, id, version, since, maxBytes, cursor }) {
-  const handle = await open(file, 'r');
+  const segment = cursor?.segment;
+  const targetFile = segment !== undefined ? archiveSegmentPath(file, segment) : file;
+  if (!targetFile) throw new Error('Invalid history cursor');
+  const handle = await open(targetFile, 'r');
   try {
     const { size, dev, ino } = await handle.stat();
-    if (!Number.isFinite(since) && Number.isFinite(maxBytes) && size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
+    if (!cursor && !Number.isFinite(since) && Number.isFinite(maxBytes) && size > maxBytes) throw new PayloadTooLargeError(size, maxBytes);
     const identity = `${dev}:${ino}`;
-    if (cursor && (cursor.identity !== identity || !Number.isSafeInteger(cursor.end) ||
-      cursor.end <= 0 || cursor.end > size || typeof cursor.parent !== 'string')) throw new Error('Invalid history cursor');
+    if (cursor) {
+      const sameFileCursor = cursor.identity !== undefined;
+      if (sameFileCursor && (cursor.identity !== identity || !Number.isSafeInteger(cursor.end) || cursor.end <= 0 || cursor.end > size)) {
+        throw new Error('Invalid history cursor');
+      }
+      if (typeof cursor.parent !== 'string') throw new Error('Invalid history cursor');
+    }
+    const startEnd = cursor?.identity !== undefined ? cursor.end : size;
     const whole = !cursor && !Number.isFinite(since) && size <= PAGE_BYTES;
     const header = Buffer.allocUnsafe(whole ? size : Math.min(size, 4096));
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
@@ -96,6 +106,11 @@ export async function threadPage({ file, id, version, since, maxBytes, cursor })
       let entry;
       try { entry = JSON.parse(line); } catch { return true; }
       if (!entry || entry.type === 'session' || (parent !== undefined && entry.id !== parent)) return true;
+      if (entry.type === 'custom' && entry.customType === ARCHIVE_ENTRY
+          && isValidSegmentName(entry.data?.segment) && typeof entry.data?.previousParentId === 'string') {
+        next = { segment: entry.data.segment, parent: entry.data.previousParentId };
+        return false;
+      }
       if (Number.isFinite(since) && Date.parse(entry.timestamp) < since) return false;
       if (!model && entry.type === 'model_change') model = `${entry.provider}/${entry.modelId}`;
       const raw = entry.type === 'message' ? { entryId: entry.id, ...entry.message } : receivedRow(entry);
@@ -104,7 +119,7 @@ export async function threadPage({ file, id, version, since, maxBytes, cursor })
         const cost = size <= PAGE_BYTES ? 0 : Buffer.byteLength(JSON.stringify(message)) + 1;
         if (cost > FRAME_BUDGET - 4096) throw new PayloadTooLargeError(cost, FRAME_BUDGET);
         if (bytes && bytes + cost > PAGE_BYTES) {
-          next = { identity, end, parent: entry.id };
+          next = { ...(segment !== undefined ? { segment } : {}), identity, end, parent: entry.id };
           return false;
         }
         messages.push(message);
@@ -116,7 +131,7 @@ export async function threadPage({ file, id, version, since, maxBytes, cursor })
     if (whole) {
       const lines = header.toString().split('\n');
       for (let i = lines.length - 1; i > 0; i--) if (lines[i] && !take(lines[i])) break;
-    } else await backwards(handle, cursor?.end ?? size, take);
+    } else await backwards(handle, startEnd, take);
     return { sessionId: id, ...(Number.isFinite(since) ? { since } : { model }),
       messages: messages.reverse(), ...(next ? { next } : {}) };
   } finally { await handle.close(); }

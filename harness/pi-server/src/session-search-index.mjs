@@ -5,6 +5,7 @@ import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { blobToVector } from '../../msearch/src/store.mjs';
+import { ARCHIVE_SUFFIX, archiveSegmentFilesSync } from './session-archive.mjs';
 
 export const INDEX_VERSION = 4;
 export const TOOL_TEXT_MAX_CHARS = 2048;
@@ -287,7 +288,8 @@ function list(dir) {
 function transcripts(dir, items = list(dir)) {
   return items.filter(item => item.isFile() && item.name.endsWith('.jsonl')).map(item => path.join(dir, item.name));
 }
-// Match SessionFiles: root plus legacy cwd folders. Artifacts may themselves be JSONL.
+// Match SessionFiles: root plus legacy cwd folders, plus immutable window-archive segments.
+// Artifacts may themselves be JSONL and are excluded.
 function sessionFiles(dir) {
   const items = list(dir);
   const files = transcripts(dir, items);
@@ -296,9 +298,14 @@ function sessionFiles(dir) {
     if (!item.isDirectory()) continue;
     const folder = path.join(dir, item.name);
     if (folder.endsWith('-artifacts') && names.has(folder.replace(/-artifacts$/, '.jsonl'))) continue;
+    if (folder.endsWith(ARCHIVE_SUFFIX) && names.has(folder.replace(new RegExp(`${ARCHIVE_SUFFIX}$`), '.jsonl'))) continue;
     files.push(...transcripts(folder));
   }
-  return files;
+  const all = [...files];
+  for (const file of files) {
+    for (const seg of archiveSegmentFilesSync(file)) all.push(seg);
+  }
+  return all;
 }
 
 function* agentFiles(dir) {

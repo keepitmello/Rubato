@@ -12,6 +12,7 @@ import { PayloadTooLargeError } from './wire.mjs';
 import { COMPANION_ENTRY } from '../../companion/companion.mjs';
 import { readLeadRole, SYSTEM_PROMPT_LIMIT } from '../../rubato-pi/src/prompt-sources.mjs';
 import { LEAD_ROLE_ENTRY_TYPE } from '../../pi-runtime/features/prompt-rules/role-prompt.mjs';
+import { ARCHIVE_SUFFIX } from './session-archive.mjs';
 
 const fingerprint = (stats) => [stats.dev, stats.ino, stats.size, stats.mtimeNs, stats.ctimeNs, stats.mode].join(':');
 const newestFirst = (a, b) => b.modifiedAt - a.modifiedAt;
@@ -416,6 +417,7 @@ export class SessionFiles {
     // the engine's CPU; only Pi's older per-cwd folders hold conversations.
     const names = new Set(entries.map((entry) => entry.name));
     const artifacts = (name) => name.endsWith(ARTIFACTS_SUFFIX) && names.has(`${name.slice(0, -ARTIFACTS_SUFFIX.length)}.jsonl`);
+    const archives = (name) => name.endsWith(ARCHIVE_SUFFIX) && names.has(`${name.slice(0, -ARCHIVE_SUFFIX.length)}.jsonl`);
     const canonicalRoot = await realpath(this.root);
     this.#canonicalRoot = canonicalRoot;
     this.#rootMtimeNs = (await stat(canonicalRoot, { bigint: true }).catch(() => undefined))?.mtimeNs ?? null;
@@ -425,7 +427,7 @@ export class SessionFiles {
     this.#rootFiles = new Set(rootGroup.map((item) => item.file));
     // Folders by real path: only subfolders (root entries were already read above).
     const subfolders = entries
-      .filter((entry) => entry.isDirectory() && !artifacts(entry.name))
+      .filter((entry) => entry.isDirectory() && !artifacts(entry.name) && !archives(entry.name))
       .map((entry) => path.join(canonicalRoot, entry.name));
     await (this.#indexLoad ??= this.#loadIndex(canonicalRoot));
     const subGroups = await mapFiles(subfolders, async (dir) => {

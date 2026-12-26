@@ -23,6 +23,8 @@ export const USER_HISTORY_NOTE = "user.md";
 export const LEGACY_USER_NOTE = "legacy/user.md";
 export const REMINDER_ENTRY = "rubato.context-window.reminder.v1";
 export const NUDGE_ENTRY = "rubato.context-note.nudge.v1";
+/** Marker left in a rotated active session file pointing to immutable archived window segments. */
+export const ARCHIVE_ENTRY = "rubato.archive";
 export const BOOTSTRAP_PREFIX = "<rubato_context_window_v1>\n";
 export const BOOTSTRAP_END = "\n</rubato_context_window_v1>";
 
@@ -99,6 +101,14 @@ export function branchWindow(branch) {
   const init = branch.find((e) => e.type === "custom" && e.customType === INIT_ENTRY);
   let current = init ? validateWindow(init.data.window) : undefined;
   for (const entry of branch) {
+    if (entry?.type === "custom" && entry.customType === ARCHIVE_ENTRY && entry.data?.lastArchivedWindow) {
+      const archived = validateWindow(entry.data.lastArchivedWindow);
+      if (current && (archived.firstWindowId !== current.firstWindowId || archived.number < current.number)) {
+        throw new Error("문맥 창의 이전 기록 연결이 끊겼어요. 자동으로 복구한 것처럼 진행하지 않았어요.");
+      }
+      current = archived;
+      continue;
+    }
     if (!isWindowCompaction(entry)) continue;
     const data = decodeBootstrap(entry.summary);
     const window = validateWindow(entry.details.window);

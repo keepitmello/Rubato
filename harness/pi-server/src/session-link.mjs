@@ -37,6 +37,7 @@ import { CHECKPOINT_NOTE, NOTE_ENTRY, branchWindow, lastUserId, notePath } from 
 import { readAuthoritativeBranch } from '../../rubato-pi/src/context-notes/history-source.mjs';
 import { stripTerminalT3Context } from '../../rubato-pi/src/context-notes/continuity.mjs';
 import { branchOf, createInspector, isAgentId, mergeLiveEntries, projectEntriesForSearch, readEntries, readLiveEntries, turnAround, windowTurn, INSPECT_LIMITS } from './session-inspect.mjs';
+import { archiveLinkOf, archiveSegmentFiles, readArchiveLinkHead, walkArchiveBranchesSync } from './session-archive.mjs';
 
 /** Answered by the session-link extension inside the target runtime. */
 export const DELIVER_REQUEST = 'rubato.session-link.deliver';
@@ -459,11 +460,28 @@ async function recentMessages(file, id, { count, chars, tools, includeLive = fal
   if (unreadable) throw fail('unreadable', `The newest entry of conversation ${id} is larger than ${TAIL_BYTES.at(-1) / 1024 / 1024} MiB, so its recent messages cannot be read`);
   const live = includeLive ? await readLiveEntries(file, nowMs) : null;
   const merged = mergeLiveEntries(branch, live);
-  const summaries = project(merged.entries);
+  let summaries = project(merged.entries);
+  const archiveLink = archiveLinkOf(branch) ?? (rooted ? null : await readArchiveLinkHead(file));
+  let hasOlderArchive = Boolean(archiveLink);
+  if (summaries.length <= count && archiveLink) {
+    const prefix = [];
+    hasOlderArchive = false;
+    walkArchiveBranchesSync(file, archiveLink, (segBranch) => {
+      const segSummaries = project(segBranch);
+      prefix.unshift(...segSummaries);
+      if (prefix.length + summaries.length > count) {
+        hasOlderArchive = true;
+        return true;
+      }
+      if (archiveLinkOf(segBranch)) hasOlderArchive = true;
+      return false;
+    });
+    summaries = [...prefix, ...summaries];
+  }
   return {
     model: modelOf(branch),
     messages: summaries.slice(-count),
-    truncated: summaries.length > count || !rooted,
+    truncated: summaries.length > count || !rooted || hasOlderArchive,
     liveCount: merged.liveCount,
     liveUpdatedAt: merged.liveUpdatedAt,
   };
@@ -503,6 +521,80 @@ function beforeMessagesFromBranch(branch, id, beforeEntryId, { count, chars, too
     model: modelOf(branch),
     messages: summaries.slice(-count),
     truncated: summaries.length > count,
+    before: beforeEntryId,
+  };
+}
+
+function beforeMessagesWithArchives(branch, file, id, beforeEntryId, { count, chars, tools }) {
+  const project = (entries) => {
+    const list = entries.map((entry) => summarize(entry, chars, { tools })).filter(Boolean);
+    return tools ? list : collapseEmptyToolSteps(list);
+  };
+  const link = file ? archiveLinkOf(branch) : null;
+  const cursorIdx = branch.findIndex((entry) => entry.id === beforeEntryId);
+  if (cursorIdx >= 0) {
+    let summaries = project(branch.slice(0, cursorIdx));
+    if (!link || summaries.length > count) {
+      return {
+        model: modelOf(branch),
+        messages: summaries.slice(-count),
+        truncated: summaries.length > count || Boolean(link),
+        before: beforeEntryId,
+      };
+    }
+    let more = false;
+    const prefix = [];
+    walkArchiveBranchesSync(file, link, (segBranch) => {
+      const segSummaries = project(segBranch);
+      prefix.unshift(...segSummaries);
+      if (prefix.length + summaries.length > count) {
+        more = true;
+        return true;
+      }
+      return false;
+    });
+    summaries = [...prefix, ...summaries];
+    return {
+      model: modelOf(branch),
+      messages: summaries.slice(-count),
+      truncated: summaries.length > count || more,
+      before: beforeEntryId,
+    };
+  }
+  if (!link) {
+    throw fail('invalid', `No entry ${beforeEntryId} in ${id}; pass an entryId that session_read or session_search returned for it`);
+  }
+  let found = false;
+  let more = false;
+  const collected = [];
+  walkArchiveBranchesSync(file, link, (segBranch) => {
+    if (!found) {
+      const idx = segBranch.findIndex((entry) => entry.id === beforeEntryId);
+      if (idx < 0) return false;
+      found = true;
+      const segSummaries = project(segBranch.slice(0, idx));
+      collected.unshift(...segSummaries);
+      if (collected.length > count) {
+        more = true;
+        return true;
+      }
+      return false;
+    }
+    const segSummaries = project(segBranch);
+    collected.unshift(...segSummaries);
+    if (collected.length > count) {
+      more = true;
+      return true;
+    }
+    return false;
+  });
+  if (!found) {
+    throw fail('invalid', `No entry ${beforeEntryId} in ${id}; pass an entryId that session_read or session_search returned for it`);
+  }
+  return {
+    model: modelOf(branch),
+    messages: collected.slice(-count),
+    truncated: collected.length > count || more,
     before: beforeEntryId,
   };
 }
@@ -1302,23 +1394,52 @@ export function createSessionLink({ now = Date.now, pollMs = POLL_MS, followPoll
           if (activeOnly) {
             const merged = await loadActiveEntries();
             read = turnMessagesFromEntries(merged.entries, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+            if (!read && file) {
+              const link = archiveLinkOf(merged.entries);
+              if (link) {
+                walkArchiveBranchesSync(file, link, (segBranch) => {
+                  const hit = turnMessagesFromEntries(segBranch, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+                  if (hit) { read = { ...hit, model: modelOf(merged.entries) ?? hit.model }; return true; }
+                  return false;
+                });
+              }
+            }
             if (!read) throw fail('invalid', `No entry ${entryId} on the active branch of ${resolvedId}; pass an entryId from the current branch`);
           } else {
             const mergedLive = liveBranch ? await loadActiveEntries() : null;
             const fromLive = mergedLive ? turnMessagesFromEntries(mergedLive.entries, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex }) : null;
-            read = fromLive ?? await turnMessages([file], resolvedId, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
+            const filesToSearch = file ? [...await archiveSegmentFiles(file), file] : [];
+            read = fromLive ?? await turnMessages(filesToSearch, resolvedId, entryId, { count, chars, tools, offsetChars: offset, includeImage: wantImage, imageIndex: imgIndex });
           }
         } else if (beforeEntryId !== undefined) {
           const merged = await loadActiveEntries();
-          read = beforeMessagesFromBranch(merged.entries, resolvedId, beforeEntryId, { count, chars, tools });
+          read = beforeMessagesWithArchives(merged.entries, file, resolvedId, beforeEntryId, { count, chars, tools });
         } else if (liveBranch) {
           const merged = await loadActiveEntries();
           const list = merged.entries.map((entry) => summarize(entry, chars, { tools })).filter(Boolean);
-          const summaries = tools ? list : collapseEmptyToolSteps(list);
+          let summaries = tools ? list : collapseEmptyToolSteps(list);
+          const link = file ? archiveLinkOf(merged.entries) : null;
+          let hasOlderArchive = Boolean(link);
+          if (summaries.length <= count && link) {
+            const prefix = [];
+            hasOlderArchive = false;
+            walkArchiveBranchesSync(file, link, (segBranch) => {
+              const segList = segBranch.map((entry) => summarize(entry, chars, { tools })).filter(Boolean);
+              const segSummaries = tools ? segList : collapseEmptyToolSteps(segList);
+              prefix.unshift(...segSummaries);
+              if (prefix.length + summaries.length > count) {
+                hasOlderArchive = true;
+                return true;
+              }
+              if (archiveLinkOf(segBranch)) hasOlderArchive = true;
+              return false;
+            });
+            summaries = [...prefix, ...summaries];
+          }
           read = {
             model: modelOf(liveBranch.branch),
             messages: summaries.slice(-count),
-            truncated: summaries.length > count,
+            truncated: summaries.length > count || hasOlderArchive,
             liveCount: merged.liveCount,
             liveUpdatedAt: merged.liveUpdatedAt,
           };

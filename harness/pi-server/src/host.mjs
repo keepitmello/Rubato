@@ -23,6 +23,7 @@ import { wire, measure, EVENT_BUDGET, EVENTS_BUDGET, FRAME_BUDGET } from './wire
 import { createThreadRequests } from './thread-requests.mjs';
 import { validExternalOrigin } from './external-follow.mjs';
 import { isAgyModel, resolveAgyIdleTimeoutMs, t3StateDirOf } from './companion-agy.mjs';
+import { ARCHIVE_SUFFIX } from './session-archive.mjs';
 import { claudeSetupTokenPath } from '../../rubato-pi/src/anthropic-setup-token.mjs';
 
 const sameFields = (left, right) => {
@@ -783,6 +784,7 @@ export function createSessionHost({ sessionsDir, serverId, idleMs = 60000, agyId
               await handles.get(id)?.close();
               await rm(metadata.file, { force: true });
               await rm(metadata.file.replace(/\.jsonl$/, '-artifacts'), { force: true, recursive: true });
+              await rm(metadata.file.replace(/\.jsonl$/, ARCHIVE_SUFFIX), { force: true, recursive: true });
               if (refreshing) await refreshing;
               await refresh();
               return null;
