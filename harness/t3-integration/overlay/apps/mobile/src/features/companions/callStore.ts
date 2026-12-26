@@ -268,6 +268,9 @@ let androidSpeakerTouched = false;
 let androidLastStoppedAt = 0;
 // Android's service, hardware volume stream and AudioSession are shared by every room.
 let androidTeardown: Promise<void> | undefined;
+// The Mac keeps a companion busy until hangup finishes, even after the phone hides the call.
+const androidHangups = new Map<string, Promise<void>>();
+const companionKey = (env: EnvironmentId, companion: string) => JSON.stringify([env, companion]);
 let releaseCallAudio: (() => void) | null = null;
 const remoteAudioTracks = new Set<RemoteTrack>();
 /**
@@ -516,7 +519,18 @@ async function fail(text: string) {
 }
 
 /** Leaves the call on this phone, tells the Mac and takes it off the system call screen. */
-async function finish(reason: RubatoCallEndReason) {
+function finish(reason: RubatoCallEndReason): Promise<void> {
+  const current = view.current;
+  const done = leaveCall(reason);
+  if (Platform.OS !== "android" || !current) return done;
+  const key = companionKey(current.environmentId, current.call.companion);
+  androidHangups.set(key, done);
+  return done.finally(() => {
+    if (androidHangups.get(key) === done) androidHangups.delete(key);
+  });
+}
+
+async function leaveCall(reason: RubatoCallEndReason) {
   const current = view.current;
   const ending = room;
   const stopAndroidAudio = androidAudioSessionActive;
@@ -785,6 +799,8 @@ export const callActions = {
       publish({ error: copy.micPermissionDenied });
       return;
     }
+    const previous = androidHangups.get(companionKey(environmentId, companion));
+    if (previous) await previous;
     if (view.current || room) return;
     let joined: Joined;
     try {
