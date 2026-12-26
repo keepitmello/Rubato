@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const native = vi.hoisted(() => ({
   os: "ios" as "ios" | "android",
   hasRubatoCall: true,
+  environmentIds: ["mac"],
   calls: [] as { uuid: string; state: string }[],
   voipToken: "tok-123" as string | null,
   endCall: vi.fn(),
@@ -116,13 +117,13 @@ vi.mock("../../../modules/rubato-call", () => ({
   },
 }));
 vi.mock("./rubatoHttp", () => ({
-  pairedEnvironmentIds: () => ["mac"],
+  pairedEnvironmentIds: () => native.environmentIds,
   isRubatoRequestError: () => false,
   postRubato: async (_env: string, _route: string, action: string, ...args: unknown[]) => {
     if (action === "calls") return native.history(...args);
     if (action === "dial") return native.dial(...args);
     if (action === "answer") return native.answer(...args);
-    if (action === "live") return native.live(...args);
+    if (action === "live") return native.live(_env, ...args);
     return {};
   },
 }));
@@ -137,6 +138,7 @@ async function store() {
 beforeEach(() => {
   native.os = "ios";
   native.hasRubatoCall = true;
+  native.environmentIds = ["mac"];
   native.calls = [];
   native.events = [];
   native.voipToken = "tok-123";
@@ -339,6 +341,22 @@ describe("Android calls", () => {
       expect(native.dial).not.toHaveBeenCalled();
       expect(native.startAudioSession).not.toHaveBeenCalled();
       expect(native.events).toEqual([]);
+    },
+  );
+
+  it.each([["mac", "other"], ["other", "mac"]])(
+    "keeps the incoming call when polling %s then %s, until it ends",
+    async (first, second) => {
+      native.environmentIds = [first, second];
+      const ring = { id: "r1", companion: "roo", status: "ringing", direction: "incoming" };
+      native.live.mockImplementation(async (env: string) => env === "mac" ? [ring] : []);
+      const { pollLiveRings, readCallView } = await store();
+
+      await pollLiveRings();
+      expect(readCallView().ringing).toMatchObject({ id: "r1", environmentId: "mac" });
+      native.live.mockResolvedValue([]);
+      await pollLiveRings();
+      expect(readCallView().ringing).toBeNull();
     },
   );
 
