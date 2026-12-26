@@ -482,10 +482,11 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
     for (const cwd of new Set(allCwds)) for (const dir of taskStateDirs(cwd)) dirs.add(await realpath(dir).catch(() => dir));
     return [...dirs];
   }
-  async function recordsIn(stateDir) {
+  async function recordsIn(stateDir, wantedFiles) {
     const records = [];
+    if (wantedFiles?.size === 0) return records;
     for (const entry of await list(path.join(stateDir, 'tasks'))) {
-      if (!entry.isFile() || !/^st_.+\.json$/.test(entry.name)) continue;
+      if (!entry.isFile() || !/^st_.+\.json$/.test(entry.name) || (wantedFiles && !wantedFiles.has(entry.name))) continue;
       const record = await readJson(path.join(stateDir, 'tasks', entry.name));
       if (record?.task_id) records.push(record);
     }
@@ -649,15 +650,20 @@ export function createInspector({ agentDir, sessionsDir, cwds, titleOf = () => u
 
   /** Boards of the team runs a conversation led, or of the team a subagent belongs to. */
   async function boards({ sessionId, cwd, agentId }) {
+    // Board rows use only their registered members' task records, not the project's entire task history.
+    const recordsFor = (stateDir, teams) => recordsIn(stateDir,
+      new Set(teams.flatMap((team) => Object.values(team.members).map((id) => `${id}.json`))));
     if (agentId) {
       const found = await agent(agentId);
       if (!found?.member) return [];
-      return [await board(found.member.team, await recordsIn(found.stateDir))];
+      const team = found.member.team;
+      return [await board(team, await recordsFor(found.stateDir, [team]))];
     }
     const result = [];
     for (const stateDir of taskStateDirs(cwd)) {
-      const records = await recordsIn(stateDir);
-      for (const team of await teamsIn(stateDir)) if (team.state.leadSessionId === sessionId) result.push(await board(team, records));
+      const teams = (await teamsIn(stateDir)).filter((team) => team.state.leadSessionId === sessionId);
+      const records = await recordsFor(stateDir, teams);
+      for (const team of teams) result.push(await board(team, records));
     }
     return result;
   }
