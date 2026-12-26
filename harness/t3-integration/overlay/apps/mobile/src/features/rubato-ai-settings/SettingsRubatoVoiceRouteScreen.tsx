@@ -654,7 +654,7 @@ export function SettingsRubatoVoiceRouteScreen() {
         <Sheet title={gt`Live dictation provider`} onClose={() => setProviderSheetOpen(false)}>
           <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="gap-5 px-5 pt-2 pb-8">
             <SettingsSection title={gt`Live dictation provider`}>
-              {VOICE_LIVE_PROVIDERS.map((provider, index) => (
+              {VOICE_LIVE_PROVIDERS.filter((provider) => provider !== "macos" || status.macosSpeech?.supported).map((provider, index) => (
                 <ListChoiceRow
                   key={provider}
                   label={renderProviderLabel(provider)}
@@ -663,7 +663,9 @@ export function SettingsRubatoVoiceRouteScreen() {
                       ? gt`ElevenLabs Scribe v3 Live first, falling back to OpenAI.`
                       : provider === "elevenlabs"
                         ? gt`ElevenLabs Scribe v3 Live on your Mac.`
-                        : gt`OpenAI live dictation on your Mac.`
+                        : provider === "macos"
+                          ? gt`On-device macOS Speech for calls (composer dictation falls back to Auto).`
+                          : gt`OpenAI live dictation on your Mac.`
                   }
                   selected={(status.liveProvider ?? "auto") === provider}
                   separated={index > 0}
