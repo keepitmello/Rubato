@@ -867,3 +867,20 @@ test('hosted sessionId "current" offloads stored active-branch and .live.json re
   assert.equal(liveHit.results.length, 1);
   assert.equal(liveHit.results[0].hits[0].entryId, 'live-1');
 });
+
+test('an explicit workspace finds its project term before a global search warms unrelated sources', async t => {
+  const { root, add, ids } = fixture(t);
+  const project = path.join(root, 'audio');
+  const other = path.join(root, 'other');
+  for (let i = 0; i < 10; i++) {
+    add('audio' + i, '', i < 6 ? 'Track metronome changes' : 'Draft new instrument', project);
+    add('other' + i, '', 'Review upcoming delivery', other);
+  }
+  const searchProject = () => ids('metronome', { cwd: project });
+  const cold = await searchProject();
+  await ids('delivery');
+  const warm = await searchProject();
+  assert.equal(warm.length, 6);
+  assert.deepEqual(cold.sort(), warm.sort());
+  assert.deepEqual(await ids('error', { cwd: project }), []);
+});

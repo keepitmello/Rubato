@@ -379,7 +379,9 @@ export async function searchIndex(options, { query, sessionId, cwd, exclude, too
       eligible.set(row.key, info);
     }
     if (sessionId !== undefined && !ids.has(sessionId) && !await options.known(sessionId)) return { ...empty, unknown: true };
-    const scoped = sessionId !== undefined;
+    // Workspace refreshes can leave unrelated conversations unindexed. Their absence
+    // is not evidence that a workspace term is common across the whole profile.
+    const scoped = sessionId !== undefined || cwd !== undefined;
     if (!eligible.size || !weigh(db, terms, tools, ids.size, terms.length === 1, scoped)) return empty;
     const exactOnly = identifier.test(query);
     const lanes = [{ query, terms }];
