@@ -159,11 +159,14 @@ test('ACP app progress selects the reply from merged content, without making too
   assert.ok(complete.latestAssistant.text.startsWith('Checking…'));
   assert.equal(complete.latestAssistant.text.length, LIMITS.followPreviewChars + 1);
   // Non-following callers (e.g. session_wait / session_read) keep the 1200-char default cap.
-  const nonFollowing = await threads.progress('thread-agy-1', {
+  const nonFollowing = () => threads.progress('thread-agy-1', {
     following: false, charsDefault: LIMITS.charsDefault, textCharsLimit: LIMITS.textChars,
   });
-  assert.equal(nonFollowing.final.text, answer);
-  assert.equal(nonFollowing.final.fullText, undefined);
+  const atLimit = 'a'.repeat(LIMITS.charsDefault - 1) + '!';
+  project(atLimit);
+  assert.deepEqual((await nonFollowing()).final, { entryId: 'msg-2', text: atLimit });
+  project(atLimit + '?');
+  assert.deepEqual((await nonFollowing()).final, { entryId: 'msg-2', text: atLimit + '…' });
 
   // The inline tool block counts even when a separate tool projection is unavailable.
   db.exec('DELETE FROM orchestration_v2_projection_turn_items');
