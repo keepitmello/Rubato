@@ -130,6 +130,42 @@ function makeFixtureDb(dbPath, workspaceDir) {
   db.close();
 }
 
+test('listing app threads respects worktrees and keeps the detailed status precedence', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rubato-app-list-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbPath = path.join(root, 'state.sqlite');
+  const cwd = path.join(root, 'worktree');
+  makeFixtureDb(dbPath, root);
+  const db = new DatabaseSync(dbPath);
+  t.after(() => db.close());
+  const store = createAppThreadStore({ dbPath });
+  const id = 'thread-agy-1';
+  const updatePayload = db.prepare('UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?');
+  updatePayload.run(JSON.stringify({ worktreePath: cwd }), id);
+  assert.deepEqual(await store.list({ cwd: root }), []);
+  const check = async (status) => {
+    const [item, ...rest] = await store.list({ cwd, query: 'AgY AuTh' });
+    assert.equal(rest.length, 0);
+    assert.equal(item?.sessionId, id);
+    const detailed = await store.describe(id);
+    for (const key of ['cwd', 'status', 'live', 'updatedAt', 'messageCount']) assert.equal(item[key], detailed[key], key);
+    assert.equal(item.status, status);
+    assert.equal(item.messageCount, 2);
+  };
+  await check('stored');
+  db.exec("INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('ps', 'thread-agy-1', 'antigravity', 'ready', 'now', '{}')");
+  await check('idle');
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'queued'");
+  await check('running');
+  db.exec("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('req','thread-agy-1','run-agy-1','pending','now',NULL,'{}')");
+  await check('waiting');
+  db.exec("UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'");
+  db.exec("UPDATE orchestration_v2_projection_runs SET status = 'waiting'");
+  await check('waiting');
+  updatePayload.run(JSON.stringify({ worktreePath: cwd, lineage: { sideChat: true } }), id);
+  assert.deepEqual(await store.list({ cwd }), []);
+});
+
 test('ACP app progress selects the reply from merged content, without making tool work a bare ack', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'rubato-agy-progress-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
