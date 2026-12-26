@@ -83,6 +83,7 @@ fi
 if [ "$platform" != ios ]; then
   export RUBATO_ANDROID=1
   unset RUBATO_ANDROID_RUNTIME
+  node "$HERE/patch-livekit-android.mjs" "$T3_MOBILE/apps/mobile" >/dev/null
   runtime="$(run_pnpm exec expo-updates fingerprint:generate --platform android 2>/dev/null | node "$HERE/android-runtime.mjs")"
   [ -n "$runtime" ] || { printf 'Could not work out the Android runtime version (expo-updates fingerprint).\n' >&2; exit 1; }
   printf 'Android runtime %s\n' "$runtime"

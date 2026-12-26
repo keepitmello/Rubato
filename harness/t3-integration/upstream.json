@@ -144,6 +144,7 @@
     "apps/mobile/src/i18n/messages.ts": "3dac7e262bba4bd68ec20c0c3d0401be058bb924f7bbc54f52493632b1a3c623",
     "apps/mobile/src/lib/appLinking.test.ts": "c0a75da84056d2376152b6f6d9b0320381c06619803076796d3fcfbb359dd109",
     "apps/mobile/src/lib/appLinking.ts": "28ab3e2edee10f99553ab13775c1649f0c2fb7cbdc077e6f803477f389db80ba",
+    "apps/mobile/src/lib/audioSession.ts": "cdcf8216544811cfe0e8905ec361ab9d3d9f47150ae7579182918ac894435ad0",
     "apps/mobile/src/lib/authClientMetadata.ts": "b5c1808f72fcbbeabe8b47b8563e0f0321308e05380fffb62639068a198ca462",
     "apps/mobile/src/lib/markdownDocument.ts": "633a15d880cad49263ab8461d4197be0eb6fc6b90ccda9410ef73c6cc3cdbd3e",
     "apps/mobile/src/lib/mobileTheme.test.ts": "ca49bd86732007712091d62bf02fc6d017be21585befec2bff60c72629646e22",

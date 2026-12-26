@@ -1,0 +1,7 @@
+-keep class livekit.org.webrtc.** { *; }
+-keep class livekit.org.jni_zero.** { *; }
+-dontwarn livekit.org.jni_zero.**
+-keep class com.twilio.audioswitch.** { *; }
+-keep class com.livekit.reactnative.** { *; }
+-keep class io.livekit.reactnative.expo.** { *; }
+-keep class expo.modules.rubatocall.** { *; }

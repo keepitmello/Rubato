@@ -1,7 +1,10 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["RubatoCallModule"],
     "appDelegateSubscribers": ["RubatoCallAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["expo.modules.rubatocall.RubatoAndroidCallModule"]
   }
 }

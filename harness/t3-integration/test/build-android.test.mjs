@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { androidRuntime } from '../mobile/android-runtime.mjs';
+import { NEW_AUDIOSWITCH_DEP, OLD_AUDIOSWITCH_DEP } from '../mobile/patch-livekit-android.mjs';
 
 const buildAndroid = fileURLToPath(new URL('../mobile/build-android.sh', import.meta.url));
 const pin = JSON.parse(readFileSync(fileURLToPath(new URL('../upstream.json', import.meta.url)), 'utf8')).upstreamCommit;
@@ -35,6 +36,18 @@ function run(t, { fail = false, device = false, abis, keys = false, extraEnv, wi
   // A module built by an earlier build: gone before the runtime version is taken, and after.
   mkdirSync(path.join(mobile, 'apps/mobile/modules/t3-native-controls/android/build'), { recursive: true });
   writeFileSync(path.join(mobile, 'apps/mobile/modules/t3-native-controls/android/build/classes.jar'), 'old');
+  // Stub installed @livekit/react-native 3.1.0 Android files so build-android.sh's PR #474 patcher runs for real.
+  const lkAndroid = path.join(mobile, 'apps/mobile/node_modules/@livekit/react-native/android');
+  mkdirSync(path.join(lkAndroid, 'src/main/java/com/livekit/reactnative/audio'), { recursive: true });
+  writeFileSync(path.join(lkAndroid, 'build.gradle'), `dependencies {\n  ${OLD_AUDIOSWITCH_DEP}\n}\n`);
+  writeFileSync(
+    path.join(lkAndroid, 'src/main/java/com/livekit/reactnative/LivekitReactNativeModule.kt'),
+    'class LivekitReactNativeModule {\n    override fun invalidate() {\n        LiveKitReactNative.invalidate(reactApplicationContext)\n    }\n}\n',
+  );
+  writeFileSync(
+    path.join(lkAndroid, 'src/main/java/com/livekit/reactnative/audio/AudioSwitchManager.java'),
+    'package com.livekit.reactnative.audio;\npublic class AudioSwitchManager { void start() { new AudioSwitch(); } }\n',
+  );
   writeFileSync(path.join(mobile, '.git'), 'gitdir: elsewhere\n');
   writeFileSync(path.join(mobile, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
 
@@ -59,6 +72,7 @@ if [ "$3" = expo ] && [ "$4" = prebuild ]; then
   echo "\${RUBATO_ANDROID:-} \${RUBATO_ANDROID_RUNTIME:-}" > "${path.join(root, 'prebuild.env')}"
   mkdir -p android/app
   echo '    applicationId "com.example.rubato"' > android/app/build.gradle
+  printf '%s' '# @generated end expo-build-properties' > android/app/proguard-rules.pro
   cat > android/gradlew <<'G'
 #!/bin/bash
 echo "$*" >> "${path.join(root, 'gradle.args')}"
@@ -102,14 +116,14 @@ exit 0`);
     },
   });
   const read = (name) => (existsSync(path.join(root, name)) ? readFileSync(path.join(root, name), 'utf8').trim() : '');
-  return { result, out, android, signing, gradle: read('gradle.args'), adb: read('adb.calls'), install: read('install.args'),
+  return { result, out, android, lkAndroid, signing, gradle: read('gradle.args'), adb: read('adb.calls'), install: read('install.args'),
     proguard: read('proguard.txt'), prebuildEnv: read('prebuild.env'), fingerprintEnv: read('fingerprint.env'), keytool: read('keytool.args') };
 }
 
 const hostAbi = process.arch === 'arm64' ? 'arm64-v8a' : 'x86_64';
 
 test('an APK build keeps the APK and its log, and no native tree', (t) => {
-  const { result, out, android, signing, gradle, install, proguard, prebuildEnv, fingerprintEnv, keytool } = run(t);
+  const { result, out, android, lkAndroid, signing, gradle, install, proguard, prebuildEnv, fingerprintEnv, keytool } = run(t);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(path.join(out, 'Rubato.apk')));
   assert.ok(existsSync(path.join(out, 'android.log')));
@@ -117,11 +131,23 @@ test('an APK build keeps the APK and its log, and no native tree', (t) => {
   assert.match(gradle, new RegExp(`^assembleRelease -PreactNativeArchitectures=${hostAbi} `));
   assert.match(install, new RegExp(`--os=${process.platform}`));
   assert.match(result.stdout, /^apk: .+Rubato\.apk$/m);
+  // LiveKit Android PR #474 patch is applied before fingerprinting and Gradle.
+  assert.ok(readFileSync(path.join(lkAndroid, 'build.gradle'), 'utf8').includes(NEW_AUDIOSWITCH_DEP));
+  assert.match(
+    readFileSync(path.join(lkAndroid, 'src/main/java/com/livekit/reactnative/LivekitReactNativeModule.kt'), 'utf8'),
+    /audioManager\.release\(\)/,
+  );
+  assert.match(
+    readFileSync(path.join(lkAndroid, 'src/main/java/com/livekit/reactnative/audio/AudioSwitchManager.java'), 'utf8'),
+    /CommDeviceAudioSwitch/,
+  );
   // LiveKit's WebRTC survives R8, and only in the Android tree (not app.config.ts, the iPhone fingerprint).
-  assert.match(proguard, /-keep class livekit\.org\.webrtc\.\*\* \{ \*; \}/);
-  assert.match(proguard, /-dontwarn livekit\.org\.jni_zero\.\*\*/);
-  assert.match(proguard, /-keep class com\.twilio\.audioswitch\.\*\* \{ \*; \}/);
-  assert.match(proguard, /-keep class io\.livekit\.reactnative\.expo\.\*\* \{ \*; \}/);
+  assert.match(proguard, /^-keep class livekit\.org\.webrtc\.\*\* \{ \*; \}$/m);
+  assert.match(proguard, /^-dontwarn livekit\.org\.jni_zero\.\*\*$/m);
+  assert.match(proguard, /^-keep class com\.twilio\.audioswitch\.\*\* \{ \*; \}$/m);
+  assert.match(proguard, /^-keep class com\.livekit\.reactnative\.\*\* \{ \*; \}$/m);
+  assert.match(proguard, /^-keep class io\.livekit\.reactnative\.expo\.\*\* \{ \*; \}$/m);
+  assert.match(proguard, /^-keep class expo\.modules\.rubatocall\.\*\* \{ \*; \}$/m);
   // Rubato's Android id and icons switch on for this build only (shell-edits.mjs, app.config.ts), with the
   // runtime version taken from the tree before it carries one, keyed past pnpm's store paths.
   assert.equal(prebuildEnv, `1 ${androidRuntime(JSON.parse(FINGERPRINT))}`);
@@ -157,6 +183,14 @@ test('the Android runtime version is the same for a package at a Mac and a Windo
   assert.equal(androidRuntime(at('..\\..\\node_modules\\.pnpm\\@expo+log-box@58.0.15_@expo_7e73ee4f\\node_modules\\@expo\\log-box')), mac);
   assert.equal(androidRuntime(at('node_modules/@expo/log-box')), mac);
   assert.notEqual(androidRuntime({ sources: [{ type: 'dir', filePath: 'node_modules/@expo/log-box', hash: 'h3' }] }), mac);
+});
+
+test('the Android runtime version bumps when Android-only R8 rules or build inputs change', () => {
+  const fp = JSON.parse(FINGERPRINT);
+  const base = androidRuntime(fp, [{ type: 'rubato-android-build', id: 'rubato-proguard-rules.pro', hash: 'h1' }]);
+  const changed = androidRuntime(fp, [{ type: 'rubato-android-build', id: 'rubato-proguard-rules.pro', hash: 'h2' }]);
+  assert.notEqual(base, changed);
+  assert.notEqual(androidRuntime(fp), androidRuntime(fp, []));
 });
 
 test('a failed build removes the native tree and keeps the log', (t) => {

@@ -7,12 +7,25 @@
 // keeps asking the Mac, and stops ringing once another device took it, it was declined or it ran out.
 import { AndroidAudioTypePresets, AudioSession, registerGlobals } from "@livekit/react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Room, RoomEvent, type Participant } from "livekit-client";
+import {
+  Room,
+  RoomEvent,
+  type Participant,
+  type RemoteTrack,
+  type TrackPublication,
+} from "livekit-client";
 import { useSyncExternalStore } from "react";
 import { PermissionsAndroid, Platform } from "react-native";
 
-import { RubatoCall, type RubatoCallEndReason, type RubatoCallInfo } from "../../../modules/rubato-call";
+import {
+  RubatoAndroidCall,
+  RubatoCall,
+  type RubatoAndroidAudioDiagnostics,
+  type RubatoCallEndReason,
+  type RubatoCallInfo,
+} from "../../../modules/rubato-call";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
+import { enterCallAudioSession } from "./callAudioGate";
 import type { CallLine, CallRecord } from "./callTypes";
 import { copy } from "./copy";
 import { ringCheck, type LiveAnswer } from "./ringCheck";
@@ -43,10 +56,10 @@ const ANDROID_PREFERRED_OUTPUTS: ("bluetooth" | "headset" | "speaker" | "earpiec
   "earpiece",
 ];
 /**
- * In @livekit/react-native 3.1.0, startAudioSession/stopAudioSession are void native calls that
- * post AudioSwitch setup/teardown to the Main Looper, and AudioDeviceCallback populates outputs
- * asynchronously. Polling getAudioOutputs waits for both AudioSwitch activation and device
- * discovery, and recovers if a prior stopAudioSession cleared AudioSwitch after start().
+ * AudioSwitchManager runs CommDeviceAudioSwitch setup asynchronously on its dedicated
+ * AudioSwitchManagerThread (livekit/client-sdk-react-native#474). Polling getAudioOutputs waits
+ * for AudioSwitch activation and device discovery without re-calling startAudioSession (which
+ * would bump the creation generation and drop an in-flight CommDeviceAudioSwitch initialization).
  */
 const ANDROID_AUDIO_READY_ATTEMPTS = 12;
 const ANDROID_AUDIO_READY_STEP_MS = 50;
@@ -76,9 +89,6 @@ async function waitForAndroidAudioOutputs(isCurrent: () => boolean): Promise<str
     if (outputs.length > 0) return outputs;
     if (attempt < ANDROID_AUDIO_READY_ATTEMPTS - 1) {
       await wait(ANDROID_AUDIO_READY_STEP_MS);
-      if (!isCurrent()) return [];
-      // No-op when AudioSwitch is already constructed; recreates it if a late stop() cleared it.
-      await AudioSession.startAudioSession().catch(() => undefined);
     }
   }
   return [];
@@ -187,10 +197,52 @@ export interface CallView {
   readonly minimized: boolean;
 }
 
+export interface CallAudioDiagnostics {
+  readonly remoteAudioTracks: number;
+  readonly remoteAudioMuted: boolean;
+  readonly audioPlaybackAllowed: boolean;
+  readonly audioOutputs: readonly string[];
+  readonly lastTrackSubscriptionError: string | null;
+  readonly lastMediaDeviceError: string | null;
+  readonly androidAudio: RubatoAndroidAudioDiagnostics | null;
+  readonly inboundAudioBytes: number | null;
+  readonly inboundAudioPackets: number | null;
+}
+
+const EMPTY_DIAGNOSTICS: CallAudioDiagnostics = {
+  remoteAudioTracks: 0,
+  remoteAudioMuted: false,
+  audioPlaybackAllowed: true,
+  audioOutputs: [],
+  lastTrackSubscriptionError: null,
+  lastMediaDeviceError: null,
+  androidAudio: null,
+  inboundAudioBytes: null,
+  inboundAudioPackets: null,
+};
+
+let diagnostics: CallAudioDiagnostics = EMPTY_DIAGNOSTICS;
+export const readCallAudioDiagnostics = (): CallAudioDiagnostics => diagnostics;
+
+function safeAndroidCall<T>(action: (mod: NonNullable<typeof RubatoAndroidCall>) => T): T | undefined {
+  if (Platform.OS !== "android" || !RubatoAndroidCall) return undefined;
+  try {
+    return action(RubatoAndroidCall);
+  } catch {
+    return undefined;
+  }
+}
+
 let view: CallView = { current: null, ringing: null, error: null, version: 0, minimized: false };
+let androidKeepScreenOn = false;
 const listeners = new Set<() => void>();
 function publish(next: Partial<CallView>) {
   view = { ...view, ...next };
+  const keepScreenOn = Boolean(view.current && !view.minimized);
+  if (keepScreenOn !== androidKeepScreenOn) {
+    androidKeepScreenOn = keepScreenOn;
+    safeAndroidCall((mod) => mod.setKeepScreenOn(keepScreenOn));
+  }
   for (const listener of listeners) listener();
 }
 const subscribe = (listener: () => void) => {
@@ -210,9 +262,12 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let room: Room | null = null;
 let androidAudioSessionActive = false;
+let androidCallServiceActive = false;
 let androidAudioReady = false;
 let androidSpeakerTouched = false;
 let androidLastStoppedAt = 0;
+let releaseCallAudio: (() => void) | null = null;
+const remoteAudioTracks = new Set<RemoteTrack>();
 /**
  * Holds off T3's deferred app-update restart (it waits out foreground handoffs) while a call is on:
  * a restart reloads the JavaScript, which drops the call's audio while CallKit still shows the call.
@@ -223,6 +278,59 @@ function update(target: Room, patch: Partial<CurrentCall>) {
   if (room === target && view.current) publish({ current: { ...view.current, ...patch } });
 }
 
+function refreshRemoteAudioDiagnostics(target: Room, extra?: Partial<CallAudioDiagnostics>) {
+  if (room !== target) return;
+  const muted = remoteAudioTracks.size > 0 && [...remoteAudioTracks].every((track) => track.isMuted);
+  diagnostics = {
+    ...diagnostics,
+    remoteAudioTracks: remoteAudioTracks.size,
+    remoteAudioMuted: muted,
+    androidAudio: safeAndroidCall((mod) => mod.getAudioDiagnostics()) ?? diagnostics.androidAudio,
+    ...extra,
+  };
+}
+
+/** Collects live audio routing and inbound-rtp stats for the active call (diagnostics/debugging). */
+export async function collectCallAudioDiagnostics(): Promise<CallAudioDiagnostics> {
+  let outputs = diagnostics.audioOutputs;
+  if (Platform.OS === "android") {
+    try {
+      outputs = await AudioSession.getAudioOutputs();
+    } catch {
+      // keep last observed outputs
+    }
+  }
+  const androidAudio = safeAndroidCall((mod) => mod.getAudioDiagnostics()) ?? null;
+  let inboundAudioBytes: number | null = null;
+  let inboundAudioPackets: number | null = null;
+  for (const track of remoteAudioTracks) {
+    if (!("getRTCStatsReport" in track) || typeof track.getRTCStatsReport !== "function") continue;
+    try {
+      const report = await track.getRTCStatsReport();
+      report?.forEach((stat: Record<string, unknown>) => {
+        if (stat.type === "inbound-rtp" && (stat.kind === "audio" || stat.mediaType === "audio")) {
+          if (typeof stat.bytesReceived === "number") {
+            inboundAudioBytes = (inboundAudioBytes ?? 0) + stat.bytesReceived;
+          }
+          if (typeof stat.packetsReceived === "number") {
+            inboundAudioPackets = (inboundAudioPackets ?? 0) + stat.packetsReceived;
+          }
+        }
+      });
+    } catch {
+      // Stats collection is best-effort only.
+    }
+  }
+  diagnostics = {
+    ...diagnostics,
+    audioOutputs: outputs,
+    androidAudio,
+    inboundAudioBytes,
+    inboundAudioPackets,
+  };
+  return diagnostics;
+}
+
 async function join(environmentId: EnvironmentId, joined: Joined, callKit: boolean) {
   const next = new Room({
     audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -230,6 +338,8 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
   room = next;
   androidAudioReady = false;
   androidSpeakerTouched = false;
+  remoteAudioTracks.clear();
+  diagnostics = EMPTY_DIAGNOSTICS;
   releaseUpdateHold ??= beginForegroundHandoff();
   publish({
     error: null,
@@ -256,6 +366,67 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
   };
   next.on(RoomEvent.ParticipantAttributesChanged, (_changed, participant) => stateOf(participant));
   next.on(RoomEvent.ParticipantConnected, (participant) => stateOf(participant));
+  if (RoomEvent.TrackSubscribed) {
+    next.on(RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
+      if (room !== next || track.kind !== "audio") return;
+      remoteAudioTracks.add(track);
+      if ("setVolume" in track && typeof track.setVolume === "function") {
+        try {
+          track.setVolume(1);
+        } catch {
+          // Ignore if track detached concurrently.
+        }
+      }
+      refreshRemoteAudioDiagnostics(next);
+      if (Platform.OS === "android") {
+        const androidDiag = diagnostics.androidAudio;
+        if (androidDiag && (androidDiag.voiceCallVolume === 0 || androidDiag.mode !== 3)) {
+          console.warn(
+            `[rubato-call] remote audio subscribed with mode=${androidDiag.mode} voiceVol=${androidDiag.voiceCallVolume}/${androidDiag.voiceCallMaxVolume} commDev=${androidDiag.communicationDeviceType ?? "none"}`,
+          );
+        }
+      }
+    });
+  }
+  if (RoomEvent.TrackUnsubscribed) {
+    next.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+      if (room !== next || track.kind !== "audio") return;
+      remoteAudioTracks.delete(track);
+      refreshRemoteAudioDiagnostics(next);
+    });
+  }
+  const onTrackMuteChange = (publication: TrackPublication, participant: Participant) => {
+    if (room !== next || publication.kind !== "audio" || participant.identity === next.localParticipant.identity) return;
+    refreshRemoteAudioDiagnostics(next);
+  };
+  if (RoomEvent.TrackMuted) next.on(RoomEvent.TrackMuted, onTrackMuteChange);
+  if (RoomEvent.TrackUnmuted) next.on(RoomEvent.TrackUnmuted, onTrackMuteChange);
+  if (RoomEvent.TrackSubscriptionFailed) {
+    next.on(RoomEvent.TrackSubscriptionFailed, (trackSid: string, _participant: Participant, reason?: unknown) => {
+      if (room !== next) return;
+      const detail = `${trackSid}:${reason ?? "unknown"}`;
+      diagnostics = { ...diagnostics, lastTrackSubscriptionError: detail };
+      console.warn(`[rubato-call] track subscription failed: ${detail}`);
+    });
+  }
+  if (RoomEvent.MediaDevicesError) {
+    next.on(RoomEvent.MediaDevicesError, (error: Error) => {
+      if (room !== next) return;
+      diagnostics = { ...diagnostics, lastMediaDeviceError: message(error) };
+      console.warn(`[rubato-call] media device error: ${message(error)}`);
+    });
+  }
+  if (RoomEvent.AudioPlaybackStatusChanged) {
+    next.on(RoomEvent.AudioPlaybackStatusChanged, (playing?: boolean) => {
+      if (room !== next) return;
+      const allowed = typeof playing === "boolean" ? playing : Boolean(next.canPlaybackAudio);
+      diagnostics = { ...diagnostics, audioPlaybackAllowed: allowed };
+      if (!allowed) {
+        console.warn("[rubato-call] audio playback blocked; requesting startAudio()");
+        void next.startAudio?.().catch(() => undefined);
+      }
+    });
+  }
   next.on(RoomEvent.Disconnected, () => {
     if (room === next) void finish("remoteEnded");
   });
@@ -271,7 +442,19 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     }
   });
   try {
+    const releaseGate = await enterCallAudioSession();
+    if (room !== next) {
+      releaseGate();
+      return;
+    }
+    releaseCallAudio?.();
+    releaseCallAudio = releaseGate;
     if (Platform.OS === "android") {
+      androidCallServiceActive = true;
+      safeAndroidCall((mod) => {
+        mod.startCallService(joined.call.title ?? joined.call.companion);
+        mod.setCallAudioControl(true);
+      });
       const sinceStop = Date.now() - androidLastStoppedAt;
       if (androidLastStoppedAt > 0 && sinceStop < ANDROID_AUDIO_STOP_SETTLE_MS) {
         await wait(ANDROID_AUDIO_STOP_SETTLE_MS - sinceStop);
@@ -292,6 +475,7 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
       const outputs = await waitForAndroidAudioOutputs(() => room === next);
       if (room !== next) return;
       androidAudioReady = true;
+      refreshRemoteAudioDiagnostics(next, { audioOutputs: outputs });
       if (androidSpeakerTouched && view.current) {
         const wanted = view.current.speaker;
         void applyAndroidSpeaker(wanted, outputs, () => room === next && view.current?.speaker === wanted).catch(() => {
@@ -310,6 +494,7 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     await next.localParticipant.setMicrophoneEnabled(true);
     if (room !== next) return;
     for (const participant of next.remoteParticipants.values()) stateOf(participant);
+    refreshRemoteAudioDiagnostics(next);
     update(next, { connectedAt: Date.now(), state: view.current?.state === "connecting" ? "listening" : view.current?.state });
     if (joined.call.uuid) RubatoCall?.reportConnected(joined.call.uuid);
   } catch (error) {
@@ -329,10 +514,15 @@ async function finish(reason: RubatoCallEndReason) {
   const current = view.current;
   const ending = room;
   const stopAndroidAudio = androidAudioSessionActive;
+  const stopAndroidService = androidCallServiceActive;
+  const releaseGate = releaseCallAudio;
   room = null;
   androidAudioSessionActive = false;
+  androidCallServiceActive = false;
   androidAudioReady = false;
   androidSpeakerTouched = false;
+  releaseCallAudio = null;
+  remoteAudioTracks.clear();
   releaseUpdateHold?.();
   releaseUpdateHold = null;
   if (current) publish({ current: null, minimized: false, version: view.version + 1 });
@@ -341,6 +531,13 @@ async function finish(reason: RubatoCallEndReason) {
     await AudioSession.stopAudioSession().catch(() => undefined);
     androidLastStoppedAt = Date.now();
   }
+  if (stopAndroidService) {
+    safeAndroidCall((mod) => {
+      mod.setCallAudioControl(false);
+      mod.stopCallService();
+    });
+  }
+  releaseGate?.();
   if (!current) return;
   if (current.call.uuid) RubatoCall?.endCall(current.call.uuid, reason);
   await callApi.hangup(current.environmentId, current.call.id).catch(() => undefined);

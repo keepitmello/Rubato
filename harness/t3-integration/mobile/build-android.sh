@@ -98,6 +98,9 @@ cd apps/mobile
 source "$HERE/generate-icon.sh"
 place_mobile_icons "$source_dir"
 pnpm_run run generate >/dev/null
+# Port livekit/client-sdk-react-native#474 (Android 12+ CommDeviceAudioSwitch + HandlerThread)
+# onto the installed @livekit/react-native Android sources before fingerprinting and prebuild.
+node "$(np "$HERE/patch-livekit-android.mjs")" "$(np "$T3_MOBILE/apps/mobile")" >/dev/null
 # The runtime version comes from the tree before it carries one (app.config.ts reads it from the env),
 # with no build left in a module from an earlier build.
 rm -rf modules/*/android/build modules/*/android/.cxx
@@ -110,11 +113,11 @@ pnpm_run exec expo prebuild --clean --platform android --no-install >/dev/null
 # R8 shrinks the release build. LiveKit's WebRTC (companion calls, deps-edits.mjs) reaches its JNI
 # classes by name, and jni_zero's generated JniZeroJni is not in the AAR. The rules go here, not into
 # app.config.ts: that file is in the iPhone's update fingerprint, and an Android-only rule there would
-# keep over-the-air updates from reaching the iPhone builds already installed.
-printf '%s\n' '-keep class livekit.org.webrtc.** { *; }' '-keep class livekit.org.jni_zero.** { *; }' \
-  '-dontwarn livekit.org.jni_zero.**' \
-  '-keep class com.twilio.audioswitch.** { *; }' \
-  '-keep class io.livekit.reactnative.expo.** { *; }' >> android/app/proguard-rules.pro
+# keep over-the-air updates from reaching the iPhone builds already installed. android-runtime.mjs
+# hashes rubato-proguard-rules.pro so R8 rule changes always bump RUBATO_ANDROID_RUNTIME.
+# Prepend a newline: expo prebuild leaves proguard-rules.pro ending on a comment line without LF.
+printf '\n' >> android/app/proguard-rules.pro
+cat "$HERE/rubato-proguard-rules.pro" >> android/app/proguard-rules.pro
 printf '\napply from: "%s"\n' "$(np "$HERE/rubato-android.gradle")" >> android/settings.gradle
 version_code="$(( $(date +%s) / 60 ))"
 gradle_extra+=(-PrubatoVersionCode="$version_code" -PrubatoSigning="$(np "$keys/keystore.properties")")

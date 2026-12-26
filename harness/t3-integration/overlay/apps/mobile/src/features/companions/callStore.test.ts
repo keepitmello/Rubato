@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const native = vi.hoisted(() => ({
   os: "ios" as "ios" | "android",
   hasRubatoCall: true,
+  hasAndroidCall: true,
   environmentIds: ["mac"],
   calls: [] as { uuid: string; state: string }[],
   voipToken: "tok-123" as string | null,
@@ -26,6 +27,26 @@ const native = vi.hoisted(() => ({
   stopAudioSession: vi.fn(async () => {}),
   getAudioOutputs: vi.fn(async () => ["earpiece", "speaker"]),
   selectAudioOutput: vi.fn(async (_deviceId: string) => {}),
+  startCallService: vi.fn((_title: string) => {
+    return true;
+  }),
+  stopCallService: vi.fn(),
+  setCallAudioControl: vi.fn((_active: boolean) => {}),
+  setKeepScreenOn: vi.fn((_active: boolean) => {}),
+  getAudioDiagnostics: vi.fn(() => ({
+    mode: 3,
+    isSpeakerphoneOn: true,
+    isMicrophoneMute: false,
+    communicationDeviceType: 2,
+    communicationDeviceName: "Speaker",
+    voiceCallVolume: 5,
+    voiceCallMaxVolume: 7,
+    musicVolume: 8,
+    musicMaxVolume: 15,
+    sdkInt: 35,
+  })),
+  roomListeners: new Map<string, ((...args: unknown[]) => void)[]>(),
+  startAudio: vi.fn(async () => {}),
 }));
 
 const ANDROID_COMM_PRESET = {
@@ -80,6 +101,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("livekit-client", () => {
   class Room {
+    canPlaybackAudio = true;
     localParticipant = {
       identity: "me",
       setMicrophoneEnabled: async (enabled: boolean) => {
@@ -88,8 +110,16 @@ vi.mock("livekit-client", () => {
       },
     };
     remoteParticipants = new Map();
-    on() { return this; }
+    on(event: string, listener: (...args: unknown[]) => void) {
+      const list = native.roomListeners.get(event) ?? [];
+      list.push(listener);
+      native.roomListeners.set(event, list);
+      return this;
+    }
     registerTextStreamHandler() {}
+    async startAudio() {
+      return native.startAudio();
+    }
     async connect() {
       native.events.push("connect");
       return native.connectImpl();
@@ -98,7 +128,21 @@ vi.mock("livekit-client", () => {
       native.events.push("disconnect");
     }
   }
-  return { Room, RoomEvent: { ParticipantAttributesChanged: "a", ParticipantConnected: "c", Disconnected: "d" } };
+  return {
+    Room,
+    RoomEvent: {
+      ParticipantAttributesChanged: "a",
+      ParticipantConnected: "c",
+      Disconnected: "d",
+      TrackSubscribed: "ts",
+      TrackUnsubscribed: "tu",
+      TrackMuted: "tm",
+      TrackUnmuted: "tn",
+      TrackSubscriptionFailed: "tf",
+      MediaDevicesError: "me",
+      AudioPlaybackStatusChanged: "ap",
+    },
+  };
 });
 vi.mock("../../../modules/rubato-call", () => ({
   get RubatoCall() {
@@ -113,6 +157,25 @@ vi.mock("../../../modules/rubato-call", () => ({
     reportConnected: () => {},
     startOutgoingCall: async () => { if (native.refuseCallKit) throw new Error("another call is on"); },
     reportIncomingCall: async () => true,
+    };
+  },
+  get RubatoAndroidCall() {
+    if (!native.hasAndroidCall) return null;
+    return {
+      startCallService: (title: string) => {
+        native.events.push(`startCallService:${title}`);
+        return native.startCallService(title);
+      },
+      stopCallService: () => {
+        native.events.push("stopCallService");
+        native.stopCallService();
+      },
+      setCallAudioControl: (active: boolean) => {
+        native.events.push(`setCallAudioControl:${active}`);
+        native.setCallAudioControl(active);
+      },
+      setKeepScreenOn: (active: boolean) => native.setKeepScreenOn(active),
+      getAudioDiagnostics: () => native.getAudioDiagnostics(),
     };
   },
 }));
@@ -131,16 +194,19 @@ vi.mock("./rubatoHttp", () => ({
 async function store() {
   vi.resetModules();
   const handoff = await import("../../lib/foreground-handoff");
+  const gate = await import("./callAudioGate");
   const calls = await import("./callStore");
-  return { ...calls, handoff };
+  return { ...calls, handoff, gate };
 }
 
 beforeEach(() => {
   native.os = "ios";
   native.hasRubatoCall = true;
+  native.hasAndroidCall = true;
   native.environmentIds = ["mac"];
   native.calls = [];
   native.events = [];
+  native.roomListeners.clear();
   native.voipToken = "tok-123";
   native.refuseCallKit = true;
   native.connectImpl = async () => {};
@@ -168,6 +234,23 @@ beforeEach(() => {
   native.stopAudioSession.mockReset().mockResolvedValue(undefined);
   native.getAudioOutputs.mockReset().mockResolvedValue(["earpiece", "speaker"]);
   native.selectAudioOutput.mockReset().mockResolvedValue(undefined);
+  native.startCallService.mockReset().mockReturnValue(true);
+  native.stopCallService.mockReset();
+  native.setCallAudioControl.mockReset();
+  native.setKeepScreenOn.mockReset();
+  native.startAudio.mockReset().mockResolvedValue(undefined);
+  native.getAudioDiagnostics.mockReset().mockReturnValue({
+    mode: 3,
+    isSpeakerphoneOn: true,
+    isMicrophoneMute: false,
+    communicationDeviceType: 2,
+    communicationDeviceName: "Speaker",
+    voiceCallVolume: 5,
+    voiceCallMaxVolume: 7,
+    musicVolume: 8,
+    musicMaxVolume: 15,
+    sdkInt: 35,
+  });
 });
 
 describe("a call on the phone", () => {
@@ -235,10 +318,14 @@ describe("a call on the phone", () => {
     expect(native.setDefaultRemoteAudioTrackVolume).not.toHaveBeenCalled();
     expect(native.startAudioSession).not.toHaveBeenCalled();
     expect(native.selectAudioOutput).not.toHaveBeenCalled();
+    expect(native.startCallService).not.toHaveBeenCalled();
+    expect(native.setCallAudioControl).not.toHaveBeenCalled();
+    expect(native.setKeepScreenOn).not.toHaveBeenCalled();
     callActions.hangUp();
     await vi.waitFor(() => expect(native.events).toContain("disconnect"));
     await Promise.resolve();
     expect(native.stopAudioSession).not.toHaveBeenCalled();
+    expect(native.stopCallService).not.toHaveBeenCalled();
   });
 });
 
@@ -261,6 +348,8 @@ describe("Android calls", () => {
     });
     expect(native.setDefaultRemoteAudioTrackVolume).toHaveBeenCalledWith(1);
     expect(native.events).toEqual([
+      "startCallService:roo",
+      "setCallAudioControl:true",
       "configureAudio",
       "setVolume:1",
       "startAudioSession",
@@ -268,6 +357,7 @@ describe("Android calls", () => {
       "connect",
       "setMic:true",
     ]);
+    expect(native.setKeepScreenOn).toHaveBeenLastCalledWith(true);
     expect(readCallView().current?.speaker).toBe(true);
     // Does not pin speaker via selectAudioOutput so Bluetooth/headset hot-plug still auto-routes.
     expect(native.selectAudioOutput).not.toHaveBeenCalled();
@@ -276,7 +366,15 @@ describe("Android calls", () => {
     native.events = [];
     callActions.hangUp();
     await vi.waitFor(() => expect(readCallView().current).toBeNull());
-    await vi.waitFor(() => expect(native.events).toEqual(["disconnect", "stopAudioSession"]));
+    await vi.waitFor(() =>
+      expect(native.events).toEqual([
+        "disconnect",
+        "stopAudioSession",
+        "setCallAudioControl:false",
+        "stopCallService",
+      ]),
+    );
+    expect(native.setKeepScreenOn).toHaveBeenLastCalledWith(false);
   });
 
   it.each([
@@ -290,14 +388,15 @@ describe("Android calls", () => {
     expect(native.selectAudioOutput).not.toHaveBeenCalled();
   });
 
-  it("waits for Android AudioSwitch outputs before connecting and retries startAudioSession if empty", async () => {
+  it("waits for Android AudioSwitch outputs before connecting without re-calling startAudioSession", async () => {
     native.getAudioOutputs
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValue(["earpiece", "speaker"]);
     const { callActions, readCallView } = await store();
     await callActions.dial("mac" as never, "roo", "Roo");
-    expect(native.startAudioSession).toHaveBeenCalledTimes(3);
+    expect(native.startAudioSession).toHaveBeenCalledTimes(1);
+    expect(native.getAudioOutputs).toHaveBeenCalledTimes(3);
     expect(native.events.indexOf("connect")).toBeGreaterThan(native.events.lastIndexOf("getAudioOutputs"));
     expect(readCallView().current?.speaker).toBe(true);
   });
@@ -311,6 +410,8 @@ describe("Android calls", () => {
     native.events = [];
     await callActions.dial("mac" as never, "roo", "Roo");
     expect(native.events).toEqual([
+      "startCallService:roo",
+      "setCallAudioControl:true",
       "configureAudio",
       "setVolume:1",
       "startAudioSession",
@@ -403,6 +504,8 @@ describe("Android calls", () => {
     expect(readCallView().error).toBe("audio config failed");
     expect(native.startAudioSession).not.toHaveBeenCalled();
     expect(native.stopAudioSession).not.toHaveBeenCalled();
+    expect(native.setCallAudioControl).toHaveBeenLastCalledWith(false);
+    expect(native.stopCallService).toHaveBeenCalledTimes(1);
   });
 
   it("cleans up when startAudioSession rejects", async () => {
@@ -470,5 +573,84 @@ describe("Android calls", () => {
     await dialPromise;
     await vi.waitFor(() => expect(native.selectAudioOutput).toHaveBeenCalledWith("earpiece"));
     expect(readCallView().current?.speaker).toBe(false);
+  });
+
+  it("suspends expo-audio via callAudioGate for the full call and releases it only after stopAudioSession", async () => {
+    const { callActions, gate } = await store();
+    const order: string[] = [];
+    gate.registerCallAudioSuspender(() => {
+      order.push("suspendExpoAudio");
+    });
+    native.configureAudio.mockImplementationOnce(async () => {
+      order.push(`configureAudio:gateActive=${gate.isCallAudioActive()}`);
+    });
+    native.stopAudioSession.mockImplementationOnce(async () => {
+      order.push(`stopAudioSession:gateActive=${gate.isCallAudioActive()}`);
+    });
+
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(gate.isCallAudioActive()).toBe(true);
+    expect(order).toEqual(["suspendExpoAudio", "configureAudio:gateActive=true"]);
+
+    callActions.hangUp();
+    await vi.waitFor(() => expect(gate.isCallAudioActive()).toBe(false));
+    expect(order).toEqual([
+      "suspendExpoAudio",
+      "configureAudio:gateActive=true",
+      "stopAudioSession:gateActive=true",
+    ]);
+  });
+
+  it("releases keep-screen-on while minimized to the call pill and restores it when returning", async () => {
+    const { callActions } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    expect(native.setKeepScreenOn.mock.calls).toEqual([[true]]);
+    callActions.minimize();
+    expect(native.setKeepScreenOn.mock.calls).toEqual([[true], [false]]);
+    callActions.restore();
+    expect(native.setKeepScreenOn.mock.calls).toEqual([[true], [false], [true]]);
+    callActions.hangUp();
+    await vi.waitFor(() => expect(native.setKeepScreenOn.mock.calls).toEqual([[true], [false], [true], [false]]));
+  });
+
+  it("explicitly sets volume=1 on subscribed remote audio tracks and collects diagnostics", async () => {
+    const { callActions, readCallAudioDiagnostics, collectCallAudioDiagnostics } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+
+    const setVolume = vi.fn();
+    const remoteTrack = {
+      kind: "audio",
+      isMuted: false,
+      setVolume,
+      getRTCStatsReport: async () =>
+        new Map([
+          ["audio-in", { type: "inbound-rtp", kind: "audio", bytesReceived: 12_345, packetsReceived: 98 }],
+        ]),
+    };
+    for (const fn of native.roomListeners.get("ts") ?? []) fn(remoteTrack);
+    expect(setVolume).toHaveBeenCalledWith(1);
+    expect(readCallAudioDiagnostics()).toMatchObject({
+      remoteAudioTracks: 1,
+      remoteAudioMuted: false,
+      audioPlaybackAllowed: true,
+    });
+
+    const collected = await collectCallAudioDiagnostics();
+    expect(collected.inboundAudioBytes).toBe(12_345);
+    expect(collected.inboundAudioPackets).toBe(98);
+    expect(collected.androidAudio?.mode).toBe(3);
+
+    for (const fn of native.roomListeners.get("tf") ?? []) fn("TR_1", {}, "timeout");
+    for (const fn of native.roomListeners.get("me") ?? []) fn(new Error("mic busy"));
+    for (const fn of native.roomListeners.get("ap") ?? []) fn(false);
+    expect(readCallAudioDiagnostics()).toMatchObject({
+      lastTrackSubscriptionError: "TR_1:timeout",
+      lastMediaDeviceError: "mic busy",
+      audioPlaybackAllowed: false,
+    });
+    expect(native.startAudio).toHaveBeenCalledTimes(1);
+
+    for (const fn of native.roomListeners.get("tu") ?? []) fn(remoteTrack);
+    expect(readCallAudioDiagnostics().remoteAudioTracks).toBe(0);
   });
 });

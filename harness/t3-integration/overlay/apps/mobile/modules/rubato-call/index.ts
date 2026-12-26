@@ -49,4 +49,26 @@ export interface RubatoCallModule {
   addListener<E extends keyof RubatoCallEvents>(event: E, listener: RubatoCallEvents[E]): { remove(): void };
 }
 
+export interface RubatoAndroidAudioDiagnostics {
+  readonly mode: number;
+  readonly isSpeakerphoneOn: boolean;
+  readonly isMicrophoneMute: boolean;
+  readonly communicationDeviceType: number | null;
+  readonly communicationDeviceName: string | null;
+  readonly voiceCallVolume: number;
+  readonly voiceCallMaxVolume: number;
+  readonly musicVolume: number;
+  readonly musicMaxVolume: number;
+  readonly sdkInt: number;
+}
+
+export interface RubatoAndroidCallModule {
+  startCallService(title: string): boolean;
+  stopCallService(): void;
+  setCallAudioControl(active: boolean): void;
+  setKeepScreenOn(active: boolean): void;
+  getAudioDiagnostics(): RubatoAndroidAudioDiagnostics | null;
+}
+
 export const RubatoCall = requireOptionalNativeModule<RubatoCallModule>("RubatoCall");
+export const RubatoAndroidCall = requireOptionalNativeModule<RubatoAndroidCallModule>("RubatoAndroidCall");
