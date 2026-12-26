@@ -501,7 +501,7 @@ let livePollRunning = false;
 export async function pollLiveRings() {
   if (livePollRunning) return;
   livePollRunning = true;
-  let sawIdleMac = false;
+  let ownerEndedRing = false;
   try {
     for (const environmentId of pairedEnvironmentIds()) {
       let live: CallRecord[];
@@ -514,7 +514,7 @@ export async function pollLiveRings() {
       if (!RubatoCall) {
         if (view.current) continue;
         if (!ringing) {
-          sawIdleMac = true;
+          if (view.ringing?.environmentId === environmentId) ownerEndedRing = true;
           continue;
         }
         if (ringing.id !== view.ringing?.id) publish({ ringing: { ...ringing, environmentId } });
@@ -534,7 +534,12 @@ export async function pollLiveRings() {
       await RubatoCall.reportIncomingCall(info).catch(() => false);
       watchRings();
     }
-    if (sawIdleMac && !view.current && view.ringing) publish({ ringing: null });
+    const shown = view.ringing;
+    // An idle sibling cannot end this ring if its Mac is reconnecting. Use the caller’s deadline
+    // when it stays offline, so the fallback screen cannot outlive the call indefinitely.
+    if (shown && !view.current && (ownerEndedRing || (shown.ringUntil != null && shown.ringUntil <= Date.now()))) {
+      publish({ ringing: null });
+    }
   } finally {
     livePollRunning = false;
   }

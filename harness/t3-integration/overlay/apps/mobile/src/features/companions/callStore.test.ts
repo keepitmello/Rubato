@@ -360,6 +360,32 @@ describe("Android calls", () => {
     },
   );
 
+  it.each([{ environmentIds: ["caller"] }, { environmentIds: ["caller", "idle"] }])(
+    "keeps the ring until the caller's deadline when disconnected ($environmentIds)",
+    async ({ environmentIds }) => {
+      native.environmentIds = environmentIds;
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      const ring = { id: "r1", companion: "roo", status: "ringing", direction: "incoming", ringUntil: 41_000 };
+      try {
+        native.live.mockImplementation(async (env: string) => env === "caller" ? [ring] : []);
+        const { pollLiveRings, readCallView } = await store();
+        await pollLiveRings();
+        native.live.mockImplementation(async (env: string) => {
+          if (env === "caller") throw new Error("temporarily unavailable");
+          return [];
+        });
+        now.mockReturnValue(16_000);
+        await pollLiveRings();
+        expect(readCallView().ringing?.id).toBe("r1");
+        now.mockReturnValue(46_000);
+        await pollLiveRings();
+        expect(readCallView().ringing).toBeNull();
+      } finally {
+        now.mockRestore();
+      }
+    },
+  );
+
   it("aborts answer without clearing the ring or calling Mac when RECORD_AUDIO is denied", async () => {
     native.permissionRequest.mockResolvedValue("denied");
     native.live.mockResolvedValue([
