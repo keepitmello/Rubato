@@ -384,13 +384,30 @@ function logOf(nodes, since) {
 
 const publicNode = ({ says: _says, ...node }) => node;
 
+// A team this board has already seen end and age off screen needs only a stat next poll.
+// Remember evidence of closure, not just age: a quiet but active team must still be shown.
+const expiredTeams = new Map();
+const teamVersion = (info) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+const teamExpired = (now, info) => now - (info ? Number(info.mtimeNs) / 1e6 : 0) > BOARD_LIMITS.endedTeamMs;
+
 async function readTeam(stateDir, runId, records, options) {
   const runDir = path.join(stateDir, 'teams', 'runtime', runId);
-  const [state, roster] = await Promise.all([readJson(path.join(runDir, 'state.json')), readJson(path.join(runDir, 'task-members.json'))]);
+  const file = path.join(runDir, 'state.json');
+  // Take the stamp before reading: never remember an old state under its replacement's stamp.
+  const info = await stat(file, { bigint: true }).catch(() => null);
+  const old = teamExpired(options.now, info);
+  const version = old && info ? teamVersion(info) : null;
+  if (version && expiredTeams.get(runDir) === version) return null;
+  const [state, roster] = await Promise.all([readJson(file), readJson(path.join(runDir, 'task-members.json'))]);
   if (!state || typeof state !== 'object') return null;
-  const updated = (await stat(path.join(runDir, 'state.json')).catch(() => undefined))?.mtimeMs ?? 0;
-  const live = LIVE_TEAM.has(state.status);
-  if (!live && options.now - updated > BOARD_LIMITS.endedTeamMs) return null;
+  if (!LIVE_TEAM.has(state.status) && old) {
+    if (version) {
+      expiredTeams.set(runDir, version);
+      if (expiredTeams.size > 2048) expiredTeams.delete(expiredTeams.keys().next().value);
+    }
+    return null;
+  }
+  expiredTeams.delete(runDir);
   const ids = roster && typeof roster === 'object' ? roster : {};
   const members = await Promise.all((Array.isArray(state.members) ? state.members : []).map(async (member) => {
     const taskId = typeof ids[member.name] === 'string' ? ids[member.name] : null;

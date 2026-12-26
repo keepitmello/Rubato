@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BOARD_LIMITS, lifecycleOf, readStatusBoard, sayLine, transcriptFacts } from '../src/status-board/scan.mjs';
@@ -292,4 +292,33 @@ test('native and ACP member spawns identify their member even with a private MCP
     await f.record(`st_done${index}`, { status: 'completed', created_at: iso(-2000), residency_state: 'disposed' });
   }
   assert.deepEqual((await children()).sort(), ['st_4', 'st_6']);
+});
+
+test('unchanged teams aged off the board are not parsed; an old active or reopened team is still shown', async t => {
+  const f = await fixture(t);
+  const stateFile = path.join(f.run, 'state.json');
+  const stamp = new Date(NOW - 2 * BOARD_LIMITS.endedTeamMs);
+  const team = status => JSON.stringify({ teamName: 'archived-board-fixture', status, members: [] }).padEnd(120);
+  await writeFile(stateFile, team('completed'));
+  await utimes(stateFile, stamp, stamp);
+  await writeFile(path.join(f.run, 'task-members.json'), JSON.stringify({ 'archived-board-fixture': 'st_a1' }));
+  const scan = async (now = NOW) => (await readStatusBoard({ cwds: [f.cwd], now, agentDir: f.agentDir })).groups;
+  const parse = JSON.parse;
+  let parses = 0;
+  t.mock.method(JSON, 'parse', (text, ...rest) => {
+    if (typeof text === 'string' && text.includes('archived-board-fixture')) parses++;
+    return parse(text, ...rest);
+  });
+  assert.deepEqual(await scan(), []);
+  const cold = parses;
+  assert.ok(cold >= 1);
+  assert.deepEqual(await scan(), []);
+  assert.equal(parses, cold, 'neither the state nor roster is reparsed for a known expired team');
+  assert.equal((await scan(stamp.getTime()))[0].status, 'completed', 'a recent completion is still shown');
+  assert.deepEqual(await scan(), []); // Aged off again.
+  await writeFile(stateFile + '.tmp', team('active'));
+  await utimes(stateFile + '.tmp', stamp, stamp);
+  await rename(stateFile + '.tmp', stateFile);
+  assert.equal((await scan())[0].status, 'active', 'a replacement can reopen an old run');
+  assert.equal((await scan())[0].status, 'active', 'an old timestamp alone is never proof of completion');
 });
