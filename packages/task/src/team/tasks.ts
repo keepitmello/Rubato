@@ -66,7 +66,14 @@ export function getTeamTask(ctx: TeamTasklistContext, taskId: string): Promise<T
   return getTask(ctx.teamRunId, taskId, ctx.config)
 }
 
-export function claimTeamTask(ctx: TeamTasklistContext, taskId: string, memberName: string, metadata?: Task["metadata"]): Promise<Task> {
+export async function claimTeamTask(ctx: TeamTasklistContext, taskId: string, memberName: string, metadata?: Task["metadata"]): Promise<Task> {
+  // A tool update can keep the current status while attaching evidence to the owner's claim.
+  if (metadata !== undefined) {
+    const current = await getTask(ctx.teamRunId, taskId, ctx.config)
+    if (current.status === "claimed" && current.owner === memberName) {
+      return updateTaskStatus(ctx.teamRunId, taskId, "claimed", memberName, ctx.config, metadata)
+    }
+  }
   return claimTask(ctx.teamRunId, taskId, memberName, ctx.config, metadata)
 }
 
