@@ -91,7 +91,11 @@ export function useRubatoThreadSessionState(target: ThreadTarget | null): Rubato
         const prepared = await awaitPrepared(environmentId, 0, signal);
         if (!prepared) return;
         const url = `${prepared.httpBaseUrl.replace(/\/+$/, "")}/rubato/session-state?threadId=${encodeURIComponent(threadId)}`;
-        const response = await rubatoFetch(prepared, url, { method: "GET", signal });
+        const response = await rubatoFetch(prepared, url, {
+          method: "GET",
+          headers: { Accept: "application/vnd.rubato.agent-roster+json" },
+          signal,
+        });
         if (!response.ok) return;
         const body = (await response.json().catch(() => null)) as RubatoMobileSessionState | null;
         if (signal.aborted || !body || typeof body !== "object") return;

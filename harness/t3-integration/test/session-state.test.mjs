@@ -150,6 +150,25 @@ test('the route answers a thread it has never seen with an empty state', async (
   assert.equal(bad.status, 400);
 });
 
+test('roster polls keep agent and team rows without resolving the activity hierarchy', async () => {
+  const url = 'http://t3/rubato/session-state?threadId=one';
+  const snapshot = { speedIndex: 30, agents: [{ taskId: 'child', status: 'running' }],
+    teams: [{ teamRunId: 'team', members: ['child'] }], cache: { warm: true } };
+  const hierarchy = { nodes: [{ id: 'lead:one' }, { id: 'agent:child', parentId: 'lead:one' }] };
+  let traversals = 0;
+  const service = { read: () => snapshot, hierarchy: async () => { traversals++; return hierarchy; } };
+  const type = 'application/vnd.rubato.agent-roster+json';
+  const roster = await handleSessionStateRequest(service, new Request(url, { headers: { accept: type } }));
+  assert.equal(roster.headers.get('content-type'), type);
+  assert.equal(roster.headers.get('vary'), 'Accept');
+  assert.deepEqual(await roster.json(), { speedIndex: 30, agents: snapshot.agents, teams: snapshot.teams });
+  assert.equal(traversals, 0);
+
+  const full = await handleSessionStateRequest(service, new Request(url));
+  assert.deepEqual(await full.json(), { ...snapshot, hierarchy });
+  assert.equal(traversals, 1);
+});
+
 test('the session route includes a creator without agents and omits a lone lead', async (t) => {
   const live = new RubatoPiBridge({ descriptorPath: '/unused', instanceId: 'rubato' });
   t.after(() => live.close());
