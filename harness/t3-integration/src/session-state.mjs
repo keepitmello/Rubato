@@ -334,6 +334,13 @@ export async function handleSessionStateRequest(service, request) {
   const threadId = new URL(request.url).searchParams.get('threadId');
   if (!threadId) return Response.json({ error: { code: 'invalid', message: 'threadId is required' } }, { status: 400 });
   const snapshot = service.read(threadId) ?? { speedIndex: null, agents: [], teams: [], cache: null };
+  // Thread-detail cards poll the roster every four seconds; only the activity inspector needs
+  // the relationship tree, whose builder refreshes workspace and child-transcript indexes.
+  const rosterType = 'application/vnd.rubato.agent-roster+json';
+  if (request.headers.get('accept') === rosterType) {
+    const { speedIndex, agents, teams } = snapshot;
+    return Response.json({ speedIndex, agents, teams }, { headers: { 'content-type': rosterType, vary: 'Accept' } });
+  }
   const hierarchy = await service.hierarchy?.(threadId, { snapshot });
-  return Response.json(hierarchy?.nodes.length > 1 ? { ...snapshot, hierarchy } : snapshot);
+  return Response.json(hierarchy?.nodes.length > 1 ? { ...snapshot, hierarchy } : snapshot, { headers: { vary: 'Accept' } });
 }
