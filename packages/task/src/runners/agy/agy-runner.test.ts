@@ -35,6 +35,7 @@ function makeFakeAgy(options: {
   delayPromptMs?: number
   agents?: string
   failAgentList?: boolean
+  omitAgentFirstCalls?: number
   rejectSelection?: boolean
   quota?: boolean
   mcpReadyDelayMs?: number
@@ -55,17 +56,26 @@ function makeFakeAgy(options: {
   const cwd = path.join(root, "work")
   const logFile = path.join(root, "rpc.jsonl")
   const envFile = path.join(root, "env.json")
+  const agentCallsFile = path.join(root, "agent-calls.txt")
   const scriptPath = path.join(root, "fake-agy.mjs")
   const binPath = path.join(root, "agy")
 
   writeFileSync(
     scriptPath,
     `
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import readline from "node:readline";
 
 const args = process.argv.slice(2);
 if (args[0] === "agents") {
+  let calls = 0;
+  try { calls = Number(readFileSync(${JSON.stringify(agentCallsFile)}, "utf8").trim()) || 0; } catch {}
+  calls += 1;
+  writeFileSync(${JSON.stringify(agentCallsFile)}, String(calls));
+  if (${JSON.stringify(options.omitAgentFirstCalls ?? 0)} >= calls) {
+    process.stdout.write("Available agents:\\nother-agent\\n");
+    process.exit(0);
+  }
   process.stdout.write(${JSON.stringify(options.agents ?? "Available agents:\nrubato-lead\nrubato-teammate\nrubato-agent\n")});
   process.exit(${options.failAgentList ? 1 : 0});
 }
@@ -372,6 +382,7 @@ rl.on("line", (line) => {
     home,
     cwd,
     binPath,
+    readAgentListCalls: () => (existsSync(agentCallsFile) ? Number(readFileSync(agentCallsFile, "utf8").trim()) : 0),
     readLogs: () =>
       readFileSync(logFile, "utf8")
         .trim()
@@ -493,6 +504,55 @@ for (const legacy of [false, true]) {
     } finally { await handle.dispose() }
   })
 }
+
+describe("createAgyManagedRunner terminate port and agent-list verification resilience", () => {
+  test("exposes terminate() on AgyAcpChildHandle and exits the child cleanly for rpc shutdown suspend", async () => {
+    const fake = makeFakeAgy()
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+    })
+    const handle = await runner.start(makeSpec(fake.cwd))
+    expect(typeof handle.terminate).toBe("function")
+    expect(typeof handle.pid).toBe("number")
+    await handle.terminate!()
+    // Second dispose after terminate is a safe idempotent no-op.
+    await handle.dispose()
+  })
+
+  test("retries transient missing rubato-teammate listing when the agent file exists on disk and coalesces concurrent probes", async () => {
+    const fake = makeFakeAgy({ omitAgentFirstCalls: 1 })
+    const agentsDir = path.join(fake.home, ".gemini", "config", "agents")
+    mkdirSync(agentsDir, { recursive: true })
+    writeFileSync(path.join(agentsDir, "rubato-teammate.md"), "---\nname: rubato-teammate\n---\n")
+
+    const runner = createAgyManagedRunner({
+      env: { HOME: fake.home, PATH: process.env.PATH },
+      findBinary: () => fake.binPath,
+      agentVerifyRetryDelaysMs: [10, 20],
+    })
+    const memberEnv = {
+      RUBATO_TASK_MEMBER: "team-run-1::neon-fresh",
+      RUBATO_TASK_TEAM_RUN_ID: "team-run-1",
+      RUBATO_TASK_TEAM_NAME: "stage1",
+      RUBATO_TASK_MEMBER_NAME: "neon-fresh",
+      RUBATO_PI_ROLE: "owner",
+    }
+    const [first, second] = await Promise.all([
+      runner.start({ ...makeSpec(fake.cwd), taskId: "st_000000a1", memberEnv }),
+      runner.start({ ...makeSpec(fake.cwd), taskId: "st_000000a2", memberEnv }),
+    ])
+    try {
+      // Singleflight coalesced both starts into one verification sequence (1 failed attempt + 1 retry = 2 calls).
+      expect(fake.readAgentListCalls()).toBe(2)
+      expect(first.pid).toBeGreaterThan(0)
+      expect(second.pid).toBeGreaterThan(0)
+    } finally {
+      await first.terminate!()
+      await second.terminate!()
+    }
+  })
+})
 
 test.each([
   ["x".repeat(1200), false], ["x".repeat(1201), true],

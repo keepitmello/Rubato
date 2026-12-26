@@ -244,6 +244,7 @@ function createTeamToolContext(
   const serviceDeps = {
     manager: engine.manager,
     destruction: engine.lifecycle,
+    reviveSuspendedTask: engine.lifecycle.reviveSuspendedTask,
     runtime: engine.runtime,
     settings: engine.settings,
     rubatoConfig: engine.rubatoConfig,

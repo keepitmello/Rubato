@@ -7,7 +7,7 @@ import { markRecordLostForReconciliation, type TaskRecord } from "../state"
 import { delay, nowIso, TERMINAL_STATUSES, type LifecycleContext } from "./context"
 import { destroyResidentTask } from "./destroy"
 import { getLifecycleReattachPorts } from "./port"
-import { beginLocalReclamation, reconcileScopedRevival } from "./reconcile-revival"
+import { beginLocalReclamation, reconcileScopedRevival, reviveSingleSuspendedTask } from "./reconcile-revival"
 import { reclaimOrphanedResident } from "./residency"
 import type { ReconcileOutcome, ReconcileResult } from "./types"
 
@@ -79,6 +79,15 @@ export async function reconcileOnSessionStart(
     (taskId) => newestSessionPath(context, taskId),
   ))
   return { outcomes }
+}
+
+/** Targeted single-writer revival for a specific suspended child owned by this parent session. */
+export function reviveSuspendedTask(
+  context: LifecycleContext,
+  parentSessionId: string,
+  taskId: string,
+): Promise<ReconcileOutcome> {
+  return reviveSingleSuspendedTask(context, parentSessionId, taskId, (id) => newestSessionPath(context, id))
 }
 
 

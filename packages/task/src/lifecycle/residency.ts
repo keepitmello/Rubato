@@ -69,6 +69,10 @@ export type BatchAdmissionOutcome =
   | { readonly task_id: string; readonly kind: "claimed" }
   | { readonly task_id: string; readonly kind: "deferred"; readonly reason: BatchAdmissionDeferral }
 
+export type SingleAdmissionOutcome =
+  | { readonly kind: "claimed"; readonly priorResidency: "persisted_only" | "rpc_detached" }
+  | { readonly kind: "deferred"; readonly reason: BatchAdmissionDeferral }
+
 export type BatchAdmissionResult = {
   readonly lease: "acquired" | "lock_contended" | "lease_lost"
   readonly outcomes: readonly BatchAdmissionOutcome[]
@@ -188,6 +192,57 @@ export async function admitSuspendedBatch(
     lease.release()
   }
   return { lease: leaseState, outcomes }
+}
+
+export async function admitSuspendedTask(
+  context: LifecycleContext,
+  parentSessionId: string,
+  taskId: string,
+  options: BatchAdmissionOptions = {},
+): Promise<SingleAdmissionOutcome> {
+  const acquire = options.acquireLease ?? acquireSessionAdmissionLease
+  const acquired = await acquire(context.store.stateDir, parentSessionId, options.timing ?? {})
+  if (acquired.kind === "contended") {
+    return { kind: "deferred", reason: "lock_contended" }
+  }
+
+  const { lease } = acquired
+  try {
+    const observed = context.store.load(taskId)
+    if (
+      observed === null ||
+      observed.parent_session_id !== parentSessionId ||
+      !SUSPENDED_RESIDENCIES.has(observed.residency_state) ||
+      !REVIVABLE_STATUSES.has(observed.status) ||
+      observed.killed === true
+    ) {
+      return { kind: "deferred", reason: "foreign_live_owner" }
+    }
+    const priorResidency = observed.residency_state as "persisted_only" | "rpc_detached"
+    const maxChildren = context.config.residency_max_children
+    if (!isUnbounded(maxChildren) && residentsFor(context, parentSessionId).length >= maxChildren) {
+      return { kind: "deferred", reason: "capacity" }
+    }
+    if (!lease.isOwner()) return { kind: "deferred", reason: "lease_lost" }
+    try {
+      const result = claimResidencySlot(
+        context,
+        taskId,
+        (fresh) =>
+          fresh.parent_session_id === parentSessionId &&
+          SUSPENDED_RESIDENCIES.has(fresh.residency_state) &&
+          REVIVABLE_STATUSES.has(fresh.status) &&
+          fresh.killed !== true,
+      )
+      return result === "claimed"
+        ? { kind: "claimed", priorResidency }
+        : { kind: "deferred", reason: "foreign_live_owner" }
+    } catch {
+      return { kind: "deferred", reason: "lock_contended" }
+    }
+  } finally {
+    lease.release()
+  }
 }
 
 function revivalCandidates(

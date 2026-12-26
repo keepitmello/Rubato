@@ -487,4 +487,152 @@ describe("team member revival across session resume", () => {
     expect(followUps).toHaveLength(0)
     expect(store.load(taskId)).toMatchObject({ status: "completed", residency_state: "resident", pid: 2027 })
   })
+
+  test("#given a running rpc_detached AGY team member whose session_start deferred while completed residents filled capacity #when reviveSuspendedTask runs #then it evicts an idle terminal resident and reattaches the original AGY session", async () => {
+    const stateDir = stateDirConfig(tempProjectDir())
+    const teamSettings = taskSettings()
+    const teamManager = new FakeTeamManager()
+    const created = await createTeam(
+      normalizeSenpiTeamSpec(
+        { members: [{ name: "neon-fresh", kind: "owner", model: "agy/gemini-4-neon", prompt: "fresh stage1" }] },
+        "stage1-neon-fresh",
+      ),
+      "project",
+      {
+        manager: teamManager,
+        stateDir,
+        taskSettings: teamSettings,
+        leadSessionId: LEAD_SESSION_ID,
+        spawnDepth: 1,
+        memberExtension: { entryPath: TRUSTED_ENTRY, inheritedExtensions: [TRUSTED_INHERITED] },
+      },
+    )
+    const taskId = "st_01a2ac8a"
+    await writeMemberTaskMap(resolveTeamRuntimeDirs(stateDir, created.runtimeState.teamRunId).runtimeDir, {
+      "neon-fresh": taskId,
+    })
+
+    const store = tempStore()
+    // Seed an idle completed resident occupying the sole residency slot (cap = 1).
+    seedRecord(store, {
+      task_id: "st_00000099",
+      parent_session_id: LEAD_SESSION_ID,
+      status: "completed",
+      residency_state: "resident",
+      execution_mode: "in-process",
+      host_pid: process.pid,
+    })
+    seedRecord(store, {
+      task_id: taskId,
+      parent_session_id: LEAD_SESSION_ID,
+      status: "running",
+      residency_state: "rpc_detached",
+      execution_mode: "process",
+      pid: 70974,
+    })
+    const seeded = store.load(taskId)!
+    store.replace({
+      ...seeded,
+      model: "agy/gemini-4-neon",
+      name: `team:${created.runtimeState.teamRunId}:neon-fresh`,
+      spawn_spec: { version: 1, cwd: "/tmp/project", prompt: "fresh stage1" },
+    })
+    const transcriptPath = join(store.stateDir, "children", taskId, AGY_TRANSCRIPT_FILE)
+    const transcript = createAgyTranscript(transcriptPath, { sessionId: "0c41850d-orig", cwd: "/tmp/project" })
+    transcript.user("fresh stage1")
+    transcript.text("Waiting on monitor.")
+    transcript.endTurn("stop")
+
+    const resumedSpecs: Array<{ spec: ManagedStartSpec; sessionPath: string }> = []
+    const agyProcessRunner: ManagedRunner = {
+      start: async () => {
+        throw new Error("must resume original transcript, not start fresh")
+      },
+      resume: async (spec, sessionPath): Promise<ManagedChildHandle> => {
+        resumedSpecs.push({ spec, sessionPath })
+        return {
+          task_id: spec.taskId,
+          sessionId: "0c41850d-orig",
+          pid: 99123,
+          steer: async () => {},
+          followUp: async () => {},
+          abort: async () => {},
+          subscribe: () => () => {},
+          waitForOutcome: () => new Promise(() => {}),
+          lastAssistantText: () => "Waiting on monitor.",
+          dispose: async () => {},
+          terminate: async () => {},
+        }
+      },
+    }
+
+    const capOneConfig = settings({ residency_max_children: 1 })
+    createTaskManager({
+      store,
+      runners: { "in-process": new FakeRunner(), process: agyProcessRunner },
+      planner: () => ({ kind: "resolved", plan: { kind: "owner", model: "agy/gemini-4-neon" } }),
+      config: capOneConfig,
+      cwd: "/tmp/project",
+      rpcRespawnRunner: new FakeRespawnRunner(),
+      trustedRespawnLaunch: createTeamMemberRespawnLaunchResolver({
+        stateDir,
+        taskSettings: teamSettings,
+        memberExtension: { entryPath: TRUSTED_ENTRY, inheritedExtensions: [TRUSTED_INHERITED] },
+      }),
+    })
+    const lifecycle = createTaskLifecycle({
+      store,
+      registry: new FakeRegistry(),
+      config: capOneConfig,
+      now,
+      signaller: { isAlive: () => false, signal: () => undefined },
+      orphanKillDelayMs: 0,
+    })
+
+    const outcome = await lifecycle.reviveSuspendedTask(LEAD_SESSION_ID, taskId)
+    expect(outcome).toEqual({ task_id: taskId, kind: "resumed", reason: "respawned and reattached" })
+    expect(resumedSpecs).toHaveLength(1)
+    expect(resumedSpecs[0]?.sessionPath).toBe(transcriptPath)
+    expect(resumedSpecs[0]?.spec.memberEnv?.RUBATO_TASK_MEMBER).toContain("neon-fresh")
+    expect(store.load(taskId)).toMatchObject({ status: "running", residency_state: "resident", pid: 99123 })
+    expect(store.load("st_00000099")?.residency_state).toBe("evicted")
+  })
+
+  test("#given killed or foreign suspended records #when reviveSuspendedTask runs #then it refuses to revive them", async () => {
+    const store = tempStore()
+    seedRecord(store, {
+      task_id: "st_000000b1",
+      parent_session_id: LEAD_SESSION_ID,
+      status: "running",
+      residency_state: "rpc_detached",
+      execution_mode: "process",
+      killed: true,
+    })
+    seedRecord(store, {
+      task_id: "st_000000b2",
+      parent_session_id: "other-lead-session",
+      status: "running",
+      residency_state: "rpc_detached",
+      execution_mode: "process",
+    })
+    const lifecycle = createTaskLifecycle({
+      store,
+      registry: new FakeRegistry(),
+      config: settings(),
+      now,
+      signaller: { isAlive: () => false, signal: () => undefined },
+      orphanKillDelayMs: 0,
+    })
+
+    expect(await lifecycle.reviveSuspendedTask(LEAD_SESSION_ID, "st_000000b1")).toEqual({
+      task_id: "st_000000b1",
+      kind: "deferred",
+      reason: "session_unavailable",
+    })
+    expect(await lifecycle.reviveSuspendedTask(LEAD_SESSION_ID, "st_000000b2")).toEqual({
+      task_id: "st_000000b2",
+      kind: "deferred",
+      reason: "foreign_live_owner",
+    })
+  })
 })

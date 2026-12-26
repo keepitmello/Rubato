@@ -148,3 +148,59 @@ describe("event-bridge session_shutdown", () => {
     expect(warnings[0]?.message).toContain("reason")
   })
 })
+
+describe("event-bridge deferred reconciliation retries", () => {
+  it("#given a retryable deferred outcome at session_start #when retry fires #then it targets the deferred task and stops once resumed", async () => {
+    let reviveAttempt = 0
+    const { pi, reviveCalls, livenessCalls } = wireHarness("parent-session", {
+      outcomes: [{ task_id: "st_01a2ac8a", kind: "deferred", reason: "session_unavailable" }],
+      records: { "st_01a2ac8a": { task_id: "st_01a2ac8a", parent_session_id: "parent-session" } as TaskRecord },
+      reconcileRetryDelaysMs: [10, 20],
+      onReviveTask: (_parentSessionId, taskId) => {
+        reviveAttempt += 1
+        return reviveAttempt === 1
+          ? { task_id: taskId, kind: "deferred", reason: "session_unavailable" }
+          : { task_id: taskId, kind: "resumed", reason: "respawned and reattached" }
+      },
+    })
+
+    await pi.dispatch("session_start", {}, {})
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    expect(reviveCalls).toEqual([
+      { parentSessionId: "parent-session", taskId: "st_01a2ac8a" },
+      { parentSessionId: "parent-session", taskId: "st_01a2ac8a" },
+    ])
+    expect(livenessCalls.filter((id) => id === "st_01a2ac8a").length).toBeGreaterThanOrEqual(2)
+  })
+
+  it("#given non-retryable deferred outcomes #when session_start fires #then no retry timer is scheduled", async () => {
+    const { pi, reviveCalls } = wireHarness("parent-session", {
+      outcomes: [
+        { task_id: "st_cap", kind: "deferred", reason: "capacity" },
+        { task_id: "st_foreign", kind: "deferred", reason: "foreign_live_owner" },
+      ],
+      reconcileRetryDelaysMs: [10],
+      onReviveTask: (_parentSessionId, taskId) => ({ task_id: taskId, kind: "resumed" }),
+    })
+
+    await pi.dispatch("session_start", {}, {})
+    await new Promise((resolve) => setTimeout(resolve, 40))
+
+    expect(reviveCalls).toEqual([])
+  })
+
+  it("#given a scheduled deferred retry #when session_shutdown fires before the timer #then the retry is cancelled", async () => {
+    const { pi, reviveCalls } = wireHarness("parent-session", {
+      outcomes: [{ task_id: "st_01a2ac8a", kind: "deferred", reason: "session_unavailable" }],
+      reconcileRetryDelaysMs: [40],
+      onReviveTask: (_parentSessionId, taskId) => ({ task_id: taskId, kind: "resumed" }),
+    })
+
+    await pi.dispatch("session_start", {}, {})
+    await pi.dispatch("session_shutdown", { type: "session_shutdown", reason: "reload" } as SessionShutdownEvent, {})
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    expect(reviveCalls).toEqual([])
+  })
+})

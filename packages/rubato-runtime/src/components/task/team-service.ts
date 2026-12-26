@@ -62,6 +62,9 @@ export interface TeamServiceDeps {
   // Lifecycle single-writer destruction port; team deletion needs it for terminal-resident members
   // whose terminal `cancelTask` is an intentional noop.
   readonly destruction: Pick<TaskLifecycle, "destroyResidentTask">
+  // Optional single-writer revival port; `team_send` uses it to wake suspended members whose
+  // initial session-start reconciliation deferred or raced with host startup.
+  readonly reviveSuspendedTask?: TaskLifecycle["reviveSuspendedTask"]
   readonly runtime: TaskRuntimeContext
   readonly settings: RubatoTaskSettings
   readonly rubatoConfig: RubatoConfig
@@ -205,6 +208,7 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
     sendMessage: async (teamRunId, input) => {
       await assertOwnedTeam(deps, config, teamRunId)
       const runtimeState = await loadRuntimeState(teamRunId, config)
+      const leadSessionId = deps.runtime.sessionId()
       return sendTeamMessage(input, {
         teamRunId,
         stateDir,
@@ -220,6 +224,13 @@ export function createTeamService(deps: TeamServiceDeps): TeamToolsService {
             ...(record.killed === true ? { killed: true } : {}),
           }
         },
+        ...(deps.reviveSuspendedTask !== undefined && leadSessionId !== undefined
+          ? {
+              reviveSuspendedMember: async (taskId: string) => {
+                await deps.reviveSuspendedTask!(leadSessionId, taskId)
+              },
+            }
+          : {}),
         inspectColdCache: (memberName, taskId) => {
           const record = taskId === undefined ? undefined : deps.manager.get(taskId)
           return inspectTeamMemberColdCache({

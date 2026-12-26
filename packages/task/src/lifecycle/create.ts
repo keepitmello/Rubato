@@ -2,7 +2,7 @@ import { resolveContext } from "./context"
 import { destroyResidentTask } from "./destroy"
 import type { DestroyCause, LifecycleDeps } from "./port"
 import { admitResident } from "./residency"
-import { reconcileOnSessionStart } from "./reconcile"
+import { reconcileOnSessionStart, reviveSuspendedTask } from "./reconcile"
 import { suspendOnSessionShutdown } from "./shutdown"
 import { cleanupExpiredRecords } from "./ttl"
 import type { SuspendInput, TaskLifecycle } from "./types"
@@ -18,6 +18,7 @@ export function createTaskLifecycle(deps: LifecycleDeps): TaskLifecycle {
     destroyResidentTask: (taskId: string, cause: DestroyCause) => destroyResidentTask(context, taskId, cause),
     admitResident: (parentSessionId: string) => admitResident(context, parentSessionId),
     reconcileOnSessionStart: (parentSessionId?: string) => reconcileOnSessionStart(context, parentSessionId),
+    reviveSuspendedTask: (parentSessionId: string, taskId: string) => reviveSuspendedTask(context, parentSessionId, taskId),
     cleanupExpiredRecords: () => cleanupExpiredRecords(context),
     suspendOnSessionShutdown: (input: SuspendInput) => suspendOnSessionShutdown(context, input),
   }

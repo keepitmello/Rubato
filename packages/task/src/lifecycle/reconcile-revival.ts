@@ -10,7 +10,7 @@ import {
   type SessionPathResolver,
   type SuspendedResidency,
 } from "./reconcile-reclamation"
-import { admitSuspendedBatch } from "./residency"
+import { admitResident, admitSuspendedBatch, admitSuspendedTask } from "./residency"
 import type { ReconcileOutcome } from "./types"
 
 export { beginLocalReclamation } from "./reconcile-reclamation"
@@ -101,6 +101,62 @@ export async function reconcileScopedRevival(
     }
   }
   return outcomes
+}
+
+export async function reviveSingleSuspendedTask(
+  context: LifecycleContext,
+  parentSessionId: string,
+  taskId: string,
+  sessionPathFor: SessionPathResolver,
+): Promise<ReconcileOutcome> {
+  if (context.config.resume_children === false || context.config.reattach_on_reconcile === false) {
+    return deferred(taskId, "reattach_disabled")
+  }
+  const observed = context.store.load(taskId)
+  if (observed === null || observed.parent_session_id !== parentSessionId) {
+    return deferred(taskId, "foreign_live_owner")
+  }
+  if (observed.host_pid !== undefined && observed.host_pid !== context.hostPid && context.signaller.isAlive(observed.host_pid)) {
+    return deferred(taskId, "foreign_live_owner")
+  }
+  if (context.registry.get(taskId) !== undefined || context.registry.entries().some((handle) => handle.task_id === taskId)) {
+    return { task_id: taskId, kind: "resumed", reason: "owned by this process" }
+  }
+  if (observed.residency_state === "resident") {
+    if (!isOrphan(context, observed)) return deferred(taskId, "foreign_live_owner")
+    return reclaimResident(context, observed, sessionPathFor)
+  }
+  if (!isSuspended(observed) || !REVIVABLE_STATUSES.has(observed.status) || observed.killed === true) {
+    return deferred(taskId, "session_unavailable")
+  }
+  const sessionPath = sessionPathFor(taskId)
+  if (TERMINAL_STATUSES.has(observed.status) && sessionPath === undefined) {
+    const disposal = disposeSuspendedTerminalWithoutTranscript(context, observed)
+    if (disposal === "disposed") {
+      return {
+        task_id: taskId,
+        kind: "resumed",
+        reason: "terminal without transcript disposed; persisted result preserved",
+      }
+    }
+    return deferred(taskId, disposal === "lock_contended" ? "lock_contended" : "foreign_live_owner")
+  }
+
+  let admission = await admitSuspendedTask(context, parentSessionId, taskId, context.reconcileAdmission)
+  if (admission.kind === "deferred" && admission.reason === "capacity") {
+    const slot = await admitResident(context, parentSessionId)
+    if (slot.kind === "admitted" || slot.kind === "evicted") {
+      admission = await admitSuspendedTask(context, parentSessionId, taskId, context.reconcileAdmission)
+    }
+  }
+  if (admission.kind === "deferred") {
+    return deferred(taskId, admission.reason === "lease_lost" ? "lock_contended" : admission.reason)
+  }
+  const claimed = context.store.load(taskId)
+  if (!isClaimHeld(context, claimed, parentSessionId)) {
+    return deferred(taskId, "foreign_live_owner")
+  }
+  return reviveClaimed(context, claimed, admission.priorResidency, sessionPath)
 }
 
 function disposeSuspendedTerminalWithoutTranscript(

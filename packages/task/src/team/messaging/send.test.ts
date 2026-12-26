@@ -389,3 +389,80 @@ describe("sendTeamMessage cold-cache guard", () => {
     expect(inspected).toBe(false)
   })
 })
+
+describe("sendTeamMessage suspended member auto-revival", () => {
+  test("#given a running rpc_detached team member #when lead sends with reviveSuspendedMember #then it wakes the member and clears notLive", async () => {
+    const memberMap = { "neon-fresh": "st_01a2ac8a" }
+    const { stateDir, config } = await setup(memberMap)
+    let residency: "rpc_detached" | "resident" = "rpc_detached"
+    const revivedIds: string[] = []
+
+    const result = await sendTeamMessage(
+      { from: "lead", to: "neon-fresh", body: "re-attach monitor", delivery: "steer" },
+      {
+        ...deps(stateDir, config, memberMap),
+        inspectMember: () => ({ status: "running", residency_state: residency }),
+        reviveSuspendedMember: async (taskId) => {
+          revivedIds.push(taskId)
+          residency = "resident"
+        },
+      },
+    )
+
+    expect(revivedIds).toEqual(["st_01a2ac8a"])
+    expect(result.kind).toBe("to_members")
+    if (result.kind === "to_members") {
+      expect(result.notLive).toBeUndefined()
+    }
+    expect(unreadFiles(stateDir, "neon-fresh")).toHaveLength(1)
+  })
+
+  test("#given a killed or cancelled member #when lead sends with reviveSuspendedMember #then revival is never attempted and disposed state is reported", async () => {
+    const memberMap = { alpha: "st_a" }
+    const { stateDir, config } = await setup(memberMap)
+    const revivedIds: string[] = []
+
+    const result = await sendTeamMessage(
+      { from: "lead", to: "alpha", body: "hello", delivery: "queue" },
+      {
+        ...deps(stateDir, config, memberMap),
+        inspectMember: () => ({ status: "cancelled", residency_state: "rpc_detached", killed: true }),
+        reviveSuspendedMember: async (taskId) => {
+          revivedIds.push(taskId)
+        },
+      },
+    )
+
+    expect(revivedIds).toEqual([])
+    expect(result.kind).toBe("to_members")
+    if (result.kind === "to_members") {
+      expect(result.notLive).toEqual([
+        { member: "alpha", status: "cancelled", residency_state: "rpc_detached", state: "disposed" },
+      ])
+    }
+  })
+
+  test("#given a suspended member whose revival fails #when lead sends #then mail stays durable and suspended status is honestly reported", async () => {
+    const memberMap = { alpha: "st_a" }
+    const { stateDir, config } = await setup(memberMap)
+
+    const result = await sendTeamMessage(
+      { from: "lead", to: "alpha", body: "hello", delivery: "steer" },
+      {
+        ...deps(stateDir, config, memberMap),
+        inspectMember: () => ({ status: "running", residency_state: "rpc_detached" }),
+        reviveSuspendedMember: async () => {
+          throw new Error("transient failure")
+        },
+      },
+    )
+
+    expect(result.kind).toBe("to_members")
+    if (result.kind === "to_members") {
+      expect(result.notLive).toEqual([
+        { member: "alpha", status: "running", residency_state: "rpc_detached", state: "suspended" },
+      ])
+    }
+    expect(unreadFiles(stateDir, "alpha")).toHaveLength(1)
+  })
+})

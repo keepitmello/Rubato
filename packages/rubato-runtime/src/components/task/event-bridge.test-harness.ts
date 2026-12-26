@@ -19,6 +19,9 @@ import type { TaskStatusUi } from "./status-ui"
 
 type HarnessOptions = {
   readonly outcomes?: ReconcileResult["outcomes"]
+  readonly onReconcile?: (parentSessionId?: string) => ReconcileResult["outcomes"] | Promise<ReconcileResult["outcomes"]>
+  readonly onReviveTask?: (parentSessionId: string, taskId: string) => ReconcileResult["outcomes"][number] | Promise<ReconcileResult["outcomes"][number]>
+  readonly reconcileRetryDelaysMs?: readonly number[]
   readonly records?: Readonly<Record<string, TaskRecord>>
   readonly liveRunStats?: Readonly<Record<string, TaskRunStats>>
   readonly cleanupDeleted?: readonly string[]
@@ -54,6 +57,7 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
   const warnings: Array<{ message: string; details?: unknown }> = []
   const infos: Array<{ message: string; details?: unknown }> = []
   const reconcileCalls: Array<string | undefined> = []
+  const reviveCalls: Array<{ parentSessionId: string; taskId: string }> = []
   const notifyCalls: Array<{ sessionId: string; parentState: unknown }> = []
   const livenessCalls: string[] = []
   const resumptionCalls: number[] = []
@@ -81,8 +85,20 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
       reconcileOnSessionStart: async (parentSessionId?: string) => {
         reconcileCalls.push(parentSessionId)
         order.push("reconcile")
-        return { outcomes: options.outcomes ?? [] }
+        const outcomes = options.onReconcile !== undefined
+          ? await options.onReconcile(parentSessionId)
+          : (options.outcomes ?? [])
+        return { outcomes }
       },
+      ...(options.onReviveTask === undefined
+        ? {}
+        : {
+            reviveSuspendedTask: async (parentSessionId: string, taskId: string) => {
+              reviveCalls.push({ parentSessionId, taskId })
+              order.push(`revive:${taskId}`)
+              return await options.onReviveTask!(parentSessionId, taskId)
+            },
+          }),
       cleanupExpiredRecords: async () => {
         order.push("cleanup:start")
         await Promise.resolve()
@@ -230,6 +246,7 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
       detach: () => boardCalls.push("detach"),
       dispose: () => boardCalls.push("dispose"),
     },
+    ...(options.reconcileRetryDelaysMs === undefined ? {} : { reconcileRetryDelaysMs: options.reconcileRetryDelaysMs }),
   } as unknown as Parameters<typeof wireEventBridge>[5]
 
   const ctx = {
@@ -258,6 +275,7 @@ export function wireHarness(sessionId?: string, options: HarnessOptions = {}) {
     warnings,
     infos,
     reconcileCalls,
+    reviveCalls,
     notifyCalls,
     livenessCalls,
     resumptionCalls,

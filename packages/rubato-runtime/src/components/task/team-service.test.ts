@@ -604,4 +604,46 @@ describe("createTeamService cold-cache guard and completed-member shutdown", () 
     const readBack = await h.service.getTask(h.teamRunId, created.id)
     expect(readBack.metadata).toEqual(patched.metadata)
   })
+
+  test("#given a suspended running team member #when lead sends team_send via createTeamService #then reviveSuspendedTask runs and clears notLive", async () => {
+    const h = await liveMemberServiceHarness()
+    // Park the member as running/rpc_detached to simulate a deferred post-restart member.
+    h.engine.store.mutate(h.taskId, (fresh) => ({
+      ...fresh,
+      status: "running",
+      residency_state: "rpc_detached",
+    }))
+    const revivedCalls: Array<{ parentSessionId: string; taskId: string }> = []
+    const serviceWithRevive = createTeamService({
+      manager: h.engine.manager,
+      destruction: h.engine.lifecycle,
+      reviveSuspendedTask: async (parentSessionId, taskId) => {
+        revivedCalls.push({ parentSessionId, taskId })
+        h.engine.store.mutate(taskId, (fresh) => ({
+          ...fresh,
+          residency_state: "resident",
+          host_pid: process.pid,
+        }))
+        return { task_id: taskId, kind: "resumed", reason: "respawned and reattached" }
+      },
+      runtime: h.engine.runtime,
+      settings: h.engine.settings,
+      rubatoConfig: h.engine.rubatoConfig,
+      models: TEST_MODELS,
+      cwd: h.stateDir.project_dir,
+    })
+
+    const sent = await serviceWithRevive.sendMessage(h.teamRunId, {
+      from: "lead",
+      to: "beta",
+      body: "resume and reattach watch",
+      delivery: "steer",
+    })
+
+    expect(revivedCalls).toEqual([{ parentSessionId: "lead-session", taskId: h.taskId }])
+    expect(sent.kind).toBe("to_members")
+    if (sent.kind === "to_members") {
+      expect(sent.notLive).toBeUndefined()
+    }
+  })
 })

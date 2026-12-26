@@ -24,6 +24,28 @@ type EventBridgeState = {
   readonly teamBatchWake: Pick<TeamBatchWake, "evaluate">
   // Lead-only board snapshots for the RPC host; follows the same session lifecycle as task snapshots.
   readonly teamBoard?: Pick<TeamBoardRpcBridge, "attach" | "detach" | "dispose">
+  /** Bounded backoff delays for retrying transiently deferred session-start revivals. */
+  readonly reconcileRetryDelaysMs?: readonly number[]
+}
+
+const DEFAULT_RECONCILE_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000]
+const RETRYABLE_DEFERRED_REASONS = new Set([
+  "session_unavailable",
+  "tools_unavailable",
+  "model_unavailable",
+  "lock_contended",
+  "team_inactive",
+  "rollback_failed",
+])
+
+function retryableDeferredTaskIds(
+  outcomes: readonly { readonly task_id: string; readonly kind: string; readonly reason?: string }[],
+): readonly string[] {
+  return outcomes
+    .filter(
+      (outcome) => outcome.kind === "deferred" && outcome.reason !== undefined && RETRYABLE_DEFERRED_REASONS.has(outcome.reason),
+    )
+    .map((outcome) => outcome.task_id)
 }
 
 // Session start runs the durable recovery chain in strict order: flush/drop buffered completions
@@ -43,6 +65,71 @@ export function wireEventBridge(
   const taskRpc = wireTaskRpcBridge(pi, engine, ctx.idleCoordinator, state.env)
   const unsubscribeTaskSnapshots = engine.onStoreMutation(() => taskRpc.sync())
   wireReloadGuard(pi, engine.manager)
+  const retryDelaysMs = state.reconcileRetryDelaysMs ?? DEFAULT_RECONCILE_RETRY_DELAYS_MS
+  let reconcileGeneration = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  const clearRetryTimer = (): void => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
+  }
+  const scheduleReconcileRetry = (
+    sessionId: string,
+    generation: number,
+    attempt: number,
+    deferredTaskIds: readonly string[],
+  ): void => {
+    const delayMs = retryDelaysMs[attempt]
+    if (delayMs === undefined || deferredTaskIds.length === 0 || generation !== reconcileGeneration) return
+    clearRetryTimer()
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      void runReconcileRetry(sessionId, generation, attempt, deferredTaskIds)
+    }, delayMs)
+    retryTimer.unref?.()
+  }
+  const runReconcileRetry = async (
+    sessionId: string,
+    generation: number,
+    attempt: number,
+    deferredTaskIds: readonly string[],
+  ): Promise<void> => {
+    if (generation !== reconcileGeneration || engine.runtime.sessionId() !== sessionId) return
+    try {
+      const outcomes = []
+      if (typeof engine.lifecycle.reviveSuspendedTask === "function") {
+        for (const taskId of deferredTaskIds) {
+          if (generation !== reconcileGeneration || engine.runtime.sessionId() !== sessionId) return
+          outcomes.push(await engine.lifecycle.reviveSuspendedTask(sessionId, taskId))
+        }
+      } else {
+        outcomes.push(...(await engine.lifecycle.reconcileOnSessionStart(sessionId)).outcomes)
+      }
+      if (generation !== reconcileGeneration || engine.runtime.sessionId() !== sessionId) return
+      for (const outcome of outcomes) {
+        if (outcome.kind === "deferred") continue
+        const record = engine.manager.get(outcome.task_id)
+        if (record !== undefined) await engine.notifyOwnedMemberLiveness(record)
+      }
+      await state.resumptionChannels.emitSessionStart()
+      await reconcileTeamMailboxBestEffort(ctx, state)
+      engine.notifier.reconcileUnnotifiedNotifications({ sessionId, parentState: engine.runtime.parentState() })
+      await tickLeadPollersBestEffort(ctx, state)
+      await evaluateTeamBatchBestEffort(ctx, state)
+      statusUi.scheduleSync()
+      const remaining = retryableDeferredTaskIds(outcomes)
+      if (remaining.length > 0) {
+        scheduleReconcileRetry(sessionId, generation, attempt + 1, remaining)
+      }
+    } catch (error) {
+      ctx.logger.warn("rubato-runtime task deferred reconciliation retry failed", {
+        sessionId,
+        attempt,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 
   // A child that finishes once the session started closing must not wake it: the turn would be
   // refused or killed with the session, yet the completion would count as delivered. Buffered, it
@@ -51,6 +138,8 @@ export function wireEventBridge(
   ctx.onSessionClosing?.(() => transitions.onShutdown(engine.runtime.sessionId()))
 
   pi.on("session_start", async (_payload, eventCtx) => {
+    clearRetryTimer()
+    const generation = ++reconcileGeneration
     engine.runtime.captureFrom(asLiveContext(eventCtx))
     const sessionId = engine.runtime.sessionId()
     transitions.onSessionStart(sessionId)
@@ -85,9 +174,15 @@ export function wireEventBridge(
     statusUi.scheduleSync()
     await taskRpc.attach()
     state.teamBoard?.attach()
+    const retryable = sessionId === undefined ? [] : retryableDeferredTaskIds(reconciliation.outcomes)
+    if (sessionId !== undefined && retryable.length > 0) {
+      scheduleReconcileRetry(sessionId, generation, 0, retryable)
+    }
   })
 
   pi.on("session_before_switch", (_payload, eventCtx) => {
+    reconcileGeneration += 1
+    clearRetryTimer()
     taskRpc.detach()
     state.teamBoard?.detach()
     engine.runtime.captureFrom(asLiveContext(eventCtx))
@@ -107,6 +202,8 @@ export function wireEventBridge(
   })
 
   pi.on("session_shutdown", async (payload, eventCtx) => {
+    reconcileGeneration += 1
+    clearRetryTimer()
     unsubscribeTaskSnapshots()
     taskRpc.dispose()
     state.teamBoard?.dispose()

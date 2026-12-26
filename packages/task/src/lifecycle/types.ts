@@ -57,6 +57,7 @@ export type TaskLifecycle = {
   destroyResidentTask(taskId: string, cause: DestroyCause): Promise<void>
   admitResident(parentSessionId: string): Promise<AdmissionResult>
   reconcileOnSessionStart(parentSessionId?: string): Promise<ReconcileResult>
+  reviveSuspendedTask(parentSessionId: string, taskId: string): Promise<ReconcileOutcome>
   cleanupExpiredRecords(): Promise<CleanupResult>
   suspendOnSessionShutdown(input: SuspendInput): Promise<SuspendSummary>
 }

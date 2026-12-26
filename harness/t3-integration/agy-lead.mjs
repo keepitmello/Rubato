@@ -9,8 +9,9 @@
 // 사람 것은 건드리지 않는다. 표식 줄이 없는 에이전트 파일은 사용자가 쓴 것이라 그대로
 // 두고, 같은 id 의 인스턴스가 이미 있으면 그대로 둔다. 인스턴스는 한 번만 넣는다 —
 // 사용자가 지운 것을 업데이트마다 되살리지 않는다.
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants } from 'node:fs';
-import { access, constants, lstat, mkdir, readdir, readFile, readlink, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, readdir, readFile, readlink, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ROLE_PIECES, ROLE_CODA_PIECES } from '../prompts/manifest.mjs';
 import { loadSkillEntries, parseSkillFrontmatter, roleAllowsSkill } from '../rubato-pi/src/skills-section.mjs';
@@ -296,6 +297,17 @@ export function agyHome(env, platform = process.platform) {
   return env.HOME || (platform === 'win32' ? env.USERPROFILE : undefined) || undefined;
 }
 
+async function writeFileAtomic(file, content) {
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, content);
+    await rename(tmp, file);
+  } catch (error) {
+    await unlink(tmp).catch(() => {});
+    throw error;
+  }
+}
+
 async function installGeneratedAgentFile(file, render, installedOnly = false) {
   if (installedOnly) {
     const info = await lstat(file).catch(() => null);
@@ -309,7 +321,7 @@ async function installGeneratedAgentFile(file, render, installedOnly = false) {
   const next = await render();
   if (current === next) return 'unchanged';
   if (!installedOnly) await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, next);
+  await writeFileAtomic(file, next);
   return 'written';
 }
 
@@ -533,7 +545,7 @@ export async function installLeadMcp(
   const nextRaw = `${JSON.stringify({ ...config, mcpServers: servers }, null, 2)}\n`;
   if (currentRaw === nextRaw) return 'unchanged';
   await mkdir(path.dirname(configPath), { recursive: true });
-  await writeFile(configPath, nextRaw);
+  await writeFileAtomic(configPath, nextRaw);
   return 'written';
 }
 

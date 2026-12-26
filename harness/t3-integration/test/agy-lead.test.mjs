@@ -566,3 +566,16 @@ test('AGY applies role and invocation settings to bundled, user and Pi-only skil
     for (const name of ['dispatching', 'dispatched', 'return', 'visual-delivery']) assert.ok(text.includes(`- ${name}: desc`));
   }
 });
+
+test('installLeadAgent and installLeadMcp write atomically without leaving temp files behind', async (t) => {
+  const home = scratch(t);
+  assert.equal(await installLeadAgent(home), 'written');
+  assert.equal(await installLeadMcp(home), 'written');
+  const agentsDir = path.join(home, '.gemini', 'config', 'agents');
+  const configDir = path.join(home, '.gemini', 'config');
+  const { readdirSync } = await import('node:fs');
+  assert.deepEqual(readdirSync(agentsDir).filter((name) => name.endsWith('.tmp')), []);
+  assert.deepEqual(readdirSync(configDir).filter((name) => name.endsWith('.tmp')), []);
+  assert.ok(readFileSync(path.join(agentsDir, 'rubato-teammate.md'), 'utf8').includes('name: rubato-teammate'));
+  assert.ok(readFileSync(path.join(configDir, 'mcp_config.json'), 'utf8').includes('rubato-tools'));
+});

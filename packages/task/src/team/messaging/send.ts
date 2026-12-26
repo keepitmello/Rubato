@@ -81,7 +81,22 @@ export async function sendTeamMessage(
   }
 
   if (input.to === TEAM_LEAD_SENTINEL) return { kind: "to_lead", messageId: sent.messageId }
-  const notLive = notLiveRecipients(sent.deliveredTo, memberTaskMap, deps.inspectMember)
+  let notLive = notLiveRecipients(sent.deliveredTo, memberTaskMap, deps.inspectMember)
+  if (notLive.length > 0 && deps.reviveSuspendedMember !== undefined) {
+    const suspended = notLive.filter((entry) => entry.state === "suspended")
+    if (suspended.length > 0) {
+      for (const entry of suspended) {
+        const taskId = memberTaskMap[entry.member]
+        if (taskId === undefined) continue
+        try {
+          await deps.reviveSuspendedMember(taskId)
+        } catch {
+          // Durable inbox write already succeeded; fall through to re-inspect actual state.
+        }
+      }
+      notLive = notLiveRecipients(sent.deliveredTo, memberTaskMap, deps.inspectMember)
+    }
+  }
   return {
     kind: "to_members",
     messageId: sent.messageId,

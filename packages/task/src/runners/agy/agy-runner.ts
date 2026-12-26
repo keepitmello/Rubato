@@ -7,10 +7,11 @@ import { promisify } from "node:util"
 
 import type { ManagedChildEvent, ManagedChildHandle, ManagedChildListener, RunnerOutcome } from "../../manager/child-handle"
 import type { ManagedRunner, ManagedStartSpec } from "../../manager/types"
-import type { ChildAwaitedWake, ChildSetModelInput, ChildSetModelResult, ChildTurnFacts } from "../types"
+import type { ChildAwaitedWake, ChildSetModelInput, ChildSetModelResult, ChildTurnFacts, TerminateOptions } from "../types"
 import { childModel, ChildModelError } from "../child-model"
 import { completedTurn } from "../in-process/child-handle"
 import { RunnerError } from "../in-process"
+import { terminateRpcChild } from "../rpc/terminate"
 import { isTeamMemberProcess, MEMBER_TOOLS_ONLY_ENV, type ParsedMemberExtensionEnv } from "../../team/member-extension"
 import { listTeamTasks } from "../../team/tasks"
 import { TEAM_MESSAGE_CUSTOM_TYPE } from "../../team/messaging/message"
@@ -53,7 +54,10 @@ const RESUME_RPC_TIMEOUT_MS = 60_000
 const MCP_READY_TIMEOUT_MS = 20_000
 const MCP_SETTLE_MS = 300
 const AGENT_LIST_CACHE_TTL_MS = 5 * 60_000
+const AGENT_VERIFY_TIMEOUT_MS = 15_000
+const AGENT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [250, 750]
 const verifiedAgentCache = new Map<string, { readonly stamp: string; readonly expiresAt: number }>()
+const inFlightAgentVerifications = new Map<string, Promise<readonly string[]>>()
 
 async function readAgentStamp(home: string, agent: string): Promise<string | undefined> {
   const agentsDir = path.join(home, ".gemini", "config", "agents")
@@ -78,6 +82,8 @@ export type AgyRunnerOptions = {
   readonly memberInboxPollMs?: number
   readonly availableCommandsWaitMs?: number
   readonly unreadyReopenDelaysMs?: readonly number[]
+  readonly agentVerifyTimeoutMs?: number
+  readonly agentVerifyRetryDelaysMs?: readonly number[]
 }
 
 const AVAILABLE_COMMANDS_WAIT_MS = 50
@@ -175,6 +181,10 @@ async function resolveAgentArg(
   preferredAgent: string | undefined,
   cwd: string,
   env: Record<string, string>,
+  options: {
+    readonly timeoutMs?: number
+    readonly retryDelaysMs?: readonly number[]
+  } = {},
 ): Promise<readonly string[]> {
   if (!preferredAgent) {
     throw new RunnerError({ kind: "session-create-failed", message: "A Rubato AGY agent must be selected; refusing to use the Antigravity default agent." })
@@ -189,31 +199,61 @@ async function resolveAgentArg(
     }
     verifiedAgentCache.delete(cacheKey)
   }
-  let listing: string
+  const inFlight = inFlightAgentVerifications.get(cacheKey)
+  if (inFlight !== undefined) return inFlight
+  const timeoutMs = options.timeoutMs ?? AGENT_VERIFY_TIMEOUT_MS
+  const retryDelaysMs = options.retryDelaysMs ?? AGENT_VERIFY_RETRY_DELAYS_MS
+  const verify = (async (): Promise<readonly string[]> => {
+    for (let attempt = 0; ; attempt += 1) {
+      let listing: string | undefined
+      let execError: unknown
+      try {
+        const { stdout } = await execFileAsync(binary, ["agents"], {
+          cwd,
+          env,
+          timeout: timeoutMs,
+          encoding: "utf8",
+        })
+        listing = stdout
+      } catch (error) {
+        execError = error
+      }
+      if (listing !== undefined && hasListedAgent(listing, preferredAgent)) {
+        if (home) {
+          const stamp = await readAgentStamp(home, preferredAgent)
+          if (stamp !== undefined) {
+            verifiedAgentCache.set(cacheKey, { stamp, expiresAt: Date.now() + AGENT_LIST_CACHE_TTL_MS })
+          }
+        }
+        return ["--agent", preferredAgent]
+      }
+      const retryDelay = retryDelaysMs[attempt]
+      const agentFilePresent = home ? (await readAgentStamp(home, preferredAgent)) !== undefined : false
+      if (retryDelay !== undefined && agentFilePresent) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelay))
+        continue
+      }
+      if (execError !== undefined) {
+        throw new RunnerError({
+          kind: "session-create-failed",
+          message: `Could not verify the Rubato AGY agent ${preferredAgent}; refusing to use the Antigravity default agent.`,
+          cause: execError,
+        })
+      }
+      throw new RunnerError({
+        kind: "session-create-failed",
+        message: `AGY cannot load the Rubato agent ${preferredAgent}. Repair its agent configuration before starting this Agent call.`,
+      })
+    }
+  })()
+  inFlightAgentVerifications.set(cacheKey, verify)
   try {
-    const { stdout } = await execFileAsync(binary, ["agents"], {
-      cwd,
-      env,
-      timeout: 8_000,
-      encoding: "utf8",
-    })
-    listing = stdout
-  } catch (error) {
-    throw new RunnerError({ kind: "session-create-failed",
-      message: `Could not verify the Rubato AGY agent ${preferredAgent}; refusing to use the Antigravity default agent.`,
-      cause: error })
-  }
-  if (!hasListedAgent(listing, preferredAgent)) {
-    throw new RunnerError({ kind: "session-create-failed",
-      message: `AGY cannot load the Rubato agent ${preferredAgent}. Repair its agent configuration before starting this Agent call.` })
-  }
-  if (home) {
-    const stamp = await readAgentStamp(home, preferredAgent)
-    if (stamp !== undefined) {
-      verifiedAgentCache.set(cacheKey, { stamp, expiresAt: Date.now() + AGENT_LIST_CACHE_TTL_MS })
+    return await verify
+  } finally {
+    if (inFlightAgentVerifications.get(cacheKey) === verify) {
+      inFlightAgentVerifications.delete(cacheKey)
     }
   }
-  return ["--agent", preferredAgent]
 }
 
 type AcpMcpServerSpec = {
@@ -1467,6 +1507,23 @@ class AgyAcpChildHandle implements ManagedChildHandle {
     return this.#lastText
   }
 
+  async terminate(options?: TerminateOptions): Promise<void> {
+    this.#inboxPoller?.shutdown()
+    this.#controlClose?.()
+    this.#disposed = true
+    this.#flushWaiting()
+    this.#promptActive = false
+    this.#turnTracked = false
+    this.#resolvePendingWaiter({ kind: "cancelled" })
+    try {
+      this.#child.stdin.end()
+    } catch {
+      // ignore
+    }
+    await terminateRpcChild(this.#child, options)
+    this.#release()
+  }
+
   async dispose(): Promise<void> {
     this.#inboxPoller?.shutdown()
     this.#controlClose?.()
@@ -1556,7 +1613,10 @@ export function createAgyManagedRunner(options: AgyRunnerOptions = {}): ManagedR
       })
     }
     const preferredAgent = overrideAgent ?? expectedAgent
-    const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv)
+    const agentArgs = await resolveAgentArg(binary, preferredAgent, spec.cwd, cleanEnv, {
+      ...(options.agentVerifyTimeoutMs === undefined ? {} : { timeoutMs: options.agentVerifyTimeoutMs }),
+      ...(options.agentVerifyRetryDelaysMs === undefined ? {} : { retryDelaysMs: options.agentVerifyRetryDelaysMs }),
+    })
     const requestedRole = spec.memberEnv?.RUBATO_PI_ROLE?.trim()
     if (requestedRole === "lead") {
       throw new RunnerError({

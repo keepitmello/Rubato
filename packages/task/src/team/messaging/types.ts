@@ -28,6 +28,12 @@ export type MessagingEngineDeps = {
    */
   readonly inspectMember?: (taskId: string) => MemberExecutionView | undefined
   /**
+   * Optional single-writer revival hook for suspended (`persisted_only` / `rpc_detached`) team
+   * members. When present, sending mail to a suspended member attempts to resume its persisted
+   * session so the member's inbox poller can process the message without manual replacement.
+   */
+  readonly reviveSuspendedMember?: (taskId: string) => Promise<void>
+  /**
    * Optional cold-cache inspector for member-direction sends. When present and `allowCold !== true`,
    * waking a cold/unknown-cache member above COLD_SEND_TOKENS is refused before writing to any inbox.
    */
