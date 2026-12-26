@@ -6,7 +6,7 @@
 // (RubatoReleaseUpdater.ts updateNow). The app that comes up next finds that "running" from a pid
 // that is gone and marks it "succeeded" (an update only when this app is the release it went to),
 // which the phone reads as done. updater.json carries the updater's live state for update-status.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, watch, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -34,6 +34,8 @@ export interface RemoteRestartResult {
 /** A request older than this was left by an app that never took it; the phone gave up on it. */
 export const REMOTE_RESTART_REQUEST_MAX_AGE_MS = 60_000;
 const POLL_MS = 1_500;
+// Recover missed directory notifications well before a phone's request expires.
+const WATCH_SAFETY_POLL_MS = 15_000;
 export const REMOTE_UPDATER_STATE_FILE = "updater.json";
 
 /** Same place as service.mjs remoteRestartDirectory: the server inherits this app's environment. */
@@ -123,6 +125,8 @@ export function watchRemoteRestart(options: {
   const requestPath = path.join(directory, "request.json");
   const resultPath = path.join(directory, "result.json");
   let polling = false;
+  let requestDuringPoll = false;
+  let stopped = false;
   const result = (
     token: string,
     kind: RemoteAppCommandKind,
@@ -176,11 +180,44 @@ export function watchRemoteRestart(options: {
       console.warn("RubatoRemoteRestart: could not read the phone's request:", error);
     } finally {
       polling = false;
+      if (requestDuringPoll && !stopped) {
+        requestDuringPoll = false;
+        void poll();
+      }
     }
   }
 
-  const ready = mkdir(directory, { recursive: true, mode: 0o700 }).then(poll, () => undefined);
-  const timer = setInterval(() => void poll(), options.intervalMs ?? POLL_MS);
-  timer.unref?.();
-  return { ready, poll, stop: () => clearInterval(timer) };
+  let watcher: ReturnType<typeof watch> | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const startTimer = (ms: number) => {
+    if (timer) clearInterval(timer);
+    if (stopped) return;
+    timer = setInterval(() => void poll(), options.intervalMs ?? ms);
+    timer.unref?.();
+  };
+
+  const ready = mkdir(directory, { recursive: true, mode: 0o700 }).then(async () => {
+    if (stopped) return;
+    try {
+      // The server publishes each complete request by renaming it into this directory.
+      watcher = watch(directory, { persistent: false }, (_event, name) => {
+        if (stopped || (name !== null && name !== "request.json")) return;
+        if (polling) requestDuringPoll = true;
+        else void poll();
+      });
+      watcher.on("error", () => {
+        watcher?.close();
+        startTimer(POLL_MS);
+      });
+      startTimer(WATCH_SAFETY_POLL_MS);
+    } catch {
+      startTimer(POLL_MS);
+    }
+    await poll();
+  }, () => startTimer(POLL_MS));
+  return { ready, poll, stop: () => {
+    stopped = true;
+    watcher?.close();
+    if (timer) clearInterval(timer);
+  } };
 }
