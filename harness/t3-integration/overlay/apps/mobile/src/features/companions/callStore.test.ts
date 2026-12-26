@@ -18,6 +18,7 @@ const native = vi.hoisted(() => ({
   live: vi.fn(),
   events: [] as string[],
   connectImpl: async () => {},
+  disconnectImpl: async () => {},
   setMicImpl: async () => {},
   permissionCheck: vi.fn(async (_permission: string) => false),
   permissionRequest: vi.fn(async (_permission: string) => "granted"),
@@ -126,6 +127,7 @@ vi.mock("livekit-client", () => {
     }
     async disconnect() {
       native.events.push("disconnect");
+      return native.disconnectImpl();
     }
   }
   return {
@@ -210,6 +212,7 @@ beforeEach(() => {
   native.voipToken = "tok-123";
   native.refuseCallKit = true;
   native.connectImpl = async () => {};
+  native.disconnectImpl = async () => {};
   native.setMicImpl = async () => {};
   native.endCall.mockClear();
   native.requestEnd.mockClear();
@@ -399,6 +402,27 @@ describe("Android calls", () => {
     expect(native.getAudioOutputs).toHaveBeenCalledTimes(3);
     expect(native.events.indexOf("connect")).toBeGreaterThan(native.events.lastIndexOf("getAudioOutputs"));
     expect(readCallView().current?.speaker).toBe(true);
+  });
+
+  it("finishes Android teardown before giving another companion the audio service", async () => {
+    const { callActions, readCallView } = await store();
+    await callActions.dial("mac" as never, "roo", "Roo");
+    let finishDisconnect!: () => void;
+    native.disconnectImpl = () => new Promise<void>((resolve) => { finishDisconnect = resolve; });
+    callActions.hangUp();
+    expect(readCallView().current).toBeNull();
+
+    native.dial.mockResolvedValue({ call: { id: "c2", companion: "segno", status: "active" }, url: "wss://mac", token: "t" });
+    const redial = callActions.dial("mac" as never, "segno", "Segno");
+    await vi.waitFor(() => expect(readCallView().current?.call.id).toBe("c2"));
+    finishDisconnect();
+    await redial;
+    await vi.waitFor(() => expect(native.stopCallService).toHaveBeenCalledTimes(1));
+
+    expect(native.events.indexOf("stopCallService")).toBeLessThan(native.events.indexOf("startCallService:segno"));
+    expect(native.events.lastIndexOf("stopAudioSession")).toBeLessThan(native.events.lastIndexOf("startAudioSession"));
+    expect(native.setCallAudioControl).toHaveBeenLastCalledWith(true);
+    expect(readCallView().current?.connectedAt).not.toBeNull();
   });
 
   it("settles after stopAudioSession before starting a rapid follow-up call", async () => {

@@ -266,6 +266,8 @@ let androidCallServiceActive = false;
 let androidAudioReady = false;
 let androidSpeakerTouched = false;
 let androidLastStoppedAt = 0;
+// Android's service, hardware volume stream and AudioSession are shared by every room.
+let androidTeardown: Promise<void> | undefined;
 let releaseCallAudio: (() => void) | null = null;
 const remoteAudioTracks = new Set<RemoteTrack>();
 /**
@@ -450,6 +452,10 @@ async function join(environmentId: EnvironmentId, joined: Joined, callKit: boole
     releaseCallAudio?.();
     releaseCallAudio = releaseGate;
     if (Platform.OS === "android") {
+      if (androidTeardown) {
+        await androidTeardown;
+        if (room !== next) return;
+      }
       androidCallServiceActive = true;
       safeAndroidCall((mod) => {
         mod.startCallService(joined.call.title ?? joined.call.companion);
@@ -526,16 +532,24 @@ async function finish(reason: RubatoCallEndReason) {
   releaseUpdateHold?.();
   releaseUpdateHold = null;
   if (current) publish({ current: null, minimized: false, version: view.version + 1 });
-  await ending?.disconnect().catch(() => undefined);
-  if (stopAndroidAudio) {
-    await AudioSession.stopAudioSession().catch(() => undefined);
-    androidLastStoppedAt = Date.now();
-  }
-  if (stopAndroidService) {
-    safeAndroidCall((mod) => {
-      mod.setCallAudioControl(false);
-      mod.stopCallService();
-    });
+  const disconnected = ending?.disconnect().catch(() => undefined);
+  if (stopAndroidAudio || stopAndroidService) {
+    androidTeardown = (async () => {
+      await disconnected;
+      if (stopAndroidAudio) {
+        await AudioSession.stopAudioSession().catch(() => undefined);
+        androidLastStoppedAt = Date.now();
+      }
+      if (stopAndroidService) {
+        safeAndroidCall((mod) => {
+          mod.setCallAudioControl(false);
+          mod.stopCallService();
+        });
+      }
+    })();
+    await androidTeardown;
+  } else {
+    await disconnected;
   }
   releaseGate?.();
   if (!current) return;
