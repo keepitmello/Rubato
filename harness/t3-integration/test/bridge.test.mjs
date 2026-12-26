@@ -2083,6 +2083,32 @@ test('a truncated get_entries prefix never becomes the start of an ordinary or c
   assert.equal(sent.at(-1).keep.length, 1, 'an ordinary rewind with a visible previous reply works');
 });
 
+test('rewinding an archived companion prompt never substitutes the first hot prompt', async () => {
+  const at = Date.UTC(2026, 10, 1, 12);
+  const stamp = ms => new Date(at + ms).toISOString();
+  const records = [
+    { id: 'settings', parentId: null, type: 'custom', timestamp: stamp(-120_000) },
+    { id: 'archive', parentId: 'settings', type: 'custom', customType: 'rubato.archive', timestamp: stamp(0) },
+    { id: 'hot', parentId: 'archive', type: 'message', timestamp: stamp(60_000),
+      message: { role: 'user', timestamp: at + 60_000, rubatoAppMessageId: 'app-hot' } },
+  ];
+  for (const project of [entry => entry, outlineEntry, compactOutlineEntry]) {
+    const sent = [];
+    const bridge = new RubatoPiBridge({ instanceId: 'fixture' });
+    bridge.withSession = (_thread, _session, use) => use({ command: async cmd => {
+      sent.push(cmd.type);
+      return cmd.type === 'get_entries' ? { entries: records.map(project), leafId: 'hot' } : {};
+    } });
+    const rewind = (messageId, ms, failed = false) => bridge.rewindBeforeMessage({ threadId: 'room',
+      sessionId: 'session', messageId, createdAt: stamp(ms), failed });
+    await assert.rejects(rewind('app-archived', -60_000), /outside the available history/);
+    await assert.rejects(rewind('failed-old', -60_000, true), /outside the available history/);
+    assert.deepEqual(sent, ['get_entries', 'get_entries']);
+    assert.deepEqual(await rewind('app-hot', 60_000), { entryId: 'hot' });
+    assert.deepEqual(await rewind('failed-recent', 30_000, true), { entryId: 'hot' });
+  }
+});
+
 test('a typed message whose turn failed before the engine took it in cuts before the next thing the engine took in', () => {
   const sent = Date.parse('2026-11-25T13:25:03.768Z');
   const prompt = (id, words, at) => ({ id, type: 'message', timestamp: new Date(at).toISOString(),
