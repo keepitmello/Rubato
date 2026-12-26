@@ -501,6 +501,7 @@ let livePollRunning = false;
 export async function pollLiveRings() {
   if (livePollRunning) return;
   livePollRunning = true;
+  let sawIdleMac = false;
   try {
     for (const environmentId of pairedEnvironmentIds()) {
       let live: CallRecord[];
@@ -512,8 +513,12 @@ export async function pollLiveRings() {
       const ringing = live.find((call) => call.status === "ringing" && call.direction === "incoming");
       if (!RubatoCall) {
         if (view.current) continue;
-        if (ringing?.id !== view.ringing?.id) publish({ ringing: ringing ? { ...ringing, environmentId } : null });
-        continue;
+        if (!ringing) {
+          sawIdleMac = true;
+          continue;
+        }
+        if (ringing.id !== view.ringing?.id) publish({ ringing: { ...ringing, environmentId } });
+        return; // The in-app screen can show only one call. Another Mac cannot cancel this ring.
       }
       if (!ringing?.uuid || rings.has(ringing.uuid) || view.current?.call.id === ringing.id) continue;
       const info: RubatoCallInfo = {
@@ -529,6 +534,7 @@ export async function pollLiveRings() {
       await RubatoCall.reportIncomingCall(info).catch(() => false);
       watchRings();
     }
+    if (sawIdleMac && !view.current && view.ringing) publish({ ringing: null });
   } finally {
     livePollRunning = false;
   }
