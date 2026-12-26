@@ -40,6 +40,7 @@ import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
 import { useTheme } from "~/hooks/useTheme";
+import { useRubatoRoomVisible } from "../hooks/useRubatoRoomVisible";
 import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
 import { getAppModelOptionsForInstance } from "../modelSelection";
 import { deriveProviderInstanceEntries } from "../providerInstances";
@@ -108,7 +109,8 @@ const EMPTY: TranscriptState = {
  * Reads the transcript once, then every LIVE_REFRESH_MS while the agent works, with the message
  * it is writing. Keep checking at a lower rate after settling: a parent can wake it remotely.
  */
-export function useAgentTranscript(target: AgentTarget | null, live: boolean, revision: string) {
+export function useAgentTranscript(target: AgentTarget | null, live: boolean, revision: string, active = true) {
+  const visible = useRubatoRoomVisible(active && target !== null);
   const [state, setState] = useState<TranscriptState>(EMPTY);
   const key = target
     ? `${target.environmentId}|${target.threadId}|${target.cwd}|${target.taskId}`
@@ -162,7 +164,7 @@ export function useAgentTranscript(target: AgentTarget | null, live: boolean, re
   }, []);
 
   useEffect(() => {
-    if (!key) return;
+    if (!key || !visible) return;
     void refresh();
     const id = setInterval(() => void refresh(), working ? LIVE_REFRESH_MS : IDLE_REFRESH_MS);
     const timers = working ? [] : SETTLE_REREADS_MS.map((delay) => setTimeout(() => void refresh(), delay));
@@ -170,7 +172,7 @@ export function useAgentTranscript(target: AgentTarget | null, live: boolean, re
       clearInterval(id);
       timers.forEach(clearTimeout);
     };
-  }, [key, working, revision, refresh]);
+  }, [key, visible, working, revision, refresh]);
 
   function applyControl(control: AgentControlState) {
     if (targetRef.current.key !== key) return;
@@ -428,7 +430,11 @@ export function RubatoAgentSession({
   childrenById?: ReadonlyMap<string, RubatoSubagent> | undefined;
   backLabel?: string;
 }) {
-  const transcript = useAgentTranscript(target, isLive(agent.status), `${agent.status}|${agent.updatedAt}`);
+  const [opened, setOpened] = useState<RubatoSubagent | null>(null);
+  // Keep the parent mounted for its draft and scroll position, not for background reads.
+  const transcript = useAgentTranscript(
+    target, isLive(agent.status), `${agent.status}|${agent.updatedAt}`, opened === null,
+  );
   const { control, working } = transcript;
   const canControl = target !== null && (control?.controllable ?? transcript.controllable);
   const model = control?.model ?? agent.model;
@@ -498,7 +504,6 @@ export function RubatoAgentSession({
     }
   };
 
-  const [opened, setOpened] = useState<RubatoSubagent | null>(null);
   const childFor = useCallback((id: string) => {
     const launch = timeline.launches.get(id);
     if (!launch) return null;
